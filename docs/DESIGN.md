@@ -106,6 +106,11 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
 - **Hover is minimal** (Evil Martians): a faint `--color-hover` fill on rows and borderless buttons, nothing that
   moves. **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
   `--color-selected` when the window is not key) are always clear.
+- **Disabled:** a disabled control shows its label in `--color-label-tertiary`, has no accent fill
+  (a disabled primary button looks like a disabled default button) and shows no hover or pressed change.
+- **Primary buttons:** a page never sets the fill of a primary button itself; the shared button
+  (`Button`, `ui-button primary`, `button.main` under `ui-native`) owns it in every state, pressed
+  included (`--color-accent-strong`).
 - **Scrolling:** the page itself never bounces or scrolls (`overscroll-behavior: none`, `overflow:
   hidden` on the body); only content areas scroll.
 - **Focus:** keyboard focus shows a ring in the accent (`--focus-ring-width` of
@@ -185,6 +190,10 @@ Read on 27 November 2026.
 - After a change you mean to make: `npm run update`, look at every changed image in
   `app/ui-tests/approved/` (git shows them side by side), and commit them with the change. Make
   them on a Mac: the system font is part of the picture, so images from another system differ.
+- CI runs the same tests on Linux without the image comparisons: `npm run test:behaviour`
+  (Playwright's `--ignore-snapshots`; every other check still runs). A test that only shows a
+  difference in an image is left to the Mac run. `PORT=4183 npm test` serves the pages on another
+  port when another worktree is already using 4173.
 - A page that needs new data adds it to `mock-tauri.js`: synthetic data only, never a real
   dictation.
 

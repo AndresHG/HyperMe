@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "test:behaviour": "playwright test --ignore-snapshots",
     "update": "playwright test --update-snapshots"
   },
   "devDependencies": {

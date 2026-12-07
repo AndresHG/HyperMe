@@ -85,7 +85,7 @@ pub async fn run_action<C: Confirmer + Sync>(
 pub enum TicketEnd {
     /// Esc on the card: nothing was sent (R-19).
     Dropped,
-    /// The issue was made; its number and link, for the done card.
+    /// The issue was made; its number or identifier and link, for the done card.
     Created(hyperme_core::commands::ticket::Created),
     /// The server took the write but its answer held no link.
     Made,
@@ -104,6 +104,90 @@ pub async fn run_ticket<C: Confirmer + Sync>(
 /// How long a ticket's write may take after ↵ before the card says so.
 pub const WRITE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The card was the confirmation: ↵ was already pressed (a ticket's or a draft's card).
+#[derive(Debug, Clone, Copy)]
+pub struct Pressed;
+
+impl Confirmer for Pressed {
+    async fn confirm(&self, _: &Preview) -> Decision {
+        Decision::Enter
+    }
+}
+
+/// The limit on a write after ↵, and what the card says when it runs out.
+struct Limit {
+    time: std::time::Duration,
+    /// Answers the approval cards the server asks for while the write waits, whose time does
+    /// not count (spec 381 R-20). `None`: nobody answers (a ticket), and the limit runs straight.
+    approver: Option<std::sync::Arc<dyn hyperme_core::approval::Approver>>,
+    timed_out: String,
+}
+
+/// What the card says when the server answers the write with an error.
+enum OnRefusal<'a> {
+    /// The server's own words, cut to 200 characters, or these when it gave none.
+    ServerWords(&'a str),
+    /// These words, never the server's: they may quote what was written (spec 381 R-30).
+    Fixed(&'a str),
+}
+
+/// What one write after ↵ came to.
+enum Written {
+    Dropped,
+    Answered(Value),
+}
+
+/// One write after ↵ on a card, shared by tickets and drafts: the card first (Esc sends
+/// nothing), then `check` on the arguments, then `tool` called exactly once under `limit`, never
+/// retried, and an answer marked as an error refused in `on_refusal`'s words. A failure or a
+/// timeout after ↵ is reported, never repeated (spec 27 R-16, spec 381 R-20).
+#[allow(clippy::too_many_arguments)]
+async fn write_after_enter<C: Confirmer + Sync>(
+    server: &RemoteServer,
+    tool: &str,
+    args: Value,
+    preview: &Preview,
+    confirmer: &C,
+    check: impl FnOnce(&Value) -> Result<(), ActionError>,
+    limit: Limit,
+    on_refusal: OnRefusal<'_>,
+) -> Result<Written, ActionError> {
+    if confirmer.confirm(preview).await == Decision::Esc {
+        return Ok(Written::Dropped);
+    }
+    check(&args)?;
+    let Value::Object(arguments) = args else {
+        return Err(ActionError::Refused(format!(
+            "{tool}: the arguments must be an object"
+        )));
+    };
+    let cards = hyperme_core::approval::OpenCards::default();
+    let approver = match limit.approver {
+        Some(approver) => cards.approver(approver),
+        None => std::sync::Arc::new(hyperme_core::approval::Unattended),
+    };
+    let allowlist = [tool.to_owned()];
+    let call = server.call_tool_with(tool, Some(arguments), &allowlist, &*approver);
+    let result = hyperme_core::approval::within(limit.time, &cards, call)
+        .await
+        .ok_or(ActionError::TimedOut(limit.timed_out))?
+        .map_err(ActionError::Connector)?;
+    let answer = serde_json::to_value(&result).unwrap_or_default();
+    if answer["isError"] == Value::Bool(true) {
+        let words = match on_refusal {
+            OnRefusal::ServerWords(otherwise) => answer["content"][0]["text"]
+                .as_str()
+                .unwrap_or(otherwise)
+                .chars()
+                .take(200)
+                .collect(),
+            OnRefusal::Fixed(words) => words.to_owned(),
+        };
+        return Err(ActionError::Refused(words));
+    }
+    Ok(Written::Answered(answer))
+}
+
 /// [`run_ticket`] with its own limit on the write, for tests.
 pub async fn run_ticket_within<C: Confirmer + Sync>(
     server: &RemoteServer,
@@ -111,37 +195,173 @@ pub async fn run_ticket_within<C: Confirmer + Sync>(
     confirmer: &C,
     limit: std::time::Duration,
 ) -> Result<TicketEnd, ActionError> {
-    if confirmer.confirm(&plan.preview).await == Decision::Esc {
-        return Ok(TicketEnd::Dropped);
-    }
-    let Value::Object(arguments) = plan.arguments.clone() else {
-        return Err(ActionError::Refused(
-            "a ticket's arguments must be an object".to_owned(),
-        ));
-    };
-    let call = server.call_tool(
-        &plan.tool,
-        Some(arguments),
-        std::slice::from_ref(&plan.tool),
+    let timed_out = format!(
+        "No answer in {} s; check {} before you ask again: it may have been made",
+        limit.as_secs().max(1),
+        plan.check_in
     );
-    let result = tokio::time::timeout(limit, call)
-        .await
-        .map_err(|_| {
-            ActionError::TimedOut(format!(
-                "No answer in {} s; check the repository before you ask again: it may have been made",
-                limit.as_secs().max(1)
-            ))
-        })?
-        .map_err(ActionError::Connector)?;
-    let answer = serde_json::to_value(&result).unwrap_or_default();
-    if answer["isError"] == Value::Bool(true) {
-        let text = answer["content"][0]["text"]
-            .as_str()
-            .unwrap_or("the server refused the ticket");
-        return Err(ActionError::Refused(text.chars().take(200).collect()));
-    }
-    Ok(
-        hyperme_core::commands::ticket::created(&answer)
-            .map_or(TicketEnd::Made, TicketEnd::Created),
+    let written = write_after_enter(
+        server,
+        &plan.tool,
+        plan.arguments.clone(),
+        &plan.preview,
+        confirmer,
+        |_| Ok(()),
+        Limit {
+            time: limit,
+            approver: None,
+            timed_out,
+        },
+        OnRefusal::ServerWords("the server refused the ticket"),
     )
+    .await?;
+    Ok(match written {
+        Written::Dropped => TicketEnd::Dropped,
+        Written::Answered(answer) => {
+            hyperme_core::commands::ticket::created_with(&answer, &plan.created)
+                .map_or(TicketEnd::Made, TicketEnd::Created)
+        }
+    })
+}
+
+/// How a Draft ended after its card (spec 381 R-20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftEnd {
+    /// Esc on the card: nothing was sent.
+    Dropped,
+    /// Gmail saved the draft; its link when the answer gave one on Gmail's web app.
+    Saved { link: Option<String> },
+}
+
+/// How long a draft's write may take after ↵, not counting an approval card from Gmail's
+/// server (R-20).
+pub const DRAFT_WRITE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What the card says when the write got no answer in time (R-20): not the ticket's wording.
+pub const DRAFT_MAY_HAVE_SAVED: &str = "May have been saved: check Drafts in Gmail";
+
+/// Gmail's web app: the only place a draft's link may go.
+const GMAIL_WEB: &str = "https://mail.google.com/";
+
+/// Runs a reply draft through its card (spec 381 R-20, R-20a): `actions::gate` first, so a
+/// refusal ends here and creates nothing; the card always shows, even when the user set
+/// `create_draft` to Read (`Gate::Run` is treated as Confirm, unlike [`run_action`]); Esc sends
+/// nothing; ↵ sends `create_draft` exactly once, never retried. The write's time limit pauses
+/// while an approval card from Gmail's server is open (spec 166), and `approver` shows it.
+/// Refused too: an empty To, which the card already refuses (R-17).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_draft<C: Confirmer + Sync>(
+    server: &RemoteServer,
+    connector: &Connector,
+    account: &AccountEntry,
+    args: Value,
+    confirmer: &C,
+    approver: std::sync::Arc<dyn hyperme_core::approval::Approver>,
+    limit: std::time::Duration,
+) -> Result<DraftEnd, ActionError> {
+    use hyperme_core::mail::draft::CREATE_DRAFT;
+    actions::gate(connector, account, CREATE_DRAFT).map_err(ActionError::Refused)?;
+    let preview = actions::preview(connector, account, CREATE_DRAFT, &args);
+    let written = write_after_enter(
+        server,
+        CREATE_DRAFT,
+        args,
+        &preview,
+        confirmer,
+        |args| match args["to"].as_array() {
+            Some(to) if !to.is_empty() => Ok(()),
+            _ => Err(ActionError::Refused(
+                "Nothing was saved: To is empty".to_owned(),
+            )),
+        },
+        Limit {
+            time: limit,
+            approver: Some(approver),
+            timed_out: DRAFT_MAY_HAVE_SAVED.to_owned(),
+        },
+        // Never the server's words: they may quote the draft (spec 381 R-30).
+        OnRefusal::Fixed("Gmail refused the draft; nothing was saved"),
+    )
+    .await?;
+    let Written::Answered(answer) = written else {
+        return Ok(DraftEnd::Dropped);
+    };
+    let link = answer["structuredContent"]["viewUrl"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| {
+            answer["content"][0]["text"]
+                .as_str()
+                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                .and_then(|v| v["viewUrl"].as_str().map(str::to_owned))
+        })
+        .filter(|l| l.starts_with(GMAIL_WEB));
+    Ok(DraftEnd::Saved { link })
+}
+
+/// How an event command ended after its card (spec 232 R-27 to R-29).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventEnd {
+    /// Esc on the card: nothing was sent.
+    Dropped,
+    /// Google added the event; the event from its answer, when the answer held one, for the
+    /// done card's Open and the cache (R-29).
+    Added { event: Option<Value> },
+}
+
+/// What the card says when the write got no answer in time (R-28): no second ↵.
+pub const EVENT_MAY_HAVE_BEEN_ADDED: &str = "This event may have been added: check your calendar";
+
+/// Runs an event plan through its card (spec 232 R-27, R-28): `actions::gate` first, which must
+/// answer Confirm, so a refusal or a switch set to "read" adds nothing; the card always shows;
+/// Esc sends nothing; ↵ sends `create_event` exactly once under `limit`, never retried. Refused
+/// too, before any call: arguments that name guests or would notify anyone (CAL-6), which the
+/// plan never makes.
+pub async fn run_event<C: Confirmer + Sync>(
+    server: &RemoteServer,
+    connector: &Connector,
+    account: &AccountEntry,
+    plan: &hyperme_core::commands::event::EventPlan,
+    confirmer: &C,
+    limit: std::time::Duration,
+) -> Result<EventEnd, ActionError> {
+    if actions::gate(connector, account, &plan.tool).map_err(ActionError::Refused)? != Gate::Confirm
+    {
+        return Err(ActionError::Refused(format!(
+            "{} must ask before it runs",
+            plan.tool
+        )));
+    }
+    let written = write_after_enter(
+        server,
+        &plan.tool,
+        plan.arguments.clone(),
+        &plan.preview,
+        confirmer,
+        |args| {
+            let guests = ["attendees", "attendeeEmails"]
+                .iter()
+                .any(|key| args.get(key).is_some());
+            if guests || args["notificationLevel"] != "NONE" {
+                return Err(ActionError::Refused(
+                    "Nothing was added: an event never invites anyone".to_owned(),
+                ));
+            }
+            Ok(())
+        },
+        Limit {
+            time: limit,
+            approver: None,
+            timed_out: EVENT_MAY_HAVE_BEEN_ADDED.to_owned(),
+        },
+        // Never the server's words: they may quote the event.
+        OnRefusal::Fixed("Google refused the event; nothing was added"),
+    )
+    .await?;
+    Ok(match written {
+        Written::Dropped => EventEnd::Dropped,
+        Written::Answered(answer) => EventEnd::Added {
+            event: hyperme_core::commands::event::created(&answer),
+        },
+    })
 }

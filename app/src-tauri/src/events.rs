@@ -27,6 +27,37 @@ pub struct Card(pub crate::pill::Card);
 #[tauri_specta(event_name = "card-keys")]
 pub struct CardKeys(pub String);
 
+/// A sheet key the card-keys tap took while the quick sheet holds its keys (spec 391, R-25):
+/// `up`, `down`, `enter`, `cmd-enter`, `tab-1` to `tab-4`, `pop-out` (⌘↑), `undo` (⌘Z) or
+/// `escape`. The page acts on it; Space and letters are never sent.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "sheet-key")]
+pub struct SheetKey(pub String);
+
+/// A dictation's words for the quick sheet's ask box, said while it had the cursor (spec 391,
+/// R-23): the page puts them in the box.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "ask-text")]
+pub struct AskText(pub String);
+
+/// A dictation's words meant for a draft's open Edit form (issue 561, spec 381 R-18): the page
+/// inserts them at the cursor of the focused field.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "edit-text")]
+pub struct EditText(pub String);
+
+/// How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
+/// "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "ask-status")]
+pub struct AskStatus(pub String);
+
+/// Where the ask box's dictation is (spec 391, R-16, R-23): listening (its microphone shows the
+/// recording colour, ↵ ends it), writing (↵ waits for its words) or idle.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "ask-phase")]
+pub struct AskPhase(pub crate::sheet_panel::BoxPhase);
+
 /// An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far.
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "chat://progress")]

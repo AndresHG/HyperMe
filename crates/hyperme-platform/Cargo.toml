@@ -7,6 +7,12 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
+[features]
+# Spec 391: builds the Hyper spike (`HyperSpike` in the Swift package, switched on at run time by
+# HYPERME_HYPER_SPIKE) into the native bubble. Only for the gate's measuring builds, through the
+# app's gate391; release builds have none of it.
+gate391 = []
+
 [dependencies]
 hyperme-core.workspace = true
 cpal.workspace = true
@@ -36,8 +42,17 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = ["s
 # notification, so no polling. objc2's own bindings, MIT OR Apache-2.0 OR Zlib, like the
 # objc2 crates above; objc2-core-foundation is already in the tree through them.
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFRunLoop", "CFString"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSWorkspace"] }
+# CFNotificationCenter: the input-source change on the distributed center, delivered at once
+# while HyperMe is in the background (ax.rs, #480); a feature of the same crate.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFPreferences", "CFRunLoop", "CFString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSEvent", "NSGraphicsContext", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSView", "NSWindow", "NSWorkspace"] }
+
+# Builds and links the native bubble's Swift package on macOS (build.rs; spec 391, D-8): runs
+# `swift build` and links the Swift runtime and compatibility libraries. MIT OR Apache-2.0,
+# already in Cargo.lock through Tauri at this version, so no new crate. A Mac-host table: Linux
+# and Windows builds never compile it.
+[target.'cfg(target_os = "macos")'.build-dependencies]
+swift-rs = { version = "=1.0.9", features = ["build"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

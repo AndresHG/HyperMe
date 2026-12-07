@@ -1,6 +1,5 @@
 //! Chat's threads for the pages (spec 271, R-8, R-12, R-13, R-19a, R-21, R-22): read and
-//! written only through these commands, never kept in the web view's storage. Behind the 0.2
-//! preview switch: with it off, every command refuses.
+//! written only through these commands, never kept in the web view's storage.
 
 use hyperme_platform::history::{Thread, Turn, TurnState};
 use serde::Serialize;
@@ -19,6 +18,10 @@ pub struct ThreadView {
     /// The thread's first question.
     pub question: String,
     pub turns: u32,
+    /// A mail thread's sender and subject (spec 381 R-22): the list shows it for the question.
+    pub title: Option<String>,
+    /// Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27).
+    pub mail: bool,
 }
 
 impl From<Thread> for ThreadView {
@@ -29,6 +32,8 @@ impl From<Thread> for ThreadView {
             updated_ms: t.updated_ms,
             question: t.question,
             turns: u32::try_from(t.turns).unwrap_or(u32::MAX),
+            title: t.title,
+            mail: t.mail,
         }
     }
 }
@@ -48,6 +53,9 @@ pub struct TurnView {
     pub model: Option<String>,
     /// The spoken question's audio is still kept (R-20).
     pub has_audio: bool,
+    /// Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+    /// Regenerate on a draft's line. Taken from the thread, not the page's list.
+    pub mail: bool,
 }
 
 impl From<Turn> for TurnView {
@@ -66,6 +74,7 @@ impl From<Turn> for TurnView {
             message: t.message,
             model: t.model,
             has_audio: t.has_audio,
+            mail: false,
         }
     }
 }
@@ -79,9 +88,11 @@ pub async fn answer_day(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
 ) -> Result<i64, String> {
-    preview_on(app)?;
-    let view = crate::pill::day_view(&crate::tasks::day_card(app).await?);
-    let text = view.text();
+    let card = crate::tasks::day_card(app).await?;
+    // Spec 381 R-31a: the thread keeps the mail part as its count only (`text`), and the card
+    // shows the rows that fit the screen (R-7).
+    let text = crate::pill::day_view(&card).text();
+    let view = crate::pill::day_view_in(&card, crate::runtime::card_room(app));
     let thread = crate::runtime::with_history_mut(app, |h| {
         let (thread, _) = h.ask_answered(None, question, from, &text)?;
         // The day card shows its own content and takes no follow-up yet, so its thread needs
@@ -127,6 +138,30 @@ pub(crate) trait Threads {
     fn failed(&self, turn: i64, message: &str) -> Result<(), String>;
     /// Takes a turn back (an answer regenerated).
     fn take_back(&self, turn: i64) -> Result<(), String>;
+    /// Ties a new thread to the mail thread it summarises (spec 381, R-22).
+    fn tie_mail(
+        &self,
+        thread: i64,
+        mail: &hyperme_platform::history::MailRef,
+        title: &str,
+    ) -> Result<(), String>;
+}
+
+/// A turn about mail (spec 381, R-22, R-23): the thread read once the turn is kept, then the
+/// answers model with that read, wrapped, and no tools. The read lives only in this turn (R-14).
+pub(crate) struct MailTurn<'a> {
+    pub kind: hyperme_core::mail::summary::Kind,
+    /// A new summary's thread: tied to its mail thread, with its title, once it exists.
+    pub tie: Option<(hyperme_platform::history::MailRef, String)>,
+    /// Reads the mail thread; its error holds no mail text (R-30).
+    pub read: std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<hyperme_core::sync::ThreadMessage>, String>>
+                + Send
+                + 'a,
+        >,
+    >,
+    pub today: time::Date,
 }
 
 /// Regenerate on the page and ⌘R on the card (review of PR 348): the old turn, which the model
@@ -138,7 +173,10 @@ fn regenerated<T: Threads>(threads: &T, old: i64, answered: bool) -> Result<(), 
     Ok(())
 }
 
-fn earlier_of(turns: Vec<Turn>, except: Option<i64>) -> Vec<hyperme_core::chat::Earlier> {
+pub(crate) fn earlier_of(
+    turns: Vec<Turn>,
+    except: Option<i64>,
+) -> Vec<hyperme_core::chat::Earlier> {
     let earlier: Vec<hyperme_core::chat::Earlier> = turns
         .into_iter()
         .filter(|t| Some(t.id) != except)
@@ -179,6 +217,17 @@ impl Threads for AppHandle {
     fn take_back(&self, turn: i64) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.delete_turn(turn))
     }
+    fn tie_mail(
+        &self,
+        thread: i64,
+        mail: &hyperme_platform::history::MailRef,
+        title: &str,
+    ) -> Result<(), String> {
+        crate::runtime::with_history_mut(self, |h| h.tie_mail(thread, mail, title))?;
+        // Anything kept under a reused id belonged to another thread (review of PR 521).
+        crate::mail_summary::clear(thread);
+        Ok(())
+    }
 }
 
 /// What a question needs once it is kept: the model and the rest of R-14.
@@ -191,26 +240,31 @@ pub(crate) struct Setup<M> {
     pub idle: std::time::Duration,
 }
 
-/// The app's setup: the config, the answers model on the warm cleanup host when they share a
-/// provider, the dictionary line and the Mac's date and time zone.
-fn setup(
+/// The app's setup: the config, `task`'s model (chat, or email for a mail summary: spec 560,
+/// R-23, Q-4) on the warm cleanup host when they share a provider, the dictionary line and the
+/// Mac's date and time zone.
+pub(crate) fn setup(
     app: &AppHandle,
+    task: hyperme_core::config::Task,
     model: Option<&str>,
 ) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
 
-    let mut config = (*crate::runtime::config(app).map_err(|e| e.to_string())?).clone();
-    // Switch model (R-12): the same provider with another of its models, for this answer only.
-    if let Some(model) = model {
-        model.clone_into(&mut config.answers.model);
-    }
+    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    // Switch model (R-12; spec 560, R-26): the same provider with another of its models, for
+    // this answer only, at the current level if it takes it, else its first.
+    let resolved = match model {
+        Some(model) => config.task_with_model(task, model),
+        None => config.task(task),
+    };
     let live = crate::runtime::live_providers(app)
         .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
-    let model = hyperme_providers::any::answers_model(
+    let model = hyperme_providers::any::task_model(
         &config,
-        &hyperme_platform::keychain::KeychainStore::new(),
+        &resolved,
+        &crate::settings::provider_keychain(),
         &live.cleanup,
     )
     .map_err(|e| e.message)?;
@@ -219,10 +273,11 @@ fn setup(
     let deadline = std::time::Duration::from_millis(config.answers.deadline_ms);
     Ok(Setup {
         model,
-        provider: config.answers.provider.clone(),
+        provider: resolved.provider,
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::PrimitiveDateTime::new(local.date(), local.time()),
+            rules: crate::tasks::command_rules(app, &config),
             time_zone: hyperme_platform::presence::zone_name(),
             app: None,
             dictionary: crate::dictionary::current(app)
@@ -250,11 +305,43 @@ pub async fn answer_with(
     on_thread: impl FnOnce(i64),
     on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-    preview_on(app)?;
+    answer_any(
+        app, thread, except, question, from, model, None, on_thread, on_text,
+    )
+    .await
+}
+
+/// [`answer_with`], or a new summary's first turn when `summary` is given (spec 381, R-22).
+#[allow(clippy::too_many_arguments)]
+async fn answer_any(
+    app: &AppHandle,
+    thread: Option<i64>,
+    except: Option<i64>,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+    model: Option<&str>,
+    summary: Option<crate::mail_summary::Asked>,
+    on_thread: impl FnOnce(i64),
+    on_text: impl FnMut(&str),
+) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
+    // Spec 381 R-23a: every way to ask in a thread tied to a mail thread (typed, spoken,
+    // Regenerate, Switch model, Retry) re-reads the mail and offers no tools.
+    let mail = match (summary, thread) {
+        (Some(asked), _) => Some(asked),
+        (None, Some(id)) => crate::runtime::with_history(app, |h| h.mail_ref(id))?
+            .map(crate::mail_summary::Asked::FollowUp),
+        (None, None) => None,
+    };
+    if let Some(asked) = mail {
+        return crate::mail_summary::answer(
+            app, thread, except, question, from, model, asked, on_thread, on_text,
+        )
+        .await;
+    }
     let tools = AppTools(app.clone());
     run_question(
         app,
-        || setup(app, model),
+        || setup(app, hyperme_core::config::Task::Chat, model),
         thread,
         except,
         question,
@@ -311,6 +398,33 @@ pub(crate) async fn run_question<T, M, R>(
     from: Option<hyperme_core::traits::DictationId>,
     runner: &R,
     on_thread: impl FnOnce(i64),
+    on_text: impl FnMut(&str),
+) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String>
+where
+    T: Threads,
+    M: hyperme_core::chat::AnswerModel + Sync,
+    R: hyperme_core::chat::ToolRunner,
+{
+    run_turn(
+        threads, setup, thread, except, question, from, runner, None, on_thread, on_text,
+    )
+    .await
+}
+
+/// [`run_question`], or a turn about mail when `mail` is given (spec 381, R-22, R-23): the
+/// same keeping, trace and outcome, with the thread read after the turn is kept and the answer
+/// streamed with no tools.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_turn<T, M, R>(
+    threads: &T,
+    setup: impl FnOnce() -> Result<Setup<M>, String>,
+    thread: Option<i64>,
+    except: Option<i64>,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+    runner: &R,
+    mail: Option<MailTurn<'_>>,
+    on_thread: impl FnOnce(i64),
     mut on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String>
 where
@@ -327,6 +441,13 @@ where
         None => Vec::new(),
     };
     let (thread, turn) = threads.ask(thread, question, from)?;
+    if let Some((mail_ref, title)) = mail.as_ref().and_then(|m| m.tie.as_ref()) {
+        // The thread is a mail thread before anything else can ask in it (R-23a).
+        if let Err(why) = threads.tie_mail(thread, mail_ref, title) {
+            let _ = threads.failed(turn, "The chat could not be kept");
+            return Err(why);
+        }
+    }
     on_thread(thread);
     let mut pending = Pending {
         threads,
@@ -368,31 +489,72 @@ where
         answers_model = setup.model.model(),
     );
     pending.root = Some(root.clone());
-    let span = tracing::info_span!(
-        parent: &root,
-        ANSWER,
-        tokens_in = tracing::field::Empty,
-        tokens_out = tracing::field::Empty,
-    );
+    // The answer's span starts with the request, after a mail turn's read (spec 381 R-33).
+    let answer_span = || {
+        tracing::info_span!(
+            parent: &root,
+            ANSWER,
+            tokens_in = tracing::field::Empty,
+            tokens_out = tracing::field::Empty,
+        )
+    };
+    let mut span = tracing::Span::none();
+    let about_mail = mail.is_some();
+    let mut read_failed = false;
     let mut first = true;
+    let mut on_piece = |piece: &str| {
+        if first {
+            first = false;
+            tracing::info!(name: FIRST_TOKEN, "first");
+        }
+        on_text(piece);
+    };
     let outcome = {
         use tracing::Instrument;
-        let question = Question {
-            text: question,
-            earlier: &earlier,
-            day_used,
-            context: &setup.context,
-        };
-        answers
-            .answer(&question, runner, |piece| {
-                if first {
-                    first = false;
-                    tracing::info!(name: FIRST_TOKEN, "first");
+        match mail {
+            None => {
+                let question = Question {
+                    text: question,
+                    earlier: &earlier,
+                    day_used,
+                    context: &setup.context,
+                };
+                span = answer_span();
+                answers
+                    .answer(&question, runner, &mut on_piece)
+                    .instrument(span.clone())
+                    .await
+            }
+            Some(mail) => match read_traced(mail.read, &root).await {
+                // The deadline counts from the end of the read (spec 381 R-37).
+                Err(why) => {
+                    // `mail_summary::read_failure` logged it by its kind.
+                    read_failed = true;
+                    AnswerOutcome::Failed(Error {
+                        kind: ErrorKind::Other,
+                        message: why,
+                    })
                 }
-                on_text(piece);
-            })
-            .instrument(span.clone())
-            .await
+                Ok(messages) => {
+                    use hyperme_core::mail::{MailParts, summary};
+                    let request = summary::request(&summary::SummaryAsk {
+                        parts: MailParts {
+                            messages: &messages,
+                            words: Some(question),
+                            earlier: &earlier,
+                            last_draft: None,
+                        },
+                        kind: mail.kind,
+                        today: mail.today,
+                    });
+                    span = answer_span();
+                    answers
+                        .answer_mail(request, &mut on_piece)
+                        .instrument(span.clone())
+                        .await
+                }
+            },
+        }
     };
     pending.settled = true;
     let saved = match &outcome {
@@ -417,11 +579,13 @@ where
                 })
         }
         AnswerOutcome::Failed(error) => {
+            let kind = format!("{:?}", error.kind).to_lowercase();
             root.record("outcome", "failed");
-            root.record(
-                "error_kind",
-                format!("{:?}", error.kind).to_lowercase().as_str(),
-            );
+            root.record("error_kind", kind.as_str());
+            if about_mail && !read_failed {
+                // By its kind alone, never the provider's words (spec 381 R-30).
+                tracing::warn!("mail summary: model_{kind}");
+            }
             threads.failed(turn, &thread_message(&error.message))
         }
         AnswerOutcome::TooLong => {
@@ -434,6 +598,25 @@ where
     drop(root);
     saved?;
     Ok((thread, outcome))
+}
+
+/// A mail turn's thread read as its own span under `root` (spec 381 R-33): the messages read,
+/// never their text.
+async fn read_traced<F>(read: F, root: &tracing::Span) -> F::Output
+where
+    F: std::future::Future<Output = Result<Vec<hyperme_core::sync::ThreadMessage>, String>>,
+{
+    use tracing::Instrument;
+    let span = tracing::info_span!(
+        parent: root,
+        hyperme_core::trace::MAIL_READ,
+        messages = tracing::field::Empty,
+    );
+    let messages = read.instrument(span.clone()).await;
+    if let Ok(messages) = &messages {
+        span.record("messages", messages.len() as u64);
+    }
+    messages
 }
 
 /// The question handler the engine calls (spec 27 slice 8, PR 331): Chat answers it.
@@ -516,6 +699,24 @@ fn slot() -> std::sync::MutexGuard<'static, Slot> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Holds the one answer slot for an answer whose first card `show` puts on screen, and only once
+/// it has shown (#582): a card refused because a key's card was replaced cancels no answer in
+/// flight, the newer card's own among them. `show` runs outside the slot's lock, since a card
+/// shown may cancel the answer it replaces.
+fn take_once_shown(
+    slot: &std::sync::Mutex<Slot>,
+    show: impl FnOnce() -> bool,
+) -> Option<std::sync::Arc<tokio::sync::Notify>> {
+    if !show() {
+        return None;
+    }
+    Some(
+        slot.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    )
+}
+
 /// The answer card closed, or a dictation replaced it: an answer still streaming stops, kept
 /// as cancelled.
 pub fn cancel_answer() {
@@ -540,7 +741,6 @@ pub async fn ask_from_voice(
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
 ) -> Result<Spoken, String> {
-    preview_on(app)?;
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
     let open = crate::runtime::open_answer_thread(app);
@@ -551,7 +751,37 @@ pub async fn ask_from_voice(
         }
         return answered.map(|_| Spoken::Answered);
     }
-    stream_into_card(app, open, None, question, from, kept).await
+    stream_into_card(app, open, None, question, from, kept, None, None).await
+}
+
+/// A summary on the answer card (spec 381, R-22): a new Chat thread tied to its mail thread,
+/// streamed as a question's answer, holding the one answer slot. `words` are what was said;
+/// `from` the dictation they were said in, whose audio moves to the thread.
+pub async fn summary_into_card(
+    app: &AppHandle,
+    words: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+    asked: crate::mail_summary::Asked,
+) -> Result<Spoken, String> {
+    stream_into_card(
+        app,
+        None,
+        None,
+        words,
+        from,
+        &Default::default(),
+        Some(asked),
+        None,
+    )
+    .await
+}
+
+/// A follow-up typed in a mail thread that the router read as a question (spec 381, R-23):
+/// answered in the page from the mail read again.
+pub async fn ask_in_thread(app: &AppHandle, thread: i64, question: &str) -> Result<i64, String> {
+    ask_in_page(app, Some(thread), None, question, None)
+        .await
+        .map(|(thread, _)| thread)
 }
 
 /// Closes an unfinished answer card when the question is dropped (Esc to the engine, or its
@@ -571,7 +801,9 @@ impl Drop for CloseIfDropped<'_> {
 
 /// Streams the answer to `question` in `thread` (or a new one) into the answer card, holding the
 /// one answer slot (review of PR 338). `except` is a turn the model does not see (⌘R's old
-/// answer, still in the thread until the new one has come).
+/// answer, still in the thread until the new one has come). `serial`: a key's card (⌘R), which
+/// must still be on screen when the Thinking card takes its place (#582); `None` otherwise.
+#[allow(clippy::too_many_arguments)]
 async fn stream_into_card(
     app: &AppHandle,
     thread: Option<i64>,
@@ -579,32 +811,43 @@ async fn stream_into_card(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
+    summary: Option<crate::mail_summary::Asked>,
+    serial: Option<u64>,
 ) -> Result<Spoken, String> {
     use crate::pill::{AnswerState, answer_card};
     use hyperme_core::chat::AnswerOutcome;
     use std::sync::atomic::{AtomicI64, Ordering};
 
+    let shown = AtomicI64::new(thread.unwrap_or(0));
+    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
+    // The key's card is checked under the lock that shows the Thinking card, and the answer in
+    // flight is cancelled only once it has shown (#582): a refused ⌘R changes nothing.
+    let Some(cancel) = take_once_shown(&IN_FLIGHT, || {
+        crate::runtime::show_question_card_for(app, card(AnswerState::Thinking), serial)
+    }) else {
+        return Err("No answer is showing".to_owned());
+    };
     *PASTE_TARGET
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
-    let shown = AtomicI64::new(thread.unwrap_or(0));
-    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
-    let cancel = slot().take();
-    crate::runtime::show_question_card(app, card(AnswerState::Thinking), false);
     let mut guard = CloseIfDropped { app, armed: true };
     let mut text = String::new();
-    let answering = answer_with(
+    let answering = answer_any(
         app,
         thread,
         except,
         question,
         from,
         None,
+        summary,
         // The thread holds the question (and the dictation's audio) from here on.
         |t| {
             shown.store(t, Ordering::Relaxed);
             kept.set();
+            // The card learns its thread at once, so ⌘O opens it rather than the newest (spec
+            // 391, R-29). The thread is known before the first word.
+            crate::runtime::show_question_card(app, card(AnswerState::Thinking), true);
         },
         |piece| {
             text.push_str(piece);
@@ -641,6 +884,9 @@ async fn stream_into_card(
         Err(message) => return Err(message),
     };
     crate::runtime::show_question_card(app, card(state), true);
+    // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
+    // thread, reads the finished turn.
+    crate::home::refresh(app, &format!("chat/{}", shown.load(Ordering::Relaxed)));
     Ok(spoken)
 }
 
@@ -653,21 +899,33 @@ pub const MAX_TURNS: usize = 20;
 pub struct InfoView {
     /// Keep chats is on; off, the page says chats are not kept (R-20).
     pub keep_chats: bool,
-    /// The answers provider and model, for Switch model.
+    /// The chat task's provider and model, for Switch model.
     pub provider: String,
     pub model: String,
+    /// The email task's, for Switch model in a mail thread (spec 560, R-26, Q-4).
+    pub email_provider: String,
+    pub email_model: String,
+}
+
+/// The Chat page's facts from the config: the chat and email tasks' models (R-26).
+fn info_view(config: &hyperme_core::config::Config) -> InfoView {
+    use hyperme_core::config::Task;
+    let chat = config.task(Task::Chat);
+    let email = config.task(Task::Email);
+    InfoView {
+        keep_chats: config.history.keep_chats,
+        provider: chat.provider,
+        model: chat.model,
+        email_provider: email.provider,
+        email_model: email.model,
+    }
 }
 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_info(app: AppHandle) -> Result<InfoView, String> {
-    preview_on(&app)?;
     let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-    Ok(InfoView {
-        keep_chats: config.history.keep_chats,
-        provider: config.answers.provider.clone(),
-        model: config.answers.model.clone(),
-    })
+    Ok(info_view(&config))
 }
 
 /// The refusal of a turn past [`MAX_TURNS`] (R-11), or none.
@@ -704,11 +962,14 @@ async fn ask_in_page(
         |t| shown.store(t, std::sync::atomic::Ordering::Relaxed),
         |piece| {
             text.push_str(piece);
-            let _ = crate::events::ChatProgress(
+            let progress = crate::events::ChatProgress(
                 shown.load(std::sync::atomic::Ordering::Relaxed),
                 text.clone(),
-            )
-            .emit_to(app, crate::home::HOME);
+            );
+            // Home's Chat, and the quick sheet's Chat tab when asked from its box (spec 391,
+            // R-23).
+            let _ = progress.clone().emit_to(app, crate::PILL);
+            let _ = progress.emit_to(app, crate::home::HOME);
         },
     );
     let result = tokio::select! {
@@ -726,7 +987,6 @@ async fn ask_in_page(
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn chat_ask(app: AppHandle, thread: Option<i64>, text: String) -> Result<i64, String> {
-    preview_on(&app)?;
     let question = text.trim();
     if question.is_empty() {
         return Err("Type a question".to_owned());
@@ -734,6 +994,11 @@ pub async fn chat_ask(app: AppHandle, thread: Option<i64>, text: String) -> Resu
     if let Some(id) = thread {
         let turns = crate::runtime::with_history(&app, |h| h.turns(id))?;
         turn_limit(turns.len())?;
+        // Spec 381 R-23, R-23b: in a mail thread the follow-up goes through the router first,
+        // with its own words only.
+        if let Some(in_mail) = crate::mail_summary::in_mail(&app, id) {
+            return crate::mail_summary::ask_typed(&app, in_mail, question).await;
+        }
     }
     ask_in_page(&app, thread, None, question, None)
         .await
@@ -749,12 +1014,16 @@ pub async fn chat_regenerate(
     thread: i64,
     model: Option<String>,
 ) -> Result<i64, String> {
-    preview_on(&app)?;
     if let Some(model) = &model {
         valid_model(model)?;
     }
     let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
     let last = turns.last().ok_or("This chat has no question")?.clone();
+    // Spec 381 R-23a: a draft's line in a mail thread is not an answer to ask again; a draft is
+    // redone from a follow-up, so Regenerate is hidden there and refused here.
+    if crate::runtime::with_history(&app, |h| h.mail_ref(thread))?.is_some() {
+        crate::mail_summary::regenerable(last.answer.as_deref())?;
+    }
     // The old answer stays until the new one has come, and the model does not see it (review
     // of PR 348); then it is taken back.
     let (thread, answered) = ask_in_page(
@@ -801,8 +1070,13 @@ fn web_link(url: &str) -> Result<&str, String> {
 /// Opens a link from an answer in the browser.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn chat_open_link(app: AppHandle, url: String) -> Result<(), String> {
-    preview_on(&app)?;
+pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Result<(), String> {
+    // Spec 381 R-27 (security review of PR 521): a mail thread's text is never a live link.
+    let mail = match thread {
+        Some(id) => crate::runtime::with_history(&app, |h| h.mail_ref(id))?,
+        None => None,
+    };
+    link_allowed(mail.is_some())?;
     let url = web_link(&url)?;
     std::process::Command::new("open")
         .arg(url)
@@ -811,12 +1085,20 @@ pub fn chat_open_link(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Whether a link from a thread may open: never from a mail thread (spec 381 R-27).
+fn link_allowed(mail: bool) -> Result<(), String> {
+    if mail {
+        Err("Links in a chat about mail do not open from HyperMe".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
 /// Stops the answer streaming, if any: the page left, or its thread is being deleted (review
 /// of PR 348).
 #[tauri::command(async)]
 #[specta::specta]
-pub fn chat_cancel(app: AppHandle) -> Result<(), String> {
-    preview_on(&app)?;
+pub fn chat_cancel() -> Result<(), String> {
     cancel_answer();
     Ok(())
 }
@@ -826,13 +1108,18 @@ pub fn chat_cancel(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_close(app: AppHandle, thread: i64) -> Result<(), String> {
-    preview_on(&app)?;
-    crate::runtime::with_history_mut(&app, |h| h.card_closed(thread))
+    crate::runtime::with_history_mut(&app, |h| h.card_closed(thread))?;
+    crate::mail_summary::prune(&app);
+    Ok(())
 }
 
-/// The answer card on screen.
-fn answer_on_screen(app: &AppHandle) -> Result<crate::pill::AnswerView, String> {
-    match crate::runtime::pill_card(app.clone()) {
+/// The answer card on screen; with a key's `serial`, only while that card is still the one on
+/// screen (#545).
+fn answer_on_screen(
+    app: &AppHandle,
+    serial: Option<u64>,
+) -> Result<crate::pill::AnswerView, String> {
+    match crate::runtime::card_for(app, serial) {
         Some(crate::pill::Card::Answer(view)) => Ok(view),
         _ => Err("No answer is showing".to_owned()),
     }
@@ -854,13 +1141,18 @@ fn inserter() -> hyperme_platform::paste::ClipboardInserter<
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_copy(app: AppHandle) -> Result<(), String> {
+    copy_answer(app, None).await
+}
+
+/// ↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn copy_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     use hyperme_core::traits::Inserter;
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, serial)?;
     if !view.done {
         return Err("The answer is still coming".to_owned());
     }
     inserter().copy(&view.text).await.map_err(|e| e.message)?;
-    crate::runtime::card_dismiss(app);
+    let _ = crate::runtime::dismiss_card(&app, serial);
     Ok(())
 }
 
@@ -870,8 +1162,13 @@ pub async fn answer_copy(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
+    paste_answer(app, None).await
+}
+
+/// ⌘↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     use hyperme_core::traits::Inserter;
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, serial)?;
     let text = match (&view.failed, view.done) {
         (Some(_), _) => view.title.clone(),
         (None, true) => view.text.clone(),
@@ -886,6 +1183,11 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
     let secure = hyperme_platform::card_keys::macos::secure_input_on();
     if !paste_allowed(target, front, secure) {
         inserter().copy(&text).await.map_err(|e| e.message)?;
+        // Only onto the card the answer came from: after the copy's wait, a key's card may have
+        // been replaced (#545).
+        if crate::runtime::card_for(&app, serial).is_none() {
+            return Ok(());
+        }
         let note = if secure {
             "Copied, not pasted: a password field has focus"
         } else {
@@ -894,17 +1196,31 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
         crate::runtime::show_question_card(&app, crate::pill::with_note(&view, note), true);
         return Ok(());
     }
-    crate::runtime::card_dismiss(app);
+    // A key whose card has gone pastes nothing (#545).
+    if !crate::runtime::dismiss_card(&app, serial) {
+        return Ok(());
+    }
     // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
     inserter().paste(&text).await.map_err(|e| e.message)
 }
 
-/// ⌘O, or "More in Chat": Home at Chat, and the card goes back into the dot (R-3).
+/// ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
+/// back into the dot; an answer still streaming keeps going into the thread (R-3; spec 391,
+/// R-29, AC-13).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn answer_open(app: AppHandle) {
-    crate::runtime::card_dismiss(app.clone());
-    crate::home::open(&app, "chat");
+    open_answer(&app, None);
+}
+
+/// ⌘O on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) fn open_answer(app: &AppHandle, serial: Option<u64>) {
+    // Handed to Home, not closed: not cancelled, not deleted with Keep chats off (review of PR
+    // 398). 0 (no answer on screen, or its thread not known yet) opens Chat at its newest
+    // thread, as before: intended. A key whose card has gone opens nothing (#545).
+    if let Some(thread) = crate::runtime::answer_to_home(app, serial) {
+        crate::home::open_thread(app, thread);
+    }
 }
 
 /// Retry on a failure card (R-24): the same question again, in the same thread, holding the
@@ -912,11 +1228,20 @@ pub fn answer_open(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, None)?;
     let thread = (view.thread != 0).then_some(view.thread);
-    stream_into_card(&app, thread, None, &view.title, None, &Default::default())
-        .await
-        .map(|_| ())
+    stream_into_card(
+        &app,
+        thread,
+        None,
+        &view.title,
+        None,
+        &Default::default(),
+        None,
+        None,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// ⌘R on the answer card (R-3): the last answer again. As on the page (review of PR 348), the
@@ -925,8 +1250,12 @@ pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
-    preview_on(&app)?;
-    let view = answer_on_screen(&app)?;
+    regenerate_answer(app, None).await
+}
+
+/// ⌘R on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn regenerate_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
+    let view = answer_on_screen(&app, serial)?;
     let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
     let last = turns.last().ok_or("This answer is not kept")?.clone();
     let spoken = stream_into_card(
@@ -936,28 +1265,17 @@ pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
         &last.question,
         None,
         &Default::default(),
+        None,
+        serial,
     )
     .await?;
     regenerated(&app, last.id, spoken == Spoken::Answered)
 }
 
 /// What failed, short enough for the card: the provider and what went wrong (R-24).
-fn short_failure(message: &str) -> String {
+pub(crate) fn short_failure(message: &str) -> String {
     let first = message.split(". ").next().unwrap_or(message);
     first.chars().take(120).collect()
-}
-
-fn preview_on(app: &AppHandle) -> Result<(), String> {
-    gate(crate::runtime::config(app).ok().as_deref())
-}
-
-/// Every Chat command and answer path refuses with the 0.2 preview off, or with no config.
-fn gate(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
-    if hyperme_core::preview::v0_2_or_off(config) {
-        Ok(())
-    } else {
-        Err("Chat is part of the 0.2 preview".to_owned())
-    }
 }
 
 #[cfg(test)]
@@ -973,6 +1291,31 @@ mod tests {
     use tokio::sync::mpsc::UnboundedSender;
 
     use super::{Setup, Threads, run_question};
+
+    /// Spec 560, R-26 (Q-4): Switch model in a mail thread offers the email task's provider and
+    /// models, in Chat the chat task's.
+    #[test]
+    fn switch_model_names_the_email_model_for_mail() {
+        use hyperme_core::config::{Task, TaskModel};
+        let mut config = Config::default();
+        config.models.insert(
+            Task::Email.key().to_owned(),
+            TaskModel {
+                provider: Some("anthropic".to_owned()),
+                model: Some("claude-haiku-5-5".to_owned()),
+                ..TaskModel::default()
+            },
+        );
+        let info = super::info_view(&config);
+        assert_eq!(
+            (info.email_provider.as_str(), info.email_model.as_str()),
+            ("anthropic", "claude-haiku-5-5")
+        );
+        assert_eq!(
+            (info.provider.as_str(), info.model.as_str()),
+            ("groq", "openai/gpt-oss-20b")
+        );
+    }
 
     impl Threads for Mutex<SqliteHistory> {
         fn ask(
@@ -1009,6 +1352,17 @@ mod tests {
             self.lock()
                 .unwrap()
                 .delete_turn(turn)
+                .map_err(|e| e.message)
+        }
+        fn tie_mail(
+            &self,
+            thread: i64,
+            mail: &hyperme_platform::history::MailRef,
+            title: &str,
+        ) -> Result<(), String> {
+            self.lock()
+                .unwrap()
+                .tie_mail(thread, mail, title)
                 .map_err(|e| e.message)
         }
     }
@@ -1077,6 +1431,7 @@ mod tests {
             rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
             context: hyperme_core::commands::stages::Context {
                 now: time::macros::datetime!(2026-11-27 12:00),
+                rules: hyperme_core::tasks::DayRules::default(),
                 time_zone: "Europe/Madrid".to_owned(),
                 app: None,
                 dictionary: String::new(),
@@ -1187,6 +1542,42 @@ mod tests {
         assert_eq!(turn.message.as_deref(), Some("Cancelled"));
     }
 
+    /// Spec 391, AC-13 (R-29), review of PR 398: a new question's thread is known before its
+    /// first word, so the "Thinking…" card sent again from that moment carries it, and ⌘O
+    /// during "Thinking…" opens that thread rather than the newest.
+    #[test]
+    fn the_thread_is_known_before_the_first_word() {
+        use crate::pill::{AnswerState, Card, answer_card};
+        let threads = store("thread-first");
+        let log = std::cell::RefCell::new(Vec::new());
+        let (thread, _) = tauri::async_runtime::block_on(run_question(
+            &threads,
+            || setup(Fake::Answers("Lima.")),
+            None,
+            None,
+            "Capital of Peru?",
+            None,
+            &NoTools,
+            |t| log.borrow_mut().push(format!("thread {t}")),
+            |piece| log.borrow_mut().push(format!("text {piece}")),
+        ))
+        .unwrap();
+        assert_eq!(
+            log.into_inner(),
+            [format!("thread {thread}"), "text Lima.".to_owned()]
+        );
+        let Card::Answer(thinking) = answer_card(thread, "Capital of Peru?", AnswerState::Thinking)
+        else {
+            panic!()
+        };
+        assert!(thinking.thread > 0);
+        let sections = crate::home::sections(false, false);
+        assert_eq!(
+            crate::home::thread_hash(thinking.thread, &sections),
+            format!("chat/{thread}")
+        );
+    }
+
     /// Review of PR 328: the thread says what failed and who, never the provider's error body.
     #[test]
     fn the_thread_never_keeps_the_error_body() {
@@ -1229,6 +1620,42 @@ mod tests {
                 .await
                 .is_ok(),
             "done(first) left the second's slot alone"
+        );
+    }
+
+    /// #582, AC-2: ⌘R whose answer card was replaced before its Thinking card could show (the
+    /// show is refused) cancels no answer in flight, the newer card's own among them; a card
+    /// that shows takes the slot from the answer before it, and only after it has shown.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_card_cancels_no_answer() {
+        let slot = Mutex::new(super::Slot::default());
+        let newer = slot.lock().unwrap().take();
+        let holds_newer = || {
+            slot.lock()
+                .unwrap()
+                .current
+                .as_ref()
+                .is_some_and(|c| std::sync::Arc::ptr_eq(c, &newer))
+        };
+        assert!(super::take_once_shown(&slot, || false).is_none());
+        assert!(holds_newer(), "a refused card leaves the slot alone");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), newer.notified())
+                .await
+                .is_err(),
+            "the newer answer streams on"
+        );
+        let mine = super::take_once_shown(&slot, || {
+            assert!(holds_newer(), "the card shows before the slot is taken");
+            true
+        });
+        assert!(mine.is_some());
+        assert!(!holds_newer());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), newer.notified())
+                .await
+                .is_ok(),
+            "the answer before it was cancelled"
         );
     }
 
@@ -1298,6 +1725,300 @@ mod tests {
         assert_eq!(many[0].question, "Q22");
     }
 
+    /// A model that records each request and the tools it was offered, and answers `text`.
+    struct Recording {
+        text: &'static str,
+        seen: Mutex<Vec<(Vec<Message>, usize)>>,
+    }
+
+    impl AnswerModel for &Recording {
+        fn model(&self) -> &str {
+            "recording"
+        }
+        async fn stream(
+            &self,
+            messages: &[Message],
+            tools: &[&Tool],
+            events: UnboundedSender<AnswerEvent>,
+        ) -> Result<(), Error> {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((messages.to_vec(), tools.len()));
+            let _ = events.send(AnswerEvent::Text(self.text.to_owned()));
+            Ok(())
+        }
+    }
+
+    fn recording_setup(model: &Recording) -> Result<Setup<&Recording>, String> {
+        let base = setup(Fake::Hangs)?;
+        Ok(Setup {
+            model,
+            provider: base.provider,
+            rows: base.rows,
+            context: base.context,
+            deadline: base.deadline,
+            idle: base.idle,
+        })
+    }
+
+    fn alex() -> hyperme_platform::history::MailRef {
+        hyperme_platform::history::MailRef {
+            account: "google:personal".to_owned(),
+            thread: "t-1042".to_owned(),
+        }
+    }
+
+    fn thread_read() -> Vec<hyperme_core::sync::ThreadMessage> {
+        vec![hyperme_core::sync::ThreadMessage {
+            id: Some("m-2".to_owned()),
+            sender: "Alex Rivera <alex@example.test>".to_owned(),
+            subject: Some("Invoice 1042".to_owned()),
+            body: "Could you pay by Friday? quillfeather-body".to_owned(),
+            ..Default::default()
+        }]
+    }
+
+    fn mail_turn<'a>(
+        kind: hyperme_core::mail::summary::Kind,
+        tie: bool,
+        read: Result<Vec<hyperme_core::sync::ThreadMessage>, String>,
+        reads: &'a std::sync::atomic::AtomicUsize,
+    ) -> super::MailTurn<'a> {
+        super::MailTurn {
+            kind,
+            tie: tie.then(|| (alex(), "Alex Rivera · Invoice 1042".to_owned())),
+            read: Box::pin(async move {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                read
+            }),
+            today: time::macros::date!(2026 - 12 - 05),
+        }
+    }
+
+    /// Spec 381 AC-14, AC-15 (R-22, R-23, R-25): a summary's turn is kept in a new thread tied
+    /// to its mail thread with the sender and subject; the request holds the thread read,
+    /// wrapped, and offers no tool even with a day word; a follow-up reads the thread again and
+    /// sends the earlier turns as data and its own words apart.
+    #[test]
+    fn spec381_mail_turns_read_the_thread_and_offer_no_tools() {
+        use hyperme_core::mail::summary::Kind;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let threads = store("mail-turns");
+        let model = Recording {
+            text: "Alex asks you to pay invoice 1042 by Friday.",
+            seen: Mutex::default(),
+        };
+        let reads = AtomicUsize::new(0);
+        let (thread, outcome) = tauri::async_runtime::block_on(super::run_turn(
+            &threads,
+            || recording_setup(&model),
+            None,
+            None,
+            "summarize the mail from Alex tomorrow",
+            None,
+            &NoTools,
+            Some(mail_turn(Kind::Summary, true, Ok(thread_read()), &reads)),
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            hyperme_core::chat::AnswerOutcome::Answered { .. }
+        ));
+        {
+            let store = threads.lock().unwrap();
+            assert_eq!(store.mail_ref(thread).unwrap(), Some(alex()));
+            let row = &store.threads(None, 10).unwrap()[0];
+            assert_eq!(row.title.as_deref(), Some("Alex Rivera · Invoice 1042"));
+            let turn = &store.turns(thread).unwrap()[0];
+            assert_eq!(
+                turn.answer.as_deref(),
+                Some("Alex asks you to pay invoice 1042 by Friday.")
+            );
+        }
+        let (request, tools) = model.seen.lock().unwrap()[0].clone();
+        assert_eq!(tools, 0, "no tool, whatever the words");
+        let user = format!("{request:?}");
+        assert!(user.contains("<untrusted_mail_") && user.contains("quillfeather-body"));
+
+        // A follow-up: the thread read again, the earlier turns as data, the words apart.
+        let (_, outcome) = tauri::async_runtime::block_on(super::run_turn(
+            &threads,
+            || recording_setup(&model),
+            Some(thread),
+            None,
+            "what date did she ask for?",
+            None,
+            &NoTools,
+            Some(mail_turn(Kind::FollowUp, false, Ok(thread_read()), &reads)),
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            hyperme_core::chat::AnswerOutcome::Answered { .. }
+        ));
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "read again per turn");
+        let (request, tools) = model.seen.lock().unwrap()[1].clone();
+        assert_eq!(tools, 0);
+        let text = format!("{request:?}");
+        assert!(text.contains("<untrusted_turns_"), "earlier turns as data");
+        assert!(text.contains("<user_words_") && text.contains("what date did she ask for?"));
+        assert!(text.contains("quillfeather-body"), "the mail read again");
+    }
+
+    /// Spec 381 AC-17 (R-14, R-30): a failed read keeps the question and a line without mail
+    /// words, and asks no model.
+    #[test]
+    fn spec381_a_failed_read_keeps_the_question_and_asks_no_model() {
+        use hyperme_core::mail::summary::Kind;
+        let threads = store("mail-read-fails");
+        let model = Recording {
+            text: "never",
+            seen: Mutex::default(),
+        };
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let (thread, outcome) = tauri::async_runtime::block_on(super::run_turn(
+            &threads,
+            || recording_setup(&model),
+            None,
+            None,
+            "summarize the mail from Alex",
+            None,
+            &NoTools,
+            Some(mail_turn(
+                Kind::Summary,
+                true,
+                Err("Couldn't read the thread".to_owned()),
+                &reads,
+            )),
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            hyperme_core::chat::AnswerOutcome::Failed(_)
+        ));
+        assert!(model.seen.lock().unwrap().is_empty());
+        let store = threads.lock().unwrap();
+        let turn = &store.turns(thread).unwrap()[0];
+        assert_eq!(turn.state, TurnState::Failed);
+        assert_eq!(turn.message.as_deref(), Some("Couldn't read the thread"));
+    }
+
+    /// A model that fails with a provider's body holding a marker word.
+    struct FailsWithBody;
+
+    impl AnswerModel for &FailsWithBody {
+        fn model(&self) -> &str {
+            "fails"
+        }
+        async fn stream(
+            &self,
+            _: &[Message],
+            _: &[&Tool],
+            _: UnboundedSender<AnswerEvent>,
+        ) -> Result<(), Error> {
+            Err(Error {
+                kind: ErrorKind::Other,
+                message: "groq: HTTP 400: {\"error\": \"quillfeather-7731 in your request\"}"
+                    .to_owned(),
+            })
+        }
+    }
+
+    /// Spec 381 AC-17 (R-30, R-32; security review of PR 521): a provider's failure on a mail
+    /// turn leaves no word of its body in the turn's message or in what the command log keeps
+    /// ("No summary: …", from `short_failure`).
+    #[test]
+    fn spec381_a_provider_body_never_reaches_the_turn_or_the_log() {
+        use hyperme_core::mail::summary::Kind;
+        let threads = store("mail-provider-body");
+        let model = FailsWithBody;
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let (thread, outcome) = tauri::async_runtime::block_on(super::run_turn(
+            &threads,
+            || {
+                let base = setup(Fake::Hangs)?;
+                Ok(Setup {
+                    model: &model,
+                    provider: base.provider,
+                    rows: base.rows,
+                    context: base.context,
+                    deadline: base.deadline,
+                    idle: base.idle,
+                })
+            },
+            None,
+            None,
+            "summarize the mail from Alex",
+            None,
+            &NoTools,
+            Some(mail_turn(Kind::Summary, true, Ok(thread_read()), &reads)),
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        let hyperme_core::chat::AnswerOutcome::Failed(error) = outcome else {
+            panic!("a failure");
+        };
+        let logged = format!("No summary: {}", super::short_failure(&error.message));
+        assert!(!logged.contains("quillfeather"), "{logged}");
+        let store = threads.lock().unwrap();
+        let message = store.turns(thread).unwrap()[0].message.clone().unwrap();
+        assert!(!message.contains("quillfeather"), "{message}");
+    }
+
+    /// Spec 381 R-27 (security review of PR 521): turns carry their thread's mail tie, and a
+    /// link never opens from a mail thread.
+    #[test]
+    fn spec381_mail_turns_are_marked_and_their_links_refused() {
+        let threads = store("mail-flag");
+        let (thread, _) = threads
+            .lock()
+            .unwrap()
+            .ask(None, "summarize the mail from Alex", None)
+            .unwrap();
+        let turns = threads.lock().unwrap().turns(thread).unwrap();
+        assert!(
+            super::with_mail_flag(turns.clone(), true)
+                .iter()
+                .all(|t| t.mail)
+        );
+        assert!(super::with_mail_flag(turns, false).iter().all(|t| !t.mail));
+        assert!(super::link_allowed(true).is_err());
+        assert!(super::link_allowed(false).is_ok());
+    }
+
+    /// Spec 381 AC-1 (R-1): a question with no mail turn takes the 0.2 path unchanged: the
+    /// thread is no mail thread and the day word still offers `day_context`.
+    #[test]
+    fn spec381_a_plain_question_is_unchanged() {
+        let threads = store("plain-unchanged");
+        let model = Recording {
+            text: "Lima.",
+            seen: Mutex::default(),
+        };
+        let (thread, _) = tauri::async_runtime::block_on(run_question(
+            &threads,
+            || recording_setup(&model),
+            None,
+            None,
+            "what do I have tomorrow?",
+            None,
+            &NoTools,
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        assert_eq!(threads.lock().unwrap().mail_ref(thread).unwrap(), None);
+        assert_eq!(model.seen.lock().unwrap()[0].1, 1, "day_context offered");
+    }
+
     /// Spec 271, AC-6 (R-11): a thread takes up to 20 turns; the 21st is refused with the line.
     #[test]
     fn the_twenty_first_turn_is_refused() {
@@ -1306,20 +2027,6 @@ mod tests {
             super::turn_limit(20).unwrap_err(),
             "Start a new question to keep going"
         );
-    }
-
-    /// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): off by default, on when set; a
-    /// config that does not load counts as off.
-    #[test]
-    fn chat_refuses_without_the_preview() {
-        let mut config = Config::default();
-        assert_eq!(
-            super::gate(Some(&config)).unwrap_err(),
-            "Chat is part of the 0.2 preview"
-        );
-        assert!(super::gate(None).is_err());
-        config.preview.v0_2 = true;
-        assert!(super::gate(Some(&config)).is_ok());
     }
 }
 
@@ -1331,7 +2038,6 @@ pub fn chat_threads(
     before: Option<(i64, i64)>,
     limit: usize,
 ) -> Result<Vec<ThreadView>, String> {
-    preview_on(&app)?;
     crate::runtime::with_history(&app, |h| h.threads(before, limit.min(MAX_LIMIT)))
         .map(|threads| threads.into_iter().map(ThreadView::from).collect())
 }
@@ -1345,7 +2051,6 @@ pub fn chat_search(
     before: Option<(i64, i64)>,
     limit: usize,
 ) -> Result<Vec<ThreadView>, String> {
-    preview_on(&app)?;
     crate::runtime::with_history(&app, |h| {
         h.search_threads(&query, before, limit.min(MAX_LIMIT))
     })
@@ -1356,26 +2061,38 @@ pub fn chat_search(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> {
-    preview_on(&app)?;
-    crate::runtime::with_history(&app, |h| h.turns(thread))
-        .map(|turns| turns.into_iter().map(TurnView::from).collect())
+    crate::runtime::with_history(&app, |h| Ok((h.turns(thread)?, h.mail_ref(thread)?)))
+        .map(|(turns, mail)| with_mail_flag(turns, mail.is_some()))
+}
+
+/// Each turn marked with its thread's mail tie (spec 381 R-27).
+fn with_mail_flag(turns: Vec<Turn>, mail: bool) -> Vec<TurnView> {
+    turns
+        .into_iter()
+        .map(|t| TurnView {
+            mail,
+            ..TurnView::from(t)
+        })
+        .collect()
 }
 
 /// Deletes a thread with its turns and audio (R-12, R-21).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
-    preview_on(&app)?;
     // An answer streaming into it stops first, so it never writes into a deleted thread.
     cancel_answer();
-    crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))
+    crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))?;
+    crate::mail_summary::prune(&app);
+    Ok(())
 }
 
 /// **Clear chats**: every thread and its audio; dictations stay (R-19a).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_clear(app: AppHandle) -> Result<(), String> {
-    preview_on(&app)?;
     cancel_answer();
-    crate::runtime::with_history_mut(&app, |h| h.clear_chats())
+    crate::runtime::with_history_mut(&app, |h| h.clear_chats())?;
+    crate::mail_summary::prune(&app);
+    Ok(())
 }

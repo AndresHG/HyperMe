@@ -49,6 +49,7 @@ fn ready_sources() -> Sources {
         mail_to_answer: Part::Ready(0),
         proposals: 0,
         yesterday: None,
+        mail: None,
     }
 }
 
@@ -115,6 +116,7 @@ fn parts_that_need_a_sync_are_pending_until_it_returns() {
         mail_to_answer: Part::Pending,
         proposals: 2,
         yesterday: None,
+        mail: None,
     };
     let card = morning(&snapshot, &now(), &pending);
     assert_eq!(card.meetings, Part::Pending);
@@ -226,11 +228,55 @@ fn items_after_the_morning_card_are_new_until_today_is_seen() {
     };
     assert!(new_ids(&seen).is_empty(), "seen: no longer new");
 
+    // With no card today, Day start decides (owner, 5 December 2026, "Since you last looked"):
+    // all four arrived after it.
     let no_card = Now {
         morning_shown_ms: None,
         ..now()
     };
-    assert!(new_ids(&no_card).is_empty());
+    let mut ids = new_ids(&no_card);
+    ids.sort();
+    assert_eq!(ids, vec![1, 2, 4]);
+}
+
+/// R-21, amended (owner, 5 December 2026, picked "Since you last looked"): with no morning card
+/// today, as on a weekend, a task captured today is new until Today is looked at; what arrived
+/// before Day start is not.
+#[test]
+fn with_no_morning_card_items_since_the_last_look_are_new() {
+    let mut yesterday = planned(1, "Captured yesterday");
+    yesterday.created_at = BEGAN - 1;
+    let mut today_task = planned(2, "Check the mark");
+    today_task.created_at = BEGAN + 60_000;
+    let snapshot = vec![yesterday, today_task];
+    let new_ids = |n: &Now| -> Vec<TaskId> {
+        today(&snapshot, n)
+            .lines
+            .iter()
+            .filter(|l| l.new)
+            .map(|l| l.id)
+            .collect()
+    };
+    let weekend = Now {
+        morning_shown_ms: None,
+        ..now()
+    };
+    assert_eq!(new_ids(&weekend), vec![2]);
+    let looked = Now {
+        today_seen_ms: Some(BEGAN + 120_000),
+        ..weekend
+    };
+    assert!(new_ids(&looked).is_empty(), "looked at: no longer new");
+    let mut later = planned(3, "Added after the look");
+    later.created_at = BEGAN + 180_000;
+    let snapshot = [snapshot, vec![later]].concat();
+    let ids: Vec<TaskId> = today(&snapshot, &looked)
+        .lines
+        .iter()
+        .filter(|l| l.new)
+        .map(|l| l.id)
+        .collect();
+    assert_eq!(ids, vec![3]);
 }
 
 /// R-10, design.md: Today holds the lines to do now, the tasks waiting on a blocker with its

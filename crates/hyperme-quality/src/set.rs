@@ -81,7 +81,9 @@ pub const SYNTHETIC: &str = "SYNTHETIC";
 
 fn is_text_set(dir: &Path) -> bool {
     dir.join(SYNTHETIC).is_file()
-        && (dir.join("raw.json").is_file() || dir.join("edits.json").is_file())
+        && ["raw.json", "edits.json", "threads.json"]
+            .iter()
+            .any(|name| dir.join(name).is_file())
 }
 
 /// A WAV file of mono PCM16 at 24 kHz, like the history's.

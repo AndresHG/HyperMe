@@ -46,7 +46,7 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
     let header = format!("[{section}]");
     // A section added after the file was written (`[preview]`): it goes at the end, and the
     // parse below refuses a section that is not one at all.
-    if !lines.iter().any(|l| l.trim() == header) {
+    if !lines.iter().any(|l| is_header(l, section)) {
         while lines.last().is_some_and(|l| l.trim().is_empty()) {
             lines.pop();
         }
@@ -54,7 +54,7 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
     }
     let start = lines
         .iter()
-        .position(|l| l.trim() == header)
+        .position(|l| is_header(l, section))
         .ok_or_else(|| unknown(format!("there is no [{section}] section")))?;
     let end = lines[start + 1..]
         .iter()
@@ -115,14 +115,13 @@ const PROVIDER_OVERRIDES: &[&str] = &[
 ];
 
 /// A TOML string, quoted and escaped.
-fn quoted(value: &str) -> String {
+pub(super) fn quoted(value: &str) -> String {
     toml::Value::String(value.to_owned()).to_string()
 }
 
 /// The body of `[section]`: the first line after the header and the line after the last.
-fn section_body(lines: &[String], section: &str) -> Option<(usize, usize)> {
-    let header = format!("[{section}]");
-    let start = lines.iter().position(|l| l.trim() == header)? + 1;
+pub(super) fn section_body(lines: &[String], section: &str) -> Option<(usize, usize)> {
+    let start = lines.iter().position(|l| is_header(l, section))? + 1;
     let end = lines[start..]
         .iter()
         .position(|l| l.trim_start().starts_with('['))
@@ -130,8 +129,15 @@ fn section_body(lines: &[String], section: &str) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
+/// Whether `line` is the `[section]` header, with any spaces and trailing comment
+/// (`[commands]  # mine`).
+fn is_header(line: &str, section: &str) -> bool {
+    let line = line.split_once('#').map_or(line, |(before, _)| before);
+    line.trim() == format!("[{section}]")
+}
+
 /// Whether `line` sets `key`, as `key = ...`.
-fn sets(line: &str, key: &str) -> bool {
+pub(super) fn sets(line: &str, key: &str) -> bool {
     line.trim_start()
         .strip_prefix(key)
         .is_some_and(|rest| rest.trim_start().starts_with('='))
@@ -189,21 +195,19 @@ fn choose(
     effort: Option<&str>,
 ) -> Result<String, ConfigError> {
     let path = Path::new("config.toml");
-    // A file from before voice commands has no `[commands]` section: choosing the Commands
-    // model adds one, whose other keys take the defaults (spec 27, R-25).
-    let with_section;
-    let text = if role == Role::Commands
-        && section_body(
-            &text.lines().map(str::to_owned).collect::<Vec<_>>(),
-            "commands",
-        )
-        .is_none()
-    {
-        with_section = format!("{}\n\n[commands]\n", text.trim_end());
-        with_section.as_str()
-    } else {
-        text
-    };
+    if role == Role::Commands {
+        // Spec 560, R-51: the Commands row edits the commands task's own model.
+        let config = Config::parse(text, path)?;
+        let current = config.task(Task::Commands);
+        // No level stays none (the provider decides); a level stays when the new model takes
+        // it, else becomes the model's first.
+        let level = match (effort, current.reasoning.as_deref()) {
+            (Some(level), _) => Some(level.to_owned()),
+            (None, None) => None,
+            (None, Some(level)) => config.fitting_level(provider, model, Some(level)),
+        };
+        return choose_task_model(text, Task::Commands, provider, model, level.as_deref());
+    }
     let config = Config::parse(text, path)?;
     let (current, current_effort) = match role {
         Role::Speech => (&config.speech.provider, None),
@@ -211,10 +215,7 @@ fn choose(
             &config.cleanup.provider,
             Some(config.cleanup.reasoning_effort.as_str()),
         ),
-        Role::Commands => (
-            &config.commands.provider,
-            Some(config.commands.reasoning_effort.as_str()),
-        ),
+        Role::Commands => unreachable!("handled above"),
     };
     let same_provider = current == provider;
     let section = role.section();
@@ -250,6 +251,102 @@ fn choose(
     }
     let out = joined(&lines, text);
     Config::parse(&out, path)?;
+    Ok(out)
+}
+
+/// Sets a task's own model, `[models.<task>]`, to `provider`, `model` and `reasoning` (an
+/// override without a level sends none, so the provider decides: R-21b), adding the section at
+/// the end
+/// when the file has none (spec 560, R-51). A change of provider comments out the section's
+/// endpoint. The result is validated, so a provider or level the model cannot take is refused
+/// and nothing changes.
+pub fn choose_task_model(
+    text: &str,
+    task: Task,
+    provider: &str,
+    model: &str,
+    reasoning: Option<&str>,
+) -> Result<String, ConfigError> {
+    let path = Path::new("config.toml");
+    let section = task.section();
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let found = section_body(&lines, &section);
+    match found {
+        Some(range) => {
+            let config = Config::parse(text, path)?;
+            let current = config
+                .models
+                .get(task.key())
+                .and_then(|m| m.provider.clone());
+            for line in &mut lines[range.0..range.1] {
+                let stale = sets(line, "endpoint") && current.as_deref() != Some(provider);
+                if stale || (reasoning.is_none() && sets(line, "reasoning")) {
+                    *line = format!("# {}", line.trim_start());
+                }
+            }
+            // The section's bounds again before each, since a new line moves its end.
+            let mut set = |key: &str, value: &str| {
+                if let Some(range) = section_body(&lines, &section) {
+                    put(&mut lines, range, key, quoted(value));
+                }
+            };
+            if let Some(level) = reasoning {
+                set("reasoning", level);
+            }
+            set("model", model);
+            set("provider", provider);
+        }
+        None => {
+            while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                lines.pop();
+            }
+            lines.extend([
+                String::new(),
+                format!("[{section}]"),
+                format!("provider = {}", quoted(provider)),
+                format!("model = {}", quoted(model)),
+            ]);
+            if let Some(level) = reasoning {
+                lines.push(format!("reasoning = {}", quoted(level)));
+            }
+        }
+    }
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') || found.is_none() {
+        out.push('\n');
+    }
+    Config::parse(&out, path)?;
+    Ok(out)
+}
+
+/// Sets the reasoning level of the model `task` uses, as Settings' effort menu does: in its own
+/// section, which is added with the model it uses now when the file has none (spec 560, R-51).
+pub fn set_task_reasoning(text: &str, task: Task, reasoning: &str) -> Result<String, ConfigError> {
+    let config = Config::parse(text, Path::new("config.toml"))?;
+    let current = config.task(task);
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let out = choose_task_model(
+        text,
+        task,
+        &current.provider,
+        &current.model,
+        Some(reasoning),
+    )?;
+    // A new section keeps the endpoint the task used, which it would not take from the default
+    // (R-21c).
+    let catalogue = config
+        .provider(&current.provider)
+        .map(|p| p.endpoint.as_str());
+    if section_body(&lines, &task.section()).is_none()
+        && catalogue != Some(current.endpoint.as_str())
+    {
+        return set_value(
+            &out,
+            &task.section(),
+            "endpoint",
+            &quoted(&current.endpoint),
+        );
+    }
     Ok(out)
 }
 
@@ -303,14 +400,14 @@ pub fn reset_to_recommended(text: &str) -> Result<String, ConfigError> {
     let (provider, model) = Config::recommended(Role::Cleanup);
     let effort = defaults().cleanup.reasoning_effort.as_str();
     let text = choose(&text, Role::Cleanup, provider, model, true, Some(effort))?;
-    // The Commands row is a 0.2 surface: with the preview off, Reset writes exactly what 0.1 did
-    // (review of PR 360).
-    if !crate::preview::v0_2(&Config::parse(&text, Path::new("config.toml"))?) {
+    // Spec 560: a task's own model goes back to the default's; a file without one keeps none.
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    if section_body(&lines, &Task::Commands.section()).is_none() {
         return Ok(text);
     }
     let (provider, model) = Config::recommended(Role::Commands);
-    let effort = defaults().commands.reasoning_effort.as_str();
-    choose(&text, Role::Commands, provider, model, true, Some(effort))
+    let level = defaults().models[DEFAULT_MODEL].reasoning.as_deref();
+    choose_task_model(&text, Task::Commands, provider, model, level)
 }
 
 /// Adds a cleanup provider at `endpoint` speaking the OpenAI-compatible protocol, as Settings'

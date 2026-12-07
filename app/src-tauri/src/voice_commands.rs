@@ -6,19 +6,24 @@
 //!   choice card (1 to 3) when a name fits several tasks, or a best-guess card (↵) when the
 //!   keyword came late (R-13, R-15, R-23, R-24);
 //! - a ticket leaves its preview card; ↵ makes the one write through `run_ticket` (R-16);
-//! - a question goes back to the engine for the question handler; anything else is pasted.
+//! - a question goes back to the engine for the question handler;
+//! - anything else, words the model read as dictation or whose answer was refused, shows the
+//!   "didn't understand" card: ↵ tries again, Paste as text (⌘↵) pastes only on a click. Words
+//!   routed by the name or the command key are never pasted on their own (owner, 5 December
+//!   2026; R-23 as amended).
 //!
 //! The card is shown once the dictation is idle (the runtime's status loop), and its keys come
-//! from card keys; every card also works by click. Behind the 0.2 preview switch: the engine
-//! gets this handler only with the switch on.
+//! from card keys; every card also works by click.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hyperme_core::commands::event::CREATE_EVENT;
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
-use hyperme_core::commands::keywords::{KeywordTable, Stage1};
+use hyperme_core::commands::keywords::{self, KeywordTable, Stage1};
+use hyperme_core::commands::similar::{self, SimilarIssue, SimilarSearch};
 use hyperme_core::commands::stages::{Context, Stages, Understood};
 use hyperme_core::commands::task_actions::{
     self, Applied, Change, Pick, Plan, PlanError, Question, Undo, UndoError,
@@ -32,12 +37,17 @@ use tauri::AppHandle;
 
 use crate::pill::{CommandStep, CommandView};
 
-/// The command handler the engine is given while the 0.2 preview switch is on.
+/// The command handler the engine is given.
 pub struct AppCommands(pub AppHandle);
 
 impl CommandHandler for AppCommands {
     fn run(&self, command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>> {
         Box::pin(run(self.0.clone(), command))
+    }
+
+    /// Spec 381 R-23: a mail thread's answer card is on screen.
+    fn in_mail_thread(&self) -> bool {
+        crate::mail_summary::open_in_mail(&self.0).is_some()
     }
 }
 
@@ -67,14 +77,25 @@ pub struct Said {
     pub trace_key: Option<u64>,
     /// The row a Retry from the page retried.
     pub retry_of: Option<i64>,
+    /// The tracker account a ticket ↵ made went to, so the next ticket with no tracker named
+    /// goes there too (spec 382 R-16b).
+    pub account: Option<String>,
 }
 
 impl Said {
     /// What was said in `command`, before anything is understood of it.
     fn of(command: &Command) -> Said {
+        Said::of_said(
+            command,
+            hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
+        )
+    }
+
+    /// As [`of`](Self::of), said into the process `pid`.
+    fn of_said(command: &Command, pid: Option<i32>) -> Said {
         Said {
             words: command.words.clone(),
-            pid: hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
+            pid,
             dictation: command.dictation,
             tool: String::new(),
             text: command.text.clone(),
@@ -86,6 +107,7 @@ impl Said {
             link: None,
             trace_key: command.trace_key,
             retry_of: None,
+            account: None,
         }
     }
 
@@ -110,12 +132,15 @@ impl Said {
 }
 
 /// A tool's plain label on the Commands page.
-fn label_of(tool: &str) -> &'static str {
+pub(crate) fn label_of(tool: &str) -> &'static str {
     match tool {
         "add_tasks" => "Task",
         "update_task" => "Task change",
         "finish_task" => "Task done",
         CREATE_TICKET => "Ticket",
+        CREATE_EVENT => "Event",
+        hyperme_core::mail::summary::SUMMARIZE_MAIL => "Mail summary",
+        hyperme_core::mail::summary::DRAFT_REPLY => "Draft reply",
         _ => "Command",
     }
 }
@@ -152,7 +177,11 @@ impl End {
 /// The command log's row for a command that ended `end` (#284). `undo` is kept only for a
 /// command still done: a ⌘Z on its card ends it Undone, with no record, so the Commands page
 /// can never undo it again.
-fn log_row(end: End, said: &Said, undo: Option<Undo>) -> hyperme_platform::history::NewCommand {
+pub(crate) fn log_row(
+    end: End,
+    said: &Said,
+    undo: Option<Undo>,
+) -> hyperme_platform::history::NewCommand {
     let undo = undo
         .filter(|_| matches!(end, End::Done | End::Confirmed))
         .and_then(|u| serde_json::to_string(&u).ok());
@@ -172,6 +201,7 @@ fn log_row(end: End, said: &Said, undo: Option<Undo>) -> hyperme_platform::histo
         undo,
         trace_key: said.trace_key.map(|k| k as i64),
         retry_of: said.retry_of,
+        account: said.account.clone(),
     }
 }
 
@@ -205,6 +235,8 @@ pub fn discards_words(step: &Step) -> bool {
 /// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
 /// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {
+    // Spec 381 R-24: Esc on a draft asked in Chat leaves "Draft dropped" in its thread.
+    crate::mail_summary::dropped(app, &step);
     let_go(app, step);
 }
 
@@ -220,6 +252,24 @@ impl Ends for AppHandle {
     }
     fn finish(&self, said: &Said) {
         finished(self, said);
+    }
+}
+
+/// Where a command's task writes go, and who hears that Today changed: the app, or a test's
+/// fake.
+trait TaskWrites: Ends {
+    fn tasks(&self) -> Result<(Arc<SqliteTaskStore>, hyperme_core::tasks::DayRules), String>;
+    /// Today's tasks changed: Home, its dot and the mark on Hyper follow (spec 391, R-12; spec
+    /// 92, R-21).
+    fn today_changed(&self);
+}
+
+impl TaskWrites for AppHandle {
+    fn tasks(&self) -> Result<(Arc<SqliteTaskStore>, hyperme_core::tasks::DayRules), String> {
+        crate::tasks::state(self)
+    }
+    fn today_changed(&self) {
+        crate::tasks::today_changed(self);
     }
 }
 
@@ -244,8 +294,17 @@ fn let_go(ends: &impl Ends, step: Step) {
         | Step::Offline { said, .. }
         | Step::Choose { said, .. }
         | Step::Confirm { said, .. }
-        | Step::Ticket { said, .. } => ends.end(End::Dropped, &said, None),
-        Step::Notice(_) => {}
+        | Step::Ticket { said, .. }
+        | Step::Unclear { said, .. } => ends.end(End::Dropped, &said, None),
+        Step::Mail {
+            step,
+            said: Some(said),
+        } => ends.end(crate::mail_draft::end_when_let_go(&step), &said, None),
+        Step::Event {
+            step,
+            said: Some(said),
+        } => ends.end(crate::event_card::end_when_let_go(&step), &said, None),
+        Step::Notice(_) | Step::Mail { said: None, .. } | Step::Event { said: None, .. } => {}
     }
 }
 
@@ -278,14 +337,34 @@ pub enum Step {
     },
     /// Undone: ↵ pastes the words as text (R-15).
     Undone { said: Said },
+    /// Not understood (R-23 as amended 5 December 2026): ↵ tries again with a fresh model call,
+    /// Paste as text (⌘↵) pastes the words only when asked, Esc or the card going drops it.
+    Unclear { command: Command, said: Said },
     /// A line to read; with no History entry to keep them, the words for Paste as text (R-20).
     Notice(Option<Said>),
+    /// Draft on a mail (spec 381 slice 4): its own steps, on the same card. `said` is `None`
+    /// once the command has ended (the draft saved).
+    Mail {
+        step: crate::mail_draft::Step,
+        said: Option<Said>,
+    },
+    /// An event for the calendar (spec 232 slice B4): its preview, done and offline steps, on
+    /// the ticket path's card. `said` is `None` once the command has ended (the event added).
+    Event {
+        step: crate::event_card::Step,
+        said: Option<Said>,
+    },
 }
 
 impl Step {
     /// Whether the runtime runs this step before any card shows.
     pub fn runs_first(&self) -> bool {
-        matches!(self, Step::Apply { .. } | Step::Offline { .. })
+        match self {
+            Step::Apply { .. } | Step::Offline { .. } => true,
+            // Spec 381 slice 5: a summary, and a draft asked in Chat.
+            Step::Mail { step, .. } => step.runs_first(),
+            _ => false,
+        }
     }
 
     /// What was said, when the step still carries it.
@@ -297,15 +376,25 @@ impl Step {
             | Step::Confirm { said, .. }
             | Step::Ticket { said, .. }
             | Step::Done { said, .. }
-            | Step::Undone { said } => Some(said),
-            Step::Notice(said) => said.as_ref(),
+            | Step::Undone { said }
+            | Step::Unclear { said, .. } => Some(said),
+            Step::Notice(said) | Step::Mail { said, .. } | Step::Event { said, .. } => {
+                said.as_ref()
+            }
         }
     }
 }
 
 /// The words, when no History entry keeps them: then a card offers Paste as text (R-20, R-21).
-fn unkept(said: Option<&Said>) -> Option<Said> {
-    said.filter(|s| s.dictation.is_none()).cloned()
+/// A button's command (Draft on a mail, spec 381) has no words to paste.
+pub(crate) fn unkept(said: Option<&Said>) -> Option<Said> {
+    said.filter(|s| s.dictation.is_none() && !s.words.is_empty())
+        .cloned()
+}
+
+/// Whether no History entry keeps `said`'s words, so its card offers Paste as text.
+pub(crate) fn words_unkept(said: &Said) -> bool {
+    unkept(Some(said)).is_some()
 }
 
 /// How long the done card offers ⌘Z (spec 92, T-3).
@@ -365,8 +454,8 @@ async fn run(app: AppHandle, command: Command) -> Ran {
     let result = work_out(&app, &command, &mut pending.said).await;
     pending.disarm();
     let said = &pending.said;
-    match result {
-        Ok(Some((step, card))) => {
+    match spoken(result, &command, said) {
+        Ok((step, card)) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
                 ended(&app, End::Failed, said, None);
@@ -374,7 +463,6 @@ async fn run(app: AppHandle, command: Command) -> Ran {
             crate::runtime::set_command(&app, step, card);
             Ran::Taken
         }
-        Ok(None) => Ran::Paste,
         Err(Handed::Question) => Ran::Question,
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
@@ -388,10 +476,28 @@ async fn run(app: AppHandle, command: Command) -> Ran {
     }
 }
 
+/// What a spoken command's answer comes to: its card, or the "didn't understand" card when the
+/// router found no command in it (R-23 as amended 5 December 2026: words routed by the name or
+/// the command key are never pasted on their own). Typed text and a Retry from the Commands page
+/// are not routed by the name or the key, and keep their own way (`typed_route`, `for_retry`).
+fn spoken(
+    found: Result<Option<(Step, Option<CommandView>)>, Handed>,
+    command: &Command,
+    said: &Said,
+) -> Result<(Step, Option<CommandView>), Handed> {
+    match found? {
+        Some(found) => Ok(found),
+        None => {
+            let (step, card) = unclear(command.clone(), said.clone());
+            Ok((step, Some(card)))
+        }
+    }
+}
+
 /// Retry on a Commands page row (#231, AC-6): the words said, worked out again, and always
 /// behind the card's ↵: a change that would save at once shows the best-guess card instead,
 /// and offline nothing is saved. The new attempt is a command of its own, with its own row.
-/// `of` is the row retried; `ticket` says it was a ticket, which may exist already.
+/// `of` is the row retried; `ticket` says it was a ticket or an event, which may exist already.
 pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Result<(), String> {
     let command = Command {
         text: words.clone(),
@@ -440,6 +546,80 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
     }
 }
 
+/// What text typed in the quick sheet's ask box comes to (spec 391, R-23).
+pub enum Typed {
+    /// A command: its step and first card, shown from the sheet with its usual preview.
+    Card(Box<Step>, Option<CommandView>),
+    /// A question, or words that are no command: asked in Chat.
+    Chat,
+    /// The router failed; the message says why (the provider, the deadline).
+    Failed(String),
+}
+
+/// What the router's answer for typed text means for the ask box.
+fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Typed {
+    match found {
+        Ok(Some((step, card))) => Typed::Card(Box::new(step), card),
+        Ok(None) | Err(Handed::Question) => Typed::Chat,
+        Err(Handed::Failed(message)) => Typed::Failed(message),
+    }
+}
+
+/// Typed text as a command said after the name: no dictation, so no History entry and no trace.
+fn typed_command(text: &str) -> Command {
+    Command {
+        text: text.to_owned(),
+        words: text.to_owned(),
+        dictation: None,
+        app: None,
+        selection: None,
+        trace_key: None,
+    }
+}
+
+/// Text typed in the ask box, worked out through the router as if said after the name (R-23).
+/// A notice is the end of its command, and a failure ends it with its row, as for a voice
+/// command; nothing is written here.
+pub async fn typed(app: &AppHandle, text: &str) -> Typed {
+    typed_in(app, text, None).await
+}
+
+/// [`typed`], from a mail thread in Chat when `in_mail` is given (spec 381 R-23b): the router
+/// gets the follow-up's words alone, and may route them to `draft_reply`.
+pub async fn typed_in(
+    app: &AppHandle,
+    text: &str,
+    in_mail: Option<&crate::mail_summary::InMail>,
+) -> Typed {
+    let command = typed_command(text);
+    let mut said = Said::of(&command);
+    // HyperMe's own sheet has the keyboard: Paste as text copies instead of pasting into the
+    // app behind it.
+    said.pid = None;
+    said.steps.push(if in_mail.is_some() {
+        "Typed in a mail chat".to_owned()
+    } else {
+        "Typed in the quick sheet".to_owned()
+    });
+    let found = work_out_in(app, &command, &mut said, in_mail).await;
+    let typed = typed_route(found);
+    match &typed {
+        Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
+            ended(app, End::Failed, &said, None);
+        }
+        Typed::Failed(message) => {
+            let end = if message == TOO_LONG {
+                End::TooLong
+            } else {
+                End::Failed
+            };
+            ended(app, end, &said, None);
+        }
+        _ => {}
+    }
+    typed
+}
+
 /// What a Retry shows.
 enum Retried {
     /// A card that waits for ↵ (or a pick) before anything is written.
@@ -452,7 +632,8 @@ enum Retried {
 
 /// A retry's card, always behind ↵ (#231, AC-6): a change that would save at once shows the
 /// best-guess card; offline nothing is saved; a ticket says it may exist already, since the
-/// first attempt may have made it before it failed (review of PR 365).
+/// first attempt may have made it before it failed (review of PR 365), and so does an event
+/// (spec 232 R-30). `ticket`: the row retried was a ticket or an event.
 fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: bool) -> Retried {
     match found {
         None => Retried::Nothing("That does not read as a command".into()),
@@ -469,6 +650,20 @@ fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: 
             card.and_then(|c| c.lines.first().cloned())
                 .unwrap_or_else(|| "Nothing was done".into()),
         ),
+        Some((
+            Step::Event {
+                step: crate::event_card::Step::Offline,
+                ..
+            },
+            _,
+        )) => Retried::Ended(End::Failed, crate::event_card::NO_CONNECTION.into()),
+        Some((
+            step @ Step::Event {
+                step: crate::event_card::Step::Card(_),
+                ..
+            },
+            Some(card),
+        )) if ticket => Retried::Card(Box::new((step, crate::event_card::retried(card)))),
         Some((step @ Step::Ticket { .. }, Some(mut card))) if ticket => {
             card.lines.insert(
                 0,
@@ -502,6 +697,18 @@ async fn work_out(
     command: &Command,
     said: &mut Said,
 ) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
+    // Spec 381 R-23: a follow-up spoken while a mail thread's answer card is open.
+    let in_mail = crate::mail_summary::open_in_mail(app);
+    work_out_in(app, command, said, in_mail.as_ref()).await
+}
+
+/// [`work_out`], in the mail thread `in_mail` when given (spec 381 R-23, R-23b).
+async fn work_out_in(
+    app: &AppHandle,
+    command: &Command,
+    said: &mut Said,
+    in_mail: Option<&crate::mail_summary::InMail>,
+) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
@@ -525,15 +732,14 @@ async fn work_out(
         .map_err(|e| e.to_string())?
     };
     let connectors = connectors?;
-    // R-27: the tools switched off in Settings are never offered.
-    let registry = ToolRegistry::built_in()
-        .with_tickets(&connectors, &config.connectors)
-        .without(&config.commands.off);
-    let table = KeywordTable::new(&config.commands.keywords);
+    let registry = command_tools(&connectors, &config, in_mail);
+    let table = KeywordTable::new(&keywords::rows(&config));
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));
     let context = Context {
         now: time::PrimitiveDateTime::new(local.date(), local.time()),
+        // Spec 92, Day start: at 00:25 "tomorrow" is the date the clock already shows.
+        rules: crate::tasks::command_rules(app, &config),
         time_zone: hyperme_platform::presence::zone_name(),
         app: command.app.clone(),
         dictionary,
@@ -547,14 +753,36 @@ async fn work_out(
         fallback: models.fallback.as_ref(),
         deadline: Duration::from_millis(config.commands.deadline_ms),
     };
-    let tasks_row = matches!(
-        table.stage1(&registry, &command.text),
-        Stage1::Hit { ref command, .. } if command == "tasks"
-    );
+    let row = match table.stage1(&registry, &command.text) {
+        Stage1::Hit { command, .. } => Some(command),
+        Stage1::Miss { .. } => None,
+    };
+    let tasks_row = row.as_deref() == Some("tasks");
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
-    let today = context.now.date();
-    match stages.understand(&command.text, &context).await {
-        Understood::Paste | Understood::Refused(_) => Ok(None),
+    let today = context.today();
+    // #476 (owner, 4 December 2026): once the router is sure the words are a ticket, the
+    // similar-search session of the one account it most likely goes to opens while stage 3
+    // fills it in, so the search beside its card costs one request. No words are sent. The
+    // router calls `noted` once.
+    let noted = |tools: &[String], sure: bool| {
+        if warms_search(tools, sure) {
+            crate::tasks::warm_search(app, command.text.clone());
+        }
+    };
+    match stages
+        .understand_noting(&command.text, &context, &noted)
+        .await
+    {
+        Understood::Paste => {
+            said.steps
+                .push("Read as dictation, not a command".to_owned());
+            Ok(None)
+        }
+        Understood::Refused(_) => {
+            said.steps
+                .push("The Commands model's answer was refused".to_owned());
+            Ok(None)
+        }
         Understood::TooLong => Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
         Understood::Failed(error) if error.kind == ErrorKind::Network && tasks_row => {
@@ -567,6 +795,17 @@ async fn work_out(
             said.field = Some(task.title.clone());
             let said = said.clone();
             Ok(Some((Step::Offline { task, said }, None)))
+        }
+        // Spec 232 R-31: offline, an event command saves nothing to send later.
+        Understood::Failed(error)
+            if error.kind == ErrorKind::Network && row.as_deref() == Some("event") =>
+        {
+            said.tool = CREATE_EVENT.to_owned();
+            said.label = label_of(CREATE_EVENT);
+            said.steps
+                .push("Offline: the event was not added".to_owned());
+            let (step, card) = crate::event_card::offline(said.clone());
+            Ok(Some((step, Some(card))))
         }
         Understood::Failed(error) => Err(Handed::Failed(error.message)),
         Understood::Call {
@@ -585,7 +824,31 @@ async fn work_out(
             match call.tool.name.as_str() {
                 "answer" | "today" => Err(Handed::Question),
                 CREATE_TICKET => {
-                    match ticket::plan(&call.arguments, &connectors, &config.connectors) {
+                    // Spec 382 R-16b: the last tracker used, read only with two trackers
+                    // connected, so with GitHub alone the history is never read (R-16a).
+                    let last = if ticket::routes_by_last_used(&connectors, &config.connectors) {
+                        let app = app.clone();
+                        tokio::task::spawn_blocking(move || {
+                            crate::runtime::with_history(&app, |h| {
+                                h.last_ticket_account(CREATE_TICKET)
+                            })
+                            .ok()
+                            .flatten()
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    match ticket::plan_with(
+                        &call.arguments,
+                        &connectors,
+                        &config.connectors,
+                        last.as_deref(),
+                        // A tracker or team counts as named only when the words hold it.
+                        Some(&said.text),
+                    ) {
                         Ok(plan) => {
                             let card = ticket_card(&plan, &said);
                             Ok(Some((Step::Ticket { plan, said }, Some(card))))
@@ -595,6 +858,18 @@ async fn work_out(
                             Ok(Some((step, Some(card))))
                         }
                     }
+                }
+                CREATE_EVENT => {
+                    let (step, card) = crate::event_card::planned(
+                        app,
+                        call.arguments.clone(),
+                        said,
+                        connectors.clone(),
+                        config.connectors.clone(),
+                        crate::tasks::command_rules(app, &config),
+                    )
+                    .await;
+                    Ok(Some((step, Some(card))))
                 }
                 "add_tasks" | "update_task" | "finish_task" => {
                     let store = crate::tasks::task_store(app)?;
@@ -640,6 +915,12 @@ async fn work_out(
                         }
                     }
                 }
+                hyperme_core::mail::summary::SUMMARIZE_MAIL => Ok(Some(
+                    crate::mail_summary::route(app, &call.arguments, &said).await,
+                )),
+                hyperme_core::mail::summary::DRAFT_REPLY => {
+                    Ok(in_mail.map(|m| crate::mail_summary::draft_step(app, m, &said)))
+                }
                 // Connector tools other than tickets wait for later slices.
                 _ => Ok(None),
             }
@@ -647,19 +928,38 @@ async fn work_out(
     }
 }
 
+/// The tools offered to the router (R-27, spec 232 R-24): tickets, the mail tools (spec 381;
+/// a reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
+/// events, which with the 0.3 switch off none may (R-36); those switched off in Settings never.
+fn command_tools(
+    connectors: &hyperme_core::registry::Registry,
+    config: &hyperme_core::config::Config,
+    in_mail: Option<&crate::mail_summary::InMail>,
+) -> ToolRegistry {
+    crate::mail_summary::with_tools(
+        ToolRegistry::built_in()
+            .with_tickets(connectors, &config.connectors)
+            .with_events(connectors, &config.connectors),
+        config,
+        in_mail,
+    )
+    .without(&config.commands.off)
+}
+
 async fn apply(
     store: &SqliteTaskStore,
     plan: Plan,
     now_ms: i64,
     today: time::Date,
+    rules: &hyperme_core::tasks::DayRules,
 ) -> Result<Applied, String> {
-    task_actions::apply(plan, store, now_ms, today)
+    task_actions::apply(plan, store, now_ms, today, rules)
         .await
         .map_err(|e| e.to_string())
 }
 
 /// What the command's words were for is done: its History row goes.
-fn finished(app: &AppHandle, said: &Said) {
+pub(crate) fn finished(app: &AppHandle, said: &Said) {
     if let Some(id) = said.dictation {
         let _ = crate::runtime::with_history_mut(app, |h| {
             hyperme_core::traits::History::discard(h, id)
@@ -669,29 +969,30 @@ fn finished(app: &AppHandle, said: &Said) {
 
 /// A command that could not go on: it ends failed, and its card says why (with Paste as text
 /// when no History entry keeps the words).
-fn failed(app: &AppHandle, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
+fn failed(app: &impl Ends, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
     let mut said = said.clone();
     said.steps.push(format!("{title}: {line}"));
-    ended(app, End::Failed, &said, None);
+    app.end(End::Failed, &said, None);
     notice_for(Some(&said), title, line)
 }
 
 /// Applies `plan` and gives the done card, or says it could not. The words' History row stays
 /// until the done card ends (`dropped`), so ⌘Z then Esc never loses them.
 async fn save(
-    app: &AppHandle,
+    app: &impl TaskWrites,
     plan: Plan,
     said: Said,
     title: &'static str,
     lines: Vec<String>,
     confirmed: bool,
 ) -> (Step, CommandView) {
-    let Ok(store) = crate::tasks::task_store(app) else {
+    let Ok((store, rules)) = app.tasks() else {
         return failed(app, &said, "Not saved", "Daily tasks are off");
     };
-    let (now_ms, today) = now();
-    match apply(&store, plan, now_ms, today).await {
+    let (now_ms, today) = now(&rules);
+    match apply(&store, plan, now_ms, today, &rules).await {
         Ok(applied) => {
+            app.today_changed();
             let mut said = said;
             said.field = lines.first().cloned();
             said.steps
@@ -718,36 +1019,99 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             title,
             lines,
         } => Some(save(app, plan, said, title, lines, false).await),
-        Step::Offline { task, said } => {
-            let Ok(store) = crate::tasks::task_store(app) else {
-                return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
-            };
-            let title = task.title.clone();
-            let id = match store.add(task).await {
-                Ok(id) => id,
-                Err(why) => return Some(failed(app, &said, "Not saved", &why.to_string())),
-            };
-            let written = store
-                .open()
-                .await
-                .ok()
-                .and_then(|open| open.into_iter().find(|t| t.id == id))
-                .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
-                .into_iter()
-                .collect();
-            Some((
-                Step::Done {
-                    undo: Some(Undo::Remove(written)),
-                    said,
-                    confirmed: false,
-                },
-                done_card("Saved offline", vec![title, "Check the date".to_owned()]),
-            ))
-        }
+        Step::Offline { task, said } => Some(save_offline(app, task, said).await),
+        Step::Mail { step, said } => crate::mail_summary::start(app, step, said).await,
         other => {
             dropped(app, other);
             None
         }
+    }
+}
+
+/// Saves a task said while offline as it was heard, and gives the done card that asks to check
+/// its date, or says it could not.
+async fn save_offline(
+    app: &impl TaskWrites,
+    task: hyperme_core::tasks::NewTask,
+    said: Said,
+) -> (Step, CommandView) {
+    let Ok((store, _)) = app.tasks() else {
+        return failed(app, &said, "Not saved", "Daily tasks are off");
+    };
+    let title = task.title.clone();
+    let id = match store.add(task).await {
+        Ok(id) => id,
+        Err(why) => return failed(app, &said, "Not saved", &why.to_string()),
+    };
+    app.today_changed();
+    let written = store
+        .open()
+        .await
+        .ok()
+        .and_then(|open| open.into_iter().find(|t| t.id == id))
+        .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
+        .into_iter()
+        .collect();
+    (
+        Step::Done {
+            undo: Some(Undo::Remove(written)),
+            said,
+            confirmed: false,
+        },
+        done_card("Saved offline", vec![title, "Check the date".to_owned()]),
+    )
+}
+
+/// ⌘Z on a done card: undoes the command's task change, and Today follows (an undone add is no
+/// longer new). A command that stays done, whatever stopped the undo, lets go of its words' row;
+/// a ⌘Z that did not undo keeps the record, so the Commands page can still offer Undo, or Undo
+/// anyway (review of PR 365).
+async fn undo_done(
+    app: &impl TaskWrites,
+    undo: Option<Undo>,
+    said: Said,
+    confirmed: bool,
+) -> (Step, CommandView) {
+    let end = if confirmed { End::Confirmed } else { End::Done };
+    let stays_done = |said: &Said, line: &str, kept: Option<Undo>| {
+        app.finish(said);
+        app.end(end, said, kept);
+        notice_for(None, "Not undone", line)
+    };
+    let Ok((store, _)) = app.tasks() else {
+        return stays_done(&said, "Daily tasks are off", undo);
+    };
+    let Some(undo) = undo else {
+        return stays_done(&said, "Nothing to undo", None);
+    };
+    let kept = undo.clone();
+    match task_actions::undo(undo, &*store).await {
+        Ok(()) => {
+            app.today_changed();
+            (
+                Step::Undone { said: said.clone() },
+                CommandView {
+                    serial: 0,
+                    step: CommandStep::Undone,
+                    title: "Undone".to_owned(),
+                    lines: vec![said.words],
+                    options: vec![],
+                    main: Some("Paste as text".to_owned()),
+                    second: None,
+                    attention: None,
+                    similar: Vec::new(),
+                    note: None,
+                    draft: None,
+                },
+            )
+        }
+        Err(UndoError::EditedSince) => {
+            stays_done(&said, "Edited since: nothing was changed", Some(kept))
+        }
+        Err(UndoError::NothingLeft) => {
+            stays_done(&said, "Nothing left to undo: nothing was changed", None)
+        }
+        Err(UndoError::Store(why)) => stays_done(&said, &why.to_string(), Some(kept)),
     }
 }
 
@@ -787,6 +1151,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 Made::Created(link) => {
                     said.steps.push("Created after ↵".to_owned());
                     said.link = link;
+                    said.account = Some(plan.account.clone());
                     finished(app, &said);
                 }
                 Made::Not(why) => said.steps.push(format!("Not created: {why}")),
@@ -798,48 +1163,10 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             undo,
             said,
             confirmed,
-        } => {
-            let end = if confirmed { End::Confirmed } else { End::Done };
-            // A command that stays done, whatever stopped the undo: its words' row goes.
-            // A ⌘Z that did not undo keeps the record, so the Commands page can still offer
-            // Undo, or Undo anyway (review of PR 365).
-            let stays_done = |app: &AppHandle, said: &Said, line: &str, kept: Option<Undo>| {
-                finished(app, said);
-                ended(app, end, said, kept);
-                notice_for(None, "Not undone", line)
-            };
-            let Ok(store) = crate::tasks::task_store(app) else {
-                return Some(stays_done(app, &said, "Daily tasks are off", undo));
-            };
-            let Some(undo) = undo else {
-                return Some(stays_done(app, &said, "Nothing to undo", None));
-            };
-            let kept = undo.clone();
-            Some(match task_actions::undo(undo, &*store).await {
-                Ok(()) => (
-                    Step::Undone { said: said.clone() },
-                    CommandView {
-                        serial: 0,
-                        step: CommandStep::Undone,
-                        title: "Undone".to_owned(),
-                        lines: vec![said.words],
-                        options: vec![],
-                        main: Some("Paste as text".to_owned()),
-                        second: None,
-                    },
-                ),
-                Err(UndoError::EditedSince) => {
-                    stays_done(app, &said, "Edited since: nothing was changed", Some(kept))
-                }
-                Err(UndoError::NothingLeft) => stays_done(
-                    app,
-                    &said,
-                    "Nothing left to undo: nothing was changed",
-                    None,
-                ),
-                Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string(), Some(kept)),
-            })
-        }
+        } => Some(undo_done(app, undo, said, confirmed).await),
+        Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
+        Step::Event { step, said } => crate::event_card::main(app, step, said).await,
+        Step::Unclear { command, said } => try_again(app, command, said).await,
         step @ Step::Undone { .. } => match pasting(step) {
             Ok((said, end)) => paste_or_copy(app, said, end).await,
             Err(other) => {
@@ -854,6 +1181,83 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         | Step::Notice(_)) => {
             dropped(app, other);
             None
+        }
+    }
+}
+
+/// What Try again on the "didn't understand" card comes to: a card that waits for ↵ or a pick,
+/// or the command's end and why. It never writes (reviews of #539): a change that would save at
+/// once shows the best-guess card, as a Retry from the Commands page does (`for_retry`), and
+/// offline nothing is saved, so Esc or a new dictation while it works can never leave a write
+/// behind. Words still not understood come back to this card.
+enum Tried {
+    Card(Box<(Step, CommandView)>),
+    Ended(End, String),
+}
+
+/// [`Tried`] for the router's answer to the words said again; `open` are the open tasks, read
+/// only for a change.
+fn tried(
+    found: Result<Option<(Step, Option<CommandView>)>, Handed>,
+    command: &Command,
+    said: &Said,
+    open: &[Task],
+) -> Tried {
+    match spoken(found, command, said) {
+        Ok(found) => match for_retry(Some(found), open, false) {
+            Retried::Card(card) => Tried::Card(card),
+            Retried::Ended(end, why) => Tried::Ended(end, why),
+            Retried::Nothing(why) => Tried::Ended(End::Dropped, why),
+        },
+        Err(Handed::Question) => Tried::Ended(
+            End::Dropped,
+            "That reads as a question: ask it in Chat".to_owned(),
+        ),
+        Err(Handed::Failed(message)) if message == TOO_LONG => Tried::Ended(End::TooLong, message),
+        Err(Handed::Failed(message)) => Tried::Ended(End::Failed, message),
+    }
+}
+
+/// Try again on the "didn't understand" card: the same words worked out again with a fresh model
+/// call, within the engine's backstop, and the card that comes of them ([`tried`]). If the
+/// "Trying again…" card is gone by then (Esc, a new dictation, another card), the command ends
+/// dropped with no card. Nothing is ever pasted or written here.
+async fn try_again(app: &AppHandle, command: Command, said: Said) -> Option<(Step, CommandView)> {
+    let shown = crate::runtime::show_command_notice(app, notice("Trying again\u{2026}", ""));
+    // What the first attempt understood goes; the words, where they were said and the steps
+    // so far stay.
+    let mut said = Said {
+        steps: said.steps,
+        retry_of: said.retry_of,
+        ..Said::of_said(&command, said.pid)
+    };
+    said.steps.push("Tried again".to_owned());
+    let found = tokio::time::timeout(
+        hyperme_core::commands::questions::BACKSTOP,
+        work_out(app, &command, &mut said),
+    )
+    .await
+    .unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
+    let open = match &found {
+        Ok(Some((Step::Apply { .. }, _))) => match crate::tasks::task_store(app) {
+            Ok(store) => store.open().await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    let tried = tried(found, &command, &said, &open);
+    if !crate::runtime::card_still_shown(app, shown) {
+        said.steps
+            .push("Trying again was dismissed: nothing was done".to_owned());
+        ended(app, End::Dropped, &said, None);
+        return None;
+    }
+    match tried {
+        Tried::Card(card) => Some(*card),
+        Tried::Ended(end, why) => {
+            said.steps.push(why.clone());
+            ended(app, end, &said, None);
+            Some(notice_for(Some(&said), "Not done", &why))
         }
     }
 }
@@ -875,10 +1279,15 @@ pub async fn second(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> 
 /// command has already ended (`None`). A step with no Paste as text comes back.
 fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
     match step {
-        Step::Confirm { said, .. } | Step::Choose { said, .. } | Step::Ticket { said, .. } => {
-            Ok((said, Some(End::Dropped)))
-        }
+        Step::Confirm { said, .. }
+        | Step::Choose { said, .. }
+        | Step::Ticket { said, .. }
+        | Step::Unclear { said, .. } => Ok((said, Some(End::Dropped))),
         Step::Undone { said } => Ok((said, Some(End::Undone))),
+        Step::Event {
+            step: crate::event_card::Step::Card(_),
+            said: Some(said),
+        } => Ok((said, Some(End::Dropped))),
         Step::Notice(Some(said)) => Ok((said, None)),
         other => Err(Box::new(other)),
     }
@@ -886,6 +1295,11 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
 
 /// A pick, 1 to 3, on a choice card. Returns the next card: another choice, or the done card.
 pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandView)> {
+    // Spec 381 R-21: a pick among mail threads to summarize.
+    let step = match step {
+        Step::Mail { step, said } => return crate::mail_summary::pick(app, step, said, n).await,
+        other => other,
+    };
     let Step::Choose { mut plan, said } = step else {
         dropped(app, step);
         return None;
@@ -902,7 +1316,7 @@ pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandVi
 }
 
 /// Whether `tool` is switched off now, in the config as it is (R-27).
-fn switched_off(app: &AppHandle, tool: &str) -> bool {
+pub(crate) fn switched_off(app: &AppHandle, tool: &str) -> bool {
     crate::runtime::config(app).is_ok_and(|config| is_off(&config, tool))
 }
 
@@ -911,15 +1325,15 @@ fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
     config.commands.off.iter().any(|name| name == tool)
 }
 
-fn now() -> (i64, time::Date) {
-    use hyperme_core::schedule::Zone;
+/// Now in Unix ms, and the day the task list is on by `rules`' day start (spec 92), as Today
+/// counts it.
+fn now(rules: &hyperme_core::tasks::DayRules) -> (i64, time::Date) {
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
     let now = MacClock.now();
-    let local = now.to_offset(MacClock.offset_at(now));
     (
         (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64,
-        local.date(),
+        crate::tasks::today_of(&MacClock, rules, now).0,
     )
 }
 
@@ -997,14 +1411,7 @@ async fn make_ticket(
     plan: &TicketPlan,
     said: &Said,
 ) -> ((Step, CommandView), Made) {
-    use hyperme_providers::actions::{Confirmer, Decision, TicketEnd, run_ticket};
-    /// The card was the confirmation: ↵ was already pressed.
-    struct Pressed;
-    impl Confirmer for Pressed {
-        async fn confirm(&self, _: &hyperme_core::actions::Preview) -> Decision {
-            Decision::Enter
-        }
-    }
+    use hyperme_providers::actions::{Pressed, TicketEnd, run_ticket};
     let not_created = |line: &str| {
         (
             notice_for(Some(said), "Ticket not created", line),
@@ -1022,17 +1429,222 @@ async fn make_ticket(
     };
     match run_ticket(&server, plan, &Pressed).await {
         Ok(TicketEnd::Created(created)) => {
-            let title = match created.number {
-                Some(n) => format!("Ticket #{n} created"),
-                None => "Ticket created".to_owned(),
-            };
+            // R-20: the identifier (MOB-42) or GitHub's number, and the link.
+            let (title, line) = ticket::done(plan, Some(&created));
             let link = Some(created.url.clone()).filter(|u| !u.is_empty());
-            (notice_for(None, &title, &created.url), Made::Created(link))
+            pull_after_ticket(app, plan);
+            (notice_for(None, &title, &line), Made::Created(link))
         }
-        Ok(TicketEnd::Made) => (notice_for(None, "Ticket created", ""), Made::Created(None)),
+        Ok(TicketEnd::Made) => {
+            let (title, line) = ticket::done(plan, None);
+            pull_after_ticket(app, plan);
+            (notice_for(None, &title, &line), Made::Created(None))
+        }
         Ok(TicketEnd::Dropped) => not_created("Nothing was created"),
         Err(why) => not_created(&why.to_string()),
     }
+}
+
+/// Spec 382 R-21, AC-15: a ticket made on a 0.3 tracker (Linear) asks its mirror job to run
+/// once, so the new issue shows among the tasks soon. It only queues the run: the card never
+/// waits for the pull. GitHub (a 0.2 tracker) asks for nothing, as in 0.2.
+fn pull_after_ticket(app: &AppHandle, plan: &TicketPlan) {
+    let Ok(registry) = crate::tasks::connector_registry(app) else {
+        return;
+    };
+    if let Some(job) = job_after(&registry, plan)
+        && let Err(why) = crate::tasks::run_job(app, &job)
+    {
+        // The message only: it never holds the ticket's words.
+        tracing::warn!("after a ticket: {why}");
+    }
+}
+
+/// The mirror job a confirmed ticket asks to run once: only on a 0.3 tracker (Linear), whose
+/// connector the registry shows only with the switch on; none after a GitHub ticket.
+fn job_after(registry: &hyperme_core::registry::Registry, plan: &TicketPlan) -> Option<String> {
+    registry
+        .get(&plan.connector)
+        .filter(|c| c.preview == hyperme_core::registry::Preview::V0_3)?;
+    hyperme_core::sync::job_after_ticket(registry, &plan.connector, &plan.server)
+}
+
+// --- Similar open issues on a ticket's card (spec 382, L-4) -------------------------------
+
+/// The links of the similar issues on the card on screen, with its serial. The page sends back
+/// only an index, so the app never opens a link the page made up.
+static SIMILAR_LINKS: std::sync::Mutex<Option<(u64, Vec<Option<String>>)>> =
+    std::sync::Mutex::new(None);
+
+/// Whether the router's choice opens a ticket's similar-search session early (#476): only when
+/// it is sure the words are a ticket, a ticket keyword at their start or the classifier's ticket
+/// row, never a ticket keyword further on ("is the bug in the release fixed"). The owner allowed
+/// that early connection, with no words sent, even when the ticket is then dropped (owner,
+/// 4 December 2026; spec 382 R-32a).
+fn warms_search(tools: &[String], sure: bool) -> bool {
+    sure && tools.iter().any(|t| t == CREATE_TICKET)
+}
+
+/// The account a ticket said in `words` most likely searches, whose session opens early
+/// (#476): the tracker or team named, else the default, or the last used, which `last_used`
+/// reads from the history only when two trackers route by it (R-16a, R-16b). One account, never
+/// every tracker.
+pub(crate) fn warm_target(
+    registry: &hyperme_core::registry::Registry,
+    config: &hyperme_core::config::Config,
+    words: &str,
+    last_used: impl FnOnce() -> Option<String>,
+) -> Option<similar::SearchTarget> {
+    let last = ticket::routes_by_last_used(registry, &config.connectors)
+        .then(last_used)
+        .flatten();
+    similar::likely_target(
+        registry,
+        &config.connectors,
+        words,
+        last.as_deref(),
+        hyperme_core::preview::v0_3(config),
+    )
+}
+
+/// The ticket a step's card shows, for its similar-issues search.
+pub fn ticket_of(step: &Step) -> Option<TicketPlan> {
+    match step {
+        Step::Ticket { plan, .. } => Some(plan.clone()),
+        _ => None,
+    }
+}
+
+/// The similar-issues search for a ticket's card, if one is made (R-27, R-32, R-33): the 0.3
+/// switch on, the search tool read for the account, a word left in the title.
+fn similar_search(app: &AppHandle, plan: &TicketPlan) -> Option<SimilarSearch> {
+    let config = crate::runtime::config(app).ok()?;
+    let registry = crate::tasks::connector_registry(app).ok()?;
+    similar::search(plan, &registry, hyperme_core::preview::v0_3(&config))
+}
+
+/// Looks for open issues like `plan`'s beside the card `serial` shows (R-29, R-31): never holding it, cut off
+/// [`similar::CUT_OFF`] after it opened, dropped as soon as the card no longer holds its step
+/// (↵, Esc, another card, an edit that shows a new card and a new search), never retried. Its
+/// list, or the quiet line, reaches only that card, while it is still on screen.
+pub fn spawn_similar(app: &AppHandle, serial: u64, view: CommandView, plan: TicketPlan) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Built here, off the card's path (reading the config and the presets).
+        let search = {
+            let app = app.clone();
+            tokio::task::spawn_blocking(move || similar_search(&app, &plan)).await
+        };
+        let Ok(Some(search)) = search else {
+            return;
+        };
+        let gone = {
+            let app = app.clone();
+            async move {
+                while crate::runtime::command_serial(&app) == Some(serial) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        };
+        let Some(found) = within(run_similar(&app, &search), gone, similar::CUT_OFF).await else {
+            return;
+        };
+        let Some((view, links)) = with_similar(view, found) else {
+            return;
+        };
+        *SIMILAR_LINKS.lock().unwrap_or_else(|p| p.into_inner()) = Some((serial, links));
+        crate::runtime::show_card(&app, crate::pill::Card::Command(view), true);
+    });
+}
+
+/// The search raced against its cut-off and its card going (R-29, R-31): `None` when the card
+/// went first (the search is dropped, its late answer never read); `Some(None)` when it was
+/// slow, skipped or failed; `Some(Some(issues))` otherwise.
+async fn within<S, G>(search: S, gone: G, cut_off: Duration) -> Option<Option<Vec<SimilarIssue>>>
+where
+    S: Future<Output = Option<Vec<SimilarIssue>>>,
+    G: Future<Output = ()>,
+{
+    tokio::select! {
+        found = tokio::time::timeout(cut_off, search) => Some(found.ok().flatten()),
+        () = gone => None,
+    }
+}
+
+/// The card with what the search found (R-28, R-29): the issues and their links; the quiet line
+/// when it could not check (`None`); nothing to change when no open issue matched.
+fn with_similar(
+    mut view: CommandView,
+    found: Option<Vec<SimilarIssue>>,
+) -> Option<(CommandView, Vec<Option<String>>)> {
+    match found {
+        Some(issues) if issues.is_empty() => None,
+        Some(issues) => {
+            view.similar = issues
+                .iter()
+                .map(|i| crate::pill::SimilarRow {
+                    identifier: i.identifier.clone(),
+                    title: i.title.clone(),
+                    link: i.url.is_some(),
+                })
+                .collect();
+            Some((view, issues.into_iter().map(|i| i.url).collect()))
+        }
+        None => {
+            view.note = Some(similar::COULD_NOT_CHECK.to_owned());
+            Some((view, Vec::new()))
+        }
+    }
+}
+
+/// The search's call with the account's cached token only (R-32): the issues, or `None` when
+/// it was skipped (no fresh token, a `401`) or failed.
+async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<SimilarIssue>> {
+    // The client is built off the async threads: it may read the Keychain (review of PR 437).
+    // It is kept between searches, so its MCP session stays open (#476).
+    let (key, server) = {
+        let (app, search) = (app.clone(), search.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::tasks::search_server(&app, &search.connector, &search.server, &search.account)
+        })
+        .await
+        .ok()?
+        .ok()?
+    };
+    let serde_json::Value::Object(arguments) = search.arguments.clone() else {
+        return None;
+    };
+    let answer = crate::tasks::search_with(&key, &server, &search.tool, arguments)
+        .await
+        .ok()??;
+    if answer["isError"] == serde_json::Value::Bool(true) {
+        return None;
+    }
+    Some(search.issues(&answer))
+}
+
+/// A click on a similar issue (R-28): opens its link in the browser, only for the card on
+/// screen and only an `https://` link the search found.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_similar_open(app: AppHandle, serial: u64, index: u32) -> Result<(), String> {
+    if crate::runtime::command_serial(&app) != Some(serial) {
+        return Ok(());
+    }
+    let url = SIMILAR_LINKS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(held, _)| *held == serial)
+        .and_then(|(_, links)| links.get(index as usize).cloned().flatten())
+        .filter(|url| url.starts_with("https://"))
+        .ok_or("that issue has no link")?;
+    // Not waited for: the browser opens on its own (review of PR 437).
+    std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// The plan's account is still connected and on, and its tool still asks before it runs.
@@ -1070,6 +1682,10 @@ fn notice(title: &str, line: &str) -> CommandView {
         options: vec![],
         main: None,
         second: None,
+        attention: None,
+        similar: Vec::new(),
+        note: None,
+        draft: None,
     }
 }
 
@@ -1097,6 +1713,26 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
     (Step::Notice(words), view)
 }
 
+/// The "didn't understand" card (R-23 as amended 5 December 2026): the words as heard, as its
+/// quiet line (the note: secondary colour, cut at the card's width; style coordinator), Try
+/// again (↵) and Paste as text (⌘↵), which pastes only when asked.
+fn unclear(command: Command, said: Said) -> (Step, CommandView) {
+    let view = CommandView {
+        serial: 0,
+        step: CommandStep::Confirm,
+        title: "Didn\u{2019}t understand".to_owned(),
+        lines: vec![],
+        options: vec![],
+        main: Some("Try again".to_owned()),
+        second: Some("Paste as text".to_owned()),
+        attention: None,
+        similar: Vec::new(),
+        note: Some(said.words.clone()),
+        draft: None,
+    };
+    (Step::Unclear { command, said }, view)
+}
+
 fn done_card(title: &str, lines: Vec<String>) -> CommandView {
     CommandView {
         serial: 0,
@@ -1106,6 +1742,10 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         options: vec![],
         main: Some("Undo".to_owned()),
         second: None,
+        attention: None,
+        similar: Vec::new(),
+        note: None,
+        draft: None,
     }
 }
 
@@ -1118,23 +1758,43 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         options: vec![],
         main: Some("Save".to_owned()),
         second: Some("Paste as text".to_owned()),
+        attention: None,
+        similar: Vec::new(),
+        note: None,
+        draft: None,
     }
 }
 
+/// The ticket's preview card. When the tracker was picked rather than named and two trackers
+/// are connected, the first line says where with the flag, "GitHub · owner/name, last used",
+/// in the attention colour (spec 382 R-16a); otherwise the lines are the preview's, as in 0.2.
 fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
+    let mut lines: Vec<String> = plan
+        .preview
+        .lines
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect();
+    let attention = plan.flag.map(|flag| {
+        let first = format!("{}, {flag}", plan.place);
+        match lines.first_mut() {
+            Some(line) => *line = first,
+            None => lines.push(first),
+        }
+        0
+    });
     CommandView {
         serial: 0,
         step: CommandStep::Confirm,
         title: plan.preview.title.clone(),
-        lines: plan
-            .preview
-            .lines
-            .iter()
-            .map(|(k, v)| format!("{k}: {v}"))
-            .collect(),
+        lines,
         options: vec![],
         main: Some(plan.preview.enter.clone()),
         second: unkept(Some(said)).map(|_| "Paste as text".to_owned()),
+        attention,
+        similar: Vec::new(),
+        note: None,
+        draft: None,
     }
 }
 
@@ -1165,6 +1825,10 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         options,
         main: None,
         second: unkept(Some(said_by)).map(|_| "Paste as text".to_owned()),
+        attention: None,
+        similar: Vec::new(),
+        note: None,
+        draft: None,
     }
 }
 
@@ -1255,6 +1919,175 @@ mod tests {
     use hyperme_core::commands::task_actions::Slot;
     use time::macros::{date, time};
 
+    /// AC-9, R-23: what typed text comes to: a command's card (its step), Chat for a question
+    /// or for words that are no command, and the failure's own words otherwise.
+    #[test]
+    fn typed_text_goes_to_a_card_to_chat_or_says_why_not() {
+        let card = || {
+            let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
+            Ok(Some((step, Some(view))))
+        };
+        assert!(matches!(typed_route(card()), Typed::Card(..)));
+        assert!(matches!(typed_route(Err(Handed::Question)), Typed::Chat));
+        assert!(matches!(typed_route(Ok(None)), Typed::Chat));
+        assert!(matches!(
+            typed_route(Err(Handed::Failed("Groq: offline".into()))),
+            Typed::Failed(m) if m == "Groq: offline"
+        ));
+    }
+
+    /// R-23: typed text is a command said after the name with no dictation behind it: no
+    /// History entry, and Paste as text copies instead of pasting into the app in front.
+    #[test]
+    fn typed_text_is_a_command_with_no_dictation() {
+        let command = typed_command("add a task call the bank");
+        assert_eq!(command.text, "add a task call the bank");
+        assert_eq!(command.words, "add a task call the bank");
+        assert_eq!(command.dictation, None);
+        assert_eq!(command.trace_key, None);
+    }
+
+    fn spoken_command() -> Command {
+        Command {
+            text: "add a task to check the mark today".to_owned(),
+            words: "Hyper, add a task to check the mark today".to_owned(),
+            dictation: Some(7),
+            app: Some("TextEdit".to_owned()),
+            selection: None,
+            trace_key: Some(1),
+        }
+    }
+
+    /// #539 AC-1, AC-5 (R-23 as amended 5 December 2026): words routed by the name or the
+    /// command key that the router finds no command in (the model said `just_dictation`, its
+    /// answer was refused, or the classifier read them as dictation: all `Ok(None)`) never go
+    /// back to be pasted: they get the "didn't understand" card, with the words, Try again (↵)
+    /// and Paste as text (⌘↵). Every other answer passes through as it was.
+    #[test]
+    fn a_spoken_command_not_understood_asks_and_never_pastes() {
+        let command = spoken_command();
+        let mut heard = said(Some(7));
+        heard.words = command.words.clone();
+        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard) else {
+            panic!("no card for words not understood");
+        };
+        let Step::Unclear {
+            command: kept,
+            said: kept_said,
+        } = &step
+        else {
+            panic!("not the didn't-understand step");
+        };
+        assert_eq!(kept, &command, "Try again works out the same words");
+        assert_eq!(kept_said.words, command.words);
+        assert_eq!(card.step, CommandStep::Confirm);
+        assert_eq!(card.title, "Didn\u{2019}t understand");
+        assert!(card.lines.is_empty());
+        assert_eq!(card.note.as_deref(), Some(command.words.as_str()));
+        assert_eq!(card.main.as_deref(), Some("Try again"));
+        assert_eq!(card.second.as_deref(), Some("Paste as text"));
+        // ↵ tries again, ⌘↵ pastes, Esc drops: nothing on its own.
+        use hyperme_platform::card_keys::CardKey;
+        assert_eq!(
+            crate::pill::Card::Command(card).keys(),
+            [CardKey::Return, CardKey::CmdReturn, CardKey::Escape]
+        );
+
+        // #539 AC-6: the done card's Undo answers ⌘Z only; ↵ does nothing there (style
+        // coordinator, 5 December 2026: a plain Undo that still fired on ↵ would repeat the slip).
+        assert_eq!(
+            crate::pill::Card::Command(done_card("Added", vec!["Check the mark".to_owned()]))
+                .keys(),
+            [CardKey::CmdZ, CardKey::Escape]
+        );
+
+        // A card, a question and a failure pass through unchanged.
+        let (notice_step, notice_view) = notice_for(Some(&heard), "No task", "");
+        assert!(matches!(
+            spoken(Ok(Some((notice_step, Some(notice_view)))), &command, &heard),
+            Ok((Step::Notice(_), Some(_)))
+        ));
+        assert!(matches!(
+            spoken(Err(Handed::Question), &command, &heard),
+            Err(Handed::Question)
+        ));
+        assert!(matches!(
+            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard),
+            Err(Handed::Failed(m)) if m == "Groq: offline"
+        ));
+    }
+
+    /// #539 AC-2 (reviews of #539): Try again never writes: a change that would save at once
+    /// shows the best-guess card that waits for ↵, offline saves nothing, words still not
+    /// understood come back to the same card, a ticket shows its preview; a question, a failure
+    /// and the deadline end the command with their own outcome.
+    #[test]
+    fn try_again_waits_for_enter_and_never_writes() {
+        let command = spoken_command();
+        let heard = said(Some(7));
+        let card = |t: Tried| match t {
+            Tried::Card(card) => card.0,
+            Tried::Ended(end, why) => panic!("ended {end:?}: {why}"),
+        };
+        let apply = Step::Apply {
+            plan: which_report(),
+            said: heard.clone(),
+            title: "Done",
+            lines: vec![],
+        };
+        assert!(matches!(
+            card(tried(Ok(Some((apply, None))), &command, &heard, &[])),
+            Step::Confirm { .. }
+        ));
+        assert!(matches!(
+            card(tried(Ok(None), &command, &heard, &[])),
+            Step::Unclear { .. }
+        ));
+        let ticket = Step::Ticket {
+            plan: ticket_plan(),
+            said: heard.clone(),
+        };
+        let view = ticket_card(&ticket_plan(), &heard);
+        assert!(matches!(
+            card(tried(Ok(Some((ticket, Some(view)))), &command, &heard, &[])),
+            Step::Ticket { .. }
+        ));
+        let offline = Step::Offline {
+            task: task_actions::offline("check the mark", 0, date!(2026 - 12 - 05)),
+            said: heard.clone(),
+        };
+        let ends = |found| match tried(found, &command, &heard, &[]) {
+            Tried::Ended(end, _) => end,
+            Tried::Card(_) => panic!("a card"),
+        };
+        assert_eq!(ends(Ok(Some((offline, None)))), End::Failed);
+        assert_eq!(ends(Err(Handed::Question)), End::Dropped);
+        assert_eq!(
+            ends(Err(Handed::Failed("Groq: offline".into()))),
+            End::Failed
+        );
+        assert_eq!(ends(Err(Handed::Failed(TOO_LONG.into()))), End::TooLong);
+    }
+
+    /// #539 AC-3, AC-4: on the "didn't understand" card, Paste as text ends the command
+    /// dropped (it pastes only when asked), and so do Esc and the card going by itself, in one
+    /// row that keeps the words' History entry.
+    #[test]
+    fn the_unclear_card_ends_dropped_whichever_way_it_goes() {
+        use hyperme_platform::history::CommandOutcome as O;
+        let unclear_step = || unclear(spoken_command(), said(Some(7))).0;
+        assert!(matches!(
+            pasting(unclear_step()),
+            Ok((_, Some(End::Dropped)))
+        ));
+        let app = Rows::default();
+        let_go(&app, unclear_step());
+        let rows = rows(&app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome, O::Dropped);
+        assert_eq!(*app.finished.lock().unwrap(), 0, "History keeps the words");
+    }
+
     fn said(dictation: Option<i64>) -> Said {
         Said {
             words: "Hyper, done with the report".to_owned(),
@@ -1270,6 +2103,7 @@ mod tests {
             link: None,
             trace_key: Some(1_795_000_000_000_001),
             retry_of: None,
+            account: None,
         }
     }
 
@@ -1294,6 +2128,133 @@ mod tests {
         app.rows.lock().unwrap().clone()
     }
 
+    /// Spec 381 AC-1, AC-6, R-2, R-32: a Draft's card let go of (Esc, or the 0.3 switch turned
+    /// off) ends dropped in one row that holds the button, the label and the account, and no
+    /// mail; a failed one ends failed; once saved (its row already written) it writes none.
+    #[test]
+    fn a_draft_card_let_go_of_ends_dropped_with_no_mail() {
+        use crate::mail_draft::{DraftCard, Step as Mail, Target};
+        let target = Target {
+            account: "google:personal".to_owned(),
+            thread: "t9".to_owned(),
+            chat: None,
+        };
+        let card = DraftCard {
+            target: target.clone(),
+            connector: "google".to_owned(),
+            fields: hyperme_core::mail::draft::ReplyFields {
+                to: vec!["alex@example.test".to_owned()],
+                subject: "Re: Invoice 1042".to_owned(),
+                reply_to_message_id: Some("m-2".to_owned()),
+                reply_to_differs: false,
+            },
+            body: "Hi Alex, we pay on [date].".to_owned(),
+            original: "Hi Alex, we pay on [date].".to_owned(),
+            thread: Vec::new(),
+        };
+        let app = Rows::default();
+        let said = crate::mail_draft::said(&target);
+        let_go(
+            &app,
+            Step::Mail {
+                step: Mail::Card(Box::new(card)),
+                said: Some(said.clone()),
+            },
+        );
+        let_go(
+            &app,
+            Step::Mail {
+                step: Mail::Failed(target),
+                said: Some(said),
+            },
+        );
+        let_go(
+            &app,
+            Step::Mail {
+                step: Mail::Saved(None),
+                said: None,
+            },
+        );
+        let rows = rows(&app);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows.iter().map(|r| r.outcome).collect::<Vec<_>>(),
+            [
+                hyperme_platform::history::CommandOutcome::Dropped,
+                hyperme_platform::history::CommandOutcome::Failed
+            ]
+        );
+        let row = &rows[0];
+        assert_eq!(row.said.as_deref(), Some("Draft"));
+        assert_eq!(
+            (row.label.as_str(), row.tool.as_str()),
+            ("Draft reply", "create_draft")
+        );
+        assert_eq!(row.account.as_deref(), Some("google:personal"));
+        assert!(row.field.is_none() && row.fields.is_none() && row.link.is_none());
+        let all = format!("{rows:?}");
+        assert!(!all.contains("Invoice") && !all.contains("alex@"), "{all}");
+        assert_eq!(*app.finished.lock().unwrap(), 0);
+    }
+
+    /// Spec 381 AC-1 (R-2), review of PR 470: turning the 0.3 switch off takes a Draft's card
+    /// from the slot and ends it dropped, so ↵ can no longer reach `create_draft` (the write is
+    /// only ever made from the held step); a ticket's card is left alone.
+    #[test]
+    fn ac1_switch_off_drops_a_draft_card_and_leaves_a_ticket() {
+        use crate::mail_draft::{Step as Mail, Target, closes_on_switch_off, said};
+        let target = Target {
+            account: "google:personal".to_owned(),
+            thread: "t9".to_owned(),
+            chat: None,
+        };
+        let mut slot = crate::pill::CommandSlot::<Step>::default();
+        let (serial, _) = slot.arm(Step::Mail {
+            step: Mail::ReadFirst(target.clone()),
+            said: Some(said(&target)),
+        });
+        let app = Rows::default();
+        let taken = slot
+            .take_if(closes_on_switch_off)
+            .expect("the draft's step");
+        let_go(&app, taken);
+        assert!(
+            slot.take_for(serial).is_none(),
+            "↵ on the old card finds nothing"
+        );
+        assert_eq!(
+            rows(&app).iter().map(|r| r.outcome).collect::<Vec<_>>(),
+            [hyperme_platform::history::CommandOutcome::Dropped]
+        );
+        let ticket = Step::Ticket {
+            plan: ticket_plan(),
+            said: said_ticket(),
+        };
+        slot.arm(ticket);
+        assert!(slot.take_if(closes_on_switch_off).is_none());
+        assert!(slot.step().is_some(), "the ticket's card stays");
+    }
+
+    /// The words of a ticket command, for tests that need any.
+    fn said_ticket() -> Said {
+        Said {
+            words: "create a ticket".to_owned(),
+            pid: None,
+            dictation: None,
+            tool: CREATE_TICKET.to_owned(),
+            text: "create a ticket".to_owned(),
+            label: "Ticket",
+            class: "outside",
+            fields: None,
+            field: None,
+            steps: Vec::new(),
+            link: None,
+            trace_key: None,
+            retry_of: None,
+            account: None,
+        }
+    }
+
     fn ticket_plan() -> TicketPlan {
         TicketPlan {
             account: "github:work".to_owned(),
@@ -1306,7 +2267,147 @@ mod tests {
                 lines: vec![("Title".to_owned(), "Login bug".to_owned())],
                 enter: "Create".to_owned(),
             },
+            place: "GitHub · octo-org/rocket".to_owned(),
+            destination: "octo-org/rocket".to_owned(),
+            flag: None,
+            created: Default::default(),
+            check_in: "the repository".to_owned(),
         }
+    }
+
+    /// Spec 382 AC-15, R-21: a Linear ticket asks its mirror job to run once; a GitHub ticket
+    /// asks for nothing, as in 0.2.
+    #[test]
+    fn only_a_linear_ticket_asks_for_a_pull() {
+        let text = include_str!("../../../crates/hyperme-core/src/config/default-config.toml")
+            .replace("v0_3 = false", "v0_3 = true");
+        let text = format!(
+            "{text}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+             default_repo = \"octo-org/rocket\"\n\n[[connectors.accounts]]\nconnector = \"linear\"\n\
+             label = \"test\"\nfeatures = [\"linear\", \"linear.write\"]\n\
+             default_destination = \"MOB\"\ndestinations = [{{ id = \"MOB\", name = \"Mobile\" }}]\n"
+        );
+        let config =
+            hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                .unwrap();
+        let registry = hyperme_core::preview::gate_pulls(
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+            &config,
+        );
+        let plan = |tracker: &str| {
+            ticket::plan(
+                &serde_json::json!({"title": "X", "tracker": tracker}),
+                &registry,
+                &config.connectors,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            job_after(&registry, &plan("Linear")).as_deref(),
+            Some("sync:linear-linear")
+        );
+        assert_eq!(job_after(&registry, &plan("GitHub")), None);
+    }
+
+    fn issue(identifier: &str, url: Option<&str>) -> SimilarIssue {
+        SimilarIssue {
+            identifier: identifier.to_owned(),
+            title: format!("Issue {identifier}"),
+            url: url.map(str::to_owned),
+        }
+    }
+
+    /// Spec 382 AC-17, AC-18, R-28, R-29: the list fills the card with its links kept by the
+    /// app; a slow, skipped or failed search gives the quiet line; no match changes nothing.
+    #[test]
+    fn similar_issues_fill_the_card() {
+        let card = ticket_card(&ticket_plan(), &said(Some(1)));
+        let found = vec![
+            issue("MOB-31", Some("https://linear.app/example/issue/MOB-31/x")),
+            issue("MOB-17", None),
+        ];
+        let (view, links) = with_similar(card.clone(), Some(found)).unwrap();
+        assert_eq!(view.similar.len(), 2);
+        assert_eq!(view.similar[0].identifier, "MOB-31");
+        assert!(view.similar[0].link && !view.similar[1].link);
+        assert_eq!(view.lines, card.lines, "the card's own lines stay");
+        assert_eq!(view.note, None);
+        assert_eq!(
+            links,
+            [
+                Some("https://linear.app/example/issue/MOB-31/x".to_owned()),
+                None
+            ]
+        );
+        let (quiet, links) = with_similar(card.clone(), None).unwrap();
+        assert_eq!(quiet.note.as_deref(), Some(similar::COULD_NOT_CHECK));
+        assert!(quiet.similar.is_empty() && links.is_empty());
+        assert!(with_similar(card, Some(Vec::new())).is_none());
+    }
+
+    /// Spec 382 AC-18, R-29: a search held for 3 s is cut off at 1.5 s and its late answer is
+    /// never read; a failing one gives the quiet line at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_search_is_cut_off() {
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            Some(vec![issue("MOB-1", None)])
+        };
+        let started = tokio::time::Instant::now();
+        let found = within(slow, std::future::pending(), similar::CUT_OFF).await;
+        assert_eq!(found, Some(None));
+        assert_eq!(started.elapsed(), similar::CUT_OFF);
+        let failed = within(async { None }, std::future::pending(), similar::CUT_OFF).await;
+        assert_eq!(failed, Some(None));
+        let quick = within(
+            async { Some(vec![issue("MOB-2", None)]) },
+            std::future::pending(),
+            similar::CUT_OFF,
+        )
+        .await;
+        assert_eq!(quick, Some(Some(vec![issue("MOB-2", None)])));
+    }
+
+    /// Spec 382 AC-18, AC-21, R-29, R-31: when the card goes first (↵, Esc, or an edit that
+    /// shows a new card with its own search), the search is dropped and its answer, arriving
+    /// later, changes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_search_is_dropped_when_its_card_goes() {
+        let answered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let late = {
+            let answered = answered.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                answered.store(true, std::sync::atomic::Ordering::SeqCst);
+                Some(vec![issue("MOB-3", None)])
+            }
+        };
+        let gone = tokio::time::sleep(Duration::from_millis(200));
+        assert_eq!(within(late, gone, similar::CUT_OFF).await, None);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            !answered.load(std::sync::atomic::Ordering::SeqCst),
+            "the dropped search never finished"
+        );
+    }
+
+    /// Spec 382 R-16a, AC-10: a tracker picked rather than named puts "GitHub · owner/name,
+    /// last used" on the first line, in the attention colour; a named one keeps the preview's
+    /// lines, as in 0.2.
+    #[test]
+    fn a_picked_tracker_is_flagged_on_the_card() {
+        let mut plan = ticket_plan();
+        plan.preview
+            .lines
+            .insert(0, ("Repository".to_owned(), "octo-org/rocket".to_owned()));
+        let plain = ticket_card(&plan, &said(Some(1)));
+        assert_eq!(plain.lines[0], "Repository: octo-org/rocket");
+        assert_eq!(plain.attention, None);
+        plan.flag = Some("last used");
+        let flagged = ticket_card(&plan, &said(Some(1)));
+        assert_eq!(flagged.lines[0], "GitHub · octo-org/rocket, last used");
+        assert_eq!(flagged.lines[1], "Title: Login bug");
+        assert_eq!(flagged.attention, Some(0));
     }
 
     /// Review of PR 365 (AC-13): every way the runtime lets go of a card (Esc, a new dictation
@@ -1508,6 +2609,145 @@ mod tests {
         assert!(!found.1.lines[0].contains("may already exist"));
     }
 
+    /// The task store and the "Today changed" calls a command makes, beside its rows. Its
+    /// folder goes when it does.
+    struct Writes {
+        rows: Rows,
+        store: Arc<SqliteTaskStore>,
+        changes: std::sync::atomic::AtomicUsize,
+        dir: std::path::PathBuf,
+    }
+
+    impl Writes {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("hyperme-voice-tasks-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let store = Arc::new(SqliteTaskStore::open(&dir.join("tasks.sqlite3")).unwrap());
+            Writes {
+                rows: Rows::default(),
+                store,
+                changes: Default::default(),
+                dir,
+            }
+        }
+        fn changes(&self) -> usize {
+            self.changes.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for Writes {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl Ends for Writes {
+        fn end(&self, end: End, said: &Said, undo: Option<Undo>) {
+            self.rows.end(end, said, undo);
+        }
+        fn finish(&self, said: &Said) {
+            self.rows.finish(said);
+        }
+    }
+
+    impl TaskWrites for Writes {
+        fn tasks(&self) -> Result<(Arc<SqliteTaskStore>, hyperme_core::tasks::DayRules), String> {
+            Ok((self.store.clone(), hyperme_core::tasks::DayRules::default()))
+        }
+        fn today_changed(&self) {
+            self.changes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn add_today(title: &str) -> Plan {
+        use hyperme_core::commands::task_actions::AddTask;
+        let (_, today) = now(&hyperme_core::tasks::DayRules::default());
+        Plan {
+            change: Change::Add(vec![AddTask {
+                title: title.to_owned(),
+                notes: None,
+                day: Some(today),
+                due: None,
+                after: None,
+            }]),
+            questions: Vec::new(),
+        }
+    }
+
+    /// Spec 391, R-12; spec 92, R-21 (owner's live check, 5 December 2026): a task a command
+    /// saves, and its ⌘Z, each tell the app Today changed once, so Home's dot and the mark on
+    /// Hyper follow; a write that fails tells nothing.
+    #[test]
+    fn a_saved_task_and_its_undo_tell_today_changed() {
+        use hyperme_platform::history::CommandOutcome as O;
+        let app = Writes::new("save");
+        let (step, _) = tauri::async_runtime::block_on(save(
+            &app,
+            add_today("Check the mark"),
+            said(None),
+            "Added",
+            vec!["Check the mark".to_owned()],
+            false,
+        ));
+        assert_eq!(app.changes(), 1, "saved: Today changed");
+        let Step::Done {
+            undo,
+            said: words,
+            confirmed,
+        } = step
+        else {
+            panic!("a saved task gives the done card");
+        };
+        let (step, _) = tauri::async_runtime::block_on(undo_done(&app, undo, words, confirmed));
+        assert!(matches!(step, Step::Undone { .. }));
+        assert_eq!(app.changes(), 2, "undone: Today changed again");
+        let open = tauri::async_runtime::block_on(app.store.open()).unwrap();
+        assert!(open.is_empty(), "the undone add is gone");
+
+        let missing = Plan {
+            change: Change::Finish {
+                task: Pick::Task(9_999),
+                how: hyperme_core::tasks::Finish::Done,
+            },
+            questions: Vec::new(),
+        };
+        let (step, _) = tauri::async_runtime::block_on(save(
+            &app,
+            missing,
+            said(None),
+            "Done",
+            Vec::new(),
+            false,
+        ));
+        assert!(matches!(step, Step::Notice(_)));
+        assert_eq!(app.changes(), 2, "not saved: nothing changed");
+        assert_eq!(rows(&app.rows).last().unwrap().outcome, O::Failed);
+    }
+
+    /// The same for a task said while offline: saved as heard, Today changed once.
+    #[test]
+    fn a_task_saved_offline_tells_today_changed() {
+        let app = Writes::new("offline");
+        let (_, today) = now(&hyperme_core::tasks::DayRules::default());
+        let task = hyperme_core::tasks::NewTask {
+            title: "Check the mark".to_owned(),
+            notes: None,
+            day: Some(today),
+            due: None,
+            source: hyperme_core::tasks::Source::HyperMe,
+            blocked_by: Vec::new(),
+            created_at: 1,
+            arrived_day: today,
+            check_date: true,
+        };
+        let (step, _) = tauri::async_runtime::block_on(save_offline(&app, task, said(None)));
+        assert!(matches!(step, Step::Done { .. }));
+        assert_eq!(app.changes(), 1);
+    }
+
     fn which_report() -> Plan {
         Plan {
             change: Change::Finish {
@@ -1604,6 +2844,216 @@ mod tests {
         .map(|e| log_row(e, &said, None).outcome)
         .collect();
         assert_eq!(outcomes, O::ALL);
+    }
+
+    /// #476 (owner, 4 December 2026): the early search session opens only when the router is
+    /// sure of a ticket: a ticket keyword at the start or the classifier's ticket row; not a
+    /// ticket keyword further on, nor another row.
+    #[test]
+    fn the_warm_up_fires_only_on_a_sure_ticket() {
+        let ticket = vec![CREATE_TICKET.to_owned(), "just_dictation".to_owned()];
+        assert!(warms_search(&ticket, true));
+        assert!(!warms_search(&ticket, false), "a keyword further on");
+        assert!(!warms_search(&["add_tasks".to_owned()], true));
+    }
+
+    /// #476 (owner, 4 December 2026): with both trackers connected, the warm-up targets one
+    /// account: the one the words name, else the last used, else the first connected; so "a
+    /// Linear ticket" builds no GitHub client and reads no GitHub Keychain item.
+    #[test]
+    fn the_warm_up_targets_the_account_the_ticket_likely_goes_to() {
+        let text = hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
+            + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+               default_repo = \"octo-org/rocket\"\n\
+               [[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
+               features = [\"linear\", \"linear.write\"]\ndefault_destination = \"MOB\"\n\
+               destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
+        let config =
+            hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                .unwrap();
+        let registry = hyperme_core::preview::gate_pulls(
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+            &config,
+        );
+        let target = |words: &str, last: Option<&str>| {
+            warm_target(&registry, &config, words, || last.map(str::to_owned))
+                .map(|t| (t.account, t.connector))
+        };
+        assert_eq!(
+            target("a Linear ticket for the crash on wake", Some("github:work")),
+            Some(("linear:test".to_owned(), "linear".to_owned())),
+            "the tracker named wins over the last used"
+        );
+        assert_eq!(
+            target("ticket for the crash on wake", Some("linear:test")),
+            Some(("linear:test".to_owned(), "linear".to_owned()))
+        );
+        assert_eq!(
+            target("ticket for the crash on wake", None),
+            Some(("github:work".to_owned(), "github".to_owned()))
+        );
+
+        // GitHub alone: the history is never read (R-16a).
+        let alone = hyperme_core::config::Config::parse(
+            &(hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
+                + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                   default_repo = \"octo-org/rocket\"\n"),
+            std::path::Path::new("config.toml"),
+        )
+        .unwrap();
+        let registry = hyperme_core::connector_settings::registry(None, &alone.connectors).unwrap();
+        let found = warm_target(&registry, &alone, "ticket for the crash", || {
+            panic!("the history is read with GitHub alone")
+        });
+        assert_eq!(found.map(|t| t.account).as_deref(), Some("github:work"));
+    }
+
+    fn event_plan() -> hyperme_core::commands::event::EventPlan {
+        use hyperme_core::commands::event::{Clashes, EventPlan, EventTime};
+        let day = time::Date::from_calendar_date(2026, time::Month::December, 3).unwrap();
+        let at = |h| time::PrimitiveDateTime::new(day, time::Time::from_hms(h, 0, 0).unwrap());
+        EventPlan {
+            account: "google:personal".to_owned(),
+            label: "personal".to_owned(),
+            connector: "google".to_owned(),
+            server: "calendar".to_owned(),
+            tool: CREATE_EVENT.to_owned(),
+            arguments: serde_json::json!({"summary": "Lunch", "notificationLevel": "NONE"}),
+            preview: hyperme_core::actions::Preview {
+                title: "New event in Google · personal".to_owned(),
+                lines: vec![("What".to_owned(), "Lunch".to_owned())],
+                enter: "Add to calendar".to_owned(),
+            },
+            when: EventTime::Timed {
+                start: at(13),
+                end: at(14),
+            },
+            clashes: Clashes::Found(Vec::new()),
+        }
+    }
+
+    /// Spec 232 AC-15, R-30: a retry of an event shows its preview again, first saying it may
+    /// already be on the calendar, and waits for ↵ (no write); offline, it ends at once with
+    /// R-31's line and saves nothing.
+    #[test]
+    fn ac15_an_event_retry_shows_the_card_and_never_writes() {
+        let event = || {
+            let plan = event_plan();
+            let card = crate::event_card::card_view(&plan, false);
+            Some((
+                Step::Event {
+                    step: crate::event_card::Step::Card(Box::new(plan)),
+                    said: Some(said(None)),
+                },
+                Some(card),
+            ))
+        };
+        let Retried::Card(found) = for_retry(event(), &[], true) else {
+            panic!("an event retry shows its preview");
+        };
+        assert_eq!(
+            found.1.lines[0],
+            "This event may already be on your calendar"
+        );
+        assert_eq!(found.1.main.as_deref(), Some("Add to calendar"));
+        assert!(matches!(
+            found.0,
+            Step::Event {
+                step: crate::event_card::Step::Card(_),
+                ..
+            }
+        ));
+        let offline = crate::event_card::offline(said(None));
+        let Retried::Ended(end, why) = for_retry(Some((offline.0, Some(offline.1))), &[], true)
+        else {
+            panic!("offline, a retry ends at once");
+        };
+        assert_eq!(end, End::Failed);
+        assert_eq!(why, "No connection: the event was not added");
+        // A refused plan (no default) ends once, here, with its line (review of PR 517).
+        let refused = crate::event_card::card_for(
+            Err(hyperme_core::commands::event::EventError::NoDefault),
+            said(None),
+        );
+        let Retried::Ended(end, why) = for_retry(Some((refused.0, Some(refused.1))), &[], true)
+        else {
+            panic!("a refused retry ends at once");
+        };
+        assert_eq!(end, End::Failed);
+        assert_eq!(why, "Choose a default for events in Settings → Connectors");
+    }
+
+    /// Spec 232 R-28: an event's card let go of (Esc) ends dropped, in one row, with no write;
+    /// once added (`said` is `None`) letting go of the done card adds no second row; the offline
+    /// card let go of ends failed.
+    #[test]
+    fn an_event_card_let_go_of_ends_once() {
+        let app = Rows::default();
+        let_go(
+            &app,
+            Step::Event {
+                step: crate::event_card::Step::Card(Box::new(event_plan())),
+                said: Some(said(None)),
+            },
+        );
+        let_go(
+            &app,
+            Step::Event {
+                step: crate::event_card::Step::Added(None),
+                said: None,
+            },
+        );
+        let_go(
+            &app,
+            Step::Event {
+                step: crate::event_card::Step::Offline,
+                said: Some(said(None)),
+            },
+        );
+        let outcomes: Vec<_> = rows(&app).into_iter().map(|r| r.outcome).collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                hyperme_platform::history::CommandOutcome::Dropped,
+                hyperme_platform::history::CommandOutcome::Failed,
+            ]
+        );
+    }
+
+    /// Spec 232 R-36: with the 0.3 switch off nothing changes: no `create_event` among the
+    /// router's tools and no event keyword row, even for an account that granted the write
+    /// scope; with it on, both.
+    #[test]
+    fn with_0_3_off_no_event_tool_or_keywords() {
+        let account = "\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\n\
+             features = [\"calendar\", \"calendar.events_write\"]\n\
+             granted_scopes = [\"https://www.googleapis.com/auth/calendar.calendarlist.readonly\", \
+             \"https://www.googleapis.com/auth/calendar.events.readonly\", \
+             \"https://www.googleapis.com/auth/calendar.events\"]\n";
+        for on in [false, true] {
+            let text = hyperme_core::config::DEFAULT_CONFIG
+                .replace("v0_3 = false", &format!("v0_3 = {on}"))
+                + account;
+            let config =
+                hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                    .unwrap();
+            let registry = hyperme_core::preview::gate_pulls(
+                hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+                &config,
+            );
+            let tools = command_tools(&registry, &config, None);
+            let names: Vec<String> = tools.tools().iter().map(|t| t.name.clone()).collect();
+            assert_eq!(names.iter().any(|n| n == CREATE_EVENT), on, "{names:?}");
+            assert!(!names.iter().any(|n| n == "google__create_event"));
+            let rows = keywords::rows(&config);
+            assert_eq!(rows.iter().any(|r| r.command == "event"), on);
+            let table = KeywordTable::new(&rows);
+            let hit = matches!(
+                table.stage1(&tools, "put lunch with Sam on my calendar on Thursday at one"),
+                Stage1::Hit { ref command, .. } if command == "event"
+            );
+            assert_eq!(hit, on);
+        }
     }
 
     /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when

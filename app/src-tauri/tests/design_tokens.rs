@@ -303,6 +303,40 @@ fn the_tokens_hold_the_scale() {
     }
 }
 
+/// The declarations of the first block that `selector` opens in `css`, after `from`.
+fn block_after(css: &str, from: &str, selector: &str) -> Vec<String> {
+    let start = css
+        .find(from)
+        .unwrap_or_else(|| panic!("tokens.css lacks {from}"));
+    let rest = &css[start..];
+    let open = rest
+        .find(selector)
+        .unwrap_or_else(|| panic!("no {selector} after {from}"))
+        + selector.len();
+    let body = &rest[open..];
+    let body = &body[body.find('{').unwrap() + 1..];
+    let body = &body[..body.find('}').unwrap()];
+    let mut out: Vec<String> = strip_comments(body)
+        .split(';')
+        .map(|d| d.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|d| !d.is_empty())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Spec 391, R-15: the quick sheet is dark in both appearances and draws Home's own pieces, so
+/// `.scheme-dark` gives a subtree the dark values; it must hold exactly the dark block's
+/// declarations, so the two never drift.
+#[test]
+fn the_dark_scope_matches_the_dark_appearance() {
+    let tokens = std::fs::read_to_string(tokens_path()).unwrap();
+    let dark = block_after(&tokens, "@media (prefers-color-scheme: dark)", ":root");
+    let scoped = block_after(&tokens, "/* The dark scope", ".scheme-dark");
+    assert!(!dark.is_empty());
+    assert_eq!(scoped, dark);
+}
+
 /// PR 265 regression: `State.svelte` beside `state.svelte.ts` built on Linux, but on macOS, whose
 /// file names ignore case, `import … from './state.svelte'` found the component and the build
 /// failed. No two files in a folder of `app/web/src` may share a name, or the name an import uses

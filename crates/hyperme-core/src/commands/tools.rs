@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::registry::{Connector, ToolAccess, glob};
+use crate::registry::{Action, Connector, ToolAccess, glob};
 
 /// What the card does with a tool (R-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +112,7 @@ pub struct ToolRegistry {
 
 /// A date said as words comes back twice (R-11): the words, and the model's ISO value, which
 /// `check` (a schema fragment) holds to its form.
-fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
+pub(super) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
     let mut value = json!({"type": "string", "description": "The same as an ISO 8601 value in the user's time zone."});
     if let (Some(value), Value::Object(check)) = (value.as_object_mut(), check) {
         value.extend(check);
@@ -131,7 +131,7 @@ fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
 /// would refuse those, so the whole call would fail.
 const DATE_TIME: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$";
 
-fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
+pub(crate) fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
     json!({
         "type": "object",
         "properties": properties.into_iter().collect::<serde_json::Map<_, _>>(),
@@ -141,7 +141,7 @@ fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
 }
 
 /// A text field.
-fn text(name: &str, description: &str) -> (String, Value) {
+pub(crate) fn text(name: &str, description: &str) -> (String, Value) {
     (
         name.to_owned(),
         json!({"type": "string", "description": description}),
@@ -271,10 +271,17 @@ impl ToolRegistry {
     }
 
     /// Adds `connector`'s tools as its server listed them. Read tools stay read and "ask
-    /// before" tools are outside (R-14); tools switched off or forbidden, and tools whose schema
-    /// does not compile, are left out.
+    /// before" tools are outside (R-14); tools switched off or forbidden, tools a `plan_only`
+    /// action names (only a built-in plan calls them, #390), and tools whose schema does not
+    /// compile, are left out. A `plan_only` action is matched by tool name alone, ignoring its
+    /// `server`, so a tool of that name on another server of the connector is left out too: the
+    /// match can only leave out too much, never too little.
     pub fn with_connector(mut self, connector: &Connector, listed: &[ListedTool]) -> ToolRegistry {
         for item in listed {
+            let plan_only = |a: &Action| a.plan_only && a.tool == item.name;
+            if connector.actions.iter().any(plan_only) {
+                continue;
+            }
             let class = match connector.access(&item.name) {
                 ToolAccess::Read => ToolClass::Read,
                 ToolAccess::Ask => ToolClass::Outside,
@@ -298,16 +305,27 @@ impl ToolRegistry {
     /// Adds a built-in outside tool, such as `create_ticket`, whose arguments HyperMe turns into
     /// a connector call itself (spec 27 slice 7). Its schema is a constant, so it compiles.
     pub(crate) fn with_built_in_outside(
+        self,
+        name: &str,
+        description: &str,
+        schema: Value,
+    ) -> ToolRegistry {
+        self.with_built_in(name, description, schema, ToolClass::Outside)
+    }
+
+    /// Adds a built-in tool of `class` whose schema is a constant, so it compiles.
+    pub(crate) fn with_built_in(
         mut self,
         name: &str,
         description: &str,
         schema: Value,
+        class: ToolClass,
     ) -> ToolRegistry {
         self.tools.extend(Tool::new(
             name.to_owned(),
             description.to_owned(),
             schema,
-            ToolClass::Outside,
+            class,
             ToolSource::BuiltIn,
         ));
         self

@@ -76,6 +76,13 @@
       <div class="what">Show while idle<small>A small still bead at the bottom centre; it grows into the pill when you dictate.</small></div>
       <Setting section="dictation" key="show_while_idle" field="show_while_idle" />
     </div>
+    {#if s.view?.bubble}
+      <!-- Spec 391, R-11: the menu item's reset, with the native bubble only. -->
+      <div class="row" data-words="reset position bubble hyper bottom centre move">
+        <div class="what">Reset position<small>Put Hyper back at the bottom centre.</small></div>
+        <button onclick={() => commands.bubbleResetPosition().catch(s.fail)}>Reset position</button>
+      </div>
+    {/if}
     <div class="row" data-words="advanced">
       <div class="what">Show advanced<small>Deadlines, thresholds, endpoints and the config file.</small></div>
       <input type="checkbox" bind:checked={s.advanced} />

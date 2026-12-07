@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use hyperme_core::connectors::{AccountData, RequestLog, Usage};
 use hyperme_core::health::{AccountStatusStore, ServerState, ServerStatus, ServerStatusStore};
+use hyperme_core::people::Mailbox;
 use hyperme_core::schedule::Schedule;
 use hyperme_core::scheduler::{Job, JobKind, JobStatus, JobStore};
 use hyperme_core::sync::{Event, EventStore, MailMeta, MailStore};
@@ -131,11 +132,99 @@ const MIGRATIONS: &[&str] = &[
     ) WITHOUT ROWID;",
     // 9: a task saved by voice while offline, to check its date (specs/27-voice-commands, R-22).
     "ALTER TABLE task ADD COLUMN check_date INTEGER NOT NULL DEFAULT 0;",
+    // 10: people data for the people index after 1.0 (#353). A mail sender's address and display
+    // name apart: old rows are copied with their sender text in `sender_name`, then split by
+    // `Mailbox::parse` in the same transaction (`split_old_senders`), so there is one parser. An
+    // event's organiser and attendees, address and name apart, in the answer's order, gone with
+    // their event.
+    "CREATE TABLE mail_meta_new (
+        account        TEXT    NOT NULL,
+        id             TEXT    NOT NULL,
+        subject        TEXT    NOT NULL,
+        sender_address TEXT,
+        sender_name    TEXT,
+        snippet        TEXT    NOT NULL,
+        received_at    INTEGER NOT NULL,
+        labels         TEXT    NOT NULL,
+        to_answer      INTEGER NOT NULL,
+        PRIMARY KEY (account, id)
+    ) WITHOUT ROWID;
+    INSERT INTO mail_meta_new
+        (account, id, subject, sender_address, sender_name, snippet, received_at, labels, to_answer)
+    SELECT account, id, subject, NULL, sender, snippet, received_at, labels, to_answer
+    FROM mail_meta;
+    DROP TABLE mail_meta;
+    ALTER TABLE mail_meta_new RENAME TO mail_meta;
+    CREATE TABLE event_people (
+        account  TEXT    NOT NULL,
+        event_id TEXT    NOT NULL,
+        role     TEXT    NOT NULL CHECK (role IN ('organizer', 'attendee')),
+        position INTEGER NOT NULL,
+        address  TEXT,
+        name     TEXT,
+        PRIMARY KEY (account, event_id, role, position),
+        FOREIGN KEY (account, event_id) REFERENCES events (account, id) ON DELETE CASCADE
+    ) WITHOUT ROWID;",
+    // 11: the untrusted mark on a mirror (#389): its title reaches a model only as data. GitHub
+    // mirrors already stored (source `issues`, the GitHub preset's server) are marked now, so
+    // they are wrapped before their next pull marks them.
+    "ALTER TABLE task ADD COLUMN source_untrusted INTEGER NOT NULL DEFAULT 0;
+    UPDATE task SET source_untrusted = 1 WHERE source = 'issues';",
+    // 12: the Calendar's tasks of a range, open or done (specs/232-calendar, R-12; #474).
+    // Only adds an index: no row changes.
+    "CREATE INDEX IF NOT EXISTS task_day_due ON task (day, due_date);",
+    // 13: GitHub mirrors keyed by their link (#475): `search_issues` no longer sends the
+    // numeric issue id the key was. Each GitHub mirror (source `issues`, a github.com link)
+    // still keyed by a number takes its stored link as its key, in place, open or finished, so
+    // the next pull updates the same task and keeps its day and blockers. Never two tasks with
+    // one key, none removed: a row whose link is already some task's key keeps its old key, and
+    // of several number-keyed rows of one account with the same link only one takes it (the
+    // open one, else the newest); the others keep their old keys.
+    "UPDATE task SET source_ref = source_url
+     WHERE source = 'issues'
+       AND source_url LIKE 'https://github.com/%/issues/%'
+       AND source_ref <> '' AND source_ref NOT GLOB '*[^0-9]*'
+       AND NOT EXISTS (
+           SELECT 1 FROM task AS other
+           WHERE other.source = task.source
+             AND other.source_account IS task.source_account
+             AND other.source_ref = task.source_url
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM task AS twin
+           WHERE twin.source = task.source
+             AND twin.source_account IS task.source_account
+             AND twin.source_url = task.source_url
+             AND twin.id <> task.id
+             AND twin.source_ref <> '' AND twin.source_ref NOT GLOB '*[^0-9]*'
+             AND ((twin.status = 'open') > (task.status = 'open')
+                  OR ((twin.status = 'open') = (task.status = 'open') AND twin.id > task.id))
+       );",
 ];
+
+/// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
+const SPLIT_SENDERS_AT: usize = 10;
+
+/// Splits each old sender text, left whole in `sender_name` by migration 10, into address and
+/// display name with the same parser the mail pull uses (#353).
+fn split_old_senders(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let rows: Vec<(String, String, Option<String>)> = tx
+        .prepare("SELECT account, id, sender_name FROM mail_meta")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut update = tx.prepare(
+        "UPDATE mail_meta SET sender_address = ?3, sender_name = ?4 WHERE account = ?1 AND id = ?2",
+    )?;
+    for (account, id, sender) in rows {
+        let mailbox = Mailbox::parse(sender.as_deref().unwrap_or_default());
+        update.execute(params![account, id, mailbox.address, mailbox.name])?;
+    }
+    Ok(())
+}
 
 const TASK_COLUMNS: &str = "id, title, notes, status, day, due_date, due_time, source, \
      source_account, source_ref, source_url, created_at, arrived_day, rolled, finished_at, \
-     check_date";
+     check_date, source_untrusted";
 
 /// The ids a snapshot needs: open tasks that belong to the day (?1), tasks finished since day
 /// start (?2), and the blockers of those.
@@ -236,108 +325,131 @@ fn status_text(status: Status) -> &'static str {
     }
 }
 
-/// The source columns: name, account, reference, link.
-type SourceColumns<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+/// The source columns: name, account, reference, link, untrusted mark.
+type SourceColumns<'a> = (
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    bool,
+);
 
 fn source_columns(source: &Source) -> SourceColumns<'_> {
     match source {
-        Source::HyperMe => ("hyperme", None, None, None),
+        Source::HyperMe => ("hyperme", None, None, None, false),
         Source::Mirror {
             name,
             account,
             reference,
             url,
+            untrusted,
         } => (
             name,
             account.as_deref(),
             Some(reference.as_str()),
             url.as_deref(),
+            *untrusted,
         ),
     }
 }
 
-/// A task row as text, before its dates are parsed.
-struct RawTask {
-    id: TaskId,
-    title: String,
-    notes: Option<String>,
-    status: String,
-    day: Option<String>,
-    due_date: Option<String>,
-    due_time: Option<String>,
-    source: String,
-    source_account: Option<String>,
-    source_ref: Option<String>,
-    source_url: Option<String>,
-    created_at: i64,
-    arrived_day: String,
-    rolled: u32,
-    finished_at: Option<i64>,
-    check_date: bool,
-}
-
-impl RawTask {
-    fn from_row(row: &Row<'_>) -> rusqlite::Result<RawTask> {
-        Ok(RawTask {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            notes: row.get(2)?,
-            status: row.get(3)?,
-            day: row.get(4)?,
-            due_date: row.get(5)?,
-            due_time: row.get(6)?,
-            source: row.get(7)?,
-            source_account: row.get(8)?,
-            source_ref: row.get(9)?,
-            source_url: row.get(10)?,
-            created_at: row.get(11)?,
-            arrived_day: row.get(12)?,
-            rolled: row.get(13)?,
-            finished_at: row.get(14)?,
-            check_date: row.get(15)?,
-        })
-    }
-
-    fn into_task(self) -> Result<Task, TaskError> {
-        let status = match self.status.as_str() {
+/// A task from a row of [`TASK_COLUMNS`]. The outer error is SQLite's; the inner one a value
+/// that does not parse. Text columns that become a status, a date or a time are read in
+/// place, not copied: with 10,000 rows (spec 232, AC-11) that saves about 2 ms (#474).
+fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Task, TaskError>> {
+    // A conversion error names its column, as `Row::get` does.
+    let failed = |i: usize, kind: rusqlite::types::Type| {
+        move |e| rusqlite::Error::FromSqlConversionFailure(i, kind, Box::new(e))
+    };
+    let text = |i: usize| {
+        let value = row.get_ref(i)?;
+        value.as_str().map_err(failed(i, value.data_type()))
+    };
+    let optional_text = |i: usize| {
+        let value = row.get_ref(i)?;
+        value.as_str_or_null().map_err(failed(i, value.data_type()))
+    };
+    let (status, day, due_date, due_time, source, arrived_day) = (
+        text(3)?,
+        optional_text(4)?,
+        optional_text(5)?,
+        optional_text(6)?,
+        text(7)?,
+        text(12)?,
+    );
+    let parsed = (|| {
+        let status = match status {
             "open" => Status::Open,
             "done" => Status::Done,
             "dropped" => Status::Dropped,
             other => return Err(store_error(format!("bad status {other:?}"))),
         };
-        let due = match self.due_date {
+        let due = match due_date {
             Some(date) => Some(Due {
-                date: parse_date(&date)?,
-                time: self.due_time.as_deref().map(parse_time).transpose()?,
+                date: parse_date(date)?,
+                time: due_time.map(parse_time).transpose()?,
             }),
             None => None,
         };
-        let source = if self.source == "hyperme" {
-            Source::HyperMe
-        } else {
-            Source::Mirror {
-                name: self.source,
-                account: self.source_account,
-                reference: self.source_ref.unwrap_or_default(),
-                url: self.source_url,
-            }
-        };
-        Ok(Task {
-            id: self.id,
-            title: self.title,
-            notes: self.notes,
+        Ok((
             status,
-            day: self.day.as_deref().map(parse_date).transpose()?,
+            day.map(parse_date).transpose()?,
             due,
-            source,
-            created_at: self.created_at,
-            arrived_day: parse_date(&self.arrived_day)?,
-            rolled: self.rolled,
-            finished_at: self.finished_at,
-            blocked_by: Vec::new(),
-            check_date: self.check_date,
-        })
-    }
+            parse_date(arrived_day)?,
+        ))
+    })();
+    let (status, day, due, arrived_day) = match parsed {
+        Ok(parsed) => parsed,
+        Err(e) => return Ok(Err(e)),
+    };
+    let source = if source == "hyperme" {
+        Source::HyperMe
+    } else {
+        Source::Mirror {
+            name: source.to_owned(),
+            account: row.get(8)?,
+            reference: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+            url: row.get(10)?,
+            untrusted: row.get(16)?,
+        }
+    };
+    Ok(Ok(Task {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        notes: row.get(2)?,
+        status,
+        day,
+        due,
+        source,
+        created_at: row.get(11)?,
+        arrived_day,
+        rolled: row.get(13)?,
+        finished_at: row.get(14)?,
+        blocked_by: Vec::new(),
+        check_date: row.get(15)?,
+    }))
+}
+
+/// Every task a query of [`TASK_COLUMNS`] returns, in its order.
+fn read_tasks(
+    query: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Task>, TaskError> {
+    sql(query.query_map(params, task_from_row))?
+        .map(|row| sql(row)?)
+        .collect()
+}
+
+/// One task by id, without its blockers.
+fn read_task(db: &Connection, id: TaskId) -> Result<Option<Task>, TaskError> {
+    sql(db
+        .query_row(
+            &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
+            [id],
+            task_from_row,
+        )
+        .optional())?
+    .transpose()
 }
 
 fn exists(db: &Connection, id: TaskId) -> Result<(), TaskError> {
@@ -352,11 +464,12 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
     for &blocker in &task.blocked_by {
         exists(tx, blocker)?;
     }
-    let (source, account, reference, url) = source_columns(&task.source);
+    let (source, account, reference, url, untrusted) = source_columns(&task.source);
     sql(tx.execute(
         "INSERT INTO task (title, notes, day, due_date, due_time, source, source_account,
-                           source_ref, source_url, created_at, arrived_day, check_date)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                           source_ref, source_url, created_at, arrived_day, check_date,
+                           source_untrusted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             task.title,
             task.notes,
@@ -370,6 +483,7 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
             task.created_at,
             date_text(task.arrived_day),
             task.check_date,
+            untrusted,
         ],
     ))?;
     let id = tx.last_insert_rowid();
@@ -430,14 +544,7 @@ fn remove_in(tx: &Connection, id: TaskId) -> Result<(), TaskError> {
 
 /// One task, open or finished, with its blockers (oldest first).
 fn load(db: &Connection, id: TaskId) -> Result<Option<Task>, TaskError> {
-    let raw: Option<RawTask> = sql(db
-        .query_row(
-            &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
-            [id],
-            RawTask::from_row,
-        )
-        .optional())?;
-    let Some(mut task) = raw.map(RawTask::into_task).transpose()? else {
+    let Some(mut task) = read_task(db, id)? else {
         return Ok(None);
     };
     let mut links =
@@ -467,6 +574,9 @@ impl SqliteTaskStore {
         for (n, migration) in MIGRATIONS.iter().enumerate().skip(version) {
             let tx = sql(db.transaction())?;
             sql(tx.execute_batch(migration))?;
+            if n + 1 == SPLIT_SENDERS_AT {
+                sql(split_old_senders(&tx))?;
+            }
             sql(tx.execute_batch(&format!("PRAGMA user_version = {}", n + 1)))?;
             sql(tx.commit())?;
         }
@@ -501,6 +611,31 @@ impl SqliteTaskStore {
                 "INSERT INTO day_log (day, {column}) VALUES (?1, ?2)
                  ON CONFLICT (day) DO UPDATE SET {column} = {column} + excluded.{column}"
             ),
+            params![date_text(day), n],
+        ))?;
+        Ok(())
+    }
+
+    /// Finishes a task only while it is open, so a second Done or a Drop after it changes and
+    /// counts nothing (review of PR 425). Returns whether it was open.
+    pub fn finish_open(&self, id: TaskId, how: Finish, at_ms: i64) -> Result<bool, TaskError> {
+        let status = match how {
+            Finish::Done => Status::Done,
+            Finish::Dropped => Status::Dropped,
+        };
+        let changed = sql(self.db().execute(
+            "UPDATE task SET status = ?2, finished_at = ?3 WHERE id = ?1 AND status = 'open'",
+            params![id, status_text(status), at_ms],
+        ))?;
+        Ok(changed > 0)
+    }
+
+    /// Takes `n` back from one counter of `day`'s line, never below zero: an undone Done
+    /// (spec 391, R-18).
+    pub fn uncount(&self, day: Date, counter: DayCounter, n: u32) -> Result<(), TaskError> {
+        let column = counter.column();
+        sql(self.db().execute(
+            &format!("UPDATE day_log SET {column} = MAX({column} - ?2, 0) WHERE day = ?1"),
             params![date_text(day), n],
         ))?;
         Ok(())
@@ -586,11 +721,26 @@ impl SqliteTaskStore {
             "SELECT {TASK_COLUMNS} FROM task
              WHERE day BETWEEN ?1 AND ?2 OR due_date BETWEEN ?1 AND ?2 ORDER BY id"
         )))?;
-        let raw: Vec<RawTask> = sql(sql(
-            query.query_map(params![date_text(from), date_text(to)], RawTask::from_row)
-        )?
-        .collect())?;
-        raw.into_iter().map(RawTask::into_task).collect()
+        read_tasks(&mut query, params![date_text(from), date_text(to)])
+    }
+
+    /// The tasks the Calendar section shows on the local days `[from, to)` (specs/232-calendar,
+    /// R-7, R-12): open and done tasks whose day is in the range, and those with no day whose
+    /// due day is, oldest first; their blockers are left out. The ids come from two ranges of
+    /// `task_day_due` and the rows are read in id order, so nothing is sorted; with 10,000 of
+    /// 50,000 tasks in the week (AC-11 test) this beats a scan, and the `OR` or a `UNION ALL`
+    /// of whole rows, which scan or sort (#474, `docs/results/2026-12-04-tasks-on-days.md`).
+    pub fn tasks_on_days(&self, from: Date, to: Date) -> Result<Vec<Task>, TaskError> {
+        let db = self.db();
+        let mut query = sql(db.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM task
+             WHERE id IN (SELECT id FROM task WHERE day >= ?1 AND day < ?2
+                          UNION ALL
+                          SELECT id FROM task WHERE day IS NULL AND due_date >= ?1 AND due_date < ?2)
+               AND status != 'dropped'
+             ORDER BY id"
+        )))?;
+        read_tasks(&mut query, params![date_text(from), date_text(to)])
     }
 
     /// `day`'s line of the day log; zeros for a day with none.
@@ -699,15 +849,7 @@ impl SqliteTaskStore {
     }
 
     fn task_now(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
-        let db = self.db();
-        let raw: Option<RawTask> = sql(db
-            .query_row(
-                &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
-                [id],
-                RawTask::from_row,
-            )
-            .optional())?;
-        raw.map(RawTask::into_task).transpose()
+        read_task(&self.db(), id)
     }
 
     /// Every open task with its blockers, at once: for a caller already on a blocking thread.
@@ -716,11 +858,7 @@ impl SqliteTaskStore {
         let mut query = sql(db.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM task WHERE status = 'open' ORDER BY id"
         )))?;
-        let raw: Vec<RawTask> = sql(sql(query.query_map([], RawTask::from_row))?.collect())?;
-        let mut tasks = raw
-            .into_iter()
-            .map(RawTask::into_task)
-            .collect::<Result<Vec<Task>, TaskError>>()?;
+        let mut tasks = read_tasks(&mut query, [])?;
         let mut links = sql(db.prepare(
             "SELECT blocked, blocker FROM task_block
              WHERE blocked IN (SELECT id FROM task WHERE status = 'open')
@@ -759,8 +897,8 @@ impl SqliteTaskStore {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         let id = match source_columns(&task.source) {
-            (_, _, None, _) => insert(&tx, task)?,
-            (source, account, Some(reference), url) => {
+            (_, _, None, _, _) => insert(&tx, task)?,
+            (source, account, Some(reference), url, untrusted) => {
                 let found: Option<TaskId> = sql(tx
                     .query_row(
                         "SELECT id FROM task
@@ -772,8 +910,10 @@ impl SqliteTaskStore {
                 match found {
                     Some(id) => {
                         sql(tx.execute(
+                            // The untrusted mark is set, never cleared (#389).
                             "UPDATE task SET title = ?2, notes = ?3, due_date = ?4,
-                                             due_time = ?5, source_url = ?6
+                                             due_time = ?5, source_url = ?6,
+                                             source_untrusted = source_untrusted OR ?7
                              WHERE id = ?1",
                             params![
                                 id,
@@ -782,6 +922,7 @@ impl SqliteTaskStore {
                                 task.due.map(|d| date_text(d.date)),
                                 task.due.and_then(|d| d.time).map(time_text),
                                 url,
+                                untrusted,
                             ],
                         ))?;
                         id
@@ -865,12 +1006,7 @@ impl SqliteTaskStore {
             "{WANTED} SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT id FROM wanted)
              ORDER BY id"
         )))?;
-        let raw: Vec<RawTask> =
-            sql(sql(query.query_map(params![today, day_began_ms], RawTask::from_row))?.collect())?;
-        let mut tasks = raw
-            .into_iter()
-            .map(RawTask::into_task)
-            .collect::<Result<Vec<Task>, TaskError>>()?;
+        let mut tasks = read_tasks(&mut query, params![today, day_began_ms])?;
 
         let mut links = sql(db.prepare(&format!(
             "{WANTED} SELECT blocked, blocker FROM task_block
@@ -1212,6 +1348,7 @@ impl AccountData for SqliteTaskStore {
         let db = self.db();
         for table in [
             "connector_requests",
+            "event_people",
             "events",
             "mail_meta",
             "connector_sign_in",
@@ -1275,6 +1412,7 @@ impl EventStore for SqliteTaskStore {
                 ],
             )
             .map_err(events_error)?;
+            put_people(&tx, account, e).map_err(events_error)?;
         }
         tx.commit().map_err(events_error)
     }
@@ -1294,6 +1432,12 @@ impl EventStore for SqliteTaskStore {
                  ORDER BY starts_at, id",
             )
             .map_err(events_error)?;
+        let mut people = db
+            .prepare(
+                "SELECT role, address, name FROM event_people
+                 WHERE account = ?1 AND event_id = ?2 ORDER BY role DESC, position",
+            )
+            .map_err(events_error)?;
         let rows = statement
             .query_map(params![account, unix(from), unix(to)], |row| {
                 Ok(Event {
@@ -1306,24 +1450,114 @@ impl EventStore for SqliteTaskStore {
                     all_day: row.get(6)?,
                     url: row.get(7)?,
                     status: row.get(8)?,
+                    organizer: None,
+                    attendees: Vec::new(),
+                })
+            })
+            .map_err(events_error)?;
+        let mut events = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(events_error)?;
+        for event in &mut events {
+            let rows = people
+                .query_map(params![event.account, event.id], |row| {
+                    let role: String = row.get(0)?;
+                    let mailbox = Mailbox {
+                        address: row.get(1)?,
+                        name: row.get(2)?,
+                    };
+                    Ok((role, mailbox))
+                })
+                .map_err(events_error)?;
+            for row in rows {
+                let (role, mailbox) = row.map_err(events_error)?;
+                if role == "organizer" {
+                    event.organizer = Some(mailbox);
+                } else {
+                    event.attendees.push(mailbox);
+                }
+            }
+        }
+        Ok(events)
+    }
+
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String> {
+        self.db()
+            .execute(
+                "DELETE FROM events WHERE ends_at < ?1 OR starts_at >= ?2",
+                params![unix(from), unix(to)],
+            )
+            .map_err(events_error)
+    }
+}
+
+impl SqliteTaskStore {
+    /// The cached events of every account that overlap `[from, to)`, an event of no length
+    /// when it starts inside, by start (specs/232-calendar, R-12): also one that began before
+    /// `from`, which [`EventStore::between`] leaves out. Organiser and attendees are not read;
+    /// the Calendar section does not show them.
+    pub fn events_overlapping(
+        &self,
+        from: UtcDateTime,
+        to: UtcDateTime,
+    ) -> Result<Vec<Event>, String> {
+        let db = self.db();
+        let mut statement = db
+            .prepare(
+                "SELECT account, id, calendar, title, starts_at, ends_at, all_day, url, status
+                 FROM events
+                 WHERE starts_at < ?2 AND (ends_at > ?1 OR starts_at >= ?1)
+                 ORDER BY starts_at, account, id",
+            )
+            .map_err(events_error)?;
+        let rows = statement
+            .query_map(params![unix(from), unix(to)], |row| {
+                Ok(Event {
+                    account: row.get(0)?,
+                    id: row.get(1)?,
+                    calendar: row.get(2)?,
+                    title: row.get(3)?,
+                    start: from_unix(row.get(4)?)?,
+                    end: from_unix(row.get(5)?)?,
+                    all_day: row.get(6)?,
+                    url: row.get(7)?,
+                    status: row.get(8)?,
+                    organizer: None,
+                    attendees: Vec::new(),
                 })
             })
             .map_err(events_error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(events_error)
     }
+}
 
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String> {
-        self.db()
-            .execute(
-                "DELETE FROM events WHERE ends_at < ?1 OR starts_at >= ?2",
-                params![
-                    unix(now - hyperme_core::sync::KEEP_BEHIND),
-                    unix(now + hyperme_core::sync::KEEP_AHEAD)
-                ],
-            )
-            .map_err(events_error)
+/// Stores an event's organiser and attendees in place of those it had (#353).
+fn put_people(tx: &Transaction<'_>, account: &str, event: &Event) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM event_people WHERE account = ?1 AND event_id = ?2",
+        params![account, event.id],
+    )?;
+    let organizer = event.organizer.iter().map(|m| ("organizer", m));
+    let attendees = event.attendees.iter().map(|m| ("attendee", m));
+    let mut positions = HashMap::new();
+    for (role, mailbox) in organizer.chain(attendees) {
+        let position = positions.entry(role).or_insert(0_i64);
+        tx.execute(
+            "INSERT INTO event_people (account, event_id, role, position, address, name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                account,
+                event.id,
+                role,
+                *position,
+                mailbox.address,
+                mailbox.name
+            ],
+        )?;
+        *position += 1;
     }
+    Ok(())
 }
 
 fn mail_error(error: rusqlite::Error) -> String {
@@ -1338,13 +1572,15 @@ impl MailStore for SqliteTaskStore {
         for t in threads {
             tx.execute(
                 "INSERT OR REPLACE INTO mail_meta
-                 (account, id, subject, sender, snippet, received_at, labels, to_answer)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (account, id, subject, sender_address, sender_name, snippet, received_at,
+                  labels, to_answer)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     t.account,
                     t.id,
                     t.subject,
-                    t.sender,
+                    t.sender.address,
+                    t.sender.name,
                     t.snippet,
                     unix(t.received_at),
                     t.labels.join("\n"),
@@ -1360,23 +1596,27 @@ impl MailStore for SqliteTaskStore {
         let db = self.db();
         let mut statement = db
             .prepare(
-                "SELECT account, id, subject, sender, snippet, received_at, labels, to_answer
+                "SELECT account, id, subject, sender_address, sender_name, snippet, received_at,
+                        labels, to_answer
                  FROM mail_meta WHERE (?1 IS NULL OR account = ?1)
                  ORDER BY received_at DESC, id",
             )
             .map_err(mail_error)?;
         let rows = statement
             .query_map(params![account], |row| {
-                let labels: String = row.get(6)?;
+                let labels: String = row.get(7)?;
                 Ok(MailMeta {
                     account: row.get(0)?,
                     id: row.get(1)?,
                     subject: row.get(2)?,
-                    sender: row.get(3)?,
-                    snippet: row.get(4)?,
-                    received_at: from_unix(row.get(5)?)?,
+                    sender: Mailbox {
+                        address: row.get(3)?,
+                        name: row.get(4)?,
+                    },
+                    snippet: row.get(5)?,
+                    received_at: from_unix(row.get(6)?)?,
                     labels: labels.lines().map(str::to_owned).collect(),
-                    to_answer: row.get(7)?,
+                    to_answer: row.get(8)?,
                 })
             })
             .map_err(mail_error)?;

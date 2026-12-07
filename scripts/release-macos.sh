@@ -106,10 +106,19 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 if [ -n "$identity" ]; then
   scripts/bundle-macos.sh --dest "$stage" --identity "$identity" --register-scheme
+elif [ "$publish" = 1 ]; then
+  # Name the local identity: left to itself, bundle-macos.sh prefers an Apple Development
+  # certificate, whose name carries the owner's Apple ID and differs from the identity every
+  # published version must share (0.1.0 was first built that way).
+  HYPERME_LOCAL_IDENTITY="HyperMe Local Signing" scripts/bundle-macos.sh --dest "$stage" --register-scheme
 else
   scripts/bundle-macos.sh --dest "$stage" --register-scheme
 fi
 app="$stage/HyperMe.app"
+if [ -z "$identity" ] && [ "$publish" = 1 ]; then
+  codesign -dvv "$app" 2>&1 | grep -qx 'Authority=HyperMe Local Signing' \
+    || { echo "HyperMe.app is not signed with \"HyperMe Local Signing\"; refusing to publish." >&2; exit 1; }
+fi
 
 if [ -n "$identity" ]; then
   say "Notarising the app (a few minutes)"

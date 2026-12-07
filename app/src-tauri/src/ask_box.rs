@@ -1,0 +1,298 @@
+//! The quick sheet's ask box (spec 391, slice 4; R-23, R-24): one line to type to Hyper on every
+//! tab. It takes the keyboard only when clicked or opened by the shortcut (R-6): the pill's panel
+//! may become key only while the box has the cursor (`sheet_panel::box_may_take_cursor`), and the
+//! app in front is never activated. Typed text goes through the voice-command router as if it
+//! had been said after the name: a command shows its card from the sheet, with its usual preview;
+//! a question, or plain words, opens or continues a thread on the Chat tab. A dictation while the
+//! box has the cursor puts its words in the box, and one while a draft's Edit form has it puts them
+//! in the form ([`FieldInserter`], issue 561). Esc in the box, a command's
+//! card or the sheet closing gives the keyboard back to the app that had it.
+
+use std::sync::Arc;
+
+use hyperme_core::traits::{Error, Inserter};
+
+use crate::sheet_panel::Words;
+use serde::Serialize;
+use tauri::AppHandle;
+
+/// What a typed ask came to, for the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SheetAsked {
+    /// A question, answered in this thread (the Chat tab shows it).
+    Thread { thread: i64 },
+    /// A command: its card took the sheet's place (R-53).
+    Card,
+}
+
+/// The dictation's inserter, with the fields of the pill's panel in front of it: `to_field` says
+/// where the words go (`sheet_panel::words_go`). Into the ask box or a draft's Edit form, they are
+/// pasted nowhere; meant for a field that has gone, or for the app while a field holds the
+/// keyboard, they are only copied; otherwise pasted as always (R-23, issue 561). `pasting` is on
+/// from before that decision until the paste is over, so the panel cannot become key in between
+/// and catch the ⌘V.
+pub struct FieldInserter<I> {
+    inner: I,
+    to_field: ToField,
+    field_has_keyboard: fn() -> bool,
+    pasting: Arc<dyn Fn(bool) + Send + Sync>,
+    panel_key: PanelKey,
+    /// The last paste only copied ([`Inserter::only_copied`]).
+    copied: bool,
+}
+
+/// Where a dictation's words go, given whether the pill's panel is key now
+/// (`runtime::to_field`).
+pub type ToField = Arc<dyn Fn(&str, bool) -> Words + Send + Sync>;
+
+/// Asks whether the pill's panel is the key window now: `false` at once when nothing is on the
+/// panel, otherwise the main thread's answer (a timeout counts as key).
+pub type PanelKey = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync,
+>;
+
+impl<I> FieldInserter<I> {
+    pub fn new(
+        inner: I,
+        to_field: ToField,
+        field_has_keyboard: fn() -> bool,
+        pasting: Arc<dyn Fn(bool) + Send + Sync>,
+        panel_key: PanelKey,
+    ) -> Self {
+        FieldInserter {
+            inner,
+            to_field,
+            field_has_keyboard,
+            pasting,
+            panel_key,
+            copied: false,
+        }
+    }
+}
+
+impl<I: Inserter + Send> Inserter for FieldInserter<I> {
+    async fn paste(&mut self, text: &str) -> Result<(), Error> {
+        (self.pasting)(true);
+        let panel_key = (self.panel_key)().await;
+        let words = (self.to_field)(text, panel_key);
+        self.copied = words == Words::Clipboard;
+        let result = match words {
+            Words::Box | Words::Form => Ok(()),
+            Words::Clipboard => self.inner.copy(text).await,
+            Words::Paste => self.inner.paste(text).await,
+        };
+        (self.pasting)(false);
+        result
+    }
+
+    async fn copy(&mut self, text: &str) -> Result<(), Error> {
+        self.inner.copy(text).await
+    }
+
+    async fn copy_selection(&mut self, wait: std::time::Duration) -> Option<String> {
+        // While a field of the panel holds the keyboard the panel is key, so a copy would read
+        // HyperMe's own page, not the app in front (review of PR 461, issue 561): there is no
+        // selection to edit.
+        if (self.field_has_keyboard)() {
+            return None;
+        }
+        self.inner.copy_selection(wait).await
+    }
+
+    fn restore_clipboard(&mut self) {
+        self.inner.restore_clipboard();
+    }
+
+    fn only_copied(&mut self) -> bool {
+        std::mem::take(&mut self.copied)
+    }
+}
+
+/// The box was clicked (R-24): it takes the cursor, the sheet's keys let go (AC-10), and the
+/// pill's panel becomes key without activating the app. Refused unless the sheet is open.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_ask_focus(app: AppHandle) -> Result<(), String> {
+    crate::runtime::ask_take_cursor(&app)
+}
+
+/// Esc in the box (`escape`), or the box let go (R-24): the keyboard goes back to the app that
+/// had it, and the sheet takes its keys again.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_ask_release(app: AppHandle, escape: bool) {
+    crate::runtime::ask_release(&app, escape);
+}
+
+/// A click on the box's microphone (R-16, R-23): starts a dictation into the box, the box taking
+/// the cursor, or ends the one it started; `cancel` (Esc in the box) cancels a dictation into
+/// the box. Returns whether a dictation started, so the page puts the cursor in the box only
+/// then. Its words arrive as `ask-text` and are sent only on ↵.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_ask_dictate(app: AppHandle, cancel: bool) -> Result<bool, String> {
+    crate::runtime::ask_mic(&app, cancel)
+}
+
+/// Text typed in the box and sent with ↵ (R-23): through the command router as if said after
+/// the name. A command shows its card, which closes the sheet and gives the keyboard back; a
+/// question or plain words go to Chat, continuing `thread` when the page shows one (R-20), and
+/// its answer streams as `chat://progress`.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn sheet_ask(
+    app: AppHandle,
+    thread: Option<i64>,
+    text: String,
+) -> Result<SheetAsked, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Type a question or a command".to_owned());
+    }
+    match crate::voice_commands::typed(&app, text).await {
+        crate::voice_commands::Typed::Card(step, card) => {
+            crate::runtime::command_from_box(&app, *step, card);
+            Ok(SheetAsked::Card)
+        }
+        crate::voice_commands::Typed::Chat => crate::chats::chat_ask(app, thread, text.to_owned())
+            .await
+            .map(|thread| SheetAsked::Thread { thread }),
+        crate::voice_commands::Typed::Failed(message) => Err(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    fn not_key() -> PanelKey {
+        Arc::new(|| Box::pin(async { false }))
+    }
+
+    #[derive(Default)]
+    struct Pasted(Arc<Mutex<Vec<String>>>);
+
+    impl Inserter for Pasted {
+        async fn paste(&mut self, text: &str) -> Result<(), Error> {
+            self.0.lock().unwrap().push(format!("pasted {text}"));
+            Ok(())
+        }
+        async fn copy(&mut self, text: &str) -> Result<(), Error> {
+            self.0.lock().unwrap().push(format!("copied {text}"));
+            Ok(())
+        }
+    }
+
+    /// AC-9, R-23 (review of PR 461): words for the box are pasted nowhere; meant for a box
+    /// that has gone they are only copied; otherwise pasted as before.
+    #[tokio::test]
+    async fn a_dictation_lands_in_the_box_and_never_in_another_app() {
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let go = Arc::new(Mutex::new(Words::Box));
+        let next = go.clone();
+        let mut inserter = FieldInserter::new(
+            Pasted(done.clone()),
+            Arc::new(move |_: &str, _| *next.lock().unwrap()),
+            || false,
+            Arc::new(|_| {}),
+            not_key(),
+        );
+        inserter.paste("when is the dentist").await.unwrap();
+        assert!(done.lock().unwrap().is_empty());
+        // Issue 561, AC-2: words for the draft's Edit form are pasted nowhere either.
+        *go.lock().unwrap() = Words::Form;
+        inserter.paste("see you at noon").await.unwrap();
+        assert!(done.lock().unwrap().is_empty());
+        *go.lock().unwrap() = Words::Clipboard;
+        inserter.paste("call the bank").await.unwrap();
+        // Issue 561, AC-12: only copied, so the dictation ends as copied, once.
+        assert!(inserter.only_copied());
+        assert!(!inserter.only_copied());
+        *go.lock().unwrap() = Words::Paste;
+        inserter.paste("hello there").await.unwrap();
+        assert_eq!(
+            *done.lock().unwrap(),
+            ["copied call the bank", "pasted hello there"]
+        );
+    }
+
+    /// Issue 561, AC-12: the paste guard is on from before the decision until the paste is over,
+    /// so the panel cannot become key between the check and the ⌘V.
+    #[tokio::test]
+    async fn the_paste_guard_spans_the_decision_and_the_paste() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (decide, guard) = (log.clone(), log.clone());
+        let mut inserter = FieldInserter::new(
+            Pasted(log.clone()),
+            Arc::new(move |_: &str, _| {
+                decide.lock().unwrap().push("decide".to_owned());
+                Words::Paste
+            }),
+            || false,
+            Arc::new(move |on| guard.lock().unwrap().push(format!("guard {on}"))),
+            not_key(),
+        );
+        inserter.paste("hello").await.unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["guard true", "decide", "pasted hello", "guard false"]
+        );
+    }
+
+    struct Selected;
+
+    impl Inserter for Selected {
+        async fn paste(&mut self, _text: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn copy(&mut self, _text: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn copy_selection(&mut self, _wait: std::time::Duration) -> Option<String> {
+            Some("the selection".to_owned())
+        }
+    }
+
+    /// Review of PR 461, issue 561 AC-10: while a field of the panel (the box, a draft's Edit form)
+    /// holds the keyboard HyperMe's panel is key, so no selection is copied (it would be the
+    /// page's own); without one the app in front's selection is read.
+    #[tokio::test]
+    async fn no_selection_is_copied_while_the_box_has_the_cursor() {
+        let wait = std::time::Duration::from_millis(1);
+        let mut boxed = FieldInserter::new(
+            Selected,
+            Arc::new(|_: &str, _| Words::Paste),
+            || true,
+            Arc::new(|_| {}),
+            not_key(),
+        );
+        assert_eq!(boxed.copy_selection(wait).await, None);
+        let mut free = FieldInserter::new(
+            Selected,
+            Arc::new(|_: &str, _| Words::Paste),
+            || false,
+            Arc::new(|_| {}),
+            not_key(),
+        );
+        assert_eq!(
+            free.copy_selection(wait).await.as_deref(),
+            Some("the selection")
+        );
+    }
+
+    /// AC-9: the page learns what an ask came to as a tagged value.
+    #[test]
+    fn an_ask_reaches_the_page_as_a_thread_or_a_card() {
+        assert_eq!(
+            serde_json::to_value(SheetAsked::Thread { thread: 7 }).unwrap(),
+            serde_json::json!({"kind": "thread", "thread": 7})
+        );
+        assert_eq!(
+            serde_json::to_value(SheetAsked::Card).unwrap(),
+            serde_json::json!({"kind": "card"})
+        );
+    }
+}

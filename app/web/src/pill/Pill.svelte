@@ -2,7 +2,7 @@
   // The pill (docs/UX.md, "The pill" and "The voice while you talk", U-13 to U-16). Rust sends
   // each state as the `pill` event and sizes the panel; this page draws it. Nothing runs while
   // the pill is hidden or at rest.
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import { commands, on, type Card, type PillView } from '../lib/ipc';
   import CardView from './Card.svelte';
   import { Voice, type Motion } from './voice';
@@ -14,6 +14,13 @@
   let keys = $state<string | null>(null);
   let canvas: HTMLCanvasElement;
   let voice: Voice;
+  // The quick sheet (spec 391): its code loads when it first opens, not at rest (R-34); each
+  // opening is a fresh sheet.
+  type SheetProps = { keys: string | null; ask: boolean; onclose: () => void };
+  let Sheet = $state<Component<SheetProps> | null>(null);
+  let opening = $state(0);
+  // Opened by the shortcut: the ask box has the cursor at once (spec 391, R-6).
+  let ask = $state(false);
 
   // Recording, held or hands-free: the bars follow the voice.
   const voiced = (k: string) => k === 'recording' || k === 'locked';
@@ -21,8 +28,29 @@
   const moving = $derived(motionOf(kind) !== 'still');
   const muted = $derived(kind === 'quiet' || kind === 'notice');
 
+  async function openSheet(view: PillView) {
+    // The sheet already open stays as it is: a repeated view never rebuilds it (it would lose
+    // its tab, selection and ⌘Z).
+    // The shortcut's second view says the box has the cursor (R-6): the open sheet puts it there.
+    if (kind === 'sheet') {
+      if (view.label === 'ask') ask = true;
+      return;
+    }
+    ask = view.label === 'ask';
+    card = null;
+    keys = null;
+    kind = 'sheet';
+    voice.set('still');
+    opening++;
+    Sheet ??= (await import('./sheet/QuickSheet.svelte')).default;
+  }
+
   function render(view: PillView) {
     card = null;
+    if (view.kind === 'sheet') {
+      openSheet(view);
+      return;
+    }
     if (view.kind === 'card') {
       commands.pillCard().then((c) => {
         if (c) showCard(c);
@@ -47,11 +75,22 @@
     voice.set('still');
   }
 
+  /** The sheet asked to close (Esc, a pop-out, a sheet that could not open): Rust hides the
+   * panel and the bubble settles; the page stops drawing it at once. */
+  function closeSheet() {
+    hide();
+    commands.sheetClose();
+  }
+
   function showCard(view: Card) {
+    // Spec 382 R-29 (review of PR 437): the similar issues filling in update the same command
+    // card, whose keys Rust still holds and sends no new event for, so they stay shown.
+    const same = card?.kind === 'command' && view.kind === 'command' && card.serial === view.serial;
+    const held = keys;
     hide();
     kind = 'card';
     card = view;
-    keys = null;
+    keys = same ? held : null;
   }
 
   function handsFree(event: MouseEvent, stop: boolean) {
@@ -103,6 +142,9 @@
   <button class="hf stop" aria-label="Done, paste" title="Done, paste" onclick={(e) => handsFree(e, true)}>✓</button>
 </div>
 <CardView {card} {keys} />
+{#if kind === 'sheet' && Sheet}
+  {#key opening}<Sheet {keys} {ask} onclose={closeSheet} />{/key}
+{/if}
 
 <style>
   /* Tokens and states from docs/UX.md, "Visual language", "The pill" and "The voice while you
@@ -147,7 +189,7 @@
   .pill.idle > * { display: none !important; }
   /* Until the first view arrives, and whenever the panel is hidden or shows a card, nothing is
      drawn. */
-  .pill.hidden, .pill.card { display: none; }
+  .pill.hidden, .pill.card, .pill.sheet { display: none; }
   /* The state's mark sits at the left edge, so the label and the voice stay in the exact centre. */
   .icon { position: absolute; left: 14px; top: 0; bottom: 0; display: flex; align-items: center; }
   .icon:empty { display: none; }

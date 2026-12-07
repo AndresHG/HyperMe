@@ -163,6 +163,44 @@
   }
 }
 
+/* The dark scope (spec 391, R-15): the quick sheet is dark in both appearances and draws Home's
+   own pieces, so its root takes the dark values. The same declarations as the dark block above;
+   a test (design_tokens.rs) keeps the two equal. */
+.scheme-dark {
+  --color-label: rgba(255, 255, 255, 0.847);
+  --color-label-secondary: rgba(255, 255, 255, 0.549);
+  --color-label-tertiary: rgba(255, 255, 255, 0.247);
+  --color-label-quaternary: rgba(255, 255, 255, 0.098);
+  --color-separator: rgba(255, 255, 255, 0.098);
+  --color-window-bg: #1e1e1e;
+  --color-blue: #0091ff;
+  --color-content-bg: #1e1e1e;
+  --color-sidebar-bg: #262628;
+  --color-card-bg: #262629;
+  --color-control-bg: rgba(255, 255, 255, 0.08);
+  --color-control-border: rgba(255, 255, 255, 0.12);
+  --color-hover: rgba(255, 255, 255, 0.06);
+  --color-pressed: rgba(255, 255, 255, 0.12);
+  --color-selected: #464646;
+  --color-accent-text: #a994ff;
+  --color-accent-soft: rgba(124, 92, 255, 0.18);
+  --color-accent-selected: rgba(124, 92, 255, 0.28);
+  --color-focus-ring: rgba(124, 92, 255, 0.6);
+  --color-red: #ff4245;
+  --color-red-text: #ff6961;
+  --color-orange: #ff9230;
+  --color-orange-text: #fbbf24;
+  --color-orange-soft: rgba(255, 146, 48, 0.16);
+  --color-green: #30d158;
+  --color-green-text: #4ade80;
+  --color-yellow: #ffd600;
+  --color-fill: rgba(255, 255, 255, 0.08);
+  --color-scrim: rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-popover: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-sheet: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 16px 48px rgba(0, 0, 0, 0.6);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-fast: 0ms;
@@ -171,7 +209,7 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root, .scheme-dark {
     --color-scrim: rgba(0, 0, 0, 0.5);
     --color-hover: rgba(127, 127, 127, 0.12);
   }

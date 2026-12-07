@@ -1,7 +1,10 @@
 <script lang="ts">
   // A connector account's page: on or off, its sign-in, the approvals its servers wait on
-  // (specs/166), today's requests, and each tool's access.
-  import { commands, type ConnectorPage, type ToolAccess } from '../../lib/ipc';
+  // (specs/166), today's requests, and each tool's access. Google with the 0.3 preview: the
+  // "Sign in again to let Hyper add events" line and "Default for events" (spec 232). A tracker that lists its teams
+  // (Linear, spec 382 R-15) shows them with a default and the name the user says.
+  import { onMount } from 'svelte';
+  import { commands, type ConnectorPage, type DestinationEntry, type ToolAccess } from '../../lib/ipc';
   import { tone, useSettings } from '../state.svelte';
 
   let { page, onsignin }: { page: ConnectorPage; onsignin: () => void } = $props();
@@ -24,6 +27,47 @@
       repoState = String(e);
     }
   }
+  // The teams: the saved ones, then any the account lists that are not saved yet.
+  type Team = DestinationEntry & { use: boolean };
+  // svelte-ignore state_referenced_locally
+  let teams = $state<Team[]>(page.destinations.map((d) => ({ ...d, said: d.said ?? '', use: true })));
+  // svelte-ignore state_referenced_locally
+  let defaultTeam = $state(page.default_destination);
+  let teamState = $state('');
+
+  async function loadTeams() {
+    teamState = 'Loading…';
+    try {
+      const { teams: listed, more } = await commands.connectorsDestinations(page.id);
+      for (const t of listed) {
+        const kept = teams.find((k) => k.id === t.id);
+        if (kept) kept.name = t.name;
+        else teams.push({ id: t.id, name: t.name, said: '', use: false });
+      }
+      teamState = !listed.length ? 'This account sees no teams.' : more ? `More teams than ${listed.length} were not shown.` : '';
+    } catch (e) {
+      teamState = String(e);
+    }
+  }
+
+  async function saveTeams() {
+    const used = teams.filter((t) => t.use);
+    // The default is always a ticked team: unticking it moves it to the next one (R-15).
+    if (!used.some((t) => t.id === defaultTeam)) defaultTeam = used[0]?.id ?? '';
+    try {
+      const picked = used.map((t) => ({ id: t.id, name: t.name, said: t.said?.trim() ? t.said.trim() : null }));
+      await commands.connectorsSetDestinations(page.id, defaultTeam, picked);
+      teamState = 'Saved';
+      await refresh();
+    } catch (e) {
+      teamState = String(e);
+    }
+  }
+  // The list is read when the page opens on an account with none saved yet (design.md,
+  // "Settings → Connectors" step 2).
+  onMount(() => {
+    if (page.account && page.destination_label && teams.length === 0) loadTeams();
+  });
   const reviewed = s.reviewed;
   let checking = $state<string | null>(null);
 
@@ -100,6 +144,26 @@
     <div class="what">Account<small>Disconnect removes access and deletes what HyperMe cached from this account.</small></div>
     <span style="white-space:nowrap"><button onclick={onsignin}>Sign in again</button> <button onclick={disconnect}>Disconnect</button></span>
   </div>
+  <!-- Spec 232 R-33: an older account may read events but not add them until it signs in again;
+       the app never asks on its own. -->
+  {#each page.sign_in_lines as line (line)}
+    <div class="row" data-words="sign in again add events calendar write">
+      <div class="what">{line}<small>Google adds the new access only with a new sign-in.</small></div>
+      <button onclick={onsignin}>Sign in</button>
+    </div>
+  {/each}
+  <!-- Spec 232 R-26: events said with no calendar named go to this account. -->
+  {#if page.account && page.default_events}
+    <div class="row" data-words="default events calendar account">
+      <div class="what">{page.default_events.label}<small>Events you say with no calendar named go to this account.</small></div>
+      <input
+        type="checkbox"
+        aria-label={page.default_events.label}
+        checked={page.default_events.on}
+        onchange={(e) => commands.connectorsSetDefaultEvents(page.id, e.currentTarget.checked).then(refresh).catch(s.fail)}
+      />
+    </div>
+  {/if}
   <div class:hidden={!(page.account && page.tickets)}>
     <div class="row" data-words="ticket issue default repository">
       <div class="what">Tickets go to<small>“Hyper, create a ticket for this” uses this repository, as owner/name.</small></div>
@@ -109,6 +173,28 @@
       <div class="what">Other repositories<small>Say one by name: “…in mobile app”. Separate with commas. {repoState}</small></div>
       <input type="text" placeholder="owner/other, team/mobile-app" autocomplete="off" bind:value={otherRepos} onchange={saveRepos} />
     </div>
+  </div>
+  <div class:hidden={!(page.account && page.destination_label)}>
+    <div class="row" data-words="ticket issue teams default team spoken name">
+      <div class="what">
+        Tickets go to<small
+          >“Hyper, create a ticket for this in {page.title.split(' · ')[0]}” uses the default; say another {page.destination_label?.toLowerCase()} by
+          its name. {teamState}</small
+        >
+      </div>
+      <button onclick={loadTeams}>{teams.length ? 'Check for new teams' : 'Load teams'}</button>
+    </div>
+    {#each teams as t (t.id)}
+      <div class="row team" data-words="ticket team {t.name} {t.said ?? ''}">
+        <label class="what"
+          ><span><input type="checkbox" class="ui-checkbox" bind:checked={t.use} onchange={saveTeams} /> {t.name}</span><small>{t.id}</small></label
+        >
+        <span class="team-controls">
+          <input type="text" aria-label="Say {t.name} as" placeholder="Say it as" autocomplete="off" bind:value={t.said} onchange={saveTeams} />
+          <label><input type="radio" name="default-team-{page.id}" value={t.id} bind:group={defaultTeam} onchange={() => ((t.use = true), saveTeams())} /> Default</label>
+        </span>
+      </div>
+    {/each}
   </div>
   <div>
     {#each page.approvals as line, i (i)}
@@ -143,7 +229,7 @@
           value={t.access}
           onchange={(e) => commands.connectorsSetTool(connector, t.name, e.currentTarget.value as ToolAccess).then(refresh).catch(s.fail)}
         >
-          {#each ACCESS as [value, title] (value)}<option {value}>{title}{value === t.default ? ' (default)' : ''}</option>{/each}
+          {#each ACCESS.filter(([value]) => value !== 'read' || t.read_allowed) as [value, title] (value)}<option {value}>{title}{value === t.default ? ' (default)' : ''}</option>{/each}
         </select>
       </div>
     {:else}
@@ -151,3 +237,9 @@
     {/each}
   </div>
 </div>
+
+<style>
+  .team-controls { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
+  .team-controls label { display: flex; align-items: center; gap: var(--space-1); }
+  .team .what span { display: flex; align-items: center; gap: var(--space-2); }
+</style>

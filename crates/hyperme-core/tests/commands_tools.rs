@@ -2,8 +2,12 @@
 //! check of the model's tool call. Tests cite the slice's criteria on issue #278 (AC-4a to
 //! AC-4c, AC-5), cut from the spec's AC-4 and AC-5.
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
+use std::sync::Arc;
 
+use hyperme_core::commands::handler::{Command, CommandHandler, Commands, Ran};
 use hyperme_core::commands::keywords::{Confidence, KeywordTable, Stage1};
 use hyperme_core::commands::tools::{
     ListedTool, Refusal, ToolCall, ToolClass, ToolRegistry, ToolSource, validate_call,
@@ -476,4 +480,221 @@ fn a_title_is_kept_in_the_users_words() {
         panic!("an add");
     };
     assert_eq!(tasks[0].title, "Llamar a Alex de Acme");
+}
+
+/// #390: GitHub's `issue_write` is marked `plan_only` in the preset, so the router never sees
+/// it with the server's own schema (repository, assignees), whatever its switch says. Only the
+/// built-in `create_ticket` plan calls it; the other GitHub tools are offered as before.
+#[test]
+fn plan_only_tools_never_reach_the_router() {
+    let mut github = hyperme_core::registry::Registry::load(None, &[])
+        .unwrap()
+        .get("github")
+        .unwrap()
+        .clone();
+    let ticket = github.actions.iter().find(|a| a.ticket).unwrap();
+    assert_eq!(ticket.tool, "issue_write");
+    assert!(ticket.plan_only);
+    let tools = [
+        listed("issue_write", issue_schema()),
+        listed("issue_read", json!({"type": "object"})),
+        listed("add_issue_comment", json!({"type": "object"})),
+    ];
+    let registry = ToolRegistry::built_in().with_connector(&github, &tools);
+    assert!(registry.get("github__issue_write").is_none());
+    assert_eq!(
+        registry.get("github__issue_read").unwrap().class,
+        ToolClass::Read
+    );
+    assert_eq!(
+        registry.get("github__add_issue_comment").unwrap().class,
+        ToolClass::Outside
+    );
+    // A user's switch does not bring it back.
+    github.user_tools.read = vec!["issue_write".to_owned()];
+    let registry = ToolRegistry::built_in().with_connector(&github, &tools);
+    assert!(registry.get("github__issue_write").is_none());
+}
+
+/// Issue 550, es-chg-1 of the command bench (docs/results/2026-12-05-command-models.md):
+/// "mark as done" in Spanish reaches the tasks row at stage 1, with `finish_task` offered,
+/// instead of falling to the classifier and ending as dictation.
+#[test]
+fn spanish_mark_as_done_reaches_the_tasks_row() {
+    let (command, tools, _) = hit("marca como hecha la llamada al fontanero");
+    assert_eq!(command, "tasks");
+    assert!(tools.contains(&"finish_task".to_owned()), "{tools:?}");
+}
+
+/// Where a "Hyper, …" should go, as far as the keywords decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Expect {
+    /// Stage 1 hits this row alone.
+    Row(&'static str),
+    /// Said over a selection, it stays a voice edit (spec 151), by the engine's rule: a command
+    /// only when [`Commands::is_command`] says so and it does not open with an edit verb.
+    Edit,
+    /// No keyword row pulls it: stage 1 hands it on with no rows, and plain dictation is left
+    /// to the classifier.
+    Dictation,
+}
+
+struct Nothing;
+
+impl CommandHandler for Nothing {
+    fn run(&self, _command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>> {
+        Box::pin(async { Ran::Taken })
+    }
+}
+
+/// Issue 550, AC-4b (R-8): the everyday ways to ask for each 0.2 command, in Spanish and
+/// English, both genders and the forms with a pronoun ("márcala"), reach their row; edits over
+/// a selection, including those that open with a word a task phrase also uses ("tacha",
+/// "cámbiale el nombre"), stay edits; ordinary sentences with the new words in them ("a todo
+/// el equipo", "avísame cuando llegues") are not pulled to a row.
+#[test]
+fn everyday_phrases_reach_their_route() {
+    use Expect::{Dictation, Edit, Row};
+    let cases: &[(&str, Expect)] = &[
+        // Add a task.
+        ("apunta comprar pan", Row("tasks")),
+        ("anota llamar a Marta el lunes", Row("tasks")),
+        ("añade una tarea: revisar el contrato", Row("tasks")),
+        ("añade comprar leche a la lista", Row("tasks")),
+        ("pon comprar pilas en mi lista", Row("tasks")),
+        ("add buy milk to my list", Row("tasks")),
+        ("put call the plumber on my list", Row("tasks")),
+        ("put renew the domain on my todo list", Row("tasks")),
+        // Mark done.
+        ("marca como hecha la llamada al fontanero", Row("tasks")),
+        ("márcala como hecha", Row("tasks")),
+        ("márcalo como hecho", Row("tasks")),
+        ("marca lo del banco como terminado", Row("tasks")),
+        ("marca la presentación como completada", Row("tasks")),
+        ("ya está hecho lo del banco", Row("tasks")),
+        ("tacha la tarea del gimnasio", Row("tasks")),
+        ("mark the dentist as done", Row("tasks")),
+        ("I'm done with the report", Row("tasks")),
+        // Drop or delete.
+        (
+            "quita lo del regalo, ya lo compró otra persona",
+            Row("tasks"),
+        ),
+        ("borra la tarea del gimnasio", Row("tasks")),
+        ("elimina la tarea del gimnasio", Row("tasks")),
+        ("olvídate de lo del gimnasio", Row("tasks")),
+        ("drop the gym", Row("tasks")),
+        ("remove the gym from my list", Row("tasks")),
+        // Rename.
+        (
+            "cámbiale el nombre a lo del informe: informe trimestral",
+            Row("tasks"),
+        ),
+        ("renombra la tarea de la presentación", Row("tasks")),
+        ("rename the dentist to dentist at ten", Row("tasks")),
+        // Remind.
+        (
+            "recuérdame llamar al fontanero mañana a las nueve",
+            Row("tasks"),
+        ),
+        ("recuerdame llamar al banco", Row("tasks")),
+        (
+            "pon un recordatorio para el viernes: renovar el dominio",
+            Row("tasks"),
+        ),
+        ("que no se me olvide pagar la luz", Row("tasks")),
+        ("remind me to stretch at five", Row("tasks")),
+        ("set a reminder to call mum", Row("tasks")),
+        ("don't let me forget the passport", Row("tasks")),
+        // The ticket command.
+        ("crea un ticket en GitHub con esto", Row("ticket")),
+        ("crea un issue para esto", Row("ticket")),
+        (
+            "abre una incidencia porque el historial no guarda el audio",
+            Row("ticket"),
+        ),
+        (
+            "crea una incidencia: el atajo deja de funcionar",
+            Row("ticket"),
+        ),
+        ("create a ticket for this in GitHub", Row("ticket")),
+        ("file a bug: the pill stays on screen", Row("ticket")),
+        ("open an issue for this", Row("ticket")),
+        // Voice edits, over a selection.
+        ("hazlo más corto", Edit),
+        ("traduce esto al inglés", Edit),
+        ("corrige la ortografía", Edit),
+        ("cambia el tono a más formal", Edit),
+        ("resume esto en dos frases", Edit),
+        ("make this shorter", Edit),
+        ("fix the grammar", Edit),
+        ("rewrite it more politely", Edit),
+        ("cámbiale el nombre a la empresa por Acme", Edit),
+        ("tacha la segunda línea", Edit),
+        ("tacha lo de la reunión", Edit),
+        ("táchalo", Edit),
+        ("bórralo", Edit),
+        ("borra lo de la segunda línea", Edit),
+        ("olvídate de la última frase y acórtalo", Edit),
+        ("ponle el nombre de la empresa", Edit),
+        ("ponle de título Resumen", Edit),
+        ("pon los nombres en la lista de abajo", Edit),
+        ("avísame si hay faltas", Edit),
+        ("cross off the second item", Edit),
+        ("check off the first item", Edit),
+        ("write down the steps as a numbered list", Edit),
+        ("note down the key points", Edit),
+        // Dictation.
+        ("la marca del coche no me convence", Dictation),
+        ("esta camisa está hecha a mano", Dictation),
+        (
+            "vale, nos vemos luego en la oficina y lo hablamos con calma",
+            Dictation,
+        ),
+        (
+            "hoy ha salido todo bien en la demo y al cliente le gustó",
+            Dictation,
+        ),
+        (
+            "the demo went great today and everyone liked the new design",
+            Dictation,
+        ),
+        (
+            "escríbele a todo el equipo que mañana no hay reunión",
+            Dictation,
+        ),
+        ("gracias a todo el mundo por venir", Dictation),
+        ("acabé el informe anoche y te lo mando luego", Dictation),
+        ("he acabado la presentación, te la paso", Dictation),
+        ("ya está hecho, mañana lo revisamos", Dictation),
+        ("avísame cuando llegues a la oficina", Dictation),
+        (
+            "escribe un recordatorio para el equipo sobre la reunión del viernes",
+            Dictation,
+        ),
+        ("write a reminder email to the team about Friday", Dictation),
+    ];
+    let config = config();
+    let table = KeywordTable::new(&config.commands.keywords);
+    let registry = registry(&config);
+    let commands = Commands::from_config(&config, Arc::new(Nothing));
+    let mut wrong = Vec::new();
+    for &(said, expect) in cases {
+        let ok = match expect {
+            Row(row) => matches!(
+                table.stage1(&registry, said),
+                Stage1::Hit { ref command, .. } if command == row
+            ),
+            Edit => {
+                hyperme_core::edit::reads_as_edit(said, &config.edit.verbs)
+                    || !commands.is_command(said)
+            }
+            Dictation => table.stage1(&registry, said) == Stage1::Miss { rows: Vec::new() },
+        };
+        if !ok {
+            let got = table.stage1(&registry, said);
+            wrong.push(format!("{said:?}: expected {expect:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }

@@ -8,7 +8,6 @@ use hyperme_core::config::Role;
 use hyperme_core::dictation::Event;
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::Microphone;
-use hyperme_platform::keychain::KeychainStore;
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::permissions;
 use hyperme_providers::speechmatics::SAMPLE_RATE;
@@ -29,7 +28,7 @@ struct MicTest(Mutex<Option<CpalMicrophone>>);
 
 fn at_launch(app: &AppHandle) -> AtLaunch {
     let config = crate::runtime::config(app).ok();
-    let keys = KeychainStore::new();
+    let keys = crate::settings::provider_keychain();
     // A provider that shares another's key reads that one (specs/96, D-2).
     let saved = |provider: Option<&str>| {
         provider.is_some_and(|p| {

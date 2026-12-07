@@ -68,35 +68,44 @@ pub struct Term {
 pub const NAME: &str = "Hyper";
 
 /// The default entry for the name with the ways speech engines mishear it (spec 27, R-4), so
-/// the dictionary turns them into [`NAME`] before the router runs and the Dictionary page can
-/// edit them. One matcher for the name and every other entry. The forms are the spec's;
-/// "Háiper" also covers "Haiper" and "HAIPER", since the matcher ignores case and accents, so
-/// removing it removes both. "Piper", also heard in the research, is left out: it is a real
-/// name, and the entry would rewrite it in every dictation.
+/// the dictionary turns them into [`NAME`] before the router runs. These built-in forms cannot
+/// be switched off from the Dictionary page; only forms the user added there can be removed
+/// (issue 607). One matcher for the name and every other entry. This is the one list of the
+/// forms (spec 27, R-4; issue 607 added the Spanish ones). The matcher ignores case and
+/// accents, so "Háiper" also covers "Haiper" and "HAIPER", and "Jaiper" covers "Jáiper": a form
+/// that differs only by an accent or case is not listed. "Piper", also heard in the research,
+/// is left out: it is a real name, and the entry would rewrite it in every dictation. A form
+/// that is a real English or Spanish word stays out for the same reason.
 ///
-/// When this is wired (spec 27, slice 6), the entry joins the live dictionary only while the
-/// 0.2 preview switch is on. With the switch off it must not be there: it would rewrite
-/// "Hiper" and "Haiper" to "Hyper" in every 0.1 dictation, Spanish "hiper" included. The wiring
-/// adds a test that dictation output with the switch off is byte-identical to today's.
+/// It joins the live dictionary ([`live`], spec 27, slice 6); a user's own entry for the name
+/// adds to these forms and never replaces them (issue 607).
 pub fn name_term() -> Term {
     Term {
         written: NAME.to_owned(),
-        heard: ["Háiper", "Hiper"].map(str::to_owned).to_vec(),
+        heard: ["Háiper", "Hiper", "Jaiper", "Aiper", "Hayper"]
+            .map(str::to_owned)
+            .to_vec(),
     }
 }
 
-/// The dictionary dictation uses (spec 27, R-4, slice 6): with the 0.2 preview switch on, the
-/// stored one with the name's default entry added when it has none; with the switch off, the
-/// stored one unchanged, so 0.1 dictation is byte-identical to before for everyone ("hiper"
-/// stays "hiper"; an entry the user wrote themselves is theirs).
-pub fn live(stored: &Dictionary, preview: bool) -> Dictionary {
-    let has_name = stored.terms().iter().any(|t| t.written == NAME);
-    if !preview || has_name {
-        return stored.clone();
-    }
+/// The dictionary dictation uses (spec 27, R-4, slice 6): the stored one with the name's
+/// built-in forms joined. A user's own entry for the name keeps its heard forms and gains the
+/// built-in ones it lacks (issue 607); the stored dictionary, which the Dictionary page lists,
+/// is left as the user wrote it.
+pub fn live(stored: &Dictionary) -> Dictionary {
+    let builtin = name_term();
     let mut terms = stored.terms().to_vec();
-    terms.push(name_term());
-    Dictionary::new(terms)
+    match terms.iter_mut().find(|t| key(&t.written) == key(NAME)) {
+        Some(mine) => {
+            for form in builtin.heard {
+                if !mine.heard.iter().any(|h| key(h) == key(&form)) {
+                    mine.heard.push(form);
+                }
+            }
+        }
+        None => terms.push(builtin),
+    }
+    Dictionary::new(terms).with_uses(stored.uses.clone())
 }
 
 /// What a fix from History made of the dictionary (R-12, R-17).

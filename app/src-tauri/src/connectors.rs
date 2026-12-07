@@ -19,13 +19,45 @@ use serde::Serialize;
 use tauri::AppHandle;
 use time::UtcDateTime;
 
-/// The keychain service of connector tokens (design.md, "Signing in").
-pub const KEYCHAIN_SERVICE: &str = "ai.hyperme.connector";
+/// The keychain service of the installed app's connector tokens (design.md, "Signing in").
+const KEYCHAIN_SERVICE: &str = "ai.hyperme.connector";
+
+/// The keychain service of a test copy's connector tokens. The Keychain keeps every entry of a
+/// service in one shared item, rewritten whole on each change (`hyperme-platform` keychain.rs),
+/// so a test copy on the installed app's service could overwrite a refresh token the installed
+/// app just rotated, and leave its own tokens in the owner's item (security review of PR 517).
+const TEST_COPY_KEYCHAIN_SERVICE: &str = "ai.hyperme.connector.dev";
+
+/// The connector keychain service for a copy that is, or is not, a test copy.
+pub fn keychain_service_for(test_copy: bool) -> &'static str {
+    if test_copy {
+        TEST_COPY_KEYCHAIN_SERVICE
+    } else {
+        KEYCHAIN_SERVICE
+    }
+}
+
+/// This process's connector keychain: a test copy never names the installed app's service.
+pub fn connector_keychain() -> KeychainStore {
+    KeychainStore::with_service(keychain_service_for(crate::install::running_test_copy()))
+}
 
 /// Preset files the user added, beside the config.
 fn presets_dir(app: &AppHandle) -> Option<PathBuf> {
     let dir = crate::runtime::data_dir(app).join("presets");
     dir.is_dir().then_some(dir)
+}
+
+/// The registry every Settings path reads: the presets, the config's custom servers and tool
+/// switches, and the 0.3 switch asked, so a 0.3 preset such as Linear is a connector here only
+/// with it on (spec 382 R-1).
+fn settings_registry(
+    presets_dir: Option<&std::path::Path>,
+    config: &Config,
+) -> Result<Registry, String> {
+    Ok(cs::registry(presets_dir, &config.connectors)
+        .map_err(|e| e.to_string())?
+        .with_v0_3(hyperme_core::preview::v0_3(config)))
 }
 
 /// One account's or custom server's page.
@@ -55,10 +87,28 @@ pub struct Page {
     /// What Disconnect cannot do here, said before it runs: a device-flow token is revoked at
     /// the provider by the user (#339, AC-9).
     disconnect_note: Option<String>,
-    /// The connector takes tickets, so the page asks where they go (spec 27 slice 7).
+    /// The connector takes tickets to repositories typed as owner/name, so the page asks
+    /// where they go (spec 27 slice 7).
     tickets: bool,
     default_repo: String,
     repos: Vec<String>,
+    /// The connector lists where its tickets may go ("Team" for Linear, spec 382 R-15): the
+    /// page offers the account's own list, with a default and the names the user says.
+    destination_label: Option<String>,
+    default_destination: String,
+    destinations: Vec<cs::DestinationEntry>,
+    /// The account switch "Default for events" and whether it is on (spec 232 R-26); none when
+    /// the connector offers no such default (Google with the 0.3 switch off).
+    default_events: Option<DefaultSwitch>,
+    /// "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33).
+    sign_in_lines: Vec<String>,
+}
+
+/// An account switch with its words, such as "Default for events".
+#[derive(Debug, Serialize, specta::Type)]
+pub struct DefaultSwitch {
+    label: String,
+    on: bool,
 }
 
 /// The setup sheet for one OAuth preset.
@@ -73,11 +123,17 @@ pub struct SetupSheet {
     production_url: Option<String>,
     commands: Vec<String>,
     features: Vec<setup_core::Feature>,
+    /// What else signing in lets HyperMe do, one line each, said before the user signs in
+    /// (spec 232 R-35a).
+    notes: Vec<String>,
     /// Signs in with the device flow, or a pasted token, instead of the user's own client
     /// (#339): no client step.
     device: bool,
     /// Where the user makes a token to paste instead (device sheets).
     token_page: Option<String>,
+    /// Signs in with the server's own published sign-in ("Sign in with Linear", spec 382
+    /// R-3): no client step and no token to paste.
+    discovered: bool,
 }
 
 /// One server's state on the account page, with the key that resolves it (specs/166, A-3).
@@ -158,16 +214,15 @@ fn approval_lines(
         .and_then(|l| l.split(':').next())
         .unwrap_or(&server.id)
         .to_owned();
-    let noun = match connector
-        .pulls
-        .iter()
-        .find(|p| p.server == server.id)
-        .map(|p| p.into.as_str())
-    {
+    let pull = connector.pulls.iter().find(|p| p.server == server.id);
+    let noun = match pull.map(|p| p.into.as_str()) {
         Some("mail") => "threads",
         Some("events") => "events",
         _ => "items",
     };
+    // A server this version does not read (mail before the 0.3 preview) offers no Review: the
+    // check would have nothing to run.
+    let pulled = pull.is_some();
     let line = |text: String, action: Option<&str>| ApprovalLine {
         server: server.id.clone(),
         text,
@@ -179,11 +234,12 @@ fn approval_lines(
             ServerState::NeedsOk => Some("Review"),
             ServerState::NotAllowed => Some("Ask again"),
             ServerState::Blocked => None,
-        };
+        }
+        .filter(|_| pulled);
         lines.push(line(format!("{what} · {}", state.words()), action));
     }
     if status.held_back > 0 {
-        let action = status.state.is_none().then_some("Review");
+        let action = (pulled && status.state.is_none()).then_some("Review");
         lines.push(line(
             format!(
                 "{what} · {} held back {} {noun}",
@@ -201,7 +257,6 @@ fn build_view(
     store: &dyn SecretStore,
     local: &Local<'_>,
     now: UtcDateTime,
-    v0_2: bool,
 ) -> View {
     let health = |connector: &str, label: &str| health(registry, store, local, connector, label);
     let rows = cs::list_rows(registry, connectors, &health, now);
@@ -210,13 +265,37 @@ fn build_view(
         .filter_map(|row| {
             let connector = registry.get(&row.connector)?;
             let entry = connectors.accounts.iter().find(|a| a.id() == row.id);
+            let listed = connector
+                .actions
+                .iter()
+                .find(|a| a.ticket && a.destination.list.is_some());
             Some(Page {
-                oauth: matches!(connector.auth, Auth::OAuth(_) | Auth::Device(_)),
-                tickets: connector.actions.iter().any(|a| a.ticket),
+                oauth: matches!(
+                    connector.auth,
+                    Auth::OAuth(_) | Auth::Device(_) | Auth::Discovered { .. }
+                ),
+                tickets: connector
+                    .actions
+                    .iter()
+                    .any(|a| a.ticket && a.destination.list.is_none()),
+                destination_label: listed.map(|a| a.destination.label.clone()),
+                default_destination: entry
+                    .and_then(|a| a.default_destination.clone())
+                    .unwrap_or_default(),
+                destinations: entry.map(|a| a.destinations.clone()).unwrap_or_default(),
                 default_repo: entry
                     .and_then(|a| a.default_repo.clone())
                     .unwrap_or_default(),
                 repos: entry.map(|a| a.repos.clone()).unwrap_or_default(),
+                default_events: entry.and_then(|a| {
+                    setup_core::default_label(connector).map(|label| DefaultSwitch {
+                        label,
+                        on: a.default_events,
+                    })
+                }),
+                sign_in_lines: entry
+                    .map(|a| setup_core::missing(connector, a))
+                    .unwrap_or_default(),
                 disconnect_note: match &connector.auth {
                     Auth::Device(device) => Some(format!(
                         "{} still lists HyperMe until you revoke it at {}.",
@@ -262,12 +341,29 @@ fn build_view(
     let sheets = registry
         .connectors()
         .iter()
-        .filter(|c| v0_2 || !c.preview)
+        // A 0.3 preset waits for its preview switch (spec 382 R-1).
+        .filter(|c| c.preview.allowed(registry.v0_3()))
         .filter(|c| {
             (matches!(c.auth, Auth::OAuth(_)) && c.setup.is_some())
-                || matches!(c.auth, Auth::Device(_))
+                || matches!(c.auth, Auth::Device(_) | Auth::Discovered { .. })
         })
         .map(|c| {
+            if matches!(c.auth, Auth::Discovered { .. }) {
+                return SetupSheet {
+                    connector: c.id.clone(),
+                    name: c.name.clone(),
+                    client_saved: true,
+                    client_id: None,
+                    client_url: None,
+                    production_url: None,
+                    commands: Vec::new(),
+                    features: setup_core::features(c),
+                    notes: setup_core::notes(c),
+                    device: false,
+                    token_page: None,
+                    discovered: true,
+                };
+            }
             if let Auth::Device(device) = &c.auth {
                 return SetupSheet {
                     connector: c.id.clone(),
@@ -278,8 +374,10 @@ fn build_view(
                     production_url: None,
                     commands: Vec::new(),
                     features: setup_core::features(c),
+                    notes: setup_core::notes(c),
                     device: true,
                     token_page: Some(device.token_page.clone()),
+                    discovered: false,
                 };
             }
             let client = setup::load_client(store, &c.id).ok().flatten();
@@ -293,14 +391,16 @@ fn build_view(
                 production_url: help.production_url,
                 commands: help.commands,
                 features: setup_core::features(c),
+                notes: setup_core::notes(c),
                 device: false,
                 token_page: None,
+                discovered: false,
             }
         })
         .collect();
     View {
         setup: cs::setup_rows(registry, connectors, &health, now),
-        choices: cs::add_choices(registry, connectors, v0_2),
+        choices: cs::add_choices(registry, connectors),
         privacy: setup_core::privacy(registry, connectors),
         sheets,
         rows,
@@ -338,15 +438,15 @@ pub fn connectors_view(app: AppHandle) -> View {
         Ok(registry) => match account_data(&app) {
             Ok(data) => build_view(
                 &config.connectors,
-                &registry,
-                &KeychainStore::with_service(KEYCHAIN_SERVICE),
+                // What this version reads: no mail pull before the 0.3 preview.
+                &hyperme_core::preview::gate_pulls(registry, &config),
+                &connector_keychain(),
                 &Local {
                     status: &*data,
                     log: &*data,
                     servers: &*data,
                 },
                 UtcDateTime::now(),
-                hyperme_core::preview::v0_2(&config),
             ),
             Err(error) => empty(error),
         },
@@ -361,8 +461,7 @@ fn save(
 ) -> Result<(), String> {
     let (_, config) = load(app)?;
     let mut connectors = config.connectors.clone();
-    let registry =
-        cs::registry(presets_dir(app).as_deref(), &connectors).map_err(|e| e.to_string())?;
+    let registry = settings_registry(presets_dir(app).as_deref(), &config)?;
     change(&mut connectors, &registry)?;
     crate::runtime::config_file(app)
         .rewrite(|text| cs::write_connectors(text, &connectors))
@@ -370,6 +469,16 @@ fn save(
     // An account added, removed or switched brings or takes its sync jobs (#92).
     crate::tasks::jobs_changed(app);
     Ok(())
+}
+
+/// Refuses an account (or custom server) whose connector this version does not show, such as
+/// Linear with the 0.3 switch off (spec 382 R-1).
+fn shown(registry: &Registry, account: &str) -> Result<(), String> {
+    let connector = account.split(':').next().unwrap_or_default();
+    registry
+        .get(connector)
+        .map(drop)
+        .ok_or_else(|| format!("{connector} is not a connector"))
 }
 
 fn access(text: &str) -> Result<ToolAccess, String> {
@@ -390,8 +499,8 @@ pub fn connectors_set_tool(
     access: String,
 ) -> Result<(), String> {
     let access = self::access(&access)?;
-    save(&app, |connectors, _| {
-        cs::set_tool(connectors, &connector, &tool, access)
+    save(&app, |connectors, registry| {
+        cs::set_tool(connectors, &connector, &tool, access, registry.v0_3())
     })
 }
 
@@ -402,8 +511,28 @@ pub fn connectors_set_enabled(
     account: String,
     enabled: bool,
 ) -> Result<(), String> {
-    save(&app, |connectors, _| {
+    save(&app, |connectors, registry| {
+        shown(registry, &account)?;
         cs::set_enabled(connectors, &account, enabled)
+    })
+}
+
+/// "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a
+/// connector that offers no such default, such as Google with the 0.3 switch off.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn connectors_set_default_events(
+    app: AppHandle,
+    account: String,
+    on: bool,
+) -> Result<(), String> {
+    save(&app, |connectors, registry| {
+        let connector = account.split(':').next().unwrap_or_default();
+        registry
+            .get(connector)
+            .and_then(setup_core::default_label)
+            .ok_or_else(|| format!("{connector} has no default for events"))?;
+        cs::set_default_events(connectors, &account, on)
     })
 }
 
@@ -417,8 +546,67 @@ pub fn connectors_set_repos(
     default_repo: String,
     repos: Vec<String>,
 ) -> Result<(), String> {
-    save(&app, |connectors, _| {
+    save(&app, |connectors, registry| {
+        shown(registry, &account)?;
         cs::set_repos(connectors, &account, &default_repo, &repos)
+    })
+}
+
+/// The teams a Linear account can see (spec 382 R-15), from its own `list_teams` as the preset
+/// names it, for the account page's team list. Refused for an account whose connector this
+/// version does not show (the 0.3 switch off).
+#[tauri::command]
+#[specta::specta]
+pub async fn connectors_destinations(
+    app: AppHandle,
+    account: String,
+) -> Result<cs::DestinationChoices, String> {
+    let connector = account.split(':').next().unwrap_or_default();
+    let preset = connector_of(&app, connector)?;
+    let action = preset
+        .actions
+        .iter()
+        .find(|a| a.ticket && a.destination.list.is_some())
+        .ok_or_else(|| format!("{} lists no teams", preset.name))?;
+    let tool = action
+        .destination
+        .list
+        .as_ref()
+        .map(|l| l.tool.clone())
+        .unwrap_or_default();
+    // The account's client with its sign-in and request counter, as the pulls build it (R-20).
+    let data = account_data(&app)?;
+    let mut servers = Vec::new();
+    for server in &preset.servers {
+        if let Some(remote) = crate::tasks::remote_server(&preset, server, &account, &data)? {
+            servers.push(remote);
+        }
+    }
+    let caller = hyperme_providers::mcp::McpCaller::new(servers, vec![tool]);
+    cs::destination_choices(&caller, &preset).await
+}
+
+/// Saves where a Linear account's tickets may go (spec 382 R-15): the teams picked, the names
+/// the user says, and the default.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn connectors_set_destinations(
+    app: AppHandle,
+    account: String,
+    default_destination: String,
+    destinations: Vec<cs::DestinationEntry>,
+) -> Result<(), String> {
+    let connector = account.split(':').next().unwrap_or_default().to_owned();
+    save(&app, |connectors, registry| {
+        let lists = registry.get(&connector).is_some_and(|c| {
+            c.actions
+                .iter()
+                .any(|a| a.ticket && a.destination.list.is_some())
+        });
+        if !lists {
+            return Err(format!("{connector} has no teams to pick"));
+        }
+        cs::set_destinations(connectors, &account, &default_destination, &destinations)
     })
 }
 
@@ -449,7 +637,7 @@ pub fn connectors_set_token(
     if !bearer {
         return Err(format!("{connector} does not take a bearer token"));
     }
-    KeychainStore::with_service(KEYCHAIN_SERVICE)
+    connector_keychain()
         .set(&connector, &token)
         .map_err(|e| e.to_string())
 }
@@ -465,9 +653,7 @@ fn account_data(
 
 fn connector_of(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Connector, String> {
     let (_, config) = load(app)?;
-    let registry =
-        cs::registry(presets_dir(app).as_deref(), &config.connectors).map_err(|e| e.to_string())?;
-    registry
+    settings_registry(presets_dir(app).as_deref(), &config)?
         .get(id)
         .cloned()
         .ok_or_else(|| format!("{id} is not a connector"))
@@ -484,7 +670,7 @@ pub async fn connectors_save_client(
     client_secret: String,
 ) -> Result<u64, String> {
     let preset = connector_of(&app, &connector)?;
-    let store = KeychainStore::with_service(KEYCHAIN_SERVICE);
+    let store = connector_keychain();
     let secret = Some(client_secret).filter(|s| !s.trim().is_empty());
     setup::save_client(
         &store,
@@ -570,7 +756,13 @@ pub async fn connectors_sign_in(
     // empty or unusable label (#216).
     let label = setup_core::account_label(&label).map_err(fail)?;
     let preset = connector_of(&app, &connector).map_err(fail)?;
-    let store = std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+    // The features with no switch of their own join their server here, never from the page:
+    // adding events with the calendar, only while the 0.3 switch is on (spec 232 R-32).
+    let features = setup_core::sign_in_features(&preset, &features);
+    let store = std::sync::Arc::new(connector_keychain());
+    if matches!(preset.auth, Auth::Discovered { .. }) {
+        return sign_in_discovered(&app, preset, store, label, features).await;
+    }
     let oauth = std::sync::Arc::new(setup::oauth_client(&preset, &*store).map_err(sign_in_error)?);
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let task = {
@@ -596,24 +788,110 @@ pub async fn connectors_sign_in(
         })
     };
     wait_on(task);
-    let token = match receiver.await {
+    let signed = match receiver.await {
         Ok(signed) => signed.map_err(sign_in_error)?,
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
     };
     let account = format!("{connector}:{label}");
     let auth = std::sync::Arc::new(
-        hyperme_providers::mcp::AccountAuth::new(oauth, store, &account).with_token(token),
+        hyperme_providers::mcp::AccountAuth::new(oauth, store, &account).with_token(signed.access),
     );
-    finish_sign_in(&app, &preset, &label, &features, auth).await
+    finish_sign_in(
+        &app,
+        &preset,
+        &label,
+        &features,
+        Some(&signed.granted),
+        auth,
+    )
+    .await
 }
 
-/// After a sign-in: adds the account to the config, clears its old marks, and checks each
-/// switched-on server (a pull runs, otherwise `tools/list`).
+/// "Sign in with Linear" (spec 382 R-3 to R-9): the server's published sign-in, registering
+/// HyperMe on this Mac's first sign-in, with the scopes the write switch asks for. Cancel stops
+/// it as it does Google's.
+async fn sign_in_discovered(
+    app: &AppHandle,
+    preset: hyperme_core::registry::Connector,
+    store: std::sync::Arc<KeychainStore>,
+    label: String,
+    features: Vec<String>,
+) -> Result<SignInResult, SignInError> {
+    let fail = |message: String| SignInError {
+        message,
+        testing: false,
+        fix_url: None,
+    };
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let task = {
+        let (preset, store, label, features) = (
+            preset.clone(),
+            store.clone(),
+            label.clone(),
+            features.clone(),
+        );
+        tauri::async_runtime::spawn(async move {
+            let signed = setup::sign_in_discovered(
+                &preset,
+                &hyperme_providers::oauth::SystemBrowser,
+                &*store,
+                &label,
+                &features,
+                hyperme_providers::oauth::DEFAULT_LISTEN_TIMEOUT,
+            )
+            .await;
+            let _ = sender.send(signed);
+        })
+    };
+    wait_on(task);
+    let done = match receiver.await {
+        Ok(signed) => signed.map_err(|e| fail(discovered_error(&preset.name, e)))?,
+        Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
+    };
+    let account = format!("{}:{label}", preset.id);
+    let auth = std::sync::Arc::new(
+        hyperme_providers::mcp::AccountAuth::new(std::sync::Arc::new(done.client), store, &account)
+            .with_token(done.signed.access),
+    );
+    finish_sign_in(
+        app,
+        &preset,
+        &label,
+        &features,
+        Some(&done.signed.granted),
+        auth,
+    )
+    .await
+}
+
+/// What the sheet says when a discovered sign-in stops, in plain words naming the step
+/// (spec 382 design.md, "Failure modes"). Never what the server sent beyond an OAuth code.
+fn discovered_error(name: &str, error: SetupError) -> String {
+    use hyperme_providers::oauth::OAuthError;
+    match error {
+        SetupError::Auth(OAuthError::Discovery(_) | OAuthError::IssuerMismatch) => {
+            format!("{name}'s sign-in details look wrong")
+        }
+        SetupError::Auth(OAuthError::RegistrationRefused(code)) => {
+            format!("{name} did not accept HyperMe ({code})")
+        }
+        SetupError::Auth(OAuthError::ClientRejected) => format!("{name} did not accept HyperMe"),
+        SetupError::Auth(OAuthError::Network(_)) => format!("Could not reach {name}. Try again"),
+        SetupError::Auth(OAuthError::Timeout) => "Sign-in timed out".to_owned(),
+        SetupError::Auth(OAuthError::Denied(_)) => "Sign-in did not finish".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// After a sign-in: adds the account to the config with the scopes granted, when the sign-in
+/// says (spec 232 R-33), clears its old marks, and checks each switched-on server (a pull
+/// runs, otherwise `tools/list`).
 async fn finish_sign_in(
     app: &AppHandle,
     preset: &hyperme_core::registry::Connector,
     label: &str,
     features: &[String],
+    granted: Option<&[String]>,
     auth: std::sync::Arc<hyperme_providers::mcp::AccountAuth>,
 ) -> Result<SignInResult, SignInError> {
     let fail = |message: String| SignInError {
@@ -624,10 +902,12 @@ async fn finish_sign_in(
     let (app, connector) = (app.clone(), preset.id.clone());
     let mut account = String::new();
     save(&app, |connectors, _| {
-        account = setup_core::add_account(connectors, &connector, label, features)?;
+        account = setup_core::add_account(connectors, &connector, label, features, granted)?;
         Ok(())
     })
     .map_err(fail)?;
+    // A new sign-in brings a new token: no client keeps the old one (spec 382, PR 437).
+    crate::tasks::forget_auth(&account);
     // A new sign-in clears "Sign in again" (R-10).
     let data = account_data(&app).map_err(fail)?;
     hyperme_core::health::AccountStatusStore::clear(&*data, &account).map_err(fail)?;
@@ -647,9 +927,11 @@ async fn finish_sign_in(
         };
         // A server with a pull is checked by running it, with the approval card answering
         // what the server asks, so background updates work from the start (specs/166, R-14).
-        // With the 0.2 preview off the pull into tasks never runs: a plain tool list (AC-7).
-        if crate::tasks::daily_tasks_on(&app) && preset.pulls.iter().any(|p| p.server == server.id)
-        {
+        // With daily tasks off the pull into tasks never runs: a plain tool list (AC-7).
+        // Mail before the 0.3 preview has no pull: a plain tool list too.
+        let pulled = crate::tasks::connector_registry(&app)
+            .is_ok_and(|registry| checked_by_pull(&registry, &preset.id, &server.id));
+        if crate::tasks::daily_tasks_on(&app) && pulled {
             let line = match ui_approver(&app, &account, &server.id) {
                 Ok(approver) => crate::tasks::review(&app, &account, &server.id, approver).await,
                 Err(e) => Err(e),
@@ -672,6 +954,14 @@ async fn finish_sign_in(
     Ok(SignInResult { account, checks })
 }
 
+/// Whether the sign-in check runs `server`'s pull (true) or a plain tool list (false), from the
+/// registry this version reads.
+fn checked_by_pull(registry: &Registry, connector: &str, server: &str) -> bool {
+    registry
+        .get(connector)
+        .is_some_and(|c| c.pulls.iter().any(|p| p.server == server))
+}
+
 /// What "Sign in with GitHub" shows while the user approves in the browser (#339, AC-3).
 #[derive(Debug, Serialize, specta::Type)]
 pub struct DeviceStart {
@@ -692,12 +982,13 @@ struct Pending {
 
 static DEVICE: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 
-/// A device-flow connector, refused with the 0.2 preview off (AC-2).
+/// A device-flow connector, refused while its preview switch is off (AC-2).
 fn device_preset(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Connector, String> {
     let preset = connector_of(app, id)?;
-    let v0_2 = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
-    if preset.preview && !v0_2 {
-        return Err(format!("{} needs the 0.2 preview", preset.name));
+    let config = crate::runtime::config(app).ok();
+    let v0_3 = hyperme_core::preview::v0_3_or_off(config.as_deref());
+    if !preset.preview.allowed(v0_3) {
+        return Err(format!("{} is not offered in this version", preset.name));
     }
     if !matches!(preset.auth, Auth::Device(_)) {
         return Err(format!("{} does not sign in in the browser", preset.name));
@@ -776,12 +1067,20 @@ pub async fn connectors_device_wait(
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
     };
     let store: std::sync::Arc<dyn SecretStore + Send + Sync> =
-        std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+        std::sync::Arc::new(connector_keychain());
     let account = format!("{connector}:{label}");
     setup::save_device_token(&*store, &account, &token).map_err(sign_in_error)?;
     let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
-    let mut done =
-        finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await?;
+    let granted = hyperme_providers::oauth::scope_list(&token.scope);
+    let mut done = finish_sign_in(
+        &app,
+        &preset,
+        &label,
+        &features,
+        Some(&granted),
+        std::sync::Arc::new(auth),
+    )
+    .await?;
     let missing = setup::not_granted(&preset, &scopes, &token.scope);
     if !missing.is_empty() {
         done.checks.insert(
@@ -814,7 +1113,7 @@ pub async fn connectors_paste_token(
     let label = setup_core::account_label(&label).map_err(fail)?;
     let preset = device_preset(&app, &connector).map_err(fail)?;
     let store: std::sync::Arc<dyn SecretStore + Send + Sync> =
-        std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+        std::sync::Arc::new(connector_keychain());
     let account = format!("{connector}:{label}");
     setup::paste_token(&preset, store.clone(), &account, &token)
         .await
@@ -835,7 +1134,16 @@ pub async fn connectors_paste_token(
             .collect(),
     };
     let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
-    finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await
+    // A pasted token says nothing of its scopes.
+    finish_sign_in(
+        &app,
+        &preset,
+        &label,
+        &features,
+        None,
+        std::sync::Arc::new(auth),
+    )
+    .await
 }
 
 /// Review, or Ask again, on the account page: runs the server's pulls now, with the approval
@@ -889,9 +1197,36 @@ pub fn connectors_cancel_sign_in() {
 #[specta::specta]
 pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<(), String> {
     let connector = account.split(':').next().unwrap_or_default().to_owned();
+    // No client keeps a disconnected account's token (spec 382, PR 437).
+    crate::tasks::forget_auth(&account);
+    // Spec 381 R-31: its mail threads in Chat go at once, whatever else fails below.
+    if let Err(why) = crate::runtime::with_history_mut(&app, |h| h.delete_mail_threads(&account)) {
+        tracing::warn!("disconnect: chats not cleared: {why}");
+    }
+    crate::mail_summary::prune(&app);
     let preset = connector_of(&app, &connector)?;
-    let store = KeychainStore::with_service(KEYCHAIN_SERVICE);
+    let store = connector_keychain();
     let data = account_data(&app)?;
+    if matches!(preset.auth, Auth::Discovered { .. }) {
+        // Revoked at the endpoint the metadata gave; the items and data go either way (R-10).
+        let revoked = setup::disconnect_discovered(&preset, &store, &*data, &account).await;
+        save(&app, |connectors, _| {
+            setup_core::remove_account(connectors, &account)
+        })?;
+        return revoked.map_err(|error| {
+            use hyperme_providers::oauth::OAuthError;
+            match error {
+                SetupError::Auth(
+                    OAuthError::NotRevoked | OAuthError::Network(_) | OAuthError::Provider { .. },
+                ) => format!(
+                    "Removed from HyperMe, but {} could not take access back: it may still be \
+                     listed in {}'s settings",
+                    preset.name, preset.name
+                ),
+                other => format!("Removed from HyperMe's settings, but {other}"),
+            }
+        });
+    }
     if matches!(preset.auth, Auth::Device(_)) {
         // No client secret, so nothing to revoke with: the page said where the user does.
         setup::forget_device(&preset, &store, &*data, &account).map_err(|e| e.to_string())?;
@@ -966,25 +1301,10 @@ pub fn link_target(url: &str) -> Option<LinkTarget> {
     cs::parse_link(url).map(|link| LinkTarget::Settings(link.hash()))
 }
 
-/// The Home targets 0.1 has: its sections. Any other Home target belongs to 0.2.
-const V0_1_HOME_TARGETS: [&str; 3] = ["home", "history", "dictionary"];
-
-/// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): with the switch off, a link to a
-/// 0.2-only Home target such as Today opens plain Home, as 0.1 would.
-pub fn gate_v0_2(target: Option<LinkTarget>, v0_2: bool) -> Option<LinkTarget> {
-    match target {
-        Some(LinkTarget::Home(t)) if !v0_2 && !V0_1_HOME_TARGETS.contains(&t.as_str()) => {
-            Some(LinkTarget::Home("home".into()))
-        }
-        other => other,
-    }
-}
-
 /// Opens a `hyperme://` link: an expired account's alert, a Setup check row (UX rule 5, R-6),
 /// or a link from outside the app through the URL scheme (#140). Anything else is refused.
 pub fn open_link(app: &AppHandle, url: &str) -> Result<(), String> {
-    let v0_2 = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
-    match gate_v0_2(link_target(url), v0_2).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
+    match link_target(url).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
         LinkTarget::Home(target) => crate::home::open(app, &target),
         LinkTarget::Settings(hash) => crate::settings::open(app, &hash),
     }
@@ -1027,6 +1347,76 @@ pub fn connectors_open_link(app: AppHandle, url: String) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// The installed or release app keeps `ai.hyperme.connector` exactly, so an install from
+    /// master still finds the owner's connector secrets; a test copy uses `.dev`. Both follow
+    /// the one test-copy rule that picks the data folder, so the two can never disagree.
+    #[test]
+    fn the_keychain_service_follows_the_data_folders_rule() {
+        use crate::install::{data_folder_name, is_test_copy};
+        use std::path::Path;
+        for installed in [
+            "/Applications/HyperMe.app/Contents/MacOS/hyperme",
+            "/Users/me/Applications/HyperMe.app/Contents/MacOS/hyperme",
+            "/private/var/folders/x1/abc/T/AppTranslocation/1234/d/HyperMe.app/Contents/MacOS/hyperme",
+        ] {
+            let test_copy = is_test_copy(Path::new(installed));
+            assert_eq!(
+                keychain_service_for(test_copy),
+                "ai.hyperme.connector",
+                "{installed}"
+            );
+            assert_eq!(data_folder_name(test_copy), "HyperMe", "{installed}");
+        }
+        for copy in [
+            "/Users/me/Github/hyperme/target/debug/hyperme",
+            "/Users/me/Github/hyperme/target/release/bundle/HyperMe.app/Contents/MacOS/hyperme",
+            "/private/tmp/claude-501/x/scratchpad/perfapp/HyperMe.app/Contents/MacOS/hyperme",
+        ] {
+            let test_copy = is_test_copy(Path::new(copy));
+            assert_eq!(
+                keychain_service_for(test_copy),
+                "ai.hyperme.connector.dev",
+                "{copy}"
+            );
+            assert_eq!(data_folder_name(test_copy), "HyperMe Dev", "{copy}");
+        }
+    }
+
+    /// Security review of PR 517: a test copy never names the installed app's connector
+    /// keychain service, so it cannot rewrite the owner's shared item; the installed app keeps
+    /// its service. Every connector keychain in the app goes through `connector_keychain`.
+    #[test]
+    fn a_test_copy_never_uses_the_installed_apps_keychain_service() {
+        assert_eq!(keychain_service_for(false), "ai.hyperme.connector");
+        assert_eq!(keychain_service_for(true), "ai.hyperme.connector.dev");
+        assert_ne!(keychain_service_for(true), KEYCHAIN_SERVICE);
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // Built here, so this test's own text never matches.
+                let call = ["with_service(", "KEYCHAIN_SERVICE)"].concat();
+                let qualified = ["with_service(crate::connectors::", "KEYCHAIN_SERVICE)"].concat();
+                let named = text.matches(&call).count() + text.matches(&qualified).count();
+                assert_eq!(
+                    named,
+                    0,
+                    "{} names the installed app's service",
+                    path.display()
+                );
+            }
+        }
+    }
+
     /// #140: a link from outside the app (a notification, a browser, `open hyperme://...`)
     /// goes to the same place as inside it: settings links to their Settings row, home links to
     /// their Home target.
@@ -1068,29 +1458,6 @@ mod tests {
             links.opened(vec!["hyperme://home/history".into()]),
             ["hyperme://home/history"]
         );
-    }
-
-    /// #140 and the 0.2 plan: with the 0.2 preview off, a link to a 0.2-only Home target such as
-    /// Today opens plain Home; 0.1 sections and settings links are unchanged. With it on, the
-    /// target stands.
-    #[test]
-    fn links_to_v0_2_targets_open_plain_home_with_the_preview_off() {
-        let today = link_target(crate::tasks::TODAY_LINK);
-        assert_eq!(
-            gate_v0_2(today.clone(), false),
-            Some(LinkTarget::Home("home".into()))
-        );
-        assert_eq!(gate_v0_2(today.clone(), true), today);
-        for kept in [
-            "hyperme://home/history",
-            "hyperme://home/dictionary",
-            "hyperme://home/home",
-            "hyperme://settings/connectors/google:work",
-        ] {
-            let target = link_target(kept);
-            assert_eq!(gate_v0_2(target.clone(), false), target, "{kept}");
-        }
-        assert_eq!(gate_v0_2(None, false), None);
     }
 
     /// #140: anything else is refused, so a web page cannot steer HyperMe with a made-up link.
@@ -1143,7 +1510,7 @@ mod tests {
         let store = MemorySecretStore::default();
         let now = UtcDateTime::now();
 
-        let view = build_view(&connectors, &registry, &store, &local(), now, false);
+        let view = build_view(&connectors, &registry, &store, &local(), now);
         assert_eq!(view.rows[0].state, "Not signed in");
         assert_eq!(
             view.setup[1].link,
@@ -1151,7 +1518,7 @@ mod tests {
         );
 
         store.set("google:personal", "fake-refresh-token").unwrap();
-        let view = build_view(&connectors, &registry, &store, &local(), now, false);
+        let view = build_view(&connectors, &registry, &store, &local(), now);
         assert_eq!(view.rows[0].state, "Works · not synced yet");
         assert_eq!(view.pages[0].id, "google:personal");
         assert!(view.pages[0].account);
@@ -1174,28 +1541,24 @@ mod tests {
             &MemorySecretStore::default(),
             &local(),
             UtcDateTime::now(),
-            false,
         );
         let states: Vec<&str> = view.rows.iter().map(|r| r.state.as_str()).collect();
         assert_eq!(states, ["Works · not synced yet", "Not signed in"]);
         assert!(!view.pages[0].account);
     }
 
-    /// #339 AC-2, AC-9: the GitHub sheet is a device sheet with no client step, shown only
-    /// with the 0.2 preview on; a GitHub account's page says Disconnect cannot revoke at GitHub.
+    /// #339 AC-2, AC-9: the GitHub sheet is a device sheet with no client step; a GitHub
+    /// account's page says Disconnect cannot revoke at GitHub.
     #[test]
-    fn the_github_sheet_waits_for_the_preview() {
+    fn the_github_sheet_is_a_device_sheet() {
         let connectors =
             connectors("[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n");
         let registry = cs::registry(None, &connectors).unwrap();
         let store = MemorySecretStore::default();
         let now = UtcDateTime::now();
-        let off = build_view(&connectors, &registry, &store, &local(), now, false);
-        assert!(!off.sheets.iter().any(|x| x.connector == "github"));
-        assert!(!off.choices.iter().any(|c| c.id == "github"));
-
         store.set("github:work", "fake-gh-token").unwrap();
-        let on = build_view(&connectors, &registry, &store, &local(), now, true);
+        let on = build_view(&connectors, &registry, &store, &local(), now);
+        assert!(on.choices.iter().any(|c| c.id == "github"));
         let sheet = on.sheets.iter().find(|x| x.connector == "github").unwrap();
         assert!(sheet.device && sheet.client_saved);
         assert!(
@@ -1227,14 +1590,7 @@ mod tests {
         );
         let registry = cs::registry(None, &connectors).unwrap();
         let store = MemorySecretStore::default();
-        let view = build_view(
-            &connectors,
-            &registry,
-            &store,
-            &local(),
-            UtcDateTime::now(),
-            false,
-        );
+        let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
         assert!(!view.sheets[0].client_saved);
 
         setup::save_client(
@@ -1246,14 +1602,7 @@ mod tests {
             },
         )
         .unwrap();
-        let view = build_view(
-            &connectors,
-            &registry,
-            &store,
-            &local(),
-            UtcDateTime::now(),
-            false,
-        );
+        let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
         let sheet = &view.sheets[0];
         assert!(sheet.client_saved);
         assert_eq!(sheet.client_id.as_deref(), Some("fake-id.apps.example"));
@@ -1324,7 +1673,7 @@ mod tests {
             log: &log,
             servers: &servers,
         };
-        let view = build_view(&connectors, &registry, &store, &local, now, false);
+        let view = build_view(&connectors, &registry, &store, &local, now);
         let lines: Vec<(&str, Option<&str>)> = view.pages[0]
             .approvals
             .iter()
@@ -1342,7 +1691,7 @@ mod tests {
         after_pull(&servers, "google:work", "gmail", deny, now.date()).unwrap();
         let block = PullEnd::NeedsUser(ServerState::Blocked);
         after_pull(&servers, "google:work", "calendar", block, now.date()).unwrap();
-        let view = build_view(&connectors, &registry, &store, &local, now, false);
+        let view = build_view(&connectors, &registry, &store, &local, now);
         let lines: Vec<(&str, Option<&str>)> = view.pages[0]
             .approvals
             .iter()
@@ -1357,6 +1706,84 @@ mod tests {
                 ("Mail · Not allowed", Some("Ask again"))
             ]
         );
+    }
+
+    /// A Google account's config with the 0.3 switch as given.
+    fn google_config(v0_3: bool) -> Config {
+        let mut config = Config::parse(
+            &format!(
+                "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n"
+            ),
+            std::path::Path::new("c.toml"),
+        )
+        .unwrap();
+        config.preview.v0_3 = v0_3;
+        config
+    }
+
+    /// 0.3 AC-3: with 0.3 off, the Google sign-in checks Mail with a plain tool list
+    /// ("works, n tools") instead of the pull, which this version does not run; Calendar still
+    /// runs its pull. With both on, Mail runs its pull again.
+    #[test]
+    fn the_sign_in_check_runs_no_mail_pull_before_0_3() {
+        for (v0_3, mail_pulled) in [(false, false), (true, true)] {
+            let config = google_config(v0_3);
+            let registry = hyperme_core::preview::gate_pulls(
+                cs::registry(None, &config.connectors).unwrap(),
+                &config,
+            );
+            assert_eq!(
+                checked_by_pull(&registry, "google", "gmail"),
+                mail_pulled,
+                "0.3 {v0_3}"
+            );
+            assert!(checked_by_pull(&registry, "google", "calendar"));
+        }
+    }
+
+    /// 0.3 AC-3: with 0.2 on and 0.3 off, the account page's Mail lines offer no Review or Ask
+    /// again (the check has nothing to run) and count no threads.
+    #[test]
+    fn the_account_page_offers_no_mail_review_before_0_3() {
+        use hyperme_core::health::{
+            MemoryAccountStatus, MemoryServerStatus, PullEnd, ServerState, after_pull,
+        };
+        let config = google_config(false);
+        let registry = hyperme_core::preview::gate_pulls(
+            cs::registry(None, &config.connectors).unwrap(),
+            &config,
+        );
+        let store = MemorySecretStore::default();
+        store.set("google:work", "fake-refresh-token").unwrap();
+        let (status, log, servers) = (
+            MemoryAccountStatus::default(),
+            hyperme_core::connectors::MemoryRequestLog::default(),
+            MemoryServerStatus::default(),
+        );
+        let now = UtcDateTime::now();
+        let held = PullEnd::Done { held_back: 3 };
+        after_pull(&servers, "google:work", "gmail", held, now.date()).unwrap();
+        let local = Local {
+            status: &status,
+            log: &log,
+            servers: &servers,
+        };
+        let lines = |view: View| -> Vec<(String, Option<String>)> {
+            view.pages[0]
+                .approvals
+                .iter()
+                .map(|l| (l.text.clone(), l.action.clone()))
+                .collect()
+        };
+        let view = build_view(&config.connectors, &registry, &store, &local, now);
+        assert_eq!(
+            lines(view),
+            [("Mail · Google held back 3 items".to_owned(), None)]
+        );
+        let ask = PullEnd::NeedsUser(ServerState::NeedsOk);
+        after_pull(&servers, "google:work", "gmail", ask, now.date()).unwrap();
+        let view = build_view(&config.connectors, &registry, &store, &local, now);
+        assert!(lines(view).iter().all(|(_, action)| action.is_none()));
     }
 
     /// R-10, R-20: an account whose refresh was refused shows "Sign in again"; its page shows
@@ -1382,7 +1809,7 @@ mod tests {
             log: &log,
             servers: &servers,
         };
-        let view = build_view(&connectors, &registry, &store, &local, now, false);
+        let view = build_view(&connectors, &registry, &store, &local, now);
         assert_eq!(view.rows[0].state, "Sign in again");
         assert_eq!(view.rows[0].tone, cs::Tone::Bad);
         assert!(
@@ -1390,5 +1817,187 @@ mod tests {
                 .requests
                 .contains(&"Mail: read your inbox · 1 request today · 10 of 5000 units".to_owned())
         );
+    }
+
+    /// A config with a Linear account (teams picked) and a GitHub one, and the switches given.
+    fn linear_config(v0_3: bool) -> Config {
+        let mut config = Config::parse(
+            &format!(
+                "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
+                 default_destination = \"MOB\"\n\
+                 destinations = [{{ id = \"MOB\", name = \"Mobile\" }}, {{ id = \"WEB\", name = \"Web\", said = \"website\" }}]\n\n\
+                 [[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\ndefault_repo = \"octo/app\"\n"
+            ),
+            std::path::Path::new("c.toml"),
+        )
+        .unwrap();
+        config.preview.v0_3 = v0_3;
+        config
+    }
+
+    /// Spec 382 R-1, AC-6 (sheet half), AC-10 (settings half): with the 0.3 switch off, Settings
+    /// shows no Linear sheet, choice, row or page, even with a Linear account in the config, and
+    /// is not a connector to its other paths; with it on, the sheet is "Sign in with Linear"
+    /// (no client step) with the write switch, and the page offers the account's teams with its
+    /// default and spoken names. GitHub's page is the same either way.
+    #[test]
+    fn linear_shows_in_settings_only_with_0_3() {
+        let store = MemorySecretStore::default();
+        store.set("linear:test", "fake-linear-refresh").unwrap();
+        store.set("github:work", "fake-gh-token").unwrap();
+        let mut github_pages = Vec::new();
+        for v0_3 in [false, true] {
+            let config = linear_config(v0_3);
+            let registry = settings_registry(None, &config).unwrap();
+            assert_eq!(registry.get("linear").is_some(), v0_3);
+            let view = build_view(
+                &config.connectors,
+                &hyperme_core::preview::gate_pulls(registry, &config),
+                &store,
+                &local(),
+                UtcDateTime::now(),
+            );
+            let sheet = view.sheets.iter().find(|x| x.connector == "linear");
+            let page = view.pages.iter().find(|p| p.id == "linear:test");
+            assert_eq!(sheet.is_some(), v0_3);
+            assert_eq!(page.is_some(), v0_3);
+            assert_eq!(view.choices.iter().any(|c| c.id == "linear"), v0_3);
+            assert_eq!(view.rows.iter().any(|r| r.id == "linear:test"), v0_3);
+            let github = view.pages.iter().find(|p| p.id == "github:work").unwrap();
+            github_pages.push(serde_json::to_value(github).unwrap());
+            if !v0_3 {
+                continue;
+            }
+            let sheet = sheet.unwrap();
+            assert!(sheet.discovered && sheet.client_saved && !sheet.device);
+            assert!(
+                sheet
+                    .features
+                    .iter()
+                    .any(|f| f.id == "linear.write" && f.on_by_default)
+            );
+            let page = page.unwrap();
+            assert!(page.oauth && page.account && !page.tickets);
+            assert_eq!(page.destination_label.as_deref(), Some("Team"));
+            assert_eq!(page.default_destination, "MOB");
+            assert_eq!(page.destinations[1].said.as_deref(), Some("website"));
+            assert_eq!(page.state, "Works · not synced yet · tickets to Mobile");
+            assert!(github.tickets && github.destination_label.is_none());
+            let shown = serde_json::to_string(&view).unwrap();
+            assert!(!shown.contains("fake-linear-refresh"), "{shown}");
+        }
+        assert_eq!(github_pages[0], github_pages[1]);
+    }
+
+    /// Spec 382 slices 4 and 6: with the 0.3 switch on, the Linear sign-in check runs its
+    /// mirror pull, as Google's does.
+    #[test]
+    fn the_linear_sign_in_check_runs_its_pull() {
+        let config = linear_config(true);
+        let registry =
+            hyperme_core::preview::gate_pulls(settings_registry(None, &config).unwrap(), &config);
+        assert!(checked_by_pull(&registry, "linear", "linear"));
+    }
+
+    /// Spec 382 design, "Failure modes": the sheet names the step that failed in plain words,
+    /// with nothing the server sent but an OAuth code.
+    #[test]
+    fn a_failed_linear_sign_in_names_the_step() {
+        use hyperme_providers::oauth::OAuthError;
+        let said = |error: OAuthError| discovered_error("Linear", SetupError::Auth(error));
+        assert_eq!(
+            said(OAuthError::Discovery(
+                "an endpoint is off the issuer's host".into()
+            )),
+            "Linear's sign-in details look wrong"
+        );
+        assert_eq!(
+            said(OAuthError::IssuerMismatch),
+            "Linear's sign-in details look wrong"
+        );
+        assert_eq!(
+            said(OAuthError::RegistrationRefused(
+                "invalid_redirect_uri".into()
+            )),
+            "Linear did not accept HyperMe (invalid_redirect_uri)"
+        );
+        assert_eq!(
+            said(OAuthError::Network("refused".into())),
+            "Could not reach Linear. Try again"
+        );
+        assert_eq!(said(OAuthError::Timeout), "Sign-in timed out");
+        assert_eq!(
+            said(OAuthError::Denied("access_denied".into())),
+            "Sign-in did not finish"
+        );
+    }
+
+    /// Spec 232 AC-17, AC-19, R-26, R-33, R-35a, R-36: with 0.3 on, the Google sheet's calendar
+    /// line and note say Hyper may add events, each account row offers "Default for events",
+    /// and an older account shows the sign-in line; with 0.3 off, the 0.2 sheet and rows.
+    #[test]
+    fn google_rows_and_sheet_follow_the_0_3_switch() {
+        let connectors = connectors(
+            "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n\
+             features = [\"calendar\", \"calendar.events_write\"]\n\
+             granted_scopes = [\"https://www.googleapis.com/auth/calendar.events\"]\n\
+             default_events = true\n\
+             [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"home\"\n",
+        );
+        let store = MemorySecretStore::default();
+        let now = UtcDateTime::now();
+        for v0_3 in [true, false] {
+            let registry = cs::registry(None, &connectors).unwrap().with_v0_3(v0_3);
+            let view = build_view(&connectors, &registry, &store, &local(), now);
+            let sheet = view
+                .sheets
+                .iter()
+                .find(|x| x.connector == "google")
+                .unwrap();
+            let calendar = sheet.features.iter().find(|f| f.id == "calendar").unwrap();
+            let page = |id: &str| view.pages.iter().find(|p| p.id == id).unwrap();
+            let (work, home) = (page("google:work"), page("google:home"));
+            if v0_3 {
+                assert!(calendar.label.ends_with("and add the ones you confirm"));
+                assert!(sheet.notes[0].contains("never invites anyone"));
+                let switch = work.default_events.as_ref().unwrap();
+                assert_eq!(
+                    (switch.label.as_str(), switch.on),
+                    ("Default for events", true)
+                );
+                assert!(!home.default_events.as_ref().unwrap().on);
+                assert!(work.sign_in_lines.is_empty());
+                assert_eq!(
+                    home.sign_in_lines,
+                    ["Sign in again to let Hyper add events"]
+                );
+                // Only the account that may add events gets the note (review of PR 450).
+                let notes: Vec<usize> = view
+                    .privacy
+                    .accounts
+                    .iter()
+                    .map(|a| a.notes.len())
+                    .collect();
+                assert_eq!(notes, [1, 0]);
+            } else {
+                assert_eq!(calendar.label, "Calendar: read your events");
+                assert!(sheet.notes.is_empty());
+                assert!(work.default_events.is_none() && home.default_events.is_none());
+                assert!(work.sign_in_lines.is_empty() && home.sign_in_lines.is_empty());
+                assert!(view.privacy.accounts.iter().all(|a| a.notes.is_empty()));
+            }
+        }
+    }
+
+    /// Spec 382 R-1: the account switches and repositories refuse a Linear account with the 0.3
+    /// switch off and take it with it on; Google and GitHub accounts work either way.
+    #[test]
+    fn account_switches_ask_the_0_3_switch() {
+        for v0_3 in [false, true] {
+            let registry = settings_registry(None, &linear_config(v0_3)).unwrap();
+            assert_eq!(shown(&registry, "linear:test").is_ok(), v0_3);
+            assert!(shown(&registry, "github:work").is_ok());
+            assert!(shown(&registry, "google:work").is_ok());
+        }
     }
 }

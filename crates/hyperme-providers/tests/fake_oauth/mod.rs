@@ -2,6 +2,11 @@
 //! design.md, "Tests"): authorize, token (code and refresh) and revoke, with switches to expire
 //! access tokens and revoke refresh tokens. It checks PKCE S256 itself, so a client that sends
 //! the wrong verifier gets `invalid_grant`. No network, no key.
+//!
+//! For specs/382-linear it also plays a server whose sign-in is discovered: an MCP endpoint at
+//! `/mcp` that answers `401` with `resource_metadata`, the protected resource metadata
+//! (RFC 9728), the authorization server metadata (RFC 8414), a `register` endpoint (RFC 7591),
+//! `iss` in the redirect (RFC 9207), and switches that make each check of R-4 fail.
 
 #![allow(dead_code)]
 
@@ -18,6 +23,20 @@ use tokio::net::{TcpListener, TcpStream};
 struct Grant {
     challenge: String,
     redirect_uri: String,
+    /// The scopes asked at `/authorize`.
+    scope: String,
+}
+
+/// What the token answer's `scope` says was granted.
+#[derive(Clone, Default)]
+pub enum Granted {
+    /// The scopes asked, as Google answers when the user grants them all.
+    #[default]
+    Asked,
+    /// These scopes, as when the user unticks one on the consent page.
+    These(String),
+    /// No `scope` field at all.
+    Missing,
 }
 
 #[derive(Default)]
@@ -35,6 +54,47 @@ struct State {
     testing: bool,
     /// When set, the only client ID the token endpoint accepts.
     client: Option<String>,
+    /// Spec 382: only clients registered at `/register` are accepted at the token endpoint.
+    require_registered: bool,
+    registered: HashSet<String>,
+    registrations: Vec<serde_json::Value>,
+    /// Every request to `/mcp` and the two metadata documents, as "METHOD path".
+    discovery_hits: Vec<String>,
+    /// Overrides that make one discovery check fail (R-4).
+    resource_metadata_link: Option<String>,
+    resource: Option<String>,
+    authorization_servers: Option<Vec<String>>,
+    issuer: Option<String>,
+    token_endpoint: Option<String>,
+    no_s256: bool,
+    /// The `401` from `/mcp` carries no `resource_metadata`, so the client tries the well-known path.
+    no_challenge_link: bool,
+    iss: Iss,
+    /// The revocation endpoint answers 503.
+    revoke_down: bool,
+    /// `/authorize` redirects an unregistered client back with `error=invalid_client`.
+    authorize_checks_client: bool,
+    /// `/register` refuses, echoing the request in `error_description`.
+    refuse_registration: bool,
+    /// `/authorize` shows its own error page to an unregistered client and never redirects, as
+    /// RFC 6749 4.1.2.1 asks of a server that does not know the client.
+    authorize_strands_unknown_client: bool,
+    /// The token endpoint refuses the client (`invalid_client`) on a real code exchange only;
+    /// a made-up code still gets `invalid_grant`.
+    refuse_exchange: bool,
+    /// What the code exchange says was granted.
+    granted: Granted,
+}
+
+/// What the redirect carries as `iss` (RFC 9207).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Iss {
+    /// The issuer, as Linear sends it.
+    #[default]
+    Correct,
+    Missing,
+    /// Another server's issuer: a mix-up.
+    Other,
 }
 
 /// The running server. Dropping it leaves the task running until the test ends.
@@ -53,13 +113,15 @@ impl FakeOAuth {
             ..State::default()
         }));
         let shared = state.clone();
+        let base_for_task = base.clone();
         tokio::spawn(async move {
+            let base = base_for_task;
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
                     return;
                 };
-                let shared = shared.clone();
-                tokio::spawn(async move { serve(stream, shared).await });
+                let (shared, base) = (shared.clone(), base.clone());
+                tokio::spawn(async move { serve(stream, shared, base).await });
             }
         });
         FakeOAuth { base, state }
@@ -85,6 +147,11 @@ impl FakeOAuth {
     /// Refuses every refresh token issued so far, as when the user removes access at Google.
     pub fn revoke_all_refresh_tokens(&self) {
         self.state.lock().unwrap().refresh_tokens.clear();
+    }
+
+    /// What the next code exchanges say was granted.
+    pub fn set_granted(&self, granted: Granted) {
+        self.state.lock().unwrap().granted = granted;
     }
 
     /// Issues refresh tokens that expire in 7 days, like a project left in "Testing".
@@ -123,6 +190,91 @@ impl FakeOAuth {
     pub fn revoked(&self) -> Vec<String> {
         self.state.lock().unwrap().revoked.clone()
     }
+
+    // Spec 382: a server whose sign-in is discovered.
+
+    /// The issuer this fake publishes, which a preset would pin.
+    pub fn issuer(&self) -> String {
+        self.base.clone()
+    }
+
+    /// The MCP server's URL, the resource the tokens are for.
+    pub fn mcp_url(&self) -> String {
+        format!("{}/mcp", self.base)
+    }
+
+    /// Accepts at the token endpoint only clients registered at `/register`, as Linear does.
+    pub fn require_registered_clients(&self) {
+        self.state.lock().unwrap().require_registered = true;
+    }
+
+    /// Forgets every registered client, so they get `invalid_client`.
+    pub fn forget_clients(&self) {
+        self.state.lock().unwrap().registered.clear();
+    }
+
+    /// The bodies of the registration requests, in order.
+    pub fn registrations(&self) -> Vec<serde_json::Value> {
+        self.state.lock().unwrap().registrations.clone()
+    }
+
+    pub fn discovery_hits(&self) -> Vec<String> {
+        self.state.lock().unwrap().discovery_hits.clone()
+    }
+
+    pub fn set_resource_metadata_link(&self, link: &str) {
+        self.state.lock().unwrap().resource_metadata_link = Some(link.to_owned());
+    }
+
+    pub fn set_resource(&self, resource: &str) {
+        self.state.lock().unwrap().resource = Some(resource.to_owned());
+    }
+
+    pub fn set_authorization_servers(&self, servers: &[&str]) {
+        self.state.lock().unwrap().authorization_servers =
+            Some(servers.iter().map(|s| (*s).to_owned()).collect());
+    }
+
+    pub fn set_issuer(&self, issuer: &str) {
+        self.state.lock().unwrap().issuer = Some(issuer.to_owned());
+    }
+
+    pub fn set_token_endpoint(&self, url: &str) {
+        self.state.lock().unwrap().token_endpoint = Some(url.to_owned());
+    }
+
+    pub fn drop_s256(&self) {
+        self.state.lock().unwrap().no_s256 = true;
+    }
+
+    pub fn drop_challenge_link(&self) {
+        self.state.lock().unwrap().no_challenge_link = true;
+    }
+
+    pub fn set_iss(&self, iss: Iss) {
+        self.state.lock().unwrap().iss = iss;
+    }
+
+    pub fn set_revoke_down(&self, down: bool) {
+        self.state.lock().unwrap().revoke_down = down;
+    }
+
+    /// `/authorize` sends an unregistered client back with `error=invalid_client`.
+    pub fn check_client_at_authorize(&self) {
+        self.state.lock().unwrap().authorize_checks_client = true;
+    }
+
+    pub fn refuse_registration(&self) {
+        self.state.lock().unwrap().refuse_registration = true;
+    }
+
+    pub fn strand_unknown_client_at_authorize(&self) {
+        self.state.lock().unwrap().authorize_strands_unknown_client = true;
+    }
+
+    pub fn refuse_exchange(&self, refuse: bool) {
+        self.state.lock().unwrap().refuse_exchange = refuse;
+    }
 }
 
 fn pairs(query: &str) -> HashMap<String, String> {
@@ -141,7 +293,7 @@ fn invalid_grant() -> String {
     reply("400 Bad Request", "", r#"{"error":"invalid_grant"}"#)
 }
 
-async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
+async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
     let (head, body) = read_request(&mut stream).await;
     let first = head.lines().next().unwrap_or_default().to_owned();
     let mut parts = first.split(' ');
@@ -155,7 +307,24 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
             ("GET", "/authorize") => {
                 let q = pairs(query);
                 s.authorize_queries.push(q.clone());
-                if q.get("code_challenge_method").map(String::as_str) != Some("S256")
+                let unknown = s.authorize_checks_client
+                    && !q
+                        .get("client_id")
+                        .is_some_and(|id| s.registered.contains(id));
+                let stranded = s.authorize_strands_unknown_client
+                    && !q
+                        .get("client_id")
+                        .is_some_and(|id| s.registered.contains(id));
+                if stranded {
+                    reply("400 Bad Request", "", r#"{"error":"invalid_client"}"#)
+                } else if unknown {
+                    let mut location = Url::parse(&q["redirect_uri"]).unwrap();
+                    location
+                        .query_pairs_mut()
+                        .append_pair("error", "invalid_client")
+                        .append_pair("state", &q["state"]);
+                    reply("302 Found", &format!("location: {location}\r\n"), "")
+                } else if q.get("code_challenge_method").map(String::as_str) != Some("S256")
                     || q.get("response_type").map(String::as_str) != Some("code")
                 {
                     reply("400 Bad Request", "", r#"{"error":"invalid_request"}"#)
@@ -168,6 +337,7 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                         Grant {
                             challenge: q["code_challenge"].clone(),
                             redirect_uri: redirect_uri.clone(),
+                            scope: q.get("scope").cloned().unwrap_or_default(),
                         },
                     );
                     let mut location = Url::parse(&redirect_uri).unwrap();
@@ -175,6 +345,18 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                         .query_pairs_mut()
                         .append_pair("code", &code)
                         .append_pair("state", &q["state"]);
+                    match s.iss {
+                        Iss::Correct => {
+                            let issuer = s.issuer.clone().unwrap_or_else(|| base.clone());
+                            location.query_pairs_mut().append_pair("iss", &issuer);
+                        }
+                        Iss::Other => {
+                            location
+                                .query_pairs_mut()
+                                .append_pair("iss", "https://other.example");
+                        }
+                        Iss::Missing => {}
+                    }
                     reply("302 Found", &format!("location: {location}\r\n"), "")
                 }
             }
@@ -184,11 +366,38 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                 let known = s
                     .client
                     .as_ref()
-                    .is_none_or(|client| form.get("client_id") == Some(client));
+                    .is_none_or(|client| form.get("client_id") == Some(client))
+                    && (!s.require_registered
+                        || form
+                            .get("client_id")
+                            .is_some_and(|id| s.registered.contains(id)));
+                let refused_exchange = s.refuse_exchange
+                    && form.get("grant_type").map(String::as_str) == Some("authorization_code")
+                    && form.get("code").is_some_and(|c| s.grants.contains_key(c));
                 match form.get("grant_type").map(String::as_str) {
-                    _ if !known => reply("401 Unauthorized", "", r#"{"error":"invalid_client"}"#),
+                    _ if refused_exchange => reply(
+                        "401 Unauthorized",
+                        "",
+                        &serde_json::json!({
+                            "error": "invalid_client",
+                            "error_description": format!("{form:?}"),
+                        })
+                        .to_string(),
+                    ),
+                    // Echoes what it was sent, as a careless server might, so tests can show
+                    // none of it reaches a message.
+                    _ if !known => reply(
+                        "401 Unauthorized",
+                        "",
+                        &serde_json::json!({
+                            "error": "invalid_client",
+                            "error_description": format!("{form:?}"),
+                        })
+                        .to_string(),
+                    ),
                     Some("authorization_code") => {
                         let grant = s.grants.remove(form.get("code").map_or("", |c| c));
+                        let asked = grant.as_ref().map(|g| g.scope.clone()).unwrap_or_default();
                         let ok = grant.is_some_and(|g| {
                             let verifier = form.get("code_verifier").map_or("", |v| v);
                             let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
@@ -208,8 +417,12 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                                 "expires_in": s.access_ttl,
                                 "refresh_token": refresh,
                                 "token_type": "Bearer",
-                                "scope": "read",
                             });
+                            match &s.granted {
+                                Granted::Asked => body["scope"] = asked.into(),
+                                Granted::These(scope) => body["scope"] = scope.clone().into(),
+                                Granted::Missing => {}
+                            }
                             if s.testing {
                                 body["refresh_token_expires_in"] = 604_799.into();
                             }
@@ -241,12 +454,90 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                     ),
                 }
             }
+            ("POST", "/revoke") if s.revoke_down => {
+                s.revoked.push(String::new());
+                reply("503 Service Unavailable", "", "{}")
+            }
             ("POST", "/revoke") => {
                 let form = pairs(&body);
                 let token = form.get("token").cloned().unwrap_or_default();
                 s.refresh_tokens.remove(&token);
                 s.revoked.push(token);
                 reply("200 OK", "", "{}")
+            }
+            ("POST", "/mcp") => {
+                s.discovery_hits.push("POST /mcp".to_owned());
+                let link = s
+                    .resource_metadata_link
+                    .clone()
+                    .unwrap_or_else(|| format!("{base}/.well-known/oauth-protected-resource/mcp"));
+                let challenge = if s.no_challenge_link {
+                    "www-authenticate: Bearer realm=\"OAuth\"\r\n".to_owned()
+                } else {
+                    format!(
+                        "www-authenticate: Bearer realm=\"OAuth\", resource_metadata=\"{link}\", scope=\"read write\"\r\n"
+                    )
+                };
+                reply(
+                    "401 Unauthorized",
+                    &challenge,
+                    r#"{"error":"invalid_token"}"#,
+                )
+            }
+            ("GET", "/.well-known/oauth-protected-resource/mcp") => {
+                s.discovery_hits.push(format!("GET {path}"));
+                let body = serde_json::json!({
+                    "resource": s.resource.clone().unwrap_or_else(|| format!("{base}/mcp")),
+                    "authorization_servers": s
+                        .authorization_servers
+                        .clone()
+                        .unwrap_or_else(|| vec![base.clone()]),
+                    "scopes_supported": ["read", "write"],
+                    "bearer_methods_supported": ["header"],
+                });
+                reply("200 OK", "", &body.to_string())
+            }
+            ("GET", "/.well-known/oauth-authorization-server") => {
+                s.discovery_hits.push(format!("GET {path}"));
+                let methods: Vec<&str> = if s.no_s256 {
+                    vec!["plain"]
+                } else {
+                    vec!["S256"]
+                };
+                let body = serde_json::json!({
+                    "issuer": s.issuer.clone().unwrap_or_else(|| base.clone()),
+                    "authorization_endpoint": format!("{base}/authorize"),
+                    "token_endpoint": s.token_endpoint.clone().unwrap_or_else(|| format!("{base}/token")),
+                    "registration_endpoint": format!("{base}/register"),
+                    "revocation_endpoint": format!("{base}/revoke"),
+                    "response_types_supported": ["code"],
+                    "grant_types_supported": ["authorization_code", "refresh_token"],
+                    "code_challenge_methods_supported": methods,
+                    "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
+                    "authorization_response_iss_parameter_supported": true,
+                    "scopes_supported": ["read", "write"],
+                });
+                reply("200 OK", "", &body.to_string())
+            }
+            ("POST", "/register") if s.refuse_registration => {
+                s.registrations.push(serde_json::Value::Null);
+                let answer = serde_json::json!({
+                    "error": "invalid_client_metadata",
+                    "error_description": body,
+                });
+                reply("400 Bad Request", "", &answer.to_string())
+            }
+            ("POST", "/register") => {
+                let request: serde_json::Value =
+                    serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+                s.registrations.push(request.clone());
+                s.next += 1;
+                let client_id = format!("fake-registered-client-{}", s.next);
+                s.registered.insert(client_id.clone());
+                let mut answer = request;
+                answer["client_id"] = client_id.into();
+                answer["client_id_issued_at"] = 1_764_720_000.into();
+                reply("201 Created", "", &answer.to_string())
             }
             _ => reply("404 Not Found", "", "{}"),
         }

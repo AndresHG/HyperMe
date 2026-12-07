@@ -1,0 +1,226 @@
+<script lang="ts">
+  // The hour grid (specs/232-calendar, design.md "Week view" and "Day view"): the hour window of
+  // R-3a, `hours` whole hours from `start`, filling the grid's height; one column per day given.
+  // Day view passes one day; Week passes seven. Events are blocks from start to end, cut at the
+  // window's edges; tasks with a due time are chips at their time; overlapping items share the
+  // column side by side; today's column has the red current-time line (R-5). Items wholly outside
+  // the window are counted in the rows above and below the hours (R-3d).
+  //
+  // Nothing scrolls, and nothing here may become a layer of its own: WebKit kept the whole 24-hour
+  // grid drawn while it scrolled, most of the page's memory (#478, D-10). Week's day heads and
+  // strip (`head`) sit above the hours. The day columns and edge notes are keyed by position, so
+  // a step to the next range reuses them and redraws only what changed (#499).
+  import type { Snippet } from 'svelte';
+  import type { DayView, GridItem } from '../lib/ipc';
+  import { hoursThatFit, keyOf, selOf, sideOf } from './calendar';
+
+  let {
+    days,
+    start,
+    hours = $bindable(10),
+    nowMinute,
+    selected,
+    wide = false,
+    loading = false,
+    head,
+    pick,
+    open,
+    done,
+    shift,
+    reveal,
+  }: {
+    days: DayView[];
+    /** The window's first hour (R-3a, R-3c). */
+    start: number;
+    /** How many hours the window shows: the grid sets it from its height (R-3b). */
+    hours?: number;
+    /** The current time in minutes, ticked by the page once a minute while visible. */
+    nowMinute: number;
+    /** The selected item's day and key (`selOf`). */
+    selected: string | null;
+    /** Day view: room for the account word and Join on the block. */
+    wide?: boolean;
+    /** A fetch outside the cache runs: a faint "Loading…" over the columns, never "free" (R-16). */
+    loading?: boolean;
+    /** Rows above the hours (Week's heads and strip). */
+    head?: Snippet;
+    pick: (item: GridItem, day: string) => void;
+    open: (item: GridItem, day: string) => void;
+    done: (id: number) => void;
+    /** Moves the window `n` hours later (earlier when negative) (R-3c). */
+    shift: (n: number) => void;
+    /** Moves the window so that `item` shows (R-3d). */
+    reveal: (item: GridItem) => void;
+  } = $props();
+
+  let room = $state(0);
+  $effect(() => {
+    if (room > 0) hours = hoursThatFit(room);
+  });
+
+  const startMinute = $derived(start * 60);
+  const endMinute = $derived((start + hours) * 60);
+  const hour = $derived(room > 0 ? room / hours : 48);
+  const px = (minute: number) => ((minute - startMinute) * hour) / 60;
+  const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
+  // The hour lines and labels between the window's edges; the edge rows draw its top and bottom.
+  const inner = $derived(Array.from({ length: hours - 1 }, (_, i) => start + i + 1));
+
+  const shownOf = (day: DayView) => day.timed.filter((item) => sideOf(item, start, hours) === 'in');
+  const edges = $derived(
+    days.map((day) => {
+      const earlier = day.timed.filter((item) => sideOf(item, start, hours) === 'earlier');
+      const later = day.timed.filter((item) => sideOf(item, start, hours) === 'later');
+      // The nearest hidden item on each side: the last before the window, the first after it.
+      return { day: day.day, earlier, later, before: earlier.at(-1), after: later[0] };
+    }),
+  );
+
+  // A scroll of one hour's height moves the window an hour (R-3c).
+  let wheel = 0;
+  function onwheel(e: WheelEvent) {
+    // Pixels, lines (16 pt each) or pages (the grid's height).
+    const delta = e.deltaMode === 2 ? e.deltaY * room : e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (Math.sign(delta) !== Math.sign(wheel)) wheel = 0;
+    wheel += delta;
+    while (Math.abs(wheel) >= hour) {
+      const n = Math.sign(wheel);
+      wheel -= n * hour;
+      shift(n);
+    }
+  }
+</script>
+
+<div class="frame">
+  {#if head}<div class="top">{@render head()}</div>{/if}
+  <div class="edge earlier">
+    <span class="gutter"><button class="shift" aria-label="Earlier hours" title="Earlier (⇧↑)" disabled={start <= 0} onclick={() => shift(-1)}>↑</button></span>
+    <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
+    {#each edges as e, i (i)}
+      <span class="note" data-day={e.day}>{#if e.before}{@const item = e.before}<button onclick={() => reveal(item)}>{e.earlier.length} earlier</button>{/if}</span>
+    {/each}
+  </div>
+  <div class="grid" bind:clientHeight={room} {onwheel} data-start={start} data-hours={hours} role="presentation">
+    <div class="body">
+      <div class="hours" aria-hidden="true">
+        {#each inner as h (h)}
+          <span class="hour" style:top="{px(h * 60)}px">{label(h)}</span>
+        {/each}
+      </div>
+      <div class="columns" class:wide>
+        <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
+        {#each days as day, i (i)}
+          <div class="column" data-day={day.day} role="list" aria-label="{day.weekday} {day.date}">
+            {#each inner as h (h)}<i class="line" style:top="{px(h * 60)}px" aria-hidden="true"></i>{/each}
+            {#if loading}<span class="loading">Loading…</span>{/if}
+            {#each shownOf(day) as item (keyOf(item))}
+              {@const key = keyOf(item)}
+              {@const sel = selOf(day.day, item)}
+              {@const left = `calc(${(item.column / item.columns) * 100}% + 1px)`}
+              {@const width = `calc(${100 / item.columns}% - 3px)`}
+              {#if item.event}
+                {@const e = item.event}
+                {@const height = Math.max(px(Math.min(item.end, endMinute)) - px(Math.max(item.start, startMinute)), 18)}
+                <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+                <div
+                  class="block"
+                  class:past={item.past}
+                  class:on={selected === sel}
+                  class:short={height < 36}
+                  role="listitem"
+                  data-key={key}
+                  data-sel={sel}
+                  aria-label="{e.title}, {e.time}{e.account ? `, ${e.account}` : ''}"
+                  style:top="{px(Math.max(item.start, startMinute))}px"
+                  style:height="{height}px"
+                  style:left
+                  style:width
+                  onclick={() => pick(item, day.day)}
+                  ondblclick={() => open(item, day.day)}
+                >
+                  <span class="text">
+                    <span class="title">{e.title}</span>
+                    <span class="meta">{e.time}{#if e.account}<span class="account"> · {e.account}</span>{/if}</span>
+                  </span>
+                  {#if wide && e.join}
+                    <button class="join" onclick={(ev) => { ev.stopPropagation(); open(item, day.day); }}>Join</button>
+                  {/if}
+                </div>
+              {:else if item.task}
+                {@const t = item.task}
+                <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+                <div
+                  class="chip"
+                  class:on={selected === sel}
+                  role="listitem"
+                  data-key={key}
+                  data-sel={sel}
+                  aria-label="Task: {t.title}"
+                  style:top="{px(Math.max(item.start, startMinute))}px"
+                  style:left
+                  style:width
+                  onclick={() => pick(item, day.day)}
+                >
+                  <button class="check" aria-label="Done: {t.title}" onclick={(ev) => { ev.stopPropagation(); done(t.id); }}></button>
+                  <span class="title">{t.title}</span>
+                </div>
+              {/if}
+            {/each}
+            {#if day.today && nowMinute >= startMinute && nowMinute < endMinute}
+              <div class="now" style:top="{px(nowMinute)}px" aria-label="Now"><i></i></div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    </div>
+  </div>
+  <div class="edge later">
+    <span class="gutter"><button class="shift" aria-label="Later hours" title="Later (⇧↓)" disabled={start + hours >= 24} onclick={() => shift(1)}>↓</button></span>
+    <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
+    {#each edges as e, i (i)}
+      <span class="note" data-day={e.day}>{#if e.after}{@const item = e.after}<button onclick={() => reveal(item)}>{e.later.length} later</button>{/if}</span>
+    {/each}
+  </div>
+</div>
+
+<style>
+  .frame { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--color-separator); }
+  .grid { flex: 1; min-height: 0; overflow: clip; }
+  .top { flex: none; background: var(--color-content-bg); border-bottom: 1px solid var(--color-separator); }
+  .body { position: relative; height: 100%; display: grid; grid-template-columns: var(--hour-gutter) 1fr; }
+  .edge { flex: none; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; grid-template-columns: var(--hour-gutter); align-items: center; height: 20px; }
+  .edge.earlier { border-bottom: 1px solid var(--color-separator); }
+  .edge.later { border-top: 1px solid var(--color-separator); }
+  .edge .gutter { display: flex; justify-content: flex-end; padding-right: var(--space-2); }
+  .shift { height: 20px; min-width: 24px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-small); background: none; font-size: var(--text-caption); color: var(--color-label-secondary); }
+  .shift:hover:not(:disabled) { background: var(--color-fill); color: var(--color-label); }
+  .shift:disabled { color: var(--color-label-tertiary); }
+  .note { min-width: 0; padding-left: var(--space-2); border-left: 1px solid var(--color-separator); }
+  .note button { border: 0; background: none; padding: 0; font-size: var(--text-caption); color: var(--color-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .note button:hover { color: var(--color-accent-text); }
+  .hours { position: relative; }
+  .hour { position: absolute; right: var(--space-2); transform: translateY(-50%); font-size: var(--text-caption); color: var(--color-label-secondary); }
+  .columns { position: relative; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; }
+  .column { position: relative; overflow: clip; border-left: 1px solid var(--color-separator); }
+  .line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--color-separator); }
+  .loading { position: absolute; top: var(--space-3); left: var(--space-3); font-size: var(--text-callout); color: var(--color-label-tertiary); }
+  .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1) var(--space-2); border-radius: var(--radius-small); background-color: var(--color-content-bg); background-image: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)); border-left: 3px solid var(--color-accent); overflow: hidden; cursor: default; }
+  .block.on { background-image: linear-gradient(var(--color-accent-selected), var(--color-accent-selected)); box-shadow: 0 0 0 1px var(--color-accent); }
+  .block.past { color: var(--color-label-tertiary); }
+  .block .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .block.short .text { flex-direction: row; gap: var(--space-1); }
+  .title { font-size: var(--text-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { font-size: var(--text-caption); color: var(--color-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .block.past .meta { color: var(--color-label-tertiary); }
+  .join { flex: none; font-size: var(--text-callout); padding: 0 var(--space-2); height: var(--control-height-small); border-radius: var(--radius-control); border: 0; background: var(--color-accent); color: var(--color-on-accent); }
+  .join:hover { background: var(--color-accent-strong); }
+  .chip { position: absolute; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--color-separator); border-radius: var(--radius-small); background: var(--color-content-bg); overflow: hidden; }
+  .chip.on { border-color: var(--color-accent); }
+  .chip .title { font-weight: var(--weight-regular); }
+  .check { width: 14px; height: 14px; flex: none; padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; }
+  .check:hover { border-color: var(--color-accent); background: var(--color-accent-selected); }
+  .now { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--color-red); z-index: 2; pointer-events: none; }
+  .now i { position: absolute; left: -5px; top: -5px; width: 8px; height: 8px; border-radius: var(--radius-capsule); background: var(--color-red); }
+</style>

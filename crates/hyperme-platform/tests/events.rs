@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::connectors::AccountData;
+use hyperme_core::people::Mailbox;
 use hyperme_core::sync::{Event, EventStore};
 use hyperme_platform::task_store::SqliteTaskStore;
 use time::{Date, Duration, Month, Time, UtcDateTime};
@@ -35,7 +36,28 @@ fn event(account: &str, id: &str, start: UtcDateTime) -> Event {
         all_day: false,
         url: Some(format!("https://meet.example/{id}")),
         status: Some("confirmed".to_owned()),
+        organizer: Some(mailbox(Some("host@example.test"), Some("Host Person"))),
+        attendees: vec![
+            mailbox(Some("host@example.test"), Some("Host Person")),
+            mailbox(Some(&format!("guest-{id}@example.test")), None),
+            mailbox(None, Some("Name Only")),
+        ],
     }
+}
+
+fn mailbox(address: Option<&str>, name: Option<&str>) -> Mailbox {
+    Mailbox {
+        address: address.map(str::to_owned),
+        name: name.map(str::to_owned),
+    }
+}
+
+/// The organiser and attendee rows on disk, of every event.
+fn people_rows(path: &Path) -> i64 {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row("SELECT count(*) FROM event_people", [], |r| r.get(0))
+        .unwrap()
 }
 
 /// R-19: events survive reopening, a pull replaces only its account's window, and the order is
@@ -87,8 +109,8 @@ fn events_round_trip_and_replace_by_window() {
     );
 }
 
-/// R-19, AC-9: retention deletes what ended more than a day ago and what starts more than 8
-/// days ahead.
+/// R-19, AC-9: retention deletes what ended before the cache's window (yesterday's local
+/// midnight, here the 26th at 00:00) and what starts at or after its end.
 #[test]
 fn retention_deletes_outside_the_window() {
     let store = SqliteTaskStore::open(&temp_db("retention")).unwrap();
@@ -107,7 +129,10 @@ fn retention_deletes_outside_the_window() {
             ],
         )
         .unwrap();
-    assert_eq!(store.retain(now).unwrap(), 2);
+    assert_eq!(
+        store.retain(utc(26, 0), now + Duration::days(8)).unwrap(),
+        2
+    );
     let ids: Vec<String> = store
         .between(None, utc(1, 0), far + Duration::days(1))
         .unwrap()
@@ -141,4 +166,68 @@ fn disconnect_deletes_the_accounts_events() {
     let left = store.between(None, utc(27, 0), utc(28, 0)).unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].account, "google:personal");
+}
+
+/// Issue #353, AC-3: organiser and attendees come back with their event, address and name
+/// apart and in order; a new pull of the window replaces them; they go with the event, by
+/// retention or Disconnect, and leave no row behind.
+#[test]
+fn attendees_live_and_go_with_their_event() {
+    let path = temp_db("attendees");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut changed = event("google:work", "w", utc(27, 9));
+    store
+        .replace(
+            "google:work",
+            utc(27, 0),
+            utc(28, 0),
+            &[event("google:work", "w", utc(27, 9))],
+        )
+        .unwrap();
+    assert_eq!(people_rows(&path), 4);
+
+    changed.organizer = None;
+    changed.attendees = vec![mailbox(Some("new@example.test"), Some("New Guest"))];
+    store
+        .replace("google:work", utc(27, 0), utc(28, 0), &[changed.clone()])
+        .unwrap();
+    assert_eq!(
+        store.between(None, utc(27, 0), utc(28, 0)).unwrap(),
+        [changed]
+    );
+    assert_eq!(
+        people_rows(&path),
+        1,
+        "the old people went with the old row"
+    );
+
+    store
+        .replace(
+            "google:personal",
+            utc(1, 0),
+            utc(30, 0),
+            &[
+                event("google:personal", "old", utc(20, 9)),
+                event("google:personal", "p", utc(27, 9)),
+            ],
+        )
+        .unwrap();
+    assert_eq!(people_rows(&path), 9);
+    assert_eq!(
+        store
+            .retain(utc(26, 0), utc(27, 12) + Duration::days(8))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        people_rows(&path),
+        5,
+        "retention took the old event's people"
+    );
+    store.delete_account("google:personal").unwrap();
+    assert_eq!(
+        people_rows(&path),
+        1,
+        "Disconnect took the account's people"
+    );
 }

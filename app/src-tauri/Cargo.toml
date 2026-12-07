@@ -21,6 +21,10 @@ custom-protocol = ["tauri/custom-protocol"]
 # time by its environment variable: HYPERME_TRACE_CHROME=<path>, HYPERME_OTLP_ENDPOINT=<url>.
 trace-chrome = ["hyperme-devtrace/trace-chrome"]
 otel = ["hyperme-devtrace/otel"]
+# Spec 391, slice 1a: the owner's gate for the native bubble (gate391.rs), switched on at run time
+# by HYPERME_GATE_391=<log file>. A measuring build only, never a release. It also builds the
+# Hyper spike into the native bubble (hyperme-platform's gate391).
+gate391 = ["hyperme-platform/gate391"]
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", default-features = false }
@@ -57,18 +61,32 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 time = { workspace = true, features = ["std"] }
 # The macOS save panel for Save audio in History (rfd under it, MIT).
 tauri-plugin-dialog = "2.8.4"
+# The bubble's right-click menu is popped from a block on the main dispatch queue, outside tao's
+# event callback (spec 391, issue 410). objc2's libdispatch bindings, Zlib OR Apache-2.0 OR MIT,
+# already in the tree through objc2; the default features add no crate.
+dispatch2 = "0.3.1"
 
 [dev-dependencies]
 # The pure modules (pill, onboarding, geometry) are tested on every platform.
 hyperme-core.workspace = true
 serde.workspace = true
-# The morning card tests in pill.rs build dates; time is macOS-only above.
-time = { workspace = true, features = ["std"] }
+# The morning card tests in pill.rs build dates; time is macOS-only above. The calendar tests
+# write dates with its macros (time-macros, already in the tree).
+time = { workspace = true, features = ["std", "macros"] }
+# The calendar tests check what a fetch writes to the trace (calendar.rs); macOS-only above.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # tauri's own mock runtime, to test that commands send their events. Not a new crate.
 tauri = { version = "2.12.7", features = ["macos-private-api", "tray-icon", "test"] }
 # The approval card's wait and its 5-minute timeout under a paused clock (approvals.rs). Already
 # a dependency; these features add no crate.
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+# Spec 381 AC-17: the marker test saves a Draft against the providers' fake MCP server
+# (crates/hyperme-providers/tests/fake_mcp, included by path). The same crates and versions the
+# providers' own tests use, already in the tree through rmcp and reqwest: no new crate.
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+hyper = { version = "1.13.0", features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+http-body-util = "0.1.5"
 
 [lints]
 workspace = true

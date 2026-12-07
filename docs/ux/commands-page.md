@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner, 29 November 2026 ("Approve all three"); its open question (how Steps read) answered by the owner the same day. **Size:** M: the acceptance criteria are at the end of this note and copied to the issue
 ([#231](https://github.com/AndresHG/hyperme/issues/231)).
-**Version:** 0.2, behind the "0.2 preview" switch. **Traces to:** spec
+**Version:** 0.2, behind the "0.2 preview" switch (removed on 4 December 2026: always on). **Traces to:** spec
 [27](../../specs/27-voice-commands/spec.md) R-15a, R-28, R-29 and C-5; spec
 [182](../../specs/182-trace-store/spec.md) (trace store); spec [98](../../specs/98-home-window/spec.md)
 (Home sections, History's day cards and details sheet). **Mockup:**
@@ -102,4 +102,4 @@ A click or Space opens a sheet, as History rows do (spec 98, R-11):
 - AC-8 *(fake)*: With history off, rows come from traces only, "What you said" is hidden with the
   History-is-off line, and Undo still works on today's local actions. (Where the data comes from)
 - AC-9 *(fake)*: With 1 000 commands in the fixture, the first rows arrive in under 100 ms on CI's
-  machine as a guard; with the 0.2 preview switch off, the section is absent. (Budgets)
+  machine as a guard. (Budgets; the 0.2 preview switch that hid the section was removed, #497)

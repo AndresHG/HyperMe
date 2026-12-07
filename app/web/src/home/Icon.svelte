@@ -12,6 +12,7 @@
       d="M3 12a1.5 1.5 0 0 1 1.5-1.5H13"
     />
   {:else if name === 'insights'}<path d="M3 13.5V9M6.5 13.5V5M10 13.5V7.5M13.5 13.5V2.5" stroke-linecap="round" />
+  {:else if name === 'calendar'}<rect x="2.5" y="3.5" width="11" height="10" rx="1.5" /><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" />
   {:else if name === 'settings'}<circle cx="8" cy="8" r="2.2" /><path
       d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"
     />
@@ -27,5 +28,8 @@
   {:else if name === 'pause'}<path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2" stroke-linecap="round" />
   {:else if name === 'pencil'}<path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
   {:else if name === 'trash'}<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9" />
+  {:else if name === 'chevron'}<path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === 'send'}<path d="M8 13V3.5M4 7.5l4-4 4 4" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === 'compose'}<path d="M13 8.5v4a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4" /><path d="m7 9 .4-1.9 5-5a1 1 0 0 1 1.5 1.5l-5 5z" />
   {/if}
 </svg>

@@ -15,6 +15,10 @@ fn account(features: &[&str]) -> AccountEntry {
         features: features.iter().map(|f| (*f).to_owned()).collect(),
         default_repo: None,
         repos: Vec::new(),
+        default_destination: None,
+        destinations: Vec::new(),
+        granted_scopes: None,
+        default_events: false,
     }
 }
 
@@ -96,6 +100,7 @@ fn a_switch_cannot_turn_sending_on() {
         "google",
         "send_message",
         hyperme_core::registry::ToolAccess::Read,
+        false,
     )
     .unwrap();
     let registry = cs::registry(None, &connectors).unwrap();

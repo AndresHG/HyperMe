@@ -1,6 +1,6 @@
 //! Home's Commands page (#231; docs/ux/commands-page.md): every command Hyper ran, what it
 //! understood and did, with Undo until midnight for local actions. Read and written only through
-//! these commands; behind the 0.2 preview switch.
+//! these commands.
 
 use hyperme_platform::history::{CommandGroup, CommandOutcome, CommandRow, UndoEnd};
 use serde::Serialize;
@@ -73,14 +73,6 @@ fn group(name: &str) -> CommandGroup {
     }
 }
 
-fn preview_on(app: &AppHandle) -> Result<(), String> {
-    if hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref()) {
-        Ok(())
-    } else {
-        Err("Commands is part of the 0.2 preview".to_owned())
-    }
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -97,7 +89,6 @@ pub fn commands_page(
     filter: String,
     query: String,
 ) -> Result<Vec<RowView>, String> {
-    preview_on(&app)?;
     let now = now_ms();
     crate::runtime::with_history(&app, |h| {
         h.commands(before, limit.min(MAX_LIMIT), group(&filter), &query, now)
@@ -123,7 +114,6 @@ pub enum UndoOutcome {
 #[specta::specta]
 pub async fn command_undo(app: AppHandle, id: i64, anyway: bool) -> Result<UndoOutcome, String> {
     use hyperme_core::commands::task_actions::{self, Undo, UndoError};
-    preview_on(&app)?;
     // Mark, then apply, then end: the record stays in the history until the end, so a quit
     // between the two stores loses nothing, and the next Undo retries it.
     let take = crate::runtime::with_history_mut(&app, |h| h.begin_command_undo(id, now_ms()))?
@@ -164,7 +154,8 @@ pub async fn command_undo(app: AppHandle, id: i64, anyway: bool) -> Result<UndoO
         },
     )?;
     if outcome == UndoOutcome::Undone {
-        crate::home::refresh(&app, "home");
+        // An undone add is no longer new: Home, its dot and the mark on Hyper follow.
+        crate::tasks::today_changed(&app);
     }
     Ok(outcome)
 }
@@ -193,7 +184,6 @@ pub fn start_undo_expiry(app: &AppHandle) {
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn command_retry(app: AppHandle, id: i64) -> Result<(), String> {
-    preview_on(&app)?;
     let row = crate::runtime::with_history(&app, |h| h.command(id, now_ms()))?
         .ok_or("This command is no longer in the list")?;
     let retryable = matches!(
@@ -209,7 +199,12 @@ pub async fn command_retry(app: AppHandle, id: i64) -> Result<(), String> {
     let words = row
         .said
         .ok_or("History is off, so the words were not kept")?;
-    let ticket = row.tool == hyperme_core::commands::ticket::CREATE_TICKET;
+    // A ticket or an event may exist already: the first attempt may have made it (spec 232 R-30).
+    let ticket = [
+        hyperme_core::commands::ticket::CREATE_TICKET,
+        hyperme_core::commands::event::CREATE_EVENT,
+    ]
+    .contains(&row.tool.as_str());
     crate::voice_commands::retry(&app, words, id, ticket).await
 }
 
@@ -221,7 +216,6 @@ pub fn command_trace(
     app: AppHandle,
     id: i64,
 ) -> Result<Option<crate::diagnostics::TraceView>, String> {
-    preview_on(&app)?;
     let Some(key) = crate::runtime::with_history(&app, |h| h.command(id, now_ms()))?
         .and_then(|row| row.trace_key)
     else {
@@ -238,7 +232,6 @@ pub fn command_trace(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn command_delete(app: AppHandle, id: i64) -> Result<(), String> {
-    preview_on(&app)?;
     crate::runtime::with_history_mut(&app, |h| h.delete_command(id))
 }
 

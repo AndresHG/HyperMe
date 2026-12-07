@@ -2,7 +2,6 @@
   // Privacy: where audio and text go (specs/96, R-29: every provider set, fallbacks included, and
   // what each one receives), what stays on this Mac, and the connected accounts' rules.
   import { commands, type Destination, type SamplesView } from '../lib/ipc';
-  import { v0_2 } from '../lib/preview';
   import { Button } from '../lib/ui';
   import Setting from './Setting.svelte';
   import { useSettings } from './state.svelte';
@@ -13,15 +12,11 @@
   const privacy = $derived(s.connectors?.privacy);
   const retention = $derived(config?.retention_days ?? null);
 
-  // The 0.2 preview: Chat's retention below (spec 271, R-19, R-19a), and voice edits, which send
-  // the selected text to the cleanup provider when you ask Hyper to edit it (spec 151, AC-16).
-  let preview = $state(false);
-  v0_2().then((v) => (preview = v));
+  // Voice edits send the selected text to the cleanup provider when you ask Hyper to edit it
+  // (spec 151, AC-16).
   const SENT = $derived({
     speech: 'Your audio',
-    cleanup: preview
-      ? 'The transcript, the app name, your dictionary and the selected text when you ask Hyper to edit it'
-      : 'The transcript, the app name and your dictionary',
+    cleanup: 'The transcript, the app name, your dictionary and the selected text when you ask Hyper to edit it',
     // Spec 27, R-30: what a command sends to the Commands model.
     commands:
       'Your command, the date and time zone, the app name, your dictionary, the selected text when you say “this”, and your open task titles when a task command needs them',
@@ -49,7 +44,7 @@
     s.save('history', 'retention_days', v === 'unlimited' ? 'unlimited' : Number(v));
   }
 
-  // Chat's own retention and Clear chats (spec 271, R-19, R-19a), with the 0.2 preview only.
+  // Chat's own retention and Clear chats (spec 271, R-19, R-19a).
   const chatDays = $derived(config?.chats_retention_days ?? null);
   let confirmClearChats = $state(false);
   function keepChats(e: Event & { currentTarget: HTMLSelectElement }) {
@@ -92,31 +87,29 @@
     <div class="what">Size limit (MB)<small>The oldest dictations go first.</small></div>
     <Setting section="history" key="size_limit_mb" field="size_limit_mb" type="number" min={10} />
   </div>
-  {#if preview}
-    <div class="row" data-words="chats keep questions answers">
-      <div class="what">Keep chats<small>Keeps your questions to Hyper and their answers in Chat.</small></div>
-      <Setting section="history" key="keep_chats" field="keep_chats" />
-    </div>
-    <div class="row" data-words="chats retention days unlimited">
-      <div class="what">Keep chats for<small>Older chats are deleted. Chats count toward the size limit.</small></div>
-      <select value={chatDays === null ? 'unlimited' : String(chatDays)} onchange={keepChats}>
-        <option value="30">30 days</option>
-        <option value="unlimited">Unlimited</option>
-        {#if chatDays !== null && chatDays !== 30}<option value={String(chatDays)}>{chatDays} days</option>{/if}
-      </select>
-    </div>
-    <div class="row" data-words="chats clear delete">
-      <div class="what">Clear chats<small>Deletes every chat and its audio. Clearing history leaves chats.</small></div>
-      <span class="actions">
-        {#if confirmClearChats}
-          <Button size="small" onclick={clearChats}>Clear all chats</Button>
-          <Button size="small" variant="borderless" onclick={() => (confirmClearChats = false)}>Keep</Button>
-        {:else}
-          <Button size="small" onclick={() => (confirmClearChats = true)}>Clear chats</Button>
-        {/if}
-      </span>
-    </div>
-  {/if}
+  <div class="row" data-words="chats keep questions answers">
+    <div class="what">Keep chats<small>Keeps your questions to Hyper and their answers in Chat.</small></div>
+    <Setting section="history" key="keep_chats" field="keep_chats" />
+  </div>
+  <div class="row" data-words="chats retention days unlimited">
+    <div class="what">Keep chats for<small>Older chats are deleted. Chats count toward the size limit.</small></div>
+    <select value={chatDays === null ? 'unlimited' : String(chatDays)} onchange={keepChats}>
+      <option value="30">30 days</option>
+      <option value="unlimited">Unlimited</option>
+      {#if chatDays !== null && chatDays !== 30}<option value={String(chatDays)}>{chatDays} days</option>{/if}
+    </select>
+  </div>
+  <div class="row" data-words="chats clear delete">
+    <div class="what">Clear chats<small>Deletes every chat and its audio. Clearing history leaves chats.</small></div>
+    <span class="actions">
+      {#if confirmClearChats}
+        <Button size="small" onclick={clearChats}>Clear all chats</Button>
+        <Button size="small" variant="borderless" onclick={() => (confirmClearChats = false)}>Keep</Button>
+      {:else}
+        <Button size="small" onclick={() => (confirmClearChats = true)}>Clear chats</Button>
+      {/if}
+    </span>
+  </div>
   <div class="row" data-words="ground truth golden samples corrected benchmark keep audio">
     <div class="what">
       Ground truth<small
@@ -138,22 +131,28 @@
     <div class="what">Keep timing traces<small>Stage timings of each dictation for 30 days, even with history off. Numbers only, never text.</small></div>
     <Setting section="history" key="keep_traces" field="keep_traces" />
   </div>
-  {#if preview}
-    <div class="row" data-words="usage stats insights keep counts">
-      <div class="what">Keep usage stats<small>Daily counts for Insights, even with history off. Numbers and app names only, never text.</small></div>
-      <Setting section="history" key="keep_usage" field="keep_usage" />
-    </div>
-  {/if}
+  <div class="row" data-words="usage stats insights keep counts">
+    <div class="what">Keep usage stats<small>Daily counts for Insights, even with history off. Numbers and app names only, never text.</small></div>
+    <Setting section="history" key="keep_usage" field="keep_usage" />
+  </div>
   <div class="row" data-words="timing log measure">
     <div class="what">Timing log<small>One line of stage timings per dictation, numbers only.</small></div>
     <Setting section="timing" key="log" field="timing_log" />
   </div>
+  {#if privacy?.mail_requests}
+    <!-- Spec 381, R-34: with the 0.3 preview on, what a draft, a summary or a follow-up sends. -->
+    <div class="row" data-words="mail draft summary answers provider preview">
+      <div class="what">Mail drafts and summaries<small>{privacy.mail_requests}</small></div>
+    </div>
+  {/if}
   <div class:hidden={!privacy?.accounts.length} data-words="connected accounts google calendar mail privacy">
     <p class="lead" style="margin:var(--space-4) 0 var(--space-1)">Connected accounts</p>
     <div>
       {#each privacy?.accounts ?? [] as a (a.title)}
         <div class="row" data-words="connected account {a.title}">
-          <div class="what">{a.title}<small>{a.reads.join(' · ')}</small><small>{a.approvals || ''}</small></div>
+          <div class="what">
+            {a.title}<small>{a.reads.join(' · ')}</small><small>{a.approvals || ''}</small>{#each a.notes as n (n)}<small>{n}</small>{/each}
+          </div>
         </div>
       {/each}
     </div>

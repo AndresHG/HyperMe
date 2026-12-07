@@ -10,6 +10,12 @@
 //!
 //! No token, verifier or client secret appears in a `Debug` or `Display` output or in an
 //! error, so none can reach a log (R-9).
+//!
+//! A server that publishes its sign-in instead of a preset naming it (Linear, specs/382-linear)
+//! goes through [`discovery`] first: it finds and checks the endpoints, registers HyperMe as a
+//! client, and then hands them to the same [`OAuthClient`].
+
+pub mod discovery;
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -86,7 +92,8 @@ impl fmt::Debug for OAuthConfig {
             .field("auth_url", &self.auth_url)
             .field("token_url", &self.token_url)
             .field("revoke_url", &self.revoke_url)
-            .field("client_id", &self.client_id)
+            // A registered client's id belongs to one Mac and is kept out of logs (spec 382 R-7).
+            .field("client_id", &"<set>")
             .field(
                 "client_secret",
                 &self.client_secret.as_ref().map(|_| "<hidden>"),
@@ -130,6 +137,17 @@ pub enum OAuthError {
     /// An endpoint in the preset is not a URL.
     Config(String),
     Keychain(SecretError),
+    /// A discovered sign-in failed a check before the browser opened (spec 382 R-4). The text
+    /// names the check, never what the server sent.
+    Discovery(String),
+    /// The redirect's `iss` was missing or named another server (RFC 9207, spec 382 R-6): no
+    /// code was exchanged.
+    IssuerMismatch,
+    /// The server refused to register HyperMe as a client, by OAuth `error` code.
+    RegistrationRefused(String),
+    /// The account was removed from the Keychain, but its token could not be revoked at the
+    /// provider (spec 382 R-10): access may still be listed there.
+    NotRevoked,
 }
 
 impl fmt::Display for OAuthError {
@@ -162,6 +180,22 @@ impl fmt::Display for OAuthError {
             OAuthError::Random(reason) => write!(f, "no random bytes: {reason}"),
             OAuthError::Config(reason) => write!(f, "connector preset: {reason}"),
             OAuthError::Keychain(error) => write!(f, "{error}"),
+            OAuthError::Discovery(check) => {
+                write!(f, "the server's sign-in details look wrong: {check}")
+            }
+            OAuthError::IssuerMismatch => {
+                write!(
+                    f,
+                    "the sign-in answer did not come from the expected server"
+                )
+            }
+            OAuthError::RegistrationRefused(error) => {
+                write!(f, "the server did not accept HyperMe as a client: {error}")
+            }
+            OAuthError::NotRevoked => write!(
+                f,
+                "removed from HyperMe, but not revoked at the provider: access may still be listed there"
+            ),
         }
     }
 }
@@ -300,8 +334,23 @@ pub struct Loopback {
     addr: SocketAddr,
 }
 
+/// What the browser brought back: the code and, when the server sends it, `iss` (RFC 9207).
+/// `Debug` never shows the code.
+pub struct Redirect {
+    pub code: String,
+    pub iss: Option<String>,
+}
+
+impl fmt::Debug for Redirect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Redirect")
+            .field("iss", &self.iss)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What one request to the listener brought.
-type Outcome = Result<String, OAuthError>;
+type Outcome = Result<Redirect, OAuthError>;
 
 impl Loopback {
     /// Binds `127.0.0.1` on a port the OS picks, so the port is never taken.
@@ -329,7 +378,14 @@ impl Loopback {
     /// sign-in did not make is answered 400 and ignored too, so another local process can
     /// neither inject a code nor end the sign-in; the real redirect or the timeout ends it.
     /// The listener is closed when this returns, whatever the outcome.
-    pub async fn wait_for_code(self, state: &str, timeout: Duration) -> Outcome {
+    pub async fn wait_for_code(self, state: &str, timeout: Duration) -> Result<String, OAuthError> {
+        self.wait_for_redirect(state, timeout)
+            .await
+            .map(|redirect| redirect.code)
+    }
+
+    /// [`Self::wait_for_code`], also returning the redirect's `iss`.
+    pub async fn wait_for_redirect(self, state: &str, timeout: Duration) -> Outcome {
         let (sender, mut outcomes) = mpsc::channel::<Outcome>(4);
         let expected = state.to_owned();
         let listener = self.listener;
@@ -378,10 +434,11 @@ async fn answer_redirect(mut stream: TcpStream, expected_state: &str) -> Option<
         .ok()
         .flatten()?;
     let url = Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
-    let (mut code, mut state, mut error) = (None, None, None);
+    let (mut code, mut state, mut error, mut iss) = (None, None, None, None);
     for (name, value) in url.query_pairs() {
         match name.as_ref() {
             "code" => code = Some(value.into_owned()),
+            "iss" => iss = Some(value.into_owned()),
             "state" => state = Some(value.into_owned()),
             "error" => error = Some(value.into_owned()),
             _ => {}
@@ -398,7 +455,11 @@ async fn answer_redirect(mut stream: TcpStream, expected_state: &str) -> Option<
             Some(Err(OAuthError::Denied(oauth_code(&error)))),
         )
     } else {
-        ("200 OK", PAGE_DONE, code.map(Ok))
+        (
+            "200 OK",
+            PAGE_DONE,
+            code.map(|code| Ok(Redirect { code, iss })),
+        )
     };
     let response = format!(
         "HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
@@ -450,6 +511,15 @@ pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
 pub struct OAuthClient {
     config: OAuthConfig,
     http: reqwest::Client,
+    /// The resource indicator (RFC 8707) sent on the consent URL and every token request, for a
+    /// discovered sign-in; `None` for a preset's fixed endpoints.
+    resource: Option<String>,
+    /// The issuer the redirect's `iss` must name (RFC 9207), and whether the server promised to
+    /// send it.
+    iss: Option<(String, bool)>,
+    /// The Keychain item of a registered client. When the server refuses the client
+    /// (`invalid_client`), the item is removed so the next sign-in registers anew (spec 382 R-5).
+    client_item: Option<String>,
 }
 
 impl fmt::Debug for OAuthClient {
@@ -465,6 +535,8 @@ struct TokenResponse {
     access: AccessToken,
     refresh: Option<String>,
     refresh_expires_in: Option<u64>,
+    /// The `scope` field: what was granted, when the provider says (RFC 6749, 5.1).
+    scope: Option<String>,
 }
 
 /// What a sign-in gives besides the stored refresh token.
@@ -474,6 +546,19 @@ pub struct SignedIn {
     /// Seconds until the refresh token expires, when the provider says (Google does for a
     /// project in "Testing"; R-10a). `None`: it does not expire.
     pub refresh_expires_in: Option<u64>,
+    /// The scopes granted, from the token answer's `scope`; when the answer has none, the scopes
+    /// asked, as RFC 6749 (5.1) says (spec 232 R-33).
+    pub granted: Vec<String>,
+}
+
+/// A token answer's `scope` as a list: space-separated in the standard, comma-separated by
+/// some providers.
+pub fn scope_list(scope: &str) -> Vec<String> {
+    scope
+        .split([' ', ','])
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 impl OAuthClient {
@@ -483,7 +568,38 @@ impl OAuthClient {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .unwrap_or_default();
-        OAuthClient { config, http }
+        OAuthClient {
+            config,
+            http,
+            resource: None,
+            iss: None,
+            client_item: None,
+        }
+    }
+
+    /// A client for a discovered server: `resource` on every request, `iss` checked against
+    /// `issuer`, a refused client forgotten at `client_item`, and no redirect followed, so a
+    /// token request can never be sent on to another host.
+    pub(crate) fn discovered(
+        config: OAuthConfig,
+        resource: String,
+        issuer: String,
+        iss_required: bool,
+        client_item: String,
+    ) -> Self {
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
+        OAuthClient {
+            config,
+            http,
+            resource: Some(resource),
+            iss: Some((issuer, iss_required)),
+            client_item: Some(client_item),
+        }
     }
 
     /// The consent page URL: authorization code flow with PKCE S256, the scopes asked for,
@@ -506,6 +622,9 @@ impl OAuthClient {
             .append_pair("code_challenge", challenge)
             .append_pair("code_challenge_method", "S256")
             .extend_pairs(&self.config.extra_auth_params);
+        if let Some(resource) = &self.resource {
+            url.query_pairs_mut().append_pair("resource", resource);
+        }
         Ok(url.into())
     }
 
@@ -542,7 +661,25 @@ impl OAuthClient {
         let state = random_token()?;
         let url = self.consent_url(&redirect_uri, scopes, &state, pkce.challenge())?;
         browser.open(&url).map_err(OAuthError::Browser)?;
-        let code = loopback.wait_for_code(&state, timeout).await?;
+        let redirect = match loopback.wait_for_redirect(&state, timeout).await {
+            // The consent page refused a registered client the server no longer knows: forget
+            // it, so the next sign-in registers anew (spec 382 R-5).
+            Err(OAuthError::Denied(error)) if self.refused_client(&error) => {
+                self.forget_client(store)?;
+                return Err(OAuthError::SignInAgain);
+            }
+            other => other?,
+        };
+        // RFC 9207: an `iss` that is there must name the issuer; one the server promised must
+        // be there. Otherwise the code may be another server's (a mix-up), and is not sent.
+        if let Some((issuer, required)) = &self.iss {
+            match &redirect.iss {
+                Some(iss) if iss == issuer => {}
+                None if !required => {}
+                _ => return Err(OAuthError::IssuerMismatch),
+            }
+        }
+        let code = redirect.code;
 
         let mut params = vec![
             ("grant_type", "authorization_code"),
@@ -550,12 +687,22 @@ impl OAuthClient {
             ("code_verifier", pkce.verifier()),
             ("redirect_uri", redirect_uri.as_str()),
         ];
-        let tokens = self.token_request(&mut params).await?;
+        let tokens = match self.token_request(&mut params).await {
+            Err(OAuthError::Provider { error, .. }) if self.refused_client(&error) => {
+                self.forget_client(store)?;
+                return Err(OAuthError::SignInAgain);
+            }
+            other => other?,
+        };
         let refresh = tokens.refresh.ok_or(OAuthError::NoRefreshToken)?;
         store.set(account, &refresh)?;
         Ok(SignedIn {
             access: tokens.access,
             refresh_expires_in: tokens.refresh_expires_in,
+            granted: tokens.scope.as_deref().map_or_else(
+                || scopes.iter().map(|s| (*s).to_owned()).collect(),
+                scope_list,
+            ),
         })
     }
 
@@ -599,6 +746,12 @@ impl OAuthClient {
                         store.set(account, &rotated)?;
                     }
                     return Ok(tokens.access);
+                }
+                // A registered client the server no longer knows cannot refresh; only a new
+                // sign-in, which registers anew, helps (spec 382 R-5).
+                Err(OAuthError::Provider { error, .. }) if self.refused_client(&error) => {
+                    self.forget_client(store)?;
+                    return Err(OAuthError::SignInAgain);
                 }
                 Err(OAuthError::Provider { error, .. }) if error == "invalid_grant" => {
                     // A provider that rotates refresh tokens refuses the old one once a
@@ -648,6 +801,28 @@ impl OAuthClient {
         revoked
     }
 
+    /// Whether `error` means the server refused a registered client.
+    fn refused_client(&self, error: &str) -> bool {
+        self.client_item.is_some() && matches!(error, "invalid_client" | "unauthorized_client")
+    }
+
+    /// Removes the kept client, only if it is still this one: a client object from before a
+    /// newer sign-in must not remove the newer registration.
+    fn forget_client(&self, store: &(dyn SecretStore + Sync)) -> Result<(), OAuthError> {
+        let Some(item) = &self.client_item else {
+            return Ok(());
+        };
+        let kept = store.get(item)?;
+        let this_one = kept
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .is_some_and(|json| json["client_id"].as_str() == Some(&self.config.client_id));
+        if this_one {
+            store.delete(item)?;
+        }
+        Ok(())
+    }
+
     async fn revoke_request(&self, url: &str, token: &str) -> Result<(), OAuthError> {
         let mut params = vec![("token", token), ("token_type_hint", "refresh_token")];
         let (status, body) = self.post_form(url, &mut params).await?;
@@ -668,6 +843,9 @@ impl OAuthClient {
         params: &mut Vec<(&'a str, &'a str)>,
     ) -> Result<TokenResponse, OAuthError> {
         let url = self.config.token_url.clone();
+        if let Some(resource) = &self.resource {
+            params.push(("resource", resource));
+        }
         let (status, body) = self.post_form(&url, params).await?;
         if !status.is_success() {
             return Err(OAuthError::Provider {
@@ -701,6 +879,7 @@ impl OAuthClient {
                 .filter(|token| !token.is_empty())
                 .map(str::to_owned),
             refresh_expires_in: json["refresh_token_expires_in"].as_u64(),
+            scope: json["scope"].as_str().map(str::to_owned),
         })
     }
 
@@ -725,12 +904,12 @@ impl OAuthClient {
             .body(form(params))
             .send()
             .await
-            .map_err(|error| OAuthError::Network(error.to_string()))?;
+            .map_err(|error| OAuthError::Network(error.without_url().to_string()))?;
         let status = response.status();
         let body = response
             .text()
             .await
-            .map_err(|error| OAuthError::Network(error.to_string()))?;
+            .map_err(|error| OAuthError::Network(error.without_url().to_string()))?;
         Ok((status, body))
     }
 }

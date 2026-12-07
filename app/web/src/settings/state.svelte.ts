@@ -79,8 +79,10 @@ export class Settings {
       const live = section === 'speech' || section === 'cleanup' || section === 'commands' || key === 'mute_while_dictating';
       if (!live) this.banner = true;
     } catch (e) {
+      // The view is read again first, so the refusal's message is the one left on screen
+      // (spec 391, AC-17: a clashing shortcut must say why it was refused).
+      await this.refresh();
       this.fail(e);
-      this.refresh();
     }
   }
 }
