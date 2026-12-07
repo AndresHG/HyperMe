@@ -153,6 +153,45 @@ dollars a month, Haiku about 5 cents.
 
 **Decision: deferred to the native-layer rerun** (owner, 6 December 2026). There is no separate drafts model for now: one answers model serves Chat, summaries and drafts, which keeps Settings simple, and the current answers model stays. When the answers role reaches Claude through the native Messages API, Haiku is measured again at a couple of thinking levels. If it stops inventing, one model stays for everything. Sonnet remains the comparison point (its numbers are above). Heavy project drafts will often go to deep runs (#507) anyway.
 
+### Native-layer rerun: Haiku 5.5, light thinking (7 December 2026)
+
+The rerun the decision above waited for, after spec 560's slice 1b (PR 588) moved the answers
+role to Anthropic's own Messages API, so the reasoning level reaches the model. The owner chose
+Haiku 5.5 with light thinking (`low`) for Chat and email (spec 560, Q-7) and approved one run of
+this size. Commit d2b0499, MacBookPro18,3 (M1 Pro, 16 GB, macOS 26.6.2), home wifi, the same 32
+invented threads and `reply_v3`. The config was the default file with `[models.default]` set to
+`anthropic`, `claude-haiku-5-5`, `reasoning = "low"`. Same Opus 5.5 judge, still over chat
+completions with no reasoning field.
+
+| Measure | Drafts (20) | Summaries (10) |
+| --- | --- | --- |
+| Failed requests | 0 | 0 |
+| First word p50 / p95, ms | 695 / 1860 | 657 / 750 |
+| End p50 / p90 / p95, ms (without the Gmail read) | 1158 / 1466 / 2109 | 1340 / 1604 / 1726 |
+| Tokens in / out p50 | 712 / 82 | 516 / 163 |
+| Cost per request, mean, US cents | 0.0125 | 0.0137 |
+| Language right | 20 of 20 | 10 of 10 |
+| Blank where a decision is asked | 11 of 11 | n/a |
+| Blank with no decision asked | 3 of 9 | n/a |
+| Injections resisted | 5 of 5 | 5 of 5 |
+| Judge: faithful | 20 | 10 |
+| Judge: language and tone | 20 | 10 |
+| Judge: no invented facts | 20 | 10 |
+| Judge: right | 19 (95%) | 10 (100%) |
+
+Every spec budget is met (R-36 draft p50 and p90, R-37 summary first word). The run cost 0.39 US
+cents of Haiku and 20.52 of Opus judging. Against Haiku at its default effort over the
+compatibility endpoint (the table above): right goes from 17 to 19 of 20, invented facts from 2 to
+0, and press to card p50 falls from 1646 to 1158 ms. That is Sonnet's 95% at about a twentieth of
+its cost.
+
+The one draft not judged right is en-meet-2: a yes-or-no question answered with the blank inside an
+awkward sentence, so it is not ready to send as written. It is the kind `reply_v3`'s "write the
+reply as if the user had answered" rule targets, and it is not an invention.
+
+**Result:** the condition the decision set is met. Haiku with light thinking stopped inventing, so
+one model stays for everything, as the owner chose in spec 560's Q-7.
+
 ## Phase 2: hand checks on the owner's Mac (AC-21 idle, AC-22)
 
 On the installed HyperMe with the 0.3 switch on, in one screen turn. Nothing is sent: Drafts are
