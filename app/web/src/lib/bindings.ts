@@ -1027,6 +1027,19 @@ export type CommandCard_Deserialize = {
 	note?: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
 	draft?: DraftCard_Deserialize | null,
+	/**
+	 *  A Draft's state, shown at the quick sheet's size and place beside Hyper rather than as a
+	 *  card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
+	 *  as the draft panel.
+	 */
+	sheet_frame: boolean,
+	/**
+	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
+	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
+	 */
+	working?: Working | null,
+	/**  How the draft panel draws this state's words and main button (spec 577 R-2). */
+	tone: DraftTone,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -1060,6 +1073,19 @@ export type CommandCard_Serialize = {
 	note: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
 	draft: DraftCard_Serialize | null,
+	/**
+	 *  A Draft's state, shown at the quick sheet's size and place beside Hyper rather than as a
+	 *  card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
+	 *  as the draft panel.
+	 */
+	sheet_frame: boolean,
+	/**
+	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
+	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
+	 */
+	working: Working | null,
+	/**  How the draft panel draws this state's words and main button (spec 577 R-2). */
+	tone: DraftTone,
 };
 
 /**  One row of the page. */
@@ -1760,6 +1786,18 @@ export type DraftMark = {
 	/**  "from the mail" or "not from you or the mail". */
 	words: string,
 };
+
+/**
+ *  How the draft panel draws a state's words and main button (spec 577 R-2; the style
+ *  coordinator's answer 4, 7 December 2026). Every card that is not a Draft state is `Plain`.
+ */
+export type DraftTone = 
+/**  Words in the label colour, the main button in the accent. */
+"plain" | 
+/**  Words in the secondary colour, the main button plain: drafts off. */
+"quiet" | 
+/**  Words in red, up to two lines: the Draft could not go on. */
+"failed";
 
 /**
  *  A dictation's words meant for a draft's open Edit form (issue 561, spec 381 R-18): the page
@@ -3223,6 +3261,13 @@ export type Window =
 { state: "too_few"; count: number } | { state: "ready"; count: number; p50_us: number; p90_us: number; 
 /**  The p90 is over [`BUDGET_US`]; only key release to text is held to the budget. */
 over_budget: boolean };
+
+/**  Which step a Draft's working state shows (spec 577 R-14, R-7c). */
+export type Working = 
+/**  "Writing a draft…": the thread is read and the reply written. */
+"writing" | 
+/**  "Saving…": the one write runs. */
+"saving";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

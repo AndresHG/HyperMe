@@ -1123,6 +1123,7 @@ async fn undo_done(
                     draft: None,
                     sheet_frame: false,
                     working: None,
+                    tone: crate::pill::Tone::Plain,
                     keys_until: None,
                     write: None,
                 },
@@ -1711,6 +1712,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         draft: None,
         sheet_frame: false,
         working: None,
+        tone: crate::pill::Tone::Plain,
         keys_until: None,
         write: None,
     }
@@ -1758,6 +1760,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         draft: None,
         sheet_frame: false,
         working: None,
+        tone: crate::pill::Tone::Plain,
         keys_until: None,
         write: None,
     };
@@ -1779,6 +1782,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         draft: None,
         sheet_frame: false,
         working: None,
+        tone: crate::pill::Tone::Plain,
         keys_until: None,
         write: None,
     }
@@ -1799,6 +1803,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         draft: None,
         sheet_frame: false,
         working: None,
+        tone: crate::pill::Tone::Plain,
         keys_until: None,
         write: None,
     }
@@ -1836,6 +1841,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         draft: None,
         sheet_frame: false,
         working: None,
+        tone: crate::pill::Tone::Plain,
         keys_until: None,
         write: None,
     }
@@ -1874,6 +1880,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         draft: None,
         sheet_frame: false,
         working: None,
+        tone: crate::pill::Tone::Plain,
         keys_until: None,
         write: None,
     }

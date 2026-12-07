@@ -397,6 +397,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         draft: None,
         sheet_frame: true,
         working: None,
+        tone: crate::pill::Tone::Plain,
         keys_until: None,
         write: None,
     }
@@ -498,16 +499,22 @@ pub fn saved_view(account: &str, link: Option<&str>) -> CommandView {
 
 /// The card when Draft cannot go on; Retry when it may work next time.
 pub fn failed_view(title: &str, line: &str, retry: bool) -> CommandView {
-    notice(title, vec![line.to_owned()], retry.then_some("Retry"))
+    CommandView {
+        tone: crate::pill::Tone::Failed,
+        ..notice(title, vec![line.to_owned()], retry.then_some("Retry"))
+    }
 }
 
 /// The card when drafts are off for the account (R-13).
 pub fn drafts_off_view(account: &str) -> CommandView {
-    notice(
-        &draft::Refusal::DraftsOff.words(label_of(account)),
-        vec!["Drafts need their switch on the account's page".to_owned()],
-        Some("Open"),
-    )
+    CommandView {
+        tone: crate::pill::Tone::Quiet,
+        ..notice(
+            &draft::Refusal::DraftsOff.words(label_of(account)),
+            vec!["Drafts need their switch on the account's page".to_owned()],
+            Some("Open"),
+        )
+    }
 }
 
 /// The card when the user set the thread read to Ask (R-14b).
@@ -1473,6 +1480,34 @@ mod tests {
             assert_eq!(view.working, working, "{}", view.title);
         }
         assert!(!crate::mail_summary::no_match_view("Alex").sheet_frame);
+    }
+
+    /// Spec 577 AC-2 (R-2; the style coordinator's answer 4): the page draws a failed state's
+    /// words in red, the drafts-off state's quietly with a plain button, and every other state
+    /// plainly, so each state tells the page its tone rather than the page reading its words.
+    #[test]
+    fn ac2_577_each_state_tells_the_page_its_tone() {
+        use crate::pill::Tone;
+        assert_eq!(failed_view("No draft", "offline", true).tone, Tone::Failed);
+        assert_eq!(
+            failed_view("Draft not saved", "offline", false).tone,
+            Tone::Failed
+        );
+        assert_eq!(drafts_off_view("google:personal").tone, Tone::Quiet);
+        for view in [
+            writing(),
+            saving(),
+            saved_view("google:personal", None),
+            read_first_view("google:personal"),
+            notice("Nothing was saved", vec![], None),
+        ] {
+            assert_eq!(view.tone, Tone::Plain, "{}", view.title);
+        }
+        let json = serde_json::to_value(writing()).unwrap();
+        assert_eq!(json["sheet_frame"], true);
+        assert_eq!(json["working"], "writing");
+        let off = serde_json::to_value(drafts_off_view("google:personal")).unwrap();
+        assert_eq!(off["tone"], "quiet");
     }
 
     /// Spec 577 AC-4 (R-5): a Draft asked for while one is shown, parked or still being written

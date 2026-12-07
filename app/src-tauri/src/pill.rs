@@ -882,13 +882,14 @@ pub struct CommandView {
     /// A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`.
     pub draft: Option<Box<DraftView>>,
     /// A Draft's state, shown at the quick sheet's size and place beside Hyper rather than as a
-    /// card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder.
-    #[serde(skip)]
+    /// card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
+    /// as the draft panel.
     pub sheet_frame: bool,
     /// A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
-    /// on a timer (spec 577 R-14).
-    #[serde(skip)]
+    /// on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
     pub working: Option<Working>,
+    /// How the draft panel draws this state's words and main button (spec 577 R-2).
+    pub tone: Tone,
     /// Unix ms after which a `sheet_frame` view holds no keys (spec 577 R-10, R-12a): set when it
     /// first holds them ([`start_key_window`]), carried over by a rebuild and a restore.
     #[serde(skip)]
@@ -944,9 +945,24 @@ pub struct DraftView {
     pub restored: bool,
 }
 
+/// How the draft panel draws a state's words and main button (spec 577 R-2; the style
+/// coordinator's answer 4, 7 December 2026). Every card that is not a Draft state is `Plain`.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "DraftTone", rename_all = "lowercase")]
+pub enum Tone {
+    /// Words in the label colour, the main button in the accent.
+    Plain,
+    /// Words in the secondary colour, the main button plain: drafts off.
+    Quiet,
+    /// Words in red, up to two lines: the Draft could not go on.
+    Failed,
+}
+
 /// Which step a Draft's working state shows (spec 577 R-14, R-7c).
 #[cfg(target_os = "macos")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
 pub enum Working {
     /// "Writing a draft…": the thread is read and the reply written.
     Writing,
@@ -3062,6 +3078,7 @@ mod level_tests {
                 draft: None,
                 sheet_frame: false,
                 working: None,
+                tone: crate::pill::Tone::Plain,
                 keys_until: None,
                 write: None,
             })
@@ -3516,6 +3533,7 @@ mod draft_card_tests {
             })),
             sheet_frame: true,
             working: None,
+            tone: crate::pill::Tone::Plain,
             keys_until: None,
             write: None,
         })
