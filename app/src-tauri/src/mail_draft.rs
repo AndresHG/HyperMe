@@ -190,6 +190,72 @@ pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
     )
 }
 
+/// The line when a Draft is asked for while one is open (spec 577 R-5, Q-7).
+pub const ALREADY_OPEN: &str = "A draft is already open";
+
+/// What a Draft asked for does (spec 577 R-5): one Draft at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftRequest {
+    Start,
+    /// The open Draft comes back instead, with its line ([`ALREADY_OPEN`]).
+    BringBack {
+        open: OpenDraft,
+        line: &'static str,
+    },
+}
+
+/// Where the open Draft is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenDraft {
+    /// On the panel now.
+    Shown,
+    /// Set aside while something else uses the panel.
+    Parked,
+    /// Still being written: its "Writing a draft…" state comes back.
+    Writing,
+}
+
+/// A Draft asked for (spec 577 R-5, R-5a): `writing` is set under the same lock as this check
+/// when a request comes in, and cleared when its result is delivered, so two quick presses never
+/// both start one and a second Draft never takes the parking slot from the first.
+#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
+pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
+    let open = if shown {
+        OpenDraft::Shown
+    } else if parked {
+        OpenDraft::Parked
+    } else if writing {
+        OpenDraft::Writing
+    } else {
+        return DraftRequest::Start;
+    };
+    DraftRequest::BringBack {
+        open,
+        line: ALREADY_OPEN,
+    }
+}
+
+/// What a parked Draft lights on Hyper's waiting mark (spec 577 R-8e, Q-5): the kind of a card
+/// left without an answer, under the key `draft:<thread id>`, while it is parked; nothing once
+/// the slot is empty (restored or ended).
+#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
+pub fn parked_mark(
+    parked: Option<&crate::voice_commands::Step>,
+) -> Option<hyperme_core::waiting_mark::Unseen> {
+    use hyperme_core::waiting_mark::{Group, Unseen, WaitingKind};
+    match parked? {
+        crate::voice_commands::Step::Mail {
+            step: Step::Card(card),
+            ..
+        } => Some(Unseen {
+            key: format!("draft:{}", card.target.thread),
+            kind: WaitingKind::Other,
+            group: Group::Today,
+        }),
+        _ => None,
+    }
+}
+
 /// What the command log keeps of a Draft (R-32): the button, the tool's label, the account and
 /// the outcome; never the subject, the recipients, the text or any mail text.
 pub fn said(target: &Target) -> Said {
@@ -228,7 +294,8 @@ fn label_of(account: &str) -> &str {
     account.split_once(':').map_or(account, |(_, label)| label)
 }
 
-/// A card that only says something.
+/// A card that only says something: every Draft state is drawn at the sheet's frame (spec 577
+/// R-1, R-1a).
 fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
     CommandView {
         serial: 0,
@@ -246,12 +313,26 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: true,
+        working: false,
+        keys_until: None,
     }
 }
 
 /// The card while the thread is read and the reply written.
 pub fn writing() -> CommandView {
-    notice("Writing a draft…", vec![], None)
+    CommandView {
+        working: true,
+        ..notice("Writing a draft…", vec![], None)
+    }
+}
+
+/// The card while the one write runs (R-20).
+pub fn saving() -> CommandView {
+    CommandView {
+        working: true,
+        ..notice("Saving…", vec![], None)
+    }
 }
 
 /// The preview card, built from the exact arguments ↵ sends (R-18), with the blanks (R-12),
@@ -303,6 +384,8 @@ pub fn card_view(
         all: false,
         editing: false,
         form: None,
+        typed: false,
+        restored: false,
         text,
     };
     CommandView {
@@ -753,7 +836,7 @@ mod app {
             Ok(server) => server,
             Err(why) => return not_saved(app, said, &why),
         };
-        crate::runtime::show_command_notice(app, notice("Saving…", vec![], None));
+        crate::runtime::show_command_notice(app, saving());
         let approver = Arc::new(DraftApprover {
             app: app.clone(),
             who: format!("{} · {}", connector.name, place.entry.label),
@@ -1237,5 +1320,70 @@ mod tests {
             End::Dropped
         );
         assert_eq!(end_when_let_go(&Step::DraftsOff), End::Failed);
+    }
+
+    /// Spec 577 AC-1 (R-1, R-1a, D-2): every Draft state is drawn at the sheet's frame, the
+    /// "Writing…" and "Saving…" notices included, and those two are the only working ones; a
+    /// summary that borrows a Draft builder stays a card.
+    #[test]
+    fn ac1_577_every_draft_state_takes_the_sheet_frame() {
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let preview = card_view(
+            &card(&["alex@example.test"], false, "Hi"),
+            registry.get("google").unwrap(),
+            &account(),
+        );
+        let states = [
+            (writing(), true),
+            (saving(), true),
+            (preview, false),
+            (saved_view("google:personal", None), false),
+            (failed_view("No draft", "offline", true), false),
+            (drafts_off_view("google:personal"), false),
+            (read_first_view("google:personal"), false),
+            (notice("Nothing was saved", vec![], None), false),
+        ];
+        for (view, working) in states {
+            assert!(view.sheet_frame, "{}", view.title);
+            assert_eq!(view.working, working, "{}", view.title);
+        }
+        assert!(!crate::mail_summary::no_match_view("Alex").sheet_frame);
+    }
+
+    /// Spec 577 AC-4 (R-5): a Draft asked for while one is shown, parked or still being written
+    /// brings that one back; with none, it starts.
+    #[test]
+    fn ac4_577_one_draft_at_a_time() {
+        assert_eq!(draft_request(false, false, false), DraftRequest::Start);
+        for (writing, shown, parked, open) in [
+            (false, true, false, OpenDraft::Shown),
+            (false, false, true, OpenDraft::Parked),
+            (true, false, false, OpenDraft::Writing),
+        ] {
+            assert_eq!(
+                draft_request(writing, shown, parked),
+                DraftRequest::BringBack {
+                    open,
+                    line: "A draft is already open"
+                },
+                "{open:?}"
+            );
+        }
+    }
+
+    /// Spec 577 AC-9 (R-8e): a parked Draft lights the mark under `draft:<thread id>` with the
+    /// kind of a card left without an answer; an empty slot (restored or ended) lights nothing.
+    #[test]
+    fn ac9_577_a_parked_draft_lights_the_waiting_mark() {
+        use hyperme_core::waiting_mark::{Group, WaitingKind};
+        let parked = crate::voice_commands::Step::Mail {
+            step: Step::Card(Box::new(card(&["alex@example.test"], false, "Hi"))),
+            said: None,
+        };
+        let mark = parked_mark(Some(&parked)).expect("a mark");
+        assert_eq!(mark.key, "draft:t9");
+        assert_eq!(mark.kind, WaitingKind::Other);
+        assert_eq!(mark.group, Group::Today);
+        assert_eq!(parked_mark(None), None);
     }
 }

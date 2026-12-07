@@ -1616,7 +1616,9 @@ fn hold_card_keys(app: &AppHandle) {
         if crate::gate391::on() {
             return Vec::new();
         }
-        card.keys()
+        // Spec 577 R-10, R-12a: a draft panel state's key window is read now.
+        let now_ms = (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64;
+        card.keys(now_ms)
     };
     let handle = app.clone();
     // Each event carries its card's serial: one from a card that was replaced is ignored.
@@ -3169,12 +3171,18 @@ pub fn pill_clicked(app: AppHandle) {
 /// and checked again under the lock that changes it (issue 410).
 pub fn bubble_clicked(app: &AppHandle) {
     use crate::sheet_panel::{Click, Close, on_click};
-    let (kind, busy) = {
+    let (kind, busy, draft) = {
         let shared = lock(app);
-        (shared.view.as_ref().map(|v| v.kind), shared.busy)
+        (
+            shared.view.as_ref().map(|v| v.kind),
+            shared.busy,
+            shared.card.card().is_some_and(pill::Card::sheet_frame),
+        )
     };
-    match on_click(kind, busy) {
-        Click::OpenSheet => {
+    match on_click(kind, busy, draft) {
+        // Spec 577 R-16: parking the Draft first is wired in slice 2; until then the sheet opens
+        // over it as over any card.
+        Click::OpenSheet | Click::ParkAndOpenSheet => {
             open_sheet(app, false);
         }
         Click::CloseSheet => close_sheet(app, Close::Bubble),
