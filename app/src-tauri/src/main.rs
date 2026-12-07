@@ -760,7 +760,7 @@ mod tests {
         assert!(parks < sheet.find("card_replaced(&mut shared)").unwrap());
         let command = body(runtime, "fn arm_command_card(");
         let read = command
-            .find("pill::parked_draft(")
+            .find("pill::replaced_draft(")
             .expect("the park is read");
         assert!(
             read < command
@@ -787,7 +787,15 @@ mod tests {
             .find("Change::Keep if status == Status::Idle =>")
             .expect("the Keep branch at Idle")..];
         assert!(keep[..keep.find('}').unwrap()].contains("after_kept_panel(&app)"));
-        assert!(body(runtime, "fn after_kept_panel(").contains("pill::kept_pick("));
+        let restore = body(runtime, "fn after_kept_panel(");
+        assert!(restore.contains("pill::kept_pick("));
+        // Spec 577 R-8a: the Draft armed to come back is `restoring` from its arm, under the lock
+        // that took it, until its show; nothing between them drops it.
+        let armed = restore.find("shared.command.arm(step)").expect("armed");
+        let kept = restore
+            .find("shared.restoring = Some(")
+            .expect("kept as restoring");
+        assert!(armed < kept && !restore[armed..kept].contains("lock("));
     }
 
     /// Spec 577 AC-14 (R-15b, R-15c): closing "Writing a draft…" cancels its write and drops a

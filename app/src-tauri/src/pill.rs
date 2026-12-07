@@ -1152,6 +1152,23 @@ pub fn parked_draft(
     Some(view)
 }
 
+/// The Draft whose step a new command card replaces (issue 561, Q-3; spec 577 R-8a): the Draft on
+/// screen ([`parked_draft`]), or one armed to come back but not shown yet (`restoring`, its
+/// serial and view), so a card armed in that gap parks it again instead of dropping it.
+#[cfg(target_os = "macos")]
+pub fn replaced_draft(
+    card: Option<&Card>,
+    current: Option<u64>,
+    buffer: Option<&DraftBuffer>,
+    restoring: Option<(u64, CommandView)>,
+) -> Option<CommandView> {
+    parked_draft(card, current, buffer).or_else(|| {
+        restoring
+            .filter(|(serial, _)| Some(*serial) == current)
+            .map(|(_, view)| view)
+    })
+}
+
 /// Parks `item` in `slot` unless a Draft is parked there already (spec 577 R-5a): a parked
 /// Draft is never dropped to park another. Returns `item` back when the slot was full, for the
 /// caller to drop.
@@ -3791,6 +3808,26 @@ mod draft_card_tests {
         for marker in ["marrowlight", "quillfeather", "saffronwick"] {
             assert!(!printed.contains(marker), "{printed}");
         }
+    }
+
+    /// Spec 577 AC-7 (R-8a, R-5a): a Draft armed to come back but not yet on screen, whose step
+    /// a new command card replaces in that gap, is parked again from its restore, never dropped;
+    /// a restore of another serial, or none, parks nothing, and a Draft on screen parks as ever.
+    #[test]
+    fn ac7_577_a_draft_replaced_while_it_comes_back_is_parked_again() {
+        let back = view_of(card(true, "Hi Alex,"));
+        let restoring = Some((4, back.clone()));
+        assert_eq!(
+            replaced_draft(Some(&ticket()), Some(4), None, restoring.clone()),
+            Some(back.clone())
+        );
+        assert_eq!(
+            replaced_draft(Some(&ticket()), Some(5), None, restoring),
+            None
+        );
+        assert_eq!(replaced_draft(Some(&ticket()), Some(4), None, None), None);
+        let on_screen = replaced_draft(Some(&Card::Command(back)), Some(4), None, None);
+        assert!(on_screen.is_some_and(|view| view.draft.unwrap().restored));
     }
 
     /// Spec 577 AC-4 (R-5a): parking into a full slot keeps the Draft already parked and hands

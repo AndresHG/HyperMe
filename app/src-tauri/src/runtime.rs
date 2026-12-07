@@ -135,6 +135,9 @@ struct Shared {
     /// The Draft write in flight, one at a time, and the cancel of a closed one (spec 577 R-5,
     /// R-15c).
     draft_writes: crate::mail_draft::DraftWrites,
+    /// A parked Draft armed to come back, from its arm until its show takes the panel or is
+    /// refused (spec 577 R-8a): a command card armed in between parks it again from here.
+    restoring: Option<(u64, pill::CommandView)>,
     /// The one-shot timer that declares a draft panel state's keys again when its 60 s key window
     /// ends (spec 577 R-12a, R-21): dropped when another card or view takes the panel.
     key_window: Option<tauri::async_runtime::JoinHandle<()>>,
@@ -313,6 +316,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         draft_buffer: None,
         parked_draft: None,
         draft_writes: Default::default(),
+        restoring: None,
         key_window: None,
     }));
     settle(app);
@@ -2307,12 +2311,15 @@ fn arm_command_card(
             }
             return;
         }
-        // A draft being edited is parked, not dropped (issue 561, Q-3); read before `arm`
-        // changes the current command.
-        let parked = pill::parked_draft(
+        // A draft being edited is parked, not dropped (issue 561, Q-3), and so is one armed to
+        // come back but not shown yet (spec 577 R-8a); read before `arm` changes the current
+        // command.
+        let restoring = shared.restoring.take();
+        let parked = pill::replaced_draft(
             shared.card.card(),
             shared.command.current(),
             shared.draft_buffer.as_ref(),
+            restoring,
         );
         let (serial, replaced) = shared.command.arm(step);
         view.serial = serial;
@@ -2860,12 +2867,13 @@ fn after_kept_panel(app: &AppHandle) -> bool {
                 let Some((step, mut view)) = shared.parked_draft.take() else {
                     return false;
                 };
-                shared.draft_writes.unparked();
-                parked_changed(app, &shared, false);
                 // Armed under the same lock that saw no dictation, so a key-down in between
-                // cannot drop the parked step (second review of PR 568).
+                // cannot drop the parked step (second review of PR 568). Until its show takes
+                // the panel it is `restoring`: the mark and "parked behind its writing state"
+                // stay, and a command card armed in between parks it again (spec 577 R-8a).
                 let (serial, replaced) = shared.command.arm(step);
                 view.serial = serial;
+                shared.restoring = Some((serial, view.clone()));
                 Rises::Draft(Box::new((view, replaced)))
             }
             pill::Kept::Notice => match shared.fallback_notice.take() {
@@ -2890,15 +2898,31 @@ fn after_kept_panel(app: &AppHandle) -> bool {
                 None => shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND),
                 Some(_) => writing_shown(shared),
             };
-            if matches!(
-                show_card_as(app, card, false, false, None, free),
-                CardFate::Refused
-            ) {
+            let shown = show_card_as(app, card, false, false, None, free) == CardFate::Shown;
+            let refused = {
                 let mut shared = lock(app);
-                if let Some(step) = shared.command.take_for(serial) {
-                    shared.parked_draft.get_or_insert((step, view));
-                    parked_changed(app, &shared, false);
+                let mine = shared
+                    .restoring
+                    .take_if(|(restoring, _)| *restoring == serial)
+                    .is_some();
+                if shown {
+                    // It took the panel: the slot is empty for good.
+                    if mine {
+                        shared.draft_writes.unparked();
+                        parked_changed(app, &shared, false);
+                    }
+                    None
+                } else {
+                    // Parked again as it was (its mark unchanged, still behind its writing state),
+                    // unless a command card armed meanwhile already parked it.
+                    match shared.command.take_for(serial) {
+                        Some(step) => park(app, &mut shared, step, view, false),
+                        None => None,
+                    }
                 }
+            };
+            if let Some(step) = refused {
+                crate::voice_commands::dropped(app, step);
             }
         }
         Rises::Notice(card) => show_card(app, card, false),
