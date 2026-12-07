@@ -4724,64 +4724,129 @@ test('home-today-reply', async ({ page }) => {
   expect(after.filter((i) => i.cmd === 'tasks_draft').map((i) => i.args.id)).toEqual([7]);
 });
 
-// Spec 381 slice 4 (AC-6, AC-7, AC-9, AC-11, R-17 to R-19): the draft's card shows the account,
-// To, Subject and the first lines of the text as ↵ sends them, the blank highlighted, each link
-// not in the user's words marked with where it came from; ↵ saves. With To empty the card says
-// so and ↵ is refused. Draft on the morning card sends the row's thread id only. Invented data.
-test('pill-draft-card', async ({ page }) => {
-  const card = (over) => ({
-    kind: 'command', serial: 4, step: 'confirm', title: 'New draft in Google · personal', lines: [], options: [],
-    main: 'Save draft', second: null, attention: null, similar: [], note: null,
-    draft: {
-      account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
-      text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.', text_rows: 3,
-      blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
-      more: false, all: false, editing: false,
-      ...over,
-    },
-  });
-  // 246 pt is pill.rs `Card::size` for this card: 3 field rows, 3 text rows and 1 mark.
-  await open(page, 'pill.html', { width: 360, height: 246 });
-  await page.evaluate((c) => window.__mockEmit('card', c), card({}));
+// Spec 577 AC-2 (R-2, R-5, R-10 to R-12; the style coordinator's answers of 7 December 2026) and
+// spec 381 slice 4 (AC-6, AC-7, AC-9, AC-11, R-17 to R-19): a Draft is the draft panel, drawn as
+// the quick sheet at 420 × 520. Its preview shows the account, To, Subject and the text as ↵
+// saves it, the blank highlighted, each link not in the user's words marked with where it came
+// from in a block pinned under the text; the keys' hint is in the note line, never in a button,
+// and fades without moving anything. Drop sends the Draft's serial. With To empty the panel says
+// so and Save is refused. Invented data.
+const draftPanel = (over = {}, draft = {}) => ({
+  kind: 'command', serial: 4, step: 'confirm', title: 'New draft in Google · personal', lines: [], options: [],
+  main: 'Save draft', second: null, attention: null, similar: [], note: null, sheet_frame: true, working: null, tone: 'plain',
+  draft: {
+    account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
+    text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.',
+    blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
+    more: false, editing: false, form: null, restored: false,
+    ...draft,
+  },
+  ...over,
+});
+const invoked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter((i) => i.cmd === cmd).map((i) => i.args), cmd);
+const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+
+test('pill-draft-panel', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel());
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
-  await expect(page.locator('#card mark')).toHaveText('[date]');
-  await expect(page.locator('#card .line.mark')).toContainText('from the mail');
-  const fits = await page.evaluate(() => {
-    const card = document.querySelector('#card');
-    return card.scrollHeight - card.clientHeight;
-  });
-  expect(fits).toBe(0);
-  await expect(page).toHaveScreenshot('pill-draft-card.png');
+  const panel = page.locator('#draft-panel');
+  await expect(panel).toBeVisible();
+  // D-2: the old card is not drawn for a Draft.
+  await expect(page.locator('#card')).toHaveCount(0);
+  await expect(panel.locator('header h1')).toHaveText('New draft in Google · personal');
+  await expect(panel.locator('header .account')).toHaveText('Google · personal');
+  await expect(panel.locator('mark')).toHaveText('[date]');
+  // Answer 8: the mark sits in its own block, outside the scrolling text.
+  await expect(panel.locator('.marks .mark')).toHaveText('https://pay.example.test/1042 · from the mail');
+  expect(await panel.locator('.draft-text .marks').count()).toBe(0);
+  // Answer 2: Save, Edit, More and Drop, no key inside any button; the hint is in the note line.
+  await expect(panel.locator('.bar button')).toHaveText(['Save draft', 'Edit', 'More', 'Drop']);
+  await expect(panel.locator('.bar kbd')).toHaveCount(0);
+  await expect(panel.locator('footer .hint')).toHaveText('↵ Save · ⌘K More · esc Drop');
+  await expect(panel.locator('footer .hint')).toHaveCSS('opacity', '1');
+  // Answer 10: dark in both appearances, and the whole panel fits its frame.
+  expect(await panel.evaluate((el) => getComputedStyle(el).colorScheme)).toBe('dark');
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-draft-panel.png');
   expect(await layoutProblems(page)).toEqual([]);
-  await page.locator('#card button.main').click();
-  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_main').map((i) => i.args.serial))).toEqual([4]);
 
-  // R-18: ⌘K (or More) offers Show all and Open in Gmail; each sends the card's serial only.
-  await expect(page.locator('#card .keys button', { hasText: 'More' })).toHaveText('More⌘K');
-  await page.locator('#card .keys button', { hasText: 'More' }).click();
-  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_more').map((i) => i.args.serial))).toEqual([4]);
-  // 278 pt: the same card with ⌘K's row of buttons (CARD_ROW).
-  await page.setViewportSize({ width: 360, height: 278 });
-  await page.evaluate((c) => window.__mockEmit('card', c), card({ more: true }));
-  await expect(page.locator('#card .more-actions button')).toHaveText(['Edit', 'Show all', 'Open in Gmail']);
-  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
-  await expect(page).toHaveScreenshot('pill-draft-card-more.png');
-  await page.locator('#card .more-actions button', { hasText: 'Show all' }).click();
-  await page.locator('#card .more-actions button', { hasText: 'Open in Gmail' }).click();
-  const more = await page.evaluate(() => window.__mockInvokes.map((i) => i.cmd));
-  for (const cmd of ['card_draft_show_all', 'card_draft_open_thread']) expect(more).toContain(cmd);
-  await page.setViewportSize({ width: 360, height: 246 });
+  // R-12: the keys go after 60 s or typing: the hint fades by opacity only and nothing moves.
+  const bar = await panel.locator('.bar').boundingBox();
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(panel.locator('footer .hint')).toHaveCSS('opacity', '0');
+  expect(await panel.locator('.bar').boundingBox()).toEqual(bar);
 
-  // R-17, R-18 as amended (owner, 4 December 2026): Edit opens a To, Subject and Text form; ⌘↵
-  // sends the three fields with the card's serial; Esc leaves; what was refused shows.
-  await page.locator('#card .more-actions button', { hasText: 'Edit' }).click();
-  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_edit').map((i) => i.args.serial))).toEqual([4]);
-  // 338 pt: the title, DRAFT_FORM (232 pt) and the keys.
-  await page.setViewportSize({ width: 360, height: 338 });
-  await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, editing: true }));
+  await panel.getByRole('button', { name: 'Save draft' }).click();
+  expect(await invoked(page, 'card_command_main')).toEqual([{ serial: 4 }]);
+  await panel.getByRole('button', { name: 'More' }).click();
+  expect(await invoked(page, 'card_command_more')).toEqual([{ serial: 4 }]);
+  await panel.getByRole('button', { name: 'Edit' }).click();
+  expect(await invoked(page, 'card_draft_edit')).toEqual([{ serial: 4 }]);
+  // Slice 2: Drop drops this Draft by its serial, never whatever card is on screen.
+  await panel.getByRole('button', { name: 'Drop' }).click();
+  expect(await invoked(page, 'card_draft_drop')).toEqual([{ serial: 4 }]);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('card_dismiss');
+
+  // R-18: ⌘K (or More) offers Open in Gmail.
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({}, { more: true }));
+  await expect(panel.locator('.more-actions button')).toHaveText(['Open in Gmail']);
+  await panel.locator('.more-actions button').click();
+  expect(await invoked(page, 'card_draft_open_thread')).toEqual([{ serial: 4 }]);
+
+  // Answer 2: a long text scrolls in place; the marks and the bar stay where they are.
+  const long = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n');
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({}, { text: long, blanks: [] }));
+  const text = panel.locator('.draft-text');
+  expect(await text.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await expect(panel.locator('.marks')).toBeInViewport();
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+
+  // AC-9: To empty: the panel says so, Save is refused, and the hint leaves ↵ Save out.
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ serial: 5 }, { to: '', ready: false, marks: [], warnings: ['To is empty: nobody to save it for'] }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.field-line .empty')).toHaveText('empty');
+  await expect(panel.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+  await expect(panel.locator('footer .hint')).toHaveText('⌘K More · esc Drop');
+  await expect(panel.locator('.marks .warning')).toHaveText('To is empty: nobody to save it for');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // R-5, answer 9: "a draft is already open" in the note line, read out, the hint at its right.
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ serial: 6, note: 'A draft is already open' }));
+  await expect(panel.getByRole('status')).toHaveText('A draft is already open');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Spec 577 AC-2 (R-10, R-12a; the style coordinator's condition, as the old card did): when the
+// keys cannot be held (no Accessibility), the note line says so at the hint's place, with or
+// without an R-5 note, on the preview and on a state alike.
+test('pill-draft-panel-keys-unavailable', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const hint = panel.locator('footer .hint');
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ note: 'A draft is already open' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
+  await expect(hint).toHaveText('Keys need Accessibility · click');
+  await expect(hint).toHaveCSS('opacity', '1');
+  await expect(panel.getByRole('status')).toHaveText('A draft is already open');
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ serial: 7, title: 'Took too long', lines: ['The draft was not written in time'], main: 'Retry', tone: 'failed', draft: null }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
+  await expect(hint).toHaveText('Keys need Accessibility · click');
+  await expect(hint).toHaveCSS('opacity', '1');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Spec 381 R-17, R-18 as amended (owner, 4 December 2026), spec 577 R-11, R-12 and answer 3: Edit
+// opens a To, Subject and Text form; typing reports the form (the "typed" path), opening it does
+// not; ⌘↵ sends the three fields with the Draft's serial; Esc leaves.
+test('pill-draft-panel-edit', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({}, { to: '', ready: false, editing: true }));
+  const panel = page.locator('#draft-panel');
   await expect(page.getByLabel('To')).toBeFocused();
-  // Live check of PR 470: the form opened before the panel was key, so typing needed a click.
-  // The panel becoming key (the window's focus) puts the cursor back in the form, and keeps a
+  expect(await invoked(page, 'card_draft_typed')).toEqual([]);
+  // Live check of PR 470: the panel becoming key puts the cursor back in the form, and keeps a
   // field the user already chose.
   await page.evaluate(() => { document.activeElement.blur(); window.dispatchEvent(new Event('focus')); });
   await expect(page.getByLabel('To')).toBeFocused();
@@ -4791,23 +4856,102 @@ test('pill-draft-card', async ({ page }) => {
   await page.getByLabel('To').focus();
   await expect(page.getByLabel('Subject')).toHaveValue('Re: Invoice 1042');
   await expect(page.getByLabel('Text')).toHaveValue(/We will pay invoice 1042 on \[date\]/);
-  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
   await page.getByLabel('To').fill('Sam <sam@example.test>');
-  await expect(page).toHaveScreenshot('pill-draft-card-edit.png');
+  // Spec 577 "Typed": the change goes to Rust with the Draft's serial.
+  expect((await invoked(page, 'card_draft_typed')).at(-1)).toEqual({ serial: 4, to: 'Sam <sam@example.test>', subject: 'Re: Invoice 1042', text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.' });
+  await expect(panel.locator('.bar button')).toHaveText(['Apply', 'Cancel']);
+  await expect(panel.locator('footer .hint')).toHaveText('⌘↵ Apply · esc Cancel');
+  await expect(panel.locator('footer .hint')).toHaveCSS('opacity', '1');
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-draft-panel-edit.png');
   expect(await layoutProblems(page)).toEqual([]);
   await page.getByLabel('Text').press('Meta+Enter');
-  const applied = await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_apply').map((i) => i.args));
-  expect(applied).toEqual([{ serial: 4, to: 'Sam <sam@example.test>', subject: 'Re: Invoice 1042', text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.' }]);
+  expect(await invoked(page, 'card_draft_apply')).toEqual([{ serial: 4, to: 'Sam <sam@example.test>', subject: 'Re: Invoice 1042', text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.' }]);
   await page.getByLabel('Subject').press('Escape');
-  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_edit_cancel').map((i) => i.args.serial))).toEqual([4]);
-  await page.setViewportSize({ width: 360, height: 246 });
+  expect(await invoked(page, 'card_draft_edit_cancel')).toEqual([{ serial: 4 }]);
+});
 
-  // AC-9: To empty: the card says so, and Save draft is refused.
-  await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, marks: [], warnings: ['To is empty: nobody to save it for'] }));
-  await expect(page.locator('#card .field .attention')).toHaveText('empty');
-  await expect(page.locator('#card button.main')).toBeDisabled();
-  await expect(page.locator('#card button.main kbd')).toHaveCount(0);
-  expect(await layoutProblems(page)).toEqual([]);
+// Spec 577 R-8c (AC-11), R-11: a parked Draft that comes back with its Edit form open does not
+// take the keyboard, and the form's hint shows only while a field of it really has the cursor
+// in a page that has the focus; a click puts the cursor back in the form.
+test('pill-draft-panel-restored-edit', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const form = { to: 'sam@example.test', subject: 'Re: Invoice 1042', text: 'Hi Sam,\nThursday works.' };
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({}, { editing: true, restored: true, form }));
+  const panel = page.locator('#draft-panel');
+  const hint = panel.locator('footer .hint');
+  await expect(page.getByLabel('Text')).toHaveValue('Hi Sam,\nThursday works.');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
+  await expect(hint).toHaveCSS('opacity', '0');
+  // A click gives the form the keyboard again (R-8c, R-9): the hint shows.
+  await page.getByLabel('Subject').click();
+  await expect(page.getByLabel('Subject')).toBeFocused();
+  await expect(hint).toHaveText('⌘↵ Apply · esc Cancel');
+  await expect(hint).toHaveCSS('opacity', '1');
+  // A field with the cursor in a page without the focus holds no keys: no hint.
+  await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+  await page.getByLabel('Text').focus();
+  await expect(hint).toHaveCSS('opacity', '0');
+});
+
+// Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with
+// today's words (mail_draft.rs builders), its words at the top of the middle and the bar in its
+// place; the failed state's line is red with Retry as the accent button; drafts off has a plain
+// button. The preview and the Edit form are the two tests above.
+test('pill-draft-panel-states', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const state = (serial, title, lines, main, over = {}) => ({ ...draftPanel({ serial, title, lines, main, draft: null, step: main ? 'confirm' : 'notice', ...over }) });
+  const states = [
+    state(10, 'Writing a draft…', [], null, { working: 'writing' }),
+    state(11, 'Read this thread?', ['Mail · personal', 'Its last three messages go to your answers model'], 'Read'),
+    state(12, 'Saving…', [], null, { working: 'saving' }),
+    state(13, 'Draft saved in Gmail · personal', ['To delete it, delete it in Gmail'], 'Open in Gmail'),
+    state(14, 'Turn on drafts for personal', ["Drafts need their switch on the account's page"], 'Open', { tone: 'quiet' }),
+    state(15, 'Took too long', ['The draft was not written in time'], 'Retry', { tone: 'failed' }),
+    state(16, 'Nothing was saved', [], null),
+  ];
+  for (const view of states) {
+    await page.evaluate((c) => window.__mockEmit('card', c), view);
+    await expect(panel.locator('header h1')).toHaveText(view.title);
+    await expect(panel.locator('.state .state-line')).toHaveText(view.lines);
+    await expect(panel.locator('.bar .end button')).toHaveText('Close');
+    expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    expect(await layoutProblems(page), view.title).toEqual([]);
+  }
+  // Writing and Saving: the bar is there, disabled, and Close ends the Draft. R-13a: Close sends
+  // the state's serial, so it closes only that state, never a card that took the panel since.
+  await page.evaluate((c) => window.__mockEmit('card', c), states[0]);
+  for (const name of ['Save', 'Edit', 'More']) await expect(panel.getByRole('button', { name, exact: true })).toBeDisabled();
+  await panel.getByRole('button', { name: 'Close' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 10 }]);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('card_dismiss');
+  // Drafts off: its button is a plain one.
+  await page.evaluate((c) => window.__mockEmit('card', c), states[4]);
+  await expect(panel.getByRole('button', { name: 'Open' })).not.toHaveClass(/primary/);
+  // Read first: its yes is the accent button and sends the state's serial.
+  await page.evaluate((c) => window.__mockEmit('card', c), states[1]);
+  await expect(panel.getByRole('button', { name: 'Read' })).toHaveClass(/primary/);
+  await panel.getByRole('button', { name: 'Read' }).click();
+  expect(await invoked(page, 'card_command_main')).toEqual([{ serial: 11 }]);
+  // Failed: the line in red, Retry the accent button.
+  await page.evaluate((c) => window.__mockEmit('card', c), states[5]);
+  await expect(panel.getByRole('button', { name: 'Retry' })).toHaveClass(/primary/);
+  const red = await panel.evaluate((el) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--color-red-text)';
+    el.append(probe);
+    const want = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(el.querySelector('.state-line')).color, want];
+  });
+  expect(red[0]).toBe(red[1]);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('footer .hint')).toHaveText('↵ Retry · esc Close');
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-draft-panel-failed.png');
 });
 
 // Spec 232 slice B4 (AC-15, R-27 to R-30): the event's preview card shows What, When, Calendar,

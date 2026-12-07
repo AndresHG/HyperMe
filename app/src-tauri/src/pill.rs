@@ -882,13 +882,14 @@ pub struct CommandView {
     /// A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`.
     pub draft: Option<Box<DraftView>>,
     /// A Draft's state, shown at the quick sheet's size and place beside Hyper rather than as a
-    /// card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder.
-    #[serde(skip)]
+    /// card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
+    /// as the draft panel.
     pub sheet_frame: bool,
     /// A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
-    /// on a timer (spec 577 R-14).
-    #[serde(skip)]
+    /// on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
     pub working: Option<Working>,
+    /// How the draft panel draws this state's words and main button (spec 577 R-2).
+    pub tone: Tone,
     /// Unix ms after which a `sheet_frame` view holds no keys (spec 577 R-10, R-12a): set when it
     /// first holds them ([`start_key_window`]), carried over by a rebuild and a restore.
     #[serde(skip)]
@@ -911,10 +912,8 @@ pub struct DraftView {
     /// The addresses ↵ sends to, joined; empty when the rules left nobody (R-17).
     pub to: String,
     pub subject: String,
-    /// The draft's text, whole: the card shows its first lines (`DRAFT_LINES`).
+    /// The draft's text, whole: the draft panel scrolls it in place.
     pub text: String,
-    /// How many lines of the text the card shows, so the page and the panel agree.
-    pub text_rows: u32,
     /// Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵.
     pub blanks: Vec<String>,
     /// Links, addresses and phone numbers not in the user's words (R-19), each with its words.
@@ -923,10 +922,8 @@ pub struct DraftView {
     pub warnings: Vec<String>,
     /// ↵ saves: To has someone (R-17).
     pub ready: bool,
-    /// ⌘K's actions are open: Show all, Open in Gmail (R-18).
+    /// ⌘K's actions are open: Open in Gmail (R-18).
     pub more: bool,
-    /// The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all).
-    pub all: bool,
     /// The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
     /// amended, owner, 4 December 2026). The pill takes focus only while it is.
     pub editing: bool,
@@ -939,14 +936,29 @@ pub struct DraftView {
     #[serde(skip)]
     pub typed: bool,
     /// The Draft was parked and came back, or was parked as it finished (spec 577 R-7e, R-8c):
-    /// it holds no keys for the rest of that Draft.
-    #[serde(skip)]
+    /// it holds no keys for the rest of that Draft, and the page does not put the cursor in an
+    /// Edit form it comes back in.
     pub restored: bool,
+}
+
+/// How the draft panel draws a state's words and main button (spec 577 R-2; the style
+/// coordinator's answer 4, 7 December 2026). Every card that is not a Draft state is `Plain`.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "DraftTone", rename_all = "lowercase")]
+pub enum Tone {
+    /// Words in the label colour, the main button in the accent.
+    Plain,
+    /// Words in the secondary colour, the main button plain: drafts off.
+    Quiet,
+    /// Words in red, up to two lines: the Draft could not go on.
+    Failed,
 }
 
 /// Which step a Draft's working state shows (spec 577 R-14, R-7c).
 #[cfg(target_os = "macos")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
 pub enum Working {
     /// "Writing a draft…": the thread is read and the reply written.
     Writing,
@@ -1026,11 +1038,6 @@ pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
         && matches!(card, Some(Card::Command(c)) if c.draft.as_ref().is_some_and(|d| d.editing))
 }
 
-/// The Edit form's height under the card's title: the account line, To and Subject rows, the
-/// text box (six lines) and the line for what was wrong (`.edit-form` in the page).
-#[cfg(target_os = "macos")]
-pub const DRAFT_FORM: f64 = CARD_LINE + 2.0 * CARD_ROW + 6.0 * CARD_LINE + 8.0 + CARD_LINE;
-
 #[cfg(target_os = "macos")]
 impl std::fmt::Debug for DraftView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1050,38 +1057,6 @@ pub struct DraftMark {
     pub text: String,
     /// "from the mail" or "not from you or the mail".
     pub words: String,
-}
-
-#[cfg(target_os = "macos")]
-/// The lines of a draft's text the card shows; the rest under Show all (R-18).
-pub const DRAFT_LINES: usize = 4;
-
-#[cfg(target_os = "macos")]
-/// With Show all, the text takes up to this many lines, then scrolls.
-pub const DRAFT_ALL_LINES: usize = 12;
-
-/// The rows a draft's card takes under its title: account, To and Subject, the text (at most
-/// [`DRAFT_LINES`]), a line per mark and per warning.
-#[cfg(target_os = "macos")]
-pub fn draft_rows(draft: &DraftView) -> usize {
-    3 + draft.text_rows as usize + draft.marks.len() + draft.warnings.len()
-}
-
-/// The height of a draft's rows, with ⌘K's actions when open (a row of buttons).
-#[cfg(target_os = "macos")]
-pub fn draft_height(draft: &DraftView) -> f64 {
-    if draft.editing {
-        return DRAFT_FORM;
-    }
-    draft_rows(draft) as f64 * CARD_LINE + if draft.more { CARD_ROW } else { 0.0 }
-}
-
-#[cfg(target_os = "macos")]
-/// The lines of `text` a draft's card shows: one to [`DRAFT_LINES`], or to
-/// [`DRAFT_ALL_LINES`] with Show all.
-pub fn draft_text_rows(text: &str, all: bool) -> u32 {
-    let most = if all { DRAFT_ALL_LINES } else { DRAFT_LINES };
-    wrapped_lines(text).clamp(1, most) as u32
 }
 
 /// ⌘K on a draft's card: its actions open or close (R-18).
@@ -1411,16 +1386,6 @@ pub fn draft_edit_cancel(view: &mut CommandView) {
     }
 }
 
-/// Show all on a draft's card: the whole text, scrolling past [`DRAFT_ALL_LINES`].
-#[cfg(target_os = "macos")]
-pub fn draft_show_all(view: &mut CommandView) {
-    if let Some(draft) = view.draft.as_mut() {
-        draft.all = true;
-        draft.more = false;
-        draft.text_rows = draft_text_rows(&draft.text, true);
-    }
-}
-
 /// One similar open issue on a ticket's card (spec 382 R-28).
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -1520,6 +1485,13 @@ pub fn command_dismissed<S, C, T: hyperme_platform::card_keys::CardKeyTap>(
     } else {
         None
     }
+}
+
+/// Whether `card`, on the panel, is the command card with `serial`: a click read under another
+/// card acts on nothing (spec 577 R-13a, #545).
+#[cfg(target_os = "macos")]
+pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
+    matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
 /// What a key on a card does.
@@ -1908,8 +1880,6 @@ impl Card {
                         (view.similar.len() + 1) as f64 * CARD_LINE
                     }
                     + if view.note.is_some() { CARD_LINE } else { 0.0 }
-                    // Spec 381 R-18: a draft's rows.
-                    + view.draft.as_deref().map_or(0.0, draft_height)
                     + CARD_KEYS,
             ),
         }
@@ -3062,6 +3032,7 @@ mod level_tests {
                 draft: None,
                 sheet_frame: false,
                 working: None,
+                tone: crate::pill::Tone::Plain,
                 keys_until: None,
                 write: None,
             })
@@ -3499,7 +3470,6 @@ mod draft_card_tests {
                 },
                 subject: "Re: Invoice 1042".into(),
                 text: text.into(),
-                text_rows: draft_text_rows(text, false),
                 blanks: vec![],
                 marks: vec![DraftMark {
                     text: "https://x.test".into(),
@@ -3508,7 +3478,6 @@ mod draft_card_tests {
                 warnings: vec![],
                 ready,
                 more: false,
-                all: false,
                 editing: false,
                 form: None,
                 typed: false,
@@ -3516,6 +3485,7 @@ mod draft_card_tests {
             })),
             sheet_frame: true,
             working: None,
+            tone: crate::pill::Tone::Plain,
             keys_until: None,
             write: None,
         })
@@ -3582,35 +3552,6 @@ mod draft_card_tests {
         assert_eq!(empty.keys(0), [CardKey::CmdK, CardKey::Escape]);
         assert_eq!(empty.answer(CardKey::Return, 0), None);
         assert_eq!(empty.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
-    }
-
-    /// R-18: the panel fits the draft's rows: 3 fields, the text (at most four lines, twelve
-    /// with Show all), a line per mark, and ⌘K's row when open.
-    #[test]
-    fn the_panel_fits_the_draft() {
-        let base = 2.0 * CARD_PAD + CARD_TITLE + CARD_KEYS;
-        assert_eq!(
-            card(true, "a\nb").size().1,
-            base + (3.0 + 2.0 + 1.0) * CARD_LINE
-        );
-        let long = "line\n".repeat(20);
-        let Card::Command(mut view) = card(true, &long) else {
-            unreachable!()
-        };
-        assert_eq!(view.draft.as_ref().unwrap().text_rows, 4);
-        draft_more(&mut view);
-        assert_eq!(
-            Card::Command(view.clone()).size().1,
-            base + (3.0 + 4.0 + 1.0) * CARD_LINE + CARD_ROW
-        );
-        draft_show_all(&mut view);
-        let draft = view.draft.as_ref().unwrap();
-        assert!(draft.all && !draft.more);
-        assert_eq!(draft.text_rows as usize, DRAFT_ALL_LINES);
-        draft_edit(&mut view);
-        assert_eq!(Card::Command(view.clone()).size().1, base + DRAFT_FORM);
-        draft_edit_cancel(&mut view);
-        assert!(!view.draft.as_ref().unwrap().editing);
     }
 
     /// R-18 as amended (owner, 4 December 2026), R-23: the Edit form holds no card key, so the
@@ -3721,6 +3662,24 @@ mod draft_card_tests {
         view.sheet_frame = false;
         view.title = "New issue in GitHub · demo/app".into();
         Card::Command(view)
+    }
+
+    /// Spec 577 AC-13 (R-13a, R-15c): Close on a Draft's state acts only while that state's card
+    /// is on the panel: under a ticket card that took its place, another serial or an empty
+    /// panel, it does nothing.
+    #[test]
+    fn ac13_577_close_acts_only_on_its_own_state() {
+        let writing = Card::Command(crate::mail_draft::writing());
+        let Card::Command(view) = &writing else {
+            unreachable!()
+        };
+        let serial = view.serial;
+        assert!(shows_command(Some(&writing), serial));
+        assert!(!shows_command(Some(&writing), serial + 1));
+        let mut ticket = view_of(ticket());
+        ticket.serial = serial + 1;
+        assert!(!shows_command(Some(&Card::Command(ticket)), serial));
+        assert!(!shows_command(None, serial));
     }
 
     /// Spec 577 AC-1 (R-1, R-1a, R-4, R-19): a Draft at every state, "Writing…" and "Saving…"

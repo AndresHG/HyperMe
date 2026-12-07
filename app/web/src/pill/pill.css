@@ -2,3 +2,24 @@
    The pill is always dark, whatever the system theme (U-16). */
 html, body { height: 100%; background: transparent; overflow: hidden; }
 body { display: flex; align-items: center; justify-content: center; }
+
+/* The quick sheet's frame, shared with the draft panel (spec 391 R-15; spec 577, the style
+   coordinator's answers 1 and 7): dark in both appearances, with the pill's card radius; Home's
+   pieces inside take the dark values from the `scheme-dark` scope (tokens.css). macOS draws the
+   panel's shadow. */
+.sheet-frame {
+  color-scheme: dark;
+  width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: var(--radius-sheet); background: var(--color-content-bg);
+  box-shadow: inset 0 0 0 1px var(--color-separator); color: var(--color-label);
+  font: var(--text-body) var(--font-system);
+  /* It rises from the bubble with the one spring; the panel took its size first. */
+  transform-origin: bottom center;
+  animation: rise var(--duration) var(--easing);
+}
+@keyframes rise { from { transform: translateY(8px) scale(0.96); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  /* Reduce motion: a short cross-fade instead of the spring. */
+  .sheet-frame { animation: fade 120ms linear; }
+  @keyframes fade { from { opacity: 0; } }
+}

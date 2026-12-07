@@ -231,10 +231,8 @@ export const commands = {
 	 *  among the rows on screen, never by position. Nothing is created before ↵.
 	 */
 	cardMailDraft: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_draft", { thread }, options),
-	/**  ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18). */
+	/**  ⌘K on a draft's card, or its More button: Open in Gmail (spec 381 R-18). */
 	cardCommandMore: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_more", { serial }, options),
-	/**  Show all on a draft's card: the whole text (spec 381 R-18). */
-	cardDraftShowAll: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_show_all", { serial }, options),
 	/**  Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays. */
 	cardDraftOpenThread: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_open_thread", { serial }, options),
 	/**
@@ -255,6 +253,12 @@ export const commands = {
 	 *  while its card is on the panel; one that another card replaced since keeps its own step.
 	 */
 	cardDraftDrop: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_drop", { serial }, options),
+	/**
+	 *  Close on a Draft's state (spec 577 R-13a, R-15c): closes only the state whose command serial
+	 *  the page sends, while it is on the panel, cancelling a running write as Esc does; once
+	 *  another card has taken the panel it does nothing.
+	 */
+	cardDraftClose: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_close", { serial }, options),
 	/**
 	 *  The draft's Edit form lost the keyboard to another app (the page's window blur; review of
 	 *  PR 568): it lets go, so a dictation goes to that app. A click back into the form asks for
@@ -1027,6 +1031,19 @@ export type CommandCard_Deserialize = {
 	note?: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
 	draft?: DraftCard_Deserialize | null,
+	/**
+	 *  A Draft's state, shown at the quick sheet's size and place beside Hyper rather than as a
+	 *  card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
+	 *  as the draft panel.
+	 */
+	sheet_frame: boolean,
+	/**
+	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
+	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
+	 */
+	working?: Working | null,
+	/**  How the draft panel draws this state's words and main button (spec 577 R-2). */
+	tone: DraftTone,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -1060,6 +1077,19 @@ export type CommandCard_Serialize = {
 	note: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
 	draft: DraftCard_Serialize | null,
+	/**
+	 *  A Draft's state, shown at the quick sheet's size and place beside Hyper rather than as a
+	 *  card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
+	 *  as the draft panel.
+	 */
+	sheet_frame: boolean,
+	/**
+	 *  A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
+	 *  on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
+	 */
+	working: Working | null,
+	/**  How the draft panel draws this state's words and main button (spec 577 R-2). */
+	tone: DraftTone,
 };
 
 /**  One row of the page. */
@@ -1678,10 +1708,8 @@ export type DraftCard_Deserialize = {
 	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
 	to: string,
 	subject: string,
-	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	/**  The draft's text, whole: the draft panel scrolls it in place. */
 	text: string,
-	/**  How many lines of the text the card shows, so the page and the panel agree. */
-	text_rows: number,
 	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
 	blanks: string[],
 	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
@@ -1690,10 +1718,8 @@ export type DraftCard_Deserialize = {
 	warnings: string[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
-	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	/**  ⌘K's actions are open: Open in Gmail (R-18). */
 	more: boolean,
-	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
-	all: boolean,
 	/**
 	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
 	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
@@ -1705,6 +1731,12 @@ export type DraftCard_Deserialize = {
 	 *  sends until the form is applied.
 	 */
 	form?: DraftForm | null,
+	/**
+	 *  The Draft was parked and came back, or was parked as it finished (spec 577 R-7e, R-8c):
+	 *  it holds no keys for the rest of that Draft, and the page does not put the cursor in an
+	 *  Edit form it comes back in.
+	 */
+	restored: boolean,
 };
 
 /**
@@ -1718,10 +1750,8 @@ export type DraftCard_Serialize = {
 	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
 	to: string,
 	subject: string,
-	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	/**  The draft's text, whole: the draft panel scrolls it in place. */
 	text: string,
-	/**  How many lines of the text the card shows, so the page and the panel agree. */
-	text_rows: number,
 	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
 	blanks: string[],
 	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
@@ -1730,10 +1760,8 @@ export type DraftCard_Serialize = {
 	warnings: string[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
-	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	/**  ⌘K's actions are open: Open in Gmail (R-18). */
 	more: boolean,
-	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
-	all: boolean,
 	/**
 	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
 	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
@@ -1745,6 +1773,12 @@ export type DraftCard_Serialize = {
 	 *  sends until the form is applied.
 	 */
 	form: DraftForm | null,
+	/**
+	 *  The Draft was parked and came back, or was parked as it finished (spec 577 R-7e, R-8c):
+	 *  it holds no keys for the rest of that Draft, and the page does not put the cursor in an
+	 *  Edit form it comes back in.
+	 */
+	restored: boolean,
 };
 
 /**  What a draft's Edit form holds (issue 561). */
@@ -1760,6 +1794,18 @@ export type DraftMark = {
 	/**  "from the mail" or "not from you or the mail". */
 	words: string,
 };
+
+/**
+ *  How the draft panel draws a state's words and main button (spec 577 R-2; the style
+ *  coordinator's answer 4, 7 December 2026). Every card that is not a Draft state is `Plain`.
+ */
+export type DraftTone = 
+/**  Words in the label colour, the main button in the accent. */
+"plain" | 
+/**  Words in the secondary colour, the main button plain: drafts off. */
+"quiet" | 
+/**  Words in red, up to two lines: the Draft could not go on. */
+"failed";
 
 /**
  *  A dictation's words meant for a draft's open Edit form (issue 561, spec 381 R-18): the page
@@ -3223,6 +3269,13 @@ export type Window =
 { state: "too_few"; count: number } | { state: "ready"; count: number; p50_us: number; p90_us: number; 
 /**  The p90 is over [`BUDGET_US`]; only key release to text is held to the budget. */
 over_budget: boolean };
+
+/**  Which step a Draft's working state shows (spec 577 R-14, R-7c). */
+export type Working = 
+/**  "Writing a draft…": the thread is read and the reply written. */
+"writing" | 
+/**  "Saving…": the one write runs. */
+"saving";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

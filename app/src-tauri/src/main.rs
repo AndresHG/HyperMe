@@ -275,7 +275,8 @@ fn main() {
             if let Some(section) = std::env::var_os("HYPERME_OPEN_SETTINGS") {
                 settings::open(app.handle(), &section.to_string_lossy());
             }
-            // `HYPERME_PILL_DEMO=done` shows that pill state once the page has loaded.
+            // `HYPERME_PILL_DEMO=done|error|idle|draft` shows that pill state (or the draft panel's
+            // preview, invented words, nothing saved) once the page has loaded.
             #[cfg(target_os = "macos")]
             if let Ok(which) = std::env::var("HYPERME_PILL_DEMO") {
                 let handle = app.handle().clone();
@@ -853,7 +854,7 @@ mod tests {
     #[test]
     fn ac14_577_closing_a_writing_state_or_the_switch_ends_the_draft() {
         let runtime = include_str!("runtime.rs");
-        let dismiss = body(runtime, "pub(crate) fn dismiss_card(");
+        let dismiss = body(runtime, "fn dismiss_card_when(");
         assert!(dismiss.contains("writing_shown(shared)"));
         assert!(dismiss.contains("draft_writes.cancel()"));
         assert!(dismiss.contains("parked_draft.take()"));
@@ -867,8 +868,8 @@ mod tests {
         );
     }
 
-    /// Spec 577 AC-13 (R-13a, R-15a): the draft panel's Drop acts only on the Draft whose
-    /// command serial the page sends, and settles only while that card is on the panel.
+    /// Spec 577 AC-13 (R-13a, R-15a): the draft panel's Drop and Close act only on the Draft
+    /// whose command serial the page sends, and settle only while that card is on the panel.
     #[test]
     fn ac13_577_drop_acts_only_on_its_own_draft() {
         let runtime = include_str!("runtime.rs");
@@ -876,5 +877,9 @@ mod tests {
         assert!(drop.contains("command.take_for(serial)"));
         assert!(drop.contains("view.serial == serial"));
         assert!(!drop.contains("settle(&app)"));
+        // Close on a state goes the same way Esc does (R-15c), only while its card shows.
+        let close = body(runtime, "pub fn card_draft_close(");
+        assert!(close.contains("dismiss_card_when("));
+        assert!(close.contains("pill::shows_command(shared.card.card(), serial)"));
     }
 }

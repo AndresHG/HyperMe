@@ -241,6 +241,32 @@ fn migrated_pages_use_the_tokens() {
     );
 }
 
+/// Spec 577 AC-2 (the style coordinator's answer 10): the draft panel is held to the tokens,
+/// sizes and heights included, and its 20 pt text line is the named leading token.
+#[test]
+fn the_draft_panel_uses_only_tokens() {
+    let path = web_src().join("pill/DraftPanel.svelte");
+    let text = std::fs::read_to_string(&path).expect("pill/DraftPanel.svelte");
+    let css = css_of("DraftPanel.svelte", &text);
+    assert!(violations(&css).is_empty(), "{:?}", violations(&css));
+    let css = strip_comments(&css).replace(['{', '}'], ";");
+    let mut leading = 0;
+    for decl in css.split(';') {
+        let Some((name, value)) = decl.split_once(':') else {
+            continue;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if ["line-height", "height", "min-height", "max-height", "width"].contains(&name) {
+            assert!(!is_raw_size(value), "{name}: {value}");
+        }
+        if name == "line-height" {
+            assert!(value.starts_with("var(--leading-"), "line-height: {value}");
+            leading += usize::from(value == "var(--leading-line)");
+        }
+    }
+    assert!(leading > 0, "the text's 20 pt line is var(--leading-line)");
+}
+
 /// The lint itself: it must catch each kind of raw value and pass tokens and keywords.
 #[test]
 fn the_lint_catches_raw_values() {
@@ -278,6 +304,7 @@ fn the_tokens_hold_the_scale() {
         "--radius-sheet: 12px",
         "--radius-capsule: 999px",
         "--control-height: 24px",
+        "--leading-line: 20px",
         "@media (prefers-color-scheme: dark)",
         "@media (prefers-reduced-motion: reduce)",
         "@media (prefers-reduced-transparency: reduce)",
