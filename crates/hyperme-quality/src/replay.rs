@@ -29,6 +29,10 @@ use crate::set::{Lang, SAMPLE_RATE, Sample};
 /// How long a sample may take after key-up before it counts as failed.
 const AFTER_KEY_UP: Duration = Duration::from_secs(60);
 
+/// Why nothing was pasted when the engine heard nothing. Against a gold text of nothing (spec
+/// 267, AC-13) the report scores it as an empty result.
+pub const NOTHING_HEARD: &str = "nothing heard";
+
 /// The text the app would have pasted, and its stage timings from key release (R-30).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pasted {
@@ -464,7 +468,7 @@ async fn dictate(
             match status {
                 Status::Done { raw, .. } | Status::Copied { raw } => ended = Some(Ok(raw)),
                 Status::Failed { message, .. } => ended = Some(Err(message)),
-                Status::NothingHeard => ended = Some(Err("nothing heard".to_owned())),
+                Status::NothingHeard => ended = Some(Err(NOTHING_HEARD.to_owned())),
                 Status::Cancelled => {
                     ended = Some(Err(
                         "cancelled: shorter than the minimum hold, or past the maximum length"

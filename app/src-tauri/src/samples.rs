@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(samples.saved[&5].0.speech, None, "no trace, no names");
     }
 
-    /// AC-2 (R-3, R-5): an empty correction saves a sample whose gold text is nothing: the
+    /// AC-2, AC-11 (R-3, R-5): an empty correction saves a sample whose gold text is nothing: the
     /// dictation heard only background voices. The row keeps its text (owner, 30 November 2026).
     #[test]
     fn an_empty_correction_saves_nothing_as_the_gold_text() {

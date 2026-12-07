@@ -84,6 +84,14 @@ leaves the Mac.
   > away). The row keeps its text and History says "Saved as ground truth: nothing should have
   > been typed". The harness scores any output against it as all wrong, 100 edits per 100
   > characters. A row with no audio or a failed row is still refused (R-3).
+  >
+  > Owner's answers, 7 December 2026 (by button):
+  >
+  > - Asked "Should you be able to save an empty correction, meaning 'nothing should have been
+  >   written here'?", he answered: "Yes, allow it: an empty correction is saved and counts as:
+  >   the right result for this audio is no text. New models are scored on it." (AC-11, AC-13)
+  > - Asked "Should HyperMe ask before saving an empty one?", he answered: "Yes, ask first: a
+  >   short question such as 'Save as no text?' before an empty correction is saved." (AC-12)
 - R-6. The first time the user saves a sample, History shall explain in a small modal, once, before
   anything is written: what a sample keeps (audio and texts), that it stays on this Mac until they
   delete it, even after the history deletes the dictation, and that only their own providers hear
@@ -158,6 +166,16 @@ leaves the Mac.
   appears once; the audio bar plays and seeks by mouse and keys while the editor keeps its text,
   caret and selection; closing with an edited text asks first. (R-4, R-6; amended 30 November
   2026, #370)
+- AC-11 *(fake)*: Saving a correction that is empty or only spaces and line breaks, on a done row
+  with audio, writes a sample whose corrected text is empty ("no text"); a row with no audio or
+  a failed row is still refused. (R-3, R-5; owner, 7 December 2026)
+- AC-12 *(fake)*: Page tests: Save as ground truth (or ⌘↵) with an empty box first asks "Save as
+  no text?" with **Save as no text** and **Cancel**. Cancel saves nothing and keeps the editor
+  with its box; Save as no text saves the empty correction. A save with text never asks. (R-5;
+  owner, 7 December 2026)
+- AC-13 *(fake)*: In a replay, a sample whose gold text is empty and where the engine heard
+  nothing counts as passed, zero-edit, with 0 edits per 100 characters; where the gold text is
+  not empty, nothing heard still counts as failed. (R-14, R-15; owner, 7 December 2026)
 
 ## Non-goals
 
