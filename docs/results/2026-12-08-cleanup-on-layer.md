@@ -30,7 +30,7 @@ The fallback is one answer that ran past the 1500 ms deadline, so the raw text w
 
 ## Idle copy and binary
 
-Each copy was started from a temporary folder, left idle for 60 s, then measured over 100 s, and stopped by its own pid.
+Each copy was started from a temporary folder, left idle for 60 s, then measured over 100 s, and stopped by its own pid. Memory and CPU are the main process alone (`footprint <pid>`, `top -pid <pid>`). WebKit helper processes are not counted, because the owner's installed copy was running and its helpers could not be told apart from the test copy's. So the two rows compare with each other, not with whole-app figures from `scripts/measure-idle.sh`.
 
 | Build | Idle memory (footprint) | CPU over 100 s | Hyper's window | Binary |
 | --- | --- | --- | --- | --- |
