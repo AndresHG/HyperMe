@@ -468,7 +468,7 @@
 {#if ready}
   <!-- Pointer moves only keep the sheet open; nothing is chosen by them. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div id="sheet" class="scheme-dark" aria-label="Quick sheet" onpointermove={touched} onpointerdown={touched}>
+  <div id="sheet" class="sheet-frame scheme-dark" aria-label="Quick sheet" onpointermove={touched} onpointerdown={touched}>
     <header>
       <span class="date">{date}</span>
       <button class="pop" onclick={() => key('pop-out')}>Open in HyperMe{#if held}<kbd>⌘↑</kbd>{/if}</button>
@@ -615,24 +615,8 @@
 {/if}
 
 <style>
-  /* Dark in both appearances (R-15), with the pill's card radius; Home's pieces inside take the
-     dark values from the `scheme-dark` scope (tokens.css). macOS draws the panel's shadow. */
-  #sheet {
-    color-scheme: dark;
-    width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden;
-    border-radius: var(--radius-sheet); background: var(--color-content-bg);
-    box-shadow: inset 0 0 0 1px var(--color-separator); color: var(--color-label);
-    font: var(--text-body) var(--font-system);
-    /* It rises from the bubble with the one spring (R-15); the panel took its size first. */
-    transform-origin: bottom center;
-    animation: rise var(--duration) var(--easing);
-  }
-  @keyframes rise { from { transform: translateY(8px) scale(0.96); opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) {
-    /* Reduce motion: a short cross-fade instead of the spring. */
-    #sheet { animation: fade 120ms linear; }
-    @keyframes fade { from { opacity: 0; } }
-  }
+  /* The frame (dark, the card radius, the rise) is `.sheet-frame` in pill.css, shared with the
+     draft panel (spec 577). */
   header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4) 0; }
   .date { flex: 1; min-width: 0; font: var(--weight-semibold) var(--text-title3) var(--font-system); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   button { font: inherit; color: inherit; }

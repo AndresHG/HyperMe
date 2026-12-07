@@ -21,6 +21,8 @@
   --text-subheadline: 11px;   --leading-subheadline: 14px;
   --text-footnote: 10px;      --leading-footnote: 13px;
   --text-caption: 10px;       --leading-caption: 13px;
+  /* A 20 pt text line: the pill's cards and the draft panel's rows and text (spec 577). */
+  --leading-line: 20px;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
