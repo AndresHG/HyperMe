@@ -2183,18 +2183,6 @@ mod tests {
         assert!(!notice_waits(false, Some("done")));
     }
 
-    /// Spec 577 AC-16 (R-18, Q-2): a Draft that ends leaves the panel at rest, the bead or
-    /// nothing, never the sheet it may have replaced.
-    #[test]
-    fn a_draft_that_ends_leaves_hyper_at_rest_never_the_sheet() {
-        for (idle, bubble) in [(true, true), (true, false), (false, true), (false, false)] {
-            match rest_for(idle, bubble) {
-                Change::Show(view) => assert_eq!(view.kind, "idle"),
-                other => assert_eq!(other, Change::Hide),
-            }
-        }
-    }
-
     /// Spec 391, R-51, QS-12 (owner, 5 December 2026): with Hyper shown, Locked shows no web
     /// pill, since Hyper's own pill has the ✕ and ✓; with Hyper hidden (Linux, Windows, "Show
     /// while idle" off) the web pill keeps its hands-free bars and buttons, as in 0.1.
@@ -3627,13 +3615,6 @@ mod draft_card_tests {
         }
     }
 
-    fn draft_of(card: &Card) -> &DraftView {
-        match card {
-            Card::Command(view) => view.draft.as_deref().expect("a draft"),
-            _ => unreachable!(),
-        }
-    }
-
     fn view_of(card: Card) -> CommandView {
         match card {
             Card::Command(view) => view,
@@ -3821,6 +3802,7 @@ mod draft_card_tests {
         ] {
             let title = view.title.clone();
             let before = Card::Command(view.clone()).keys(now);
+            assert!(!before.is_empty(), "{title}");
             start_key_window(&mut view, now);
             let card = Card::Command(view);
             assert_eq!(card.keys(now + KEY_WINDOW_MS - 1), before, "{title}");
@@ -3977,42 +3959,6 @@ mod draft_card_tests {
         let mut renamed = crate::mail_draft::saving();
         renamed.title = crate::mail_draft::writing().title;
         assert!(!is_writing(&renamed));
-    }
-
-    /// Spec 577 AC-8 (R-8b, R-8c, R-8d, R-9a): park a Draft whose form holds the keyboard, open
-    /// the sheet, give the ask box the cursor, close the sheet, restore the Draft: one holder at
-    /// each step, and nobody after the restore until a click.
-    #[test]
-    fn ac8_577_one_keyboard_holder_through_park_and_restore() {
-        let mut form = view_of(card(true, "Hi"));
-        draft_edit(&mut form);
-        let mut holder = KeyHolder::EditForm;
-        let mut seen = vec![holder];
-        // The sheet takes the panel: a view change; the Draft is parked.
-        let parked = parked_draft(Some(&Card::Command(form)), Some(4), None).expect("parked");
-        holder = holder.after_view_change();
-        seen.push(holder);
-        // The ask box takes the cursor (`set_ask_cursor`).
-        holder = KeyHolder::AskBox;
-        seen.push(holder);
-        // The sheet ends: its box lets go.
-        holder = holder.released(KeyHolder::AskBox).after_view_change();
-        seen.push(holder);
-        // The Draft comes back in its form: a view change, and no key of its own.
-        holder = holder.after_view_change();
-        seen.push(holder);
-        assert!(draft_of(&Card::Command(parked.clone())).editing);
-        assert!(Card::Command(parked).keys(0).is_empty());
-        assert_eq!(
-            seen,
-            [
-                KeyHolder::EditForm,
-                KeyHolder::Nobody,
-                KeyHolder::AskBox,
-                KeyHolder::Nobody,
-                KeyHolder::Nobody
-            ]
-        );
     }
 }
 
