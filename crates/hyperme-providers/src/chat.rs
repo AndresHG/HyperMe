@@ -17,15 +17,10 @@ use crate::cleanup::{model_not_found, provider_error};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The Messages API version sent to Anthropic: docs.claude.com, "Versions"; the request sends no
-/// sampling field, so the oldest stable version and the newest read it the same. Commands keep it
-/// until spec 560's slice 2.
-const ANTHROPIC_VERSION: &str = "2023-06-01";
-
-/// The version the provider layer sends (spec 560, R-16): the one Anthropic's docs use
-/// (platform.claude.com/docs, checked 6 December 2026). It refuses `temperature`, `top_p` and
+/// The Messages API version the provider layer sends (spec 560, R-16): the one Anthropic's docs
+/// use (platform.claude.com/docs, checked 6 December 2026). It refuses `temperature`, `top_p` and
 /// `top_k`, which no request sends.
-pub(crate) const ANTHROPIC_LAYER_VERSION: &str = "2026-10-21";
+const ANTHROPIC_VERSION: &str = "2026-10-21";
 
 /// A host and the key for it. Cloning it shares the client and its connections.
 #[derive(Clone)]
@@ -67,21 +62,11 @@ impl ChatHost {
 
     /// Anthropic's Messages API: the key as `x-api-key`, and the API version.
     pub fn anthropic(provider: &str, endpoint: &str, key: &str) -> Result<Self, Error> {
-        Self::anthropic_at(provider, endpoint, key, ANTHROPIC_VERSION)
-    }
-
-    /// [`ChatHost::anthropic`] at another API `version`.
-    pub(crate) fn anthropic_at(
-        provider: &str,
-        endpoint: &str,
-        key: &str,
-        version: &'static str,
-    ) -> Result<Self, Error> {
         let mut auth = HeaderMap::new();
         auth.insert(HeaderName::from_static("x-api-key"), secret(provider, key)?);
         auth.insert(
             HeaderName::from_static("anthropic-version"),
-            HeaderValue::from_static(version),
+            HeaderValue::from_static(ANTHROPIC_VERSION),
         );
         // reqwest drops `Authorization` on a redirect to another host, but not `x-api-key`, so
         // this host follows no redirect at all.

@@ -9,7 +9,7 @@
 //! on its own and left out of accuracy: it measures the bench's pace, not the classifier.
 //!
 //! The words row (`groq:openai/gpt-oss-20b:low`, `openai:gpt-6-luna:none`) is the app's own
-//! `ChatModel` with the app's own prompt, captured from `Stages`. The other two build the same
+//! `StageModel` with the app's own prompt, captured from `Stages`. The other two build the same
 //! question from spec 567's pinned parts (`INSTRUCTIONS`, `NOTE`), which a test checks against
 //! the app's prompt: `openai-decisions:gpt-6-luna` sends one `choice` question to
 //! `POST /v1/decisions`; `groq-structured:openai/gpt-oss-20b:low` asks Groq's chat completions
@@ -30,7 +30,7 @@ use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages}
 use hyperme_core::commands::tools::{Tool, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::traits::Error;
-use hyperme_providers::commands::{ChatModel, TokenUsage};
+use hyperme_providers::commands::{StageModel, TokenUsage};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -309,7 +309,7 @@ pub enum Classifier {
     Chat {
         provider: String,
         model_id: String,
-        model: ChatModel,
+        model: StageModel,
     },
     Decisions(Decisions),
     Structured(Structured),

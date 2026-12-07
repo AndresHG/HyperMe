@@ -5,6 +5,18 @@
 use super::*;
 
 impl Config {
+    /// Whether `task` resolves to the default model whole: its provider, model, level and
+    /// endpoint (R-51).
+    pub fn uses_default_model(&self, task: Task) -> bool {
+        let default = self.default_model();
+        let provider = default.provider.clone().unwrap_or_default();
+        let own = self.task(task);
+        own.provider == provider
+            && own.model == default.model.clone().unwrap_or_default()
+            && own.reasoning == default.reasoning
+            && own.endpoint == self.endpoint_of(&provider, default.endpoint.as_deref())
+    }
+
     /// The provider, model, endpoint and reasoning level `task` uses (R-20 to R-21c): its
     /// override when it names a provider and model, else `[models.default]`, else the default
     /// file's.

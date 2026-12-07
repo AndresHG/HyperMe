@@ -232,7 +232,7 @@ Then drop `es-01 en-01` for all samples, and repeat with `--stt-provider deepgra
 "Hyper, ", stage 1 matches the default config's keyword rows (with a GitHub account connected,
 so the ticket row is on), stage 2 asks the classifier when no single row decides, and stage 3 is
 the app's one tool-calling request with its prompt, tool schemas, schema check, one retry of an
-invalid call and date check (`Stages::understand`, `ChatModel`). The context is the Mac's clock
+invalid call and date check (`Stages::understand`, `StageModel`). The context is the Mac's clock
 and time zone, the app's day rules and an empty personal dictionary. No fallback model is used.
 
 Each case names the tool it expects (`expect`: a name, or a list of names that are all right),
@@ -333,7 +333,7 @@ Classifiers, one per way spec 567 answers a choice question:
 
 | Spec | Way | Request |
 | --- | --- | --- |
-| `groq:openai/gpt-oss-20b:low` | Words (today's stage 2) | The app's `ChatModel` with the app's own prompt, captured from `Stages` |
+| `groq:openai/gpt-oss-20b:low` | Words (today's stage 2) | The app's `StageModel` with the app's own prompt, captured from `Stages` |
 | `openai:gpt-6-luna:none` | Words | The same, on GPT-6 Luna through chat completions |
 | `openai-decisions:gpt-6-luna` | Decisions | One `choice` question to `POST /v1/decisions`, the rows as choices, spec 567's pinned instructions |
 | `groq-structured:openai/gpt-oss-20b:low` | Structured output | The same prompt as words, with a strict JSON schema whose one field is an enum of the values |

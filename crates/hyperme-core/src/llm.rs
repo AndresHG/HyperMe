@@ -64,7 +64,8 @@ pub enum Message {
 pub enum ToolChoice {
     /// The model decides; the field is left out (every API's default).
     Auto,
-    /// The model must call one.
+    /// The model must call one tool, and only one where the API can say so: stage 3 of a voice
+    /// command, which refuses several (spec 27, R-10). Such a request is never a tool loop.
     Required,
     /// The model may call none: the tools stay defined because earlier rounds' calls are in
     /// the request (Chat's last round).
@@ -102,7 +103,8 @@ pub enum End {
     Stop,
     /// The model called tools and waits for their results.
     ToolUse,
-    /// Another reason, in the provider's words.
+    /// Another reason, in the provider's words: `tool_use_failed` when the host refused a
+    /// required call against the tool's schema (Groq), with no call to read.
     Other(String),
 }
 
@@ -110,7 +112,8 @@ pub enum End {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Text(String),
-    /// A whole tool call, its arguments parsed.
+    /// A whole tool call, its arguments parsed: `{}` when the model sent none, `Null` when what
+    /// it sent is not JSON.
     ToolCall {
         id: String,
         name: String,

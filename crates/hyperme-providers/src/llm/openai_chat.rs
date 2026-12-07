@@ -16,16 +16,20 @@
 //!   it, and a stream without it ends as it always did. A chunk with `error` is an error after
 //!   the answer started (R-1d).
 //! - Not streamed: `choices[0].message.content`, `.tool_calls`, `.finish_reason`, and `usage`.
+//! - A required call Groq's schema check refuses (its tool use docs, 29 November 2026) is an
+//!   HTTP 400 whose body holds `tool_use_failed`: the answer ends with that reason and no call.
 
 use std::fmt;
 
 use hyperme_core::config::ReasoningWire;
 use hyperme_core::llm::{End, Event, LanguageModel, Message, Request, ToolChoice};
 use hyperme_core::traits::Error;
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    Calls, arguments, cut_off, read_events, reported, send, test_request, unsendable, whole,
+    Calls, REFUSED_CALL, ROLE, arguments, checked, cut_off, read_events, reported, test_request,
+    unsendable, whole,
 };
 use crate::chat::ChatHost;
 
@@ -175,7 +179,22 @@ impl LanguageModel for OpenAiChat {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
         let body = self.body(request)?;
-        let response = send(&self.host, "chat/completions", &body, &self.model).await?;
+        let response = self.host.post(ROLE, "chat/completions", &body).await?;
+        // Groq checks a required call against the schema and refuses a bad one this way: an
+        // answer with no call to read (spec 27, AC-4f), not a failure.
+        let forced = request.tool_choice == ToolChoice::Required && !request.tools.is_empty();
+        if forced && response.status() == StatusCode::BAD_REQUEST {
+            let text = response.text().await.unwrap_or_default();
+            if text.contains(REFUSED_CALL) {
+                on_event(Event::End(End::Other(REFUSED_CALL.to_owned())));
+                return Ok(());
+            }
+            let text = self.host.redact(&text);
+            return Err(self
+                .host
+                .failure(StatusCode::BAD_REQUEST, &text, &self.model));
+        }
+        let response = checked(&self.host, response, &self.model).await?;
         if !request.stream {
             let answer = whole(&self.host, response).await?;
             let message = &answer["choices"][0]["message"];

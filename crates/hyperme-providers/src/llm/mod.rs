@@ -39,7 +39,15 @@ async fn send(
     body: &Value,
     model: &str,
 ) -> Result<reqwest::Response, Error> {
-    let response = host.post(ROLE, path, body).await?;
+    checked(host, host.post(ROLE, path, body).await?, model).await
+}
+
+/// Passes a successful answer through, as [`send`] does.
+async fn checked(
+    host: &ChatHost,
+    response: reqwest::Response,
+    model: &str,
+) -> Result<reqwest::Response, Error> {
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         return Err(host.failure(status, "", model));
@@ -122,13 +130,18 @@ fn unsendable(host: &ChatHost, model: &str, wire: &ReasoningWire) -> Error {
     )
 }
 
-/// Arguments sent as a JSON string, as OpenAI's APIs do: `{}` when empty or not JSON.
+/// Arguments sent as a JSON string, as OpenAI's APIs do: `{}` when empty, `Null` when not JSON,
+/// so stage 3 can tell a broken call from one without fields (spec 27, AC-4f).
 fn arguments(text: &str) -> Value {
     if text.trim().is_empty() {
         return json!({});
     }
-    serde_json::from_str(text).unwrap_or_else(|_| json!({}))
+    serde_json::from_str(text).unwrap_or(Value::Null)
 }
+
+/// The end reason a host gives a required call it refused against the tool's schema (Groq's
+/// HTTP 400 `tool_use_failed`): an invalid answer, not a failure (spec 27, AC-4f).
+pub const REFUSED_CALL: &str = "tool_use_failed";
 
 /// A tool call while its pieces arrive.
 #[derive(Default)]
@@ -349,7 +362,12 @@ impl AnswersModel {
                 } => AnswerEvent::ToolCall {
                     id,
                     name,
-                    arguments,
+                    // Chat runs a call whose arguments are not JSON with none, as it always did.
+                    arguments: if arguments.is_null() {
+                        json!({})
+                    } else {
+                        arguments
+                    },
                 },
                 Event::Reasoning(item) => AnswerEvent::Reasoning(item),
                 Event::Usage { input, output } => AnswerEvent::Usage {
