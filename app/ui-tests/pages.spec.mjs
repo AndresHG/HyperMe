@@ -536,7 +536,7 @@ test('history-correct-quit-tells-rust', async ({ page }) => {
 // quits; Save saves as the Save button does, then quits.
 test('history-correct-quit', async ({ page }) => {
   const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
-  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', null));
+  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
   const ask = page.locator('#quit');
   const editor = await startCorrect(page);
   // AC-2: from another section, with Settings open, the question comes back to History on top.
@@ -594,7 +594,7 @@ test('history-correct-quit-no-text', async ({ page }) => {
   });
   const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
   const saved = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').length);
-  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', null));
+  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
   const ask = page.locator('#quit');
   const editor = await startCorrect(page, '  ');
   await quit();
@@ -620,10 +620,48 @@ test('history-correct-quit-no-text', async ({ page }) => {
 // #375, AC-4: Discard quits without saving.
 test('history-correct-quit-discard', async ({ page }) => {
   await startCorrect(page);
-  await page.evaluate(() => window.__mockEmit('home://quit', null));
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
   await page.locator('#quit').getByRole('button', { name: 'Discard' }).click();
   await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
   expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_correct');
+});
+
+// #375, AC-7 (owner, 7 December 2026: "Restart asks"): Settings' Restart and the restart after an
+// installed update ask the same question in its own words; Discard then restarts.
+test('history-correct-restart', async ({ page }) => {
+  await startCorrect(page);
+  await page.evaluate(() => window.__mockEmit('home://quit', 'restart'));
+  const ask = page.locator('#quit');
+  await expect(ask.locator('h2')).toHaveText('Save your correction before restarting?');
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
+});
+
+// #375, AC-10: Rust's "changed" can lag behind the page (a save just finished). A quit that finds
+// nothing changed ends at once, and no question shows later, unasked.
+test('history-correct-quit-unchanged', async ({ page }) => {
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  await open(page, 'home.html#history');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect.poll(quits).toBe(1);
+  await expect(page.locator('#quit')).toHaveCount(0);
+  const editor = await startCorrect(page);
+  await expect(editor).toBeFocused();
+  await expect(page.locator('#quit')).toHaveCount(0);
+});
+
+// #375, AC-10: the kept correction's dictation was deleted while the quit brought History back:
+// nothing is left to save, so HyperMe ends without asking.
+test('history-correct-quit-gone', async ({ page }) => {
+  await startCorrect(page);
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => {
+    const page = window.__fixtureHomePage.filter((i) => i.id !== 3);
+    window.__mockOverrides = { home_page: page, home_item: () => null };
+    window.__mockEmit('home://quit', 'quit');
+  });
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
+  await expect(page.locator('#quit')).toHaveCount(0);
 });
 
 // #370: a kept correction whose dictation was deleted meanwhile leaves nothing open: History's

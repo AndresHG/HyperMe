@@ -1128,11 +1128,12 @@ pub fn settings_open(app: AppHandle, what: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Restarts HyperMe so saved settings take effect.
+/// Restarts HyperMe so saved settings take effect; a changed correction in Home asks first
+/// (#375, AC-7).
 #[tauri::command]
 #[specta::specta]
 pub fn app_restart(app: AppHandle) {
-    app.restart();
+    crate::home::end(&app, crate::home::End::Restart);
 }
 
 #[cfg(test)]

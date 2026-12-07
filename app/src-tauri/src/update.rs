@@ -18,6 +18,9 @@ pub enum State {
     Downloading(Option<u8>),
     /// Downloaded and verified; HyperMe restarts into it.
     Installing,
+    /// Installed, but the restart into it was cancelled (#375, AC-8): it applies on the next
+    /// start.
+    Installed,
     /// The check or the install failed; the reason is short and never holds a key.
     Failed(String),
 }
@@ -50,6 +53,10 @@ pub fn line(state: &State) -> Line {
         State::Downloading(Some(percent)) => (format!("Downloading update… {percent}%"), false),
         State::Downloading(None) => ("Downloading update…".to_owned(), false),
         State::Installing => ("Installing update…".to_owned(), false),
+        State::Installed => (
+            "Update installed: it applies on the next start".to_owned(),
+            false,
+        ),
         State::Failed(why) => (format!("Update failed: {why}. Try again"), true),
     };
     Line { text, enabled }
@@ -60,7 +67,9 @@ pub fn on_click(state: &State) -> Action {
     match state {
         State::Idle | State::UpToDate | State::Failed(_) => Action::Check,
         State::Available(_) => Action::Install,
-        State::Checking | State::Downloading(_) | State::Installing => Action::Nothing,
+        State::Checking | State::Downloading(_) | State::Installing | State::Installed => {
+            Action::Nothing
+        }
     }
 }
 
@@ -136,6 +145,17 @@ mod tests {
         let failed = State::Failed("no network".into());
         assert_eq!(line(&failed).text, "Update failed: no network. Try again");
         assert_eq!(on_click(&failed), Action::Check);
+    }
+
+    /// #375, AC-8 (owner, 7 December 2026: "if you cancel, the update waits for the next quit"):
+    /// an installed update whose restart was cancelled says so, and a click never installs or
+    /// asks again.
+    #[test]
+    fn an_installed_update_waits_for_the_next_start() {
+        let line = line(&State::Installed);
+        assert_eq!(line.text, "Update installed: it applies on the next start");
+        assert!(!line.enabled);
+        assert_eq!(on_click(&State::Installed), Action::Nothing);
     }
 
     #[test]

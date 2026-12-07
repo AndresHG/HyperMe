@@ -430,6 +430,8 @@ mod window {
         dictionary: Option<Box<dyn Dictionary + Send>>,
         /// The page's ground-truth correction differs from the text it opened with (#375).
         correction_changed: bool,
+        /// How the quit History was last asked about ends: a quit or a restart (#375).
+        ending: End,
     }
 
     type State = Mutex<HomeState>;
@@ -581,20 +583,39 @@ mod window {
         }
     }
 
-    /// Quit HyperMe from a menu (#375): at once, or, while Home's correction has changed, after
-    /// History asks to save, discard or cancel (AC-1, AC-2). Home comes forward to ask, even
-    /// hidden or minimised.
-    pub fn quit(app: &AppHandle) {
+    /// How HyperMe ends once History's question is answered (#375): a quit (the menus' Quit), or
+    /// a restart (Settings' Restart, and the restart into an installed update, AC-7, AC-8).
+    #[derive(Clone, Copy, Debug, Default, Serialize, specta::Type)]
+    #[serde(rename_all = "lowercase")]
+    pub enum End {
+        #[default]
+        Quit,
+        Restart,
+    }
+
+    /// Quits or restarts HyperMe (#375): at once, or, while Home's correction has changed, after
+    /// History asks to save, discard or cancel (AC-1, AC-2, AC-7). Home comes forward to ask, even
+    /// hidden or minimised. Only the app's own Quit and Restart come here: the system's quit at
+    /// shutdown or logout never asks (AC-9).
+    pub fn end(app: &AppHandle, how: End) {
         let window = app.get_webview_window(HOME);
         let changed = state(app).correction_changed;
         let (true, Some(window)) = (super::quit_asks(window.is_some(), changed), window) else {
-            app.exit(0);
+            finish(app, how);
             return;
         };
+        state(app).ending = how;
         let _ = app.show();
         let _ = window.unminimize();
         bring_to_front(app);
-        let _ = events::HomeQuit.emit_to(app, HOME);
+        let _ = events::HomeQuit(how).emit_to(app, HOME);
+    }
+
+    fn finish(app: &AppHandle, how: End) {
+        match how {
+            End::Quit => app.exit(0),
+            End::Restart => app.restart(),
+        }
     }
 
     /// #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
@@ -605,11 +626,13 @@ mod window {
         state(&app).correction_changed = changed;
     }
 
-    /// #375, AC-3, AC-4: History's Save (once saved) or Discard ends the quit it asked about.
+    /// #375, AC-3, AC-4, AC-7: History's Save (once saved) or Discard ends HyperMe as asked, by a
+    /// quit or a restart.
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_quit(app: AppHandle) {
-        app.exit(0);
+        let how = state(&app).ending;
+        finish(&app, how);
     }
 
     /// R-2, R-3: the window and its web view are gone; the Dock icon goes too unless another

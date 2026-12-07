@@ -61,6 +61,11 @@
       if (draft.id === opening) draft.id = null;
       if (details === opening) details = null;
       draft.closing = false;
+      // #375, AC-10: a quit that brought History back finds nothing to save: it goes ahead.
+      if (draft.quitting) {
+        draft.quitting = null;
+        void commands.homeQuit();
+      }
     };
     commands
       .homeItem(opening)
@@ -324,6 +329,8 @@
   // Save in the quit question: the save, with its own questions, ends in the quit; a cancel or a
   // failure on the way keeps HyperMe running (AC-3).
   let quitAfterSave = false;
+  // The question's words: a restart (Settings' Restart, an installed update) or a quit (AC-7).
+  let restarting = $state(false);
 
   function leave(exit: Exit) {
     if (asking !== null || agreeFor !== null || noTextFor !== null) return;
@@ -354,7 +361,7 @@
   async function keepEditing() {
     asking = null;
     draft.closing = false;
-    draft.quitting = false;
+    draft.quitting = null;
     quitAfterSave = false;
     await tick();
     detailsView?.focusEditor();
@@ -365,15 +372,17 @@
     const exit = asking === 'quit' ? 'quit' : draft.closing ? 'window' : asking;
     asking = null;
     draft.closing = false;
-    draft.quitting = false;
+    draft.quitting = null;
     if (exit) finish(exit);
   }
 
   function saveAndQuit() {
     asking = null;
-    draft.quitting = false;
+    draft.quitting = null;
+    // A save (⌘↵) that finished meanwhile left nothing to save: HyperMe ends now.
+    if (!changed() || draft.id === null) return void commands.homeQuit();
     quitAfterSave = true;
-    if (details !== null) sendCorrect(details, false);
+    sendCorrect(draft.id, false);
   }
 
   // Quit with a changed correction (draft.svelte.ts, #375, AC-2): its question replaces any other.
@@ -383,6 +392,7 @@
     agreeFor = null;
     noTextFor = null;
     closeSettings();
+    restarting = draft.quitting === 'restart';
     asking = 'quit';
   });
 
@@ -602,10 +612,10 @@
   </div>
 </Sheet>
 
-<Sheet bind:open={() => asking !== null, (open) => !open && keepEditing()} label={asking === 'quit' ? 'Save before quitting' : 'Discard correction'} size="alert">
+<Sheet bind:open={() => asking !== null, (open) => !open && keepEditing()} label={asking === 'quit' ? (restarting ? 'Save before restarting' : 'Save before quitting') : 'Discard correction'} size="alert">
   {#if asking === 'quit'}
     <div class="agree" id="quit">
-      <h2>Save your correction before quitting?</h2>
+      <h2>Save your correction before {restarting ? 'restarting' : 'quitting'}?</h2>
       <p>The text you changed is not saved as ground truth yet.</p>
       <div class="buttons">
         <Button onclick={keepEditing}>Cancel</Button>

@@ -4,7 +4,7 @@
 // and closing the window asks first, through Tauri's own close-requested event. Quitting asks
 // too (#375): Rust knows from here whether the correction has changed, and asks History only then.
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { commands, on } from '../lib/ipc';
+import { commands, on, type End } from '../lib/ipc';
 import { stateOf } from './rows.svelte';
 
 export const draft = $state<{
@@ -12,11 +12,11 @@ export const draft = $state<{
   id: number | null;
   /** A close of the window waits for History's Discard question. */
   closing: boolean;
-  /** A quit of HyperMe waits for History's question (#375). */
-  quitting: boolean;
+  /** A quit or restart of HyperMe waits for History's question (#375). */
+  quitting: End | null;
   /** A save is on its way: a second ⌘↵, even from History opened again, waits. */
   saving: boolean;
-}>({ id: null, closing: false, quitting: false, saving: false });
+}>({ id: null, closing: false, quitting: null, saving: false });
 
 /** Whether the open correction differs from the text it opened with. */
 export function changed(): boolean {
@@ -35,9 +35,12 @@ function toHistory() {
   if (location.hash.replace(/^#/, '').split('/')[0] !== 'history') location.hash = 'history';
 }
 
-// Rust sends a quit here only while the correction has changed (#375, AC-2).
-void on('home://quit', () => {
-  draft.quitting = true;
+// Rust sends a quit or restart here only while it thinks the correction has changed (#375, AC-2,
+// AC-7). Its answer can lag behind a save that just finished: with nothing changed here, HyperMe
+// ends at once (AC-10).
+void on('home://quit', (how) => {
+  if (!changed()) return void commands.homeQuit();
+  draft.quitting = how;
   toHistory();
 });
 
