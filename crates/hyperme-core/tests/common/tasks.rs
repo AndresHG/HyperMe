@@ -111,7 +111,10 @@ impl TaskStore for MemoryTaskStore {
         day: time::Date,
     ) -> Result<bool, TaskError> {
         self.with(|tasks| {
-            let task = find(tasks, id)?;
+            // A missing id reopens nothing, as in the SQLite store.
+            let Ok(task) = find(tasks, id) else {
+                return Ok(false);
+            };
             if task.status == Status::Open || task.finished_at.is_some_and(|f| f >= changed_at) {
                 return Ok(false);
             }

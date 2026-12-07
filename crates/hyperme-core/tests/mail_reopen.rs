@@ -7,6 +7,7 @@ mod tasks_store;
 
 use std::sync::Mutex;
 
+use hyperme_core::brief;
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::registry::Pull;
@@ -109,12 +110,18 @@ async fn a_thread_that_waits_again_after_his_reply_reopens_as_new() {
     let task = reply_task(&tasks).await;
     assert_eq!(task.status, Status::Open);
     assert_eq!(task.finished_at, None);
-    assert_eq!(
-        task.created_at,
-        ms(later),
-        "arrives at this sync, so Today counts it as new"
-    );
+    assert_eq!(task.created_at, ms(later), "arrives at this sync");
     assert_eq!(task.arrived_day, start().date());
+    // Today counts it as new even after he looked at Today before it closed: the mark lights.
+    let now = brief::Now {
+        today: start().date(),
+        day_began_ms: ms(start()),
+        rules: Default::default(),
+        morning_shown_ms: None,
+        today_seen_ms: Some(ms(start() + Duration::minutes(40))),
+    };
+    let view = brief::today(&[task], &now);
+    assert!(view.lines.iter().any(|l| l.new), "{view:?}");
 }
 
 /// AC-2: he closed the Reply task in HyperMe while the thread still waited; with nothing newer
