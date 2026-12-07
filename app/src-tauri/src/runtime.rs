@@ -2913,9 +2913,19 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             // Only on an empty panel or over its own writing state (spec 577 R-7c, A5, W1).
             // Refused after all (a key-down or another card came in between): parked again,
             // edits kept (second review of PR 568).
-            let free = |shared: &Shared| match shared.card.card() {
-                None => shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND),
-                Some(_) => writing_shown(shared),
+            // And only while it is still this restore: one consumed in the gap (`take_step`,
+            // `draft_asked`, the switch off) shows nothing, so no card is left without its step.
+            let free = |shared: &Shared| {
+                shared
+                    .restoring
+                    .as_ref()
+                    .is_some_and(|(restoring, _)| *restoring == serial)
+                    && match shared.card.card() {
+                        None => {
+                            shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
+                        }
+                        Some(_) => writing_shown(shared),
+                    }
             };
             let shown = show_card_as(app, card, false, false, None, free) == CardFate::Shown;
             let refused = {

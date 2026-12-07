@@ -842,6 +842,9 @@ mod tests {
             .find("shared.restoring = Some(")
             .expect("kept as restoring");
         assert!(armed < kept && !restore[armed..kept].contains("lock("));
+        // Its show needs the restore still to be this one, so a consumed one shows nothing.
+        let squash = |text: &str| text.split_whitespace().collect::<String>();
+        assert!(squash(restore).contains(".is_some_and(|(restoring,_)|*restoring==serial)"));
     }
 
     /// Spec 577 AC-14 (R-15b, R-15c): closing "Writing a draft…" cancels its write and drops a
