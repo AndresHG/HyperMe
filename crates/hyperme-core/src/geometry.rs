@@ -577,9 +577,37 @@ pub fn sheet(place: Place, area: Rect, saved: Size) -> Sheet {
     }
 }
 
+/// Where the grip of a `size` sheet for a bubble at `place` would be if the sheet never slid
+/// (#494, slice 3b): the point `resize` measures the size from. At the grip press, the caller
+/// takes the pointer's offset from it (`grip_anchor - pointer`) and adds that offset to every
+/// pointer it passes to `resize`, so a sheet that opened already slid does not jump at the first
+/// move. For a sheet that did not slide it is the grip itself, and the offset is only where in
+/// the grip the press landed. `size` is the sheet's opened frame size (the saved size as
+/// `fitted` fits it, `sheet(..).frame.size()`), not the saved size itself.
+pub fn grip_anchor(place: Place, area: Rect, size: Size) -> Point {
+    let l = layout(place, area);
+    let f = frame_in(Layout { slides: false, ..l }, area, size);
+    match opposite(l.fixed) {
+        Corner::TopLeft => Point { x: f.x, y: f.y },
+        Corner::TopRight => Point {
+            x: f.right(),
+            y: f.y,
+        },
+        Corner::BottomLeft => Point {
+            x: f.x,
+            y: f.bottom(),
+        },
+        Corner::BottomRight => Point {
+            x: f.right(),
+            y: f.bottom(),
+        },
+    }
+}
+
 /// The sheet while its grip is dragged to `pointer` (R-38, R-39). Stateless: for a sheet that
 /// opened already slid (a saved size wider than its leaning side), the caller passes the pointer
-/// offset from the unslid grip, taken at the press (slice 3b), or the first move would narrow it. The corner beside the bubble
+/// plus its offset from [`grip_anchor`], taken at the press (slice 3b), or the first move would
+/// narrow it. The corner beside the bubble
 /// stays put and the grip's corner follows the pointer until a limit stops it; straight above
 /// or below, a sheet that reaches the margin on its leaning side slides the other way. A centred
 /// sheet (the bottom centre) keeps its middle above the bubble and grows evenly both ways.
@@ -1466,6 +1494,94 @@ mod tests {
             assert_close(grip_point(s).y, g.y + dy, "grip y");
             assert_eq!(sheet(place, area, s.frame.size()), s, "reopens where left");
         }
+    }
+
+    /// #494 (slice 3b): a sheet that opened already slid (a saved 1600 × 900 beside a bubble right
+    /// of the bottom centre of the 1512 pt laptop, wider than its leaning side) does not jump at
+    /// the first grip move. The press takes the pointer's offset from the unslid grip
+    /// (`grip_anchor`); a 1 pt move then changes the frame by 1 pt, and it reopens at that frame.
+    #[test]
+    fn a_sheet_opened_slid_moves_one_point_for_a_one_point_grip_move() {
+        let area = LAPTOP;
+        let place = drop_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
+        let open = sheet(place, area, size(1600.0, 900.0));
+        assert_eq!(open.grip, Corner::TopLeft);
+        let press = grip_point(open);
+        assert_close(press.x, area.x + MARGIN, "opened slid to the margin");
+        let anchor = grip_anchor(place, area, open.frame.size());
+        assert!(
+            anchor.x < press.x,
+            "the unslid grip is off screen: {anchor:?}"
+        );
+        let offset = pt(anchor.x - press.x, anchor.y - press.y);
+        let at = |p: Point| resize(place, area, pt(p.x + offset.x, p.y + offset.y));
+
+        // Pressed and not moved: the same frame.
+        assert_eq!(at(press).frame, open.frame);
+        // 1 pt in and 1 pt down: the sheet is 1 pt narrower and 1 pt shorter, no jump.
+        let moved = at(pt(press.x + 1.0, press.y + 1.0));
+        assert_close(moved.frame.width, open.frame.width - 1.0, "width");
+        assert_close(moved.frame.height, open.frame.height - 1.0, "height");
+        assert_close(moved.frame.x, open.frame.x, "still at the margin");
+        assert_close(moved.frame.right(), open.frame.right() - 1.0, "far edge");
+        assert_close(
+            moved.frame.bottom(),
+            open.frame.bottom(),
+            "bottom beside the bubble",
+        );
+        assert_eq!(
+            sheet(place, area, moved.frame.size()),
+            moved,
+            "reopens where left"
+        );
+
+        // Without the offset the first move would narrow it by the slide (the bug).
+        let jumped = resize(place, area, pt(press.x + 1.0, press.y + 1.0));
+        assert!(open.frame.width - jumped.frame.width > 400.0, "{jumped:?}");
+    }
+
+    /// #494: an unslid sheet's grip is its anchor, so the offset is zero and nothing changes for
+    /// the sheets that never slide; a centred one (the bottom centre) keeps its middle.
+    #[test]
+    fn an_unslid_sheets_grip_anchor_is_its_grip() {
+        for area in AC4_AREAS {
+            for place in places(area) {
+                let open = sheet(place, area, SHEET_DEFAULT);
+                let anchor = grip_anchor(place, area, open.frame.size());
+                let g = grip_point(open);
+                assert_close(anchor.x, g.x, "x");
+                assert_close(anchor.y, g.y, "y");
+            }
+        }
+    }
+
+    /// #494: a grip dragged across the point where the sheet starts to slide, from `lo + 1` to
+    /// `lo - 1` in quarter points, moves the far edge continuously: a quarter point per step,
+    /// first by widening, then by sliding along the edge.
+    #[test]
+    fn the_far_edge_moves_continuously_as_the_sheet_starts_to_slide() {
+        let area = LAPTOP;
+        let place = drop_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
+        let lo = area.x + MARGIN;
+        let y = 300.0;
+        let mut last = resize(place, area, pt(lo + 1.0, y)).frame;
+        let mut x = lo + 1.0;
+        while x > lo - 1.0 {
+            x -= 0.25;
+            let f = resize(place, area, pt(x, y)).frame;
+            assert_close(f.width - last.width, 0.25, "widens a quarter point");
+            let far = f.right() - last.right();
+            let near = last.x - f.x;
+            assert_close(far + near, 0.25, "one edge moves a quarter point");
+            assert!(f.x >= lo - 1e-9, "{f:?}");
+            last = f;
+        }
+        assert_close(last.x, lo, "slid");
+        assert_close(
+            last.right(),
+            place.cell().right() + 1.0,
+            "far edge past the bubble",
+        );
     }
 
     /// AC-18: the size let go reopens at the same frame; the default is 420 by 520 (R-40).

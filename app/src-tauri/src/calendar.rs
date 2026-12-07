@@ -484,6 +484,7 @@ pub fn error_kind(error: &SyncError) -> &'static str {
         SyncError::SignInAgain => "sign-in",
         SyncError::NeedsUser(_) => "approval",
         SyncError::ScopeMissing(_) => "scope",
+        SyncError::NotFound => "not found",
         SyncError::Failed(reason) if reason == TOOK_TOO_LONG => "timeout",
         error if looks_offline(error) => "offline",
         SyncError::Failed(reason) if reason.ends_with("answered with an error") => "server error",

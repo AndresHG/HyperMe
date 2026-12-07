@@ -840,7 +840,6 @@ async fn forward_audio(
 ) {
     let mut last = Instant::now() - LEVEL_EVERY;
     let mut bubble = crate::native_bubble::LevelGate::default();
-    let native = crate::native_bubble::mac::active();
     while let Some(event) = frames.recv().await {
         if let Event::Audio(frame) = &event
             && last.elapsed() >= LEVEL_EVERY
@@ -854,7 +853,8 @@ async fn forward_audio(
             }
             // Spec 391: the same number to the native bubble, only once it listens (after the
             // Recording status, so never on the key-down path), at most 30 a second.
-            if native {
+            // Read each time: Hyper may be built after launch (#602).
+            if crate::native_bubble::mac::active() {
                 bubble_level(&app, &mut bubble, level);
             }
         }
@@ -883,6 +883,9 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 keys_back.then_some(shared.generation),
             )
         });
+        if status == Status::Idle {
+            crate::native_bubble::mac::dictation_ended(&app);
+        }
         let idle_box = idle_box.map(|(target, keys_back)| {
             let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
             // Esc in the box during its dictation: the sheet's keys come back now.
@@ -2412,6 +2415,16 @@ fn shadow(app: &AppHandle, on: bool) {
     });
 }
 
+/// The native bubble was built after launch (#602, no screen until then): a panel at rest on the
+/// bead settles again, so the bead goes and Hyper is the one bubble (R-45). Anything else on the
+/// panel (a dictation, a card) is left alone; it settles the same way when it ends.
+pub(crate) fn bubble_built(app: &AppHandle) {
+    settle_when(app, |shared| match &shared.view {
+        Some(view) => view.kind == "idle",
+        None => shared.card.card().is_none(),
+    });
+}
+
 /// After a state: the bead when "Show while idle" is on, otherwise hidden. With the native bubble
 /// (spec 391) the pill's panel is ordered out at rest: the bubble draws itself.
 fn settle(app: &AppHandle) {
@@ -2802,20 +2815,79 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     hold_sheet_keys(app, generation);
 }
 
-/// Gives the keyboard back to the app in front: the panel is ordered out and, while something
-/// shows on it, straight back in, now unable to become key. The app was never activated, so the
-/// window server hands key status back to its window, with its selection and cursor as they were.
+/// Gives the keyboard back to the app in front: the key window, now unable to become key again,
+/// is ordered out. The app was never activated, so the window server hands key status back to its
+/// window, with its selection and cursor as they were. While something shows, that window is an
+/// unseen one that took key status from the panel, so the sheet never flashes (issue 606).
 fn give_keyboard_back(app: &AppHandle) {
     on_panel(app, |panel| {
-        if panel_may_become_key() {
-            return;
-        }
-        panel.hide();
-        // Back in as `sync_panel` would leave it (the empty panel stays beside the native
-        // bubble, R-52), so the outcome does not depend on a sync queued after this one.
+        let window: &tauri_nspanel::NSWindow = panel.as_panel();
         let showing = PANEL_SHOWING.load(Ordering::SeqCst);
-        let native = crate::native_bubble::mac::active();
-        pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+        match pill::key_back(panel_may_become_key(), window.isKeyWindow(), showing) {
+            pill::KeyBack::Nothing => {}
+            pill::KeyBack::PassOn => pass_key_on(),
+            pill::KeyBack::Reorder => {
+                panel.hide();
+                // Back in as `sync_panel` would leave it (the empty panel stays beside the
+                // native bubble, R-52), so the outcome does not depend on a sync queued after
+                // this one.
+                let native = crate::native_bubble::mac::active();
+                pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+            }
+        }
+    });
+}
+
+thread_local! {
+    /// The unseen window `pass_key_on` uses, made once on the main thread.
+    static KEY_CATCHER: std::cell::OnceCell<
+        tauri_nspanel::objc2::rc::Retained<tauri_nspanel::NSPanel>,
+    > = const { std::cell::OnceCell::new() };
+}
+
+/// Main thread only (AppKit). An invisible non-activating panel takes key status from the pill's
+/// panel and is ordered out at once, so the window server hands it on to the app in front, as it
+/// does when the pill's own panel is ordered out, without the pill's panel leaving the screen.
+fn pass_key_on() {
+    use tauri_nspanel::objc2::{MainThreadMarker, MainThreadOnly};
+    use tauri_nspanel::objc2_app_kit::{
+        NSBackingStoreType, NSWindowCollectionBehavior, NSWindowStyleMask,
+    };
+    use tauri_nspanel::{NSPanel, NSPoint, NSRect, NSSize};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    KEY_CATCHER.with(|cell| {
+        let catcher = cell.get_or_init(|| {
+            let catcher = NSPanel::initWithContentRect_styleMask_backing_defer(
+                NSPanel::alloc(mtm),
+                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
+                // Titled, so it may become key; non-activating, so HyperMe stays inactive; a
+                // utility panel, so Stage Manager does not count it as one of HyperMe's windows.
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::NonactivatingPanel
+                    | NSWindowStyleMask::UtilityWindow,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            catcher.setAlphaValue(0.0);
+            catcher.setIgnoresMouseEvents(true);
+            catcher.setHasShadow(false);
+            catcher.setHidesOnDeactivate(false);
+            catcher.setExcludedFromWindowsMenu(true);
+            // As the pill's panel: on the current Space and over full-screen apps, so ordering
+            // it in never switches Spaces.
+            catcher.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            catcher
+        });
+        catcher.orderFrontRegardless();
+        catcher.makeKeyWindow();
+        catcher.orderOut(None);
     });
 }
 

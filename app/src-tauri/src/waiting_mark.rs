@@ -127,6 +127,13 @@ fn send(app: &AppHandle, sends: Sends) {
     crate::native_bubble::mac::send_mark(app, sends);
 }
 
+/// Sends the native bubble the whole mark as it stands, for a bubble built after launch (#602):
+/// the sends made before it existed went nowhere.
+pub fn resend(app: &AppHandle) {
+    let mark = lock(&MARK);
+    crate::native_bubble::mac::send_mark(app, mark.current());
+}
+
 /// Whether the mark is on, which Home's sidebar dot shows (AC-12): anything unseen remains.
 pub fn on() -> bool {
     lock(&MARK).on()

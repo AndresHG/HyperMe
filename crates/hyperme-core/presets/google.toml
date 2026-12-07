@@ -113,11 +113,13 @@ into = "events"
 # are fetched only on demand, never stored (R-18). search_threads answers {threads: [Thread],
 # ...}; a Thread has id and messages, a Message subject, sender, snippet, internalDate and
 # labelIds. Threads that need the user's approval are held back (omittedContent,
-# DATA_PROTECTION_POLICY) until the user approves the pull once (specs/166).
+# DATA_PROTECTION_POLICY) until the user approves the pull once (specs/166). The view is
+# THREAD_VIEW_MINIMAL: THREAD_VIEW_METADATA_ONLY sends no subject and no snippet, so every task
+# read "Reply: (no subject)" (live probe of the key names, 6 December 2026).
 [[pull]]
 server = "gmail"
 tool = "search_threads"
-args = { query = "in:inbox newer_than:7d -category:promotions -category:social -category:updates -category:forums", view = "THREAD_VIEW_METADATA_ONLY" }
+args = { query = "in:inbox newer_than:7d -category:promotions -category:social -category:updates -category:forums", view = "THREAD_VIEW_MINIMAL" }
 keep = ["id", "messages[].subject", "messages[].sender", "messages[].snippet", "messages[].internalDate", "messages[].labelIds"]
 list = "threads"
 fields = { id = "id", subject = "messages.0.subject", sender = "messages.-1.sender", snippet = "messages.-1.snippet", date = "messages.-1.internalDate|messages.-1.date", labels = "messages.-1.labelIds", last_labels = "messages.-1.labelIds" }
@@ -127,6 +129,14 @@ link = "https://mail.google.com/mail/#all/{id}"
 body_tool = "get_thread"
 body_arg = "threadId"
 body_path = "messages.-1.plaintextBody"
+# Issue #608: an open Reply task whose thread this search did not return (older pages, or gone)
+# is read with get_thread and the thread read below, about once every 8.5 hours, a few per pull.
+# Drafts are left out. Any message in the inbox: it takes the real subject and stays open; every
+# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Anything
+# unclear or failed leaves it for a later pull.
+inbox_label = "INBOX"
+gone_labels = ["TRASH"]
+skip_labels = ["DRAFT"]
 mirror = true
 into = "mail"
 

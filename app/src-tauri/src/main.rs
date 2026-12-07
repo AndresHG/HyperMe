@@ -223,26 +223,26 @@ fn main() {
             pill(app.handle())?;
             // Spec 391: the native bubble, before the runtime first settles the pill (so the page
             // never draws the bead beside it).
+            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only: now, or
+            // once a screen appears when there is none at launch (#602).
             #[cfg(target_os = "macos")]
             {
-                let config = runtime::config(app.handle()).ok();
-                native_bubble::mac::install(
-                    app.handle(),
-                    config
-                        .as_deref()
-                        .is_none_or(|c| c.dictation.show_while_idle),
-                );
-            }
-            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only.
-            #[cfg(target_os = "macos")]
-            if native_bubble::mac::active() {
-                add_reset_position(app.handle(), &menu.menu)?;
+                let reset_menu = menu.menu.clone();
+                native_bubble::mac::install(app.handle(), move |app| {
+                    if let Err(e) = add_reset_position(app, &reset_menu) {
+                        tracing::warn!("could not add Reset position: {e}");
+                    }
+                });
             }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             migrated.log();
+            #[cfg(target_os = "macos")]
+            if native_bubble::mac::waiting() {
+                tracing::info!("no screen to place Hyper on yet: waiting for one (#602)");
+            }
             // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
             // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
             #[cfg(all(target_os = "macos", debug_assertions))]

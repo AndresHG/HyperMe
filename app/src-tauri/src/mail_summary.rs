@@ -712,7 +712,7 @@ pub fn read_failure(error: hyperme_core::sync::SyncError, label: &str) -> String
             format!("Nothing was read: {}", state.words().to_lowercase()),
         ),
         SyncError::SignInAgain => ("sign_in_again", format!("Sign in again to {label}")),
-        SyncError::Failed(_) | SyncError::ScopeMissing(_) => {
+        SyncError::Failed(_) | SyncError::ScopeMissing(_) | SyncError::NotFound => {
             ("read", "Couldn't read the thread".to_owned())
         }
     };

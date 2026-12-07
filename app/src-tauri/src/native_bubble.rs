@@ -320,6 +320,73 @@ pub fn reset(screens: &Screens, busy: bool) -> Action {
     }
 }
 
+/// Where building Hyper stands (#602). With no screen at launch (every display asleep) it waits
+/// for one; a panel that cannot be made leaves the pill's bead for good (R-45).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Build {
+    Waiting,
+    Built,
+    Bead,
+}
+
+/// What one try at building Hyper found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tried {
+    /// No screen to place it on yet.
+    NoScreens,
+    /// The Swift panel could not be made.
+    NoPanel,
+    Made,
+}
+
+impl Build {
+    pub fn after(tried: Tried) -> Build {
+        match tried {
+            Tried::NoScreens => Build::Waiting,
+            Tried::NoPanel => Build::Bead,
+            Tried::Made => Build::Built,
+        }
+    }
+}
+
+/// Why a try at building Hyper runs while it waits for a screen (#602).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// A screen change or a wake, or the end of a dictation that put a try off.
+    Notified,
+    /// The one delayed try after a notified try that still found no screen.
+    Retry,
+}
+
+/// What a screen appearing does while building stands at `build`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Built or fallen back for good: nothing, so there is never a second panel (AC-3).
+    Ignore,
+    /// A dictation runs: the try waits for its end, so the dictation is never left half on the
+    /// pill and half on a Hyper that missed its statuses.
+    AfterDictation,
+    Try,
+}
+
+pub fn on_screen_change(build: Build, busy: bool) -> Next {
+    match build {
+        Build::Built | Build::Bead => Next::Ignore,
+        Build::Waiting if busy => Next::AfterDictation,
+        Build::Waiting => Next::Try,
+    }
+}
+
+/// How long after a notified try that found no screen the one retry comes: the display list can
+/// lag the wake notifications (second review of PR 605).
+pub const RETRY_AFTER: Duration = Duration::from_secs(2);
+
+/// Whether a try is followed by one delayed retry: only a notified try that found no screen, so a
+/// retry never schedules another and nothing polls.
+pub fn retries_later(tried: Tried, cause: Cause) -> bool {
+    tried == Tried::NoScreens && cause == Cause::Notified
+}
+
 /// Whether an action moves the bubble, so an open sheet, which opened beside the old place, is
 /// closed first (review of PR 456). A drag already closed it at its start.
 pub fn moves(action: &Action) -> bool {
@@ -382,16 +449,29 @@ pub mod mac {
 
     use hyperme_platform::native_bubble::macos::NativeBubble;
     use hyperme_platform::native_bubble::{Bubble, Event};
+    use hyperme_platform::presence::Observers;
     use tauri::AppHandle;
 
-    use super::{Action, Screens, Spot};
+    use super::{Action, Build, Cause, Next, Screens, Spot, Tried};
     use crate::bubble_place::{self, Dock, DockSide, Places};
     use hyperme_core::geometry::Rect;
 
     thread_local! {
         /// The bubble, on the main thread only (it holds a `MainThreadMarker`).
         static NATIVE: Cell<Option<NativeBubble>> = const { Cell::new(None) };
+        /// Where building the bubble stands (#602), on the main thread only.
+        static BUILD: Cell<Build> = const { Cell::new(Build::Waiting) };
+        /// The screen watch while the bubble waits for a screen (#602).
+        static WATCH: Cell<Option<Observers>> = const { Cell::new(None) };
+        /// A try at building the bubble is under way (#602).
+        static BUILDING: Cell<bool> = const { Cell::new(false) };
+        /// What runs once the bubble is built (#602): "Reset position" in the menu.
+        static WITH_BUBBLE: Cell<Option<WithBubble>> = const { Cell::new(None) };
     }
+    /// What runs once the bubble is built.
+    type WithBubble = Box<dyn FnOnce(&AppHandle)>;
+    /// A screen appeared during a dictation: the try waits for its end (#602).
+    static AFTER_DICTATION: AtomicBool = AtomicBool::new(false);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static SHOWN: AtomicBool = AtomicBool::new(false);
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
@@ -442,15 +522,119 @@ pub mod mac {
 
     /// Creates the bubble at the place saved for this screen arrangement or else the bottom
     /// centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on
-    /// the main thread, before the runtime first settles the pill. If it cannot be created, the
-    /// pill's page draws the bead instead, as on Linux and Windows (R-45).
-    pub fn install(app: &AppHandle, show: bool) {
-        let Some(screens) = screens(app) else {
+    /// the main thread, before the runtime first settles the pill. If the panel cannot be made,
+    /// the pill's page draws the bead instead, as on Linux and Windows (R-45). With no screen yet
+    /// (every display asleep at launch, #602) it waits, and builds the bubble when a screen
+    /// appears. `with_bubble` runs once, on the main thread, when the bubble is built, now or
+    /// later: what needs the bubble, such as "Reset position" in the menu.
+    pub fn install(app: &AppHandle, with_bubble: impl FnOnce(&AppHandle) + 'static) {
+        WITH_BUBBLE.with(|cell| cell.set(Some(Box::new(with_bubble))));
+        let build = Build::after(try_build(app));
+        BUILD.with(|cell| cell.set(build));
+        match build {
+            Build::Built => run_with_bubble(app),
+            Build::Bead => {}
+            Build::Waiting => {
+                let app = app.clone();
+                let watch = hyperme_platform::presence::watch_screens(move || {
+                    screen_changed(&app, Cause::Notified)
+                });
+                WATCH.with(|cell| cell.set(Some(watch)));
+            }
+        }
+    }
+
+    /// Whether the bubble waits for a screen (#602), for the log once it is installed. Main
+    /// thread.
+    pub fn waiting() -> bool {
+        BUILD.with(Cell::get) == Build::Waiting
+    }
+
+    fn run_with_bubble(app: &AppHandle) {
+        if let Some(f) = WITH_BUBBLE.with(Cell::take) {
+            f(app);
+        }
+    }
+
+    /// A screen may have appeared (#602): builds the bubble while it waits, on the main thread.
+    fn screen_changed(app: &AppHandle, cause: Cause) {
+        // Never two tries at once, should AppKit post a watched notification inline while the
+        // panel is made (second review of PR 605).
+        if BUILDING.with(Cell::get) {
             return;
+        }
+        let busy = crate::runtime::bubble_now(app).busy;
+        match super::on_screen_change(BUILD.with(Cell::get), busy) {
+            Next::Ignore => return,
+            Next::AfterDictation => {
+                AFTER_DICTATION.store(true, Ordering::SeqCst);
+                // The dictation may have ended between the read of `busy` and the store, its
+                // `dictation_ended` finding nothing to do: then the try runs now (review of
+                // 149cd81).
+                if crate::runtime::bubble_now(app).busy
+                    || !AFTER_DICTATION.swap(false, Ordering::SeqCst)
+                {
+                    return;
+                }
+            }
+            Next::Try => {}
+        }
+        BUILDING.with(|cell| cell.set(true));
+        let tried = try_build(app);
+        BUILDING.with(|cell| cell.set(false));
+        let build = Build::after(tried);
+        BUILD.with(|cell| cell.set(build));
+        if super::retries_later(tried, cause) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(super::RETRY_AFTER).await;
+                let handle = app.clone();
+                let _ = handle.run_on_main_thread(move || screen_changed(&app, Cause::Retry));
+            });
+        }
+        if build == Build::Waiting {
+            return;
+        }
+        // Built or fallen back for good: nothing more to watch. Dropped on a later turn of the
+        // main thread, outside the notification's block; `run_on_main_thread` runs at once when
+        // called on the main thread, so it is called from a task.
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = handle.run_on_main_thread(|| drop(WATCH.with(Cell::take)));
+        });
+        if build == Build::Built {
+            tracing::info!("a screen appeared: Hyper built");
+            run_with_bubble(app);
+            crate::runtime::bubble_built(app);
+            crate::waiting_mark::resend(app);
+        }
+    }
+
+    /// The dictation ended (its Idle status): a try put off by it runs now (#602). Any thread.
+    pub fn dictation_ended(app: &AppHandle) {
+        if AFTER_DICTATION.swap(false, Ordering::SeqCst) {
+            let handle = app.clone();
+            let app = app.clone();
+            let _ = handle.run_on_main_thread(move || screen_changed(&app, Cause::Notified));
+        }
+    }
+
+    /// "Show while idle", as the config has it now (on when it cannot be read).
+    fn show_while_idle(app: &AppHandle) -> bool {
+        crate::runtime::config(app)
+            .ok()
+            .as_deref()
+            .is_none_or(|c| c.dictation.show_while_idle)
+    }
+
+    /// One try at building the bubble, on the main thread.
+    fn try_build(app: &AppHandle) -> Tried {
+        let Some(screens) = screens(app) else {
+            return Tried::NoScreens;
         };
         let places = load_places(app);
         let Some(start) = screens.restored(&places) else {
-            return;
+            return Tried::NoScreens;
         };
         *PLACES
             .lock()
@@ -460,11 +644,11 @@ pub mod mac {
         let Some(bubble) = NativeBubble::create(Box::new(move |event| {
             let _ = tx.send(event);
         })) else {
-            return;
+            return Tried::NoPanel;
         };
         set_spot(start);
         super::command(&Action::Place(start), &bubble, screens.main_height);
-        set_shown(&bubble, show);
+        set_shown(&bubble, show_while_idle(app));
         NATIVE.with(|cell| cell.set(Some(bubble)));
         ACTIVE.store(true, Ordering::Relaxed);
         #[cfg(feature = "gate391")]
@@ -475,6 +659,7 @@ pub mod mac {
                 handle(&app, event);
             }
         });
+        Tried::Made
     }
 
     /// Runs `f` with the bubble, on the main thread only (the dictation's activity, the gate's
@@ -1740,6 +1925,28 @@ mod tests {
             };
             assert!(!frame.overlaps(&cell));
         }
+    }
+
+    /// #602, AC-1 to AC-3: with no screen at launch HyperMe waits, and a screen appearing tries
+    /// again (put off to the end of a dictation that runs); a panel that cannot be made falls
+    /// back to the bead for good (R-45); once built or fallen back, a screen change does nothing,
+    /// so there is never a second panel. A notified try that still finds no screen gets one
+    /// delayed retry, and a retry none, so nothing polls.
+    #[test]
+    fn hyper_waits_for_a_screen_and_is_built_once() {
+        let waiting = Build::after(Tried::NoScreens);
+        assert_eq!(on_screen_change(waiting, false), Next::Try);
+        assert_eq!(on_screen_change(waiting, true), Next::AfterDictation);
+        for done in [Build::after(Tried::Made), Build::after(Tried::NoPanel)] {
+            assert_eq!(on_screen_change(done, false), Next::Ignore, "{done:?}");
+            assert_eq!(on_screen_change(done, true), Next::Ignore, "{done:?}");
+        }
+        assert_eq!(Build::after(Tried::NoPanel), Build::Bead);
+
+        assert!(retries_later(Tried::NoScreens, Cause::Notified));
+        assert!(!retries_later(Tried::NoScreens, Cause::Retry));
+        assert!(!retries_later(Tried::Made, Cause::Notified));
+        assert!(!retries_later(Tried::NoPanel, Cause::Notified));
     }
 
     /// AppKit's flip round-trips.

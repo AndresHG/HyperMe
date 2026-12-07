@@ -76,3 +76,9 @@ was invalid after its retry. Stage 2 took 355 ms at the median (p90 592). The 42
 - Release to card uses one 200 ms speech time, not the owner's trace store.
 - The default Commands model is unchanged (Groq `openai/gpt-oss-20b`, low). It was not in this
   run.
+
+## Stage 2 on OpenAI Decisions (6 December 2026)
+
+Stage 2 alone, on 75 cases left to stage 2 over 3 runs: OpenAI Decisions (`gpt-6-luna`) 222 of 225
+right at 175 / 306 ms p50 / p90, against Groq `openai/gpt-oss-20b` 200 of 225 at 309 / 427 ms.
+Details, the verdict by spec 567 R-30 and the caveats: `2026-12-06-stage2-decisions.md`.
