@@ -2698,9 +2698,20 @@ fn place(app: &AppHandle, width: f64) {
     }
 }
 
-/// `HYPERME_PILL_DEMO=done|error|idle`: shows that pill state at launch, for checking its shape
-/// and shadow by eye or with `scripts/check-corners.swift` (CONTRIBUTING.md).
+/// `HYPERME_PILL_DEMO=done|error|idle|draft`: shows that pill state at launch, for checking its
+/// shape and shadow by eye or with `scripts/check-corners.swift` (CONTRIBUTING.md). `draft` shows
+/// the draft panel's preview with invented words through the card path a Draft uses (its frame,
+/// its place, the key window and hints), with no step armed: no model, connector or network
+/// call, and Save does nothing (spec 577 AC-18's look check).
 pub fn demo(app: &AppHandle, which: &str) {
+    if which == "draft" {
+        show_card(
+            app,
+            pill::Card::Command(crate::mail_draft::demo_view()),
+            false,
+        );
+        return;
+    }
     let (kind, label) = match which {
         "error" => ("error", "Speech service failed"),
         "idle" => ("idle", ""),

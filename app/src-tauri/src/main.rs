@@ -275,7 +275,8 @@ fn main() {
             if let Some(section) = std::env::var_os("HYPERME_OPEN_SETTINGS") {
                 settings::open(app.handle(), &section.to_string_lossy());
             }
-            // `HYPERME_PILL_DEMO=done` shows that pill state once the page has loaded.
+            // `HYPERME_PILL_DEMO=done|error|idle|draft` shows that pill state (or the draft panel's
+            // preview, invented words, nothing saved) once the page has loaded.
             #[cfg(target_os = "macos")]
             if let Ok(which) = std::env::var("HYPERME_PILL_DEMO") {
                 let handle = app.handle().clone();
