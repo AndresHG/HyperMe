@@ -1301,19 +1301,11 @@ pub(crate) fn bubble_moved(app: &AppHandle) {
 fn place_current(app: &AppHandle) {
     let (view, card) = {
         let shared = lock(app);
-        (
-            shared.view.clone(),
-            shared.card.card().map(pill::Card::size),
-        )
+        (shared.view.clone(), shared.card.card().cloned())
     };
     match (view, card) {
-        (Some(view), Some((width, height))) if view.kind == "card" => {
-            if let Some(window) = app.get_webview_window(PILL) {
-                let (x, y) = card_origin(app, (width, height));
-                let _ = window.set_size(Size::Logical(LogicalSize::new(width, height)));
-                let _ = window.set_position(Position::Logical(LogicalPosition::new(x, y)));
-            }
-        }
+        // Spec 577 R-17: a Draft follows Hyper to the sheet's frame at its new place.
+        (Some(view), Some(card)) if view.kind == "card" => place_card(app, &card),
         (Some(view), _) if view.kind != crate::sheet_panel::KIND => {
             place(app, pill::width_for(&view));
         }
@@ -1547,12 +1539,7 @@ fn show_card_as(
     {
         return CardFate::Refused;
     }
-    let (width, height) = card.size();
-    if let Some(window) = app.get_webview_window(PILL) {
-        let (x, y) = card_origin(app, (width, height));
-        let _ = window.set_size(Size::Logical(LogicalSize::new(width, height)));
-        let _ = window.set_position(Position::Logical(LogicalPosition::new(x, y)));
-    }
+    place_card(app, &card);
     let _ = events::Card(card.clone()).emit_to(app, PILL);
     if !update {
         hold_card_keys(app);
@@ -1774,13 +1761,49 @@ pub fn open_answer_thread(app: &AppHandle) -> Option<i64> {
     }
 }
 
-/// Where a card of `size` goes: bottom centre, like the pill; beside the native bubble while it
-/// shows, so it never covers it (spec 391, slice 1; slice 6b's `Alongside` comes later).
+/// Where a pill state of `size` goes ([`pill::frame_beside`]).
 fn card_origin(app: &AppHandle, size: (f64, f64)) -> (f64, f64) {
+    screen(app).map_or((0.0, 0.0), |(place, area)| {
+        let frame = pill::frame_beside(place, area, size);
+        (frame.x, frame.y)
+    })
+}
+
+/// The native bubble's place and its screen's area while it shows; without it, no place and the
+/// main screen's area.
+fn screen(
+    app: &AppHandle,
+) -> Option<(
+    Option<hyperme_core::geometry::Place>,
+    hyperme_core::geometry::Rect,
+)> {
     if let Some(spot) = crate::native_bubble::mac::spot() {
-        return crate::native_bubble::beside(spot, size);
+        return Some((Some(spot.place), spot.area));
     }
-    primary_work_area(app).map_or((0.0, 0.0), |work| geometry::bottom_centre(work, size))
+    primary_work_area(app).map(|a| {
+        (
+            None,
+            hyperme_core::geometry::Rect {
+                x: a.x,
+                y: a.y,
+                width: a.width,
+                height: a.height,
+            },
+        )
+    })
+}
+
+/// Sizes and places the panel for `card` (spec 577 R-1, R-4, R-17): a draft panel state at the
+/// sheet's frame, any other card at its size beside the bubble ([`pill::card_frame`]).
+fn place_card(app: &AppHandle, card: &pill::Card) {
+    let Some((place, area)) = screen(app) else {
+        return;
+    };
+    let frame = pill::card_frame(card, place, area);
+    if let Some(window) = app.get_webview_window(PILL) {
+        let _ = window.set_size(Size::Logical(LogicalSize::new(frame.width, frame.height)));
+        let _ = window.set_position(Position::Logical(LogicalPosition::new(frame.x, frame.y)));
+    }
 }
 
 /// The main screen's usable area in logical points, if it is known.
@@ -3255,23 +3278,10 @@ pub fn touch_sheet(app: &AppHandle) {
 fn place_sheet(app: &AppHandle) {
     // With "Show while idle" off the bubble is hidden and the shortcut opens the sheet where the
     // bubble would rest, at the bottom centre of the main screen (R-6).
-    let Some((place, area)) = crate::native_bubble::mac::spot()
-        .map(|spot| (spot.place, spot.area))
-        .or_else(|| {
-            primary_work_area(app).map(|a| {
-                let area = hyperme_core::geometry::Rect {
-                    x: a.x,
-                    y: a.y,
-                    width: a.width,
-                    height: a.height,
-                };
-                (hyperme_core::geometry::Place::bottom_centre(area), area)
-            })
-        })
-    else {
+    let Some((place, area)) = screen(app) else {
         return;
     };
-    let frame = crate::sheet_panel::frame(place, area);
+    let frame = crate::sheet_panel::frame_for(place, area);
     if let Some(window) = app.get_webview_window(PILL) {
         let _ = window.set_size(Size::Logical(LogicalSize::new(frame.width, frame.height)));
         let _ = window.set_position(Position::Logical(LogicalPosition::new(frame.x, frame.y)));

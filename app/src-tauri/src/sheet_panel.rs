@@ -389,6 +389,12 @@ pub fn frame(place: Place, area: Rect) -> Rect {
     }
 }
 
+/// The sheet's frame with the native bubble at `place`, or, with no bubble on screen (`None`),
+/// where it would rest: the bottom centre of `area` (R-6).
+pub fn frame_for(place: Option<Place>, area: Rect) -> Rect {
+    frame(place.unwrap_or_else(|| Place::bottom_centre(area)), area)
+}
+
 #[cfg(test)]
 mod tests {
     use hyperme_core::geometry::{Edge, Point};

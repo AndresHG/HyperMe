@@ -1282,27 +1282,32 @@ pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bo
 /// The panel's frame for `card` with the native bubble at `place` (`None`: no bubble, so the
 /// sheet goes where the bubble would rest and a card at the bottom centre) on the screen area
 /// `area` (spec 577 R-1, R-4, R-17, R-19): a draft panel state at the quick sheet's frame, any
-/// other card at its size beside the bubble, as `runtime::card_origin` places it.
+/// other card at its size, as [`frame_beside`] places it.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn card_frame(
     card: &Card,
     place: Option<hyperme_core::geometry::Place>,
     area: hyperme_core::geometry::Rect,
 ) -> hyperme_core::geometry::Rect {
-    use hyperme_core::geometry::{Place, Rect};
     if card.sheet_frame() {
-        return crate::sheet_panel::frame(
-            place.unwrap_or_else(|| Place::bottom_centre(area)),
-            area,
-        );
+        crate::sheet_panel::frame_for(place, area)
+    } else {
+        frame_beside(place, area, card.size())
     }
-    let (width, height) = card.size();
+}
+
+/// Where a panel of `size` goes: beside the native bubble at `place` so it never covers it
+/// (spec 391, slice 1), or at the bottom centre of `area` with no bubble on screen, like the pill.
+#[cfg(target_os = "macos")]
+pub fn frame_beside(
+    place: Option<hyperme_core::geometry::Place>,
+    area: hyperme_core::geometry::Rect,
+    size: (f64, f64),
+) -> hyperme_core::geometry::Rect {
     let (x, y) = match place {
-        Some(place) => crate::native_bubble::beside(
-            crate::native_bubble::Spot { place, area },
-            (width, height),
-        ),
+        Some(place) => {
+            crate::native_bubble::beside(crate::native_bubble::Spot { place, area }, size)
+        }
         None => crate::geometry::bottom_centre(
             crate::geometry::Rect {
                 x: area.x,
@@ -1310,14 +1315,14 @@ pub fn card_frame(
                 width: area.width,
                 height: area.height,
             },
-            (width, height),
+            size,
         ),
     };
-    Rect {
+    hyperme_core::geometry::Rect {
         x,
         y,
-        width,
-        height,
+        width: size.0,
+        height: size.1,
     }
 }
 
