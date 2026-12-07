@@ -111,7 +111,12 @@ fn install(app: AppHandle) {
             )
             .await;
         match result {
-            Ok(()) => app.restart(),
+            // #375, AC-8: a changed correction in Home asks first. Cancelled, the installed
+            // update waits for the next start, and the menu says so.
+            Ok(()) => {
+                set(&app, State::Installed, None);
+                crate::home::end(&app, crate::home::End::Restart);
+            }
             Err(e) => set(
                 &app,
                 State::Failed(update::short_reason(&e.to_string())),

@@ -76,6 +76,16 @@ export const commands = {
 	 */
 	homeSaveAudio: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_save_audio", { id }, options),
 	/**
+	 *  #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
+	 *  decides without asking it.
+	 */
+	homeDraftChanged: (changed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_draft_changed", { changed }, options),
+	/**
+	 *  #375, AC-3, AC-4, AC-7: History's Save (once saved) or Discard ends HyperMe as asked, by a
+	 *  quit or a restart.
+	 */
+	homeQuit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("home_quit", undefined, options),
+	/**
 	 *  Correct (R-3 to R-7): saves the sample, then shows the corrected text in the row.
 	 *  Async so the copy runs off the main thread (R-17).
 	 */
@@ -359,7 +369,10 @@ export const commands = {
 	settingsOpened: (options?: InvokeOptions) => __TAURI_INVOKE<void>("settings_opened", undefined, options),
 	/**  The page tells Rust the sheet closed: its × button, Esc, or a click on Home's dimmed page. */
 	settingsClosed: (options?: InvokeOptions) => __TAURI_INVOKE<void>("settings_closed", undefined, options),
-	/**  Restarts HyperMe so saved settings take effect. */
+	/**
+	 *  Restarts HyperMe so saved settings take effect; a changed correction in Home asks first
+	 *  (#375, AC-7).
+	 */
 	appRestart: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_restart", undefined, options),
 	dictionaryView: (options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_view", undefined, options),
 	/**
@@ -618,6 +631,7 @@ export const events = {
 	homeAttention: makeEvent<HomeAttention, HomeAttention>("home://attention"),
 	homeBlockViewed: makeEvent<HomeBlockViewed, HomeBlockViewed>("home://block-viewed"),
 	homeChanged: makeEvent<HomeChanged, HomeChanged>("home://changed"),
+	homeQuit: makeEvent<HomeQuit, HomeQuit>("home://quit"),
 	homeRefresh: makeEvent<HomeRefresh, HomeRefresh>("home://refresh"),
 	homeRetry: makeEvent<HomeRetry_Serialize, HomeRetry_Deserialize>("home://retry"),
 	level: makeEvent<Level, Level>("level"),
@@ -1749,6 +1763,12 @@ export type DraftMark = {
 export type EditText = string;
 
 /**
+ *  How HyperMe ends once History's question is answered (#375): a quit (the menus' Quit), or
+ *  a restart (Settings' Restart, and the restart into an installed update, AC-7, AC-8).
+ */
+export type End = "quit" | "restart";
+
+/**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
  *  link, which shows as text and never opens (R-9, AC-5, AC-10).
  */
@@ -1893,6 +1913,12 @@ export type HomeInfo = {
 	 */
 	dictation_key: string,
 };
+
+/**
+ *  Quit or Restart was chosen while Home's ground-truth correction has changed (#375): History
+ *  asks to save, discard or cancel, then ends HyperMe the way that was chosen.
+ */
+export type HomeQuit = End;
 
 /**  Home reloads a block or a section (R-22). */
 export type HomeRefresh = string;

@@ -117,3 +117,9 @@ pub struct ConnectorApproval(pub crate::approvals::CardView);
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "connector-approval-closed")]
 pub struct ConnectorApprovalClosed(pub u64);
+
+/// Quit or Restart was chosen while Home's ground-truth correction has changed (#375): History
+/// asks to save, discard or cancel, then ends HyperMe the way that was chosen.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "home://quit")]
+pub struct HomeQuit(pub crate::home::End);
