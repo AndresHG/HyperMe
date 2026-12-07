@@ -117,3 +117,9 @@ pub struct ConnectorApproval(pub crate::approvals::CardView);
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "connector-approval-closed")]
 pub struct ConnectorApprovalClosed(pub u64);
+
+/// Quit was chosen while Home's ground-truth correction has changed (#375): History asks to save,
+/// discard or cancel.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "home://quit")]
+pub struct HomeQuit;

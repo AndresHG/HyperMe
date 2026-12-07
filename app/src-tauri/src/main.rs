@@ -400,6 +400,10 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
         .tooltip("HyperMe")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            // #375: a changed correction in Home asks first.
+            #[cfg(target_os = "macos")]
+            "quit" => home::quit(app),
+            #[cfg(not(target_os = "macos"))]
             "quit" => app.exit(0),
             #[cfg(target_os = "macos")]
             lifecycle::CLOSE_WINDOW => lifecycle::close_front_window(app),

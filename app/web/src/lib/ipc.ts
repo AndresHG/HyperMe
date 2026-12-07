@@ -54,6 +54,7 @@ const channels = {
   'home://refresh': events.homeRefresh,
   'home://changed': events.homeChanged,
   'home://retry': events.homeRetry,
+  'home://quit': events.homeQuit,
   'connector-approval': events.connectorApproval,
   'connector-approval-closed': events.connectorApprovalClosed,
 };

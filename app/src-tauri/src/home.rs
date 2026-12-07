@@ -377,6 +377,12 @@ pub fn retry_update(status: &Status) -> Option<RetryUpdate> {
     }
 }
 
+/// #375 (owner, 7 December 2026): Quit asks first only while Home is open with a changed
+/// ground-truth correction; otherwise it ends at once, with no round trip to the page (AC-1).
+pub fn quit_asks(home_open: bool, correction_changed: bool) -> bool {
+    home_open && correction_changed
+}
+
 #[cfg(target_os = "macos")]
 pub use window::*;
 
@@ -422,6 +428,8 @@ mod window {
         /// The personal dictionary, when the app holds one (R-21): the dictionary file (#93,
         /// slice D5). While it is None nothing in Home mentions the dictionary.
         dictionary: Option<Box<dyn Dictionary + Send>>,
+        /// The page's ground-truth correction differs from the text it opened with (#375).
+        correction_changed: bool,
     }
 
     type State = Mutex<HomeState>;
@@ -573,9 +581,42 @@ mod window {
         }
     }
 
+    /// Quit HyperMe from a menu (#375): at once, or, while Home's correction has changed, after
+    /// History asks to save, discard or cancel (AC-1, AC-2). Home comes forward to ask, even
+    /// hidden or minimised.
+    pub fn quit(app: &AppHandle) {
+        let window = app.get_webview_window(HOME);
+        let changed = state(app).correction_changed;
+        let (true, Some(window)) = (super::quit_asks(window.is_some(), changed), window) else {
+            app.exit(0);
+            return;
+        };
+        let _ = app.show();
+        let _ = window.unminimize();
+        bring_to_front(app);
+        let _ = events::HomeQuit.emit_to(app, HOME);
+    }
+
+    /// #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
+    /// decides without asking it.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn home_draft_changed(app: AppHandle, changed: bool) {
+        state(&app).correction_changed = changed;
+    }
+
+    /// #375, AC-3, AC-4: History's Save (once saved) or Discard ends the quit it asked about.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn home_quit(app: AppHandle) {
+        app.exit(0);
+    }
+
     /// R-2, R-3: the window and its web view are gone; the Dock icon goes too unless another
     /// window of the app is still open.
     fn closed(app: &AppHandle) {
+        // The correction went with the page.
+        state(app).correction_changed = false;
         // The Settings sheet is part of Home's page and goes with it (V0.1 redesign).
         crate::settings::sheet_gone();
         // Spec 232, R-14: the Calendar's fetched range goes with the window.
@@ -1162,6 +1203,16 @@ mod window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #375, AC-1, AC-2: Quit asks only while Home is open with a changed correction; with none,
+    /// or with Home closed (the correction goes with the page), it ends at once.
+    #[test]
+    fn quit_asks_only_for_a_changed_correction_in_an_open_home() {
+        assert!(quit_asks(true, true));
+        assert!(!quit_asks(true, false));
+        assert!(!quit_asks(false, false));
+        assert!(!quit_asks(false, true));
+    }
 
     /// AC-4 (R-5, R-21): Home, Chat, History, Commands, Dictionary once a dictionary exists,
     /// and Insights, in order, with their keys; every view is a sidebar item (spec 271, R-7,

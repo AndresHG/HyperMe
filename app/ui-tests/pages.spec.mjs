@@ -521,6 +521,111 @@ test('history-correct-close-window', async ({ page }) => {
   expect(await destroyed()).toBe(1);
 });
 
+// #375, AC-1: Home tells Rust whenever its correction becomes changed or unchanged, so Quit with
+// nothing changed ends at once without asking the page.
+test('history-correct-quit-tells-rust', async ({ page }) => {
+  const told = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_draft_changed').map((c) => c.args.changed));
+  const editor = await startCorrect(page);
+  await expect.poll(told).toEqual([false, true]);
+  await editor.fill('Send the weekly update to the team before lunch.');
+  await expect.poll(told).toEqual([false, true, false]);
+});
+
+// #375, AC-2 to AC-5 (owner, 7 December 2026): Quit with a changed correction asks "Save your
+// correction before quitting?" on top, from any section. Cancel and Esc keep the editor; Discard
+// quits; Save saves as the Save button does, then quits.
+test('history-correct-quit', async ({ page }) => {
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', null));
+  const ask = page.locator('#quit');
+  const editor = await startCorrect(page);
+  // AC-2: from another section, with Settings open, the question comes back to History on top.
+  await page.keyboard.press('Meta+1');
+  await page.keyboard.press('Meta+,');
+  await quit();
+  await expect(ask).toBeVisible();
+  await expect(ask.locator('h2')).toHaveText('Save your correction before quitting?');
+  expect(await page.evaluate(() => location.hash)).toBe('#history');
+  await expect(page.locator('.settings')).toHaveCount(0);
+  await expect(page.locator('.sheet.alert')).toHaveCount(1);
+  await expect(ask.getByRole('button', { name: 'Save' })).toBeFocused();
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
+  // AC-5: Esc and Cancel keep the editor as it was.
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  await expect(editor).toBeFocused();
+  await quit();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  // AC-2: another question steps aside for it.
+  await editor.press('Escape');
+  await expect(page.locator('#discard')).toBeVisible();
+  await quit();
+  await expect(ask).toBeVisible();
+  await expect(page.locator('.sheet.alert')).toHaveCount(1);
+  // AC-3: the first save asks the one-time agreement; Not now cancels the quit.
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#agree')).toBeVisible();
+  await page.locator('#agree').getByRole('button', { name: 'Not now' }).click();
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  expect(await quits()).toBe(0);
+  // Save again, then Keep ground truth: saved as the Save button saves, then HyperMe quits.
+  await quit();
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await page.locator('#agree').getByRole('button', { name: 'Keep ground truth' }).click();
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').at(-1).args.text)).toBe('Send the weekly update to everyone.');
+  expect(await quits()).toBe(1);
+});
+
+// #375, AC-3: an empty box asks "Save as no text?" before the save that quits; Cancel there
+// keeps HyperMe running. A failed save cancels the quit with its message.
+test('history-correct-quit-no-text', async ({ page }) => {
+  await page.addInitScript(() => {
+    let fail = true;
+    window.__mockOverrides = {
+      home_correct: ({ text }) => {
+        if (fail) { fail = false; throw 'Could not save it as ground truth. Your text is still here.'; }
+        return { outcome: 'saved', text: text.trim(), changed: true };
+      },
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const saved = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').length);
+  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', null));
+  const ask = page.locator('#quit');
+  const editor = await startCorrect(page, '  ');
+  await quit();
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#no-text')).toBeVisible();
+  await page.locator('#no-text').getByRole('button', { name: 'Cancel' }).click();
+  await expect(editor).toBeFocused();
+  expect(await saved()).toBe(0);
+  // The save fails: its message shows, the edit stays, nothing quits.
+  await quit();
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await page.locator('#no-text').getByRole('button', { name: 'Save as no text' }).click();
+  await expect(page.locator('#correct-error')).toHaveText('Could not save it as ground truth. Your text is still here.');
+  await expect(editor).toHaveValue('  ');
+  expect(await quits()).toBe(0);
+  // A later save that works does not quit either.
+  await editor.press('Meta+Enter');
+  await page.locator('#no-text').getByRole('button', { name: 'Save as no text' }).click();
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await quits()).toBe(0);
+});
+
+// #375, AC-4: Discard quits without saving.
+test('history-correct-quit-discard', async ({ page }) => {
+  await startCorrect(page);
+  await page.evaluate(() => window.__mockEmit('home://quit', null));
+  await page.locator('#quit').getByRole('button', { name: 'Discard' }).click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_correct');
+});
+
 // #370: a kept correction whose dictation was deleted meanwhile leaves nothing open: History's
 // keys work, and closing the window asks nothing.
 test('history-correct-gone', async ({ page }) => {

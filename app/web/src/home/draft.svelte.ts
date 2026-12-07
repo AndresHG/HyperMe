@@ -1,8 +1,10 @@
 // The one ground-truth correction being edited (#370). Its text lives in its row's state
 // (rows.svelte.ts), which outlives the History page, so a changed correction is only ever dropped
 // by Discard or replaced by a successful save: leaving History keeps it and History reopens it,
-// and closing the window asks first, through Tauri's own close-requested event.
+// and closing the window asks first, through Tauri's own close-requested event. Quitting asks
+// too (#375): Rust knows from here whether the correction has changed, and asks History only then.
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { commands, on } from '../lib/ipc';
 import { stateOf } from './rows.svelte';
 
 export const draft = $state<{
@@ -10,9 +12,11 @@ export const draft = $state<{
   id: number | null;
   /** A close of the window waits for History's Discard question. */
   closing: boolean;
+  /** A quit of HyperMe waits for History's question (#375). */
+  quitting: boolean;
   /** A save is on its way: a second ⌘↵, even from History opened again, waits. */
   saving: boolean;
-}>({ id: null, closing: false, saving: false });
+}>({ id: null, closing: false, quitting: false, saving: false });
 
 /** Whether the open correction differs from the text it opened with. */
 export function changed(): boolean {
@@ -26,15 +30,28 @@ export function closeWindow() {
   void getCurrentWindow().destroy();
 }
 
+/** Brings History up to ask, from any section. */
+function toHistory() {
+  if (location.hash.replace(/^#/, '').split('/')[0] !== 'history') location.hash = 'history';
+}
+
+// Rust sends a quit here only while the correction has changed (#375, AC-2).
+void on('home://quit', () => {
+  draft.quitting = true;
+  toHistory();
+});
+
 // Only while a changed correction is open: otherwise the window closes as it always has.
 $effect.root(() => {
   const dirty = $derived(changed());
+  // #375, AC-1: Rust decides a quit without asking the page.
+  $effect(() => void commands.homeDraftChanged(dirty));
   $effect(() => {
     if (!dirty) return;
     const off = getCurrentWindow().onCloseRequested((e) => {
       e.preventDefault();
       draft.closing = true;
-      if (location.hash.replace(/^#/, '').split('/')[0] !== 'history') location.hash = 'history';
+      toHistory();
     });
     return () => void off.then((f) => f());
   });
