@@ -2507,18 +2507,11 @@ fn change_command_card(app: &AppHandle, serial: u64, change: impl FnOnce(&mut pi
     show_card(app, pill::Card::Command(view), true);
 }
 
-/// ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18).
+/// ⌘K on a draft's card, or its More button: Open in Gmail (spec 381 R-18).
 #[tauri::command]
 #[specta::specta]
 pub fn card_command_more(app: AppHandle, serial: u64) {
     change_command_card(&app, serial, pill::draft_more);
-}
-
-/// Show all on a draft's card: the whole text (spec 381 R-18).
-#[tauri::command]
-#[specta::specta]
-pub fn card_draft_show_all(app: AppHandle, serial: u64) {
-    change_command_card(&app, serial, pill::draft_show_all);
 }
 
 /// Edit on a draft's card (spec 381 R-17, R-18 as amended, owner, 4 December 2026): the card

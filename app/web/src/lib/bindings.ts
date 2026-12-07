@@ -231,10 +231,8 @@ export const commands = {
 	 *  among the rows on screen, never by position. Nothing is created before ↵.
 	 */
 	cardMailDraft: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_draft", { thread }, options),
-	/**  ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18). */
+	/**  ⌘K on a draft's card, or its More button: Open in Gmail (spec 381 R-18). */
 	cardCommandMore: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_more", { serial }, options),
-	/**  Show all on a draft's card: the whole text (spec 381 R-18). */
-	cardDraftShowAll: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_show_all", { serial }, options),
 	/**  Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays. */
 	cardDraftOpenThread: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_open_thread", { serial }, options),
 	/**
@@ -1710,10 +1708,8 @@ export type DraftCard_Deserialize = {
 	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
 	to: string,
 	subject: string,
-	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	/**  The draft's text, whole: the draft panel scrolls it in place. */
 	text: string,
-	/**  How many lines of the text the card shows, so the page and the panel agree. */
-	text_rows: number,
 	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
 	blanks: string[],
 	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
@@ -1722,10 +1718,8 @@ export type DraftCard_Deserialize = {
 	warnings: string[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
-	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	/**  ⌘K's actions are open: Open in Gmail (R-18). */
 	more: boolean,
-	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
-	all: boolean,
 	/**
 	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
 	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
@@ -1756,10 +1750,8 @@ export type DraftCard_Serialize = {
 	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
 	to: string,
 	subject: string,
-	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	/**  The draft's text, whole: the draft panel scrolls it in place. */
 	text: string,
-	/**  How many lines of the text the card shows, so the page and the panel agree. */
-	text_rows: number,
 	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
 	blanks: string[],
 	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
@@ -1768,10 +1760,8 @@ export type DraftCard_Serialize = {
 	warnings: string[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
-	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	/**  ⌘K's actions are open: Open in Gmail (R-18). */
 	more: boolean,
-	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
-	all: boolean,
 	/**
 	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
 	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.

@@ -4789,12 +4789,11 @@ test('pill-draft-panel', async ({ page }) => {
   expect(await invoked(page, 'card_draft_drop')).toEqual([{ serial: 4 }]);
   expect(await page.evaluate(() => window.__mockCalls)).not.toContain('card_dismiss');
 
-  // R-18: ⌘K (or More) offers Open in Gmail; Show all is not drawn, since nothing is cut.
+  // R-18: ⌘K (or More) offers Open in Gmail.
   await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({}, { more: true }));
   await expect(panel.locator('.more-actions button')).toHaveText(['Open in Gmail']);
   await panel.locator('.more-actions button').click();
   expect(await invoked(page, 'card_draft_open_thread')).toEqual([{ serial: 4 }]);
-  await expect(panel.getByRole('button', { name: 'Show all' })).toHaveCount(0);
 
   // Answer 2: a long text scrolls in place; the marks and the bar stay where they are.
   const long = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n');
