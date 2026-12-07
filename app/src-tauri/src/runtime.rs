@@ -2816,16 +2816,26 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         place(app, geometry::PILL_SIZE.0);
     }
     sync_panel(app);
-    // Last, so nothing above hides the card it shows (review of PR 535).
-    if sheet_ended {
-        rise_held_when_free(app);
-    }
-    // Issue 561: what waited for the sheet or a card a dictation left on screen (its message, a
-    // parked draft, a fallback notice) rises once the panel is empty for good; then a card held
-    // while a Draft showed or was parked (spec 577 R-8f), once none is.
-    if !replaced {
-        after_kept_panel(app);
-        rise_held_when_free(app);
+    // Last, so nothing above hides the card it shows (review of PR 535). Issue 561: what waited
+    // for the sheet or a card a dictation left on screen (its message, a parked draft, a
+    // fallback notice) rises once the panel is empty for good; a card held while the sheet was
+    // open or a Draft showed or was parked rises once none is (spec 577 R-8f).
+    let freed = {
+        let shared = lock(app);
+        pill::panel_freed(
+            sheet_ended,
+            !replaced,
+            shared.busy,
+            shared.card_message.is_some(),
+            shared.parked_draft.is_some(),
+            shared.fallback_notice.is_some(),
+            !shared.held.is_empty(),
+        )
+    };
+    match freed {
+        Some(pill::Freed::Held) => rise_held(app),
+        Some(pill::Freed::Kept) if !after_kept_panel(app) => rise_held_when_free(app),
+        Some(pill::Freed::Kept) | None => {}
     }
     true
 }

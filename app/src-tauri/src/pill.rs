@@ -1296,6 +1296,44 @@ pub fn kept_pick(
     }
 }
 
+/// What the panel does once `hide_as` has emptied it (issue 561; spec 577 R-8a, R-8f, R-16,
+/// R-18).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freed {
+    /// A card held while the sheet was open or a Draft showed rises.
+    Held,
+    /// What a card kept rises ([`kept_pick`]): a dictation's message, the parked Draft, a notice.
+    Kept,
+}
+
+/// See [`Freed`]: with the sheet just ended and a card held, that card first, unless a Draft is
+/// parked; then, only when the panel was closed (`closed`, not a dictation's pill in its place),
+/// what a card kept, and failing that the held card. `None`: the panel rests.
+#[cfg(target_os = "macos")]
+pub fn panel_freed(
+    sheet_ended: bool,
+    closed: bool,
+    busy: bool,
+    message: bool,
+    parked: bool,
+    notice: bool,
+    held: bool,
+) -> Option<Freed> {
+    let rises = held && held_may_rise(None, parked);
+    if sheet_ended && rises {
+        return Some(Freed::Held);
+    }
+    if !closed {
+        return None;
+    }
+    if kept_pick(busy, None, false, message, parked, notice).is_some() {
+        Some(Freed::Kept)
+    } else {
+        rises.then_some(Freed::Held)
+    }
+}
+
 /// Whether cards held while the sheet was open or a Draft showed may rise now (spec 577 R-8f):
 /// only on an empty panel or the bead at rest, with no Draft parked, so a held card never covers
 /// the card that parked a Draft.
@@ -3856,6 +3894,43 @@ mod draft_card_tests {
             copy: None,
         });
         assert!(!parks_quietly(&alert));
+    }
+
+    /// Spec 577 AC-8, AC-15, AC-16 (R-8b, R-8c, R-8d, R-9a, R-16, R-18, R-8f): a Draft whose form
+    /// holds the keyboard is parked when the sheet opens, the ask box takes the cursor, the sheet
+    /// closes, the Draft comes back, then ends. The holder is EditForm, Nobody, AskBox, Nobody,
+    /// and Nobody after the restore until a click; what the emptied panel does next is the
+    /// Draft, never the held card, and once the Draft has ended the held card, then rest.
+    #[test]
+    fn ac8_577_close_the_sheet_restore_the_draft_then_rise() {
+        use KeyHolder::*;
+        let mut holder = EditForm;
+        // The sheet takes the panel: the Draft is parked, the form's leave ends.
+        holder = holder.after_view_change();
+        assert_eq!(holder, Nobody);
+        holder = AskBox;
+        // The sheet closes: the view changes and the sheet's end releases the box.
+        holder = holder.after_view_change().released(AskBox);
+        assert_eq!(holder, Nobody);
+        let closed = |sheet_ended, parked, held| {
+            panel_freed(sheet_ended, true, false, false, parked, false, held)
+        };
+        assert_eq!(
+            closed(true, true, true),
+            Some(Freed::Kept),
+            "the Draft, not the held card"
+        );
+        // The Draft shows again: a view change, and nothing gives the form the keyboard.
+        holder = holder.after_view_change();
+        assert_eq!(holder, Nobody);
+        // It ends (saved, dropped): the held card rises; with none held, rest.
+        assert_eq!(closed(false, false, true), Some(Freed::Held));
+        assert_eq!(closed(false, false, false), None);
+        // A dictation's pill in its place (not a close) restores nothing.
+        assert_eq!(
+            panel_freed(false, false, false, false, true, false, true),
+            None
+        );
     }
 
     /// Spec 577 AC-4 (R-5a): parking into a full slot keeps the Draft already parked and hands

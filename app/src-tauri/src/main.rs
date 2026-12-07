@@ -668,7 +668,7 @@ mod tests {
         let hide = &runtime[runtime.find("fn hide_as(").expect("hide_as")..];
         let hide = &hide[..hide.find("\n}\n").expect("end of fn")];
         let rise = hide
-            .find("rise_held_when_free(app)")
+            .find("rise_held(app)")
             .expect("hide_as rises held cards");
         assert!(
             !hide[rise..].contains("emit"),
