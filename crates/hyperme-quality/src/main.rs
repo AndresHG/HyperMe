@@ -396,16 +396,13 @@ fn mail(o: &Options) -> Result<(), String> {
                 .map(|p| p.endpoint.clone())
                 .ok_or_else(|| format!("{judge_provider} is not in the provider catalogue"))?;
             let key = key(config.key_account(&judge_provider))?;
-            Some(
-                hyperme_providers::commands::ChatModel::new(
-                    &judge_provider,
-                    &endpoint,
-                    m,
-                    "off",
-                    &key,
-                )
-                .map_err(|e| e.message)?,
-            )
+            // Over chat completions with no reasoning field, as the judge always asked.
+            let chat = hyperme_providers::llm::OpenAiChat::new(&judge_provider, &endpoint, m, &key)
+                .map_err(|e| e.message)?;
+            Some(hyperme_providers::llm::AnswersModel::new(
+                hyperme_providers::llm::AnyModel::Chat(chat),
+                hyperme_core::config::ReasoningWire::Omit,
+            ))
         }
     };
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);

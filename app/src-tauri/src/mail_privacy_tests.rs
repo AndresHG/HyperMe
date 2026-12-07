@@ -172,7 +172,7 @@ fn inputs() -> Inputs<'static> {
 /// A Draft as the app runs it: `draft::prepare` inside the Draft's root span.
 async fn draft(gmail: &Gmail, model: &Model) -> Result<draft::Prepared, draft::PrepareError> {
     let root = crate::mail_draft::draft_root();
-    root.record("answers_provider", "fake");
+    crate::mail_draft::record_task(&root, "fake", Some("low"));
     draft::prepare(gmail, &model, &mail_pull(), inputs())
         .instrument(root)
         .await
@@ -182,7 +182,9 @@ fn setup(model: &Model) -> Result<Setup<&Model>, String> {
     let config = Config::default();
     Ok(Setup {
         model,
+        task: hyperme_core::config::Task::Email,
         provider: "fake".to_owned(),
+        reasoning: None,
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::macros::datetime!(2026-12-05 09:00),
@@ -639,11 +641,11 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
     assert_eq!(answer.fields.get("tokens_out"), Some(&json!(150)), "{text}");
     assert_eq!(card.spans[1].fields.get("messages"), Some(&json!(2)));
     let root_fields = &card.spans[0].fields;
-    assert_eq!(
-        root_fields.get("answers_model"),
-        Some(&json!("fake-answers"))
-    );
-    assert_eq!(root_fields.get("answers_provider"), Some(&json!("fake")));
+    // Spec 560, AC-21 (R-62): the task, its provider, model and level.
+    assert_eq!(root_fields.get("task"), Some(&json!("email")));
+    assert_eq!(root_fields.get("task_provider"), Some(&json!("fake")));
+    assert_eq!(root_fields.get("task_model"), Some(&json!("fake-answers")));
+    assert_eq!(root_fields.get("task_reasoning"), Some(&json!("low")));
     let kinds: Vec<_> = drafts
         .iter()
         .filter_map(|t| t.spans[0].fields.get("error_kind"))

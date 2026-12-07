@@ -213,6 +213,8 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
                 span.record("tokens_in", tokens_in);
                 span.record("tokens_out", tokens_out);
             }
+            // With no tool round there is nothing to pass back.
+            AnswerEvent::Reasoning(_) => {}
         }
     }
     if text.trim().is_empty() {
