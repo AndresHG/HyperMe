@@ -1178,6 +1178,15 @@ pub fn start_key_window(view: &mut CommandView, now_ms: u64) {
     }
 }
 
+/// What is left of a key window that ends at `keys_until`, at `now_ms` on the wall clock that
+/// [`Card::keys`] reads (spec 577 R-12a, R-21): `None` before it started or once it is over, and
+/// never more than [`KEY_WINDOW_MS`], so a clock set back cannot stretch it.
+#[cfg(target_os = "macos")]
+pub fn window_left(keys_until: Option<std::num::NonZeroU64>, now_ms: u64) -> Option<u64> {
+    let until = keys_until?.get();
+    (until > now_ms).then(|| (until - now_ms).min(KEY_WINDOW_MS))
+}
+
 /// A Draft's view rebuilt (⌘↵ on the Edit form, through `mail_draft::rebuilt`) in the place of
 /// `old` (spec 577 R-12, B-new): `typed`, restored and the key window carry over, and an applied
 /// edit (`applied`) counts as typed, so ⌘↵ never gives the preview its keys back.
@@ -3745,6 +3754,19 @@ mod draft_card_tests {
         assert!(draft.typed && draft.restored);
         // Only a Draft is parked.
         assert_eq!(parked_draft(Some(&ticket()), Some(4), None), None);
+    }
+
+    /// Spec 577 AC-11 (R-12a, R-21): what is left of a key window, read on the wall clock that
+    /// `Card::keys` reads, so a Mac that slept never keeps the keys past it: none before it
+    /// started or once it is over, and never more than the window when the clock went back.
+    #[test]
+    fn ac11_577_the_key_window_left_follows_the_wall_clock() {
+        let until = std::num::NonZeroU64::new(100_000);
+        assert_eq!(window_left(None, 50_000), None);
+        assert_eq!(window_left(until, 100_000), None);
+        assert_eq!(window_left(until, 160_000), None);
+        assert_eq!(window_left(until, 99_000), Some(1_000));
+        assert_eq!(window_left(until, 1_000), Some(KEY_WINDOW_MS));
     }
 
     /// Spec 577 AC-17 (R-20): a Draft parked with what was typed keeps the words in memory only:

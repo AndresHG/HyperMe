@@ -1674,21 +1674,40 @@ fn hold_card_keys(app: &AppHandle) {
         if let Some(timer) = shared.key_window.take() {
             timer.abort();
         }
-        let window_ends = match shared.card.card() {
-            Some(pill::Card::Command(view)) if state.is_some() => view
-                .keys_until
-                .map(std::num::NonZeroU64::get)
-                .filter(|until| *until > now),
-            _ => None,
-        };
-        // Spec 577 R-12a, R-21: at the window's end the card's keys are declared again, so the
-        // tap goes then and not at the next key press. One timer, dropped with its card.
-        if let Some(until) = window_ends {
-            let handle = app.clone();
+        // Spec 577 R-12a, R-21: at the window's end the card's keys go, so the tap lets go then
+        // and not at the next key press. Read on the wall clock, as `Card::keys` is, a second at
+        // a time, since a sleeping Mac stops the timer's clock. One timer, dropped with its card,
+        // and it never touches another card's keys.
+        if let Some(pill::Card::Command(view)) = shared.card.card()
+            && state.is_some()
+            && pill::window_left(view.keys_until, now).is_some()
+        {
+            let (handle, serial) = (app.clone(), view.serial);
             shared.key_window = Some(tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(until - now)).await;
-                hold_card_keys(&handle);
-                if !lock(&handle).card.keys().holding() {
+                loop {
+                    let left = match lock(&handle).card.card() {
+                        Some(pill::Card::Command(view)) if view.serial == serial => {
+                            pill::window_left(view.keys_until, unix_ms())
+                        }
+                        _ => return,
+                    };
+                    match left {
+                        Some(ms) => tokio::time::sleep(Duration::from_millis(ms.min(1_000))).await,
+                        None => break,
+                    }
+                }
+                let released = {
+                    let mut shared = lock(&handle);
+                    let mine = matches!(
+                        shared.card.card(),
+                        Some(pill::Card::Command(view)) if view.serial == serial
+                    );
+                    if mine {
+                        shared.card.keys().let_go();
+                    }
+                    mine
+                };
+                if released {
                     let _ = events::CardKeys("click".to_owned()).emit_to(&handle, PILL);
                 }
             }));
@@ -1712,7 +1731,7 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
     // held guard froze the app, live check of PR 470): whether the key's card is still the one
     // on screen, what the key does on it, and its command's serial. A key for a card replaced
     // in between never acts on the new one.
-    let (answer, command) = {
+    let (answer, command, stray) = {
         let mut shared = lock(app);
         if !shared.card.is_current(serial) {
             // From a card that is gone or was replaced; with no card at all, let go
@@ -1723,16 +1742,21 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
             return;
         }
         match &event {
-            CardEvent::Key(key) => (
-                shared
-                    .card
-                    .card()
-                    .and_then(|card| card.answer(*key, unix_ms())),
-                shared.command.current(),
-            ),
+            CardEvent::Key(key) => {
+                let now = unix_ms();
+                let card = shared.card.card();
+                let answer = card.and_then(|card| card.answer(*key, now));
+                // Spec 577 R-12a: a key after the card's key window (a Mac that slept through
+                // its timer) lets the tap go at once, so the next one reaches the app in front.
+                let stray = answer.is_none() && card.is_some_and(|card| card.keys(now).is_empty());
+                if stray {
+                    shared.card.keys().let_go();
+                }
+                (answer, shared.command.current(), stray)
+            }
             CardEvent::Released | CardEvent::Lost => {
                 shared.card.keys().let_go();
-                (None, None)
+                (None, None, false)
             }
         }
     };
@@ -1791,6 +1815,9 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                     if let Some(serial) = command {
                         card_command_more(app.clone(), serial);
                     }
+                }
+                None if stray => {
+                    let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
                 }
                 None => {}
             }
