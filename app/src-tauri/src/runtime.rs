@@ -2333,16 +2333,27 @@ pub fn card_draft_apply(
         _ => return Err(gone()),
     };
     // Built first, kept only when it worked (review of PR 470).
-    let (edited, mut view) = crate::mail_draft::apply_edit(&card, &to, &subject, &text, |c| {
+    let (edited, view) = crate::mail_draft::apply_edit(&card, &to, &subject, &text, |c| {
         crate::mail_draft::rebuilt(&app, c)
     })?;
-    match lock(&app).command.step_for_mut(serial) {
-        Some(crate::voice_commands::Step::Mail {
-            step: crate::mail_draft::Step::Card(card),
-            ..
-        }) => **card = edited,
-        _ => return Err(gone()),
-    }
+    let mut view = {
+        let mut shared = lock(&app);
+        match shared.command.step_for_mut(serial) {
+            Some(crate::voice_commands::Step::Mail {
+                step: crate::mail_draft::Step::Card(card),
+                ..
+            }) => **card = edited,
+            _ => return Err(gone()),
+        }
+        // Spec 577 R-12: typed, restored and the key window carry over, and ⌘↵ counts as
+        // typed, so the rebuilt preview never takes its keys back.
+        match shared.card.card() {
+            Some(pill::Card::Command(old)) if old.serial == serial => {
+                pill::draft_rebuilt(old, view, true)
+            }
+            _ => view,
+        }
+    };
     view.serial = serial;
     end_edit(&app, view);
     Ok(())

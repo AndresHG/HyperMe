@@ -1163,7 +1163,6 @@ pub fn start_key_window(view: &mut CommandView, now_ms: u64) {
 /// `old` (spec 577 R-12, B-new): `typed`, restored and the key window carry over, and an applied
 /// edit (`applied`) counts as typed, so ⌘↵ never gives the preview its keys back.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn draft_rebuilt(old: &CommandView, mut new: CommandView, applied: bool) -> CommandView {
     new.keys_until = old.keys_until;
     if let (Some(was), Some(draft)) = (old.draft.as_deref(), new.draft.as_mut()) {
@@ -3737,6 +3736,10 @@ mod draft_card_tests {
         edited.draft.as_mut().unwrap().typed = true;
         let applied = draft_rebuilt(&edited, view_of(card(true, "Hi there")), true);
         assert!(held(&applied, now).is_empty());
+        // Typed in the form (not applied): `typed` survives any rebuild.
+        let rebuilt = draft_rebuilt(&edited, view_of(card(true, "Hi there")), false);
+        assert!(rebuilt.draft.as_deref().unwrap().typed);
+        assert!(held(&rebuilt, now).is_empty());
         // Restored after a park, untyped.
         let restored =
             parked_draft(Some(&Card::Command(fresh.clone())), Some(4), None).expect("parked");
