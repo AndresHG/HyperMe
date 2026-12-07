@@ -370,8 +370,7 @@ test('history-correct-audio', async ({ page }) => {
   const play = sheet.locator('.player button');
   const clock = sheet.locator('.clock');
   await expect(sheet.locator('.player')).toBeVisible();
-  await expect(sheet.locator('.hint')).toContainText('⌥Space');
-  await expect(sheet.locator('.hint')).toContainText('⌥⌘←');
+  await expect(sheet.locator('.hint', { hasText: '⌥Space' })).toContainText('⌥⌘←');
   await editor.fill('Send the weekly update to the team before lunch, please.');
   await editor.evaluate((t) => t.setSelectionRange(9, 15));
   const kept = async () => {
@@ -608,6 +607,50 @@ test('history-correct-once', async ({ page }) => {
   await editor.press('Meta+Enter');
   await editor.press('Meta+Enter');
   await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
+});
+
+// Spec 267, AC-12 (owner, 7 December 2026): saving an empty box asks "Save as no text?" first.
+// Cancel saves nothing and keeps the editor; Save as no text saves the empty correction.
+test('history-correct-no-text', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_correct: ({ text }) => ({ outcome: 'saved', text: text.trim(), changed: true }) };
+  });
+  const editor = await startCorrect(page, '  \n ');
+  const ask = page.locator('#no-text');
+  const saved = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').map((c) => c.args.text));
+  await editor.press('Meta+Enter');
+  await expect(ask).toBeVisible();
+  await expect(ask.locator('h2')).toHaveText('Save as no text?');
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('  \n ');
+  expect(await saved()).toEqual([]);
+  // Esc is Cancel too.
+  await editor.press('Meta+Enter');
+  await expect(ask).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator('#details')).toBeVisible();
+  expect(await saved()).toEqual([]);
+  await editor.press('Meta+Enter');
+  await ask.getByRole('button', { name: 'Save as no text' }).click();
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await saved()).toEqual(['  \n ']);
+  await expect(page.locator('.row[data-id="3"] .say')).toHaveText('Saved as ground truth: nothing should have been typed');
+});
+
+// Spec 267, AC-12: a save with text never asks.
+test('history-correct-text-never-asks', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_correct: ({ text }) => ({ outcome: 'saved', text: text.trim(), changed: true }) };
+  });
+  const editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await expect(page.locator('#details')).toHaveCount(0);
+  await expect(page.locator('#no-text')).toHaveCount(0);
   expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
 });
 
