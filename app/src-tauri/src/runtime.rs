@@ -2598,7 +2598,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
 /// A draft's card is about to leave the panel for another card (issue 561, Q-3): while its Edit
 /// form is open, it is parked with what was typed, and its step with it, instead of being
 /// dropped. Called under the lock, before the card is replaced; returns the step to drop, if
-/// any (one not parked, or an older parked draft).
+/// any (one not parked, or one the parked draft keeps out).
 fn park_draft(
     shared: &mut Shared,
     step: crate::voice_commands::Step,
@@ -2610,17 +2610,15 @@ fn park_draft(
     }
 }
 
-/// Parks a draft's step and card; an older parked draft is returned to be dropped.
+/// Parks a draft's step and card, unless a draft is parked already: that one is never dropped
+/// (spec 577 R-5a), and this one's step is returned to be dropped.
 fn park(
     shared: &mut Shared,
     step: crate::voice_commands::Step,
     view: pill::CommandView,
 ) -> Option<crate::voice_commands::Step> {
     shared.draft_buffer = None;
-    shared
-        .parked_draft
-        .replace((step, view))
-        .map(|(older, _)| older)
+    pill::park_into(&mut shared.parked_draft, (step, view)).map(|(step, _)| step)
 }
 
 /// Whether a pill view or a card is on the panel: changed with `Shared::view` (`set_view`) and

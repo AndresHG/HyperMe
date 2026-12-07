@@ -1135,7 +1135,6 @@ pub fn parked_draft(
 /// Draft is never dropped to park another. Returns `item` back when the slot was full, for the
 /// caller to drop.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn park_into<T>(slot: &mut Option<T>, item: T) -> Option<T> {
     if slot.is_some() {
         return Some(item);
