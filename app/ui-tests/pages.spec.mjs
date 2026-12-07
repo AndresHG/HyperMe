@@ -3321,13 +3321,13 @@ test('calendar-fetch-on-stop', async ({ page }) => {
   await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
 });
 
-// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, connect and sign-in lines, with the
+// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, withheld, connect and sign-in lines, with the
 // day's tasks still shown.
 test('calendar-states', async ({ page }) => {
   await page.addInitScript((sections) => {
     window.__mockOverrides = {
       home_sections: sections,
-      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true }),
+      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true, withheld: ['Wed 2 Dec', 'Fri 4 Dec'] }),
     };
   }, withCalendar);
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
@@ -3337,6 +3337,8 @@ test('calendar-states', async ({ page }) => {
   // AC-25: a read the account's grant does not allow has its own line, opening that account's row.
   await expect(page.locator('#calendar-scope')).toContainText("Google doesn't allow Hyper to read this account's calendar (family)");
   await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
+  // Issue #615, AC-5: the days Google withheld an event on, by name.
+  await expect(page.locator('#calendar-withheld')).toHaveText('Google withheld an event on Wed 2 Dec, Fri 4 Dec (data protection)');
   await expect(page.locator('.strip .task')).toHaveCount(2);
   await page.locator('#calendar-failed button').click();
   expect((await calendarCalls(page)).some((a) => a.fetch)).toBe(true);

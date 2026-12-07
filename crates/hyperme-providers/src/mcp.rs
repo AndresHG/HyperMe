@@ -1121,6 +1121,9 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             if not_found(&result) {
                 return Err(SyncError::NotFound);
             }
+            if withheld(&result) {
+                return Err(SyncError::Withheld);
+            }
             return Err(format!("{tool} answered with an error").into());
         }
         if let Some(structured) = result.structured_content {
@@ -1149,6 +1152,21 @@ fn not_found(result: &CallToolResult) -> bool {
     };
     error.get("code").and_then(|c| c.as_u64()) == Some(404)
         || error.get("status").and_then(|s| s.as_str()) == Some("NOT_FOUND")
+}
+
+/// Google's words when it withholds what was asked by its data-protection rules: a calendar
+/// range with a protected event in it ("... restricted by DLP or grounding policies", recorded
+/// live on 6 December 2026; issue #615). It carries no `_meta`, so the text is all there is.
+const WITHHELD_WORDS: &str = "restricted by dlp";
+
+/// Whether an error result says Google withheld the request by data protection. The text is
+/// only compared, never kept.
+fn withheld(result: &CallToolResult) -> bool {
+    result
+        .content
+        .iter()
+        .filter_map(|block| block.as_text())
+        .any(|t| t.text.to_lowercase().contains(WITHHELD_WORDS))
 }
 
 /// An MCP tool as voice commands take it: its name, description and input schema.
