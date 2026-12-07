@@ -487,10 +487,12 @@ pub trait Source: Sync {
 
 /// The days each account's last calendar sync found withheld (issue #615), in memory: lost on
 /// quit, set again by the next sync. Never an event, only days.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 static WITHHELD: std::sync::Mutex<Vec<(String, Date)>> = std::sync::Mutex::new(Vec::new());
 
 /// A sync of `account`'s servers ended: when a calendar pull answered (`days` is some), its
 /// withheld days replace that account's; otherwise they stay as they were.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn note_withheld(account: &str, days: Option<&[Date]>) {
     let Some(days) = days else { return };
     let mut marks = WITHHELD.lock().unwrap_or_else(|p| p.into_inner());
@@ -499,6 +501,7 @@ pub fn note_withheld(account: &str, days: Option<&[Date]>) {
 }
 
 /// What [`note_withheld`] holds.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn withheld_marks() -> Vec<(String, Date)> {
     WITHHELD.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
