@@ -25,16 +25,16 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long to wait for the final transcript after the end of speech before giving up.
 const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Opens `url` with `authorization` as the `Authorization` header, such as `Bearer <key>`.
-/// The header is marked sensitive, so it never shows in debug output.
-pub async fn connect(url: &str, authorization: &str) -> Result<(Sink, Stream)> {
+/// Opens `url` with the key in the `header` header, such as `Authorization: Bearer <key>`, never
+/// in the URL. The header is marked sensitive, so it never shows in debug output.
+pub async fn connect(url: &str, header: &'static str, value: &str) -> Result<(Sink, Stream)> {
     let mut request = url
         .into_client_request()
         .context("streaming URL is not valid")?;
-    let mut auth = HeaderValue::from_str(authorization)
-        .context("the API key has characters a header cannot carry")?;
+    let mut auth =
+        HeaderValue::from_str(value).context("the API key has characters a header cannot carry")?;
     auth.set_sensitive(true);
-    request.headers_mut().insert("Authorization", auth);
+    request.headers_mut().insert(header, auth);
     let (socket, _) = timeout(CONNECT_TIMEOUT, connect_async(request))
         .await
         .context("opening the streaming socket timed out")?
@@ -197,8 +197,8 @@ pub mod testserver {
         Close,
     }
 
-    /// What the server saw: the request path and query, the authorization header, and every
-    /// client message.
+    /// What the server saw: the request path and query, the key header (`Authorization`, or
+    /// Google's `x-goog-api-key`), and every client message.
     pub struct Seen {
         pub path_and_query: String,
         pub auth: String,
@@ -223,10 +223,12 @@ pub mod testserver {
                     .path_and_query()
                     .map(|pq| pq.as_str().to_owned())
                     .unwrap_or_default();
-                auth = request.headers()["authorization"]
-                    .to_str()
-                    .unwrap()
-                    .to_owned();
+                let headers = request.headers();
+                auth = headers
+                    .get("authorization")
+                    .or_else(|| headers.get("x-goog-api-key"))
+                    .map(|v| v.to_str().unwrap().to_owned())
+                    .unwrap_or_default();
                 Ok(response)
             })
             .await

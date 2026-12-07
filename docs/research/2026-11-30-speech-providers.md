@@ -5,7 +5,7 @@ transcription (which felt more accurate elsewhere), Wispr's model or another pro
 Three things matter, in this order:
 
 - accuracy on long dictations in Spanish and English;
-- the final text within about 300 ms of key release ("2 seconds is horrible");
+- the final text within about 300 ms of key release (the owner finds 2 seconds far too slow);
 - a cost well under the $12 to $15 a month of Wispr Flow.
 
 Labels:
@@ -221,14 +221,14 @@ Notes:
   own data.
 - **Independent English boards rank differently.** Artificial Analysis (files, mostly English) puts
   ElevenLabs Scribe v3 first at 1.95% and Microsoft MAI-Transcribe-2 third at 2.04% ($0.10/hour,
-  promotional, batch only) [V]. `gpt-transcribe` is reported at 3.31% [U].
+  promotional, batch only) [U: no link kept]. `gpt-transcribe` is reported at 3.31% [U].
 - **Voice Arena** (US English, Mac apps, judged by language models) ranks Function Voice 1 first at
   82.7% zero-edit. Wispr Flow is at 79.3% and ChatGPT Dictation at 64.3%. It does not measure
-  latency yet [V].
+  latency yet [U: no link kept].
 - **OpenAI.** We found no OpenAI product called "Transcribe" that types into any app. ChatGPT's
-  Live Dictation (18 November) works inside ChatGPT only, and OpenAI does not name its model [V].
+  Live Dictation (18 November) works inside ChatGPT only, and OpenAI does not name its model [U: no link kept].
   The API models that HyperMe can use are `gpt-transcribe` and `gpt-live-transcribe`. The older
-  `gpt-4o-*-transcribe` models and `whisper-1` shut down on 26 February 2027 [V].
+  `gpt-4o-*-transcribe` models and `whisper-1` shut down on 26 February 2027 [U: no link kept].
 
 ## Cost per month
 
@@ -273,10 +273,9 @@ Steps 1 to 3 are cheap and settle the question. Step 4 depends on their results.
    owner has corrected some in History.
 4. **Choose by one rule:** the most accurate provider whose 90th percentile from key release to text
    stays under the budget.
-   - If `gpt-transcribe` committed turns pass, it becomes the default.
-   - If they fail, there are two choices: stream with the most accurate fast provider, or use
-     `gpt-transcribe` only for dictations long enough that its wait matters less than its accuracy.
-     The second is the owner's call: it trades speed for accuracy on long speeches.
+   - Decided on 30 November: `gpt-transcribe` committed turns failed (step 2), so Speechmatics
+     stays the default. Using `gpt-transcribe` only for long dictations, where its wait matters
+     less than its accuracy, is still open and is the owner's call.
 
 Whatever wins, keep Speechmatics as a fallback provider. It is already built, and it is the only one
 measured at about 110 ms on the owner's voice.

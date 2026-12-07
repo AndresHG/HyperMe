@@ -15,7 +15,6 @@ use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::time::timeout;
-use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::ws::{LiveSocket, Step, Stream};
@@ -145,12 +144,12 @@ impl SpeechProvider for GeminiSpeech {
     }
 
     async fn open_live(&self, _label: &str) -> Result<GeminiLive> {
-        let url = format!("{}?key={}", self.url, self.key);
-        let (socket, _) = timeout(SETUP_TIMEOUT, connect_async(url.as_str()))
-            .await
-            .context("opening the streaming socket timed out")?
-            .context("opening the streaming socket")?;
-        let (mut sink, mut stream) = socket.split();
+        // The key goes in Google's `x-goog-api-key` header, never in the URL, where it could
+        // land in a log or an error. Google documents the header for REST; on the Live socket it
+        // is not documented either way (checked 7 December 2026), and is unverified on a live
+        // handshake until the next run with a key.
+        let (mut sink, mut stream) =
+            super::ws::connect(&self.url, "x-goog-api-key", &self.key).await?;
         let setup = setup_message(&self.model, &self.terms);
         sink.send(Message::text(setup.to_string()))
             .await
@@ -206,6 +205,28 @@ impl LiveSession for GeminiLive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stt::ws::testserver::{self, Got};
+
+    /// Review of PR 377: the key travels in the `x-goog-api-key` header, never in the URL.
+    #[tokio::test]
+    async fn the_key_goes_in_a_header_not_the_url() {
+        let (base, server) = testserver::serve(vec![], |got| match got {
+            Got::Json(m) if m.get("setup").is_some() => vec![json!({"setupComplete": {}})],
+            _ => vec![],
+        })
+        .await;
+        let speech = GeminiSpeech {
+            key: "test-key-123".to_owned(),
+            url: format!("{base}/ws/live"),
+            model: "gemini-3.5-transcribe-live".to_owned(),
+            terms: vec![],
+            trace: false,
+        };
+        drop(speech.open_live("clip").await.unwrap());
+        let seen = server.await.unwrap();
+        assert_eq!(seen.path_and_query, "/ws/live");
+        assert_eq!(seen.auth, "test-key-123");
+    }
 
     #[test]
     fn setup_turns_off_server_activity_detection_and_names_the_model() {

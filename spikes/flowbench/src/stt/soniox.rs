@@ -108,7 +108,8 @@ impl SpeechProvider for SonioxSpeech {
     }
 
     async fn open_live(&self, _label: &str) -> Result<SonioxLive> {
-        let (mut sink, stream) = ws::connect(&self.url, &format!("Bearer {}", self.key)).await?;
+        let (mut sink, stream) =
+            ws::connect(&self.url, "Authorization", &format!("Bearer {}", self.key)).await?;
         let start = start_request(&self.model, &self.languages, &self.terms);
         sink.send(Message::text(start.to_string()))
             .await

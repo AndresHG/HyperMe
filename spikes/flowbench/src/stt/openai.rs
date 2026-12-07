@@ -70,8 +70,12 @@ impl SpeechProvider for OpenAiSpeech {
     }
 
     async fn open_live(&self, _label: &str) -> Result<OpenAiLive> {
-        let (mut sink, stream) =
-            ws::connect(&self.realtime_url, &format!("Bearer {}", self.key)).await?;
+        let (mut sink, stream) = ws::connect(
+            &self.realtime_url,
+            "Authorization",
+            &format!("Bearer {}", self.key),
+        )
+        .await?;
         let update = session_update(&self.live_model, &self.languages, self.delay.as_deref());
         sink.send(Message::text(update.to_string()))
             .await
