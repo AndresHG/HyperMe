@@ -236,8 +236,8 @@ pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
 }
 
 /// What a parked Draft lights on Hyper's waiting mark (spec 577 R-8e, Q-5): the kind of a card
-/// left without an answer, under the key `draft:<thread id>`, while it is parked; nothing once
-/// the slot is empty (restored or ended).
+/// left without an answer, under the key `draft:<thread id>`, in the group no look clears, while
+/// it is parked; nothing once the slot is empty (restored or ended).
 #[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn parked_mark(
     parked: Option<&crate::voice_commands::Step>,
@@ -250,7 +250,7 @@ pub fn parked_mark(
         } => Some(Unseen {
             key: format!("draft:{}", card.target.thread),
             kind: WaitingKind::Other,
-            group: Group::Today,
+            group: Group::Parked,
         }),
         _ => None,
     }
@@ -1397,7 +1397,7 @@ mod tests {
         let mark = parked_mark(Some(&parked)).expect("a mark");
         assert_eq!(mark.key, "draft:t9");
         assert_eq!(mark.kind, WaitingKind::Other);
-        assert_eq!(mark.group, Group::Today);
+        assert_eq!(mark.group, Group::Parked);
         assert_eq!(parked_mark(None), None);
     }
 }
