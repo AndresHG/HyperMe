@@ -25,11 +25,8 @@ export const commands = {
 	homeSections: (options?: InvokeOptions) => __TAURI_INVOKE<Section[]>("home_sections", undefined, options),
 	/**  The Home page's blocks (R-9). */
 	homeBlocks: (options?: InvokeOptions) => __TAURI_INVOKE<Block[]>("home_blocks", undefined, options),
-	/**
-	 *  Sets the attention dot when `on` is given; returns it either way, so the page can ask on
-	 *  load.
-	 */
-	homeAttention: (on: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_attention", { on }, options),
+	/**  The sidebar dot (the whole mark, spec 391 AC-12), so the page can ask on load. */
+	homeAttention: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_attention", undefined, options),
 	homeRefresh: (target: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_refresh", { target }, options),
 	/**  The page's local time zone comes from the page, which knows it (R-7). */
 	homeStats: (utcOffsetMinutes: number, options?: InvokeOptions) => __TAURI_INVOKE<StatsView>("home_stats", { utcOffsetMinutes }, options),
@@ -78,6 +75,16 @@ export const commands = {
 	 *  Returns false when the panel is cancelled.
 	 */
 	homeSaveAudio: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_save_audio", { id }, options),
+	/**
+	 *  #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
+	 *  decides without asking it.
+	 */
+	homeDraftChanged: (changed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_draft_changed", { changed }, options),
+	/**
+	 *  #375, AC-3, AC-4, AC-7: History's Save (once saved) or Discard ends HyperMe as asked, by a
+	 *  quit or a restart.
+	 */
+	homeQuit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("home_quit", undefined, options),
 	/**
 	 *  Correct (R-3 to R-7): saves the sample, then shows the corrected text in the row.
 	 *  Async so the copy runs off the main thread (R-17).
@@ -296,6 +303,8 @@ export const commands = {
 	 *  The next dictation uses it, without a restart.
 	 */
 	microphonesSet: (names: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("microphones_set", { names }, options),
+	/**  Spec 391, R-11 (#454): General's "Reset position", the same reset as the menu item's. */
+	bubbleResetPosition: (options?: InvokeOptions) => __TAURI_INVOKE<void>("bubble_reset_position", undefined, options),
 	/**
 	 *  R-25: the key goes straight to the keychain; it is never returned, logged or stored
 	 *  elsewhere. `provider` is the one being picked in the providers table, when it is not yet
@@ -360,11 +369,18 @@ export const commands = {
 	settingsOpened: (options?: InvokeOptions) => __TAURI_INVOKE<void>("settings_opened", undefined, options),
 	/**  The page tells Rust the sheet closed: its × button, Esc, or a click on Home's dimmed page. */
 	settingsClosed: (options?: InvokeOptions) => __TAURI_INVOKE<void>("settings_closed", undefined, options),
-	/**  Restarts HyperMe so saved settings take effect. */
+	/**
+	 *  Restarts HyperMe so saved settings take effect; a changed correction in Home asks first
+	 *  (#375, AC-7).
+	 */
 	appRestart: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_restart", undefined, options),
 	dictionaryView: (options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_view", undefined, options),
-	/**  Saves the list from the page (R-11, R-15). */
-	dictionarySave: (entries: DictionaryEntry[], options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_save", { entries }, options),
+	/**
+	 *  Saves the list from the page (R-11, R-15), changed from `base`, the list the page read.
+	 *  `None` when the stored list is no longer `base` (#373): the page reads again and reapplies
+	 *  its change.
+	 */
+	dictionarySave: (base: DictionaryEntry[], entries: DictionaryEntry[], options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize | null>("dictionary_save", { base, entries }, options),
 	/**  Import (R-13): a text or CSV file the page read, merged into the list. */
 	dictionaryImport: (name: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_import", { name, text }, options),
 	/**  Export (R-13): writes the list to the Downloads folder and shows it in Finder. */
@@ -615,6 +631,7 @@ export const events = {
 	homeAttention: makeEvent<HomeAttention, HomeAttention>("home://attention"),
 	homeBlockViewed: makeEvent<HomeBlockViewed, HomeBlockViewed>("home://block-viewed"),
 	homeChanged: makeEvent<HomeChanged, HomeChanged>("home://changed"),
+	homeQuit: makeEvent<HomeQuit, HomeQuit>("home://quit"),
 	homeRefresh: makeEvent<HomeRefresh, HomeRefresh>("home://refresh"),
 	homeRetry: makeEvent<HomeRetry_Serialize, HomeRetry_Deserialize>("home://retry"),
 	level: makeEvent<Level, Level>("level"),
@@ -1746,6 +1763,12 @@ export type DraftMark = {
 export type EditText = string;
 
 /**
+ *  How HyperMe ends once History's question is answered (#375): a quit (the menus' Quit), or
+ *  a restart (Settings' Restart, and the restart into an installed update, AC-7, AC-8).
+ */
+export type End = "quit" | "restart";
+
+/**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
  *  link, which shows as text and never opens (R-9, AC-5, AC-10).
  */
@@ -1884,7 +1907,18 @@ export type HomeInfo = {
 	 *  for the note at the top of Home; the Setup check lists them.
 	 */
 	unknown_settings: number,
+	/**
+	 *  The user's dictation key as the bubble's label names it ("Fn", "Right Option",
+	 *  "⌃⌥Space"), for the sidebar's and Chat's hints (issue 516).
+	 */
+	dictation_key: string,
 };
+
+/**
+ *  Quit or Restart was chosen while Home's ground-truth correction has changed (#375): History
+ *  asks to save, discard or cancel, then ends HyperMe the way that was chosen.
+ */
+export type HomeQuit = End;
 
 /**  Home reloads a block or a section (R-22). */
 export type HomeRefresh = string;
@@ -2548,6 +2582,11 @@ export type RangeView_Deserialize = {
 	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
+	/**
+	 *  Days of the range Google withheld an event on, as "Wed 2 Dec", in order (issue #615):
+	 *  they show what HyperMe already had.
+	 */
+	withheld: string[],
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
 	freshness: string,
 };
@@ -2575,6 +2614,11 @@ export type RangeView_Serialize = {
 	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
+	/**
+	 *  Days of the range Google withheld an event on, as "Wed 2 Dec", in order (issue #615):
+	 *  they show what HyperMe already had.
+	 */
+	withheld: string[],
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
 	freshness: string,
 };
@@ -2695,6 +2739,8 @@ export type SettingsView_Deserialize = {
 	destinations: Destination_Deserialize[],
 	setup: SetupView_Deserialize,
 	version: string,
+	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
+	bubble: boolean,
 };
 
 /**  What the page shows. Never holds a key: only whether one is set. */
@@ -2715,6 +2761,8 @@ export type SettingsView_Serialize = {
 	destinations: Destination_Serialize[],
 	setup: SetupView_Serialize,
 	version: string,
+	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
+	bubble: boolean,
 };
 
 /**  The setup sheet for one OAuth preset. */
@@ -3028,7 +3076,10 @@ export type TodayPage_Deserialize = {
 	lines: LineRow[],
 	waiting: WaitingRow[],
 	done_today: number,
-	/**  Something arrived that the user has not seen (R-21): the attention dot. */
+	/**
+	 *  Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
+	 *  dot shows.
+	 */
 	has_new: boolean,
 	/**
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
@@ -3046,7 +3097,10 @@ export type TodayPage_Serialize = {
 	lines: LineRow[],
 	waiting: WaitingRow[],
 	done_today: number,
-	/**  Something arrived that the user has not seen (R-21): the attention dot. */
+	/**
+	 *  Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
+	 *  dot shows.
+	 */
 	has_new: boolean,
 	/**
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the

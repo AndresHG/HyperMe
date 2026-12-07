@@ -8,8 +8,8 @@
 #            "assemblyai-rt" (streaming speech), "openai-transcribe" (an OpenAI-compatible
 #            /audio/transcriptions upload sent on key release, for speech), "openai-chat" (an
 #            OpenAI-compatible chat completions API), "openai-responses" (OpenAI's Responses
-#            API) or "anthropic-messages" (Anthropic's Messages API). Cleanup reaches the last
-#            two through the same host's chat completions until the provider layer moves it
+#            API) or "anthropic-messages" (Anthropic's Messages API). Cleanup and every task use
+#            the entry's own API
 #            (specs/560-provider-layer)
 # roles      the jobs it can do: "speech", "cleanup", "tasks" (a model for voice commands'
 #            fields, Chat and questions, and email; "commands" is read the same)
@@ -24,7 +24,8 @@
 #
 # Each model: its prices with the date they were checked against the provider's page, and the
 # latency this project measured, with the result it comes from. Check prices before each release.
-# `reasoning_effort` lists the values cleanup sends as reasoning_effort over chat completions.
+# `reasoning_effort` lists cleanup's effort words in chat completions' terms; on Responses each
+# is sent as reasoning.effort, and Claude's cleanup does not think.
 # `reasoning` lists the levels a task may ask of the model, fastest first, in words every
 # provider shares: "off", "minimal", "low", "medium", "high", "xhigh", "max"; "off" is each
 # provider's way of not thinking, and a model that cannot stop thinking does not list it. A
@@ -262,10 +263,9 @@ prices_checked = "2026-11-26"
 # model list is not OpenAI-shaped, so the menu uses these models. Checked 2026-12-05 against
 # platform.claude.com/docs: Haiku 5.5 and Sonnet 5.5 refuse a thinking budget, so the level sets
 # how much adaptive thinking runs (output_config.effort). Haiku 5.5 turns thinking off with
-# "disabled"; Sonnet 5.5 refuses that and turns it off "between_tools". Cleanup posts to the
-# OpenAI SDK compatibility layer at the same address until slice 3
-# (platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk), which ignores
-# reasoning_effort, so no reasoning_effort is listed.
+# "disabled"; Sonnet 5.5 refuses that and turns it off "between_tools". Cleanup runs through
+# the Messages API too, with thinking off, as it ran through the OpenAI SDK compatibility layer
+# before spec 560's slice 3 (which ignored reasoning_effort), so no reasoning_effort is listed.
 [providers.anthropic]
 name = "Anthropic"
 order = 50

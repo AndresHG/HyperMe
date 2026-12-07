@@ -1,6 +1,6 @@
 //! Where the native bubble is kept (spec 391, slice 6, R-9, R-11): the place and edge the owner
 //! left it at, saved for each screen arrangement and used after a restart, and the usable areas
-//! it snaps in, kept clear of an auto-hidden Dock's band. Pure, so each rule is tested without a
+//! it is kept inside, clear of an auto-hidden Dock's band. Pure, so each rule is tested without a
 //! screen; `native_bubble::mac` reads the screens and the file.
 
 use std::collections::BTreeMap;
@@ -125,10 +125,11 @@ impl Places {
     }
 
     /// Where the bubble goes for the arrangement of `frames` with today's usable `areas` (same
-    /// order), or `None` when nothing was saved for it (R-9). The saved place is snapped again
-    /// into its screen's usable area as it is now: a snapped place snaps to itself, and one the
-    /// Dock or the menu bar now overlaps, or a hand edit put off an edge, moves onto the nearest
-    /// edge inside it.
+    /// order), or `None` when nothing was saved for it (R-9). The saved place is dropped again
+    /// into its screen's usable area as it is now (`geometry::drop_at`, #590): a place 12 pt
+    /// inside, an older build's edge place included, comes back as itself, and one the
+    /// Dock or the menu bar now overlaps, or a hand edit put off screen, moves only as far as
+    /// needed to be 12 pt inside it, never onto an edge.
     pub fn place_for(&self, frames: &[Rect], areas: &[Rect]) -> Option<(usize, Place)> {
         let saved = self.0.get(&arrangement(frames))?;
         let area = *areas.get(saved.screen)?;
@@ -140,7 +141,7 @@ impl Places {
             },
         }
         .cell();
-        geometry::snap(cell.centre(), &[area]).map(|(_, place)| (saved.screen, place))
+        geometry::drop_at(cell.centre(), &[area]).map(|(_, place)| (saved.screen, place))
     }
 }
 
@@ -345,8 +346,8 @@ mod tests {
     }
 
     /// Reviews of PR 456: the arrangement is the screens, not what the Dock or the menu bar
-    /// leave of them. With a bigger Dock the same arrangement keeps its place, moved up out of
-    /// the Dock onto the same bottom edge.
+    /// leave of them. With a bigger Dock the same arrangement keeps its place, moved up just out
+    /// of the Dock (#590 AC-3: kept inside, 12 pt above the Dock).
     #[test]
     fn a_dock_change_keeps_the_place_inside_the_new_area() {
         let one = [small_frame()];
@@ -370,6 +371,57 @@ mod tests {
         assert_eq!(place.cell().bottom(), bigger_dock.bottom() - 12.0);
     }
 
+    /// #590 AC-3: a place in the middle of the screen is saved for the arrangement and comes
+    /// back exactly there after a restart (through the file), with its edge; the file still
+    /// carries `edge`, so an older build can read it.
+    #[test]
+    fn a_mid_screen_place_is_saved_and_restored() {
+        let one = [small_frame()];
+        let (_, middle) = geometry::drop_at(small().centre(), &[small()]).unwrap();
+        let mut places = Places::default();
+        places.put(&one, 0, middle);
+        let json = places.to_json();
+        let entry: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let entry = &entry[arrangement(&one)];
+        assert_eq!(entry["edge"], "bottom");
+        assert!(serde_json::from_value::<Saved>(entry.clone()).is_ok());
+        let reread = Places::parse(&json);
+        assert_eq!(reread.place_for(&one, &[small()]), Some((0, middle)));
+        assert_eq!(middle.cell().centre(), small().centre());
+    }
+
+    /// #590 AC-3: a file written by an older build, which snapped every place onto an edge,
+    /// still loads to the same cell: on an edge it is the same place and edge; clamped into a
+    /// corner as a left-edge place, it is the same cell, its edge now the corner's tie (bottom).
+    #[test]
+    fn an_older_builds_edge_places_load_to_the_same_cell() {
+        let key = arrangement(&[small_frame()]);
+        let left = format!(r#"{{"{key}":{{"screen":0,"edge":"left","x":12,"y":300}}}}"#);
+        let (_, place) = Places::parse(&left)
+            .place_for(&[small_frame()], &[small()])
+            .unwrap();
+        assert_eq!(
+            place,
+            Place {
+                edge: Edge::Left,
+                origin: Point { x: 12.0, y: 300.0 },
+            }
+        );
+        let bottom_y = small().bottom() - geometry::MARGIN - geometry::CELL;
+        let corner = format!(r#"{{"{key}":{{"screen":0,"edge":"left","x":12,"y":{bottom_y}}}}}"#);
+        let (_, place) = Places::parse(&corner)
+            .place_for(&[small_frame()], &[small()])
+            .unwrap();
+        assert_eq!(
+            place.origin,
+            Point {
+                x: 12.0,
+                y: bottom_y
+            }
+        );
+        assert_eq!(place.edge, Edge::Bottom);
+    }
+
     /// R-11: Reset position forgets the arrangement's place only.
     #[test]
     fn reset_forgets_this_arrangement_only() {
@@ -384,8 +436,8 @@ mod tests {
     }
 
     /// A missing, broken or foreign file is no saved place; a bad entry drops only itself; a
-    /// place edited off its screen, or off an edge, is snapped back onto an edge inside it; a
-    /// screen index past the arrangement is no place.
+    /// place edited off its screen is moved just inside it, and one mid-screen stays (#590
+    /// AC-3); a screen index past the arrangement is no place.
     #[test]
     fn a_bad_file_never_puts_the_bubble_off_screen() {
         assert_eq!(Places::parse(""), Places::default());
@@ -399,22 +451,21 @@ mod tests {
         assert_eq!(places.place_for(&[small_frame()], &[small()]), None);
         assert_eq!(places.0.len(), 1, "the good entry stays");
 
-        for (x, y) in [(-400.0, 5000.0), (700.0, 400.0)] {
+        let corner = Point {
+            x: small().x + geometry::MARGIN,
+            y: small().bottom() - geometry::MARGIN - geometry::CELL,
+        };
+        for ((x, y), want) in [
+            ((-400.0, 5000.0), corner),
+            ((700.0, 400.0), Point { x: 700.0, y: 400.0 }),
+        ] {
             let text = format!(r#"{{"{key}":{{"screen":0,"edge":"left","x":{x},"y":{y}}}}}"#);
             let (index, place) = Places::parse(&text)
                 .place_for(&[small_frame()], &[small()])
                 .unwrap();
             assert_eq!(index, 0);
             assert!(small().holds(&place.cell(), geometry::MARGIN - 1e-9));
-            let on_edge = [
-                place.cell().x - small().x,
-                small().right() - place.cell().right(),
-                place.cell().y - small().y,
-                small().bottom() - place.cell().bottom(),
-            ]
-            .iter()
-            .any(|d| (d - geometry::MARGIN).abs() < 1e-9);
-            assert!(on_edge, "{place:?}");
+            assert_eq!(place.origin, want, "({x}, {y})");
         }
         let text = format!(r#"{{"{key}":{{"screen":3,"edge":"left","x":12,"y":300}}}}"#);
         assert_eq!(
@@ -446,7 +497,7 @@ mod tests {
         let clear = clear_of_menu_bar(&[whole], &[whole], true);
         assert_eq!(clear[0].y, MENU_BAR_BAND);
         assert_eq!(clear[0].bottom(), whole.bottom());
-        let place = geometry::snap(Point { x: 700.0, y: 0.0 }, &clear)
+        let place = geometry::drop_at(Point { x: 700.0, y: 0.0 }, &clear)
             .unwrap()
             .1;
         assert_eq!(place.origin.y, MENU_BAR_BAND + geometry::MARGIN);

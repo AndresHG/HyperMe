@@ -290,7 +290,7 @@
   .line.strong { color: var(--color-pill-label); font-size: var(--text-callout); }
   .line.strong.attention { color: var(--color-orange); }
   .line.similar { display: flex; gap: var(--space-2); width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--color-pill-label); cursor: pointer; }
-  .line.similar:disabled { cursor: default; }
+  .line.similar:disabled { cursor: default; opacity: 0.5; }
   .line.similar .key { color: var(--color-pill-label-secondary); flex: none; }
   .line.similar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .line.similar .go { flex: none; color: var(--color-pill-label-secondary); }
@@ -344,5 +344,8 @@
   .more-row { height: 20px; display: flex; gap: var(--space-3); }
   .more-row .note { flex: 1; min-width: 0; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
   button.more { flex: none; height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
-  button:disabled { opacity: 0.5; }
+  /* docs/DESIGN.md, "Behaviour", in the pill's dark tokens: a disabled button keeps the card's
+     button fill (never the accent) and shows its label in the tertiary colour (issue 525). */
+  button:disabled { color: var(--color-pill-label-tertiary); cursor: default; }
+  button.main:disabled { background: var(--color-pill-hover); }
 </style>

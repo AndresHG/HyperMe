@@ -181,9 +181,19 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         context: &Context,
         noted: &(dyn Fn(&[String], bool) + Sync),
     ) -> Understood<'a> {
-        tokio::time::timeout(self.deadline, self.run(command, context, noted))
-            .await
-            .unwrap_or(Understood::TooLong)
+        // The stage running, for the one line a passed deadline leaves (#617).
+        let stage = std::sync::Mutex::new("stage 1");
+        match tokio::time::timeout(self.deadline, self.run(command, context, noted, &stage)).await {
+            Ok(understood) => understood,
+            Err(_) => {
+                let stage = *stage
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // The stage's name only, never the words.
+                tracing::warn!("command took too long in {stage}");
+                Understood::TooLong
+            }
+        }
     }
 
     async fn run(
@@ -191,37 +201,50 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         command: &str,
         context: &Context,
         noted: &(dyn Fn(&[String], bool) + Sync),
+        stage: &std::sync::Mutex<&'static str>,
     ) -> Understood<'a> {
         use tracing::Instrument;
+        let reached = |name: &'static str| {
+            *stage
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = name;
+        };
         // Each stage is a span in the dictation's trace when the engine runs this inside its
-        // `command` span (spec 27, R-29); numbers and names only, never the words.
+        // `command` span (spec 27, R-29); numbers and names only, never the words. A match
+        // names its row, from the config (#617).
         let stage1 = {
-            let router = tracing::info_span!("router", stage1 = tracing::field::Empty);
+            let router = tracing::info_span!(
+                "router",
+                stage1 = tracing::field::Empty,
+                row = tracing::field::Empty
+            );
             let _in = router.enter();
             let stage1 = self.table.stage1(self.registry, command);
-            router.record(
-                "stage1",
-                if matches!(stage1, Stage1::Hit { .. }) {
-                    "hit"
-                } else {
-                    "miss"
-                },
-            );
+            match &stage1 {
+                Stage1::Hit { command, .. } => {
+                    router.record("stage1", "hit");
+                    router.record("row", command.as_str());
+                }
+                Stage1::Miss { .. } => {
+                    router.record("stage1", "miss");
+                }
+            }
             stage1
         };
+        let hit = matches!(stage1, Stage1::Hit { .. });
         let (tools, sure) = match stage1 {
             Stage1::Hit {
                 tools, confidence, ..
             } => (tools, confidence == Confidence::High),
-            Stage1::Miss { .. } => match self
-                .classify(command)
-                .instrument(tracing::info_span!("classifier"))
-                .await
-            {
-                Ok(Some(tools)) => (tools, true),
-                Ok(None) => return Understood::Paste,
-                Err(error) => return Understood::Failed(error),
-            },
+            Stage1::Miss { .. } => {
+                reached("the classifier (stage 1 miss)");
+                let classifier = tracing::info_span!("classifier", row = tracing::field::Empty);
+                match self.classify(command).instrument(classifier).await {
+                    Ok(Some(tools)) => (tools, true),
+                    Ok(None) => return Understood::Paste,
+                    Err(error) => return Understood::Failed(error),
+                }
+            }
         };
         noted(&tools, sure);
         // Spec 381 R-23b: a draft in a mail thread has no fields to fill, so stage 3 is skipped
@@ -235,6 +258,11 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
                 by_fallback: false,
             };
         }
+        reached(if hit {
+            "fields (stage 1 hit)"
+        } else {
+            "fields (stage 1 miss)"
+        });
         let fields = tracing::info_span!(
             "fields",
             tools_offered = tools.len() as u64,
@@ -347,7 +375,10 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             .await?;
         let mut names: Vec<&str> = rows.iter().map(|(row, _)| row.command.as_str()).collect();
         names.push(DICTATION);
-        Ok(match named(&answer, &names) {
+        let name = named(&answer, &names);
+        // The row's name from the config, never the model's text (#617).
+        tracing::Span::current().record("row", name.unwrap_or("unclear"));
+        Ok(match name {
             Some(name) if name != DICTATION => rows
                 .into_iter()
                 .find(|(row, _)| row.command == name)

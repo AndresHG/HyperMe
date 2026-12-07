@@ -1,8 +1,8 @@
 # Provider layer: every provider on its own API, reasoning per model, a default model for tasks
 
 - **Status:** approved by the owner, 6 December 2026, in his own words in this spec's session: "I
-  approve spec 560 with my answers". His answers to Q-1 to Q-6 are folded in below; Q-7 is asked
-  when slice 1b lands.
+  approve spec 560 with my answers". His answers to Q-1 to Q-7 are folded in below (Q-7 on
+  7 December 2026, after the slice 1b run).
 - **Issue:** [#560](https://github.com/AndresHG/HyperMe/issues/560). **Size:** L.
 - **Owner of delivery:** the 0.2 coordinator. The 0.3 coordinator waits on slice 1 for mail
   drafts with reasoning on Claude (spec 381, slice 7).
@@ -266,7 +266,14 @@ APIs properly."
   thinking"), the 0.2 coordinator reports setting his `reasoning_effort` to `low` on 6 December
   2026 (a backup beside the file), which gives `[models.commands]` with `low`. Both shapes are
   tested. His chat and email stay on the default (Groq) after the migration; which model he
-  wants for them is Q-7, asked when slice 1b lands, so he can try Claude there first.
+  wants for them is Q-7, asked when slice 1b lands, so he can try Claude there first. His answer
+  (7 December 2026, about 18:45 CET, by button in the General Coordinator's session, after the slice
+  1b test-copy run): "Claude for both". So with the install that carries slice 1b, the 0.2
+  coordinator sets `[models.chat]` and `[models.email]` in his file to `anthropic`,
+  `claude-haiku-5-5`, `low`, as Settings would save them, with a backup beside the file. Before
+  that install his file is not touched. Email drafts on Claude were not tried in that run (the
+  test copy had no Google sign-in); they are checked against a local fake before the install, and
+  on his copy after it.
 - R-33. The migration shall edit `config.toml` as text, the way Settings saves (`config/edit.rs`),
   so comments and order stay; keep the old file beside it as `config.toml.before-models`; and write
   one line to the log naming the keys it moved.
@@ -694,7 +701,7 @@ coordinator relayed them on 6 December 2026:
 | Q-4 | "Email model" | R-23, R-26 |
 | Q-5 | Test it, in a separate thread, built properly (quoted under R-41) | R-40, R-41; non-goals |
 | Q-6 | "Light thinking" (low); the coordinator set his copy | R-32a |
-| Q-7 | Asked when slice 1b lands | R-32a |
+| Q-7 | "Claude for both": Chat and email on Haiku 5.5, light thinking (7 December 2026) | R-32a |
 
 The questions as asked:
 

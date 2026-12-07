@@ -57,6 +57,15 @@ impl TaskStore for NoTasks {
     async fn reopen(&self, _: TaskId) -> Result<(), TaskError> {
         unreachable!()
     }
+    async fn reopen_arrived(
+        &self,
+        _: TaskId,
+        _: i64,
+        _: i64,
+        _: time::Date,
+    ) -> Result<bool, TaskError> {
+        unreachable!()
+    }
     async fn open(&self) -> Result<Vec<Task>, TaskError> {
         unreachable!()
     }
@@ -170,6 +179,9 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         body_arg: None,
         body_path: None,
         thread: None,
+        inbox_label: None,
+        gone_labels: Vec::new(),
+        skip_labels: Vec::new(),
         close_tool: None,
         check_tool: None,
         check_args: Default::default(),

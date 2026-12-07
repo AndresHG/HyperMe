@@ -180,7 +180,7 @@ impl SpeechProvider for SpeechmaticsSpeech {
     async fn open_live(&self, _label: &str) -> Result<SpeechmaticsLive> {
         let start = start_recognition(&self.model, &self.languages, self.max_delay, &self.vocab)?;
         let (mut sink, mut stream) =
-            ws::connect(&self.url, &format!("Bearer {}", self.key)).await?;
+            ws::connect(&self.url, "Authorization", &format!("Bearer {}", self.key)).await?;
         sink.send(Message::text(start.to_string()))
             .await
             .context("sending StartRecognition")?;

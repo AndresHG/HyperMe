@@ -377,6 +377,12 @@ pub fn retry_update(status: &Status) -> Option<RetryUpdate> {
     }
 }
 
+/// #375 (owner, 7 December 2026): Quit asks first only while Home is open with a changed
+/// ground-truth correction; otherwise it ends at once, with no round trip to the page (AC-1).
+pub fn quit_asks(home_open: bool, correction_changed: bool) -> bool {
+    home_open && correction_changed
+}
+
 #[cfg(target_os = "macos")]
 pub use window::*;
 
@@ -414,13 +420,18 @@ mod window {
     /// Home's state while the app runs.
     #[derive(Default)]
     pub struct HomeState {
-        /// The violet dot on Home in the sidebar (R-22).
-        attention: bool,
+        /// Today holds something the owner has not seen (spec 92, R-21): Today's part of the mark
+        /// on Hyper. Home's sidebar dot shows the whole mark (spec 391, AC-12).
+        today_new: bool,
         /// The app in front before Home took focus, for Paste again (R-15).
         front_app: Option<FrontApp>,
         /// The personal dictionary, when the app holds one (R-21): the dictionary file (#93,
         /// slice D5). While it is None nothing in Home mentions the dictionary.
         dictionary: Option<Box<dyn Dictionary + Send>>,
+        /// The page's ground-truth correction differs from the text it opened with (#375).
+        correction_changed: bool,
+        /// How the quit History was last asked about ends: a quit or a restart (#375).
+        ending: End,
     }
 
     type State = Mutex<HomeState>;
@@ -572,9 +583,63 @@ mod window {
         }
     }
 
+    /// How HyperMe ends once History's question is answered (#375): a quit (the menus' Quit), or
+    /// a restart (Settings' Restart, and the restart into an installed update, AC-7, AC-8).
+    #[derive(Clone, Copy, Debug, Default, Serialize, specta::Type)]
+    #[serde(rename_all = "lowercase")]
+    pub enum End {
+        #[default]
+        Quit,
+        Restart,
+    }
+
+    /// Quits or restarts HyperMe (#375): at once, or, while Home's correction has changed, after
+    /// History asks to save, discard or cancel (AC-1, AC-2, AC-7). Home comes forward to ask, even
+    /// hidden or minimised. Only the app's own Quit and Restart come here: the system's quit at
+    /// shutdown or logout never asks (AC-9).
+    pub fn end(app: &AppHandle, how: End) {
+        let window = app.get_webview_window(HOME);
+        let changed = state(app).correction_changed;
+        let (true, Some(window)) = (super::quit_asks(window.is_some(), changed), window) else {
+            finish(app, how);
+            return;
+        };
+        state(app).ending = how;
+        let _ = app.show();
+        let _ = window.unminimize();
+        bring_to_front(app);
+        let _ = events::HomeQuit(how).emit_to(app, HOME);
+    }
+
+    fn finish(app: &AppHandle, how: End) {
+        match how {
+            End::Quit => app.exit(0),
+            End::Restart => app.restart(),
+        }
+    }
+
+    /// #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
+    /// decides without asking it.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn home_draft_changed(app: AppHandle, changed: bool) {
+        state(&app).correction_changed = changed;
+    }
+
+    /// #375, AC-3, AC-4, AC-7: History's Save (once saved) or Discard ends HyperMe as asked, by a
+    /// quit or a restart.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn home_quit(app: AppHandle) {
+        let how = state(&app).ending;
+        finish(&app, how);
+    }
+
     /// R-2, R-3: the window and its web view are gone; the Dock icon goes too unless another
     /// window of the app is still open.
     fn closed(app: &AppHandle) {
+        // The correction went with the page.
+        state(app).correction_changed = false;
         // The Settings sheet is part of Home's page and goes with it (V0.1 redesign).
         crate::settings::sheet_gone();
         // Spec 232, R-14: the Calendar's fetched range goes with the window.
@@ -611,18 +676,24 @@ mod window {
         }
     }
 
-    /// Shows or hides the violet dot on Home in the sidebar (R-22). For other modules.
-    pub fn set_attention(app: &AppHandle, on: bool) {
-        state(app).attention = on;
-        let _ = events::HomeAttention(on).emit_to(app, HOME);
-        // Today's new items are part of the mark on Hyper (spec 391, R-12).
+    /// Records whether Today holds something new (spec 92, R-21). It is Today's part of the mark
+    /// on Hyper (spec 391, R-12), which then decides Home's dot. For other modules.
+    pub fn set_today_new(app: &AppHandle, on: bool) {
+        state(app).today_new = on;
         crate::waiting_mark::refresh(app);
     }
 
-    /// Whether the violet dot is on: something arrived that the owner has not seen. The quick
-    /// sheet's ring follows the same state (spec 391, R-13, R-14). For other modules.
-    pub fn attention(app: &AppHandle) -> bool {
-        state(app).attention
+    /// Whether Today holds something the owner has not seen: the mark reads it as Today's part,
+    /// and the quick sheet opens on it (spec 391, R-12, R-14). For other modules.
+    pub fn today_new(app: &AppHandle) -> bool {
+        state(app).today_new
+    }
+
+    /// Shows or hides the violet dot on Home in the sidebar (R-22). Only the mark on Hyper calls
+    /// this, so the dot follows the whole mark: Today's new items and unseen waiting items (spec
+    /// 391, R-13, AC-12).
+    pub fn show_dot(app: &AppHandle, on: bool) {
+        let _ = events::HomeAttention(on).emit_to(app, HOME);
     }
 
     /// Makes the open page reload a block or a section (R-22). For other modules.
@@ -644,15 +715,11 @@ mod window {
         blocks()
     }
 
-    /// Sets the attention dot when `on` is given; returns it either way, so the page can ask on
-    /// load.
+    /// The sidebar dot (the whole mark, spec 391 AC-12), so the page can ask on load.
     #[tauri::command]
     #[specta::specta]
-    pub fn home_attention(app: AppHandle, on: Option<bool>) -> bool {
-        if let Some(on) = on {
-            set_attention(&app, on);
-        }
-        state(&app).attention
+    pub fn home_attention() -> bool {
+        crate::waiting_mark::on()
     }
 
     #[tauri::command]
@@ -786,7 +853,7 @@ mod window {
     }
 
     /// What the page needs to know once (R-19, R-21).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
     #[serde(rename = "HomeInfo")]
     pub struct Info {
         /// History is on; while it is off, History lists only failed items with audio.
@@ -795,6 +862,9 @@ mod window {
         /// How many settings in config.toml this version does not know and ignores (#327),
         /// for the note at the top of Home; the Setup check lists them.
         pub unknown_settings: u32,
+        /// The user's dictation key as the bubble's label names it ("Fn", "Right Option",
+        /// "⌃⌥Space"), for the sidebar's and Chat's hints (issue 516).
+        pub dictation_key: String,
     }
 
     /// The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
@@ -808,11 +878,12 @@ mod window {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_info(app: AppHandle) -> Info {
+        let config = crate::runtime::config(&app).ok();
         Info {
             history: crate::runtime::history_enabled(&app),
             dictionary: has_dictionary(&app),
-            unknown_settings: crate::runtime::config(&app)
-                .map_or(0, |c| c.unknown_keys().len() as u32),
+            unknown_settings: config.as_ref().map_or(0, |c| c.unknown_keys().len() as u32),
+            dictation_key: crate::bubble::dictation_key(config.as_deref()),
         }
     }
 
@@ -1155,6 +1226,16 @@ mod window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #375, AC-1, AC-2: Quit asks only while Home is open with a changed correction; with none,
+    /// or with Home closed (the correction goes with the page), it ends at once.
+    #[test]
+    fn quit_asks_only_for_a_changed_correction_in_an_open_home() {
+        assert!(quit_asks(true, true));
+        assert!(!quit_asks(true, false));
+        assert!(!quit_asks(false, false));
+        assert!(!quit_asks(false, true));
+    }
 
     /// AC-4 (R-5, R-21): Home, Chat, History, Commands, Dictionary once a dictionary exists,
     /// and Insights, in order, with their keys; every view is a sidebar item (spec 271, R-7,

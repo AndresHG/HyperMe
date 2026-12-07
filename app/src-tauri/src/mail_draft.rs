@@ -123,7 +123,7 @@ pub enum Step {
     Failed(Target),
     /// The drafts switch is off: ↵ opens the account's page (R-13).
     DraftsOff,
-    /// Saved: ↵ opens it in Gmail when Gmail gave its link (R-20).
+    /// Saved: ↵ opens its thread in Gmail, in its account, when the thread has a link (R-20).
     Saved(Option<String>),
     /// A draft asked in Chat (spec 381 R-23), started once the dictation has ended: the checks,
     /// then the read and the reply, as the button's.
@@ -160,6 +160,27 @@ pub fn end_when_let_go(step: &Step) -> End {
     }
 }
 
+/// ↵ or the main button on a Draft's card, before the steps that need the app: the step and
+/// its `Said` for `main`, or `None` when the press is done here or has nothing to act on.
+/// A saved draft's card holds no `Said` (its command ended at the save), so its Open in Gmail
+/// (R-20) is handled before the `Said` is asked for (#609).
+pub fn pressed(
+    step: Step,
+    said: Option<Said>,
+    open: impl FnOnce(String) -> Result<(), String>,
+) -> Option<(Step, Said)> {
+    if let Step::Saved(link) = step {
+        // On an error, the kind only: never the link, which names the thread and the account.
+        if let Some(link) = link
+            && open(link).is_err()
+        {
+            tracing::warn!("saved draft: Open in Gmail did not open");
+        }
+        return None;
+    }
+    Some((step, said?))
+}
+
 /// Whether the 0.3 switch turned off closes the card holding `step` (R-2): a Draft's card, or
 /// an event's (spec 232 R-36), in any of their steps; any other command's card stays.
 pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
@@ -167,6 +188,72 @@ pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
         step,
         crate::voice_commands::Step::Mail { .. } | crate::voice_commands::Step::Event { .. }
     )
+}
+
+/// The line when a Draft is asked for while one is open (spec 577 R-5, Q-7).
+pub const ALREADY_OPEN: &str = "A draft is already open";
+
+/// What a Draft asked for does (spec 577 R-5): one Draft at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftRequest {
+    Start,
+    /// The open Draft comes back instead, with its line ([`ALREADY_OPEN`]).
+    BringBack {
+        open: OpenDraft,
+        line: &'static str,
+    },
+}
+
+/// Where the open Draft is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenDraft {
+    /// On the panel now.
+    Shown,
+    /// Set aside while something else uses the panel.
+    Parked,
+    /// Still being written: its "Writing a draft…" state comes back.
+    Writing,
+}
+
+/// A Draft asked for (spec 577 R-5, R-5a): `writing` is set under the same lock as this check
+/// when a request comes in, and cleared when its result is delivered, so two quick presses never
+/// both start one and a second Draft never takes the parking slot from the first.
+#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
+pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
+    let open = if shown {
+        OpenDraft::Shown
+    } else if parked {
+        OpenDraft::Parked
+    } else if writing {
+        OpenDraft::Writing
+    } else {
+        return DraftRequest::Start;
+    };
+    DraftRequest::BringBack {
+        open,
+        line: ALREADY_OPEN,
+    }
+}
+
+/// What a parked Draft lights on Hyper's waiting mark (spec 577 R-8e, Q-5): the kind of a card
+/// left without an answer, under the key `draft:<thread id>`, in the group no look clears, while
+/// it is parked; nothing once the slot is empty (restored or ended).
+#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
+pub fn parked_mark(
+    parked: Option<&crate::voice_commands::Step>,
+) -> Option<hyperme_core::waiting_mark::Unseen> {
+    use hyperme_core::waiting_mark::{Group, Unseen, WaitingKind};
+    match parked? {
+        crate::voice_commands::Step::Mail {
+            step: Step::Card(card),
+            ..
+        } => Some(Unseen {
+            key: format!("draft:{}", card.target.thread),
+            kind: WaitingKind::Other,
+            group: Group::Parked,
+        }),
+        _ => None,
+    }
 }
 
 /// What the command log keeps of a Draft (R-32): the button, the tool's label, the account and
@@ -197,9 +284,19 @@ pub fn draft_root() -> tracing::Span {
         hyperme_core::trace::DRAFT,
         outcome = tracing::field::Empty,
         error_kind = tracing::field::Empty,
-        answers_provider = tracing::field::Empty,
-        answers_model = tracing::field::Empty,
+        task = tracing::field::Empty,
+        task_provider = tracing::field::Empty,
+        task_model = tracing::field::Empty,
+        task_reasoning = tracing::field::Empty,
     )
+}
+
+/// Records the email task on a Draft's root span (spec 560, R-62): `draft::prepare` adds the
+/// model. No level set sends no reasoning field, so the provider decides (R-11c).
+pub fn record_task(root: &tracing::Span, provider: &str, reasoning: Option<&str>) {
+    root.record("task", hyperme_core::config::Task::Email.key());
+    root.record("task_provider", provider);
+    root.record("task_reasoning", reasoning.unwrap_or("provider default"));
 }
 
 /// The account's label from its id: `personal` from `google:personal`.
@@ -207,7 +304,8 @@ fn label_of(account: &str) -> &str {
     account.split_once(':').map_or(account, |(_, label)| label)
 }
 
-/// A card that only says something.
+/// A card that only says something: every Draft state is drawn at the sheet's frame (spec 577
+/// R-1, R-1a).
 fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
     CommandView {
         serial: 0,
@@ -225,12 +323,26 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: true,
+        working: None,
+        keys_until: None,
     }
 }
 
 /// The card while the thread is read and the reply written.
 pub fn writing() -> CommandView {
-    notice("Writing a draft…", vec![], None)
+    CommandView {
+        working: Some(crate::pill::Working::Writing),
+        ..notice("Writing a draft…", vec![], None)
+    }
+}
+
+/// The card while the one write runs (R-20).
+pub fn saving() -> CommandView {
+    CommandView {
+        working: Some(crate::pill::Working::Saving),
+        ..notice("Saving…", vec![], None)
+    }
 }
 
 /// The preview card, built from the exact arguments ↵ sends (R-18), with the blanks (R-12),
@@ -282,6 +394,8 @@ pub fn card_view(
         all: false,
         editing: false,
         form: None,
+        typed: false,
+        restored: false,
         text,
     };
     CommandView {
@@ -588,7 +702,11 @@ mod app {
             &live.cleanup,
         )
         .map_err(|e| Prepare::Not(e.message))?;
-        tracing::Span::current().record("answers_provider", task.provider.as_str());
+        record_task(
+            &tracing::Span::current(),
+            &task.provider,
+            task.reasoning.as_deref(),
+        );
         let cached = crate::tasks::shared_store(app)
             .and_then(|store| store.all(Some(&target.account)).ok())
             .unwrap_or_default();
@@ -671,7 +789,7 @@ mod app {
         step: Step,
         said: Option<Said>,
     ) -> Option<(crate::voice_commands::Step, CommandView)> {
-        let said = said?;
+        let (step, said) = pressed(step, said, crate::tasks::tasks_open_meeting)?;
         match step {
             Step::ReadFirst(target) | Step::Failed(target) => Some(write(app, target, said).await),
             Step::DraftsOff => {
@@ -679,12 +797,8 @@ mod app {
                 crate::settings::open(app, "connectors");
                 None
             }
-            Step::Saved(link) => {
-                if let Some(link) = link {
-                    let _ = crate::tasks::tasks_open_meeting(link);
-                }
-                None
-            }
+            // Opened by `pressed`.
+            Step::Saved(_) => None,
             Step::Card(card) => Some(save(app, *card, said).await),
             Step::Start(target) => Some(first(app, target, said).await),
             Step::Pick(choices) => {
@@ -736,7 +850,7 @@ mod app {
             Ok(server) => server,
             Err(why) => return not_saved(app, said, &why),
         };
-        crate::runtime::show_command_notice(app, notice("Saving…", vec![], None));
+        crate::runtime::show_command_notice(app, saving());
         let approver = Arc::new(DraftApprover {
             app: app.clone(),
             who: format!("{} · {}", connector.name, place.entry.label),
@@ -753,7 +867,10 @@ mod app {
         .await;
         let (outcome, said) = said_after(said, &end);
         match end {
-            Ok(DraftEnd::Saved { link }) => {
+            Ok(DraftEnd::Saved { .. }) => {
+                // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
+                // #609); Gmail's own link for the draft names no account.
+                let link = thread_link_of(app, &place, &card).ok();
                 // The thread keeps the line, never the draft (R-24).
                 crate::mail_summary::saved(app, &card.target);
                 crate::voice_commands::ended(app, outcome, &said, None);
@@ -910,7 +1027,13 @@ mod app {
     /// Open the thread in Gmail, from ⌘K on the card (R-18): the mail pull's link for it.
     pub fn open_thread(app: &AppHandle, card: &DraftCard) -> Result<(), String> {
         let place = place(app, &card.target.account)?;
-        let link = place
+        crate::tasks::tasks_open_meeting(thread_link_of(app, &place, card)?)
+    }
+
+    /// The draft's thread in Gmail from the mail pull's link, in the thread's own account: what
+    /// ⌘K's Open in Gmail (R-18) and the saved card's ↵ (R-20, #609) open.
+    fn thread_link_of(app: &AppHandle, place: &Place, card: &DraftCard) -> Result<String, String> {
+        place
             .registry
             .get(&card.connector)
             .into_iter()
@@ -932,8 +1055,7 @@ mod app {
                 )
             })
             .filter(|l| l.starts_with(crate::pill::GMAIL_WEB))
-            .ok_or("This thread has no Gmail link")?;
-        crate::tasks::tasks_open_meeting(link)
+            .ok_or_else(|| "This thread has no Gmail link".to_owned())
     }
 
     /// The 0.3 preview switch changed: with it off, an open Draft card closes and creates
@@ -1087,6 +1209,32 @@ mod tests {
         assert!(said.fields.is_none() && said.field.is_none());
     }
 
+    /// R-20, #609: ↵ or Open in Gmail on the "Draft saved in Gmail" card opens its link. The
+    /// command ended at the save, so that card holds no `Said`; the press used to stop there and
+    /// open nothing. Every other step still needs its `Said`.
+    #[test]
+    fn r20_open_in_gmail_after_the_save_opens_the_link() {
+        let link = "https://mail.google.com/mail/?authuser=me%40example.test#all/t9";
+        let mut opened = Vec::new();
+        let rest = pressed(Step::Saved(Some(link.to_owned())), None, |l| {
+            opened.push(l);
+            Ok(())
+        });
+        assert!(rest.is_none(), "the card goes");
+        assert_eq!(opened, [link]);
+
+        let target = card(&["alex@example.test"], false, "Hi").target;
+        let mut opened = Vec::new();
+        let mut open = |l: String| {
+            opened.push(l);
+            Ok(())
+        };
+        assert!(pressed(Step::Failed(target.clone()), None, &mut open).is_none());
+        let rest = pressed(Step::Failed(target.clone()), Some(said(&target)), &mut open);
+        assert!(matches!(rest, Some((Step::Failed(_), _))));
+        assert!(opened.is_empty());
+    }
+
     /// AC-9, AC-11 (R-17, R-18, R-19 as amended, owner, 4 December 2026): Edit fills an empty
     /// To, and the card rebuilt from it takes ↵; a link the user typed is not marked, the
     /// model's still is; a refused field changes nothing.
@@ -1186,5 +1334,71 @@ mod tests {
             End::Dropped
         );
         assert_eq!(end_when_let_go(&Step::DraftsOff), End::Failed);
+    }
+
+    /// Spec 577 AC-1 (R-1, R-1a, D-2): every Draft state is drawn at the sheet's frame, the
+    /// "Writing…" and "Saving…" notices included, and those two are the only working ones; a
+    /// summary that borrows a Draft builder stays a card.
+    #[test]
+    fn ac1_577_every_draft_state_takes_the_sheet_frame() {
+        use crate::pill::Working;
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let preview = card_view(
+            &card(&["alex@example.test"], false, "Hi"),
+            registry.get("google").unwrap(),
+            &account(),
+        );
+        let states = [
+            (writing(), Some(Working::Writing)),
+            (saving(), Some(Working::Saving)),
+            (preview, None),
+            (saved_view("google:personal", None), None),
+            (failed_view("No draft", "offline", true), None),
+            (drafts_off_view("google:personal"), None),
+            (read_first_view("google:personal"), None),
+            (notice("Nothing was saved", vec![], None), None),
+        ];
+        for (view, working) in states {
+            assert!(view.sheet_frame, "{}", view.title);
+            assert_eq!(view.working, working, "{}", view.title);
+        }
+        assert!(!crate::mail_summary::no_match_view("Alex").sheet_frame);
+    }
+
+    /// Spec 577 AC-4 (R-5): a Draft asked for while one is shown, parked or still being written
+    /// brings that one back; with none, it starts.
+    #[test]
+    fn ac4_577_one_draft_at_a_time() {
+        assert_eq!(draft_request(false, false, false), DraftRequest::Start);
+        for (writing, shown, parked, open) in [
+            (false, true, false, OpenDraft::Shown),
+            (false, false, true, OpenDraft::Parked),
+            (true, false, false, OpenDraft::Writing),
+        ] {
+            assert_eq!(
+                draft_request(writing, shown, parked),
+                DraftRequest::BringBack {
+                    open,
+                    line: "A draft is already open"
+                },
+                "{open:?}"
+            );
+        }
+    }
+
+    /// Spec 577 AC-9 (R-8e): a parked Draft lights the mark under `draft:<thread id>` with the
+    /// kind of a card left without an answer; an empty slot (restored or ended) lights nothing.
+    #[test]
+    fn ac9_577_a_parked_draft_lights_the_waiting_mark() {
+        use hyperme_core::waiting_mark::{Group, WaitingKind};
+        let parked = crate::voice_commands::Step::Mail {
+            step: Step::Card(Box::new(card(&["alex@example.test"], false, "Hi"))),
+            said: None,
+        };
+        let mark = parked_mark(Some(&parked)).expect("a mark");
+        assert_eq!(mark.key, "draft:t9");
+        assert_eq!(mark.kind, WaitingKind::Other);
+        assert_eq!(mark.group, Group::Parked);
+        assert_eq!(parked_mark(None), None);
     }
 }

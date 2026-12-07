@@ -48,7 +48,10 @@ button {
   cursor: pointer;
   transition: background 120ms, border-color 120ms, opacity 120ms;
 }
-button:hover { background: var(--color-fill); }
+button:hover:not(:disabled) { background: var(--color-fill); }
+/* docs/DESIGN.md, "Behaviour": a disabled button shows its label in the tertiary colour and no
+   hover change; a disabled primary looks like a disabled default button (issue 525). */
+button:disabled { color: var(--color-label-tertiary); cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -60,8 +63,8 @@ button.primary {
   padding: var(--space-2) var(--space-5);
   min-width: 116px;
 }
-button.primary:hover { background: var(--color-accent-strong); }
-button.primary:disabled { opacity: 0.38; cursor: default; background: var(--color-accent); }
+button.primary:hover:not(:disabled) { background: var(--color-accent-strong); }
+button.primary:disabled { background: var(--color-content-bg); border-color: var(--color-control-border); color: var(--color-label-tertiary); }
 button.link { background: none; border: none; padding: var(--space-1) 0; color: var(--color-accent); font-size: var(--text-callout); }
 button.link:hover { background: none; text-decoration: underline; }
 button.quiet { background: none; border: none; color: var(--color-label-secondary); padding: var(--space-1) var(--space-1); }

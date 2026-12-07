@@ -102,9 +102,12 @@ pub const ANSWER: &str = "answer";
 /// A command handed to the command handler (spec 27, R-29): from the hand-over to the
 /// handler's decision, with the tool it called.
 pub const COMMAND: &str = "command";
-/// Stage 1, the keyword table (R-8), with whether it matched.
+/// The root span of one command typed in the quick sheet's ask box (#617): the stages it runs,
+/// its outcome and, when the deadline passed, `error_kind = "deadline"`.
+pub const TYPED_COMMAND: &str = "typed_command";
+/// Stage 1, the keyword table (R-8), with whether it matched and the row a match names.
 pub const ROUTER: &str = "router";
-/// Stage 2, the classifier (R-8a).
+/// Stage 2, the classifier (R-8a), with the row it named (#617).
 pub const CLASSIFIER: &str = "classifier";
 /// Stage 3, the tool call (R-9): the tools offered, the attempts and whether the fallback
 /// answered.
@@ -181,8 +184,11 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             ("error_kind", Kind::Name),
             ("day_context_offered", Kind::Bool),
             ("day_context_called", Kind::Bool),
-            ("answers_provider", Kind::Name),
-            ("answers_model", Kind::Name),
+            // Spec 560, R-62: the task, its provider, model and reasoning level.
+            ("task", Kind::Name),
+            ("task_provider", Kind::Name),
+            ("task_model", Kind::Name),
+            ("task_reasoning", Kind::Name),
         ],
     ),
     (ROUTE, &[]),
@@ -191,8 +197,12 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
         &[("tokens_in", Kind::U64), ("tokens_out", Kind::U64)],
     ),
     (COMMAND, &[("tool", Kind::Name)]),
-    (ROUTER, &[("stage1", Kind::Name)]),
-    (CLASSIFIER, &[]),
+    (
+        TYPED_COMMAND,
+        &[("outcome", Kind::Name), ("error_kind", Kind::Name)],
+    ),
+    (ROUTER, &[("stage1", Kind::Name), ("row", Kind::Name)]),
+    (CLASSIFIER, &[("row", Kind::Name)]),
     (
         FIELDS,
         &[
@@ -206,8 +216,11 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
         &[
             ("outcome", Kind::Name),
             ("error_kind", Kind::Name),
-            ("answers_provider", Kind::Name),
-            ("answers_model", Kind::Name),
+            // Spec 560, R-62: the task, its provider, model and reasoning level.
+            ("task", Kind::Name),
+            ("task_provider", Kind::Name),
+            ("task_model", Kind::Name),
+            ("task_reasoning", Kind::Name),
         ],
     ),
     (
@@ -217,9 +230,9 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
     (MAIL_READ, &[("messages", Kind::U64)]),
 ];
 
-/// The spans that start a trace: a dictation, a question (spec 271, R-23), or a Draft and its
-/// save (spec 381, R-33).
-const ROOTS: &[&str] = &[DICTATION, QUESTION, DRAFT, DRAFT_WRITE];
+/// The spans that start a trace: a dictation, a question (spec 271, R-23), a Draft and its save
+/// (spec 381, R-33), or a typed command (#617).
+const ROOTS: &[&str] = &[DICTATION, QUESTION, DRAFT, DRAFT_WRITE, TYPED_COMMAND];
 
 /// Events the layer keeps, by name, on the span they belong to.
 const EVENTS: &[&str] = &[FIRST_TOKEN];
@@ -803,6 +816,16 @@ impl DictationTrace {
         self.root.record("error_kind", error_kind);
         self.outcome = Some(Outcome::Failed);
     }
+}
+
+/// The root of a command typed in the ask box (#617): the stages run inside it, and the caller
+/// records its `outcome` and `error_kind`.
+pub fn typed_command() -> Span {
+    tracing::info_span!(
+        "typed_command",
+        outcome = tracing::field::Empty,
+        error_kind = tracing::field::Empty,
+    )
 }
 
 /// A trace's key: its start in microseconds since the Unix epoch, which no two dictations

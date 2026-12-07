@@ -385,6 +385,9 @@
         <button class="link" onclick={() => openSettings(`connectors/google:${label}`)}>Sign in again</button>
       </p>
     {/each}
+    {#if current.withheld.length}
+      <p class="note" id="calendar-withheld">Google withheld an event on {current.withheld.join(', ')} (data protection)</p>
+    {/if}
     {#each current.failed as label (label)}
       <p class="note warn" id="calendar-failed">Could not reach Google Calendar ({label}) <button class="link" onclick={() => load(true)}>Try again</button></p>
     {/each}

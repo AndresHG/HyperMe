@@ -370,8 +370,7 @@ test('history-correct-audio', async ({ page }) => {
   const play = sheet.locator('.player button');
   const clock = sheet.locator('.clock');
   await expect(sheet.locator('.player')).toBeVisible();
-  await expect(sheet.locator('.hint')).toContainText('⌥Space');
-  await expect(sheet.locator('.hint')).toContainText('⌥⌘←');
+  await expect(sheet.locator('.hint', { hasText: '⌥Space' })).toContainText('⌥⌘←');
   await editor.fill('Send the weekly update to the team before lunch, please.');
   await editor.evaluate((t) => t.setSelectionRange(9, 15));
   const kept = async () => {
@@ -522,6 +521,259 @@ test('history-correct-close-window', async ({ page }) => {
   expect(await destroyed()).toBe(1);
 });
 
+// #375, AC-1: Home tells Rust whenever its correction becomes changed or unchanged, so Quit with
+// nothing changed ends at once without asking the page.
+test('history-correct-quit-tells-rust', async ({ page }) => {
+  const told = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_draft_changed').map((c) => c.args.changed));
+  const editor = await startCorrect(page);
+  await expect.poll(told).toEqual([false, true]);
+  await editor.fill('Send the weekly update to the team before lunch.');
+  await expect.poll(told).toEqual([false, true, false]);
+});
+
+// #375, AC-2 to AC-5 (owner, 7 December 2026): Quit with a changed correction asks "Save your
+// correction before quitting?" on top, from any section. Cancel and Esc keep the editor; Discard
+// quits; Save saves as the Save button does, then quits.
+test('history-correct-quit', async ({ page }) => {
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  const ask = page.locator('#quit');
+  const editor = await startCorrect(page);
+  // AC-2: from another section, with Settings open, the question comes back to History on top.
+  await page.keyboard.press('Meta+1');
+  await page.keyboard.press('Meta+,');
+  await quit();
+  await expect(ask).toBeVisible();
+  await expect(ask.locator('h2')).toHaveText('Save your correction before quitting?');
+  expect(await page.evaluate(() => location.hash)).toBe('#history');
+  await expect(page.locator('.settings')).toHaveCount(0);
+  await expect(page.locator('.sheet.alert')).toHaveCount(1);
+  await expect(ask.getByRole('button', { name: 'Save' })).toBeFocused();
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
+  // AC-5: Esc and Cancel keep the editor as it was.
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  await expect(editor).toBeFocused();
+  await quit();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  // AC-2: another question steps aside for it.
+  await editor.press('Escape');
+  await expect(page.locator('#discard')).toBeVisible();
+  await quit();
+  await expect(ask).toBeVisible();
+  await expect(page.locator('.sheet.alert')).toHaveCount(1);
+  // AC-3: the first save asks the one-time agreement; Not now cancels the quit.
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#agree')).toBeVisible();
+  await page.locator('#agree').getByRole('button', { name: 'Not now' }).click();
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  expect(await quits()).toBe(0);
+  // Save again, then Keep ground truth: saved as the Save button saves, then HyperMe quits.
+  await quit();
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await page.locator('#agree').getByRole('button', { name: 'Keep ground truth' }).click();
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').at(-1).args.text)).toBe('Send the weekly update to everyone.');
+  expect(await quits()).toBe(1);
+});
+
+// #375, AC-3: an empty box asks "Save as no text?" before the save that quits; Cancel there
+// keeps HyperMe running. A failed save cancels the quit with its message.
+test('history-correct-quit-no-text', async ({ page }) => {
+  await page.addInitScript(() => {
+    let fail = true;
+    window.__mockOverrides = {
+      home_correct: ({ text }) => {
+        if (fail) { fail = false; throw 'Could not save it as ground truth. Your text is still here.'; }
+        return { outcome: 'saved', text: text.trim(), changed: true };
+      },
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const saved = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').length);
+  const quit = () => page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  const ask = page.locator('#quit');
+  const editor = await startCorrect(page, '  ');
+  await quit();
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#no-text')).toBeVisible();
+  await page.locator('#no-text').getByRole('button', { name: 'Cancel' }).click();
+  await expect(editor).toBeFocused();
+  expect(await saved()).toBe(0);
+  // The save fails: its message shows, the edit stays, nothing quits.
+  await quit();
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await page.locator('#no-text').getByRole('button', { name: 'Save as no text' }).click();
+  await expect(page.locator('#correct-error')).toHaveText('Could not save it as ground truth. Your text is still here.');
+  await expect(editor).toHaveValue('  ');
+  expect(await quits()).toBe(0);
+  // A later save that works does not quit either.
+  await editor.press('Meta+Enter');
+  await page.locator('#no-text').getByRole('button', { name: 'Save as no text' }).click();
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await quits()).toBe(0);
+});
+
+// #375, AC-4: Discard quits without saving.
+test('history-correct-quit-discard', async ({ page }) => {
+  await startCorrect(page);
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await page.locator('#quit').getByRole('button', { name: 'Discard' }).click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_correct');
+});
+
+// #375, AC-7 (owner, 7 December 2026: "Restart asks"): Settings' Restart and the restart after an
+// installed update ask the same question in its own words; Discard then restarts.
+test('history-correct-restart', async ({ page }) => {
+  await startCorrect(page);
+  const ask = page.locator('#quit');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect(ask.locator('h2')).toHaveText('Save your correction before quitting?');
+  // A restart that comes while the question is open: its words follow what Discard will do.
+  await page.evaluate(() => window.__mockEmit('home://quit', 'restart'));
+  await expect(ask.locator('h2')).toHaveText('Save your correction before restarting?');
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
+});
+
+// #375, AC-10: Rust's "changed" can lag behind the page (a save just finished). A quit that finds
+// nothing changed ends at once, and no question shows later, unasked.
+test('history-correct-quit-unchanged', async ({ page }) => {
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  await open(page, 'home.html#history');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect.poll(quits).toBe(1);
+  await expect(page.locator('#quit')).toHaveCount(0);
+  const editor = await startCorrect(page);
+  await expect(editor).toBeFocused();
+  await expect(page.locator('#quit')).toHaveCount(0);
+});
+
+// #375, AC-10: the kept correction's dictation was deleted while the quit brought History back:
+// nothing is left to save, so HyperMe ends without asking.
+test('history-correct-quit-gone', async ({ page }) => {
+  await startCorrect(page);
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => {
+    const page = window.__fixtureHomePage.filter((i) => i.id !== 3);
+    window.__mockOverrides = { home_page: page, home_item: () => null };
+    window.__mockEmit('home://quit', 'quit');
+  });
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
+  await expect(page.locator('#quit')).toHaveCount(0);
+});
+
+// #375, AC-10: a ⌘↵ save still on its way when a quit comes from another section: History comes
+// back, the save then finishes, and HyperMe ends once, with no question left showing.
+test('history-correct-quit-save-lands', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_correct: ({ text }) => new Promise((resolve) => (window.__saveLands = () => resolve({ outcome: 'saved', text, changed: true }))),
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await expect.poll(() => page.evaluate(() => typeof window.__saveLands)).toBe('function');
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect(page.locator('#details')).toBeVisible();
+  await page.evaluate(() => window.__saveLands());
+  await expect.poll(quits).toBe(1);
+  await expect(page.locator('#quit')).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+});
+
+// #375, AC-3 and AC-10: a quit that comes while a ⌘↵ save is on its way (here from another
+// section, so the save outlives the History page that started it) asks nothing: the save ends
+// the quit once when it lands, and leaves no quit behind for the next save. A save that fails
+// instead cancels nothing silently: the question asks.
+test('history-correct-quit-save-pending', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_correct: ({ text }) =>
+        new Promise((resolve, reject) => {
+          window.__saveLands = () => resolve({ outcome: 'saved', text, changed: true });
+          window.__saveFails = () => reject('Could not save it as ground truth. Your text is still here.');
+        }),
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const ask = page.locator('#quit');
+  let editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await expect.poll(() => page.evaluate(() => typeof window.__saveLands)).toBe('function');
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect(page.locator('#details')).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(ask).toHaveCount(0);
+  await page.evaluate(() => window.__saveLands());
+  await expect.poll(quits).toBe(1);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+  // The next save, asked by nobody to quit, does not quit.
+  await page.keyboard.press('Meta+e');
+  editor = page.locator('#details textarea');
+  await editor.fill('Send the weekly update to the whole team.');
+  await editor.press('Meta+Enter');
+  await page.evaluate(() => window.__saveLands());
+  await expect(page.locator('#details')).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+  // A save that fails while a quit waits: the question asks, and nothing quits.
+  await page.keyboard.press('Meta+e');
+  await editor.fill('Send the weekly update to the team.');
+  await editor.press('Meta+Enter');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await page.evaluate(() => window.__saveFails());
+  await expect(ask).toBeVisible();
+  expect(await quits()).toBe(1);
+});
+
+// #375, AC-3 and AC-10: Save pressed in the question, then Quit again while that save is on its
+// way: the question does not come back, and HyperMe ends exactly once when the save lands.
+test('history-correct-quit-save-twice', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_correct: ({ text }) => new Promise((resolve) => (window.__saveLands = () => resolve({ outcome: 'saved', text, changed: true }))),
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const ask = page.locator('#quit');
+  await startCorrect(page);
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => page.evaluate(() => typeof window.__saveLands)).toBe('function');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await page.waitForTimeout(200);
+  await expect(ask).toHaveCount(0);
+  await page.evaluate(() => window.__saveLands());
+  await expect.poll(quits).toBe(1);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+});
+
+// #375, AC-2: the kept dictation cannot be read while a quit waits (and is not in the list
+// shown): a failed read is not a deleted dictation, so the correction is kept and the question
+// still asks; nothing quits unasked.
+test('history-correct-quit-read-fails', async ({ page }) => {
+  await startCorrect(page);
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => {
+    const page = window.__fixtureHomePage.filter((i) => i.id !== 3);
+    window.__mockOverrides = { home_page: page, home_item: () => { throw 'The history could not be read.'; } };
+    window.__mockEmit('home://quit', 'quit');
+  });
+  await expect(page.locator('#quit')).toBeVisible();
+  expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(0);
+});
+
 // #370: a kept correction whose dictation was deleted meanwhile leaves nothing open: History's
 // keys work, and closing the window asks nothing.
 test('history-correct-gone', async ({ page }) => {
@@ -608,6 +860,50 @@ test('history-correct-once', async ({ page }) => {
   await editor.press('Meta+Enter');
   await editor.press('Meta+Enter');
   await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
+});
+
+// Spec 267, AC-12 (owner, 7 December 2026): saving an empty box asks "Save as no text?" first.
+// Cancel saves nothing and keeps the editor; Save as no text saves the empty correction.
+test('history-correct-no-text', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_correct: ({ text }) => ({ outcome: 'saved', text: text.trim(), changed: true }) };
+  });
+  const editor = await startCorrect(page, '  \n ');
+  const ask = page.locator('#no-text');
+  const saved = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').map((c) => c.args.text));
+  await editor.press('Meta+Enter');
+  await expect(ask).toBeVisible();
+  await expect(ask.locator('h2')).toHaveText('Save as no text?');
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('  \n ');
+  expect(await saved()).toEqual([]);
+  // Esc is Cancel too.
+  await editor.press('Meta+Enter');
+  await expect(ask).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator('#details')).toBeVisible();
+  expect(await saved()).toEqual([]);
+  await editor.press('Meta+Enter');
+  await ask.getByRole('button', { name: 'Save as no text' }).click();
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await saved()).toEqual(['  \n ']);
+  await expect(page.locator('.row[data-id="3"] .say')).toHaveText('Saved as ground truth: nothing should have been typed');
+});
+
+// Spec 267, AC-12: a save with text never asks.
+test('history-correct-text-never-asks', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_correct: ({ text }) => ({ outcome: 'saved', text: text.trim(), changed: true }) };
+  });
+  const editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await expect(page.locator('#details')).toHaveCount(0);
+  await expect(page.locator('#no-text')).toHaveCount(0);
   expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
 });
 
@@ -735,6 +1031,30 @@ test('settings', async ({ page }) => {
   expect(layout).toEqual({ scrollTop: 0, mics: 2, inside: true });
 });
 
+// Spec 391, R-11 (#454): General has "Reset position", as the menu does, only with the native
+// bubble; its quiet button calls the same reset as the menu item.
+test('settings-general-reset-position-without-bubble', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockSettingsPatch = { bubble: false }; });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await expect(page.locator('#general .row').first()).toBeVisible();
+  await expect(page.locator('#general .row[data-words^="reset position"]')).toHaveCount(0);
+});
+
+test('settings-general-reset-position', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockSettingsPatch = { bubble: true }; });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const row = page.locator('#general .card-rows > .row[data-words^="reset position"]');
+  await expect(row.locator('.what')).toHaveText(/^Reset position\s*Put Hyper back at the bottom centre\.$/);
+  const button = row.getByRole('button', { name: 'Reset position', exact: true });
+  await expect(button).not.toHaveClass(/primary|main/);
+  await page.evaluate(() => { window.__mockCalls = []; });
+  await button.click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls)).toContain('bubble_reset_position');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
 // The AI models pages (spec 257, R-16 to R-20), after docs/ux/settings-models/.
 for (const name of ['speech', 'language']) {
   test(`settings-${name}`, async ({ page }) => {
@@ -856,6 +1176,83 @@ test('controls-primary-parity', async ({ page }) => {
   expect(states.css).toEqual(states.svelte);
   expect(states.svelte.disabledPressed).toEqual(states.svelte.disabled);
   expect(states.svelte.pressed.bg).toBe(await token(page, '--color-accent-strong'));
+});
+
+// Issue 525, AC-1 (docs/DESIGN.md, "Behaviour"): onboarding's disabled primary button looks like
+// its disabled default button: label in --color-label-tertiary, no accent fill, and no change on
+// hover or press.
+test('onboarding-disabled-primary', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockOverrides = { onboarding_can_continue: false }; });
+  await open(page, 'onboarding.html#welcome', { width: 640, height: 620 });
+  const next = page.locator('#next');
+  await expect(next).toBeDisabled();
+  await page.evaluate(() => {
+    const off = document.createElement('button');
+    off.id = 'plain-off';
+    off.disabled = true;
+    off.textContent = 'Off';
+    document.querySelector('footer').prepend(off);
+  });
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderColor, color: s.color, opacity: s.opacity }; };
+  const plain = await page.locator('#plain-off').evaluate(look);
+  const rest = await next.evaluate(look);
+  expect(rest).toEqual(plain);
+  expect(rest.bg).not.toBe(await token(page, '--color-accent'));
+  expect(rest.color).toBe(await token(page, '--color-label-tertiary'));
+  await next.hover();
+  expect(await next.evaluate(look)).toEqual(rest);
+  const box = await next.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await next.evaluate(look)).toEqual(rest);
+  await page.mouse.up();
+});
+
+// Issue 525, AC-2: the pill card's disabled main button (Copy while an answer is still coming)
+// has no accent fill and looks like the card's other disabled button (Paste): the pill's button
+// fill, its label in --color-pill-label-tertiary, unchanged when pressed.
+test('pill-disabled-main', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 206 });
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'answer', thread: 7, title: 'Trip?', text: 'Thinking…', done: false, failed: null }));
+  const copy = page.locator('#card button.main', { hasText: 'Copy' });
+  const paste = page.locator('#card button', { hasText: 'Paste' });
+  await expect(copy).toBeDisabled();
+  await expect(paste).toBeDisabled();
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, color: s.color, opacity: s.opacity }; };
+  const off = await copy.evaluate(look);
+  expect(off).toEqual(await paste.evaluate(look));
+  expect(off.bg).not.toBe(await token(page, '--color-accent'));
+  expect(off.bg).toBe(await token(page, '--color-pill-hover'));
+  expect(off.color).toBe(await token(page, '--color-pill-label-tertiary'));
+  expect(off.opacity).toBe('1');
+  const box = await copy.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await copy.evaluate(look)).toEqual(off);
+  await page.mouse.up();
+});
+
+// Issue 516, AC-1 and AC-2: Home's sidebar hint and Chat's composer hint name the user's own
+// dictation key (here Right Option) as the bubble's label does (spec 391, R-3); Rust names it
+// (`bubble::key_name`). AC-3: a key changed in Settings shows once Settings closes.
+test('home-dictation-key', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      home_info: { history: true, dictionary: true, unknown_settings: 0, dictation_key: 'Right Option' },
+    };
+  });
+  await open(page, 'home.html#chat');
+  const sidebar = page.locator('nav .hint');
+  await expect(sidebar).toHaveText('Hold Right Option to dictate. Say "Hyper, …" for a command.');
+  await expect(page.locator('#chat .hint', { hasText: 'to dictate' })).toHaveText('↵ to send · ⇧↵ for a new line · hold Right Option to dictate');
+  await page.evaluate(() => window.openSettings('shortcuts'));
+  await page.evaluate(() => { window.__mockOverrides.home_info = { ...window.__mockOverrides.home_info, dictation_key: '⌃⌥Space' }; });
+  await page.evaluate(() => window.closeSettings());
+  await expect(sidebar).toHaveText('Hold ⌃⌥Space to dictate. Say "Hyper, …" for a command.');
 });
 
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
@@ -1013,6 +1410,9 @@ test('home-chat-mail', async ({ page }) => {
   await expect(answer.locator('a, b')).toHaveCount(0);
   await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await page.locator('#chat-search input').fill('');
+  // The cleared search reloads the list after its debounce and moves the rows; wait for it, or
+  // the click lands on a row that moved (#601).
+  await expect(list.locator('.thread')).toHaveCount(2);
   // Another thread keeps its links (spec 271, R-18).
   await list.locator('.thread', { hasText: 'Peru' }).click();
   await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
@@ -2700,8 +3100,10 @@ test('insights-reset', async ({ page }) => {
 
 // #369: the Dictionary page shows one row per word, its misspellings beside it. Saves echo what
 // the page sends, so each check reads the entries `dictionary_save` got. `window.__dictStore`
-// changes the stored list behind the page's back (a word learned, or fixed from History), and
-// `slowSave` makes each save take a while, to race two changes.
+// changes the stored list behind the page's back (a word learned, or fixed from History),
+// `slowSave` makes each save take a while, to race two changes, and `learnAfterRead` stores a list
+// just after the page's next read, before its save (#373). A save whose base is no longer the
+// stored list is refused, as the store does; `refuseSaves` refuses every save.
 async function openDictionary(page, view = {}, overrides = {}) {
   await page.addInitScript(({ view, overrides }) => {
     const base = {
@@ -2718,10 +3120,17 @@ async function openDictionary(page, view = {}, overrides = {}) {
     // The order saves and the other dictionary commands finish in.
     window.__dictLog = [];
     let failures = overrides.failSaves ?? 0;
+    window.__learnAfterRead = (entries) => (learnAfterRead = entries);
+    let learnAfterRead = null;
     window.__mockOverrides = {
-      dictionary_view: () => current,
-      dictionary_save: async ({ entries }) => {
+      dictionary_view: () => {
+        const read = current;
+        if (learnAfterRead) [current, learnAfterRead] = [{ ...current, entries: learnAfterRead }, null];
+        return read;
+      },
+      dictionary_save: async ({ base, entries }) => {
         if (overrides.slowSave) await wait(300);
+        if (overrides.refuseSaves || JSON.stringify(base) !== JSON.stringify(current.entries)) return null;
         if (failures > 0) {
           failures--;
           throw 'The dictionary could not be saved.';
@@ -2938,6 +3347,41 @@ test('dictionary-keeps-words-added-elsewhere', async ({ page }) => {
     { written: 'Quorbit', heard: ['corbit'] },
     { written: 'Ruiz', heard: [] },
   ]);
+});
+
+// #373: a word learned between the page's read and its save is not saved away: the store refuses
+// the save, and the page applies its change again to a fresh read.
+test('dictionary-keeps-a-word-learned-mid-save', async ({ page }) => {
+  await openDictionary(page);
+  await page.evaluate(() => window.__learnAfterRead([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => page.evaluate(() => window.__dictLog)).toEqual(['save']);
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]);
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix', 'Quorbit', 'Ruiz']);
+});
+
+// #373: when every try is refused, the page says so and shows the list as last read.
+test('dictionary-every-try-refused', async ({ page }) => {
+  await openDictionary(page, {}, { refuseSaves: true });
+  await page.evaluate(() => window.__dictStore([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'dictionary_save').length)).toBe(3);
+  await expect(page.locator('#dict-error')).toHaveText('The dictionary changed meanwhile. Try again.');
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix']);
+  for (const h of ['zen trix', 'sun trix', 'sentrix']) await expect(misspelling(page, 'Zentrix', h)).toBeVisible();
 });
 
 // Review of #371: two quick changes both land; the second starts from the first one's result.
@@ -3173,13 +3617,13 @@ test('calendar-fetch-on-stop', async ({ page }) => {
   await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
 });
 
-// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, connect and sign-in lines, with the
+// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, withheld, connect and sign-in lines, with the
 // day's tasks still shown.
 test('calendar-states', async ({ page }) => {
   await page.addInitScript((sections) => {
     window.__mockOverrides = {
       home_sections: sections,
-      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true }),
+      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true, withheld: ['Wed 2 Dec', 'Fri 4 Dec'] }),
     };
   }, withCalendar);
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
@@ -3189,6 +3633,8 @@ test('calendar-states', async ({ page }) => {
   // AC-25: a read the account's grant does not allow has its own line, opening that account's row.
   await expect(page.locator('#calendar-scope')).toContainText("Google doesn't allow Hyper to read this account's calendar (family)");
   await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
+  // Issue #615, AC-5: the days Google withheld an event on, by name.
+  await expect(page.locator('#calendar-withheld')).toHaveText('Google withheld an event on Wed 2 Dec, Fri 4 Dec (data protection)');
   await expect(page.locator('.strip .task')).toHaveCount(2);
   await page.locator('#calendar-failed button').click();
   expect((await calendarCalls(page)).some((a) => a.fetch)).toBe(true);

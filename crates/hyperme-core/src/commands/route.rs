@@ -2,8 +2,9 @@
 //! text is selected whether a dictation is pasted, edits the selection, or is a command.
 //!
 //! It runs on the transcript after the dictionary (spec 93), whose default entry turns the
-//! name's misheard forms ("Háiper", "Hiper") into [`NAME`] (R-4). So the router only looks for
-//! [`NAME`] itself, and removing a heard form on the Dictionary page stops that form routing.
+//! name's misheard forms (listed in [`crate::dictionary::name_term`]) into [`NAME`] (R-4). So
+//! the router only looks for [`NAME`] itself. Removing a heard form on the Dictionary page stops
+//! that form routing only for forms the user added; the built-in ones always apply (issue 607).
 //! A pure function that reads at most the first few words: well under 1 ms (R-6).
 
 use crate::dictionary::{NAME, key};

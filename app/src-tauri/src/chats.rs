@@ -233,7 +233,10 @@ impl Threads for AppHandle {
 /// What a question needs once it is kept: the model and the rest of R-14.
 pub(crate) struct Setup<M> {
     pub model: M,
+    /// The task, its provider and its reasoning level, for the trace (spec 560, R-62).
+    pub task: hyperme_core::config::Task,
     pub provider: String,
+    pub reasoning: Option<String>,
     pub rows: hyperme_core::commands::day::DayRows,
     pub context: hyperme_core::commands::stages::Context,
     pub deadline: std::time::Duration,
@@ -247,7 +250,7 @@ pub(crate) fn setup(
     app: &AppHandle,
     task: hyperme_core::config::Task,
     model: Option<&str>,
-) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
+) -> Result<Setup<hyperme_providers::llm::AnswersModel>, String> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
@@ -273,7 +276,9 @@ pub(crate) fn setup(
     let deadline = std::time::Duration::from_millis(config.answers.deadline_ms);
     Ok(Setup {
         model,
+        task,
         provider: resolved.provider,
+        reasoning: resolved.reasoning,
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::PrimitiveDateTime::new(local.date(), local.time()),
@@ -485,8 +490,11 @@ where
         error_kind = tracing::field::Empty,
         day_context_offered = tracing::field::Empty,
         day_context_called = tracing::field::Empty,
-        answers_provider = setup.provider.as_str(),
-        answers_model = setup.model.model(),
+        task = setup.task.key(),
+        task_provider = setup.provider.as_str(),
+        task_model = setup.model.model(),
+        // No level set sends no reasoning field: the provider decides (R-11c).
+        task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
     );
     pending.root = Some(root.clone());
     // The answer's span starts with the request, after a mail turn's read (spec 381 R-33).
@@ -699,6 +707,24 @@ fn slot() -> std::sync::MutexGuard<'static, Slot> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Holds the one answer slot for an answer whose first card `show` puts on screen, and only once
+/// it has shown (#582): a card refused because a key's card was replaced cancels no answer in
+/// flight, the newer card's own among them. `show` runs outside the slot's lock, since a card
+/// shown may cancel the answer it replaces.
+fn take_once_shown(
+    slot: &std::sync::Mutex<Slot>,
+    show: impl FnOnce() -> bool,
+) -> Option<std::sync::Arc<tokio::sync::Notify>> {
+    if !show() {
+        return None;
+    }
+    Some(
+        slot.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    )
+}
+
 /// The answer card closed, or a dictation replaced it: an answer still streaming stops, kept
 /// as cancelled.
 pub fn cancel_answer() {
@@ -733,7 +759,7 @@ pub async fn ask_from_voice(
         }
         return answered.map(|_| Spoken::Answered);
     }
-    stream_into_card(app, open, None, question, from, kept, None).await
+    stream_into_card(app, open, None, question, from, kept, None, None).await
 }
 
 /// A summary on the answer card (spec 381, R-22): a new Chat thread tied to its mail thread,
@@ -753,6 +779,7 @@ pub async fn summary_into_card(
         from,
         &Default::default(),
         Some(asked),
+        None,
     )
     .await
 }
@@ -782,7 +809,9 @@ impl Drop for CloseIfDropped<'_> {
 
 /// Streams the answer to `question` in `thread` (or a new one) into the answer card, holding the
 /// one answer slot (review of PR 338). `except` is a turn the model does not see (⌘R's old
-/// answer, still in the thread until the new one has come).
+/// answer, still in the thread until the new one has come). `serial`: a key's card (⌘R), which
+/// must still be on screen when the Thinking card takes its place (#582); `None` otherwise.
+#[allow(clippy::too_many_arguments)]
 async fn stream_into_card(
     app: &AppHandle,
     thread: Option<i64>,
@@ -791,19 +820,25 @@ async fn stream_into_card(
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
     summary: Option<crate::mail_summary::Asked>,
+    serial: Option<u64>,
 ) -> Result<Spoken, String> {
     use crate::pill::{AnswerState, answer_card};
     use hyperme_core::chat::AnswerOutcome;
     use std::sync::atomic::{AtomicI64, Ordering};
 
+    let shown = AtomicI64::new(thread.unwrap_or(0));
+    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
+    // The key's card is checked under the lock that shows the Thinking card, and the answer in
+    // flight is cancelled only once it has shown (#582): a refused ⌘R changes nothing.
+    let Some(cancel) = take_once_shown(&IN_FLIGHT, || {
+        crate::runtime::show_question_card_for(app, card(AnswerState::Thinking), serial)
+    }) else {
+        return Err("No answer is showing".to_owned());
+    };
     *PASTE_TARGET
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
-    let shown = AtomicI64::new(thread.unwrap_or(0));
-    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
-    let cancel = slot().take();
-    crate::runtime::show_question_card(app, card(AnswerState::Thinking), false);
     let mut guard = CloseIfDropped { app, armed: true };
     let mut text = String::new();
     let answering = answer_any(
@@ -1086,9 +1121,13 @@ pub fn chat_close(app: AppHandle, thread: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// The answer card on screen.
-fn answer_on_screen(app: &AppHandle) -> Result<crate::pill::AnswerView, String> {
-    match crate::runtime::pill_card(app.clone()) {
+/// The answer card on screen; with a key's `serial`, only while that card is still the one on
+/// screen (#545).
+fn answer_on_screen(
+    app: &AppHandle,
+    serial: Option<u64>,
+) -> Result<crate::pill::AnswerView, String> {
+    match crate::runtime::card_for(app, serial) {
         Some(crate::pill::Card::Answer(view)) => Ok(view),
         _ => Err("No answer is showing".to_owned()),
     }
@@ -1110,13 +1149,18 @@ fn inserter() -> hyperme_platform::paste::ClipboardInserter<
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_copy(app: AppHandle) -> Result<(), String> {
+    copy_answer(app, None).await
+}
+
+/// ↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn copy_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     use hyperme_core::traits::Inserter;
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, serial)?;
     if !view.done {
         return Err("The answer is still coming".to_owned());
     }
     inserter().copy(&view.text).await.map_err(|e| e.message)?;
-    crate::runtime::card_dismiss(app);
+    let _ = crate::runtime::dismiss_card(&app, serial);
     Ok(())
 }
 
@@ -1126,8 +1170,13 @@ pub async fn answer_copy(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
+    paste_answer(app, None).await
+}
+
+/// ⌘↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     use hyperme_core::traits::Inserter;
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, serial)?;
     let text = match (&view.failed, view.done) {
         (Some(_), _) => view.title.clone(),
         (None, true) => view.text.clone(),
@@ -1142,6 +1191,11 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
     let secure = hyperme_platform::card_keys::macos::secure_input_on();
     if !paste_allowed(target, front, secure) {
         inserter().copy(&text).await.map_err(|e| e.message)?;
+        // Only onto the card the answer came from: after the copy's wait, a key's card may have
+        // been replaced (#545).
+        if crate::runtime::card_for(&app, serial).is_none() {
+            return Ok(());
+        }
         let note = if secure {
             "Copied, not pasted: a password field has focus"
         } else {
@@ -1150,7 +1204,10 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
         crate::runtime::show_question_card(&app, crate::pill::with_note(&view, note), true);
         return Ok(());
     }
-    crate::runtime::card_dismiss(app);
+    // A key whose card has gone pastes nothing (#545).
+    if !crate::runtime::dismiss_card(&app, serial) {
+        return Ok(());
+    }
     // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
     inserter().paste(&text).await.map_err(|e| e.message)
 }
@@ -1161,11 +1218,17 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn answer_open(app: AppHandle) {
+    open_answer(&app, None);
+}
+
+/// ⌘O on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) fn open_answer(app: &AppHandle, serial: Option<u64>) {
     // Handed to Home, not closed: not cancelled, not deleted with Keep chats off (review of PR
     // 398). 0 (no answer on screen, or its thread not known yet) opens Chat at its newest
-    // thread, as before: intended.
-    let thread = crate::runtime::answer_to_home(&app);
-    crate::home::open_thread(&app, thread);
+    // thread, as before: intended. A key whose card has gone opens nothing (#545).
+    if let Some(thread) = crate::runtime::answer_to_home(app, serial) {
+        crate::home::open_thread(app, thread);
+    }
 }
 
 /// Retry on a failure card (R-24): the same question again, in the same thread, holding the
@@ -1173,7 +1236,7 @@ pub fn answer_open(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, None)?;
     let thread = (view.thread != 0).then_some(view.thread);
     stream_into_card(
         &app,
@@ -1182,6 +1245,7 @@ pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
         &view.title,
         None,
         &Default::default(),
+        None,
         None,
     )
     .await
@@ -1194,7 +1258,12 @@ pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
-    let view = answer_on_screen(&app)?;
+    regenerate_answer(app, None).await
+}
+
+/// ⌘R on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn regenerate_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
+    let view = answer_on_screen(&app, serial)?;
     let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
     let last = turns.last().ok_or("This answer is not kept")?.clone();
     let spoken = stream_into_card(
@@ -1205,6 +1274,7 @@ pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
         None,
         &Default::default(),
         None,
+        serial,
     )
     .await?;
     regenerated(&app, last.id, spoken == Spoken::Answered)
@@ -1365,7 +1435,9 @@ mod tests {
         let config = Config::default();
         Ok(Setup {
             model,
+            task: hyperme_core::config::Task::Chat,
             provider: "fake".to_owned(),
+            reasoning: None,
             rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
             context: hyperme_core::commands::stages::Context {
                 now: time::macros::datetime!(2026-11-27 12:00),
@@ -1561,6 +1633,42 @@ mod tests {
         );
     }
 
+    /// #582, AC-2: ⌘R whose answer card was replaced before its Thinking card could show (the
+    /// show is refused) cancels no answer in flight, the newer card's own among them; a card
+    /// that shows takes the slot from the answer before it, and only after it has shown.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_card_cancels_no_answer() {
+        let slot = Mutex::new(super::Slot::default());
+        let newer = slot.lock().unwrap().take();
+        let holds_newer = || {
+            slot.lock()
+                .unwrap()
+                .current
+                .as_ref()
+                .is_some_and(|c| std::sync::Arc::ptr_eq(c, &newer))
+        };
+        assert!(super::take_once_shown(&slot, || false).is_none());
+        assert!(holds_newer(), "a refused card leaves the slot alone");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), newer.notified())
+                .await
+                .is_err(),
+            "the newer answer streams on"
+        );
+        let mine = super::take_once_shown(&slot, || {
+            assert!(holds_newer(), "the card shows before the slot is taken");
+            true
+        });
+        assert!(mine.is_some());
+        assert!(!holds_newer());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), newer.notified())
+                .await
+                .is_ok(),
+            "the answer before it was cancelled"
+        );
+    }
+
     /// Review of PR 338: ⌘↵ pastes only into the app the question came from, never with secure
     /// input on; otherwise the answer is copied.
     #[test]
@@ -1656,7 +1764,9 @@ mod tests {
         let base = setup(Fake::Hangs)?;
         Ok(Setup {
             model,
+            task: base.task,
             provider: base.provider,
+            reasoning: base.reasoning,
             rows: base.rows,
             context: base.context,
             deadline: base.deadline,
@@ -1848,7 +1958,9 @@ mod tests {
                 let base = setup(Fake::Hangs)?;
                 Ok(Setup {
                     model: &model,
+                    task: base.task,
                     provider: base.provider,
+                    reasoning: base.reasoning,
                     rows: base.rows,
                     context: base.context,
                     deadline: base.deadline,

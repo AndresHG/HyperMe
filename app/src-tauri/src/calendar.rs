@@ -12,7 +12,7 @@ use std::time::{Duration as StdDuration, Instant};
 
 use hyperme_core::calendar::{self, Day, Entry, View};
 use hyperme_core::schedule::Zone;
-use hyperme_core::sync::{Event, SyncError};
+use hyperme_core::sync::{Event, RangeEvents, SyncError};
 use hyperme_core::tasks::{Task, TaskId};
 use serde::Serialize;
 use time::{Date, Duration, UtcDateTime};
@@ -95,6 +95,9 @@ pub struct Fetched {
     /// Accounts whose grant does not allow the read (insufficient scope), by label.
     pub scope_missing: Vec<String>,
     pub offline: bool,
+    /// Days Google refused as withheld, by account id (issue #615): that account's cached
+    /// events starting on them stay.
+    pub withheld: Vec<(String, Date)>,
 }
 
 /// The one range of fetched events Home holds: replaced on every move, cleared when Home's
@@ -283,6 +286,9 @@ pub struct RangeView {
     pub scope_missing: Vec<String>,
     /// Offline outside the cache (R-18).
     pub offline: bool,
+    /// Days of the range Google withheld an event on, as "Wed 2 Dec", in order (issue #615):
+    /// they show what HyperMe already had.
+    pub withheld: Vec<String>,
     /// "Updated 9:41", "Updating…" or "Calendar may be out of date".
     pub freshness: String,
 }
@@ -471,7 +477,33 @@ pub trait Source: Sync {
         account: &str,
         from: Date,
         to: Date,
-    ) -> impl Future<Output = Result<Vec<Event>, SyncError>> + Send;
+    ) -> impl Future<Output = Result<RangeEvents, SyncError>> + Send;
+    /// The days the last calendar sync of each account found withheld, by account id (issue
+    /// #615): ranges inside the cache are not fetched, so their line comes from here.
+    fn withheld(&self) -> Vec<(String, Date)> {
+        Vec::new()
+    }
+}
+
+/// The days each account's last calendar sync found withheld (issue #615), in memory: lost on
+/// quit, set again by the next sync. Never an event, only days.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static WITHHELD: std::sync::Mutex<Vec<(String, Date)>> = std::sync::Mutex::new(Vec::new());
+
+/// A sync of `account`'s servers ended: when a calendar pull answered (`days` is some), its
+/// withheld days replace that account's; otherwise they stay as they were.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn note_withheld(account: &str, days: Option<&[Date]>) {
+    let Some(days) = days else { return };
+    let mut marks = WITHHELD.lock().unwrap_or_else(|p| p.into_inner());
+    marks.retain(|(a, _)| a != account);
+    marks.extend(days.iter().map(|d| (account.to_owned(), *d)));
+}
+
+/// What [`note_withheld`] holds.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn withheld_marks() -> Vec<(String, Date)> {
+    WITHHELD.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// What a fetch that ran past [`FETCH_LIMIT`] fails with.
@@ -484,6 +516,8 @@ pub fn error_kind(error: &SyncError) -> &'static str {
         SyncError::SignInAgain => "sign-in",
         SyncError::NeedsUser(_) => "approval",
         SyncError::ScopeMissing(_) => "scope",
+        SyncError::NotFound => "not found",
+        SyncError::Withheld => "withheld",
         SyncError::Failed(reason) if reason == TOOK_TOO_LONG => "timeout",
         error if looks_offline(error) => "offline",
         SyncError::Failed(reason) if reason.ends_with("answered with an error") => "server error",
@@ -565,19 +599,26 @@ pub async fn read_range<S: Source>(
                 .await
                 .unwrap_or_else(|_| Err(SyncError::Failed(TOOK_TOO_LONG.to_owned())));
             match answer {
-                Ok(list) => {
+                Ok(RangeEvents {
+                    events: list,
+                    withheld,
+                }) => {
                     offline = false;
-                    // Range, label, count and timing only: never a title, place or link (R-14).
+                    // Range, label, counts and timing only: never a title, place or link (R-14).
                     tracing::info!(
                         from = %from,
                         to = %to,
                         account = %account.label,
                         events = list.len(),
+                        withheld = withheld.len(),
                         ms = started.elapsed().as_millis() as u64,
                         "range fetched"
                     );
                     fetched.events.extend(list);
                     fetched.answered.push(account.id.clone());
+                    fetched
+                        .withheld
+                        .extend(withheld.into_iter().map(|d| (account.id.clone(), d)));
                 }
                 Err(error) => {
                     offline &= looks_offline(&error);
@@ -609,18 +650,45 @@ pub async fn read_range<S: Source>(
 
     let held = lock().fetched(from, to).cloned();
     let fetched = !outside || fetchable.is_empty() || held.is_some();
+    let mut withheld = source.withheld();
     let (failed, offline, refused, scope_missing) = match held {
         Some(h) => {
             // Google's answer replaces the cache's copy for each account that answered: the
             // cache is refreshed only by the sync, and the layout keeps the first copy of an
             // event, so a cached copy would bring back one deleted or cancelled since (owner's
-            // live check of AC-20). An account that failed keeps the cache's events.
-            events.retain(|e| !h.answered.contains(&e.account));
+            // live check of AC-20). An account that failed keeps the cache's events, and so does
+            // a day Google withheld (issue #615), unless Google's answer has that event too.
+            let kept = |e: &Event| {
+                let days: Vec<Date> = h
+                    .withheld
+                    .iter()
+                    .filter(|(a, _)| *a == e.account)
+                    .map(|(_, d)| *d)
+                    .collect();
+                !h.answered.contains(&e.account)
+                    || (hyperme_core::sync::starts_on_any(e, &days, zone)
+                        && !h
+                            .events
+                            .iter()
+                            .any(|g| g.account == e.account && g.id == e.id))
+            };
+            events.retain(kept);
             events.extend(h.events);
+            // This fetch covered the whole range: its answer replaces the last sync's days for
+            // the accounts that answered (review of PR 616).
+            withheld.retain(|(a, _)| !h.answered.contains(a));
+            withheld.extend(h.withheld);
             (h.failed, h.offline, h.sign_in, h.scope_missing)
         }
         None => (Vec::new(), false, Vec::new(), Vec::new()),
     };
+    let mut withheld_days: Vec<Date> = withheld
+        .into_iter()
+        .filter(|(a, d)| *d >= from && *d < to && accounts.iter().any(|x| x.id == *a))
+        .map(|(_, d)| d)
+        .collect();
+    withheld_days.sort_unstable();
+    withheld_days.dedup();
     let labels: HashMap<String, String> = accounts
         .iter()
         .map(|a| (a.id.clone(), a.label.clone()))
@@ -644,6 +712,7 @@ pub async fn read_range<S: Source>(
         failed,
         scope_missing,
         offline,
+        withheld: withheld_days.into_iter().map(short_day).collect(),
         freshness,
     })
 }
@@ -680,7 +749,7 @@ mod mac {
 
     use hyperme_core::calendar::View;
     use hyperme_core::scheduler::{Clock, JobStatus};
-    use hyperme_core::sync::{Event, SyncError};
+    use hyperme_core::sync::{Event, RangeEvents, SyncError};
     use hyperme_core::tasks::Task;
     use hyperme_platform::presence::MacClock;
     use hyperme_platform::task_store::SqliteTaskStore;
@@ -792,12 +861,16 @@ mod mac {
                 .map_err(|e| e.to_string())
         }
 
+        fn withheld(&self) -> Vec<(String, Date)> {
+            super::withheld_marks()
+        }
+
         async fn fetch(
             &self,
             account: &str,
             from: Date,
             to: Date,
-        ) -> Result<Vec<Event>, SyncError> {
+        ) -> Result<RangeEvents, SyncError> {
             use hyperme_providers::mcp::McpCaller;
             let failed = |e: String| SyncError::Failed(e);
             let registry = crate::tasks::connector_registry(&self.app).map_err(failed)?;
@@ -818,7 +891,10 @@ mod mac {
             // Only the read the pull names (SPEC section 4: sync reads only).
             let caller = McpCaller::new(vec![remote], vec![pull.tool.clone()]);
             let now = UtcDateTime::now();
-            hyperme_core::sync::fetch_range(&caller, account, pull, from, to, now, &MacClock).await
+            hyperme_core::sync::fetch_range_or_days(
+                &caller, account, pull, from, to, now, &MacClock,
+            )
+            .await
         }
     }
 
@@ -1046,6 +1122,10 @@ mod tests {
         /// A failure other than [`SyncError::Failed`], when set.
         error: Option<SyncError>,
         wait_ms: u64,
+        /// Days its fetch answers as withheld (issue #615).
+        withheld: Vec<Date>,
+        /// What the last sync found withheld, by account id.
+        marks: Vec<(String, Date)>,
     }
 
     impl Source for Fake {
@@ -1070,7 +1150,7 @@ mod tests {
             account: &str,
             from: Date,
             to: Date,
-        ) -> Result<Vec<Event>, SyncError> {
+        ) -> Result<RangeEvents, SyncError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.ranges
                 .lock()
@@ -1085,12 +1165,18 @@ mod tests {
             if let Some(error) = &self.error {
                 return Err(error.clone());
             }
-            Ok(self
-                .remote
-                .iter()
-                .filter(|e| e.account == account)
-                .cloned()
-                .collect())
+            Ok(RangeEvents {
+                events: self
+                    .remote
+                    .iter()
+                    .filter(|e| e.account == account)
+                    .cloned()
+                    .collect(),
+                withheld: self.withheld.clone(),
+            })
+        }
+        fn withheld(&self) -> Vec<(String, Date)> {
+            self.marks.clone()
         }
     }
 
@@ -1722,6 +1808,78 @@ mod tests {
         assert!(shown(&view).is_empty(), "{:?}", shown(&view));
     }
 
+    // Issue #615, AC-5: Google withheld Tuesday 8 December. Its cached event stays, another
+    // day's cached event deleted in Google is gone, the line names the day, and no "Could not
+    // reach" line shows.
+    #[tokio::test]
+    async fn a_withheld_day_keeps_its_cached_events_and_says_so() {
+        let mut deleted = standup(None);
+        deleted.id = "deleted".to_owned();
+        deleted.title = "Deleted".to_owned();
+        deleted.start = utc_datetime!(2026-12-10 09:00);
+        deleted.end = utc_datetime!(2026-12-10 09:30);
+        let fake = Fake {
+            cache: vec![standup(None), deleted],
+            withheld: vec![date!(2026 - 12 - 08)],
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert!(view.failed.is_empty(), "{:?}", view.failed);
+        assert_eq!(shown(&view), vec!["Standup".to_owned()]);
+        assert_eq!(view.withheld, vec!["Tue 8 Dec".to_owned()]);
+    }
+
+    // Issue #615, AC-5: inside the cache nothing is fetched; the days the last sync found
+    // withheld give the line, only those in the range and of a calendar account.
+    #[tokio::test]
+    async fn the_last_syncs_withheld_days_show_inside_the_cache() {
+        let fake = Fake {
+            marks: vec![
+                ("google:work".to_owned(), date!(2026 - 12 - 02)),
+                ("google:work".to_owned(), date!(2026 - 12 - 20)),
+                ("google:gone".to_owned(), date!(2026 - 12 - 03)),
+            ],
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let view = read(
+            &slot,
+            &fake,
+            &a,
+            date!(2026 - 12 - 01),
+            date!(2026 - 12 - 08),
+            false,
+        )
+        .await;
+        assert_eq!(view.withheld, vec!["Wed 2 Dec".to_owned()]);
+    }
+
+    // Review of PR 616: a range fetch that answered replaces the last sync's withheld days for
+    // that account, so the line never names a day Google answered this time.
+    #[tokio::test]
+    async fn a_fresh_answer_replaces_the_last_syncs_days() {
+        let fake = Fake {
+            marks: vec![("google:work".to_owned(), date!(2026 - 12 - 08))],
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let view = read(
+            &slot,
+            &fake,
+            &a,
+            date!(2026 - 12 - 07),
+            date!(2026 - 12 - 14),
+            true,
+        )
+        .await;
+        assert!(view.withheld.is_empty(), "{:?}", view.withheld);
+    }
+
     // A fetch that failed keeps the cache's events for that account, with the failed line.
     #[tokio::test]
     async fn a_failed_fetch_keeps_the_cached_events() {
@@ -1751,7 +1909,7 @@ mod tests {
                 account: &str,
                 from: Date,
                 to: Date,
-            ) -> Result<Vec<Event>, SyncError> {
+            ) -> Result<RangeEvents, SyncError> {
                 if account == "google:personal" {
                     return Err(SyncError::Failed("Google answered 503".to_owned()));
                 }

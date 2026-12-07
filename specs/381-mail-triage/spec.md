@@ -201,7 +201,9 @@ switch is on (R-1).
   (deleting drafts stays off, spec 97 R-5). There is no retry after ↵; a timeout says "May have
   been saved: check Drafts in Gmail" (not the ticket's wording), and that timeout pauses while
   an approval card from Gmail's server is open after ↵ (spec 166). A saved draft does not close
-  its Reply task (spec 97, R-27).
+  its Reply task (spec 97, R-27). Open in Gmail on that card shall open the mail thread, with
+  the draft inside it, in the thread's own Google account, as Reply does (R-5) (owner, by button,
+  6 December 2026, #609).
 - R-20a. The draft path shall first ask `actions::gate` for `create_draft`, which `run_ticket`
   does not do: a refusal (Off, forbidden, drafts switch off) ends on its card and creates
   nothing; `Gate::Run` (the user's Read) is treated as Confirm, so the card still shows (R-20);
@@ -487,6 +489,7 @@ gave them):
 | MT-9 | Yes, one thread, in a Chat thread where he can follow up and ask for a draft (R-21 to R-24) |
 | MT-10 | Gmail adds his signature (R-17) |
 | MT-11 | A draft only when he asks; the thread goes to his answers provider for it. "Knowledge base" comes after 1.0; 0.3 uses the thread, his words in Chat and his email style, with a slot for memory later (R-15a, R-29) |
+| MT-12 | 7 December 2026, by button: when a thread with a Reply task leaves the inbox, "Archived = done, deleted = dropped": archived in Gmail means he dealt with it (the task is done), in the trash or gone means he dropped it (the task is dropped). The other option was "Both close as done". Already so since issue #608 (`sync.rs`, `read_missing`) |
 
 Proposed here:
 

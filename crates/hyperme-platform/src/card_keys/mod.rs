@@ -424,10 +424,12 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
     }
 
     /// A card on screen in place of any other: the other's tap goes with it. An update of the
-    /// same card keeps its tap (`keep_keys`).
+    /// same card keeps its tap (`keep_keys`). Another card makes every earlier serial stale at
+    /// once, before it holds keys of its own (#545).
     pub fn show(&mut self, card: C, keep_keys: bool) {
         if !keep_keys {
             self.keys.card_gone();
+            self.keys.serial += 1;
         }
         self.card = Some(card);
     }
@@ -443,9 +445,36 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
         &mut self.keys
     }
 
+    /// Holds the keys of the card on screen now, read under this same borrow (#581): a copy of a
+    /// card taken before this call may have been replaced, and its keys would answer the card
+    /// that replaced it. `keys_of` gives a card's keys; `typing` and `secure` are asked only when
+    /// there are keys to hold; `sink` is made for the serial the held card's events carry.
+    /// `None` when the card on screen holds no keys, or there is none: any tap goes.
+    pub fn hold_keys(
+        &mut self,
+        keys_of: impl FnOnce(&C) -> Vec<CardKey>,
+        typing: impl FnOnce() -> bool,
+        secure: impl FnOnce() -> bool,
+        sink: impl FnOnce(u64) -> Sink,
+    ) -> Option<KeysState> {
+        let keys = self.card.as_ref().map(keys_of).unwrap_or_default();
+        if keys.is_empty() {
+            self.keys.card_gone();
+            return None;
+        }
+        let sink = sink(self.keys.next_serial());
+        Some(self.keys.card_shown(&keys, typing(), secure(), sink))
+    }
+
     /// An event with `serial` is from the card on screen; with no card, none is.
     pub fn is_current(&self, serial: u64) -> bool {
         self.card.is_some() && self.keys.is_current(serial)
+    }
+
+    /// An answer may act on the card on screen: a key's (`Some`, its card's serial) only while
+    /// that card is still the one on screen (#545); a click from the page (`None`) always.
+    pub fn answers(&self, serial: Option<u64>) -> bool {
+        serial.is_none_or(|serial| self.is_current(serial))
     }
 }
 
@@ -635,6 +664,63 @@ mod tests {
         assert!(keys.is_current(second));
     }
 
+    /// #545: a key read from one card never answers the card that replaced it, even before the
+    /// new card holds its own keys; an update of the same card keeps the key's serial.
+    #[test]
+    fn a_key_never_answers_the_card_that_replaced_its_own() {
+        let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(FakeTap::default());
+        slot.show("alert", false);
+        let alert = slot.keys().next_serial();
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        slot.show("alert, updated", true);
+        assert!(slot.answers(Some(alert)), "an update is the same card");
+        slot.show("command", false);
+        assert!(!slot.answers(Some(alert)), "the key's card was replaced");
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        assert!(!slot.answers(Some(alert)));
+        assert!(slot.answers(None), "a click answers the card on screen");
+    }
+
+    /// #581, AC-1: the tap holds the keys of the card on screen when it is made, under the
+    /// serial its events carry: a card that replaced the caller's own before the tap was made
+    /// is the one whose keys are held. With no card on screen, no tap is made.
+    #[test]
+    fn the_keys_held_are_the_card_on_screens() {
+        let tap = FakeTap::default();
+        let (live, held) = (tap.live.clone(), tap.keys.clone());
+        let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(tap);
+        let keys_of = |card: &&str| match *card {
+            "alert" => vec![CardKey::Escape],
+            _ => vec![CardKey::Return, CardKey::CmdReturn],
+        };
+        // The alert's caller goes to hold its keys; a command card rises first.
+        slot.show("alert", false);
+        slot.show("command", false);
+        let mut serial = 0;
+        let state = slot.hold_keys(
+            keys_of,
+            || false,
+            || false,
+            |s| {
+                serial = s;
+                sink()
+            },
+        );
+        assert_eq!(state, Some(KeysState::Held));
+        assert_eq!(
+            *held.lock().unwrap(),
+            vec![vec![CardKey::Return, CardKey::CmdReturn]],
+            "the command card's keys, not the alert's"
+        );
+        assert!(slot.is_current(serial), "under the command card's serial");
+        slot.clear();
+        assert_eq!(
+            slot.hold_keys(keys_of, || false, || false, |_| sink()),
+            None
+        );
+        assert_eq!(live.load(Ordering::SeqCst), 0, "no card, no tap");
+    }
+
     /// A card that appears while the user is typing starts released; a card with no keys too.
     #[test]
     fn a_card_shown_mid_typing_starts_released() {
@@ -720,6 +806,8 @@ mod tests {
         live: Arc<AtomicUsize>,
         fail: bool,
         gates: Arc<Mutex<Vec<bool>>>,
+        /// The keys each tap was made for.
+        keys: Arc<Mutex<Vec<Vec<CardKey>>>>,
     }
 
     struct FakeHeld(Arc<AtomicUsize>);
@@ -733,6 +821,7 @@ mod tests {
     impl CardKeyTap for FakeTap {
         fn hold(&self, gate: KeyGate, _: Sink) -> Result<Box<dyn Held>, String> {
             self.gates.lock().unwrap().push(gate.released());
+            self.keys.lock().unwrap().push(gate.keys.clone());
             if self.fail {
                 return Err("no Accessibility".to_owned());
             }

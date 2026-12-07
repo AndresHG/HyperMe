@@ -12,7 +12,8 @@ use hyperme_core::traits::{
     CleanupProvider, DictationId, Error, ErrorKind, FocusInfo, History, Inserter, LiveSession,
     Microphone, Sound, Sounds, SpeechProvider, Transcript,
 };
-use hyperme_providers::cleanup::ChatCleanup;
+use hyperme_providers::cleanup::Cleaner;
+use hyperme_providers::llm::{AnyModel, OpenAiChat};
 use tokio::net::TcpListener;
 
 mod chat_server;
@@ -20,13 +21,20 @@ use chat_server::*;
 
 const KEY: &str = "not-a-real-key-for-tests";
 
-fn cleanup(endpoint: &str) -> ChatCleanup {
+fn cleanup(endpoint: &str) -> Cleaner {
     let mut config = config::Config::default().cleanup;
     config.endpoint = endpoint.to_owned();
-    ChatCleanup::new(&config, KEY).unwrap()
+    cleaner(&config, KEY)
 }
 
-async fn clean(cleanup: &ChatCleanup, raw: &str, app: Option<&str>) -> Result<String, Error> {
+/// The cleanup `config` names over chat completions, with `key` (empty: none sent).
+fn cleaner(config: &config::Cleanup, key: &str) -> Cleaner {
+    let model = OpenAiChat::new(&config.provider, &config.endpoint, &config.model, key).unwrap();
+    let wire = config::cleanup_wire(config::Protocol::OpenaiChat, None, &config.reasoning_effort);
+    Cleaner::new(AnyModel::Chat(model), wire, config).unwrap()
+}
+
+async fn clean(cleanup: &Cleaner, raw: &str, app: Option<&str>) -> Result<String, Error> {
     let mut text = String::new();
     cleanup
         .clean(raw, app, &mut |piece| text.push_str(piece))
@@ -236,7 +244,7 @@ fn assert_at_deadline(waited: Duration, deadline: Duration) {
     );
 }
 
-async fn dictate_with(cleanup: ChatCleanup, deadline: Duration) -> (Status, String, Duration) {
+async fn dictate_with(cleanup: Cleaner, deadline: Duration) -> (Status, String, Duration) {
     let marks = Marks::default();
     let (events, events_rx) = tokio::sync::mpsc::channel(16);
     let (status_tx, mut status) = tokio::sync::mpsc::unbounded_channel();
@@ -400,7 +408,7 @@ async fn ac9_a_slow_local_server_falls_back_to_raw() {
     let (base, requests) = serve(models(), slow).await;
     let mut config = config::Config::default().cleanup;
     config.endpoint = base;
-    let keyless = ChatCleanup::new(&config, "").unwrap();
+    let keyless = cleaner(&config, "");
     let deadline = Duration::from_millis(300);
     let (status, pasted, waited) = dictate_with(keyless, deadline).await;
     assert_eq!(

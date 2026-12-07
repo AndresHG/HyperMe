@@ -1118,6 +1118,12 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
                 other => other.to_string().into(),
             })?;
         if result.is_error == Some(true) {
+            if not_found(&result) {
+                return Err(SyncError::NotFound);
+            }
+            if withheld(&result) {
+                return Err(SyncError::Withheld);
+            }
             return Err(format!("{tool} answered with an error").into());
         }
         if let Some(structured) = result.structured_content {
@@ -1131,6 +1137,36 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
         serde_json::from_str(&text)
             .map_err(|_| format!("{tool} answered text that is not JSON").into())
     }
+}
+
+/// Whether an error result says the item does not exist: Google's error `_meta`, the one that
+/// also names an admin block (R-16), with code 404 or status `NOT_FOUND` (issue #608). Any
+/// other error result stays an ordinary failure.
+fn not_found(result: &CallToolResult) -> bool {
+    let Some(error) = result
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.0.get("google.com/error"))
+    else {
+        return false;
+    };
+    error.get("code").and_then(|c| c.as_u64()) == Some(404)
+        || error.get("status").and_then(|s| s.as_str()) == Some("NOT_FOUND")
+}
+
+/// Google's words when it withholds what was asked by its data-protection rules: a calendar
+/// range with a protected event in it ("... restricted by DLP or grounding policies", recorded
+/// live on 6 December 2026; issue #615). It carries no `_meta`, so the text is all there is.
+const WITHHELD_WORDS: &str = "restricted by dlp";
+
+/// Whether an error result says Google withheld the request by data protection. The text is
+/// only compared, never kept.
+fn withheld(result: &CallToolResult) -> bool {
+    result
+        .content
+        .iter()
+        .filter_map(|block| block.as_text())
+        .any(|t| t.text.to_lowercase().contains(WITHHELD_WORDS))
 }
 
 /// An MCP tool as voice commands take it: its name, description and input schema.

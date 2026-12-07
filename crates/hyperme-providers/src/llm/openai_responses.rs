@@ -1,0 +1,306 @@
+//! The `openai-responses` client (spec 560, R-3, R-5, R-11a, R-14, R-61): OpenAI's own models
+//! through the Responses API.
+//!
+//! Checked on 6 December 2026 against developers.openai.com (guides "Streaming API responses",
+//! "Function calling" and "Reasoning") and the event and item types of the official
+//! `openai-python` SDK (`src/openai/types/responses/`, main branch), since the streaming
+//! reference page names events by class:
+//! - `POST /responses` with `model`, `instructions`, `input` (messages `{role, content}`, and
+//!   items `{type: "function_call", call_id, name, arguments}` and
+//!   `{type: "function_call_output", call_id, output}`), function tools `{type: "function",
+//!   name, description, parameters}`, `tool_choice: "required"`, `reasoning: {effort}`,
+//!   `max_output_tokens`, `stream`.
+//! - `store: false` on every request (R-61), so OpenAI keeps nothing; reasoning then comes back
+//!   only as `encrypted_content` on `reasoning` items. `include: ["reasoning.encrypted_content"]`
+//!   is sent as R-14 asks, except on stage 3's required call, which is never a tool loop and
+//!   sends `parallel_tool_calls: false` instead (spec 27, R-10; issue #547). The reasoning guide
+//!   says `include` is now a legacy value the API still accepts and no longer requires. The
+//!   guide: "pass back the reasoning items returned with the
+//!   function calls along with the tool outputs", so a reasoning item goes back in `input` as it
+//!   came, before its function calls.
+//! - The conversation-state guide (checked 6 December 2026): "For stateless reasoning-model
+//!   requests, preserve every item in the response's `output` array", and its `store: false`
+//!   example replays `response.output` whole. The SDK's function-call input type makes `id`
+//!   optional and `call_id` required, and some of the function-calling guide's examples replay a
+//!   call without its `id`; none says that is safe with `store: false`. So a call goes back as it
+//!   was returned, with its own `id` (`fc_…`): the client hands its item back opaque beside the
+//!   call, and the next request takes the `id` from it.
+//! - Streamed events (each `data:` payload names its `type`; a stream that closes before
+//!   `response.completed` was cut off, an error): `response.output_text.delta`
+//!   (`delta`); `response.output_item.done` (`item`: a `function_call` with `call_id`, `name`
+//!   and the whole `arguments` string, or a `reasoning` item with `id`, `summary` and
+//!   `encrypted_content`); `response.completed` (`response.usage` with `input_tokens` and
+//!   `output_tokens`, reasoning counted as output); `response.failed` (`response.error` with
+//!   `code` and `message`); `response.incomplete` (`response.incomplete_details.reason`);
+//!   `error` (`code`, `message`). `response.function_call_arguments.delta` and `.done` are not
+//!   needed: `response.output_item.done` carries the whole call. Others are skipped.
+//! - Not streamed: the same `output` items, `status` (`completed`, `incomplete`, `failed`) and
+//!   `usage`.
+
+use std::fmt;
+
+use hyperme_core::config::ReasoningWire;
+use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Request, ToolChoice};
+use hyperme_core::traits::Error;
+use serde_json::{Value, json};
+
+use super::{arguments, read_events, reported, send, stopped, test_request, unsendable, whole};
+use crate::chat::ChatHost;
+
+/// A model behind the Responses API.
+pub struct OpenAiResponses {
+    host: ChatHost,
+    model: String,
+}
+
+impl fmt::Debug for OpenAiResponses {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenAiResponses")
+            .field("host", &self.host)
+            .field("model", &self.model)
+            .finish()
+    }
+}
+
+impl OpenAiResponses {
+    /// A model on its own host (R-7). `key` comes from the keychain.
+    pub fn new(provider: &str, endpoint: &str, model: &str, key: &str) -> Result<Self, Error> {
+        Ok(Self::on(ChatHost::new(provider, endpoint, key)?, model))
+    }
+
+    /// A model on an existing host, sharing its connections: cleanup's, when the task is on the
+    /// same provider and endpoint (R-7, AC-32).
+    pub fn on(host: ChatHost, model: &str) -> Self {
+        OpenAiResponses {
+            host,
+            model: model.to_owned(),
+        }
+    }
+
+    pub fn host(&self) -> &ChatHost {
+        &self.host
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn body(&self, request: &Request<'_>) -> Result<Value, Error> {
+        // A call's own item came back opaque beside its call: it lends the call its `id`, so the
+        // call is replayed as it was returned, and is not sent twice.
+        let item_ids: Vec<(&Value, &Value)> = request
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Reasoning(item) if item.wire()["type"] == "function_call" => {
+                    Some((&item.wire()["call_id"], &item.wire()["id"]))
+                }
+                _ => None,
+            })
+            .collect();
+        let input: Vec<Value> = request
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::User(text) => Some(json!({"role": "user", "content": text})),
+                Message::Assistant(text) => Some(json!({"role": "assistant", "content": text})),
+                Message::ToolCall {
+                    id,
+                    name,
+                    arguments,
+                } => {
+                    let mut call = json!({"type": "function_call", "call_id": id, "name": name,
+                        "arguments": arguments.to_string()});
+                    if let Some((_, item_id)) = item_ids
+                        .iter()
+                        .find(|(call_id, item_id)| *call_id == id && item_id.is_string())
+                    {
+                        call["id"] = (*item_id).clone();
+                    }
+                    Some(call)
+                }
+                Message::ToolResult { id, content } => {
+                    Some(json!({"type": "function_call_output", "call_id": id, "output": content}))
+                }
+                Message::Reasoning(item) if item.wire()["type"] == "function_call" => None,
+                Message::Reasoning(item) => Some(item.wire().clone()),
+            })
+            .collect();
+        let mut body = json!({
+            "model": self.model,
+            "input": input,
+            "store": false,
+        });
+        // A required call is never a tool loop, so it has no thinking to pass back (R-14).
+        if request.tool_choice != ToolChoice::Required {
+            body["include"] = json!(["reasoning.encrypted_content"]);
+        }
+        if !request.system.is_empty() {
+            body["instructions"] = json!(request.system);
+        }
+        if request.stream {
+            body["stream"] = json!(true);
+        }
+        match &request.reasoning {
+            ReasoningWire::Omit => {}
+            ReasoningWire::Effort(word) => body["reasoning"] = json!({ "effort": word }),
+            other => return Err(unsendable(&self.host, &self.model, other)),
+        }
+        if !request.tools.is_empty() {
+            body["tools"] = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.schema,
+                    })
+                })
+                .collect();
+            match request.tool_choice {
+                ToolChoice::Auto => {}
+                ToolChoice::Required => {
+                    body["tool_choice"] = json!("required");
+                    body["parallel_tool_calls"] = json!(false);
+                }
+                ToolChoice::None => body["tool_choice"] = json!("none"),
+            }
+        }
+        if let Some(cap) = request.max_output_tokens {
+            body["max_output_tokens"] = json!(cap);
+        }
+        Ok(body)
+    }
+
+    /// The events of one finished output item; whether it was a tool call.
+    fn item(item: &Value, on_event: &mut (dyn FnMut(Event) + Send)) -> bool {
+        match item["type"].as_str() {
+            Some("function_call") => {
+                // Its own item, with its `id`, so the next request replays it as returned.
+                on_event(Event::Reasoning(Opaque::new(item.clone())));
+                on_event(Event::ToolCall {
+                    id: item["call_id"].as_str().unwrap_or_default().to_owned(),
+                    name: item["name"].as_str().unwrap_or_default().to_owned(),
+                    arguments: arguments(item["arguments"].as_str().unwrap_or_default()),
+                });
+                true
+            }
+            Some("reasoning") => {
+                on_event(Event::Reasoning(Opaque::new(item.clone())));
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// The error of a failed or cut-off response, or `None` for one that completed (R-1d).
+    fn unfinished(&self, response: &Value) -> Option<Error> {
+        match response["status"].as_str() {
+            Some("failed") => {
+                let what = response["error"]["message"].as_str().unwrap_or("it failed");
+                Some(reported(&self.host, &self.model, what))
+            }
+            Some("incomplete") => {
+                let why = response["incomplete_details"]["reason"]
+                    .as_str()
+                    .unwrap_or("unknown");
+                Some(stopped(
+                    &self.host,
+                    &self.model,
+                    &format!("the answer was cut off ({why})"),
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn usage(usage: &Value) -> Event {
+    Event::Usage {
+        input: usage["input_tokens"].as_u64().unwrap_or(0),
+        output: usage["output_tokens"].as_u64().unwrap_or(0),
+    }
+}
+
+impl LanguageModel for OpenAiResponses {
+    fn provider(&self) -> &str {
+        self.host.provider()
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    async fn stream(
+        &self,
+        request: &Request<'_>,
+        on_event: &mut (dyn FnMut(Event) + Send),
+    ) -> Result<(), Error> {
+        let body = self.body(request)?;
+        let response = send(&self.host, request.role, "responses", &body, &self.model).await?;
+        if !request.stream {
+            let answer = whole(&self.host, request.role, response).await?;
+            if let Some(error) = self.unfinished(&answer) {
+                return Err(error);
+            }
+            let mut called = false;
+            for item in answer["output"].as_array().into_iter().flatten() {
+                if item["type"] == "message" {
+                    let text: String = item["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|c| c["type"] == "output_text")
+                        .filter_map(|c| c["text"].as_str())
+                        .collect();
+                    if !text.is_empty() {
+                        on_event(Event::Text(text));
+                    }
+                }
+                called |= Self::item(item, on_event);
+            }
+            on_event(usage(&answer["usage"]));
+            on_event(Event::End(if called { End::ToolUse } else { End::Stop }));
+            return Ok(());
+        }
+        let mut called = false;
+        let (host, role, model) = (&self.host, request.role, self.model.as_str());
+        read_events(host, role, model, true, response, |event| {
+            match event["type"].as_str().unwrap_or_default() {
+                "response.output_text.delta" => {
+                    if let Some(text) = event["delta"].as_str().filter(|t| !t.is_empty()) {
+                        on_event(Event::Text(text.to_owned()));
+                    }
+                }
+                "response.output_item.done" => called |= Self::item(&event["item"], on_event),
+                "response.completed" => {
+                    on_event(usage(&event["response"]["usage"]));
+                    on_event(Event::End(if called { End::ToolUse } else { End::Stop }));
+                    return Ok(true);
+                }
+                "response.failed" | "response.incomplete" => {
+                    return Err(self.unfinished(&event["response"]).unwrap_or_else(|| {
+                        stopped(&self.host, &self.model, "the response did not complete")
+                    }));
+                }
+                "error" => {
+                    let what = event["message"].as_str().unwrap_or("an error");
+                    return Err(reported(&self.host, &self.model, what));
+                }
+                _ => {}
+            }
+            Ok(false)
+        })
+        .await
+    }
+
+    async fn warm(&self) -> Result<(), Error> {
+        self.host.warm(super::ROLE, &self.model).await
+    }
+
+    async fn check(&self) -> Result<(), Error> {
+        self.stream(&test_request(), &mut |_| {}).await
+    }
+}

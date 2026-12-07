@@ -223,26 +223,26 @@ fn main() {
             pill(app.handle())?;
             // Spec 391: the native bubble, before the runtime first settles the pill (so the page
             // never draws the bead beside it).
+            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only: now, or
+            // once a screen appears when there is none at launch (#602).
             #[cfg(target_os = "macos")]
             {
-                let config = runtime::config(app.handle()).ok();
-                native_bubble::mac::install(
-                    app.handle(),
-                    config
-                        .as_deref()
-                        .is_none_or(|c| c.dictation.show_while_idle),
-                );
-            }
-            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only.
-            #[cfg(target_os = "macos")]
-            if native_bubble::mac::active() {
-                add_reset_position(app.handle(), &menu.menu)?;
+                let reset_menu = menu.menu.clone();
+                native_bubble::mac::install(app.handle(), move |app| {
+                    if let Err(e) = add_reset_position(app, &reset_menu) {
+                        tracing::warn!("could not add Reset position: {e}");
+                    }
+                });
             }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             migrated.log();
+            #[cfg(target_os = "macos")]
+            if native_bubble::mac::waiting() {
+                tracing::info!("no screen to place Hyper on yet: waiting for one (#602)");
+            }
             // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
             // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
             #[cfg(all(target_os = "macos", debug_assertions))]
@@ -400,6 +400,10 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
         .tooltip("HyperMe")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            // #375: a changed correction in Home asks first.
+            #[cfg(target_os = "macos")]
+            "quit" => home::end(app, home::End::Quit),
+            #[cfg(not(target_os = "macos"))]
             "quit" => app.exit(0),
             #[cfg(target_os = "macos")]
             lifecycle::CLOSE_WINDOW => lifecycle::close_front_window(app),
@@ -564,6 +568,30 @@ mod tests {
                 let condition = &condition[..condition.find('{').unwrap_or(condition.len())];
                 assert!(!condition.contains("lock("), "a lock in `{condition}`");
             }
+        }
+    }
+
+    /// #545: a key's answer carries its card's serial, so it acts only on that card; the
+    /// serial-less commands (clicks from the page) act on whatever card is on screen when they
+    /// run, which may be one shown after the key was read.
+    #[test]
+    fn card_keys_answer_with_their_cards_serial() {
+        let runtime = include_str!("runtime.rs");
+        let keys = &runtime[runtime.find("fn card_key_event(").expect("card_key_event")..];
+        let keys = &keys[..keys.find("\n}\n").expect("end of fn")];
+        for click in [
+            "card_open_today(",
+            "card_action(",
+            "card_dismiss(",
+            "answer_copy(",
+            "answer_paste(",
+            "answer_open(",
+            "answer_regenerate(",
+        ] {
+            assert!(
+                !keys.contains(click),
+                "a key calls `{click}` without its serial"
+            );
         }
     }
 

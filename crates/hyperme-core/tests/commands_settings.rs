@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use hyperme_core::config::{
-    Config, DEFAULT_CONFIG, Role, Task, choose_provider, reset_to_recommended,
+    Config, DEFAULT_CONFIG, Role, Task, choose_provider, reset_to_recommended, set_task_reasoning,
 };
 
 fn parse(text: &str) -> Config {
@@ -290,4 +290,32 @@ fn a_model_choice_keeps_no_level_or_a_level_the_model_takes() {
         parse(&out).task(Task::Commands).reasoning.as_deref(),
         Some("low")
     );
+}
+
+/// Spec 560, AC-23 (R-51): the Commands row set to the default's provider, model and level, by
+/// its model menu or by its level menu, removes `[models.commands]` whole and leaves every other
+/// line as it was; a level of its own keeps the section.
+#[test]
+fn ac23_the_row_set_to_the_default_removes_the_commands_section() {
+    let own = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n\
+         reasoning = \"low\"\n"
+    );
+    let by_model = choose_provider(&own, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    assert_eq!(by_model.trim_end(), DEFAULT_CONFIG.trim_end(), "{by_model}");
+    assert!(!parse(&by_model).models.contains_key("commands"));
+
+    let high = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n\
+         reasoning = \"high\"\n"
+    );
+    let by_level = set_task_reasoning(&high, Task::Commands, "low").unwrap();
+    assert_eq!(by_level.trim_end(), DEFAULT_CONFIG.trim_end(), "{by_level}");
+
+    let kept = set_task_reasoning(&high, Task::Commands, "medium").unwrap();
+    assert_eq!(
+        parse(&kept).task(Task::Commands).reasoning.as_deref(),
+        Some("medium")
+    );
+    assert!(parse(&kept).models.contains_key("commands"));
 }

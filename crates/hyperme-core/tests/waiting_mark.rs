@@ -198,3 +198,47 @@ fn breathe_ends_when_what_arrived_is_seen() {
         "a new arrival breathes again"
     );
 }
+
+/// Spec 577 AC-9 (R-8e, Q-5): a Draft the owner set aside himself lights the mark without the
+/// moment; one that finished while he was elsewhere (R-7c, R-7d) breathes as any arrival.
+#[test]
+fn a_quiet_arrival_lights_the_mark_without_breathing() {
+    let mut mark = Mark::default();
+    mark.update(&[]);
+    let parked = [item("draft:t9", WaitingKind::Other, Group::Parked)];
+    mark.arrive_quietly("draft:t9");
+    let quiet = mark.update(&parked);
+    assert_eq!(quiet.waiting, Some(WaitingKind::Other));
+    assert_eq!(quiet.ring, Some((true, false)));
+    // Restored, then parked again as it finished elsewhere: the quiet mark was for one read.
+    mark.update(&[]);
+    assert_eq!(mark.update(&parked).ring, Some((true, true)));
+}
+
+/// Spec 577 AC-9 (R-8e): a parked Draft lights the mark until it comes back or ends: no look,
+/// at Today or at Waiting, clears it.
+#[test]
+fn no_look_clears_a_parked_draft() {
+    let mut mark = Mark::default();
+    mark.update(&[]);
+    let parked = [item("draft:t9", WaitingKind::Other, Group::Parked)];
+    mark.update(&parked);
+    mark.look(Group::Today);
+    mark.look(Group::Waiting);
+    mark.look(Group::Parked);
+    assert!(mark.on());
+    assert_eq!(mark.current().waiting, Some(WaitingKind::Other));
+}
+
+/// Spec 577 AC-9: a quiet key waits for the read that takes it in; a read already in flight,
+/// without it, does not use it up.
+#[test]
+fn a_quiet_key_outlives_a_read_that_did_not_hold_it() {
+    let mut mark = Mark::default();
+    mark.update(&[]);
+    mark.arrive_quietly("draft:t9");
+    // A read started before the park lands first.
+    mark.update(&[]);
+    let parked = [item("draft:t9", WaitingKind::Other, Group::Parked)];
+    assert_eq!(mark.update(&parked).ring, Some((true, false)));
+}

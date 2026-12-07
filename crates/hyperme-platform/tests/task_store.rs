@@ -1084,3 +1084,49 @@ async fn a_bad_task_column_is_named_by_its_index() {
     let err = store.task(id).await.unwrap_err().to_string();
     assert!(err.contains("index: 4"), "{err}");
 }
+
+/// Issue #621 (store part): a finished mirror reopens as arrived now only when its source
+/// changed after the finish; one finished after the change stays finished; an open one is left.
+#[tokio::test]
+async fn a_mirror_reopens_as_arrived_only_when_its_source_is_newer() {
+    let store = open("reopen-arrived");
+    let id = store
+        .upsert_mirror(issue("9", "Reply: Lunch"), None)
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .reopen_arrived(id, THU_BEGAN + 50, THU_BEGAN + 60, day(THU))
+            .await
+            .unwrap()
+    );
+
+    store
+        .finish(id, Finish::Done, THU_BEGAN + 10)
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .reopen_arrived(id, THU_BEGAN + 5, THU_BEGAN + 60, day(THU))
+            .await
+            .unwrap()
+    );
+    let still = store.task(id).await.unwrap().unwrap();
+    assert_eq!(
+        still.status,
+        Status::Done,
+        "finished after the source's change"
+    );
+
+    assert!(
+        store
+            .reopen_arrived(id, THU_BEGAN + 20, THU_BEGAN + 60, day(THU))
+            .await
+            .unwrap()
+    );
+    let back = store.task(id).await.unwrap().unwrap();
+    assert_eq!(back.status, Status::Open);
+    assert_eq!(back.finished_at, None);
+    assert_eq!(back.created_at, THU_BEGAN + 60);
+    assert_eq!(back.arrived_day, day(THU));
+}

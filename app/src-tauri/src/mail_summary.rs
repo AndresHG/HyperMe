@@ -186,16 +186,28 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
 /// The card when nothing matches (R-21).
 pub fn no_match_view(words: &str) -> CommandView {
-    crate::mail_draft::failed_view(
+    as_card(crate::mail_draft::failed_view(
         "No mail found",
         &hyperme_core::mail::summary::no_match_line(words),
         false,
-    )
+    ))
+}
+
+/// A summary's card borrowed from the Draft's builders stays at the card's size: only the Draft
+/// moves to the sheet's frame (spec 577 D-2).
+fn as_card(view: CommandView) -> CommandView {
+    CommandView {
+        sheet_frame: false,
+        ..view
+    }
 }
 
 /// The words that name the thread: stage 3's `thread` field, or everything said.
@@ -423,11 +435,15 @@ mod app {
         match gate {
             Err(why) => (
                 crate::voice_commands::Step::Notice(None),
-                Some(crate::mail_draft::failed_view("No summary", &why, false)),
+                Some(as_card(crate::mail_draft::failed_view(
+                    "No summary",
+                    &why,
+                    false,
+                ))),
             ),
             Ok(Gate::Confirm) => (
                 mail(Step::Summary(Box::new(plan(true))), said),
-                Some(crate::mail_draft::read_first_view(&account)),
+                Some(as_card(crate::mail_draft::read_first_view(&account))),
             ),
             Ok(_) => (mail(Step::Summary(Box::new(plan(false))), said), None),
         }
@@ -521,7 +537,7 @@ mod app {
                 crate::voice_commands::ended(app, End::Failed, &said, None);
                 Some((
                     crate::voice_commands::Step::Notice(None),
-                    crate::mail_draft::failed_view("No summary", &why, false),
+                    as_card(crate::mail_draft::failed_view("No summary", &why, false)),
                 ))
             }
         }
@@ -712,9 +728,10 @@ pub fn read_failure(error: hyperme_core::sync::SyncError, label: &str) -> String
             format!("Nothing was read: {}", state.words().to_lowercase()),
         ),
         SyncError::SignInAgain => ("sign_in_again", format!("Sign in again to {label}")),
-        SyncError::Failed(_) | SyncError::ScopeMissing(_) => {
-            ("read", "Couldn't read the thread".to_owned())
-        }
+        SyncError::Failed(_)
+        | SyncError::ScopeMissing(_)
+        | SyncError::NotFound
+        | SyncError::Withheld => ("read", "Couldn't read the thread".to_owned()),
     };
     tracing::warn!("mail summary: {kind}");
     words

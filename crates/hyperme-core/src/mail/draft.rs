@@ -738,7 +738,7 @@ where
     M: crate::chat::AnswerModel + Sync,
 {
     let root = tracing::Span::current();
-    root.record("answers_model", model.model());
+    root.record("task_model", model.model());
     let result = read_and_write(caller, model, pull, inputs).await;
     match &result {
         Ok(_) => root.record("outcome", "card"),
@@ -771,7 +771,10 @@ where
         .map_err(|e| match e {
             SyncError::NeedsUser(state) => PrepareError::NotApproved(state),
             SyncError::SignInAgain => PrepareError::SignInAgain,
-            SyncError::Failed(_) | SyncError::ScopeMissing(_) => PrepareError::Read,
+            SyncError::Failed(_)
+            | SyncError::ScopeMissing(_)
+            | SyncError::NotFound
+            | SyncError::Withheld => PrepareError::Read,
         })?;
     read.record("messages", thread.len() as u64);
     drop(read);

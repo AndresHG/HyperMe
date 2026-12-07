@@ -565,7 +565,8 @@ fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Ty
     }
 }
 
-/// Typed text as a command said after the name: no dictation, so no History entry and no trace.
+/// Typed text as a command said after the name: no dictation, so no History entry and no
+/// dictation trace (its trace is a `typed_command` of its own, #617).
 fn typed_command(text: &str) -> Command {
     Command {
         text: text.to_owned(),
@@ -601,23 +602,41 @@ pub async fn typed_in(
     } else {
         "Typed in the quick sheet".to_owned()
     });
-    let found = work_out_in(app, &command, &mut said, in_mail).await;
+    // #617: typed text has no dictation, so its stages run in a trace of their own.
+    let root = hyperme_core::trace::typed_command();
+    let found = {
+        use tracing::Instrument;
+        work_out_in(app, &command, &mut said, in_mail)
+            .instrument(root.clone())
+            .await
+    };
     let typed = typed_route(found);
-    match &typed {
-        Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
-            ended(app, End::Failed, &said, None);
-        }
-        Typed::Failed(message) => {
-            let end = if message == TOO_LONG {
-                End::TooLong
-            } else {
-                End::Failed
-            };
-            ended(app, end, &said, None);
-        }
-        _ => {}
+    let (end, outcome, error_kind) = typed_end(&typed);
+    root.record("outcome", outcome);
+    if let Some(kind) = error_kind {
+        root.record("error_kind", kind);
+    }
+    drop(root);
+    if let Some(end) = end {
+        ended(app, end, &said, None);
     }
     typed
+}
+
+/// How typed text's command ends here, if it does (a notice or a failure), with its trace's
+/// outcome and error kind (#617): a card or Chat ends later, elsewhere.
+fn typed_end(typed: &Typed) -> (Option<End>, &'static str, Option<&'static str>) {
+    match typed {
+        Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
+            (Some(End::Failed), "failed", None)
+        }
+        Typed::Card(..) => (None, "card", None),
+        Typed::Chat => (None, "chat", None),
+        Typed::Failed(message) if message == TOO_LONG => {
+            (Some(End::TooLong), "failed", Some("deadline"))
+        }
+        Typed::Failed(_) => (Some(End::Failed), "failed", None),
+    }
 }
 
 /// What a Retry shows.
@@ -1102,6 +1121,9 @@ async fn undo_done(
                     similar: Vec::new(),
                     note: None,
                     draft: None,
+                    sheet_frame: false,
+                    working: None,
+                    keys_until: None,
                 },
             )
         }
@@ -1686,6 +1708,9 @@ fn notice(title: &str, line: &str) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1729,6 +1754,9 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         similar: Vec::new(),
         note: Some(said.words.clone()),
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     };
     (Step::Unclear { command, said }, view)
 }
@@ -1746,6 +1774,9 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1762,6 +1793,9 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1795,6 +1829,9 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1829,6 +1866,9 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1936,6 +1976,21 @@ mod tests {
         ));
     }
 
+    /// #617 AC-1: typed text that ran past the deadline ends `TooLong` in the command log, and
+    /// its trace ends `failed` with the error kind `deadline`; a notice or another failure ends
+    /// failed, a card or Chat ends nothing here.
+    #[test]
+    fn typed_text_past_the_deadline_ends_too_long_with_a_deadline_trace() {
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()));
+        assert_eq!(late, (Some(End::TooLong), "failed", Some("deadline")));
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()));
+        assert_eq!(failed, (Some(End::Failed), "failed", None));
+        let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)));
+        assert_eq!(notice, (Some(End::Failed), "failed", None));
+        assert_eq!(typed_end(&Typed::Chat), (None, "chat", None));
+    }
+
     /// R-23: typed text is a command said after the name with no dictation behind it: no
     /// History entry, and Paste as text copies instead of pasting into the app in front.
     #[test]
@@ -1989,7 +2044,7 @@ mod tests {
         // ↵ tries again, ⌘↵ pastes, Esc drops: nothing on its own.
         use hyperme_platform::card_keys::CardKey;
         assert_eq!(
-            crate::pill::Card::Command(card).keys(),
+            crate::pill::Card::Command(card).keys(0),
             [CardKey::Return, CardKey::CmdReturn, CardKey::Escape]
         );
 
@@ -1997,7 +2052,7 @@ mod tests {
         // coordinator, 5 December 2026: a plain Undo that still fired on ↵ would repeat the slip).
         assert_eq!(
             crate::pill::Card::Command(done_card("Added", vec!["Check the mark".to_owned()]))
-                .keys(),
+                .keys(0),
             [CardKey::CmdZ, CardKey::Escape]
         );
 

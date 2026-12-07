@@ -77,6 +77,13 @@ pub enum SyncError {
     /// other for the sync, with the transport's words, and the account is not marked (security
     /// review of PR 450); Home → Calendar gives it its own line.
     ScopeMissing(String),
+    /// The server says the item does not exist (a deleted thread; issue #608). Only a mail
+    /// pull's read of a missing thread acts on it; everywhere else it is a failure.
+    NotFound,
+    /// Google withholds what was asked by its data-protection rules (DLP): a calendar range
+    /// with a protected event in it is refused whole, and no approval is offered (issue #615).
+    /// A calendar range asks again day by day; everywhere else it is a failure.
+    Withheld,
     Failed(String),
 }
 
@@ -86,6 +93,8 @@ impl std::fmt::Display for SyncError {
             SyncError::SignInAgain => write!(f, "the account needs a new sign-in"),
             SyncError::NeedsUser(state) => write!(f, "{}", state.words()),
             SyncError::ScopeMissing(reason) => write!(f, "could not reach the server: {reason}"),
+            SyncError::NotFound => write!(f, "the server found no such item"),
+            SyncError::Withheld => write!(f, "Google withheld it (data protection)"),
             SyncError::Failed(reason) => write!(f, "{reason}"),
         }
     }
@@ -420,12 +429,15 @@ fn items<'a>(answer: &'a Value, pull: &Pull) -> Result<&'a [Value], String> {
 }
 
 /// What one pull did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullReport {
     pub events: usize,
     /// Items without the fields an event needs.
     pub skipped: usize,
     pub mirrored: usize,
+    /// Local days of the window Google refused as withheld (issue #615): their cached events
+    /// were kept as they were.
+    pub withheld: Vec<Date>,
 }
 
 /// Runs a calendar pull for one account (G-5): calls the tool with the window's arguments,
@@ -441,18 +453,41 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     now: UtcDateTime,
     zone: &(dyn Zone + Sync),
 ) -> Result<PullReport, SyncError> {
-    let items = event_items(caller, pull, expand_args(&pull.args, now, zone)).await?;
+    let (first, end) = window(now, zone);
+    let whole = expand_args(&pull.args, now, zone);
+    let days = Days {
+        from: first.date(),
+        to: end.date(),
+        now,
+        zone,
+    };
+    let (items, withheld) = items_or_days(caller, pull, whole, &days).await?;
+    if days.all(&withheld) {
+        // Nothing answered: not a sync that kept the calendar up to date.
+        return Err(SyncError::Withheld);
+    }
     let mut report = PullReport::default();
-    let (events, skipped) = map_events(&items, pull, account, zone);
+    let (mut events, skipped) = map_events(&items, pull, account, zone);
     report.skipped = skipped;
     let (from, to) = cache_window(now, zone);
     let before = store.between(Some(account), from, to)?;
+    // A refused day keeps the cached events that start on it, after Google's answer so that
+    // Google's copy of an event on two days wins (issue #615, AC-4).
+    for old in &before {
+        if starts_on_any(old, &withheld, zone) && !events.iter().any(|e| e.id == old.id) {
+            events.push(old.clone());
+        }
+    }
+    report.withheld = withheld;
     store.replace(account, from, to, &events)?;
     store.retain(from, to)?;
     report.events = events.len();
 
     if pull.mirror {
         let closed_at = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+        // An event that moved onto a refused day is missing from the answer and gone from the
+        // cache, so its task closes like any gone event's: what a refused day shows is what
+        // HyperMe already had there (review of PR 616).
         let gone = before
             .iter()
             .filter(|old| !events.iter().any(|new| new.id == old.id));
@@ -624,6 +659,133 @@ pub async fn fetch_range<C: ToolCaller>(
     let items = event_items(caller, pull, args).await?;
     let (events, _) = map_events(&items, pull, account, zone);
     Ok(events)
+}
+
+/// A range's events and the local days Google refused as withheld (issue #615).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RangeEvents {
+    pub events: Vec<Event>,
+    /// Refused days, in order: what shows for them comes from the cache.
+    pub withheld: Vec<Date>,
+}
+
+/// The local days `[from, to)` of a range, with what fills a day's arguments.
+struct Days<'a> {
+    from: Date,
+    to: Date,
+    now: UtcDateTime,
+    zone: &'a (dyn Zone + Sync),
+}
+
+impl Days<'_> {
+    fn list(&self) -> Vec<Date> {
+        let mut days = Vec::new();
+        let mut day = self.from;
+        while day < self.to {
+            days.push(day);
+            match day.next_day() {
+                Some(next) => day = next,
+                None => break,
+            }
+        }
+        days
+    }
+
+    fn all(&self, withheld: &[Date]) -> bool {
+        withheld.len() == self.list().len()
+    }
+
+    /// The pull's arguments for one local day.
+    fn args(&self, pull: &Pull, day: Date) -> Value {
+        let first = local_midnight(day, self.zone);
+        let next = day.next_day().unwrap_or(day);
+        fill_args(
+            &pull.args,
+            first,
+            first,
+            local_midnight(next, self.zone),
+            self.now,
+            self.zone,
+        )
+    }
+}
+
+/// The items for `days`, asked whole with `whole`. Only when Google refuses that as withheld is
+/// each day asked once more, all at once (issue #615, AC-2): the days that answer give their
+/// items and the refused ones are listed. Any other failure fails the whole. No day is asked
+/// twice: a one-day range refused whole is refused.
+async fn items_or_days<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    whole: Value,
+    days: &Days<'_>,
+) -> Result<(Vec<Value>, Vec<Date>), SyncError> {
+    match event_items(caller, pull, whole).await {
+        Err(SyncError::Withheld) => {}
+        other => return other.map(|items| (items, Vec::new())),
+    }
+    let list = days.list();
+    if list.len() <= 1 {
+        return Ok((Vec::new(), list));
+    }
+    let answers = futures_util::future::join_all(
+        list.iter()
+            .map(|day| event_items(caller, pull, days.args(pull, *day))),
+    )
+    .await;
+    let mut items = Vec::new();
+    let mut withheld = Vec::new();
+    for (day, answer) in list.into_iter().zip(answers) {
+        match answer {
+            Ok(found) => items.extend(found),
+            Err(SyncError::Withheld) => withheld.push(day),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok((items, withheld))
+}
+
+/// Whether `event` starts on one of the local `days`: the cache keeps an event by its start.
+pub fn starts_on_any(event: &Event, days: &[Date], zone: &dyn Zone) -> bool {
+    days.contains(&local_day(event.start, zone))
+}
+
+/// [`fetch_range`] for Home → Calendar (issue #615): when Google refuses the range as withheld,
+/// each local day is asked once, and the refused days come back beside the other days' events.
+/// Like `fetch_range`, nothing is written anywhere.
+pub async fn fetch_range_or_days<C: ToolCaller>(
+    caller: &C,
+    account: &str,
+    pull: &Pull,
+    from: Date,
+    to: Date,
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<RangeEvents, SyncError> {
+    if pull.into != "events" {
+        return Err(SyncError::Failed(format!(
+            "{}: not a pull into the events cache",
+            pull.tool
+        )));
+    }
+    let first = local_midnight(from, zone);
+    let whole = fill_args(
+        &pull.args,
+        first,
+        first,
+        local_midnight(to, zone),
+        now,
+        zone,
+    );
+    let days = Days {
+        from,
+        to,
+        now,
+        zone,
+    };
+    let (items, withheld) = items_or_days(caller, pull, whole, &days).await?;
+    let (events, _) = map_events(&items, pull, account, zone);
+    Ok(RangeEvents { events, withheld })
 }
 
 /// One of today's meetings, as the daily rhythm receives it (R-25).
@@ -832,7 +994,9 @@ pub struct MailReport {
 /// Runs a mail pull for one account (G-5, R-26, R-27): calls the search with the pull's
 /// arguments, caches the threads' metadata, applies retention, and, when the pull mirrors,
 /// upserts a task for each thread to answer and marks it done once the account has answered.
-/// No body is fetched or kept.
+/// Open tasks whose thread the search did not return are read now and then with the thread
+/// read, to fix their title or close them (issue #608); bodies are read in memory only and
+/// never stored.
 pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     caller: &C,
     store: &dyn MailStore,
@@ -850,30 +1014,11 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     };
     let mut threads = Vec::new();
     for item in items(&answer, pull)? {
-        let field = |name: &str| text_at(item, &pull.fields, name);
-        let Some(id) = field("id") else {
+        let Some(id) = text_at(item, &pull.fields, "id") else {
             report.skipped += 1;
             continue;
         };
-        let labels = list_at(item, &pull.fields, "labels");
-        let last = list_at(item, &pull.fields, "last_labels");
-        let excluded = labels.iter().any(|l| pull.exclude_labels.contains(l));
-        let answered = pull
-            .done_label
-            .as_ref()
-            .is_some_and(|done| last.contains(done));
-        threads.push(MailMeta {
-            account: account.to_owned(),
-            id,
-            subject: field("subject").unwrap_or_else(|| "(no subject)".to_owned()),
-            sender: field("sender")
-                .map(|header| Mailbox::parse(&header))
-                .unwrap_or_default(),
-            snippet: field("snippet").unwrap_or_default(),
-            received_at: field("date").and_then(|d| mail_date(&d)).unwrap_or(now),
-            labels,
-            to_answer: !excluded && !answered,
-        });
+        threads.push(mail_meta(id, item, pull, account, now));
     }
     let before = store.all(Some(account))?;
     store.upsert(&threads)?;
@@ -883,39 +1028,264 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
 
     if pull.mirror {
         let at_ms = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+        let reply = |thread: &MailMeta| NewTask {
+            title: format!("Reply: {}", thread.subject),
+            notes: None,
+            day: None,
+            due: None,
+            source: Source::Mirror {
+                name: pull.server.clone(),
+                account: Some(account.to_owned()),
+                reference: thread.id.clone(),
+                url: pull
+                    .link
+                    .as_ref()
+                    .map(|link| link.replace("{id}", &thread.id)),
+                untrusted: pull.untrusted,
+            },
+            blocked_by: Vec::new(),
+            created_at: at_ms,
+            arrived_day: local_day(now, zone),
+            check_date: false,
+        };
         for thread in &threads {
             let was_waiting = before.iter().any(|b| b.id == thread.id && b.to_answer);
             if !thread.to_answer && !was_waiting {
                 continue;
             }
-            let url = pull
-                .link
-                .as_ref()
-                .map(|link| link.replace("{id}", &thread.id));
-            let task = NewTask {
-                title: format!("Reply: {}", thread.subject),
-                notes: None,
-                day: None,
-                due: None,
-                source: Source::Mirror {
-                    name: pull.server.clone(),
-                    account: Some(account.to_owned()),
-                    reference: thread.id.clone(),
-                    url,
-                    untrusted: pull.untrusted,
-                },
-                blocked_by: Vec::new(),
-                created_at: at_ms,
-                arrived_day: local_day(now, zone),
-                check_date: false,
-            };
-            tasks
-                .upsert_mirror(task, (!thread.to_answer).then_some(at_ms))
+            let id = tasks
+                .upsert_mirror(reply(thread), (!thread.to_answer).then_some(at_ms))
                 .await
                 .map_err(|e| e.to_string())?;
+            // Waiting again with a message newer than the task's close (he replied, archived
+            // it or closed it here, and someone wrote since): it comes back as new (#621).
+            // Only a real date counts: one HyperMe could not read stands at `now`, and one in
+            // the future is not trusted; and his own draft is not someone writing again.
+            let draft = thread.labels.iter().any(|l| pull.skip_labels.contains(l));
+            if thread.to_answer && thread.received_at < now && !draft {
+                let last = (thread.received_at - UtcDateTime::UNIX_EPOCH).whole_milliseconds();
+                tasks
+                    .reopen_arrived(id, last as i64, at_ms, local_day(now, zone))
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+
+        // Issue #608: open tasks whose thread the search did not return keep whatever title
+        // they were saved with. Each is read in one slot out of MAIL_RECHECK_SLOTS (about once
+        // every 8.5 hours), at most MAIL_RECHECKS per pull, never one the search returned.
+        if let (Some(inbox), Some(tool), Some(read)) =
+            (&pull.inbox_label, &pull.body_tool, &pull.thread)
+        {
+            let run = at_ms / (i64::from(SYNC_EVERY_MINUTES) * 60_000);
+            let slot = usize::try_from(run.rem_euclid(MAIL_RECHECK_SLOTS as i64)).unwrap_or(0);
+            let cycle = usize::try_from(run.div_euclid(MAIL_RECHECK_SLOTS as i64)).unwrap_or(0);
+            let mut missing: Vec<(crate::tasks::TaskId, String)> = tasks
+                .open()
+                .await
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter_map(|task| match task.source {
+                    Source::Mirror {
+                        name,
+                        account: owner,
+                        reference,
+                        ..
+                    } if name == pull.server
+                        && owner.as_deref() == Some(account)
+                        && recheck_slot(&reference) == slot
+                        && !threads.iter().any(|t| t.id == reference) =>
+                    {
+                        Some((task.id, reference))
+                    }
+                    _ => None,
+                })
+                .collect();
+            // More than the cap in one slot: each cycle starts further along, so none waits
+            // for good.
+            missing.sort_by(|a, b| a.1.cmp(&b.1));
+            let start = cycle.wrapping_mul(MAIL_RECHECKS) % missing.len().max(1);
+            missing.rotate_left(start);
+            missing.truncate(MAIL_RECHECKS);
+            let arg = pull.body_arg.as_deref().unwrap_or("id");
+            for (task_id, reference) in &missing {
+                let mut args: Map<String, Value> = read
+                    .args
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                args.insert(arg.to_owned(), Value::String(reference.clone()));
+                let finish = match caller.call(&pull.server, tool, Value::Object(args)).await {
+                    Ok(answer) => {
+                        match read_missing(&answer, pull, read, inbox, reference) {
+                            Missing::Unclear => continue,
+                            Missing::Gone => crate::tasks::Finish::Dropped,
+                            Missing::Archived => crate::tasks::Finish::Done,
+                            Missing::Inbox {
+                                subject,
+                                sender,
+                                date,
+                                labels,
+                            } => {
+                                // AC-1 keeps it open whatever its category; only the account
+                                // writing last marks it done (R-27).
+                                let answered = pull
+                                    .done_label
+                                    .as_ref()
+                                    .is_some_and(|done| labels.contains(done));
+                                let thread = MailMeta {
+                                    account: account.to_owned(),
+                                    id: reference.clone(),
+                                    subject: subject.unwrap_or_else(|| "(no subject)".to_owned()),
+                                    sender: sender
+                                        .map(|header| Mailbox::parse(&header))
+                                        .unwrap_or_default(),
+                                    // The thread read has no snippet and the body is never kept
+                                    // (R-18): the cached snippet stays.
+                                    snippet: before
+                                        .iter()
+                                        .find(|b| b.id == *reference)
+                                        .map(|b| b.snippet.clone())
+                                        .unwrap_or_default(),
+                                    received_at: date.and_then(|d| mail_date(&d)).unwrap_or(now),
+                                    labels,
+                                    to_answer: !answered,
+                                };
+                                store.upsert(std::slice::from_ref(&thread))?;
+                                tasks
+                                    .upsert_mirror(reply(&thread), answered.then_some(at_ms))
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                continue;
+                            }
+                        }
+                    }
+                    // A 404 may also mean the token lost the mailbox: trusted only when this
+                    // pull's search found threads of this account.
+                    Err(SyncError::NotFound) if !threads.is_empty() => {
+                        crate::tasks::Finish::Dropped
+                    }
+                    Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
+                    Err(_) => continue,
+                };
+                tasks
+                    .finish(*task_id, finish, at_ms)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(report)
+}
+
+/// The most threads one mail pull reads that its search did not return (issue #608, AC-5).
+pub const MAIL_RECHECKS: usize = 5;
+
+/// A missing thread is read in one sync slot out of this many: 17 half hours, about once every
+/// 8.5 hours while the user is present (issue #608). 17 shares no factor with the 48 half hours
+/// of a day, so a row's slot moves through the day and a user present only part of each day
+/// still reaches every row within a few days.
+pub const MAIL_RECHECK_SLOTS: usize = 17;
+
+/// The slot, `0..MAIL_RECHECK_SLOTS`, in which a missing thread is read: a stable hash of its
+/// id (FNV-1a), so rows spread over the slots and each keeps its own.
+pub fn recheck_slot(reference: &str) -> usize {
+    let hash = reference.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    (hash % MAIL_RECHECK_SLOTS as u64) as usize
+}
+
+/// What reading a missing thread says (issue #608).
+enum Missing {
+    /// The answer is not about this thread, or does not say where it is: left alone (AC-4).
+    Unclear,
+    /// A message is in the inbox: its subject (the first message's), and the last message's
+    /// sender, date and labels (AC-1).
+    Inbox {
+        subject: Option<String>,
+        sender: Option<String>,
+        date: Option<String>,
+        labels: Vec<String>,
+    },
+    /// Every message is in the trash (AC-3).
+    Gone,
+    /// No message is in the inbox (AC-2).
+    Archived,
+}
+
+/// Reads a missing thread's answer with the preset's thread read, leaving out the messages with
+/// a skipped label (an unsent draft). Unclear when the answer does not name this thread (another
+/// id, or none) or no message carries labels.
+fn read_missing(
+    answer: &Value,
+    pull: &Pull,
+    read: &crate::registry::ThreadRead,
+    inbox: &str,
+    reference: &str,
+) -> Missing {
+    if text_at(answer, &pull.fields, "id").as_deref() != Some(reference) {
+        return Missing::Unclear;
+    }
+    let Some(list) = lookup(answer, &read.list).and_then(Value::as_array) else {
+        return Missing::Unclear;
+    };
+    let messages: Vec<(&Value, Vec<String>)> = list
+        .iter()
+        .map(|m| (m, list_at(m, &read.fields, "labels")))
+        .collect();
+    if messages.iter().all(|(_, labels)| labels.is_empty()) {
+        return Missing::Unclear;
+    }
+    let kept: Vec<&(&Value, Vec<String>)> = messages
+        .iter()
+        .filter(|(_, labels)| !labels.iter().any(|l| pull.skip_labels.contains(l)))
+        .collect();
+    let (Some((first, _)), Some((last, last_labels))) = (kept.first(), kept.last()) else {
+        return Missing::Unclear;
+    };
+    if kept
+        .iter()
+        .any(|(_, labels)| labels.iter().any(|l| l == inbox))
+    {
+        return Missing::Inbox {
+            subject: text_at(first, &read.fields, "subject"),
+            sender: text_at(last, &read.fields, "sender"),
+            date: text_at(last, &read.fields, "date"),
+            labels: last_labels.clone(),
+        };
+    }
+    let gone = |labels: &Vec<String>| labels.iter().any(|l| pull.gone_labels.contains(l));
+    if kept.iter().all(|(_, labels)| gone(labels)) {
+        Missing::Gone
+    } else {
+        Missing::Archived
+    }
+}
+
+/// One thread of a mail answer as the cache keeps it (R-26): a search item, or a thread read
+/// with the body tool, which has the same shape.
+fn mail_meta(id: String, item: &Value, pull: &Pull, account: &str, now: UtcDateTime) -> MailMeta {
+    let field = |name: &str| text_at(item, &pull.fields, name);
+    let labels = list_at(item, &pull.fields, "labels");
+    let last = list_at(item, &pull.fields, "last_labels");
+    let excluded = labels.iter().any(|l| pull.exclude_labels.contains(l));
+    let answered = pull
+        .done_label
+        .as_ref()
+        .is_some_and(|done| last.contains(done));
+    MailMeta {
+        account: account.to_owned(),
+        id,
+        subject: field("subject").unwrap_or_else(|| "(no subject)".to_owned()),
+        sender: field("sender")
+            .map(|header| Mailbox::parse(&header))
+            .unwrap_or_default(),
+        snippet: field("snippet").unwrap_or_default(),
+        received_at: field("date").and_then(|d| mail_date(&d)).unwrap_or(now),
+        labels,
+        to_answer: !excluded && !answered,
+    }
 }
 
 /// The count of threads to answer for the morning card (R-26), from the cache only.
@@ -1388,15 +1758,15 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         };
         let task_id = tasks.upsert_mirror(task, None).await.map_err(store)?;
         // Open at GitHub and the account's again: a task finished before the issue last
-        // changed opens again; one the user finished in HyperMe after that stays finished.
-        if let Some(mirror) = tasks.task(task_id).await.map_err(store)?
-            && mirror.status != crate::tasks::Status::Open
+        // changed opens again, as new (issue #621); one the user finished in HyperMe after
+        // that stays finished.
+        if let Some(changed) = field("updated").as_deref().and_then(rfc3339_ms)
+            && tasks
+                .reopen_arrived(task_id, changed, at_ms, local_day(now, zone))
+                .await
+                .map_err(store)?
         {
-            let changed = field("updated").as_deref().and_then(rfc3339_ms);
-            if changed.is_some_and(|changed| mirror.finished_at.is_none_or(|f| f < changed)) {
-                tasks.reopen(task_id).await.map_err(store)?;
-                report.reopened += 1;
-            }
+            report.reopened += 1;
         }
         seen.push(id);
         kept.push(item);

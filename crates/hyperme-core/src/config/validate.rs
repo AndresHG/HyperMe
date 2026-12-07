@@ -429,7 +429,7 @@ impl Config {
             // R-13: a catalogue model takes only the levels it lists; one it does not list takes
             // any shared word (R-12).
             if let (Some(reasoning), Some(model)) = (&t.reasoning, listed)
-                && !model.reasoning.contains(reasoning)
+                && !model.takes(reasoning)
             {
                 let takes = if model.reasoning.is_empty() {
                     "takes no reasoning level: leave reasoning out".to_owned()

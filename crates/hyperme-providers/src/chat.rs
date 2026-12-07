@@ -1,8 +1,9 @@
-//! One model host: its HTTP client, key and error handling, shared by cleanup and the
-//! voice-command models. OpenAI-compatible hosts take the key as a Bearer header; Anthropic's
-//! Messages API takes it as `x-api-key` (issue #547). Sharing it shares the connection pool, so the classifier
-//! (specs/27-voice-commands, C-8) and a Commands model on the same host find the connection the
-//! cleanup warm-up opened on key-down (R-34).
+//! One model host: its HTTP client, key and error handling, shared by cleanup and every task on
+//! the same provider and endpoint, whatever protocol they speak (spec 560, R-7). OpenAI-compatible
+//! hosts take the key as a Bearer header; Anthropic's Messages API takes it as `x-api-key` (issue
+//! #547); the header goes on each request. Sharing it shares the connection pool, so the
+//! classifier (specs/27-voice-commands, C-8) and the tasks on the same host find the connection
+//! the cleanup warm-up opened on key-down (R-34). No host follows a redirect (R-7).
 
 use std::fmt;
 use std::sync::Arc;
@@ -17,9 +18,10 @@ use crate::cleanup::{model_not_found, provider_error};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The Messages API version sent to Anthropic: docs.claude.com, "Versions"; the request sends no
-/// sampling field, so the oldest stable version and the newest read it the same.
-const ANTHROPIC_VERSION: &str = "2023-06-01";
+/// The Messages API version the provider layer sends (spec 560, R-16): the one Anthropic's docs
+/// use (platform.claude.com/docs, checked 6 December 2026). It refuses `temperature`, `top_p` and
+/// `top_k`, which no request sends.
+const ANTHROPIC_VERSION: &str = "2026-10-21";
 
 /// A host and the key for it. Cloning it shares the client and its connections.
 #[derive(Clone)]
@@ -51,12 +53,7 @@ impl ChatHost {
         if !key.is_empty() {
             auth.insert(AUTHORIZATION, secret(provider, &format!("Bearer {key}"))?);
         }
-        Self::with_headers(
-            provider,
-            endpoint,
-            auth,
-            reqwest::redirect::Policy::default(),
-        )
+        Self::with_headers(provider, endpoint, auth)
     }
 
     /// Anthropic's Messages API: the key as `x-api-key`, and the API version.
@@ -67,20 +64,16 @@ impl ChatHost {
             HeaderName::from_static("anthropic-version"),
             HeaderValue::from_static(ANTHROPIC_VERSION),
         );
-        // reqwest drops `Authorization` on a redirect to another host, but not `x-api-key`, so
-        // this host follows no redirect at all.
-        Self::with_headers(provider, endpoint, auth, reqwest::redirect::Policy::none())
+        Self::with_headers(provider, endpoint, auth)
     }
 
-    fn with_headers(
-        provider: &str,
-        endpoint: &str,
-        auth: HeaderMap,
-        redirect: reqwest::redirect::Policy,
-    ) -> Result<Self, Error> {
+    /// One client for the provider and endpoint (R-7). It follows no redirect: reqwest drops
+    /// `Authorization` on a redirect to another host, but not `x-api-key`, and a redirect would
+    /// cost the dictation a second request.
+    fn with_headers(provider: &str, endpoint: &str, auth: HeaderMap) -> Result<Self, Error> {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(redirect)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| {
                 provider_error(
@@ -125,15 +118,6 @@ impl ChatHost {
             ErrorKind::Network,
             format!("could not reach the {role} host: {error}"),
         )
-    }
-
-    /// Sends `body` to `/chat/completions`. The response is not checked yet.
-    pub(crate) async fn post_chat(
-        &self,
-        role: &str,
-        body: &Value,
-    ) -> Result<reqwest::Response, Error> {
-        self.post(role, "chat/completions", body).await
     }
 
     /// Sends `body` to `{endpoint}/{path}`. The response is not checked yet.
@@ -195,6 +179,22 @@ impl ChatHost {
         }
         let body: String = body.chars().take(300).collect();
         self.error(ErrorKind::Other, format!("HTTP {status}: {}", body.trim()))
+    }
+}
+
+impl ChatHost {
+    /// `text` with the key, if it holds it, replaced: for an error body that echoes the request
+    /// (spec 560, R-8).
+    pub(crate) fn redact(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for value in self.auth.values().filter(|v| v.is_sensitive()) {
+            let Ok(value) = value.to_str() else { continue };
+            let key = value.strip_prefix("Bearer ").unwrap_or(value);
+            if !key.is_empty() {
+                out = out.replace(key, "[key]");
+            }
+        }
+        out
     }
 }
 

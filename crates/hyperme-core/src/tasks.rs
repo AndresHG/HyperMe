@@ -655,6 +655,19 @@ pub trait TaskStore {
     /// (specs/27-voice-commands, R-15).
     fn reopen(&self, id: TaskId) -> impl Future<Output = Result<(), TaskError>> + Send;
 
+    /// Opens a finished mirrored task again when its source changed after it was finished
+    /// (`changed_at` later than its finish, Unix ms), as arrived at `at_ms` on `day`, so Today
+    /// counts it as new and the mark on Hyper lights (issue #621). A task the user finished
+    /// after that change stays finished: the check and the write are one step. Returns whether
+    /// it reopened.
+    fn reopen_arrived(
+        &self,
+        id: TaskId,
+        changed_at: i64,
+        at_ms: i64,
+        day: Date,
+    ) -> impl Future<Output = Result<bool, TaskError>> + Send;
+
     /// Every open task with its blockers, for matching a task named by voice ("the report",
     /// specs/92-daily-tasks, R-9; specs/27-voice-commands, R-24).
     fn open(&self) -> impl Future<Output = Result<Vec<Task>, TaskError>> + Send;

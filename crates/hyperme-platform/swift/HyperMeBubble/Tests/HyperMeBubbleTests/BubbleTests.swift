@@ -102,8 +102,9 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
         XCTAssertEqual(events[1].x, 790)
         XCTAssertEqual(events[1].y, 300)
-        // The command that came during the drag is applied after it (R-47).
-        XCTAssertEqual(controller.state.origin, NSPoint(x: 0, y: 0))
+        // A place that came during the drag is dropped: Rust answers the drag end with its own
+        // place (#518).
+        XCTAssertEqual(controller.state.origin, NSPoint(x: 790, y: 300))
     }
 
     /// Bug of 5 December 2026 (the sheet opened "in very weird places", "from the old
@@ -234,7 +235,8 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
     }
 
-    /// AC-20: a command received during a drag is applied after it (R-47).
+    /// AC-20: a command received during a drag is applied after it (R-47); a place is dropped,
+    /// since Rust answers the drag end with the bubble's place (#518).
     func testACommandDuringADragIsAppliedAfterIt() {
         let controller = makeController()
         controller.pressBegan(at: NSPoint(x: 0, y: 0))
@@ -245,8 +247,38 @@ final class BubbleTests: XCTestCase {
         XCTAssertNotEqual(controller.state.origin, NSPoint(x: 300, y: 300))
         controller.pressEnded(at: NSPoint(x: 10, y: 0))
         XCTAssertTrue(controller.state.ringOn)
-        XCTAssertEqual(controller.state.origin, NSPoint(x: 300, y: 300))
-        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 300, y: 300))
+        XCTAssertEqual(controller.state.origin, NSPoint(x: 10, y: 0))
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 10, y: 0))
+    }
+
+    /// #518: a screen change during a drag makes Rust send a place (Reaffirm or Place) that waits
+    /// in the queue; Rust answers the drag end with the drop's place. Even when that answer comes
+    /// inline, during the drag-ended callback, the queued place never lands after it and pulls
+    /// the bubble back to where it was before the drag.
+    func testAPlaceQueuedDuringADragNeverLandsAfterTheDropsPlace() {
+        _ = NSApplication.shared
+        events = []
+        var controller: BubbleController!
+        controller = BubbleController(emit: { [unowned self] event in
+            self.events.append(event)
+            // Rust answering at once: the drop's place, 12 pt in from where it was let go.
+            if event.kind == .dragEnded {
+                controller.apply(.place(x: event.x, y: event.y - 12, glideMs: 0))
+            }
+        })
+        controller.view.reduceMotion = { false }
+        controller.apply(.place(x: 500, y: 40, glideMs: 0))
+        controller.pressBegan(at: NSPoint(x: 510, y: 50))
+        controller.pressMoved(to: NSPoint(x: 710, y: 350))
+        // The screen change's answer, the place from before the drag, arrives mid-drag.
+        controller.apply(.place(x: 500, y: 40, glideMs: 0))
+        controller.apply(.ring(on: true, breathe: false))
+        controller.pressEnded(at: NSPoint(x: 710, y: 350))
+        XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
+        XCTAssertEqual(controller.state.origin, NSPoint(x: 700, y: 328))
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 700, y: 328))
+        // What else waited is still applied.
+        XCTAssertTrue(controller.state.ringOn)
     }
 
     /// Review of PR 429: the activity is shown at once even mid-drag, so the bubble never looks

@@ -1,32 +1,26 @@
-//! The models of a voice command (specs/27-voice-commands, R-8a, R-9, R-21) over any host with
-//! an OpenAI-compatible `/chat/completions` endpoint: the classifier on the cleanup role's
-//! provider and the tool call on the Commands role's.
+//! The models of a voice command (specs/27-voice-commands, R-8a, R-9, R-21) over the provider
+//! layer (specs/560-provider-layer, slice 2): the classifier on the cleanup role's provider and
+//! the tool call on the commands task's, each on whichever protocol its provider speaks through
+//! the layer's clients ([`AnyModel`]). This is the one implementation of the engine's
+//! [`CommandModel`] (D-2).
 //!
 //! Requests are not streamed: the card needs the whole call, and the stage timings of
-//! `docs/results/2026-11-29-command-stages.md` were taken this way. API shapes checked against
-//! Groq's tool use docs and OpenAI's function calling docs on 29 November 2026.
-//!
-//! Stage 3 can also run on OpenAI's Responses API and Anthropic's Messages API, which call tools
-//! while the model reasons ([`ResponsesModel`], [`MessagesModel`]; issue #547). [`FieldsModel`]
-//! picks one by the provider's protocol, as the cleanup providers do (spec 96, D-8).
+//! `docs/results/2026-11-29-command-stages.md` were taken this way. Stage 3 asks for one
+//! required call ([`ToolChoice::Required`]); each client sends it its own way (chat completions
+//! `tool_choice: "required"`; Responses the same with `parallel_tool_calls: false`; Messages a
+//! forced tool only without thinking, else the model's choice, and an answer without a call is
+//! asked again once: spec 27, R-10; spec 560, R-15).
 
-use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hyperme_core::commands::stages::{CommandModel, ModelAnswer};
 use hyperme_core::commands::tools::{Tool, ToolCall};
+use hyperme_core::config::ReasoningWire;
+use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request, ToolChoice};
 use hyperme_core::traits::Error;
-use reqwest::StatusCode;
-use serde_json::{Value, json};
 
 use crate::chat::ChatHost;
-use crate::cleanup::ChatCleanup;
-
-pub use crate::messages::MessagesModel;
-pub use crate::responses::ResponsesModel;
-
-/// The role named in network errors.
-pub(crate) const ROLE: &str = "commands";
+use crate::llm::{AnyModel, REFUSED_CALL};
 
 /// Tokens a model's answers reported, added up since it was built: what a command costs
 /// (issue #547, AC-3). Never on the dictation path; the bench reads it.
@@ -38,21 +32,18 @@ pub struct TokenUsage {
 
 /// The running count behind [`TokenUsage`].
 #[derive(Debug, Default)]
-pub(crate) struct Meter {
+struct Meter {
     input: AtomicU64,
     output: AtomicU64,
 }
 
 impl Meter {
-    /// Adds `usage[input]` and `usage[output]` from an answer's `usage` object, if there.
-    pub(crate) fn add(&self, usage: &Value, input: &str, output: &str) {
-        self.input
-            .fetch_add(usage[input].as_u64().unwrap_or(0), Ordering::Relaxed);
-        self.output
-            .fetch_add(usage[output].as_u64().unwrap_or(0), Ordering::Relaxed);
+    fn add(&self, input: u64, output: u64) {
+        self.input.fetch_add(input, Ordering::Relaxed);
+        self.output.fetch_add(output, Ordering::Relaxed);
     }
 
-    pub(crate) fn get(&self) -> TokenUsage {
+    fn get(&self) -> TokenUsage {
         TokenUsage {
             input: self.input.load(Ordering::Relaxed),
             output: self.output.load(Ordering::Relaxed),
@@ -60,96 +51,50 @@ impl Meter {
     }
 }
 
-/// Posts `body` to `path` on `host`; the status and the text of the answer.
-pub(crate) async fn exchange(
-    host: &ChatHost,
-    path: &str,
-    body: &Value,
-) -> Result<(StatusCode, String), Error> {
-    let response = host.post(ROLE, path, body).await?;
-    let status = response.status();
-    let text = response.text().await.map_err(|e| host.network(ROLE, &e))?;
-    Ok((status, text))
+/// One answer, read whole.
+#[derive(Default)]
+struct Answer {
+    text: String,
+    calls: Vec<(String, serde_json::Value)>,
+    /// The host refused the call against the tool's schema.
+    refused: bool,
 }
 
-/// The error for an answer that is not the JSON expected.
-pub(crate) fn unreadable(host: &ChatHost) -> Error {
-    host.error(
-        hyperme_core::traits::ErrorKind::Other,
-        "the answer was not the JSON expected",
-    )
-}
-
-/// Arguments sent as a JSON string, as OpenAI's APIs do; `None` when they are not JSON.
-pub(crate) fn arguments(value: &Value) -> Option<Value> {
-    match value {
-        Value::String(text) => serde_json::from_str(text).ok(),
-        Value::Null => Some(json!({})),
-        other => Some(other.clone()),
-    }
-}
-
-/// One provider and model, for either stage.
-pub struct ChatModel {
-    /// Shared with cleanup when on the same host, so its warm connection serves the command.
-    host: ChatHost,
-    model: String,
-    /// `None` leaves `reasoning_effort` out of the request.
-    pub(crate) reasoning_effort: Option<String>,
+/// A model for stage 2 or stage 3, with what it sends for reasoning (spec 560, R-11 to R-11c).
+#[derive(Debug)]
+pub struct StageModel {
+    /// On cleanup's provider and endpoint it holds cleanup's host, whatever the protocol, so the
+    /// connection the key-down warm-up opened serves the command (C-8, R-34; spec 560, R-7).
+    model: AnyModel,
+    reasoning: ReasoningWire,
     usage: Meter,
 }
 
-impl fmt::Debug for ChatModel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChatModel")
-            .field("host", &self.host)
-            .field("model", &self.model)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ChatModel {
-    /// A model on its own host. `key` comes from the keychain; empty for a server that needs
-    /// none. `reasoning_effort` `off` leaves the field out.
-    pub fn new(
-        provider: &str,
-        endpoint: &str,
-        model: &str,
-        reasoning_effort: &str,
-        key: &str,
-    ) -> Result<Self, Error> {
-        Ok(Self::on(
-            ChatHost::new(provider, endpoint, key)?,
+impl StageModel {
+    pub fn new(model: AnyModel, reasoning: ReasoningWire) -> Self {
+        StageModel {
             model,
-            reasoning_effort,
-        ))
-    }
-
-    /// A model on an existing host, sharing its connections.
-    pub fn on(host: ChatHost, model: &str, reasoning_effort: &str) -> Self {
-        ChatModel {
-            host,
-            model: model.to_owned(),
-            reasoning_effort: (reasoning_effort != "off").then(|| reasoning_effort.to_owned()),
+            reasoning,
             usage: Meter::default(),
         }
     }
 
-    /// The classifier (C-8): the cleanup provider's model on its own, warm host.
-    pub fn classifier_for(cleanup: &ChatCleanup) -> Self {
-        Self::on(
-            cleanup.host().clone(),
-            cleanup.model(),
-            cleanup.reasoning_effort(),
-        )
-    }
-
-    pub fn model(&self) -> &str {
+    /// The layer's client underneath.
+    pub fn inner(&self) -> &AnyModel {
         &self.model
     }
 
+    pub fn model(&self) -> &str {
+        LanguageModel::model(&self.model)
+    }
+
     pub fn host(&self) -> &ChatHost {
-        &self.host
+        self.model.host()
+    }
+
+    /// What it sends for reasoning.
+    pub fn reasoning(&self) -> &ReasoningWire {
+        &self.reasoning
     }
 
     /// Tokens of the classify and tool-call answers so far (AC-3).
@@ -160,48 +105,47 @@ impl ChatModel {
     /// Opens the connection ahead of time (R-34). Needed only when this host is not cleanup's,
     /// which the cleanup warm-up on key-down already opens.
     pub async fn warm(&self) -> Result<(), Error> {
-        self.host.warm(ROLE, &self.model).await
+        self.model.warm().await
     }
 
-    fn body(&self, system: &str, user: &str) -> Value {
-        let mut body = json!({
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        });
-        if let Some(effort) = &self.reasoning_effort {
-            body["reasoning_effort"] = json!(effort);
-        }
-        body
-    }
-
-    /// Posts `body`; the status and the text of the answer.
-    async fn post(&self, body: &Value) -> Result<(StatusCode, String), Error> {
-        exchange(&self.host, "chat/completions", body).await
-    }
-
-    /// Reads a successful answer and counts its tokens.
-    fn read(&self, text: &str) -> Result<Value, Error> {
-        let answer: Value = serde_json::from_str(text).map_err(|_| unreadable(&self.host))?;
-        self.usage
-            .add(&answer["usage"], "prompt_tokens", "completion_tokens");
+    /// One request with `user`'s words, read whole, its tokens counted.
+    async fn ask(
+        &self,
+        system: &str,
+        user: &str,
+        tools: &[&Tool],
+        tool_choice: ToolChoice,
+    ) -> Result<Answer, Error> {
+        let request = Request {
+            system: system.to_owned(),
+            messages: vec![Message::User(user.to_owned())],
+            tools,
+            tool_choice,
+            output: Output::Text,
+            reasoning: self.reasoning.clone(),
+            max_output_tokens: None,
+            stream: false,
+            usage: true,
+            role: crate::llm::ROLE,
+        };
+        let mut answer = Answer::default();
+        let mut read = |event: Event| match event {
+            Event::Text(text) => answer.text.push_str(&text),
+            Event::ToolCall {
+                name, arguments, ..
+            } => answer.calls.push((name, arguments)),
+            Event::Usage { input, output } => self.usage.add(input, output),
+            Event::End(End::Other(reason)) if reason == REFUSED_CALL => answer.refused = true,
+            Event::Reasoning(_) | Event::End(_) => {}
+        };
+        self.model.stream(&request, &mut read).await?;
         Ok(answer)
     }
 }
 
-impl CommandModel for ChatModel {
+impl CommandModel for StageModel {
     async fn classify(&self, system: &str, user: &str) -> Result<String, Error> {
-        let (status, text) = self.post(&self.body(system, user)).await?;
-        if !status.is_success() {
-            return Err(self.host.failure(status, &text, &self.model));
-        }
-        let answer = self.read(&text)?;
-        Ok(answer["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned())
+        Ok(self.ask(system, user, &[], ToolChoice::Auto).await?.text)
     }
 
     async fn call_tool(
@@ -210,106 +154,24 @@ impl CommandModel for ChatModel {
         user: &str,
         tools: &[&Tool],
     ) -> Result<ModelAnswer, Error> {
-        let mut body = self.body(system, user);
-        body["tools"] = tools
-            .iter()
-            .map(|tool| {
-                json!({"type": "function", "function": {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": tool.schema,
-                }})
-            })
-            .collect();
-        body["tool_choice"] = json!("required");
-        let (status, text) = self.post(&body).await?;
-        // Groq checks the call against the schema and refuses a bad one this way.
-        if status == StatusCode::BAD_REQUEST && text.contains("tool_use_failed") {
+        let answer = self.ask(system, user, tools, ToolChoice::Required).await?;
+        if answer.refused {
             return Ok(ModelAnswer::Invalid);
         }
-        if !status.is_success() {
-            return Err(self.host.failure(status, &text, &self.model));
-        }
-        let answer = self.read(&text)?;
         let mut calls = Vec::new();
-        let listed = answer["choices"][0]["message"]["tool_calls"].as_array();
-        for call in listed.into_iter().flatten() {
-            let function = &call["function"];
-            let Some(name) = function["name"].as_str() else {
+        for (name, arguments) in answer.calls {
+            // No name, or arguments that are not JSON: nothing of it is kept.
+            if name.is_empty() || arguments.is_null() {
                 return Ok(ModelAnswer::Invalid);
-            };
-            let Some(arguments) = arguments(&function["arguments"]) else {
-                return Ok(ModelAnswer::Invalid);
-            };
-            calls.push(ToolCall {
-                name: name.to_owned(),
-                arguments,
-            });
+            }
+            calls.push(ToolCall { name, arguments });
+        }
+        // Words instead of a call. On Responses and Messages (where the model chooses when it
+        // thinks) that is invalid and asked again once, as #547 built them; on chat completions,
+        // whose `required` always calls, no call is refused as no call, as before.
+        if calls.is_empty() && !matches!(self.model, AnyModel::Chat(_)) {
+            return Ok(ModelAnswer::Invalid);
         }
         Ok(ModelAnswer::Calls(calls))
-    }
-}
-
-/// Stage 3's model on whichever protocol its provider speaks (spec 96, D-8: an enum, not a
-/// trait object, since the trait returns `impl Future`).
-#[derive(Debug)]
-pub enum FieldsModel {
-    Chat(ChatModel),
-    Responses(ResponsesModel),
-    Messages(MessagesModel),
-}
-
-impl FieldsModel {
-    pub fn model(&self) -> &str {
-        match self {
-            FieldsModel::Chat(m) => m.model(),
-            FieldsModel::Responses(m) => m.model(),
-            FieldsModel::Messages(m) => m.model(),
-        }
-    }
-
-    pub fn host(&self) -> &ChatHost {
-        match self {
-            FieldsModel::Chat(m) => m.host(),
-            FieldsModel::Responses(m) => m.host(),
-            FieldsModel::Messages(m) => m.host(),
-        }
-    }
-
-    /// Opens the connection ahead of time (R-34).
-    pub async fn warm(&self) -> Result<(), Error> {
-        self.host().warm(ROLE, self.model()).await
-    }
-
-    /// Tokens of its answers so far (AC-3).
-    pub fn usage(&self) -> TokenUsage {
-        match self {
-            FieldsModel::Chat(m) => m.usage(),
-            FieldsModel::Responses(m) => m.usage(),
-            FieldsModel::Messages(m) => m.usage(),
-        }
-    }
-}
-
-impl CommandModel for FieldsModel {
-    async fn classify(&self, system: &str, user: &str) -> Result<String, Error> {
-        match self {
-            FieldsModel::Chat(m) => m.classify(system, user).await,
-            FieldsModel::Responses(m) => m.classify(system, user).await,
-            FieldsModel::Messages(m) => m.classify(system, user).await,
-        }
-    }
-
-    async fn call_tool(
-        &self,
-        system: &str,
-        user: &str,
-        tools: &[&Tool],
-    ) -> Result<ModelAnswer, Error> {
-        match self {
-            FieldsModel::Chat(m) => m.call_tool(system, user, tools).await,
-            FieldsModel::Responses(m) => m.call_tool(system, user, tools).await,
-            FieldsModel::Messages(m) => m.call_tool(system, user, tools).await,
-        }
     }
 }
