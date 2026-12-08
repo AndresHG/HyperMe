@@ -48,6 +48,10 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   while it waits, and nothing runs while it is hidden. With Reduce motion it holds a still pose
   and changes are by opacity only. The amber mark's moment plays once per arrival, never for
   something the user parked.
+- **A sheet in Home holds the keyboard** (`lib/ui/Sheet.svelte`, [#662](https://github.com/AndresHG/hyperme/issues/662)):
+  Tab and Shift+Tab go round the controls of the sheet on top only, buttons included, and focus
+  that falls to the page goes back to the control in it that last had it. A page still gives
+  each sheet its default control the focus when it opens.
 - **A look is judged on a screenshot a machine made**, and the owner is shown looks in a
   batch, on real screenshots, after the design gate
   ([how we build](../research/2026-12-08-how-we-build.md), sections 3.1 and 3.3; the batch is
@@ -62,7 +66,7 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
 - On the owner's own feedback list, which starts on his word and so has no issues yet: tags
   for the kind of to-do, row buttons that move on hover, a stale "Show while idle" sentence,
   the amber mark's defaults.
-- Open work: focus inside the topmost sheet ([#662](https://github.com/AndresHG/hyperme/issues/662)), placement ([#600](https://github.com/AndresHG/hyperme/issues/600)), the
+- Open work: placement ([#600](https://github.com/AndresHG/hyperme/issues/600)), the
   resize grip ([#410](https://github.com/AndresHG/hyperme/issues/410)), card keys on other layouts ([#403](https://github.com/AndresHG/hyperme/issues/403), [#344](https://github.com/AndresHG/hyperme/issues/344)),
   spec 391 leftovers ([#587](https://github.com/AndresHG/hyperme/issues/587), [#465](https://github.com/AndresHG/hyperme/issues/465), [#406](https://github.com/AndresHG/hyperme/issues/406), [#503](https://github.com/AndresHG/hyperme/issues/503),
   [#530](https://github.com/AndresHG/hyperme/issues/530)).
