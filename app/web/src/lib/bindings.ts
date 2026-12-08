@@ -38,11 +38,6 @@ export const commands = {
 	/**  History's search (R-12). */
 	homeSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_search", { query, before, limit }, options),
 	homeInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HomeInfo>("home_info", undefined, options),
-	/**
-	 *  The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
-	 *  `hyperme_core::preview::v0_3`; a config that does not load counts as off.
-	 */
-	previewV03: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_3", undefined, options),
 	/**  History while history is off: the failed dictations still waiting for a retry (R-19). */
 	homeFailed: (options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", undefined, options),
 	/**  One item again, after an action changed it. */
@@ -130,8 +125,8 @@ export const commands = {
 	commandTrace: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceView_Serialize | null>("command_trace", { id }, options),
 	/**
 	 *  A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
-	 *  thread (R-10, R-11). The answer streams as `chat://progress`. With the 0.3 preview on, a
-	 *  mail summary typed outside a mail thread runs as the command does (issue 644); `None` when
+	 *  thread (R-10, R-11). The answer streams as `chat://progress`. A mail summary typed outside
+	 *  a mail thread runs as the command does (issue 644); `None` when
 	 *  its card (a choice, "Read this thread?", no match) shows instead of a new thread.
 	 */
 	chatAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("chat_ask", { thread, text }, options),
@@ -412,7 +407,7 @@ export const commands = {
 	connectorsSetEnabled: (account: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_enabled", { account, enabled }, options),
 	/**
 	 *  "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a
-	 *  connector that offers no such default, such as Google with the 0.3 switch off.
+	 *  connector that offers no such default.
 	 */
 	connectorsSetDefaultEvents: (account: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_default_events", { account, on }, options),
 	/**
@@ -422,8 +417,7 @@ export const commands = {
 	connectorsSetRepos: (account: string, defaultRepo: string, repos: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_repos", { account, defaultRepo, repos }, options),
 	/**
 	 *  The teams a Linear account can see (spec 382 R-15), from its own `list_teams` as the preset
-	 *  names it, for the account page's team list. Refused for an account whose connector this
-	 *  version does not show (the 0.3 switch off).
+	 *  names it, for the account page's team list.
 	 */
 	connectorsDestinations: (account: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationChoices>("connectors_destinations", { account }, options),
 	/**
@@ -517,13 +511,13 @@ export const commands = {
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
 	/**
 	 *  Reply on a Reply task in Today (spec 381 R-5, R-9): that thread in Gmail in the browser.
-	 *  Only with the 0.3 preview on; nothing reaches a model and nothing is created.
+	 *  Nothing reaches a model and nothing is created.
 	 */
 	tasksReply: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_reply", { id }, options),
 	/**
 	 *  Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
-	 *  shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
-	 *  ↵, and a saved draft leaves the task open (spec 97, R-27).
+	 *  shows the preview card on the pill. Nothing is created before ↵, and a saved draft leaves
+	 *  the task open (spec 97, R-27).
 	 */
 	tasksDraft: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_draft", { id }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
@@ -1236,8 +1230,6 @@ export type ConfigView_Deserialize = {
 	chats_retention_days?: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
-	preview_v0_3: boolean,
 };
 
 export type ConfigView_Serialize = {
@@ -1276,8 +1268,6 @@ export type ConfigView_Serialize = {
 	chats_retention_days: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
-	preview_v0_3: boolean,
 };
 
 /**  A connector server asks something (specs/166). */
@@ -1349,7 +1339,7 @@ export type ConnectorPage_Deserialize = {
 	destinations: DestinationEntry_Deserialize[],
 	/**
 	 *  The account switch "Default for events" and whether it is on (spec 232 R-26); none when
-	 *  the connector offers no such default (Google with the 0.3 switch off).
+	 *  the connector offers no such default.
 	 */
 	default_events?: DefaultSwitch | null,
 	/**
@@ -1405,7 +1395,7 @@ export type ConnectorPage_Serialize = {
 	destinations: DestinationEntry_Serialize[],
 	/**
 	 *  The account switch "Default for events" and whether it is on (spec 232 R-26); none when
-	 *  the connector offers no such default (Google with the 0.3 switch off).
+	 *  the connector offers no such default.
 	 */
 	default_events: DefaultSwitch | null,
 	/**
@@ -1437,7 +1427,7 @@ export type ConnectorsView_Deserialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Deserialize[],
 	sheets: SetupSheet_Deserialize[],
-	privacy: Privacy_Deserialize,
+	privacy: Privacy,
 	error?: string | null,
 };
 
@@ -1448,7 +1438,7 @@ export type ConnectorsView_Serialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Serialize[],
 	sheets: SetupSheet_Serialize[],
-	privacy: Privacy_Serialize,
+	privacy: Privacy,
 	error: string | null,
 };
 
@@ -2208,10 +2198,7 @@ export type LineRow = {
 	/**  Rolled over too often: ask keep, pick a day or drop (R-14). */
 	stale: boolean,
 	rolled: number,
-	/**
-	 *  A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9, only with
-	 *  the 0.3 preview on).
-	 */
+	/**  A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9). */
 	reply: boolean,
 };
 
@@ -2381,9 +2368,9 @@ export type MorningCard_Deserialize = {
 	mail?: string | null,
 	/**  The stale question, once (R-14). */
 	stale?: string | null,
-	/**  Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today. */
+	/**  Spec 381 R-7, with a mail part: "n more" under the to-dos, which opens Today. */
 	todos_more?: string | null,
-	/**  Spec 381 R-7, with the 0.3 preview on: mail waiting for you. */
+	/**  Spec 381 R-7: mail waiting for you, with a mail feed. */
 	mail_part?: MailPart_Deserialize | null,
 };
 
@@ -2401,9 +2388,9 @@ export type MorningCard_Serialize = {
 	mail: string | null,
 	/**  The stale question, once (R-14). */
 	stale: string | null,
-	/**  Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today. */
+	/**  Spec 381 R-7, with a mail part: "n more" under the to-dos, which opens Today. */
 	todos_more: string | null,
-	/**  Spec 381 R-7, with the 0.3 preview on: mail waiting for you. */
+	/**  Spec 381 R-7: mail waiting for you, with a mail feed. */
 	mail_part: MailPart_Serialize | null,
 };
 
@@ -2545,7 +2532,13 @@ export type PlaceView_Deserialize = { kind: "home" } | { kind: "today"; task: nu
 export type PlaceView_Serialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread: number | null } | { kind: "history" };
 
 /**  Privacy → Connected accounts (R-24), in plain words. */
-export type Privacy = Privacy_Serialize | Privacy_Deserialize;
+export type Privacy = {
+	accounts: PrivacyAccount[],
+	where_it_goes: string,
+	kept: string,
+	/**  What a Draft, a summary or a follow-up about a mail sends (spec 381, R-34). */
+	mail_requests: string,
+};
 
 /**  One connected account in the Privacy block. */
 export type PrivacyAccount = {
@@ -2559,30 +2552,6 @@ export type PrivacyAccount = {
 	approvals: string,
 	/**  What else it lets HyperMe do, in plain words (spec 232 R-35a). */
 	notes: string[],
-};
-
-/**  Privacy → Connected accounts (R-24), in plain words. */
-export type Privacy_Deserialize = {
-	accounts: PrivacyAccount[],
-	where_it_goes: string,
-	kept: string,
-	/**
-	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
-	 *  (spec 381, R-34); `None` with it off.
-	 */
-	mail_requests?: string | null,
-};
-
-/**  Privacy → Connected accounts (R-24), in plain words. */
-export type Privacy_Serialize = {
-	accounts: PrivacyAccount[],
-	where_it_goes: string,
-	kept: string,
-	/**
-	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
-	 *  (spec 381, R-34); `None` with it off.
-	 */
-	mail_requests: string | null,
 };
 
 /**  A provider in a role's menu. Never holds a key: only whether one is set. */

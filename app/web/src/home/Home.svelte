@@ -142,8 +142,7 @@
           <Insights />
         {/await}
       {:else if route.id === 'calendar'}
-        <!-- Spec 232: its own chunk, fetched the first time Calendar opens, behind the 0.3 switch
-             (the section is listed only with it on). -->
+        <!-- Spec 232: its own chunk, fetched the first time Calendar opens. -->
         {#await import('./Calendar.svelte') then { default: Calendar }}
           <Calendar />
         {/await}

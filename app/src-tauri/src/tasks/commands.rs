@@ -15,12 +15,8 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     Ok(page)
 }
 
-/// Each mail pull that mirrors Reply tasks, by server, with its link: only with the 0.3
-/// preview on (spec 381 R-1), and empty otherwise.
+/// Each mail pull that mirrors Reply tasks, by server, with its link (spec 381 R-1).
 fn mail_pulls(app: &tauri::AppHandle) -> Vec<(String, Option<String>, Option<String>)> {
-    if !mail_on(app) {
-        return Vec::new();
-    }
     let Ok(registry) = connector_registry(app) else {
         return Vec::new();
     };
@@ -34,14 +30,14 @@ fn mail_pulls(app: &tauri::AppHandle) -> Vec<(String, Option<String>, Option<Str
 }
 
 /// Reply on a Reply task in Today (spec 381 R-5, R-9): that thread in Gmail in the browser.
-/// Only with the 0.3 preview on; nothing reaches a model and nothing is created.
+/// Nothing reaches a model and nothing is created.
 #[tauri::command]
 #[specta::specta]
 pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
     let (store, rules) = state(&app)?;
     let pulls = mail_pulls(&app);
     if pulls.is_empty() {
-        return Err("Reply needs the 0.3 preview and a mail account".to_owned());
+        return Err("Reply needs a mail account".to_owned());
     }
     let now = UtcDateTime::now();
     let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
@@ -59,15 +55,15 @@ pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String
 }
 
 /// Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
-/// shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
-/// ↵, and a saved draft leaves the task open (spec 97, R-27).
+/// shows the preview card on the pill. Nothing is created before ↵, and a saved draft leaves
+/// the task open (spec 97, R-27).
 #[tauri::command]
 #[specta::specta]
 pub async fn tasks_draft(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
     let (store, rules) = state(&app)?;
     let pulls = mail_pulls(&app);
     if pulls.is_empty() {
-        return Err("Draft needs the 0.3 preview and a mail account".to_owned());
+        return Err("Draft needs a mail account".to_owned());
     }
     let now = UtcDateTime::now();
     let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;

@@ -209,19 +209,16 @@ pub struct Timing {
     pub log: bool,
 }
 
-/// `[preview]`: early features of the next version, off until it ships (docs/RELEASES.md).
-/// Read it through [`crate::preview`], never directly.
+/// `[preview]`: retired. The 0.2 switch was removed on 4 December 2026 (#497) and the 0.3 switch
+/// on 8 December 2026 (#675): 0.3 is the default. Both lines are still read, so a file that has
+/// them loads without an unknown-key note (and `v0_2` is not refused as a near miss of `v0_3`),
+/// and never used (AC-2).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Preview {
-    /// The 0.2 switch, removed on 4 December 2026: 0.2 is the default. Still read, so a file
-    /// that has the line loads without an unknown-key note (and is not refused as a near miss
-    /// of `v0_3`), and so a 0.1 file with `v0_2 = false` keeps 0.3 off even if it says
-    /// `v0_3 = true` ([`crate::preview::v0_3`]; security review of PR 505).
     #[serde(default, rename = "v0_2")]
-    pub(crate) retired_v0_2: Option<bool>,
-    /// Email (0.3).
-    #[serde(default)]
-    pub v0_3: bool,
+    _retired_v0_2: Option<bool>,
+    #[serde(default, rename = "v0_3")]
+    _retired_v0_3: Option<bool>,
 }
 
 /// Voice edits of the selection (specs/151-voice-edits, design.md, "Config"). The name that

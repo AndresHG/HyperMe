@@ -2,9 +2,7 @@
 //! events fetched for the shown range, and the rows the Day view draws.
 //!
 //! The range read, the slot with its sequence number and the rows are pure and tested on every
-//! platform with a fake source; the commands are macOS only, like the rest of Home. Everything
-//! here sits behind the 0.3 preview switch (R-36): with it off every command refuses and the
-//! sidebar has no Calendar item.
+//! platform with a fake source; the commands are macOS only, like the rest of Home.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -20,16 +18,6 @@ use time::{Date, Duration, UtcDateTime};
 /// The calendar sync job (spec 97 R-16). Only the macOS commands use it so far.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const SYNC_JOB: &str = "sync:google-calendar";
-
-/// Whether the section's commands run: only with the 0.3 preview switch, which needs 0.2 too;
-/// a config that did not load counts as off (R-36).
-pub fn allowed(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
-    if hyperme_core::preview::v0_3_or_off(config) {
-        Ok(())
-    } else {
-        Err("The calendar is off".to_owned())
-    }
-}
 
 /// How long one account's fetch may take before the page says it failed (design.md, "Failure
 /// modes").
@@ -776,11 +764,6 @@ mod mac {
         app.state::<State>()
     }
 
-    /// The 0.3 preview switch: every command refuses without it (R-36).
-    fn gate(app: &AppHandle) -> Result<(), String> {
-        super::allowed(crate::runtime::config(app).ok().as_deref())
-    }
-
     fn end_refresh(app: &AppHandle) {
         if let Some(state) = app.try_state::<State>() {
             state
@@ -803,7 +786,7 @@ mod mac {
     }
 
     /// Sync job `job` ended, done or failed. When it is the calendar's, ⌘R may start again
-    /// and an open Calendar reloads (R-17, R-19); with the switch off nothing is sent.
+    /// and an open Calendar reloads (R-17, R-19).
     pub fn sync_ended(app: &AppHandle, job: &str) {
         let ours = match app.try_state::<State>() {
             Some(state) => state
@@ -813,7 +796,7 @@ mod mac {
                 .ended(job),
             None => job == SYNC_JOB,
         };
-        if ours && gate(app).is_ok() {
+        if ours {
             crate::home::refresh(app, "calendar");
         }
     }
@@ -931,7 +914,6 @@ mod mac {
         to: String,
         fetch: bool,
     ) -> Result<RangeView, String> {
-        gate(&app)?;
         let (Some(from), Some(to)) = (parse_day(&from), parse_day(&to)) else {
             return Err("Not a day".to_owned());
         };
@@ -967,7 +949,6 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn calendar_view_get(app: AppHandle) -> Result<String, String> {
-        gate(&app)?;
         let saved = std::fs::read_to_string(view_path(&app)).unwrap_or_default();
         let view = serde_json::from_str::<serde_json::Value>(&saved)
             .ok()
@@ -980,7 +961,6 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn calendar_view_set(app: AppHandle, view: String) -> Result<(), String> {
-        gate(&app)?;
         let view = parse_view(&view).ok_or_else(|| format!("{view} is not a view"))?;
         let text = serde_json::json!({ "view": view_name(view) }).to_string();
         std::fs::write(view_path(&app), text).map_err(|e| e.to_string())
@@ -991,7 +971,6 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn calendar_refresh(app: AppHandle) -> Result<bool, String> {
-        gate(&app)?;
         let started = state(&app)
             .refresh
             .lock()
@@ -1009,7 +988,6 @@ mod mac {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn calendar_leave(app: AppHandle) -> Result<(), String> {
-        gate(&app)?;
         state(&app)
             .slot
             .lock()
@@ -1027,7 +1005,6 @@ mod mac {
         from: String,
         to: String,
     ) -> Result<(), String> {
-        gate(&app)?;
         let (Some(from), Some(to)) = (parse_day(&from), parse_day(&to)) else {
             return Err("Not a day".to_owned());
         };
@@ -1559,16 +1536,6 @@ mod tests {
         assert!(slot.lock().unwrap().holds_events());
         slot.lock().unwrap().clear();
         assert!(!slot.lock().unwrap().holds_events());
-    }
-
-    // R-36: every command refuses unless 0.3 is on; a config that did not load counts as off.
-    #[test]
-    fn commands_need_the_0_3_switch() {
-        let mut config = hyperme_core::config::Config::default();
-        assert!(allowed(None).is_err());
-        assert!(allowed(Some(&config)).is_err());
-        config.preview.v0_3 = true;
-        assert!(allowed(Some(&config)).is_ok());
     }
 
     // R-15, design.md: the slot keeps one range; every move outdates the fetch running.

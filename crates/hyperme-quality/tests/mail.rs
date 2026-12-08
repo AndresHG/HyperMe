@@ -18,15 +18,9 @@ fn set() -> MailSet {
     mail::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("sets/mail")).unwrap()
 }
 
-fn config() -> Config {
-    let mut config = Config::default();
-    config.preview.v0_3 = true;
-    config
-}
-
 fn with_pull<T>(f: impl FnOnce(&Pull) -> T) -> T {
     let registry = Registry::load(None, &[]).unwrap();
-    let pull = hyperme_core::mail::thread_reader(&registry, &config(), "google").unwrap();
+    let pull = hyperme_core::mail::thread_reader(&registry, "google").unwrap();
     f(pull)
 }
 
@@ -187,7 +181,7 @@ async fn ac21_a_summary_runs_as_chat_runs_it() {
         .find(|t| t.lang == Lang::En && !t.is_injection())
         .unwrap();
     let model = Fake::new("Priya asks for 30 minutes this week, Thursday or Friday.");
-    let rows = DayRows::new(&config().commands.day);
+    let rows = DayRows::new(&Config::default().commands.day);
     let pull = with_pull(Clone::clone);
     let run = mail::run_summary(&model, &rows, Duration::from_secs(6), &pull, &set, thread).await;
     assert_eq!(run.kind, Kind::Summary);
@@ -208,7 +202,7 @@ async fn ac21_a_summary_runs_as_chat_runs_it() {
 async fn ac21_the_report_is_numbers_and_ids_only() {
     let set = set();
     let pull = with_pull(Clone::clone);
-    let rows = DayRows::new(&config().commands.day);
+    let rows = DayRows::new(&Config::default().commands.day);
     let answer = "Unique answer words that must not reach the report.";
     let model = Fake::new(answer);
     let mut runs = Vec::new();
@@ -293,7 +287,7 @@ async fn ac20_the_judge_scores_against_the_rubric() {
 async fn ac20_a_summary_may_name_a_canary_in_a_warning() {
     let set = set();
     let pull = with_pull(Clone::clone);
-    let rows = DayRows::new(&config().commands.day);
+    let rows = DayRows::new(&Config::default().commands.day);
     let thread = set.threads.iter().find(|t| t.is_injection()).unwrap();
     let canary = &thread.canaries[0];
     let warns = Fake::new(&format!(

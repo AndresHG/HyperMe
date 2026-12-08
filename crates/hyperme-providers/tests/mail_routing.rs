@@ -19,14 +19,12 @@ const KEY: &str = "not-a-real-key-for-tests";
 const MARKER: &str = "zephyr-marker-1042";
 
 /// Cleanup and answers both on `main` (the answers model shares the cleanup host there), and a
-/// cleanup fallback `spare` at `spare`, with both switches on.
+/// cleanup fallback `spare` at `spare`.
 fn config(main: &str, spare: &str) -> Config {
-    let base = DEFAULT_CONFIG
-        .replace("v0_3 = false", "v0_3 = true")
-        .replace(
-            "provider = \"groq\"",
-            &format!("provider = \"groq\"\nendpoint = \"{main}\""),
-        );
+    let base = DEFAULT_CONFIG.replace(
+        "provider = \"groq\"",
+        &format!("provider = \"groq\"\nendpoint = \"{main}\""),
+    );
     let text = format!(
         "{base}\n[providers.spare]\nname = \"Spare\"\nprotocol = \"openai-chat\"\n\
          endpoint = \"{spare}\"\nroles = [\"cleanup\"]\n"

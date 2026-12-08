@@ -1,5 +1,5 @@
 //! Spec 381 slice 5, "Summaries in Chat" (`specs/381-mail-triage/spec.md`), core half: the
-//! `summarize_mail` and `draft_reply` tools and keyword rows behind the 0.3 switch, the local
+//! `summarize_mail` and `draft_reply` tools and keyword rows, the local
 //! finder, the summary and follow-up requests, the answer with no tools, and `draft_reply`
 //! skipping stage 3. Tests cite AC-1, AC-10, AC-14, AC-15, AC-18 and AC-19. Synthetic data only,
 //! no network, no key.
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use hyperme_core::chat::{AnswerEvent, AnswerModel, AnswerOutcome, Answers, Earlier, Message};
 use hyperme_core::commands::day::DayRows;
-use hyperme_core::commands::keywords::{self, KeywordTable, Stage1};
+use hyperme_core::commands::keywords::{KeywordTable, Stage1};
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
 use hyperme_core::commands::tools::{Tool, ToolClass, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
@@ -25,10 +25,8 @@ use time::UtcDateTime;
 use time::macros::{date, datetime};
 use tokio::sync::mpsc::UnboundedSender;
 
-fn config(v0_3: bool) -> Config {
-    let mut config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("config.toml")).unwrap();
-    config.preview.v0_3 = v0_3;
-    config
+fn config() -> Config {
+    Config::parse(DEFAULT_CONFIG, std::path::Path::new("config.toml")).unwrap()
 }
 
 fn now() -> UtcDateTime {
@@ -301,7 +299,7 @@ fn answers(model: &FakeAnswers, rows: &DayRows) -> Answers<'static, FakeAnswers>
 /// a silent model ends at the deadline.
 #[tokio::test(start_paused = true)]
 async fn ac15_a_mail_answer_offers_no_tool_and_refuses_one() {
-    let rows = DayRows::new(&config(true).commands.day);
+    let rows = DayRows::new(&config().commands.day);
     let model = FakeAnswers {
         replies: Arc::new(Mutex::new(vec![
             Reply::Text("She asked for Friday tomorrow."),
@@ -362,7 +360,7 @@ impl AnswerModel for FailsWith {
 /// (the card, the turn, the command log) can keep words that may quote the mail.
 #[tokio::test]
 async fn ac17_a_mail_answers_failure_holds_no_provider_words() {
-    let rows = DayRows::new(&config(true).commands.day);
+    let rows = DayRows::new(&config().commands.day);
     for body in [
         "groq: HTTP 400: {\"error\": \"bad request: quillfeather-7731\"}",
         "the stream reported an error: quillfeather-7731",
@@ -386,34 +384,22 @@ async fn ac17_a_mail_answers_failure_holds_no_provider_words() {
     }
 }
 
-/// AC-1 (R-1): with the 0.3 switch off the keyword table holds no `summarize_mail` or
-/// `draft_reply` row and the registry no such tool; with it on, both appear. `draft_reply` is
-/// offered only when asked for (a mail thread in Chat).
+/// AC-1 (R-1): the keyword table holds a `summarize_mail` and a `draft_reply` row and the
+/// registry the tool. `draft_reply` is offered only when asked for (a mail thread in Chat).
 #[test]
-fn ac1_the_rows_and_tools_wait_for_the_switch() {
-    let off = keywords::rows(&config(false));
+fn ac1_the_rows_and_tools_are_there() {
+    let rows = &config().commands.keywords;
     assert!(
-        !off.iter()
+        rows.iter()
             .any(|r| r.tools.iter().any(|t| t == SUMMARIZE_MAIL))
     );
-    assert!(!off.iter().any(|r| r.tools.iter().any(|t| t == DRAFT_REPLY)));
-    let on = keywords::rows(&config(true));
     assert!(
-        on.iter()
-            .any(|r| r.tools.iter().any(|t| t == SUMMARIZE_MAIL))
+        rows.iter()
+            .any(|r| r.tools.iter().any(|t| t == DRAFT_REPLY))
     );
-    assert!(on.iter().any(|r| r.tools.iter().any(|t| t == DRAFT_REPLY)));
 
-    assert!(
-        ToolRegistry::built_in()
-            .with_mail(false)
-            .get(SUMMARIZE_MAIL)
-            .is_none()
-    );
-    let registry = ToolRegistry::built_in().with_mail(true);
-    let tool = registry
-        .get(SUMMARIZE_MAIL)
-        .expect("the tool with the switch on");
+    let registry = ToolRegistry::built_in().with_mail();
+    let tool = registry.get(SUMMARIZE_MAIL).expect("the tool");
     assert_eq!(tool.class, ToolClass::Read);
     assert!(registry.get(DRAFT_REPLY).is_none(), "only in a mail thread");
     assert!(registry.with_draft_reply().get(DRAFT_REPLY).is_some());
@@ -423,8 +409,8 @@ fn ac1_the_rows_and_tools_wait_for_the_switch() {
 /// skipping the classifier.
 #[test]
 fn ac14_keyword_rows_route_summaries_in_both_languages() {
-    let table = KeywordTable::new(&keywords::rows(&config(true)));
-    let registry = ToolRegistry::built_in().with_mail(true);
+    let table = KeywordTable::new(&config().commands.keywords);
+    let registry = ToolRegistry::built_in().with_mail();
     for said in [
         "summarize the mail from Alex",
         "summarise the email from Alex",
@@ -450,9 +436,8 @@ fn the_mail_row_leaves_tasks_and_tickets_alone() {
          [[connectors.custom]]\nid = \"gh\"\nname = \"GitHub\"\n\
          url = \"https://example.test/mcp\"\nauth = \"bearer\"\n"
     );
-    let mut config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
-    config.preview.v0_3 = true;
-    let table = KeywordTable::new(&keywords::rows(&config));
+    let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+    let table = KeywordTable::new(&config.commands.keywords);
     let github = hyperme_core::connector_settings::registry(None, &config.connectors)
         .unwrap()
         .get("gh")
@@ -464,7 +449,7 @@ fn the_mail_row_leaves_tasks_and_tickets_alone() {
         input_schema: serde_json::json!({"type": "object", "properties": {"title": {"type": "string"}}}),
     };
     let registry = ToolRegistry::built_in()
-        .with_mail(true)
+        .with_mail()
         .with_connector(&github, &[issue]);
     for (said, row) in [
         (
@@ -529,9 +514,9 @@ fn context() -> Context {
 /// and what it sees is the follow-up's words alone.
 #[tokio::test]
 async fn ac15_draft_reply_routes_by_keywords_and_skips_stage_3() {
-    let config = config(true);
-    let table = KeywordTable::new(&keywords::rows(&config));
-    let in_mail = ToolRegistry::built_in().with_mail(true).with_draft_reply();
+    let config = config();
+    let table = KeywordTable::new(&config.commands.keywords);
+    let in_mail = ToolRegistry::built_in().with_mail().with_draft_reply();
     for said in [
         "draft a response",
         "make it shorter and say Friday",
@@ -573,7 +558,7 @@ async fn ac15_draft_reply_routes_by_keywords_and_skips_stage_3() {
     assert_eq!(asked.len(), 1, "the classifier only");
     assert!(asked[0].contains("draft_reply") && asked[0].contains(said));
 
-    let outside = ToolRegistry::built_in().with_mail(true);
+    let outside = ToolRegistry::built_in().with_mail();
     let router = Router {
         classify: Mutex::new(vec!["dictation".to_owned()]),
         ..Router::default()
@@ -631,8 +616,8 @@ fn stage1_row(table: &KeywordTable, registry: &ToolRegistry, said: &str) -> Opti
 /// in English and Spanish, typed with or without accents, as the spoken ones do.
 #[test]
 fn issue644_ac5_ac9_more_phrasings_reach_the_mail_row() {
-    let table = KeywordTable::new(&keywords::rows(&config(true)));
-    let registry = ToolRegistry::built_in().with_mail(true);
+    let table = KeywordTable::new(&config().commands.keywords);
+    let registry = ToolRegistry::built_in().with_mail();
     for said in [
         // AC-5.
         "hazme un resumen del correo de Northwind",
@@ -661,8 +646,8 @@ fn issue644_ac5_ac9_more_phrasings_reach_the_mail_row() {
 /// mentions a mail stays a task, and a dictated sentence about a mail names no `mail` row.
 #[test]
 fn issue644_ac5_ac9_the_new_phrasings_match_only_at_the_start() {
-    let table = KeywordTable::new(&keywords::rows(&config(true)));
-    let registry = ToolRegistry::built_in().with_mail(true);
+    let table = KeywordTable::new(&config().commands.keywords);
+    let registry = ToolRegistry::built_in().with_mail();
     for (said, row) in [
         ("remind me to summarise the email from the bank", "tasks"),
         ("remind me to read the email about the invoice", "tasks"),
@@ -895,7 +880,7 @@ impl hyperme_core::sync::ToolCaller for Slow {
 #[tokio::test(start_paused = true)]
 async fn issue644_ac8_accounts_are_searched_at_once_under_one_deadline() {
     let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
-    let pull = hyperme_core::mail::thread_reader(&registry, &config(true), "google").unwrap();
+    let pull = hyperme_core::mail::thread_reader(&registry, "google").unwrap();
     let five = std::time::Duration::from_secs(5);
     let accounts = vec![
         ("google:personal".to_owned(), Slow { wait: five }, pull),
@@ -942,7 +927,7 @@ async fn issue644_ac8_accounts_are_searched_at_once_under_one_deadline() {
 #[tokio::test(start_paused = true)]
 async fn issue655_a_hanging_account_does_not_hide_another_accounts_thread() {
     let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
-    let pull = hyperme_core::mail::thread_reader(&registry, &config(true), "google").unwrap();
+    let pull = hyperme_core::mail::thread_reader(&registry, "google").unwrap();
     let accounts = vec![
         (
             "google:personal".to_owned(),
@@ -1027,8 +1012,7 @@ impl hyperme_core::sync::ToolCaller for GmailSearch {
 #[tokio::test]
 async fn issue644_ac8_the_search_is_the_presets_own_search_threads() {
     let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
-    let pull = hyperme_core::mail::thread_reader(&registry, &config(true), "google")
-        .expect("the mail pull");
+    let pull = hyperme_core::mail::thread_reader(&registry, "google").expect("the mail pull");
     let gmail = GmailSearch {
         calls: Mutex::new(Vec::new()),
     };

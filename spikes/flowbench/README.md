@@ -316,8 +316,8 @@ language. They are the 16 such cases of `commands.json` and the 58 of `routing.j
 this bench (never anyone's words): commands phrased without keywords, the 5 December misses,
 long and messy sentences, Spanish with English words, calendar events, and dictation that starts
 with the name. A test checks that each one reaches stage 2. All 113 cases are asked in the first
-run only, as a secondary check. The rows offered are those of the owner's setup: the 0.3 preview
-on, GitHub connected and a calendar that may add events.
+run only, as a secondary check. The rows offered are those of the owner's setup: 0.3, GitHub
+connected and a calendar that may add events.
 
 An answer is right when it names a row whose tools hold the case's expected tool (a move that may
 be a calendar event accepts either row), or `dictation` for a dictation case. Answers are scored

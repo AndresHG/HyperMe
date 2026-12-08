@@ -393,8 +393,8 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
     pulled
 }
 
-/// The connector and server Review checks, from the registry this version reads. Mail before
-/// the 0.3 preview has no pull, so there is nothing to check.
+/// The connector and server Review checks, from the registry this version reads. A server
+/// with no pull has nothing to check.
 pub(super) fn review_target<'a>(
     registry: &'a hyperme_core::registry::Registry,
     connector: &str,
@@ -419,8 +419,7 @@ pub(super) fn review_target<'a>(
 }
 
 /// The connector and server sync job `id` (`<connector>-<server>`) reads, from the registry
-/// this version reads; none when the connector went away, or when the job was stored while its
-/// pull was on (mail before the 0.3 preview).
+/// this version reads; none when the connector or its pull went away.
 pub(super) fn sync_target<'a>(
     registry: &'a hyperme_core::registry::Registry,
     id: &str,

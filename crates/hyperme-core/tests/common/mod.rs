@@ -631,8 +631,6 @@ pub struct FakeEdits {
     pub questions: Option<FakeQuestions>,
     /// A command handler (spec 27, slice 6), answering every command with this.
     pub commands: Option<FakeCommands>,
-    /// The 0.3 preview switch (spec 381 slice 5).
-    pub v0_3: bool,
     /// A mail thread's answer card is on screen (spec 381 R-23).
     pub in_mail: bool,
 }
@@ -646,7 +644,6 @@ impl FakeEdits {
             only_copies: false,
             questions: None,
             commands: None,
-            v0_3: false,
             in_mail: false,
         }
     }
@@ -979,8 +976,7 @@ impl Harness {
         };
         let mut engine = Engine::new(parts, settings, status_tx);
         if let Some(edits) = edits {
-            let mut config = hyperme_core::config::Config::default();
-            config.preview.v0_3 = edits.v0_3;
+            let config = hyperme_core::config::Config::default();
             engine.edits(Some(hyperme_core::dictation::Edits::from_config(
                 &config,
                 Arc::new(edits.selection),

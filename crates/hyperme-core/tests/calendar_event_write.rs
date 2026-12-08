@@ -102,7 +102,7 @@ fn answer(event: &Value) -> Value {
 
 fn plan() -> event::EventPlan {
     let connectors = allowed();
-    let registry = cs::registry(None, &connectors).unwrap().with_v0_3(true);
+    let registry = cs::registry(None, &connectors).unwrap();
     event::plan(
         &json!({"title": "Lunch with Sam", "when": "on Thursday at one", "when_iso": "2026-12-03T13:00"}),
         "put lunch with Sam on my calendar on Thursday at one",

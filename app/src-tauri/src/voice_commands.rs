@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use hyperme_core::commands::event::CREATE_EVENT;
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
-use hyperme_core::commands::keywords::{self, KeywordTable, Stage1};
+use hyperme_core::commands::keywords::{KeywordTable, Stage1};
 use hyperme_core::commands::similar::{self, SimilarIssue, SimilarSearch};
 use hyperme_core::commands::stages::{Context, Stages, Understood};
 use hyperme_core::commands::task_actions::{
@@ -787,7 +787,7 @@ async fn work_out_in(
     } else {
         registry
     };
-    let table = KeywordTable::new(&keywords::rows(&config));
+    let table = KeywordTable::new(&config.commands.keywords);
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));
     let context = Context {
@@ -984,7 +984,7 @@ async fn work_out_in(
 
 /// The tools offered to the router (R-27, spec 232 R-24): tickets, the mail tools (spec 381;
 /// a reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
-/// events, which with the 0.3 switch off none may (R-36); those switched off in Settings never.
+/// events; those switched off in Settings never.
 fn command_tools(
     connectors: &hyperme_core::registry::Registry,
     config: &hyperme_core::config::Config,
@@ -994,7 +994,6 @@ fn command_tools(
         ToolRegistry::built_in()
             .with_tickets(connectors, &config.connectors)
             .with_events(connectors, &config.connectors),
-        config,
         in_mail,
     )
     .without(&config.commands.off)
@@ -1504,28 +1503,20 @@ async fn make_ticket(
     }
 }
 
-/// Spec 382 R-21, AC-15: a ticket made on a 0.3 tracker (Linear) asks its mirror job to run
-/// once, so the new issue shows among the tasks soon. It only queues the run: the card never
-/// waits for the pull. GitHub (a 0.2 tracker) asks for nothing, as in 0.2.
+/// Spec 382 R-21, AC-15: a ticket made on a tracker whose mirror says `after_ticket` (Linear)
+/// asks that job to run once, so the new issue shows among the tasks soon. It only queues the
+/// run: the card never waits for the pull. GitHub asks for nothing, as in 0.2.
 fn pull_after_ticket(app: &AppHandle, plan: &TicketPlan) {
     let Ok(registry) = crate::tasks::connector_registry(app) else {
         return;
     };
-    if let Some(job) = job_after(&registry, plan)
+    if let Some(job) =
+        hyperme_core::sync::job_after_ticket(&registry, &plan.connector, &plan.server)
         && let Err(why) = crate::tasks::run_job(app, &job)
     {
         // The message only: it never holds the ticket's words.
         tracing::warn!("after a ticket: {why}");
     }
-}
-
-/// The mirror job a confirmed ticket asks to run once: only on a 0.3 tracker (Linear), whose
-/// connector the registry shows only with the switch on; none after a GitHub ticket.
-fn job_after(registry: &hyperme_core::registry::Registry, plan: &TicketPlan) -> Option<String> {
-    registry
-        .get(&plan.connector)
-        .filter(|c| c.preview == hyperme_core::registry::Preview::V0_3)?;
-    hyperme_core::sync::job_after_ticket(registry, &plan.connector, &plan.server)
 }
 
 // --- Similar open issues on a ticket's card (spec 382, L-4) -------------------------------
@@ -1557,13 +1548,7 @@ pub(crate) fn warm_target(
     let last = ticket::routes_by_last_used(registry, &config.connectors)
         .then(last_used)
         .flatten();
-    similar::likely_target(
-        registry,
-        &config.connectors,
-        words,
-        last.as_deref(),
-        hyperme_core::preview::v0_3(config),
-    )
+    similar::likely_target(registry, &config.connectors, words, last.as_deref())
 }
 
 /// The ticket a step's card shows, for its similar-issues search.
@@ -1574,12 +1559,11 @@ pub fn ticket_of(step: &Step) -> Option<TicketPlan> {
     }
 }
 
-/// The similar-issues search for a ticket's card, if one is made (R-27, R-32, R-33): the 0.3
-/// switch on, the search tool read for the account, a word left in the title.
+/// The similar-issues search for a ticket's card, if one is made (R-27, R-32, R-33): the search
+/// tool read for the account, a word left in the title.
 fn similar_search(app: &AppHandle, plan: &TicketPlan) -> Option<SimilarSearch> {
-    let config = crate::runtime::config(app).ok()?;
     let registry = crate::tasks::connector_registry(app).ok()?;
-    similar::search(plan, &registry, hyperme_core::preview::v0_3(&config))
+    similar::search(plan, &registry)
 }
 
 /// Looks for open issues like `plan`'s beside the card `serial` shows (R-29, R-31): never holding it, cut off
@@ -2246,8 +2230,7 @@ mod tests {
         app.rows.lock().unwrap().clone()
     }
 
-    /// Spec 381 AC-1, AC-6, R-2, R-32: a Draft's card let go of (Esc, or the 0.3 switch turned
-    /// off) ends dropped in one row that holds the button, the label and the account, and no
+    /// Spec 381 AC-1, AC-6, R-2, R-32: a Draft's card let go of (Esc) ends dropped in one row that holds the button, the label and the account, and no
     /// mail; a failed one ends failed; once saved (its row already written) it writes none.
     #[test]
     fn a_draft_card_let_go_of_ends_dropped_with_no_mail() {
@@ -2315,64 +2298,6 @@ mod tests {
         assert_eq!(*app.finished.lock().unwrap(), 0);
     }
 
-    /// Spec 381 AC-1 (R-2), review of PR 470: turning the 0.3 switch off takes a Draft's card
-    /// from the slot and ends it dropped, so ↵ can no longer reach `create_draft` (the write is
-    /// only ever made from the held step); a ticket's card is left alone.
-    #[test]
-    fn ac1_switch_off_drops_a_draft_card_and_leaves_a_ticket() {
-        use crate::mail_draft::{Step as Mail, Target, closes_on_switch_off, said};
-        let target = Target {
-            account: "google:personal".to_owned(),
-            thread: "t9".to_owned(),
-            chat: None,
-        };
-        let mut slot = crate::pill::CommandSlot::<Step>::default();
-        let (serial, _) = slot.arm(Step::Mail {
-            step: Mail::ReadFirst(target.clone()),
-            said: Some(said(&target)),
-        });
-        let app = Rows::default();
-        let taken = slot
-            .take_if(closes_on_switch_off)
-            .expect("the draft's step");
-        let_go(&app, taken);
-        assert!(
-            slot.take_for(serial).is_none(),
-            "↵ on the old card finds nothing"
-        );
-        assert_eq!(
-            rows(&app).iter().map(|r| r.outcome).collect::<Vec<_>>(),
-            [hyperme_platform::history::CommandOutcome::Dropped]
-        );
-        let ticket = Step::Ticket {
-            plan: ticket_plan(),
-            said: said_ticket(),
-        };
-        slot.arm(ticket);
-        assert!(slot.take_if(closes_on_switch_off).is_none());
-        assert!(slot.step().is_some(), "the ticket's card stays");
-    }
-
-    /// The words of a ticket command, for tests that need any.
-    fn said_ticket() -> Said {
-        Said {
-            words: "create a ticket".to_owned(),
-            pid: None,
-            dictation: None,
-            tool: CREATE_TICKET.to_owned(),
-            text: "create a ticket".to_owned(),
-            label: "Ticket",
-            class: "outside",
-            fields: None,
-            field: None,
-            steps: Vec::new(),
-            link: None,
-            trace_key: None,
-            retry_of: None,
-            account: None,
-        }
-    }
-
     fn ticket_plan() -> TicketPlan {
         TicketPlan {
             account: "github:work".to_owned(),
@@ -2397,8 +2322,7 @@ mod tests {
     /// asks for nothing, as in 0.2.
     #[test]
     fn only_a_linear_ticket_asks_for_a_pull() {
-        let text = include_str!("../../../crates/hyperme-core/src/config/default-config.toml")
-            .replace("v0_3 = false", "v0_3 = true");
+        let text = include_str!("../../../crates/hyperme-core/src/config/default-config.toml");
         let text = format!(
             "{text}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
              default_repo = \"octo-org/rocket\"\n\n[[connectors.accounts]]\nconnector = \"linear\"\n\
@@ -2408,10 +2332,8 @@ mod tests {
         let config =
             hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
                 .unwrap();
-        let registry = hyperme_core::preview::gate_pulls(
-            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
-            &config,
-        );
+        let registry =
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
         let plan = |tracker: &str| {
             ticket::plan(
                 &serde_json::json!({"title": "X", "tracker": tracker}),
@@ -2420,11 +2342,14 @@ mod tests {
             )
             .unwrap()
         };
+        let job_after = |plan: TicketPlan| {
+            hyperme_core::sync::job_after_ticket(&registry, &plan.connector, &plan.server)
+        };
         assert_eq!(
-            job_after(&registry, &plan("Linear")).as_deref(),
+            job_after(plan("Linear")).as_deref(),
             Some("sync:linear-linear")
         );
-        assert_eq!(job_after(&registry, &plan("GitHub")), None);
+        assert_eq!(job_after(plan("GitHub")), None);
     }
 
     fn issue(identifier: &str, url: Option<&str>) -> SimilarIssue {
@@ -2980,7 +2905,7 @@ mod tests {
     /// Linear ticket" builds no GitHub client and reads no GitHub Keychain item.
     #[test]
     fn the_warm_up_targets_the_account_the_ticket_likely_goes_to() {
-        let text = hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
+        let text = hyperme_core::config::DEFAULT_CONFIG.to_owned()
             + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
                default_repo = \"octo-org/rocket\"\n\
                [[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
@@ -2989,10 +2914,8 @@ mod tests {
         let config =
             hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
                 .unwrap();
-        let registry = hyperme_core::preview::gate_pulls(
-            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
-            &config,
-        );
+        let registry =
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
         let target = |words: &str, last: Option<&str>| {
             warm_target(&registry, &config, words, || last.map(str::to_owned))
                 .map(|t| (t.account, t.connector))
@@ -3013,7 +2936,7 @@ mod tests {
 
         // GitHub alone: the history is never read (R-16a).
         let alone = hyperme_core::config::Config::parse(
-            &(hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
+            &(hyperme_core::config::DEFAULT_CONFIG.to_owned()
                 + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
                    default_repo = \"octo-org/rocket\"\n"),
             std::path::Path::new("config.toml"),
@@ -3136,42 +3059,6 @@ mod tests {
                 hyperme_platform::history::CommandOutcome::Failed,
             ]
         );
-    }
-
-    /// Spec 232 R-36: with the 0.3 switch off nothing changes: no `create_event` among the
-    /// router's tools and no event keyword row, even for an account that granted the write
-    /// scope; with it on, both.
-    #[test]
-    fn with_0_3_off_no_event_tool_or_keywords() {
-        let account = "\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\n\
-             features = [\"calendar\", \"calendar.events_write\"]\n\
-             granted_scopes = [\"https://www.googleapis.com/auth/calendar.calendarlist.readonly\", \
-             \"https://www.googleapis.com/auth/calendar.events.readonly\", \
-             \"https://www.googleapis.com/auth/calendar.events\"]\n";
-        for on in [false, true] {
-            let text = hyperme_core::config::DEFAULT_CONFIG
-                .replace("v0_3 = false", &format!("v0_3 = {on}"))
-                + account;
-            let config =
-                hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
-                    .unwrap();
-            let registry = hyperme_core::preview::gate_pulls(
-                hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
-                &config,
-            );
-            let tools = command_tools(&registry, &config, None);
-            let names: Vec<String> = tools.tools().iter().map(|t| t.name.clone()).collect();
-            assert_eq!(names.iter().any(|n| n == CREATE_EVENT), on, "{names:?}");
-            assert!(!names.iter().any(|n| n == "google__create_event"));
-            let rows = keywords::rows(&config);
-            assert_eq!(rows.iter().any(|r| r.command == "event"), on);
-            let table = KeywordTable::new(&rows);
-            let hit = matches!(
-                table.stage1(&tools, "put lunch with Sam on my calendar on Thursday at one"),
-                Stage1::Hit { ref command, .. } if command == "event"
-            );
-            assert_eq!(hit, on);
-        }
     }
 
     /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when

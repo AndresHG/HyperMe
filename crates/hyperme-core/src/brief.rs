@@ -13,7 +13,7 @@ use crate::tasks::{DayRules, Due, Group, Source, Status, Task, TaskId, order_tod
 /// How many tasks the morning card lists (R-17).
 pub const MORNING_TOP: usize = 5;
 
-/// With the 0.3 preview on, the three-part card lists up to six to-dos and up to five mail
+/// With a mail feed, the three-part card lists up to six to-dos and up to five mail
 /// items, fewer when the card would not fit, never fewer than three of each (spec 381 R-7).
 pub const MORNING_TODOS: usize = 6;
 pub const MORNING_MAIL: usize = 5;
@@ -66,8 +66,8 @@ pub struct Sources {
     pub mail_to_answer: Part<u32>,
     pub proposals: u32,
     pub yesterday: Option<DayCounts>,
-    /// Mail waiting for you, only with the 0.3 preview on (spec 381 R-1, R-7); `None` is 0.2's
-    /// card, unchanged.
+    /// Mail waiting for you, with a mail feed (spec 381 R-1, R-7); `None` without one is the
+    /// two-part card.
     pub mail: Option<MailSource>,
 }
 
@@ -169,8 +169,8 @@ pub struct MorningCard {
     pub mail_to_answer: Part<u32>,
     pub yesterday: Option<DayCounts>,
     pub stale: Vec<TaskLine>,
-    /// Every thread waiting for you, newest first, only with the 0.3 preview on (spec 381
-    /// R-7); the view shows as many as fit.
+    /// Every thread waiting for you, newest first, with a mail feed (spec 381 R-7); the view
+    /// shows as many as fit.
     pub mail: Option<Part<Vec<MailLine>>>,
 }
 

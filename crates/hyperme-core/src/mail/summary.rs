@@ -358,12 +358,9 @@ pub fn request(ask: &SummaryAsk<'_>) -> Vec<Message> {
 }
 
 impl ToolRegistry {
-    /// Adds `summarize_mail` while the 0.3 preview is on (R-1, R-21). Stage 3 fills only the
-    /// words that name the thread and the language: never a thread id (P-3).
-    pub fn with_mail(self, v0_3: bool) -> ToolRegistry {
-        if !v0_3 {
-            return self;
-        }
+    /// Adds `summarize_mail` (R-1, R-21). Stage 3 fills only the words that name the thread and
+    /// the language: never a thread id (P-3).
+    pub fn with_mail(self) -> ToolRegistry {
         let schema = object(
             vec![
                 text(

@@ -987,8 +987,8 @@ async fn ask_in_page(
 }
 
 /// A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
-/// thread (R-10, R-11). The answer streams as `chat://progress`. With the 0.3 preview on, a
-/// mail summary typed outside a mail thread runs as the command does (issue 644); `None` when
+/// thread (R-10, R-11). The answer streams as `chat://progress`. A mail summary typed outside
+/// a mail thread runs as the command does (issue 644); `None` when
 /// its card (a choice, "Read this thread?", no match) shows instead of a new thread.
 #[tauri::command(async)]
 #[specta::specta]
@@ -1600,7 +1600,7 @@ mod tests {
             panic!()
         };
         assert!(thinking.thread > 0);
-        let sections = crate::home::sections(false, false);
+        let sections = crate::home::sections(false);
         assert_eq!(
             crate::home::thread_hash(thinking.thread, &sections),
             format!("chat/{thread}")

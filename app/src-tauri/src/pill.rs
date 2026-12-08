@@ -504,9 +504,9 @@ pub struct CardView {
     pub mail: Option<String>,
     /// The stale question, once (R-14).
     pub stale: Option<String>,
-    /// Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today.
+    /// Spec 381 R-7, with a mail part: "n more" under the to-dos, which opens Today.
     pub todos_more: Option<String>,
-    /// Spec 381 R-7, with the 0.3 preview on: mail waiting for you.
+    /// Spec 381 R-7: mail waiting for you, with a mail feed.
     pub mail_part: Option<MailPartView>,
 }
 
@@ -552,8 +552,8 @@ pub fn morning_view(card: &MorningCard) -> CardView {
 }
 
 /// The morning card's words, fitted to `room` points of screen height when given (spec 381
-/// R-7): to-dos drop first, then mail items, never below three of each. Without the 0.3
-/// preview (no mail part in the model) it is 0.2's card, whatever the room.
+/// R-7): to-dos drop first, then mail items, never below three of each. With no mail part in
+/// the model (no mail feed) it is the two-part card, whatever the room.
 pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
     let mut view = base_view(card);
     let Some(mail) = &card.mail else {
@@ -1450,16 +1450,6 @@ impl<S> CommandSlot<S> {
     /// The step held, without taking it.
     pub fn step(&self) -> Option<&S> {
         self.held.as_ref().map(|(_, step)| step)
-    }
-
-    /// Takes the step held when `which` holds for it (spec 381 R-2: the 0.3 switch turned off
-    /// takes a Draft's step, and leaves any other).
-    pub fn take_if(&mut self, which: impl FnOnce(&S) -> bool) -> Option<S> {
-        if self.step().is_some_and(which) {
-            self.take()
-        } else {
-            None
-        }
     }
 
     /// The step held by the card `serial`, to change in place (a draft's Edit).
@@ -3365,10 +3355,10 @@ mod mail_card_tests {
         assert!(!text.contains("Invented"), "{text}");
     }
 
-    /// AC-1, R-1: with the switch off (no mail part in the model) the view has none of the new
-    /// fields, so the page draws 0.2's card.
+    /// AC-1, R-1: with no mail part in the model the view has none of the new fields, so the
+    /// page draws 0.2's card.
     #[test]
-    fn without_the_switch_the_view_is_0_2s() {
+    fn without_a_mail_part_the_view_is_0_2s() {
         let mut c = card();
         c.mail = None;
         c.top.truncate(5);

@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 
 use super::tools::ToolRegistry;
-use crate::config::Config;
 use crate::dictionary;
 
 /// One row of `[[commands.keywords]]`.
@@ -135,26 +134,6 @@ fn row_tools(registry: &ToolRegistry, row: &KeywordRow) -> Vec<String> {
         }
     }
     tools
-}
-
-/// The built-in tools that exist only while the 0.3 preview is on (spec 232 R-36; spec 381 R-1).
-const V0_3_TOOLS: [&str; 3] = [
-    super::event::CREATE_EVENT,
-    crate::mail::summary::SUMMARIZE_MAIL,
-    crate::mail::summary::DRAFT_REPLY,
-];
-
-/// The keyword rows of `config`, without those whose every tool exists only in 0.3 while the
-/// 0.3 preview is off, so words such as "schedule" read as on 0.2 (spec 232 R-36).
-pub fn rows(config: &Config) -> Vec<KeywordRow> {
-    let v0_3 = crate::preview::v0_3(config);
-    config
-        .commands
-        .keywords
-        .iter()
-        .filter(|row| v0_3 || !row.tools.iter().all(|t| V0_3_TOOLS.contains(&t.as_str())))
-        .cloned()
-        .collect()
 }
 
 /// `tools` with `just_dictation` last, always offered (R-8a).

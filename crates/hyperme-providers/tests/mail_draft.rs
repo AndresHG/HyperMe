@@ -70,7 +70,7 @@ fn registry(create_draft: Option<&str>) -> Registry {
         ..Connectors::default()
     };
     // Mail is 0.3 (#667).
-    cs::registry(None, &connectors).unwrap().with_v0_3(true)
+    cs::registry(None, &connectors).unwrap()
 }
 
 async fn world() -> (FakeMcp, RemoteServer) {

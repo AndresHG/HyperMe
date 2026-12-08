@@ -124,7 +124,6 @@ fn no_key_added_since_0_1_looks_like_a_typo_to_a_build_that_lacks_it() {
         "dictation.command_hotkey",
         "history.keep_chats",
         "history.chats_retention_days",
-        "preview",
         "commands",
         "edit",
         "answers",

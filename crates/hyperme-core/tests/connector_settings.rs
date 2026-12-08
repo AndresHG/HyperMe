@@ -169,22 +169,8 @@ fn tool_switches_override_defaults_and_save() {
         "globs are not tools"
     );
 
-    cs::set_tool(
-        &mut connectors,
-        "google",
-        "list_events",
-        ToolAccess::Off,
-        false,
-    )
-    .unwrap();
-    cs::set_tool(
-        &mut connectors,
-        "google",
-        "list_events",
-        ToolAccess::Ask,
-        false,
-    )
-    .unwrap();
+    cs::set_tool(&mut connectors, "google", "list_events", ToolAccess::Off).unwrap();
+    cs::set_tool(&mut connectors, "google", "list_events", ToolAccess::Ask).unwrap();
     let text = cs::write_connectors(DEFAULT_CONFIG, &connectors).unwrap();
     let reloaded = Config::parse(&text, Path::new("config.toml")).unwrap();
     assert_eq!(reloaded.connectors, connectors);
@@ -198,7 +184,7 @@ fn tool_switches_override_defaults_and_save() {
     );
     assert!(google.job_allowlist(&["list_events".to_owned()]).is_err());
 
-    assert!(cs::set_tool(&mut connectors, "nope", "x", ToolAccess::Off, false).is_err());
+    assert!(cs::set_tool(&mut connectors, "nope", "x", ToolAccess::Off).is_err());
 }
 
 /// Issue #380, review of PR 570: Settings offers no read for a custom server's tool that sends
@@ -216,13 +202,7 @@ fn settings_never_offers_read_for_a_tool_that_sends() {
     assert!(!row("send_report").read_allowed);
     assert!(row("search").read_allowed);
 
-    let refused = cs::set_tool(
-        &mut connectors,
-        "chat",
-        "send_report",
-        ToolAccess::Read,
-        false,
-    );
+    let refused = cs::set_tool(&mut connectors, "chat", "send_report", ToolAccess::Read);
     assert!(refused.unwrap_err().contains("cannot be set to read"));
     assert!(
         connectors
@@ -230,7 +210,7 @@ fn settings_never_offers_read_for_a_tool_that_sends() {
             .get("chat")
             .is_none_or(|l| l.read.is_empty())
     );
-    cs::set_tool(&mut connectors, "chat", "search", ToolAccess::Read, false).unwrap();
+    cs::set_tool(&mut connectors, "chat", "search", ToolAccess::Read).unwrap();
 }
 
 /// R-3: an account turns off without disconnecting, and back on.
@@ -314,14 +294,7 @@ fn writing_connectors_keeps_the_rest_of_the_file() {
     let mut connectors = config(ACCOUNTS).connectors;
     let text = cs::write_connectors(DEFAULT_CONFIG, &connectors).unwrap();
     assert!(text.starts_with(DEFAULT_CONFIG.trim_end()));
-    cs::set_tool(
-        &mut connectors,
-        "google",
-        "get_thread",
-        ToolAccess::Off,
-        false,
-    )
-    .unwrap();
+    cs::set_tool(&mut connectors, "google", "get_thread", ToolAccess::Off).unwrap();
     let again = cs::write_connectors(&text, &connectors).unwrap();
     assert_eq!(again.matches("[[connectors.accounts]]").count(), 3);
     assert!(again.starts_with(DEFAULT_CONFIG.trim_end()));

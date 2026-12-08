@@ -172,6 +172,7 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect(),
         mirror: false,
+        after_ticket: false,
         exclude_labels: Vec::new(),
         done_label: None,
         link: None,

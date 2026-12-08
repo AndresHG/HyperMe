@@ -17,7 +17,7 @@
 //! 2. `tools/list`: counts, read hints of the tools the preset uses, `save_issue`'s output schema.
 //! 3. `list_teams`: its answer's keys, its cursor and paging, and Settings' team list
 //!    (`connector_settings::destination_choices`).
-//! 4. The ticket planner (`ticket::plan_with`) with the 0.3 switch on: Linear named, Linear last
+//! 4. The ticket planner (`ticket::plan_with`): Linear named, Linear last
 //!    used, and with `GITHUB=1` GitHub named and GitHub last used. No card, nothing sent.
 //! 5. The similar-issues search (`similar::search`, `RemoteServer::call_tool_cached`) for a title
 //!    copied in memory from an issue the team already has; and the `OR` test (R-30): whether
@@ -53,7 +53,6 @@ use hyperme_core::commands::ticket;
 use hyperme_core::config::Config;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::connectors::{AccountData, MemoryRequestLog};
-use hyperme_core::preview;
 use hyperme_core::registry::{Connector, Registry, Transport};
 use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{SecretError, SecretStore};
@@ -293,7 +292,6 @@ fn read_allowlist(linear: &Connector) -> Vec<String> {
 /// `team` as Linear's default destination. Features name the write switch so the planner sees
 /// a tracker; the sign-in itself asks `read` only.
 fn config(team: &str, github: bool) -> Config {
-    let text = DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true");
     let mut extra = format!(
         "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"{LABEL}\"\n\
          features = [\"linear\", \"linear.write\"]\ndefault_destination = \"{team}\"\n\
@@ -306,17 +304,14 @@ fn config(team: &str, github: bool) -> Config {
         ));
     }
     Config::parse(
-        &format!("{text}\n{extra}"),
+        &format!("{DEFAULT_CONFIG}\n{extra}"),
         std::path::Path::new("config.toml"),
     )
     .expect("the check's config parses")
 }
 
 fn registry(config: &Config) -> Registry {
-    preview::gate_pulls(
-        cs::registry(None, &config.connectors).expect("built-in presets"),
-        config,
-    )
+    cs::registry(None, &config.connectors).expect("built-in presets")
 }
 
 fn yes(b: bool) -> &'static str {
@@ -420,7 +415,7 @@ async fn main() {
 
     // 1. Sign in, read only.
     let base = registry(&config("NONE", false));
-    let linear = base.get("linear").expect("linear preset (0.3 on)").clone();
+    let linear = base.get("linear").expect("linear preset").clone();
     let started = Instant::now();
     let signed = match setup::sign_in_discovered(
         &linear,
@@ -621,7 +616,7 @@ async fn main() {
         return;
     };
 
-    // 4. The planner, 0.3 on.
+    // 4. The planner.
     let cfg = config(&team, github);
     let reg = registry(&cfg);
     let title = team_issues[0]["title"]
@@ -675,8 +670,8 @@ async fn main() {
 
     // 5. Similar issues, and the OR test.
     if let Ok(plan) = &named {
-        match similar::search(plan, &reg, true) {
-            None => println!("similar search: not made (switch, access or empty title)"),
+        match similar::search(plan, &reg) {
+            None => println!("similar search: not made (access or empty title)"),
             Some(search) => {
                 println!(
                     "similar search: made, arguments {}",
@@ -1106,7 +1101,7 @@ async fn github_checks(cfg: &Config) {
         Ok(plan) if plan.connector != "github" => {
             println!("GitHub planner: went to {}, not GitHub", plan.connector)
         }
-        Ok(plan) => match similar::search(&plan, &reg, true) {
+        Ok(plan) => match similar::search(&plan, &reg) {
             Some(search) => {
                 let Value::Object(arguments) = search.arguments.clone() else {
                     return;
@@ -1164,7 +1159,7 @@ async fn github_checks(cfg: &Config) {
         &cfg.connectors,
         None,
         Some("create a ticket for this in GitHub"),
-    ) && let Some(search) = similar::search(&plan, &reg, true)
+    ) && let Some(search) = similar::search(&plan, &reg)
         && let Value::Object(arguments) = search.arguments.clone()
     {
         kept_timings("GitHub", &remote(), &search.tool, &arguments).await;

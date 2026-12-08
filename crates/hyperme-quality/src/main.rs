@@ -337,12 +337,10 @@ fn mail(o: &Options) -> Result<(), String> {
     let drafts = mail::pick(&set.threads, o.drafts.unwrap_or(20) as usize);
     let summaries = mail::pick(&set.threads, o.summaries.unwrap_or(10) as usize);
     // Never the app's own config by default: the harness must not open its data folder.
-    let (mut config, config_from) = match &o.config {
+    let (config, config_from) = match &o.config {
         Some(path) => config(Some(path))?,
         None => (Config::default(), "the built-in defaults".to_owned()),
     };
-    // The thread reader exists only with the 0.3 switch on (spec 381 R-1).
-    config.preview.v0_3 = true;
     // Mail drafts and summaries use the email task (spec 560, R-23).
     let a = config.task(hyperme_core::config::Task::Email);
     let price = config.provider(&a.provider).and_then(|p| {
@@ -380,7 +378,7 @@ fn mail(o: &Options) -> Result<(), String> {
         return Ok(());
     }
     let registry = hyperme_core::registry::Registry::load(None, &[]).map_err(|e| e.0)?;
-    let pull = hyperme_core::mail::thread_reader(&registry, &config, "google")
+    let pull = hyperme_core::mail::thread_reader(&registry, "google")
         .ok_or("the Google preset has no thread reader")?;
     // The app's own builders: the answers model shares the cleanup host when it can (R-28).
     let keys = EnvOrKeychain(&config);

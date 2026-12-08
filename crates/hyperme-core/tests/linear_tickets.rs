@@ -9,7 +9,6 @@ use hyperme_core::commands::ticket::{self, Created, TicketError};
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::Config;
 use hyperme_core::connector_settings as cs;
-use hyperme_core::preview;
 use hyperme_core::registry::Registry;
 use serde_json::{Value, json};
 
@@ -26,19 +25,22 @@ const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \
                       { id = \"API\", name = \"Backend\", said = \"core\" }, \
                       { id = \"OPS\", name = \"Operations\", said = \"core\" }]\n";
 
-/// The config with the 0.3 switch as given, and `extra` appended.
-fn config(v0_3: bool, extra: &str) -> Config {
-    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
-    Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
+/// The default config with `extra` appended.
+fn config(extra: &str) -> Config {
+    Config::parse(
+        &format!("{DEFAULT_CONFIG}\n{extra}"),
+        Path::new("config.toml"),
+    )
+    .unwrap()
 }
 
 /// The registry as the app builds it for tickets.
 fn registry(config: &Config) -> Registry {
-    preview::gate_pulls(cs::registry(None, &config.connectors).unwrap(), config)
+    cs::registry(None, &config.connectors).unwrap()
 }
 
 fn both() -> Config {
-    config(true, &format!("{GITHUB}{LINEAR}"))
+    config(&format!("{GITHUB}{LINEAR}"))
 }
 
 fn plan(config: &Config, args: Value, last: Option<&str>) -> ticket::TicketPlan {
@@ -198,7 +200,7 @@ fn with_no_last_ticket_the_first_tracker_is_flagged() {
     assert_eq!(first.account, "github:work");
     assert_eq!(first.flag, Some("first connected"));
 
-    let linear_first = self::config(true, &format!("{LINEAR}{GITHUB}"));
+    let linear_first = self::config(&format!("{LINEAR}{GITHUB}"));
     let first = plan(&linear_first, json!({"title": "X"}), None);
     assert_eq!(first.account, "linear:test");
     assert_eq!(first.flag, Some("first connected"));
@@ -214,25 +216,17 @@ fn with_no_last_ticket_the_first_tracker_is_flagged() {
 /// the card has no flag, whatever the history says.
 #[test]
 fn github_alone_never_reads_the_last_tracker() {
-    for v0_3 in [false, true] {
-        let config = self::config(v0_3, GITHUB);
-        assert!(!ticket::routes_by_last_used(
-            &registry(&config),
-            &config.connectors
-        ));
-        let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
-        assert_eq!(plan.account, "github:work");
-        assert_eq!(plan.flag, None);
-    }
+    let config = self::config(GITHUB);
+    assert!(!ticket::routes_by_last_used(
+        &registry(&config),
+        &config.connectors
+    ));
+    let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
+    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.flag, None);
     assert!(ticket::routes_by_last_used(
         &registry(&both()),
         &both().connectors
-    ));
-    // With the 0.3 switch off a Linear account is no tracker, so nothing is looked up.
-    let off = config(false, &format!("{GITHUB}{LINEAR}"));
-    assert!(!ticket::routes_by_last_used(
-        &registry(&off),
-        &off.connectors
     ));
 }
 
@@ -242,8 +236,8 @@ fn github_alone_never_reads_the_last_tracker() {
 fn without_the_write_switch_linear_takes_no_ticket() {
     // The sheet saves the switches that were on: the server, without "linear.write".
     let read_only = LINEAR.replace("\"linear\", \"linear.write\"", "\"linear\"");
-    let config = config(true, &format!("{GITHUB}{read_only}"));
-    assert_eq!(schema(&config), schema(&self::config(true, GITHUB)));
+    let config = config(&format!("{GITHUB}{read_only}"));
+    assert_eq!(schema(&config), schema(&self::config(GITHUB)));
     assert!(!ticket::routes_by_last_used(
         &registry(&config),
         &config.connectors
@@ -252,7 +246,7 @@ fn without_the_write_switch_linear_takes_no_ticket() {
     assert_eq!(plan.account, "github:work");
     assert_eq!(plan.flag, None);
 
-    let alone = self::config(true, &read_only);
+    let alone = self::config(&read_only);
     assert!(schema(&alone).is_none());
     assert!(
         ticket::plan_with(
@@ -278,14 +272,14 @@ fn the_schema_follows_the_connected_trackers() {
     assert_eq!(two["required"], json!(["title"]));
     assert_eq!(two["additionalProperties"], json!(false));
 
-    let alone = schema(&config(true, LINEAR)).unwrap();
+    let alone = schema(&config(LINEAR)).unwrap();
     assert!(alone["properties"].get("tracker").is_none());
     assert!(alone["properties"].get("destination").is_some());
-    let only = plan(&config(true, LINEAR), json!({"title": "X"}), None);
+    let only = plan(&config(LINEAR), json!({"title": "X"}), None);
     assert_eq!(only.flag, None, "one tracker: nothing to flag");
     // With no tracker field, "in Linear" may come as the destination: Linear's default team.
     let said = plan(
-        &config(true, LINEAR),
+        &config(LINEAR),
         json!({"title": "X", "destination": "Linear"}),
         None,
     );
@@ -302,7 +296,7 @@ fn the_schema_follows_the_connected_trackers() {
 /// Linear's own refusals; GitHub's 0.2 texts stay word for word (spec 27 tests).
 #[test]
 fn linear_refusals_name_teams() {
-    let config = config(true, LINEAR);
+    let config = config(LINEAR);
     let refuse = |args: Value| {
         ticket::plan_with(&args, &registry(&config), &config.connectors, None, None)
             .unwrap_err()
@@ -312,7 +306,7 @@ fn linear_refusals_name_teams() {
         refuse(json!({"title": "X", "destination": "Billing"})),
         "No team called \"Billing\": add it in Settings → Connectors → Linear"
     );
-    let no_default = self::config(true, &LINEAR.replace("default_destination = \"MOB\"\n", ""));
+    let no_default = self::config(&LINEAR.replace("default_destination = \"MOB\"\n", ""));
     assert_eq!(
         ticket::plan_with(
             &json!({"title": "X"}),
@@ -482,7 +476,7 @@ fn a_timeout_names_where_to_check() {
 fn names_two_places_share_are_refused_across_trackers() {
     let github = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
                   default_repo = \"octo-org/web\"\nrepos = [\"octo-org/mobile\"]\n";
-    let config = config(true, &format!("{github}{LINEAR}"));
+    let config = config(&format!("{github}{LINEAR}"));
     let refuse = |args: Value| {
         ticket::plan_with(&args, &registry(&config), &config.connectors, None, None)
             .unwrap_err()
@@ -507,7 +501,7 @@ fn names_two_places_share_are_refused_across_trackers() {
     assert_eq!(full.arguments["repo"], "web");
 
     let second = LINEAR.replace("label = \"test\"", "label = \"home\"");
-    let two = self::config(true, &format!("{LINEAR}{second}"));
+    let two = self::config(&format!("{LINEAR}{second}"));
     let error = ticket::plan_with(
         &json!({"title": "X", "destination": "MOB"}),
         &registry(&two),
@@ -527,7 +521,7 @@ fn names_two_places_share_are_refused_across_trackers() {
 /// refused as in 0.2, never taken as "the default repository".
 #[test]
 fn github_alone_refuses_a_tracker_name_as_in_0_2() {
-    let config = config(true, GITHUB);
+    let config = config(GITHUB);
     assert_eq!(
         ticket::plan_with(
             &json!({"title": "X", "repo": "GitHub"}),
@@ -585,7 +579,7 @@ fn only_what_was_said_counts_as_named() {
     assert_eq!(team.flag, None);
 
     // GitHub alone keeps 0.2: the model's repository is taken as it comes.
-    let github = self::config(true, GITHUB);
+    let github = self::config(GITHUB);
     let repo = heard(
         &github,
         json!({"title": "X", "repo": "dotfiles"}),
@@ -600,7 +594,7 @@ fn only_what_was_said_counts_as_named() {
 #[test]
 fn two_workspaces_are_flagged_and_named() {
     let second = LINEAR.replace("label = \"test\"", "label = \"home\"");
-    let config = config(true, &format!("{LINEAR}{second}"));
+    let config = config(&format!("{LINEAR}{second}"));
     assert!(ticket::routes_by_last_used(
         &registry(&config),
         &config.connectors
@@ -619,7 +613,7 @@ fn two_workspaces_are_flagged_and_named() {
 
     let two = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"home\"\n\
                default_repo = \"me/notes\"\n";
-    let github = self::config(true, &format!("{GITHUB}{two}"));
+    let github = self::config(&format!("{GITHUB}{two}"));
     assert!(!ticket::routes_by_last_used(
         &registry(&github),
         &github.connectors
@@ -631,7 +625,7 @@ fn two_workspaces_are_flagged_and_named() {
 /// `<user … notify` tag is read for at most 80 characters.
 #[test]
 fn mentions_follow_word_edges() {
-    let config = config(true, LINEAR);
+    let config = config(LINEAR);
     let notify = |body: &str| {
         let plan = plan(&config, json!({"title": "X", "body": body}), None);
         plan.preview
@@ -654,10 +648,9 @@ fn mentions_follow_word_edges() {
 /// without the card.
 #[test]
 fn a_linear_write_switched_to_read_is_refused() {
-    let config = config(
-        true,
-        &format!("{LINEAR}\n[connectors.tools.linear]\nread = [\"save_issue\"]\n"),
-    );
+    let config = config(&format!(
+        "{LINEAR}\n[connectors.tools.linear]\nread = [\"save_issue\"]\n"
+    ));
     let error = ticket::plan_with(
         &json!({"title": "X"}),
         &registry(&config),
@@ -681,7 +674,7 @@ fn a_short_key_counts_only_as_whole_words() {
         "destinations = [",
         "destinations = [{ id = \"IT\", name = \"IT\" }, ",
     );
-    let config = config(true, &format!("{linear}{GITHUB}"));
+    let config = config(&format!("{linear}{GITHUB}"));
     let inside = heard(
         &config,
         json!({"title": "Wrong title", "destination": "IT"}),

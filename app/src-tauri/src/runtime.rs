@@ -2003,40 +2003,6 @@ pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
     Ok(())
 }
 
-/// The 0.3 switch turned off (spec 381 R-2, spec 577 R-15b): the command card's step goes when
-/// `which` holds for it (a Draft's or an event's), a parked Draft it holds for is dropped, and a
-/// "Writing a draft…" state closes with its write's result, since the switch ends every Draft.
-pub fn close_on_switch_off(app: &AppHandle, which: impl Fn(&crate::voice_commands::Step) -> bool) {
-    let (dropped, parked, writing) = {
-        let mut shared = lock(app);
-        let parked = shared
-            .parked_draft
-            .take_if(|(step, _)| which(step))
-            .map(|(step, _)| step);
-        if parked.is_some() {
-            shared.draft_writes.unparked();
-            parked_changed(app, &shared, false);
-        }
-        let writing = writing_shown(&shared);
-        if writing {
-            shared.draft_writes.cancel();
-        }
-        // A deliberate drop: the switch ends the Draft, one on its way back included.
-        shared.restoring = None;
-        (shared.command.take_if(&which), parked, writing)
-    };
-    if let Some(step) = parked {
-        crate::voice_commands::dropped(app, step);
-    }
-    let closes = dropped.is_some() || writing;
-    if let Some(step) = dropped {
-        crate::voice_commands::dropped(app, step);
-    }
-    if closes {
-        settle(app);
-    }
-}
-
 /// A Draft asked for (spec 577 R-5): with none written, shown or parked, its write's id, set
 /// under the lock that checked; otherwise the open Draft taken back to show again (`None`: its
 /// "Writing a draft…" state, which the caller builds).
@@ -2945,7 +2911,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             // Refused after all (a key-down or another card came in between): parked again,
             // edits kept (second review of PR 568).
             // And only while it is still this restore: one consumed in the gap (`take_step`,
-            // `draft_asked`, the switch off) shows nothing, so no card is left without its step.
+            // `draft_asked`) shows nothing, so no card is left without its step.
             let free = |shared: &Shared| {
                 shared
                     .restoring

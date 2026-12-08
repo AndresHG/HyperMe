@@ -30,8 +30,7 @@ pub struct LineRow {
     /// Rolled over too often: ask keep, pick a day or drop (R-14).
     pub stale: bool,
     pub rolled: u32,
-    /// A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9, only with
-    /// the 0.3 preview on).
+    /// A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9).
     pub reply: bool,
 }
 
@@ -208,7 +207,7 @@ fn later_label(day: Date, today: Date) -> String {
 }
 
 /// Marks the Reply tasks of `page` (spec 381 R-9): lines mirrored by a mail pull named in
-/// `mirrors`, which is empty with the 0.3 preview off. Today's order is untouched.
+/// `mirrors`. Today's order is untouched.
 pub fn mark_replies(page: &mut TodayPage, view: &TodayView, mirrors: &[String]) {
     for row in &mut page.lines {
         row.reply = view.lines.iter().any(|l| {

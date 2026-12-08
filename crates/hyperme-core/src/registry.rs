@@ -8,18 +8,22 @@
 //! (spec 382 R-12), and when lists overlap the strictest wins. A job's allowlist may hold read
 //! tools only (R-22, AC-10).
 //!
-//! Previews (spec 382 R-1): a preset may wait for the 0.2 or the 0.3 preview switch. A 0.3
-//! preset is left out of [`Registry::connectors`] and [`Registry::get`] until the registry is
-//! told the 0.3 switch is on ([`Registry::with_v0_3`]), so a path that forgets to ask hides it.
+//! Previews: the 0.2 and 0.3 preview switches were removed (4 and 8 December 2026, #497, #675).
+//! A preset that still says `preview` at connector, server or implied level loads, and the line
+//! is ignored.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::config::looks_like_secret;
+
+/// The built-in presets a preset file or custom server of the user's may replace: those that
+/// shipped after a user could have named an entry the same (review of PR 423; #675, AC-2a).
+const REPLACEABLE: &[&str] = &["linear"];
 
 /// The presets that ship with HyperMe, as (file name, text).
 const BUILT_IN: &[(&str, &str)] = &[
@@ -140,6 +144,10 @@ pub struct Pull {
     /// Also mirror each item as a task (R-27).
     #[serde(default)]
     pub mirror: bool,
+    /// A confirmed ticket on this server asks this mirror to run once (spec 382 R-21): Linear's.
+    /// GitHub's says nothing and asks for nothing, as in 0.2 (#675).
+    #[serde(default)]
+    pub after_ticket: bool,
     /// Mail: items with any of these labels are not counted or mirrored (R-26).
     #[serde(default)]
     pub exclude_labels: Vec<String>,
@@ -306,32 +314,26 @@ pub struct Server {
     pub optional_labels: BTreeMap<String, String>,
     /// Optional features whose switch starts off, such as GitHub's private repositories.
     pub off_by_default: Vec<String>,
-    /// Optional features with no switch of their own, asked whenever the server is on while
-    /// their preview switch is on (spec 232 R-32: adding events, with the calendar).
+    /// Optional features with no switch of their own, asked whenever the server is on (spec 232
+    /// R-32: adding events, with the calendar).
     pub implied: BTreeMap<String, Implied>,
     /// The provider's daily quota for this server, in units (R-20).
     pub daily_units: Option<u32>,
     /// What each tool costs in units; a tool not named costs 1.
     pub units: BTreeMap<String, u32>,
-    /// The preview switch the whole server waits for (#667: Gmail waits for 0.3). While it is
-    /// off the registry marks it not offered, so the sign-in neither offers nor asks for it.
-    pub preview: Preview,
-    /// Whether this version offers the server at sign-in: false while its preview switch is
-    /// off (set by the registry; #667).
-    pub offered: bool,
-    /// The account row's line when the server is offered but the account has not got it, such
+    /// The account row's line when the account has not got the server, such
     /// as mail for an account connected before 0.3 (#668, as `Implied::missing`).
     pub missing: Option<String>,
 }
 
 /// An optional feature with no switch of its own (spec 232 R-32, R-33, R-35a): signed in with
-/// its server whenever its preview switch is on. With the switch off the registry leaves it
-/// out, with its scopes and the actions that need it, so the consent is the earlier one.
+/// its server.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Implied {
-    /// The preview switch it waits for; only `"v0_3"` for now.
-    pub preview: String,
+    /// The retired `preview = "v0_3"` line (#675).
+    #[serde(default, rename = "preview")]
+    _retired_preview: Retired,
     /// The server's switch in the setup sheet while the feature is offered, saying both, and
     /// its line in Privacy for an account that may use it.
     pub label: Option<String>,
@@ -402,46 +404,16 @@ pub enum Auth {
     None,
 }
 
-/// The preview switch a connector waits for (spec 382 R-1).
+/// A retired key a preset may still hold: `preview` (`true`, `"v0_2"` or `"v0_3"`), whose
+/// switches were removed on 4 and 8 December 2026 (#497, #675). Read and ignored, so a preset
+/// file written before still loads (AC-2a).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Preview {
-    /// Offered whatever the switch says.
-    #[default]
-    None,
-    /// Offered with the 0.3 switch on (docs/plans/2026-12-01-v0-3.md).
-    V0_3,
-}
+struct Retired;
 
-impl Preview {
-    /// Whether a connector at this level is offered and used with the 0.3 switch as given.
-    pub fn allowed(self, v0_3: bool) -> bool {
-        match self {
-            Preview::None => true,
-            Preview::V0_3 => v0_3,
-        }
-    }
-}
-
-/// A preset's `preview`: `"v0_3"`, or `false`. `true` and `"v0_2"` (0.2, as GitHub said since
-/// #339) still parse and mean no switch: the 0.2 switch was removed on 4 December 2026.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum PreviewFile {
-    Flag(bool),
-    Version(String),
-}
-
-impl PreviewFile {
-    fn level(&self) -> Result<Preview, String> {
-        match self {
-            PreviewFile::Flag(false) => Ok(Preview::None),
-            PreviewFile::Flag(true) => Ok(Preview::None),
-            PreviewFile::Version(v) if v == "v0_2" => Ok(Preview::None),
-            PreviewFile::Version(v) if v == "v0_3" => Ok(Preview::V0_3),
-            PreviewFile::Version(v) => {
-                Err(format!("preview {v:?} must be true, \"v0_2\" or \"v0_3\""))
-            }
-        }
+impl<'de> Deserialize<'de> for Retired {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // A value read, not skipped, so the strict parse does not take the key as unknown.
+        toml::Value::deserialize(deserializer).map(|_| Retired)
     }
 }
 
@@ -461,8 +433,6 @@ pub struct Connector {
     pub name: String,
     /// Shipped with HyperMe rather than added by the user.
     pub builtin: bool,
-    /// The preview switch it waits for (docs/plans/2026-11-29-v0-2.md, spec 382 R-1).
-    pub preview: Preview,
     /// False until the tool names were checked against the live servers.
     pub tools_verified: bool,
     pub auth: Auth,
@@ -536,7 +506,7 @@ pub struct Action {
     /// GitHub, whose card is unchanged.
     pub mentions: Option<String>,
     /// Ticket actions: how to look for open issues like the new one when its card opens (spec
-    /// 382 R-27). Used only with the 0.3 switch on; none, no search.
+    /// 382 R-27). None, no search.
     pub similar: Option<Similar>,
 }
 
@@ -653,47 +623,6 @@ impl Pull {
     }
 }
 
-/// `connector` with its implied features and preview servers for these switches (spec 232
-/// R-32, R-36; #667): offered while their preview switch is on; otherwise gone, with
-/// their scopes. An action that needs one stays, so `plan_only` still keeps it from the router
-/// and the gate refuses it, but offers no default switch.
-fn with_implied(mut connector: Connector, v0_3: bool) -> Connector {
-    let mut dropped = Vec::new();
-    // A server that waits for a preview switch stays, so a pull, an approval or an account
-    // page that names it still resolves, but is not offered: the sheet has no switch for it, a
-    // sign-in naming it is refused and nothing asks for its scopes (#667).
-    for server in &mut connector.servers {
-        server.offered = server.preview.allowed(v0_3);
-        if !server.offered {
-            dropped.push(server.id.clone());
-            dropped.extend(
-                server
-                    .optional_scopes
-                    .keys()
-                    .map(|feature| format!("{}.{feature}", server.id)),
-            );
-        }
-    }
-    for server in &mut connector.servers {
-        let implied = std::mem::take(&mut server.implied);
-        for (feature, entry) in implied {
-            if v0_3 {
-                server.implied.insert(feature, entry);
-            } else {
-                server.optional_scopes.remove(&feature);
-                server.off_by_default.retain(|f| *f != feature);
-                dropped.push(format!("{}.{feature}", server.id));
-            }
-        }
-    }
-    for action in &mut connector.actions {
-        if action.needs.as_ref().is_some_and(|n| dropped.contains(n)) {
-            action.default_label = None;
-        }
-    }
-    connector
-}
-
 impl Connector {
     pub fn server(&self, id: &str) -> Option<&Server> {
         self.servers.iter().find(|server| server.id == id)
@@ -783,7 +712,9 @@ struct PresetFile {
     kind: Kind,
     #[serde(default)]
     tools_verified: bool,
-    preview: Option<PreviewFile>,
+    /// The retired `preview` line (#497, #675).
+    #[serde(default, rename = "preview")]
+    _retired_preview: Retired,
     /// A discovered-oauth-mcp preset's pinned issuer (spec 382 R-4).
     issuer: Option<String>,
     unlisted: Option<Unlisted>,
@@ -842,7 +773,9 @@ struct ServerFile {
     daily_units: Option<u32>,
     #[serde(default)]
     units: BTreeMap<String, u32>,
-    preview: Option<String>,
+    /// The retired `preview = "v0_3"` line (#675).
+    #[serde(default, rename = "preview")]
+    _retired_preview: Retired,
     missing: Option<String>,
 }
 
@@ -1012,7 +945,6 @@ impl CustomServer {
             id: self.id.clone(),
             name: self.name.clone(),
             builtin: false,
-            preview: Preview::None,
             tools_verified: false,
             auth,
             servers: vec![Server {
@@ -1026,8 +958,6 @@ impl CustomServer {
                 implied: BTreeMap::new(),
                 daily_units: None,
                 units: BTreeMap::new(),
-                preview: Preview::None,
-                offered: true,
                 missing: None,
             }],
             tools: self.tools.clone(),
@@ -1193,10 +1123,6 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             "issuer is only for a discovered-oauth-mcp preset".to_owned(),
         ));
     }
-    let preview = match &file.preview {
-        Some(preview) => preview.level().map_err(fail)?,
-        None => Preview::None,
-    };
     let unlisted = match file.unlisted {
         Some(Unlisted::Off) => ToolAccess::Off,
         Some(Unlisted::Ask) | None => ToolAccess::Ask,
@@ -1226,7 +1152,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                 )));
             }
         }
-        for (feature, implied) in &server.implied {
+        for feature in server.implied.keys() {
             if !server.optional_scopes.contains_key(feature)
                 || server.optional_labels.contains_key(feature)
             {
@@ -1235,23 +1161,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                     server.id
                 )));
             }
-            if implied.preview != "v0_3" {
-                return Err(fail(format!(
-                    "server {}: implied {feature} waits for preview \"v0_3\"",
-                    server.id
-                )));
-            }
         }
-        let preview = match server.preview.as_deref() {
-            None => Preview::None,
-            Some("v0_3") => Preview::V0_3,
-            Some(other) => {
-                return Err(fail(format!(
-                    "server {}: preview {other:?} must be \"v0_3\"",
-                    server.id
-                )));
-            }
-        };
         servers.push(Server {
             id: server.id,
             transport: Transport::Http(server.url),
@@ -1263,8 +1173,6 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             implied: server.implied,
             daily_units: server.daily_units,
             units: server.units,
-            preview,
-            offered: true,
             missing: server.missing,
         });
     }
@@ -1394,7 +1302,6 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         id: file.id,
         name: file.name,
         builtin,
-        preview,
         tools_verified: file.tools_verified,
         auth,
         servers,
@@ -1416,10 +1323,6 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
 pub struct Registry {
     /// Every connector loaded, in load order.
     all: Vec<Connector>,
-    /// The ones shown: all but the 0.3 presets while `v0_3` is off.
-    shown: Vec<Connector>,
-    /// The 0.3 preview switch is on: 0.3 presets are shown (spec 382 R-1). Off until told.
-    v0_3: bool,
 }
 
 impl Registry {
@@ -1456,16 +1359,17 @@ impl Registry {
                 .map_err(|e| RegistryError(format!("connectors.custom: {e}")))?;
             connectors.push(server.connector());
         }
-        // A preset file or custom server the user made before a 0.3 preset shipped may use its
-        // id ("linear"): the user's entry wins and the built-in preset is left out, so nothing
-        // the user had stops loading (review of PR 423).
+        // A preset file or custom server the user made before a preset shipped may use its id
+        // ("linear"): the user's entry wins and the built-in preset is left out, so nothing the
+        // user had stops loading (review of PR 423; #675, AC-2a).
         let user_ids: HashSet<String> = connectors
             .iter()
             .filter(|c| !c.builtin)
             .map(|c| c.id.clone())
             .collect();
         connectors.retain(|c| {
-            let replaced = c.builtin && c.preview == Preview::V0_3 && user_ids.contains(&c.id);
+            let replaced =
+                c.builtin && REPLACEABLE.contains(&c.id.as_str()) && user_ids.contains(&c.id);
             if replaced {
                 tracing::warn!(
                     "the built-in {} preset is not loaded: a preset file or custom server uses \
@@ -1486,45 +1390,16 @@ impl Registry {
                 )));
             }
         }
-        Ok(Registry {
-            all: connectors,
-            shown: Vec::new(),
-            v0_3: false,
-        }
-        .refreshed())
+        Ok(Registry { all: connectors })
     }
 
-    fn refreshed(mut self) -> Registry {
-        let v0_3 = self.v0_3;
-        self.shown = self
-            .all
-            .iter()
-            .filter(|connector| v0_3 || connector.preview != Preview::V0_3)
-            .cloned()
-            .map(|connector| with_implied(connector, v0_3))
-            .collect();
-        self
-    }
-
-    /// Shows the 0.3 presets when `on` (spec 382 R-1). Ask it from the config's switch
-    /// (`preview::v0_3`); a registry never told keeps them hidden.
-    pub fn with_v0_3(mut self, on: bool) -> Registry {
-        self.v0_3 = on;
-        self.refreshed()
-    }
-
-    /// The connectors shown: every one, except the 0.3 presets while the 0.3 switch is off.
+    /// Every connector loaded.
     pub fn connectors(&self) -> &[Connector] {
-        &self.shown
+        &self.all
     }
 
-    /// Whether the registry was told the 0.3 switch is on.
-    pub fn v0_3(&self) -> bool {
-        self.v0_3
-    }
-
-    /// Whether any connector loaded uses `id`, shown or not: a new custom server must not take
-    /// a hidden preset's id (review of PR 423).
+    /// Whether any connector loaded uses `id`: a new custom server must not take a preset's id
+    /// (review of PR 423).
     pub fn id_taken(&self, id: &str) -> bool {
         self.all.iter().any(|connector| connector.id == id)
     }
@@ -1537,19 +1412,11 @@ impl Registry {
                 connector.user_tools = lists.clone();
             }
         }
-        self.refreshed()
-    }
-
-    /// Drops every pull into `into` ("mail"), keeping the servers and their tools.
-    pub fn without_pulls_into(mut self, into: &str) -> Registry {
-        for connector in &mut self.all {
-            connector.pulls.retain(|pull| pull.into != into);
-        }
-        self.refreshed()
+        self
     }
 
     pub fn get(&self, id: &str) -> Option<&Connector> {
-        self.shown.iter().find(|connector| connector.id == id)
+        self.all.iter().find(|connector| connector.id == id)
     }
 }
 
@@ -1610,7 +1477,6 @@ mod tests {
                 issuer: "https://mcp.example.com".to_owned()
             }
         );
-        assert_eq!(ok.preview, Preview::None);
         assert_eq!(ok.unlisted, ToolAccess::Ask);
 
         assert!(refused(&discovered("")).contains("needs issuer"));
@@ -1626,18 +1492,11 @@ mod tests {
         assert!(refused(&elsewhere).contains("issuer is only for"));
     }
 
-    /// Spec 382 R-1, R-12: `preview` is true, "v0_2" (both now no switch) or "v0_3"; `unlisted` is ask or off, never
-    /// read.
+    /// Spec 382 R-12: `unlisted` is ask or off, never read.
     #[test]
-    fn preview_and_unlisted_take_known_values_only() {
+    fn unlisted_takes_known_values_only() {
         let with =
             |line: &str| discovered(&format!("issuer = \"https://mcp.example.com\"\n{line}"));
-        let level = |line: &str| parse_preset(&with(line), "t", false).map(|c| c.preview);
-        assert_eq!(level("preview = true"), Ok(Preview::None));
-        assert_eq!(level("preview = false"), Ok(Preview::None));
-        assert_eq!(level("preview = \"v0_2\""), Ok(Preview::None));
-        assert_eq!(level("preview = \"v0_3\""), Ok(Preview::V0_3));
-        assert!(refused(&with("preview = \"v0_4\"")).contains("v0_4"));
 
         // Review of PR 423: the load-time checks apply `unlisted` too, so a close tool no list
         // names is refused here rather than silently off at run time.

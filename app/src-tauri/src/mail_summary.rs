@@ -53,7 +53,7 @@ impl std::fmt::Debug for Plan {
     }
 }
 
-/// A Chat thread tied to a mail thread, while the 0.3 preview is on.
+/// A Chat thread tied to a mail thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InMail {
     pub thread: i64,
@@ -274,21 +274,14 @@ pub fn mail_of(target: &Target) -> MailRef {
     }
 }
 
-/// The mail thread of `thread` only while the 0.3 preview is on: off, Chat behaves as 0.2.
-pub fn tied(v0_3: bool, thread: i64, mail: Option<MailRef>) -> Option<InMail> {
-    v0_3.then_some(())?;
-    mail.map(|mail| InMail { thread, mail })
-}
-
 /// Whether text typed in Chat goes to the router as the mail command first (issue 644): only
-/// with the 0.3 preview on (AC-4), in a thread not tied to a mail, whose follow-ups take R-23
-/// (AC-7), and when the `mail` row's words open it (AC-3). Local: otherwise no router is asked
+/// in a thread not tied to a mail, whose follow-ups take R-23 (AC-7), and when the `mail` row's
+/// words open it (AC-3). Local: otherwise no router is asked
 /// and Chat answers as before.
 pub fn typed_is_mail(config: &hyperme_core::config::Config, tied: bool, text: &str) -> bool {
-    use hyperme_core::commands::keywords::{self, KeywordTable};
+    use hyperme_core::commands::keywords::KeywordTable;
     !tied
-        && hyperme_core::preview::v0_3(config)
-        && KeywordTable::new(&keywords::rows(config))
+        && KeywordTable::new(&config.commands.keywords)
             .rows_said(text)
             .contains(&hyperme_core::mail::summary::SUMMARY_ROW)
 }
@@ -313,16 +306,14 @@ pub fn mail_only(
     registry.without(&off)
 }
 
-/// The tools the router offers with the 0.3 preview: `summarize_mail`, and `draft_reply` only
-/// in a mail thread (R-1, R-23).
+/// The mail tools the router offers: `summarize_mail`, and `draft_reply` only in a mail thread
+/// (R-1, R-23).
 pub fn with_tools(
     registry: hyperme_core::commands::tools::ToolRegistry,
-    config: &hyperme_core::config::Config,
     in_mail: Option<&InMail>,
 ) -> hyperme_core::commands::tools::ToolRegistry {
-    let v0_3 = hyperme_core::preview::v0_3(config);
-    let registry = registry.with_mail(v0_3);
-    if v0_3 && in_mail.is_some() {
+    let registry = registry.with_mail();
+    if in_mail.is_some() {
         registry.with_draft_reply()
     } else {
         registry
@@ -352,13 +343,12 @@ mod app {
         }
     }
 
-    /// The mail thread of Chat thread `thread`, while the 0.3 preview is on.
+    /// The mail thread of Chat thread `thread`.
     pub fn in_mail(app: &AppHandle, thread: i64) -> Option<InMail> {
-        let v0_3 = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
         let mail = crate::runtime::with_history(app, |h| h.mail_ref(thread))
             .ok()
-            .flatten();
-        tied(v0_3, thread, mail)
+            .flatten()?;
+        Some(InMail { thread, mail })
     }
 
     /// The mail thread of the answer card on screen, for a spoken follow-up (R-23a).
@@ -400,12 +390,8 @@ mod app {
             .filter(|t| {
                 *can.entry(t.account.clone()).or_insert_with(|| {
                     crate::mail_draft::place(app, &t.account).is_ok_and(|place| {
-                        hyperme_core::mail::thread_reader(
-                            &place.registry,
-                            &place.config,
-                            &place.entry.connector,
-                        )
-                        .is_some()
+                        hyperme_core::mail::thread_reader(&place.registry, &place.entry.connector)
+                            .is_some()
                     })
                 })
             })
@@ -468,11 +454,9 @@ mod app {
         let accounts: Vec<_> = places
             .iter()
             .filter(|(_, place)| {
-                let Some(pull) = hyperme_core::mail::thread_reader(
-                    &place.registry,
-                    &place.config,
-                    &place.entry.connector,
-                ) else {
+                let Some(pull) =
+                    hyperme_core::mail::thread_reader(&place.registry, &place.entry.connector)
+                else {
                     return false;
                 };
                 !pull.search.is_empty()
@@ -511,12 +495,8 @@ mod app {
             .to_owned();
         let gate = crate::mail_draft::place(app, &account).and_then(|place| {
             let connector = place.connector()?;
-            let pull = hyperme_core::mail::thread_reader(
-                &place.registry,
-                &place.config,
-                &place.entry.connector,
-            )
-            .ok_or("This account cannot read a thread")?;
+            let pull = hyperme_core::mail::thread_reader(&place.registry, &place.entry.connector)
+                .ok_or("This account cannot read a thread")?;
             let tool = pull.body_tool.clone().unwrap_or_default();
             draft::read_check(connector, &tool).map_err(|r| r.words(&label))
         });
@@ -805,11 +785,6 @@ mod app {
         on_thread: impl FnOnce(i64),
         on_text: impl FnMut(&str),
     ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-        let v0_3 = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
-        if !v0_3 {
-            // R-1, R-2: with the switch off nothing reads mail for a model.
-            return Err("This chat is about a mail: it needs the 0.3 preview".to_owned());
-        }
         let (mail, kind, tie, approve_new) = match asked {
             Asked::Summary {
                 mail,
@@ -868,12 +843,8 @@ mod app {
     ) -> Result<Vec<ThreadMessage>, String> {
         let label = place.entry.label.clone();
         let connector = place.connector()?;
-        let pull = hyperme_core::mail::thread_reader(
-            &place.registry,
-            &place.config,
-            &place.entry.connector,
-        )
-        .ok_or("This account cannot read a thread")?;
+        let pull = hyperme_core::mail::thread_reader(&place.registry, &place.entry.connector)
+            .ok_or("This account cannot read a thread")?;
         let tool = pull.body_tool.clone().unwrap_or_default();
         match draft::read_check(connector, &tool) {
             Err(refusal) => return Err(refusal.words(&label)),
@@ -1031,38 +1002,19 @@ mod tests {
         assert!(regenerable(None).is_ok());
     }
 
-    /// AC-1, R-1: with the 0.3 switch off a mail thread is no mail thread for Chat, which then
-    /// behaves as on master; on, it is.
+    /// AC-1, AC-15 (R-1, R-23): the router's tools: `summarize_mail`; `draft_reply` only in a
+    /// mail thread.
     #[test]
-    fn ac1_a_mail_thread_counts_only_with_the_switch() {
-        assert_eq!(tied(false, 4, Some(alex())), None);
-        assert_eq!(tied(true, 4, None), None);
-        assert_eq!(
-            tied(true, 4, Some(alex())),
-            Some(InMail {
-                thread: 4,
-                mail: alex()
-            })
-        );
-    }
-
-    /// AC-1, AC-15 (R-1, R-23): the router's tools: none of this spec's with the switch off;
-    /// `summarize_mail` with it on; `draft_reply` only in a mail thread.
-    #[test]
-    fn ac1_the_router_tools_follow_the_switch_and_the_thread() {
+    fn ac1_the_router_tools_follow_the_thread() {
         use hyperme_core::commands::tools::ToolRegistry;
         use hyperme_core::mail::summary::{DRAFT_REPLY, SUMMARIZE_MAIL};
-        let mut config = hyperme_core::config::Config::default();
         let in_mail = InMail {
             thread: 4,
             mail: alex(),
         };
-        let off = with_tools(ToolRegistry::built_in(), &config, Some(&in_mail));
-        assert!(off.get(SUMMARIZE_MAIL).is_none() && off.get(DRAFT_REPLY).is_none());
-        config.preview.v0_3 = true;
-        let on = with_tools(ToolRegistry::built_in(), &config, None);
+        let on = with_tools(ToolRegistry::built_in(), None);
         assert!(on.get(SUMMARIZE_MAIL).is_some() && on.get(DRAFT_REPLY).is_none());
-        let in_thread = with_tools(ToolRegistry::built_in(), &config, Some(&in_mail));
+        let in_thread = with_tools(ToolRegistry::built_in(), Some(&in_mail));
         assert!(in_thread.get(DRAFT_REPLY).is_some());
     }
 
@@ -1106,20 +1058,17 @@ mod tests {
         assert_eq!(thread_words(&empty, "the words"), "the words");
     }
 
-    /// Issue 644 AC-1, AC-3, AC-4, AC-7: typed Chat text goes to the router first only with
-    /// the 0.3 preview on, in a thread not tied to a mail, and when the `mail` row's words open
-    /// it; a task, a ticket, a question or a mail mentioned later stays an ordinary question,
-    /// with no router asked.
+    /// Issue 644 AC-1, AC-3, AC-7: typed Chat text goes to the router first only in a thread
+    /// not tied to a mail, and when the `mail` row's words open it; a task, a ticket, a question
+    /// or a mail mentioned later stays an ordinary question, with no router asked.
     #[test]
     fn issue644_only_a_mail_request_typed_in_chat_asks_the_router() {
-        let mut config = hyperme_core::config::Config::parse(
+        let config = hyperme_core::config::Config::parse(
             hyperme_core::config::DEFAULT_CONFIG,
             std::path::Path::new("config.toml"),
         )
         .unwrap();
         let mail = "resume el correo de Northwind";
-        assert!(!typed_is_mail(&config, false, mail), "AC-4: preview off");
-        config.preview.v0_3 = true;
         assert!(typed_is_mail(&config, false, mail), "AC-1");
         assert!(typed_is_mail(
             &config,
@@ -1147,7 +1096,7 @@ mod tests {
     fn issue644_typed_chat_offers_the_router_only_the_mail_command() {
         use hyperme_core::commands::tools::ToolRegistry;
         use hyperme_core::mail::summary::SUMMARIZE_MAIL;
-        let full = ToolRegistry::built_in().with_mail(true);
+        let full = ToolRegistry::built_in().with_mail();
         assert!(full.get("add_tasks").is_some());
         let only = mail_only(full);
         let mut names: Vec<&str> = only.tools().iter().map(|t| t.name.as_str()).collect();

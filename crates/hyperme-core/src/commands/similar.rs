@@ -3,9 +3,8 @@
 //! its answer. Data only, no integration code: the tool, its arguments and the answer's paths
 //! come from the preset. The app runs the search; nothing here sends anything.
 //!
-//! The search runs only with the 0.3 switch on (R-27, AC-19), only when the account's effective
-//! setting for the search tool is read (R-32), and only when the cleaned title keeps a word
-//! (R-33). The title is the only thing about the ticket it sends (R-25, R-30).
+//! The search runs only when the account's effective setting for the search tool is read
+//! (R-32), and only when the cleaned title keeps a word (R-33). The title is the only thing about the ticket it sends (R-25, R-30).
 
 use std::collections::BTreeMap;
 
@@ -47,18 +46,13 @@ pub struct SearchTarget {
 /// The account a ticket said in `words` most likely searches (#476), for its session to open
 /// while the ticket is planned: the one [`plan_with`](crate::commands::ticket::plan_with) would
 /// most likely pick (the tracker or team named, else the default or `last_used`), never every
-/// tracker. `None` with the 0.3 switch off, or when that account's preset reads no similar
-/// search.
+/// tracker. `None` when that account's preset reads no similar search.
 pub fn likely_target(
     registry: &Registry,
     connectors: &crate::config::Connectors,
     words: &str,
     last_used: Option<&str>,
-    v0_3: bool,
 ) -> Option<SearchTarget> {
-    if !v0_3 {
-        return None;
-    }
     let (account, connector, action, server) =
         crate::commands::ticket::likely_tracker(registry, connectors, words, last_used)?;
     let similar = action.similar.as_ref()?;
@@ -179,13 +173,10 @@ fn plain_destination(destination: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
 }
 
-/// The search for `plan`'s card, or `None` when none is made: the 0.3 switch off (R-27,
-/// AC-19), no `[actions.similar]` in the preset, the search tool not read for this account
-/// (R-32, AC-20), or a title with no word left once cleaned (R-33).
-pub fn search(plan: &TicketPlan, registry: &Registry, v0_3: bool) -> Option<SimilarSearch> {
-    if !v0_3 {
-        return None;
-    }
+/// The search for `plan`'s card, or `None` when none is made: no `[actions.similar]` in the
+/// preset, the search tool not read for this account (R-32, AC-20), or a title with no word
+/// left once cleaned (R-33).
+pub fn search(plan: &TicketPlan, registry: &Registry) -> Option<SimilarSearch> {
     let connector = registry.get(&plan.connector)?;
     let action = connector.actions.iter().find(|a| a.tool == plan.tool)?;
     let similar = action.similar.as_ref()?;

@@ -1,7 +1,7 @@
 //! Spec 382 slice 3 (AC-1, AC-2): golden files of GitHub's 0.2 tickets and mirrors, written
 //! from `master` before any Linear change. Every later commit must pass them unchanged: the
 //! `create_ticket` schema, the plans (call and card), the sync job, the mirror tasks with the
-//! calls the pull makes, and the close offer, each with the 0.3 preview switch off and on.
+//! calls the pull makes, and the close offer.
 //!
 //! The files are in `tests/golden/github/`. To write them again on purpose (never to make a
 //! failing test pass), run with `HYPERME_BLESS=1`.
@@ -16,7 +16,6 @@ use hyperme_core::commands::ticket;
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::Config;
 use hyperme_core::connector_settings as cs;
-use hyperme_core::preview;
 use hyperme_core::registry::Registry;
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{self, SyncError, ToolCaller};
@@ -31,17 +30,18 @@ const WORK: &str = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"w
                     default_repo = \"octo-org/rocket\"\n\
                     repos = [\"octo-org/dotfiles\", \"acme/mobile-app\", \"other/mobile-app\"]\n";
 
-/// The config with both preview switches as given, and `extra` appended.
-fn config(v0_3: bool, extra: &str) -> Config {
-    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
-    let config = Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap();
-    assert_eq!(preview::v0_3(&config), v0_3);
-    config
+/// The default config with `extra` appended.
+fn config(extra: &str) -> Config {
+    Config::parse(
+        &format!("{DEFAULT_CONFIG}\n{extra}"),
+        Path::new("config.toml"),
+    )
+    .unwrap()
 }
 
 /// The registry as the app builds it for tickets, jobs and close offers.
 fn registry(config: &Config) -> Registry {
-    preview::gate_pulls(cs::registry(None, &config.connectors).unwrap(), config)
+    cs::registry(None, &config.connectors).unwrap()
 }
 
 fn golden_path(name: &str) -> PathBuf {
@@ -80,10 +80,8 @@ fn ticket_tool(config: &Config) -> Value {
 /// AC-1, AC-2: the tool offered to the model, with and without a GitHub account.
 #[test]
 fn the_ticket_tool_is_as_in_0_2() {
-    for v0_3 in [false, true] {
-        assert_eq!(ticket_tool(&config(v0_3, "")), Value::Null, "v0_3 = {v0_3}");
-        golden("ticket-tool.json", &ticket_tool(&config(v0_3, WORK)));
-    }
+    assert_eq!(ticket_tool(&config("")), Value::Null);
+    golden("ticket-tool.json", &ticket_tool(&config(WORK)));
 }
 
 fn plans(config: &Config) -> Value {
@@ -123,38 +121,22 @@ fn plans(config: &Config) -> Value {
 /// AC-1, AC-2: the call ↵ makes and the card's lines, and the refusals' words.
 #[test]
 fn ticket_plans_are_as_in_0_2() {
-    for v0_3 in [false, true] {
-        golden("ticket-plans.json", &plans(&config(v0_3, WORK)));
-        let none = ticket::plan(
-            &json!({"title": "x"}),
-            &registry(&config(v0_3, "")),
-            &config(v0_3, "").connectors,
-        );
-        assert_eq!(
-            none.unwrap_err().to_string(),
-            "Connect GitHub in Settings → Connectors to create tickets"
-        );
-    }
+    golden("ticket-plans.json", &plans(&config(WORK)));
+    let none = ticket::plan(
+        &json!({"title": "x"}),
+        &registry(&config("")),
+        &config("").connectors,
+    );
+    assert_eq!(
+        none.unwrap_err().to_string(),
+        "Connect GitHub in Settings → Connectors to create tickets"
+    );
 }
 
 /// AC-1, AC-2: the sync job and its allowlist.
 #[test]
 fn the_sync_job_is_as_in_0_2() {
-    for v0_3 in [false, true] {
-        let config = config(v0_3, WORK);
-        let jobs: Vec<Value> = sync::sync_jobs(&registry(&config), &config.connectors)
-            .iter()
-            .map(|job| {
-                json!({
-                    "name": job.name,
-                    "kind": format!("{:?}", job.kind),
-                    "schedule": format!("{:?}", job.schedule),
-                    "allowlist": job.allowlist,
-                })
-            })
-            .collect();
-        golden("sync-jobs.json", &Value::Array(jobs));
-    }
+    golden("sync-jobs.json", &sync_jobs(&config(WORK)));
 }
 
 struct Utc;
@@ -286,12 +268,7 @@ async fn mirrors_and_calls(config: &Config) -> Value {
 /// the close offer for each task.
 #[tokio::test]
 async fn mirrors_and_the_close_offer_are_as_in_0_2() {
-    for v0_3 in [false, true] {
-        golden(
-            "mirrors.json",
-            &mirrors_and_calls(&config(v0_3, WORK)).await,
-        );
-    }
+    golden("mirrors.json", &mirrors_and_calls(&config(WORK)).await);
 }
 
 const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
@@ -314,19 +291,7 @@ fn sync_jobs(config: &Config) -> Value {
     Value::Array(jobs)
 }
 
-/// AC-1 (spec 382): with a Linear account already in the config and the 0.3 switch off,
-/// everything GitHub does is byte for byte the same golden files: no Linear tracker, job,
-/// close offer or schema change.
-#[tokio::test]
-async fn a_linear_account_changes_nothing_with_the_switch_off() {
-    let config = config(false, &format!("{WORK}{LINEAR}"));
-    golden("ticket-tool.json", &ticket_tool(&config));
-    golden("ticket-plans.json", &plans(&config));
-    golden("sync-jobs.json", &sync_jobs(&config));
-    golden("mirrors.json", &mirrors_and_calls(&config).await);
-}
-
-/// AC-2 (spec 382): with the 0.3 switch on and a Linear account beside GitHub's, GitHub's
+/// AC-2 (spec 382): with a Linear account beside GitHub's, GitHub's
 /// plans (call and card lines), mirrors and close offers stay the same. The tool schema
 /// changes on purpose when Linear is connected (design.md, "The tool schema": `destination`
 /// for `repo`, and `tracker`), so it is checked here rather than against the 0.2 file; the
@@ -334,7 +299,7 @@ async fn a_linear_account_changes_nothing_with_the_switch_off() {
 /// Linear's own mirror job (slice 6) stands beside GitHub's, which is unchanged.
 #[tokio::test]
 async fn github_tickets_and_mirrors_hold_with_linear_beside_them() {
-    let config = config(true, &format!("{WORK}{LINEAR}"));
+    let config = config(&format!("{WORK}{LINEAR}"));
     let tool = ticket_tool(&config);
     let properties = tool["schema"]["properties"].as_object().unwrap();
     assert!(properties.contains_key("destination") && !properties.contains_key("repo"));

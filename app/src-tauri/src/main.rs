@@ -789,9 +789,8 @@ mod tests {
 
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
     /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
-    /// named site: the switch off (`take_if`, a deliberate drop), the done card's timer
-    /// (serial-checked) and a second Draft asked for (the open one shown again). A new raw take
-    /// elsewhere fails here.
+    /// named site: the done card's timer (serial-checked) and a second Draft asked for (the open
+    /// one shown again). A new raw take elsewhere fails here.
     #[test]
     fn ac7_577_the_command_step_is_taken_only_where_it_cannot_drop_a_draft() {
         let squash = |text: &str| text.split_whitespace().collect::<String>();
@@ -814,8 +813,6 @@ mod tests {
             total, named,
             "a raw `command.take()` outside the named sites"
         );
-        assert_eq!(squash(runtime).matches("command.take_if(").count(), 1);
-        assert!(squash(body(runtime, "pub fn close_on_switch_off(")).contains("command.take_if("));
     }
 
     /// Spec 577 AC-6a (R-7c, R-7d, R-7e), its wiring: a Draft's write result is checked once
@@ -848,24 +845,15 @@ mod tests {
         assert!(squash(restore).contains(".is_some_and(|(restoring,_)|*restoring==serial)"));
     }
 
-    /// Spec 577 AC-14 (R-15b, R-15c): closing "Writing a draft…" cancels its write and drops a
-    /// result already parked behind it; the 0.3 switch turned off drops a parked Draft and
-    /// closes a writing state too.
+    /// Spec 577 AC-14 (R-15c): closing "Writing a draft…" cancels its write and drops a result
+    /// already parked behind it.
     #[test]
-    fn ac14_577_closing_a_writing_state_or_the_switch_ends_the_draft() {
+    fn ac14_577_closing_a_writing_state_ends_the_draft() {
         let runtime = include_str!("runtime.rs");
         let dismiss = body(runtime, "fn dismiss_card_when(");
         assert!(dismiss.contains("writing_shown(shared)"));
         assert!(dismiss.contains("draft_writes.cancel()"));
         assert!(dismiss.contains("parked_draft.take()"));
-        let off = body(runtime, "pub fn close_on_switch_off(");
-        assert!(off.contains(".parked_draft\n            .take_if("));
-        assert!(off.contains("draft_writes.cancel()"));
-        let mail = include_str!("mail_draft.rs");
-        assert!(
-            body(mail, "pub fn switch_changed(")
-                .contains("close_on_switch_off(app, closes_on_switch_off)")
-        );
     }
 
     /// Spec 577 AC-13 (R-13a, R-15a): the draft panel's Drop and Close act only on the Draft

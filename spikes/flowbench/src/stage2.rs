@@ -68,21 +68,19 @@ label = \"personal\"\nfeatures = [\"calendar\", \"calendar.events_write\"]\ngran
 \"https://www.googleapis.com/auth/calendar.events.readonly\",\n\
 \"https://www.googleapis.com/auth/calendar.events\",\n]\ndefault_events = true\n";
 
-/// The rows stage 2 chooses among on the owner's Mac: the default config with the 0.3 preview on,
+/// The rows stage 2 chooses among on the owner's Mac: the default config,
 /// GitHub connected and a calendar that may add events, so the event and mail rows are offered as
 /// they are there (his traces hold calendar events). Built as the app builds its command tools
 /// (`voice_commands.rs`, `command_tools`), outside a mail thread.
 pub fn owner_world() -> Result<World> {
     let text = format!("{DEFAULT_CONFIG}{ACCOUNTS}");
-    let mut config = Config::parse(&text, Path::new("config.toml"))?;
-    config.preview.v0_3 = true;
-    let connectors =
-        hyperme_core::connector_settings::registry(None, &config.connectors)?.with_v0_3(true);
+    let config = Config::parse(&text, Path::new("config.toml"))?;
+    let connectors = hyperme_core::connector_settings::registry(None, &config.connectors)?;
     Ok(World {
         registry: ToolRegistry::built_in()
             .with_tickets(&connectors, &config.connectors)
             .with_events(&connectors, &config.connectors)
-            .with_mail(true)
+            .with_mail()
             .without(&config.commands.off),
         table: KeywordTable::new(&config.commands.keywords),
         rules: config.tasks.day_rules(),

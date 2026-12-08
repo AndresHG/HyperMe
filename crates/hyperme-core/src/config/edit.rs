@@ -44,7 +44,7 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
     };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let header = format!("[{section}]");
-    // A section added after the file was written (`[preview]`): it goes at the end, and the
+    // A section added after the file was written (`[tasks]`): it goes at the end, and the
     // parse below refuses a section that is not one at all.
     if !lines.iter().any(|l| is_header(l, section)) {
         while lines.last().is_some_and(|l| l.trim().is_empty()) {

@@ -2336,14 +2336,14 @@ async fn read_me<C: ToolCaller>(
 }
 
 /// The sync job a confirmed ticket on `connector`'s `server` asks to run once (spec 382 R-21):
-/// the job of that server's issues mirror, if it has one. Asking only queues the run, so no
-/// card waits for the pull.
+/// the job of that server's issues mirror, if it has one that says `after_ticket`. Asking only
+/// queues the run, so no card waits for the pull.
 pub fn job_after_ticket(registry: &Registry, connector: &str, server: &str) -> Option<String> {
     registry
         .get(connector)?
         .pulls
         .iter()
-        .any(|p| p.server == server && p.into == "issues" && p.mirror)
+        .any(|p| p.server == server && p.into == "issues" && p.mirror && p.after_ticket)
         .then(|| format!("sync:{connector}-{server}"))
 }
 

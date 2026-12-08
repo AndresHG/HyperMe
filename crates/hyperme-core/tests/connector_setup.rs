@@ -23,12 +23,10 @@ fn on(ids: &[&str]) -> Vec<String> {
 
 /// R-14, AC-7: the sheet offers one switch per server and per optional scope, all on by default
 /// (drafts too, per G-2). The consent asks only for the scopes switched on, and never for a
-/// forbidden one. #667 AC-2: with the 0.3 switch on, mail is offered as before.
+/// forbidden one. #667 AC-2: mail is offered as before.
 #[test]
 fn consent_asks_only_for_the_switched_on_scopes() {
-    let registry = cs::registry(None, &Connectors::default())
-        .unwrap()
-        .with_v0_3(true);
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
     let google = registry.get("google").unwrap();
     let features = setup::features(google);
     let shown: Vec<(&str, &str, bool)> = features
@@ -77,63 +75,22 @@ fn consent_asks_only_for_the_switched_on_scopes() {
     assert!(setup::consent_scopes(google, &on(&["photos"])).is_err());
 }
 
-/// #667 AC-1: with the 0.3 switch off (every fresh 0.2 install), Google's sign-in offers only
-/// the calendar and asks only its scopes; a sign-in naming a mail switch is refused.
+/// #667 AC-4, #675 AC-3: nothing is revoked or re-asked. An account that saved mail keeps its
+/// switches, and mail and drafts are offered to it.
 #[test]
-fn with_0_3_off_google_sign_in_asks_only_for_the_calendar() {
-    let registry = cs::registry(None, &Connectors::default()).unwrap();
-    let google = registry.get("google").unwrap();
-    let shown: Vec<(String, String)> = setup::features(google)
-        .into_iter()
-        .map(|f| (f.id, f.label))
-        .collect();
-    assert_eq!(
-        shown,
-        [(
-            "calendar".to_owned(),
-            "Calendar: read your events".to_owned()
-        )]
-    );
-    let defaults = setup::sign_in_features(google, &on(&["calendar"]));
-    let scopes = setup::consent_scopes(google, &defaults).unwrap();
-    assert_eq!(
-        scopes,
-        [
-            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-            "https://www.googleapis.com/auth/calendar.events.readonly",
-        ]
-    );
-    for mail in [
-        &["gmail"][..],
-        &["calendar", "gmail"],
-        &["calendar", "gmail", "gmail.drafts"],
-    ] {
-        assert!(
-            setup::consent_scopes(google, &on(mail)).is_err(),
-            "{mail:?}"
-        );
-    }
-}
-
-/// #667 AC-4: nothing is revoked or re-asked. An account that saved mail keeps its switches with
-/// 0.3 off, and with 0.3 on mail is offered to it again as before.
-#[test]
-fn an_account_that_saved_mail_keeps_it_across_the_0_3_switch() {
+fn an_account_that_saved_mail_keeps_it() {
     let connectors = connectors(
         "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\nfeatures = [\"calendar\", \"gmail\", \"gmail.drafts\"]\n",
     );
     let account = &connectors.accounts[0];
-    let off = cs::registry(None, &connectors).unwrap();
-    let google_off = off.get("google").unwrap();
+    let registry = cs::registry(None, &connectors).unwrap();
+    let google = registry.get("google").unwrap();
     assert_eq!(
-        setup::features_on(google_off, account),
+        setup::features_on(google, account),
         ["calendar", "gmail", "gmail.drafts"]
     );
-    assert!(!setup::offered(google_off, "gmail"));
-    let on = cs::registry(None, &connectors).unwrap().with_v0_3(true);
-    let google_on = on.get("google").unwrap();
-    assert!(setup::offered(google_on, "gmail"));
-    assert!(setup::offered(google_on, "gmail.drafts"));
+    assert!(setup::offered(google, "gmail"));
+    assert!(setup::offered(google, "gmail.drafts"));
 }
 
 /// R-14: a preset that would ask for a forbidden scope does not load.
@@ -265,7 +222,7 @@ fn privacy_names_each_account_and_what_is_read() {
     let connectors = connectors(
         "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\nfeatures = [\"calendar\", \"gmail\"]\n\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\nfeatures = [\"calendar\"]\n",
     );
-    let registry = cs::registry(None, &connectors).unwrap().with_v0_3(true);
+    let registry = cs::registry(None, &connectors).unwrap();
     let block = setup::privacy(&registry, &connectors);
     assert_eq!(block.accounts.len(), 2);
     assert_eq!(block.accounts[0].title, "Google · personal");
@@ -279,35 +236,17 @@ fn privacy_names_each_account_and_what_is_read() {
     assert!(block.kept.contains("never"), "{}", block.kept);
 }
 
-/// #667 AC-3: with the 0.3 switch off, Privacy says nothing about mail, even for an account
-/// that saved mail: HyperMe reads none of it.
+/// Spec 381 AC-18 (R-34): Privacy says in plain words that the last messages of one thread go
+/// to the answers model provider only on a draft, a summary or a follow-up. #675 AC-6a: no
+/// "preview" word is left in it.
 #[test]
-fn with_0_3_off_privacy_names_only_the_calendar() {
+fn spec381_privacy_says_what_a_mail_request_sends() {
     let connectors = connectors(
         "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\nfeatures = [\"calendar\", \"gmail\"]\n",
     );
     let registry = cs::registry(None, &connectors).unwrap();
-    let block = setup::privacy(&registry, &connectors);
-    assert_eq!(block.accounts[0].reads, ["Calendar: read your events"]);
-    for text in [&block.where_it_goes, &block.kept] {
-        assert!(!text.to_lowercase().contains("mail"), "{text}");
-    }
-    assert!(block.where_it_goes.contains("language model provider"));
-    assert!(block.kept.contains("7 days ahead"), "{}", block.kept);
-}
-
-/// Spec 381 AC-18 (R-34): with the 0.3 preview on, Privacy says in plain words that the last
-/// messages of one thread go to the answers model provider only on a draft, a summary or a
-/// follow-up; with it off, the line is not there.
-#[test]
-fn spec381_privacy_says_what_a_mail_request_sends_only_with_0_3_on() {
-    let connectors = connectors(
-        "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\nfeatures = [\"calendar\", \"gmail\"]\n",
-    );
-    let off = cs::registry(None, &connectors).unwrap();
-    assert_eq!(setup::privacy(&off, &connectors).mail_requests, None);
-    let on = cs::registry(None, &connectors).unwrap().with_v0_3(true);
-    let line = setup::privacy(&on, &connectors).mail_requests.unwrap();
+    let line = setup::privacy(&registry, &connectors).mail_requests;
+    assert!(!line.to_lowercase().contains("preview"), "{line}");
     for words in [
         "last messages of one",
         "answers model provider",
@@ -355,15 +294,13 @@ fn pair(feature: &str, line: &str) -> (String, String) {
     (feature.to_owned(), line.to_owned())
 }
 
-/// #668 AC-1: with 0.3 on, a Google account whose saved switches lack mail shows "Sign in again
-/// to let Hyper read your mail": one connected calendar-only while 0.3 was off (no scopes
+/// #668 AC-1: a Google account whose saved switches lack mail shows "Sign in again
+/// to let Hyper read your mail": one connected calendar-only in 0.2 (no scopes
 /// recorded) and one re-signed calendar-only (scopes recorded). A mail-only account gets no
 /// calendar line: only a server whose preset has a `missing` line is offered this way.
 #[test]
-fn an_account_without_mail_is_offered_mail_with_0_3_on() {
-    let registry = cs::registry(None, &Connectors::default())
-        .unwrap()
-        .with_v0_3(true);
+fn an_account_without_mail_is_offered_mail() {
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
     let google = registry.get("google").unwrap();
     let calendar_only = google_account(&["calendar"], None);
     let re_signed = google_account(
@@ -391,9 +328,7 @@ fn an_account_without_mail_is_offered_mail_with_0_3_on() {
 /// recorded scopes lack it (Google's consent screen left it unticked) gets the line.
 #[test]
 fn an_account_that_may_read_mail_gets_no_mail_line() {
-    let registry = cs::registry(None, &Connectors::default())
-        .unwrap()
-        .with_v0_3(true);
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
     let google = registry.get("google").unwrap();
     let from_0_1 = google_account(&["calendar", "gmail", "gmail.drafts"], None);
     let granted = google_account(
@@ -427,32 +362,12 @@ fn an_account_that_may_read_mail_gets_no_mail_line() {
     );
 }
 
-/// #668 AC-3: with 0.3 off, mail is not offered, so no account shows the mail line.
-#[test]
-fn with_0_3_off_no_account_is_offered_mail() {
-    let registry = cs::registry(None, &Connectors::default()).unwrap();
-    let google = registry.get("google").unwrap();
-    for account in [
-        google_account(&["calendar"], None),
-        google_account(&["calendar"], Some(&CALENDAR_READ)),
-        google_account(&["calendar", "gmail"], Some(&CALENDAR_READ)),
-    ] {
-        assert!(
-            setup::missing(google, &account).is_empty(),
-            "{:?}",
-            account.features
-        );
-    }
-}
-
 /// #668 AC-4: the mail line's sheet opens with the saved switches and mail ticked, drafts left
 /// as saved; the add-events line's sheet keeps the saved switches, never mail (the write scope
 /// has no switch and comes with the calendar).
 #[test]
 fn only_the_mail_line_ticks_mail() {
-    let registry = cs::registry(None, &Connectors::default())
-        .unwrap()
-        .with_v0_3(true);
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
     let google = registry.get("google").unwrap();
     let calendar_only = google_account(&["calendar"], None);
     assert_eq!(

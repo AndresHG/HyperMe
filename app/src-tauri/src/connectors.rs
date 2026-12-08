@@ -49,15 +49,12 @@ fn presets_dir(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// The registry every Settings path reads: the presets, the config's custom servers and tool
-/// switches, and the 0.3 switch asked, so a 0.3 preset such as Linear is a connector here only
-/// with it on (spec 382 R-1).
+/// switches.
 fn settings_registry(
     presets_dir: Option<&std::path::Path>,
     config: &Config,
 ) -> Result<Registry, String> {
-    Ok(cs::registry(presets_dir, &config.connectors)
-        .map_err(|e| e.to_string())?
-        .with_v0_3(hyperme_core::preview::v0_3(config)))
+    cs::registry(presets_dir, &config.connectors).map_err(|e| e.to_string())
 }
 
 /// One account's or custom server's page.
@@ -98,7 +95,7 @@ pub struct Page {
     default_destination: String,
     destinations: Vec<cs::DestinationEntry>,
     /// The account switch "Default for events" and whether it is on (spec 232 R-26); none when
-    /// the connector offers no such default (Google with the 0.3 switch off).
+    /// the connector offers no such default.
     default_events: Option<DefaultSwitch>,
     /// "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33),
     /// and "Sign in again to let Hyper read your mail" for one without mail (#668), each with
@@ -230,8 +227,8 @@ fn approval_lines(
         Some("events") => "events",
         _ => "items",
     };
-    // A server this version does not read (mail before the 0.3 preview) offers no Review: the
-    // check would have nothing to run.
+    // A server this version does not read offers no Review: the check would have nothing to
+    // run.
     let pulled = pull.is_some();
     let line = |text: String, action: Option<&str>| ApprovalLine {
         server: server.id.clone(),
@@ -359,8 +356,6 @@ fn build_view(
     let sheets = registry
         .connectors()
         .iter()
-        // A 0.3 preset waits for its preview switch (spec 382 R-1).
-        .filter(|c| c.preview.allowed(registry.v0_3()))
         .filter(|c| {
             (matches!(c.auth, Auth::OAuth(_)) && c.setup.is_some())
                 || matches!(c.auth, Auth::Device(_) | Auth::Discovered { .. })
@@ -456,8 +451,7 @@ pub fn connectors_view(app: AppHandle) -> View {
         Ok(registry) => match account_data(&app) {
             Ok(data) => build_view(
                 &config.connectors,
-                // What this version reads: no mail pull before the 0.3 preview.
-                &hyperme_core::preview::gate_pulls(registry, &config),
+                &registry,
                 &connector_keychain(),
                 &Local {
                     status: &*data,
@@ -489,8 +483,7 @@ fn save(
     Ok(())
 }
 
-/// Refuses an account (or custom server) whose connector this version does not show, such as
-/// Linear with the 0.3 switch off (spec 382 R-1).
+/// Refuses an account (or custom server) whose connector is not loaded.
 fn shown(registry: &Registry, account: &str) -> Result<(), String> {
     let connector = account.split(':').next().unwrap_or_default();
     registry
@@ -517,8 +510,8 @@ pub fn connectors_set_tool(
     access: String,
 ) -> Result<(), String> {
     let access = self::access(&access)?;
-    save(&app, |connectors, registry| {
-        cs::set_tool(connectors, &connector, &tool, access, registry.v0_3())
+    save(&app, |connectors, _| {
+        cs::set_tool(connectors, &connector, &tool, access)
     })
 }
 
@@ -536,7 +529,7 @@ pub fn connectors_set_enabled(
 }
 
 /// "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a
-/// connector that offers no such default, such as Google with the 0.3 switch off.
+/// connector that offers no such default.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn connectors_set_default_events(
@@ -571,8 +564,7 @@ pub fn connectors_set_repos(
 }
 
 /// The teams a Linear account can see (spec 382 R-15), from its own `list_teams` as the preset
-/// names it, for the account page's team list. Refused for an account whose connector this
-/// version does not show (the 0.3 switch off).
+/// names it, for the account page's team list.
 #[tauri::command]
 #[specta::specta]
 pub async fn connectors_destinations(
@@ -775,7 +767,7 @@ pub async fn connectors_sign_in(
     let label = setup_core::account_label(&label).map_err(fail)?;
     let preset = connector_of(&app, &connector).map_err(fail)?;
     // The features with no switch of their own join their server here, never from the page:
-    // adding events with the calendar, only while the 0.3 switch is on (spec 232 R-32).
+    // adding events with the calendar (spec 232 R-32).
     let features = setup_core::sign_in_features(&preset, &features);
     let store = std::sync::Arc::new(connector_keychain());
     if matches!(preset.auth, Auth::Discovered { .. }) {
@@ -946,7 +938,6 @@ async fn finish_sign_in(
         // A server with a pull is checked by running it, with the approval card answering
         // what the server asks, so background updates work from the start (specs/166, R-14).
         // With daily tasks off the pull into tasks never runs: a plain tool list (AC-7).
-        // Mail before the 0.3 preview has no pull: a plain tool list too.
         let pulled = crate::tasks::connector_registry(&app)
             .is_ok_and(|registry| checked_by_pull(&registry, &preset.id, &server.id));
         if crate::tasks::daily_tasks_on(&app) && pulled {
@@ -1000,14 +991,9 @@ struct Pending {
 
 static DEVICE: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 
-/// A device-flow connector, refused while its preview switch is off (AC-2).
+/// A device-flow connector.
 fn device_preset(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Connector, String> {
     let preset = connector_of(app, id)?;
-    let config = crate::runtime::config(app).ok();
-    let v0_3 = hyperme_core::preview::v0_3_or_off(config.as_deref());
-    if !preset.preview.allowed(v0_3) {
-        return Err(format!("{} is not offered in this version", preset.name));
-    }
     if !matches!(preset.auth, Auth::Device(_)) {
         return Err(format!("{} does not sign in in the browser", preset.name));
     }
@@ -1624,8 +1610,8 @@ mod tests {
         let sheet = &view.sheets[0];
         assert!(sheet.client_saved);
         assert_eq!(sheet.client_id.as_deref(), Some("fake-id.apps.example"));
-        // Calendar only: mail is not offered while 0.3 is off (#667).
-        assert_eq!(sheet.features.len(), 1);
+        let offered: Vec<&str> = sheet.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(offered, ["calendar", "gmail", "gmail.drafts"]);
         assert!(view.pages[0].oauth);
         assert_eq!(view.pages[0].label, "work");
         assert_eq!(view.pages[0].features, ["calendar"]);
@@ -1727,82 +1713,14 @@ mod tests {
         );
     }
 
-    /// A Google account's config with the 0.3 switch as given.
-    fn google_config(v0_3: bool) -> Config {
-        let mut config = Config::parse(
-            &format!(
-                "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n"
-            ),
-            std::path::Path::new("c.toml"),
-        )
-        .unwrap();
-        config.preview.v0_3 = v0_3;
-        config
-    }
-
-    /// 0.3 AC-3: with 0.3 off, the Google sign-in checks Mail with a plain tool list
-    /// ("works, n tools") instead of the pull, which this version does not run; Calendar still
-    /// runs its pull. With both on, Mail runs its pull again.
+    /// 0.3 AC-3, #675 AC-3: the Google sign-in checks Mail and Calendar by running their pulls.
     #[test]
-    fn the_sign_in_check_runs_no_mail_pull_before_0_3() {
-        for (v0_3, mail_pulled) in [(false, false), (true, true)] {
-            let config = google_config(v0_3);
-            let registry = hyperme_core::preview::gate_pulls(
-                cs::registry(None, &config.connectors).unwrap(),
-                &config,
-            );
-            assert_eq!(
-                checked_by_pull(&registry, "google", "gmail"),
-                mail_pulled,
-                "0.3 {v0_3}"
-            );
-            assert!(checked_by_pull(&registry, "google", "calendar"));
-        }
-    }
-
-    /// 0.3 AC-3: with 0.2 on and 0.3 off, the account page's Mail lines offer no Review or Ask
-    /// again (the check has nothing to run) and count no threads.
-    #[test]
-    fn the_account_page_offers_no_mail_review_before_0_3() {
-        use hyperme_core::health::{
-            MemoryAccountStatus, MemoryServerStatus, PullEnd, ServerState, after_pull,
-        };
-        let config = google_config(false);
-        let registry = hyperme_core::preview::gate_pulls(
-            cs::registry(None, &config.connectors).unwrap(),
-            &config,
-        );
-        let store = MemorySecretStore::default();
-        store.set("google:work", "fake-refresh-token").unwrap();
-        let (status, log, servers) = (
-            MemoryAccountStatus::default(),
-            hyperme_core::connectors::MemoryRequestLog::default(),
-            MemoryServerStatus::default(),
-        );
-        let now = UtcDateTime::now();
-        let held = PullEnd::Done { held_back: 3 };
-        after_pull(&servers, "google:work", "gmail", held, now.date()).unwrap();
-        let local = Local {
-            status: &status,
-            log: &log,
-            servers: &servers,
-        };
-        let lines = |view: View| -> Vec<(String, Option<String>)> {
-            view.pages[0]
-                .approvals
-                .iter()
-                .map(|l| (l.text.clone(), l.action.clone()))
-                .collect()
-        };
-        let view = build_view(&config.connectors, &registry, &store, &local, now);
-        assert_eq!(
-            lines(view),
-            [("Mail · Google held back 3 items".to_owned(), None)]
-        );
-        let ask = PullEnd::NeedsUser(ServerState::NeedsOk);
-        after_pull(&servers, "google:work", "gmail", ask, now.date()).unwrap();
-        let view = build_view(&config.connectors, &registry, &store, &local, now);
-        assert!(lines(view).iter().all(|(_, action)| action.is_none()));
+    fn the_sign_in_check_runs_the_mail_and_calendar_pulls() {
+        let connectors =
+            connectors("[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n");
+        let registry = cs::registry(None, &connectors).unwrap();
+        assert!(checked_by_pull(&registry, "google", "gmail"));
+        assert!(checked_by_pull(&registry, "google", "calendar"));
     }
 
     /// R-10, R-20: an account whose refresh was refused shows "Sign in again"; its page shows
@@ -1838,9 +1756,9 @@ mod tests {
         );
     }
 
-    /// A config with a Linear account (teams picked) and a GitHub one, and the switches given.
-    fn linear_config(v0_3: bool) -> Config {
-        let mut config = Config::parse(
+    /// A config with a Linear account (teams picked) and a GitHub one.
+    fn linear_config() -> Config {
+        Config::parse(
             &format!(
                 "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
                  default_destination = \"MOB\"\n\
@@ -1849,72 +1767,81 @@ mod tests {
             ),
             std::path::Path::new("c.toml"),
         )
-        .unwrap();
-        config.preview.v0_3 = v0_3;
-        config
+        .unwrap()
     }
 
-    /// Spec 382 R-1, AC-6 (sheet half), AC-10 (settings half): with the 0.3 switch off, Settings
-    /// shows no Linear sheet, choice, row or page, even with a Linear account in the config, and
-    /// is not a connector to its other paths; with it on, the sheet is "Sign in with Linear"
-    /// (no client step) with the write switch, and the page offers the account's teams with its
-    /// default and spoken names. GitHub's page is the same either way.
+    /// Spec 382 AC-6 (sheet half), AC-10 (settings half), #675 AC-6: Linear shows in Settings
+    /// for everyone. The sheet is "Sign in with Linear" (no client step) with the write switch,
+    /// and the page offers the account's teams with its default and spoken names.
     #[test]
-    fn linear_shows_in_settings_only_with_0_3() {
+    fn linear_shows_in_settings() {
         let store = MemorySecretStore::default();
         store.set("linear:test", "fake-linear-refresh").unwrap();
         store.set("github:work", "fake-gh-token").unwrap();
-        let mut github_pages = Vec::new();
-        for v0_3 in [false, true] {
-            let config = linear_config(v0_3);
-            let registry = settings_registry(None, &config).unwrap();
-            assert_eq!(registry.get("linear").is_some(), v0_3);
-            let view = build_view(
-                &config.connectors,
-                &hyperme_core::preview::gate_pulls(registry, &config),
-                &store,
-                &local(),
-                UtcDateTime::now(),
-            );
-            let sheet = view.sheets.iter().find(|x| x.connector == "linear");
-            let page = view.pages.iter().find(|p| p.id == "linear:test");
-            assert_eq!(sheet.is_some(), v0_3);
-            assert_eq!(page.is_some(), v0_3);
-            assert_eq!(view.choices.iter().any(|c| c.id == "linear"), v0_3);
-            assert_eq!(view.rows.iter().any(|r| r.id == "linear:test"), v0_3);
-            let github = view.pages.iter().find(|p| p.id == "github:work").unwrap();
-            github_pages.push(serde_json::to_value(github).unwrap());
-            if !v0_3 {
-                continue;
-            }
-            let sheet = sheet.unwrap();
-            assert!(sheet.discovered && sheet.client_saved && !sheet.device);
-            assert!(
-                sheet
-                    .features
-                    .iter()
-                    .any(|f| f.id == "linear.write" && f.on_by_default)
-            );
-            let page = page.unwrap();
-            assert!(page.oauth && page.account && !page.tickets);
-            assert_eq!(page.destination_label.as_deref(), Some("Team"));
-            assert_eq!(page.default_destination, "MOB");
-            assert_eq!(page.destinations[1].said.as_deref(), Some("website"));
-            assert_eq!(page.state, "Works · not synced yet · tickets to Mobile");
-            assert!(github.tickets && github.destination_label.is_none());
-            let shown = serde_json::to_string(&view).unwrap();
-            assert!(!shown.contains("fake-linear-refresh"), "{shown}");
-        }
-        assert_eq!(github_pages[0], github_pages[1]);
+        let config = linear_config();
+        let registry = settings_registry(None, &config).unwrap();
+        let view = build_view(
+            &config.connectors,
+            &registry,
+            &store,
+            &local(),
+            UtcDateTime::now(),
+        );
+        assert!(view.choices.iter().any(|c| c.id == "linear"));
+        assert!(view.rows.iter().any(|r| r.id == "linear:test"));
+        let sheet = view
+            .sheets
+            .iter()
+            .find(|x| x.connector == "linear")
+            .unwrap();
+        assert!(sheet.discovered && sheet.client_saved && !sheet.device);
+        assert!(
+            sheet
+                .features
+                .iter()
+                .any(|f| f.id == "linear.write" && f.on_by_default)
+        );
+        let page = view.pages.iter().find(|p| p.id == "linear:test").unwrap();
+        assert!(page.oauth && page.account && !page.tickets);
+        assert_eq!(page.destination_label.as_deref(), Some("Team"));
+        assert_eq!(page.default_destination, "MOB");
+        assert_eq!(page.destinations[1].said.as_deref(), Some("website"));
+        assert_eq!(page.state, "Works · not synced yet · tickets to Mobile");
+        let github = view.pages.iter().find(|p| p.id == "github:work").unwrap();
+        assert!(github.tickets && github.destination_label.is_none());
+        let shown = serde_json::to_string(&view).unwrap();
+        assert!(!shown.contains("fake-linear-refresh"), "{shown}");
     }
 
-    /// Spec 382 slices 4 and 6: with the 0.3 switch on, the Linear sign-in check runs its
-    /// mirror pull, as Google's does.
+    /// #675 AC-3a: a Linear account saved before 0.3 was the default, with nothing in the
+    /// Keychain, shows "Not signed in", and its pull cannot build a client, so it sends nothing.
+    #[test]
+    fn a_linear_account_with_no_token_is_signed_out_and_pulls_nothing() {
+        let store = Arc::new(MemorySecretStore::default());
+        let config = linear_config();
+        let registry = settings_registry(None, &config).unwrap();
+        let view = build_view(
+            &config.connectors,
+            &registry,
+            &*store,
+            &local(),
+            UtcDateTime::now(),
+        );
+        let row = view.rows.iter().find(|r| r.id == "linear:test").unwrap();
+        assert_eq!(row.state, "Not signed in");
+        let linear = registry.get("linear").unwrap();
+        assert!(matches!(
+            hyperme_providers::setup::account_auth(linear, store, "linear:test"),
+            Err(SetupError::Auth(
+                hyperme_providers::oauth::OAuthError::NotSignedIn
+            ))
+        ));
+    }
+
+    /// Spec 382 slices 4 and 6: the Linear sign-in check runs its mirror pull, as Google's does.
     #[test]
     fn the_linear_sign_in_check_runs_its_pull() {
-        let config = linear_config(true);
-        let registry =
-            hyperme_core::preview::gate_pulls(settings_registry(None, &config).unwrap(), &config);
+        let registry = settings_registry(None, &linear_config()).unwrap();
         assert!(checked_by_pull(&registry, "linear", "linear"));
     }
 
@@ -1951,11 +1878,11 @@ mod tests {
         );
     }
 
-    /// Spec 232 AC-17, AC-19, R-26, R-33, R-35a, R-36: with 0.3 on, the Google sheet's calendar
-    /// line and note say Hyper may add events, each account row offers "Default for events",
-    /// and an older account shows the sign-in line; with 0.3 off, the 0.2 sheet and rows.
+    /// Spec 232 AC-17, AC-19, R-26, R-33, R-35a: the Google sheet's calendar line and note say
+    /// Hyper may add events, each account row offers "Default for events", and an older account
+    /// shows the sign-in line.
     #[test]
-    fn google_rows_and_sheet_follow_the_0_3_switch() {
+    fn google_rows_and_sheet_offer_events_and_mail() {
         let connectors = connectors(
             "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n\
              features = [\"calendar\", \"calendar.events_write\"]\n\
@@ -1969,75 +1896,52 @@ mod tests {
             page.sign_in_lines.iter().map(|l| l.line.clone()).collect()
         };
         let store = MemorySecretStore::default();
-        let now = UtcDateTime::now();
-        for v0_3 in [true, false] {
-            let registry = cs::registry(None, &connectors).unwrap().with_v0_3(v0_3);
-            let view = build_view(&connectors, &registry, &store, &local(), now);
-            let sheet = view
-                .sheets
-                .iter()
-                .find(|x| x.connector == "google")
-                .unwrap();
-            let calendar = sheet.features.iter().find(|f| f.id == "calendar").unwrap();
-            let page = |id: &str| view.pages.iter().find(|p| p.id == id).unwrap();
-            let (work, home) = (page("google:work"), page("google:home"));
-            if v0_3 {
-                assert!(calendar.label.ends_with("and add the ones you confirm"));
-                assert!(sheet.notes[0].contains("never invites anyone"));
-                let switch = work.default_events.as_ref().unwrap();
-                assert_eq!(
-                    (switch.label.as_str(), switch.on),
-                    ("Default for events", true)
-                );
-                assert!(!home.default_events.as_ref().unwrap().on);
-                // #668 AC-1, AC-4: "work" was connected without mail, so its row offers mail
-                // and the line's sheet opens with mail ticked; Sign in again keeps its switches.
-                assert_eq!(lines(work), ["Sign in again to let Hyper read your mail"]);
-                assert_eq!(work.features, ["calendar", "calendar.events_write"]);
-                assert_eq!(
-                    work.sign_in_lines[0].features,
-                    ["calendar", "calendar.events_write", "gmail"]
-                );
-                assert_eq!(lines(home), ["Sign in again to let Hyper add events"]);
-                // Review of PR 685: each line has its own switches; only the mail line ticks
-                // mail, so "desk"'s add-events line opens with its saved switches alone.
-                let desk = page("google:desk");
-                assert_eq!(
-                    lines(desk),
-                    [
-                        "Sign in again to let Hyper add events",
-                        "Sign in again to let Hyper read your mail"
-                    ]
-                );
-                assert_eq!(desk.sign_in_lines[0].features, ["calendar"]);
-                assert_eq!(desk.sign_in_lines[1].features, ["calendar", "gmail"]);
-                // Only the account that may add events gets the note (review of PR 450).
-                let notes: Vec<usize> = view
-                    .privacy
-                    .accounts
-                    .iter()
-                    .map(|a| a.notes.len())
-                    .collect();
-                assert_eq!(notes, [1, 0, 0]);
-            } else {
-                assert_eq!(calendar.label, "Calendar: read your events");
-                assert!(sheet.notes.is_empty());
-                assert!(work.default_events.is_none() && home.default_events.is_none());
-                assert!(view.pages.iter().all(|p| p.sign_in_lines.is_empty()));
-                assert!(view.privacy.accounts.iter().all(|a| a.notes.is_empty()));
-            }
-        }
-    }
-
-    /// Spec 382 R-1: the account switches and repositories refuse a Linear account with the 0.3
-    /// switch off and take it with it on; Google and GitHub accounts work either way.
-    #[test]
-    fn account_switches_ask_the_0_3_switch() {
-        for v0_3 in [false, true] {
-            let registry = settings_registry(None, &linear_config(v0_3)).unwrap();
-            assert_eq!(shown(&registry, "linear:test").is_ok(), v0_3);
-            assert!(shown(&registry, "github:work").is_ok());
-            assert!(shown(&registry, "google:work").is_ok());
-        }
+        let registry = cs::registry(None, &connectors).unwrap();
+        let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
+        let sheet = view
+            .sheets
+            .iter()
+            .find(|x| x.connector == "google")
+            .unwrap();
+        let calendar = sheet.features.iter().find(|f| f.id == "calendar").unwrap();
+        let page = |id: &str| view.pages.iter().find(|p| p.id == id).unwrap();
+        let (work, home) = (page("google:work"), page("google:home"));
+        assert!(calendar.label.ends_with("and add the ones you confirm"));
+        assert!(sheet.notes[0].contains("never invites anyone"));
+        let switch = work.default_events.as_ref().unwrap();
+        assert_eq!(
+            (switch.label.as_str(), switch.on),
+            ("Default for events", true)
+        );
+        assert!(!home.default_events.as_ref().unwrap().on);
+        // #668 AC-1, AC-4: "work" was connected without mail, so its row offers mail and the
+        // line's sheet opens with mail ticked; Sign in again keeps its switches.
+        assert_eq!(lines(work), ["Sign in again to let Hyper read your mail"]);
+        assert_eq!(work.features, ["calendar", "calendar.events_write"]);
+        assert_eq!(
+            work.sign_in_lines[0].features,
+            ["calendar", "calendar.events_write", "gmail"]
+        );
+        assert_eq!(lines(home), ["Sign in again to let Hyper add events"]);
+        // Review of PR 685: each line has its own switches; only the mail line ticks mail, so
+        // "desk"'s add-events line opens with its saved switches alone.
+        let desk = page("google:desk");
+        assert_eq!(
+            lines(desk),
+            [
+                "Sign in again to let Hyper add events",
+                "Sign in again to let Hyper read your mail"
+            ]
+        );
+        assert_eq!(desk.sign_in_lines[0].features, ["calendar"]);
+        assert_eq!(desk.sign_in_lines[1].features, ["calendar", "gmail"]);
+        // Only the account that may add events gets the note (review of PR 450).
+        let notes: Vec<usize> = view
+            .privacy
+            .accounts
+            .iter()
+            .map(|a| a.notes.len())
+            .collect();
+        assert_eq!(notes, [1, 0, 0]);
     }
 }

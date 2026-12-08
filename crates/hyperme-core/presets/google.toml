@@ -51,25 +51,20 @@ scopes = ["https://www.googleapis.com/auth/calendar.calendarlist.readonly",
           "https://www.googleapis.com/auth/calendar.events.readonly"]
 # Spec 232 R-32, R-33: adding events. calendar.events is the narrowest scope the server's
 # create_event accepts (calendar.events.owned is refused; docs/results/2026-12-04-calendar-
-# create-event.md). No switch of its own: while the 0.3 preview is on it is asked with the
-# calendar and saved explicitly; off by default, so an account with no saved switches has not
-# got it. With the 0.3 preview off the registry leaves it out and the consent is the 0.2 one.
+# create-event.md). No switch of its own: it is asked with the calendar and saved explicitly;
+# off by default, so an account with no saved switches has not got it.
 optional_scopes = { events_write = ["https://www.googleapis.com/auth/calendar.events"] }
 off_by_default = ["events_write"]
 
 [servers.implied.events_write]
-preview = "v0_3"
 label = "Calendar: read your events and add the ones you confirm"
 note = "HyperMe can read your calendar and add events to it. It adds an event only after you see it on a card and press Enter. It never changes, answers or deletes your events, and never invites anyone."
 missing = "Sign in again to let Hyper add events"
 
-# Mail is 0.3 (#667): while the 0.3 preview is off the registry leaves this server out, so the
-# sign-in neither offers mail nor asks Google for it. Accounts that already granted it keep the
-# grant; nothing is revoked. With 0.3 on, an account whose saved switches or granted scopes lack
-# mail shows this line, and its sheet opens with mail ticked (#668).
+# Mail (0.3; #667, #675): an account whose saved switches or granted scopes lack mail shows this
+# line, and its sheet opens with mail ticked (#668). Nothing is revoked or asked on its own.
 [[servers]]
 id = "gmail"
-preview = "v0_3"
 label = "Mail: read your inbox"
 missing = "Sign in again to let Hyper read your mail"
 url = "https://gmailmcp.googleapis.com/mcp/v1"
