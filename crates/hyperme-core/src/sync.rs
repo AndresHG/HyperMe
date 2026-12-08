@@ -25,19 +25,20 @@ use crate::tasks::{NewTask, Source, TaskStore};
 pub const SYNC_EVERY_MINUTES: u32 = 30;
 
 /// The sync jobs (R-16): one per connector server with a pull, named
-/// `sync:<connector>-<server>`, every 30 minutes while present, for connectors with at least
-/// one account. Each may call only its pulls' tools, which the registry checked are read tools.
+/// `sync:<connector>-<server>`, every 30 minutes while present, for servers that at least one
+/// enabled account has switched on (#675: a calendar-only account gets no mail job, so no empty
+/// mail part). Each may call only its pulls' tools, which the registry checked are read tools.
 pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
     for connector in registry.connectors() {
-        if !connectors
-            .accounts
-            .iter()
-            .any(|a| a.connector == connector.id)
-        {
-            continue;
-        }
         for pull in &connector.pulls {
+            if !connectors.accounts.iter().any(|a| {
+                a.enabled
+                    && a.connector == connector.id
+                    && crate::connector_setup::features_on(connector, a).contains(&pull.server)
+            }) {
+                continue;
+            }
             let id = format!("{}-{}", connector.id, pull.server);
             let name = format!("sync:{id}");
             let job = match jobs.iter().position(|job| job.name == name) {
