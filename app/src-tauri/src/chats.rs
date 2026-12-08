@@ -298,25 +298,8 @@ pub(crate) fn setup(
 /// question (moving the audio of `from`, the dictation it was spoken in), streams the answer to
 /// `on_text`, and keeps the answer or the failure in the thread. `except` is a turn the model
 /// does not see (Regenerate); `model` another model of the answers provider (Switch model,
-/// R-12). Returns the thread and the outcome for the card.
-#[allow(clippy::too_many_arguments)]
-pub async fn answer_with(
-    app: &AppHandle,
-    thread: Option<i64>,
-    except: Option<i64>,
-    question: &str,
-    from: Option<hyperme_core::traits::DictationId>,
-    model: Option<&str>,
-    on_thread: impl FnOnce(i64),
-    on_text: impl FnMut(&str),
-) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-    answer_any(
-        app, thread, except, question, from, model, None, on_thread, on_text,
-    )
-    .await
-}
-
-/// [`answer_with`], or a new summary's first turn when `summary` is given (spec 381, R-22).
+/// R-12). With `summary`, a new summary's first turn (spec 381, R-22). Returns the thread and
+/// the outcome for the card.
 #[allow(clippy::too_many_arguments)]
 async fn answer_any(
     app: &AppHandle,
@@ -784,10 +767,21 @@ pub async fn summary_into_card(
     .await
 }
 
+/// A summary asked by typing in Chat (spec 381 R-22; issue 644, AC-1): a new Chat thread tied
+/// to its mail thread, streamed into the page as a question's answer. Returns the thread and
+/// whether the summary came.
+pub async fn summary_into_page(
+    app: &AppHandle,
+    words: &str,
+    asked: crate::mail_summary::Asked,
+) -> Result<(i64, bool), String> {
+    ask_in_page(app, None, None, words, None, Some(asked)).await
+}
+
 /// A follow-up typed in a mail thread that the router read as a question (spec 381, R-23):
 /// answered in the page from the mail read again.
 pub async fn ask_in_thread(app: &AppHandle, thread: i64, question: &str) -> Result<i64, String> {
-    ask_in_page(app, Some(thread), None, question, None)
+    ask_in_page(app, Some(thread), None, question, None, None)
         .await
         .map(|(thread, _)| thread)
 }
@@ -946,13 +940,14 @@ fn turn_limit(turns: usize) -> Result<(), String> {
 }
 
 /// Streams an answer into the Chat page: each piece as `chat://progress`, the turn kept as
-/// usual. Returns the thread.
+/// usual, or a new summary's first turn when `summary` is given (issue 644). Returns the thread.
 async fn ask_in_page(
     app: &AppHandle,
     thread: Option<i64>,
     except: Option<i64>,
     question: &str,
     model: Option<&str>,
+    summary: Option<crate::mail_summary::Asked>,
 ) -> Result<(i64, bool), String> {
     use tauri_specta::Event as _;
     // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
@@ -960,13 +955,14 @@ async fn ask_in_page(
     let cancel = slot().take();
     let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
     let mut text = String::new();
-    let answering = answer_with(
+    let answering = answer_any(
         app,
         thread,
         except,
         question,
         None,
         model,
+        summary,
         |t| shown.store(t, std::sync::atomic::Ordering::Relaxed),
         |piece| {
             text.push_str(piece);
@@ -991,24 +987,46 @@ async fn ask_in_page(
 }
 
 /// A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
-/// thread (R-10, R-11). The answer streams as `chat://progress`.
+/// thread (R-10, R-11). The answer streams as `chat://progress`. With the 0.3 preview on, a
+/// mail summary typed outside a mail thread runs as the command does (issue 644); `None` when
+/// its card (a choice, "Read this thread?", no match) shows instead of a new thread.
 #[tauri::command(async)]
 #[specta::specta]
-pub async fn chat_ask(app: AppHandle, thread: Option<i64>, text: String) -> Result<i64, String> {
+pub async fn chat_ask(
+    app: AppHandle,
+    thread: Option<i64>,
+    text: String,
+) -> Result<Option<i64>, String> {
     let question = text.trim();
     if question.is_empty() {
         return Err("Type a question".to_owned());
     }
+    let tied = thread.is_some_and(|id| crate::mail_summary::in_mail(&app, id).is_some());
+    let mail = crate::runtime::config(&app)
+        .is_ok_and(|config| crate::mail_summary::typed_is_mail(&config, tied, question));
+    if mail && let Some(asked) = crate::mail_summary::ask_typed_new(&app, thread, question).await {
+        return asked;
+    }
+    ask(&app, thread, question).await.map(Some)
+}
+
+/// [`chat_ask`] once the words are known not to be a mail summary (the quick sheet's box has
+/// routed them already): a follow-up in `thread`, or a new thread.
+pub(crate) async fn ask(
+    app: &AppHandle,
+    thread: Option<i64>,
+    question: &str,
+) -> Result<i64, String> {
     if let Some(id) = thread {
-        let turns = crate::runtime::with_history(&app, |h| h.turns(id))?;
+        let turns = crate::runtime::with_history(app, |h| h.turns(id))?;
         turn_limit(turns.len())?;
         // Spec 381 R-23, R-23b: in a mail thread the follow-up goes through the router first,
         // with its own words only.
-        if let Some(in_mail) = crate::mail_summary::in_mail(&app, id) {
-            return crate::mail_summary::ask_typed(&app, in_mail, question).await;
+        if let Some(in_mail) = crate::mail_summary::in_mail(app, id) {
+            return crate::mail_summary::ask_typed(app, in_mail, question).await;
         }
     }
-    ask_in_page(&app, thread, None, question, None)
+    ask_in_page(app, thread, None, question, None, None)
         .await
         .map(|(thread, _)| thread)
 }
@@ -1040,6 +1058,7 @@ pub async fn chat_regenerate(
         Some(last.id),
         &last.question,
         model.as_deref(),
+        None,
     )
     .await?;
     regenerated(&app, last.id, answered)?;

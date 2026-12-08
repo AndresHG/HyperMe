@@ -592,21 +592,38 @@ pub async fn typed_in(
     text: &str,
     in_mail: Option<&crate::mail_summary::InMail>,
 ) -> Typed {
+    let from = if in_mail.is_some() {
+        "Typed in a mail chat"
+    } else {
+        "Typed in the quick sheet"
+    };
+    typed_from(app, text, in_mail, false, from).await
+}
+
+/// [`typed`], from a Chat thread not tied to a mail (issue 644): the router is offered only the
+/// mail command and the tools that leave the words a question (AC-3).
+pub async fn typed_mail(app: &AppHandle, text: &str) -> Typed {
+    typed_from(app, text, None, true, "Typed in Chat").await
+}
+
+async fn typed_from(
+    app: &AppHandle,
+    text: &str,
+    in_mail: Option<&crate::mail_summary::InMail>,
+    mail_only: bool,
+    from: &str,
+) -> Typed {
     let command = typed_command(text);
     let mut said = Said::of(&command);
     // HyperMe's own sheet has the keyboard: Paste as text copies instead of pasting into the
     // app behind it.
     said.pid = None;
-    said.steps.push(if in_mail.is_some() {
-        "Typed in a mail chat".to_owned()
-    } else {
-        "Typed in the quick sheet".to_owned()
-    });
+    said.steps.push(from.to_owned());
     // #617: typed text has no dictation, so its stages run in a trace of their own.
     let root = hyperme_core::trace::typed_command();
     let found = {
         use tracing::Instrument;
-        work_out_in(app, &command, &mut said, in_mail)
+        work_out_in(app, &command, &mut said, in_mail, mail_only)
             .instrument(root.clone())
             .await
     };
@@ -718,15 +735,17 @@ async fn work_out(
 ) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
     // Spec 381 R-23: a follow-up spoken while a mail thread's answer card is open.
     let in_mail = crate::mail_summary::open_in_mail(app);
-    work_out_in(app, command, said, in_mail.as_ref()).await
+    work_out_in(app, command, said, in_mail.as_ref(), false).await
 }
 
-/// [`work_out`], in the mail thread `in_mail` when given (spec 381 R-23, R-23b).
+/// [`work_out`], in the mail thread `in_mail` when given (spec 381 R-23, R-23b); `mail_only`:
+/// typed in Chat, offered only the mail command (issue 644, AC-3).
 async fn work_out_in(
     app: &AppHandle,
     command: &Command,
     said: &mut Said,
     in_mail: Option<&crate::mail_summary::InMail>,
+    mail_only: bool,
 ) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
@@ -752,6 +771,11 @@ async fn work_out_in(
     };
     let connectors = connectors?;
     let registry = command_tools(&connectors, &config, in_mail);
+    let registry = if mail_only {
+        crate::mail_summary::mail_only(registry)
+    } else {
+        registry
+    };
     let table = KeywordTable::new(&keywords::rows(&config));
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));

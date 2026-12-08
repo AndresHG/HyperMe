@@ -155,7 +155,7 @@ pub async fn sheet_ask(
             crate::runtime::command_from_box(&app, *step, card);
             Ok(SheetAsked::Card)
         }
-        crate::voice_commands::Typed::Chat => crate::chats::chat_ask(app, thread, text.to_owned())
+        crate::voice_commands::Typed::Chat => crate::chats::ask(&app, thread, text)
             .await
             .map(|thread| SheetAsked::Thread { thread }),
         crate::voice_commands::Typed::Failed(message) => Err(message),

@@ -130,9 +130,11 @@ export const commands = {
 	commandTrace: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceView_Serialize | null>("command_trace", { id }, options),
 	/**
 	 *  A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
-	 *  thread (R-10, R-11). The answer streams as `chat://progress`.
+	 *  thread (R-10, R-11). The answer streams as `chat://progress`. With the 0.3 preview on, a
+	 *  mail summary typed outside a mail thread runs as the command does (issue 644); `None` when
+	 *  its card (a choice, "Read this thread?", no match) shows instead of a new thread.
 	 */
-	chatAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_ask", { thread, text }, options),
+	chatAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("chat_ask", { thread, text }, options),
 	/**
 	 *  Regenerate, or Switch model with `model` (R-12): the thread's last question asked again, its
 	 *  earlier answer taken back.

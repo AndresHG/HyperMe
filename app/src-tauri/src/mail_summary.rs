@@ -194,11 +194,11 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
     }
 }
 
-/// The card when nothing matches (R-21).
-pub fn no_match_view(words: &str) -> CommandView {
+/// The card when nothing matches (R-21); `gmail`: Gmail was searched too (issue 644, AC-8).
+pub fn no_match_view(words: &str, gmail: bool) -> CommandView {
     as_card(crate::mail_draft::failed_view(
         "No mail found",
-        &hyperme_core::mail::summary::no_match_line(words),
+        &hyperme_core::mail::summary::no_match_line(words, gmail),
         false,
     ))
 }
@@ -280,6 +280,39 @@ pub fn tied(v0_3: bool, thread: i64, mail: Option<MailRef>) -> Option<InMail> {
     mail.map(|mail| InMail { thread, mail })
 }
 
+/// Whether text typed in Chat goes to the router as the mail command first (issue 644): only
+/// with the 0.3 preview on (AC-4), in a thread not tied to a mail, whose follow-ups take R-23
+/// (AC-7), and when the `mail` row's words open it (AC-3). Local: otherwise no router is asked
+/// and Chat answers as before.
+pub fn typed_is_mail(config: &hyperme_core::config::Config, tied: bool, text: &str) -> bool {
+    use hyperme_core::commands::keywords::{self, KeywordTable};
+    !tied
+        && hyperme_core::preview::v0_3(config)
+        && KeywordTable::new(&keywords::rows(config))
+            .rows_said(text)
+            .contains(&hyperme_core::mail::summary::SUMMARY_ROW)
+}
+
+/// The router's tools for text typed in Chat (issue 644, AC-3): `summarize_mail`, and those
+/// that leave the words a Chat question or plain words. No command that acts.
+pub fn mail_only(
+    registry: hyperme_core::commands::tools::ToolRegistry,
+) -> hyperme_core::commands::tools::ToolRegistry {
+    const KEEP: [&str; 4] = [
+        hyperme_core::mail::summary::SUMMARIZE_MAIL,
+        "answer",
+        "today",
+        "just_dictation",
+    ];
+    let off: Vec<String> = registry
+        .tools()
+        .iter()
+        .map(|tool| tool.name.clone())
+        .filter(|name| !KEEP.contains(&name.as_str()))
+        .collect();
+    registry.without(&off)
+}
+
 /// The tools the router offers with the 0.3 preview: `summarize_mail`, and `draft_reply` only
 /// in a mail thread (R-1, R-23).
 pub fn with_tools(
@@ -304,7 +337,7 @@ mod app {
     use hyperme_core::actions::Gate;
     use hyperme_core::approval::OpenCards;
     use hyperme_core::mail::draft;
-    use hyperme_core::mail::summary::{self, Found, Kind};
+    use hyperme_core::mail::summary::{self, Kind, Located};
     use hyperme_core::sync::{MailStore, ThreadMessage};
     use tauri::AppHandle;
 
@@ -380,7 +413,8 @@ mod app {
     }
 
     /// "Hyper, summarize the mail from …" (R-21): the thread found on this Mac from the words,
-    /// then the summary; several give the choice card; none, the line. Nothing is read here.
+    /// else by one search in Gmail (issue 644, AC-8), then the summary; several give the choice
+    /// card; none, the line. No thread is read here.
     pub async fn route(
         app: &AppHandle,
         arguments: &serde_json::Value,
@@ -391,18 +425,65 @@ mod app {
         let cached = tokio::task::spawn_blocking(move || readable(&app2))
             .await
             .unwrap_or_default();
-        match summary::find(&words, &cached, now()) {
-            Found::None => (
+        match summary::locate(&words, &cached, now(), |said| search(app, said)).await {
+            Located::None { gmail } => (
                 crate::voice_commands::Step::Notice(None),
-                Some(no_match_view(&words)),
+                Some(no_match_view(&words, gmail)),
             ),
-            Found::One(thread) => planned(app, choice(thread), said.clone()),
-            Found::Several(threads) => {
-                let choices: Vec<Choice> = threads.into_iter().map(choice).collect();
+            Located::One(thread) => planned(app, choice(&thread), said.clone()),
+            Located::Several(threads) => {
+                let choices: Vec<Choice> = threads.iter().map(choice).collect();
                 let view = choose_view(&choices);
                 (mail(Step::Pick(choices), said.clone()), Some(view))
             }
         }
+    }
+
+    /// One search in Gmail with the user's words `said` (issue 644, AC-8), in every account whose
+    /// search the user left on Read: the preset's own search, through Gmail's approval cards
+    /// within the draft's deadline. Only the words go to Google; nothing found is kept. `None`
+    /// when no account could be searched; a failure is logged by its kind alone (R-30).
+    async fn search(
+        app: &AppHandle,
+        said: Vec<String>,
+    ) -> Option<Vec<hyperme_core::sync::MailMeta>> {
+        let config = crate::runtime::config(app).ok()?;
+        let now = now();
+        let mut found = Vec::new();
+        let mut searched = false;
+        for account in config.connectors.accounts.iter().filter(|a| a.enabled) {
+            let account = account.id();
+            let Ok(place) = crate::mail_draft::place(app, &account) else {
+                continue;
+            };
+            let cards = OpenCards::default();
+            let Ok((caller, pull)) =
+                crate::mail_draft::mail_caller(app, &place, &account, &cards, true)
+            else {
+                continue;
+            };
+            let readable = place
+                .connector()
+                .is_ok_and(|c| matches!(draft::read_check(c, &pull.tool), Ok(Gate::Run)));
+            if pull.search.is_empty() || !readable {
+                continue;
+            }
+            match hyperme_core::approval::within(
+                crate::mail_draft::DEADLINE,
+                &cards,
+                hyperme_core::sync::search_mail(&caller, &account, pull, &said, now),
+            )
+            .await
+            {
+                Some(Ok(threads)) => {
+                    searched = true;
+                    found.extend(threads);
+                }
+                Some(Err(_)) => tracing::warn!("mail search: failed"),
+                None => tracing::warn!("mail search: deadline"),
+            }
+        }
+        searched.then_some(found)
     }
 
     /// The summary of `choice`, once the user's switch for the read says how (R-14b): Off ends
@@ -507,19 +588,21 @@ mod app {
         }
     }
 
+    /// What a summary of `plan` asks of Chat: a new thread tied to its mail thread (R-22).
+    fn asked_of(plan: &Plan) -> Asked {
+        Asked::Summary {
+            mail: mail_of(&plan.target),
+            title: plan.title.clone(),
+            approved: plan.asks,
+        }
+    }
+
     /// The summary on the answer card and in a new Chat thread tied to the mail thread (R-22),
     /// as a question's answer streams (spec 271, R-1 to R-4). The command ends with its row:
     /// the words said, the label, the account and the outcome (R-32).
     pub async fn summarize(app: &AppHandle, plan: Plan, mut said: Said) -> Option<Next> {
         said.account = Some(plan.target.account.clone());
-        let asked = Asked::Summary {
-            mail: MailRef {
-                account: plan.target.account.clone(),
-                thread: plan.target.thread.clone(),
-            },
-            title: plan.title.clone(),
-            approved: plan.asks,
-        };
+        let asked = asked_of(&plan);
         match crate::chats::summary_into_card(app, &said.text, said.dictation, asked).await {
             Ok(crate::chats::Spoken::Answered) => {
                 said.steps.push("Summary shown".to_owned());
@@ -541,6 +624,62 @@ mod app {
                     crate::voice_commands::Step::Notice(None),
                     as_card(crate::mail_draft::failed_view("No summary", &why, false)),
                 ))
+            }
+        }
+    }
+
+    /// [`summarize`] for a summary typed in Chat (issue 644, AC-1): streamed into the Chat page
+    /// in a new thread tied to the mail thread, whose id comes back for the page; the command
+    /// ends with its row as the spoken one does.
+    async fn summarize_in_page(app: &AppHandle, plan: Plan, mut said: Said) -> Result<i64, String> {
+        said.account = Some(plan.target.account.clone());
+        let asked = asked_of(&plan);
+        match crate::chats::summary_into_page(app, &said.text, asked).await {
+            Ok((thread, answered)) => {
+                let (step, end) = if answered {
+                    ("Summary shown", End::Done)
+                } else {
+                    ("No summary", End::Failed)
+                };
+                said.steps.push(step.to_owned());
+                crate::voice_commands::ended(app, end, &said, None);
+                Ok(thread)
+            }
+            Err(why) => {
+                said.steps.push(format!("No summary: {why}"));
+                crate::voice_commands::ended(app, End::Failed, &said, None);
+                Err(why)
+            }
+        }
+    }
+
+    /// Text typed in a Chat thread not tied to a mail that opens with the `mail` row's words
+    /// (issue 644): the router, offered only the mail command (AC-3), decides. A summary that
+    /// need not ask first streams into the page (AC-1); a choice, "Read this thread?" or the
+    /// no-match card shows as from the quick sheet's box (AC-2), and the page stays on `thread`.
+    /// `None`: no mail command, or the router failed or took too long; Chat then answers the
+    /// words as before, so no question is lost.
+    pub async fn ask_typed_new(
+        app: &AppHandle,
+        thread: Option<i64>,
+        text: &str,
+    ) -> Option<Result<Option<i64>, String>> {
+        let crate::voice_commands::Typed::Card(step, card) =
+            crate::voice_commands::typed_mail(app, text).await
+        else {
+            return None;
+        };
+        match (*step, card) {
+            (
+                crate::voice_commands::Step::Mail {
+                    step: Step::Summary(plan),
+                    said: Some(said),
+                },
+                None,
+            ) => Some(summarize_in_page(app, *plan, said).await.map(Some)),
+            (step, card) => {
+                crate::runtime::command_from_box(app, step, card);
+                Some(Ok(thread))
             }
         }
     }
@@ -691,7 +830,8 @@ mod app {
             Ok(_) => {}
         }
         let cards = OpenCards::default();
-        let (caller, pull) = crate::mail_draft::thread_caller(app, place, &mail.account, &cards)?;
+        let (caller, pull) =
+            crate::mail_draft::mail_caller(app, place, &mail.account, &cards, false)?;
         let read = hyperme_core::approval::within(
             crate::mail_draft::DEADLINE,
             &cards,
@@ -741,8 +881,8 @@ pub fn read_failure(error: hyperme_core::sync::SyncError, label: &str) -> String
 
 #[cfg(target_os = "macos")]
 pub use app::{
-    answer, ask_typed, draft_step, dropped, in_mail, note, open_in_mail, pick, prune, route, saved,
-    start, summarize,
+    answer, ask_typed, ask_typed_new, draft_step, dropped, in_mail, note, open_in_mail, pick,
+    prune, route, saved, start, summarize,
 };
 
 #[cfg(test)]
@@ -898,14 +1038,63 @@ mod tests {
             ["Alex Rivera · Invoice 1042", "Alex Rivera · Lunch"]
         );
         assert!(!format!("{:?}", choices[0]).contains("Invoice"));
-        let none = no_match_view("Nobody");
+        let none = no_match_view("Nobody", true);
         assert_eq!(
             none.lines,
-            ["No mail from \u{2018}Nobody\u{2019} in the last two weeks"]
+            ["No mail matches \u{2018}Nobody\u{2019} in your inbox in the last two weeks"]
         );
         let args = serde_json::json!({"thread": "Alex"});
         assert_eq!(thread_words(&args, "summarize the mail from Alex"), "Alex");
         let empty = serde_json::json!({"thread": " "});
         assert_eq!(thread_words(&empty, "the words"), "the words");
+    }
+
+    /// Issue 644 AC-1, AC-3, AC-4, AC-7: typed Chat text goes to the router first only with
+    /// the 0.3 preview on, in a thread not tied to a mail, and when the `mail` row's words open
+    /// it; a task, a ticket, a question or a mail mentioned later stays an ordinary question,
+    /// with no router asked.
+    #[test]
+    fn issue644_only_a_mail_request_typed_in_chat_asks_the_router() {
+        let mut config = hyperme_core::config::Config::parse(
+            hyperme_core::config::DEFAULT_CONFIG,
+            std::path::Path::new("config.toml"),
+        )
+        .unwrap();
+        let mail = "resume el correo de Northwind";
+        assert!(!typed_is_mail(&config, false, mail), "AC-4: preview off");
+        config.preview.v0_3 = true;
+        assert!(typed_is_mail(&config, false, mail), "AC-1");
+        assert!(typed_is_mail(
+            &config,
+            false,
+            "summarize the email about the invoice"
+        ));
+        assert!(
+            !typed_is_mail(&config, true, mail),
+            "AC-7: a mail thread takes R-23"
+        );
+        for other in [
+            "add a task to buy milk",
+            "create a ticket for the login bug",
+            "what is on my list today?",
+            "remind me to read the email about the invoice",
+            "can you summarize the mail from Northwind?",
+        ] {
+            assert!(!typed_is_mail(&config, false, other), "AC-3: {other}");
+        }
+    }
+
+    /// Issue 644 AC-3: the router asked from typed Chat has `summarize_mail` and the tools that
+    /// leave the words a Chat question; no task, ticket, event or connector tool that acts.
+    #[test]
+    fn issue644_typed_chat_offers_the_router_only_the_mail_command() {
+        use hyperme_core::commands::tools::ToolRegistry;
+        use hyperme_core::mail::summary::SUMMARIZE_MAIL;
+        let full = ToolRegistry::built_in().with_mail(true);
+        assert!(full.get("add_tasks").is_some());
+        let only = mail_only(full);
+        let mut names: Vec<&str> = only.tools().iter().map(|t| t.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["answer", "just_dictation", SUMMARIZE_MAIL, "today"]);
     }
 }
