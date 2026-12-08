@@ -109,7 +109,9 @@ impl ToolCaller for FakeGmail {
             .unwrap()
             .push((tool.to_owned(), args.clone()));
         match tool {
-            "search_threads" if args["view"] == "THREAD_VIEW_METADATA_ONLY" => {
+            // THREAD_VIEW_IDS_ONLY: only `id` on each thread (Google's search_threads reference,
+            // read 8 December 2026).
+            "search_threads" if args["view"] == "THREAD_VIEW_IDS_ONLY" => {
                 if let Some(answer) = self.inbox_answer.lock().unwrap().clone() {
                     return answer;
                 }
@@ -138,6 +140,9 @@ impl ToolCaller for FakeGmail {
             }
             "search_threads" => {
                 let mut threads = self.threads.lock().unwrap().clone();
+                // One page: pageSize threads, 20 when unset and 50 at most, as Google documents.
+                let size = args["pageSize"].as_u64().map_or(20, |n| n.min(50)) as usize;
+                threads.truncate(size);
                 // As Gmail answers (live probe, 6 December 2026): THREAD_VIEW_MINIMAL and
                 // _SUMMARY send subject and snippet; THREAD_VIEW_METADATA_ONLY, or any other
                 // view, does not.
@@ -754,7 +759,8 @@ async fn one_ids_only_search_back_to_the_oldest_todo() {
     assert_eq!(searches[0]["query"], mail_pull().args["query"]);
     assert_eq!(
         searches[1],
-        json!({ "query": "in:inbox newer_than:10d", "view": "THREAD_VIEW_METADATA_ONLY" })
+        json!({ "query": "in:inbox newer_than:10d", "view": "THREAD_VIEW_IDS_ONLY",
+                "pageSize": 50 })
     );
     assert_eq!(gmail.reads(), ["newer"]);
 }
@@ -941,8 +947,9 @@ async fn the_no_reply_names_are_config() {
     assert_eq!(waiting_with(&["alerts"]).await, ["t1"]);
 }
 
-/// Issue #651, AC-2 and AC-3: the inbox search follows `nextPageToken`, with no page size of its
-/// own, and a thread on a later page is kept without a read.
+/// Issue #651, AC-2 and AC-3: the inbox search follows `nextPageToken` and a thread on a later
+/// page is kept without a read. Issue #694, AC-5 and AC-6: it and the inbox pull ask for the
+/// documented largest page (50).
 #[tokio::test]
 async fn a_thread_on_a_later_page_is_kept_without_a_read() {
     let gmail = FakeGmail::default();
@@ -959,18 +966,20 @@ async fn a_thread_on_a_later_page_is_kept_without_a_read() {
     let searches = gmail.searches();
     assert_eq!(searches.len(), 3, "{searches:?}");
     assert_eq!(searches[2]["pageToken"], "p1");
-    assert!(searches.iter().all(|args| args.get("pageSize").is_none()));
+    assert!(searches.iter().all(|args| args["pageSize"] == 50));
 }
 
-/// Issue #651, AC-3: with more pages left after `MAIL_RECHECK_PAGES` (5), the list is not whole,
-/// so no thread is read and no to-do changes.
+/// Issue #694, AC-1: with more pages left after `MAIL_RECHECK_PAGES` (5), the list is not whole,
+/// yet a missing thread is still read and an archived one closes its to-do; one the pages did
+/// list is kept without a read. (Replaces #651's "more pages than the cap read nothing".)
 #[tokio::test]
-async fn more_pages_than_the_cap_read_nothing() {
+async fn a_list_longer_than_the_cap_still_reads_and_removes() {
     let gmail = FakeGmail::default();
     let store = MemoryMail::default();
     let tasks = MemoryTaskStore::default();
     gmail.set(listed_thread());
     mirrored(&tasks, "archived", "Reply: archived").await;
+    mirrored(&tasks, "b", "Reply: b").await;
     gmail.answer(
         "archived",
         Ok(thread("archived", "Old", &["IMPORTANT"], &[])),
@@ -983,20 +992,144 @@ async fn more_pages_than_the_cap_read_nothing() {
         gmail.searches().len(),
         1 + sync::MAIL_RECHECK_PAGES as usize
     );
-    assert!(gmail.reads().is_empty(), "{:?}", gmail.reads());
-    assert_eq!(task_of(&tasks, "archived").await.status, Status::Open);
+    assert_eq!(gmail.reads(), ["archived"]);
+    assert_eq!(task_of(&tasks, "archived").await.status, Status::Done);
+    assert_eq!(task_of(&tasks, "b").await.status, Status::Open);
 }
 
-/// Issue #651, AC-2 and AC-3: an inbox search that fails, answers in another shape, or holds
-/// threads back for approval reads no thread and leaves every to-do and row as it was; the pull
-/// still succeeds.
+/// Issue #694, AC-3: when the list is not whole, a thread the read finds with a message in the
+/// inbox stays open, and a failed or unclear read leaves its to-do as it was.
 #[tokio::test]
-async fn a_failed_or_partial_inbox_search_reads_nothing() {
+async fn when_the_list_is_not_whole_an_inbox_thread_or_failed_read_stays() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
+    for id in ["inbox", "failed", "unclear"] {
+        mirrored(&tasks, id, &format!("Reply: {id}")).await;
+    }
+    gmail.answer("inbox", Ok(thread("inbox", "Still here", &[], &["INBOX"])));
+    gmail.answer("failed", Err(SyncError::Failed("busy".to_owned())));
+    gmail.answer(
+        "unclear",
+        Ok(json!({ "messages": [{ "subject": "No id" }] })),
+    );
+    *gmail.inbox_answer.lock().unwrap() = Some(Ok(json!({ "threads": [],
+        "omittedContent": [{ "reason": "DATA_PROTECTION_POLICY" }] })));
+
+    check(&gmail, &store, &tasks).await;
+
+    let mut reads = gmail.reads();
+    reads.sort();
+    assert_eq!(reads, ["failed", "inbox", "unclear"]);
+    for id in ["inbox", "failed", "unclear"] {
+        assert_eq!(task_of(&tasks, id).await.status, Status::Open, "{id}");
+    }
+    assert_eq!(task_of(&tasks, "inbox").await.title, "Reply: Still here");
+}
+
+/// Every warning from HyperMe's own code, with all its fields, unscrubbed: what could reach
+/// `warnings.log` before the file's scrub.
+#[derive(Clone, Default)]
+struct Warnings(std::sync::Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Text<'a>(&'a mut String);
+        impl tracing::field::Visit for Text<'_> {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{}={value:?} ", field.name()));
+            }
+        }
+        let meta = event.metadata();
+        if meta.target().starts_with("hyperme") && *meta.level() <= tracing::Level::WARN {
+            let mut line = String::new();
+            event.record(&mut Text(&mut line));
+            self.0.lock().unwrap().push(line);
+        }
+    }
+}
+
+/// Issue #694, AC-4: a recheck that gives up on the list or removes something writes one
+/// warning with counts and the reason only: no thread id, subject, sender or snippet, proved
+/// with marker words in each. A recheck that neither gives up nor removes writes none.
+#[tokio::test]
+async fn the_recheck_line_has_counts_only() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let warnings = Warnings::default();
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(warnings.clone()));
+    // Tests run in parallel and may meet the warning's callsite first. With a single dispatcher
+    // alive, tracing works out a callsite's interest from the calling thread's own dispatcher
+    // (none there), so it caches "never". A second one makes it ask every live dispatcher.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    tracing::callsite::rebuild_interest_cache();
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let marked = |id: &str, labels: &[&str]| {
+        json!({ "id": id, "messages": [{
+            "id": format!("{id}-m"), "subject": "Quokkasubject plans",
+            "sender": "Wombatsender <wombatsender@example.test>",
+            "snippet": "numbatsnippet text", "internalDate": "1795716000000", "labelIds": labels,
+        }]})
+    };
+    gmail.set(vec![marked("listedzebraid", &["INBOX"])]);
+    mirrored(&tasks, "archivedzebraid", "Reply: Quokkasubject plans").await;
+    mirrored(&tasks, "inboxzebraid", "Reply: Quokkasubject plans").await;
+    gmail.answer(
+        "archivedzebraid",
+        Ok(marked("archivedzebraid", &["IMPORTANT"])),
+    );
+    gmail.answer("inboxzebraid", Ok(marked("inboxzebraid", &["INBOX"])));
+    gmail.set_inbox_pages(&[&["a"], &["b"], &["c"], &["d"], &["e"], &["f"]]);
+
+    check(&gmail, &store, &tasks)
+        .with_subscriber(dispatch.clone())
+        .await;
+
+    let lines = warnings.0.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    for field in [
+        "looked=2",
+        "listed=0",
+        "read=2",
+        "removed=1",
+        "left=0",
+        "gave_up=\"more pages\"",
+    ] {
+        assert!(line.contains(field), "{field}: {line}");
+    }
+    for marker in ["zebraid", "quokka", "wombat", "numbat", "example.test"] {
+        assert!(!line.to_lowercase().contains(marker), "{marker}: {line}");
+    }
+
+    // A whole list that removes nothing: no line.
+    gmail.set_inbox(&["listedzebraid", "inboxzebraid"]);
+    *gmail.inbox_pages.lock().unwrap() = None;
+    pull_at(&gmail, &store, &tasks, 1)
+        .with_subscriber(dispatch)
+        .await
+        .unwrap();
+    assert_eq!(warnings.0.lock().unwrap().len(), 1);
+}
+
+/// Issue #694, AC-1: an inbox search that holds threads back for approval, answers in another
+/// shape, or fails still leads to a read of the missing thread; archived, it leaves "waiting for
+/// you" and its to-do is done, and the pull succeeds. (Replaces #651's "a failed or partial inbox
+/// search reads nothing".)
+#[tokio::test]
+async fn a_held_back_or_failed_inbox_search_still_reads_and_removes() {
     let answers = [
-        Err(SyncError::Failed("connection reset".to_owned())),
-        Ok(json!("not an answer")),
         Ok(json!({ "threads": [{ "id": "listed" }],
                    "omittedContent": [{ "reason": "DATA_PROTECTION_POLICY" }] })),
+        Ok(json!("not an answer")),
+        Err(SyncError::Failed("connection reset".to_owned())),
+        // AC-7: a server that refuses the ids-only view.
+        Err(SyncError::Failed(
+            "search_threads answered with an error".to_owned(),
+        )),
     ];
     for answer in answers {
         let gmail = FakeGmail::default();
@@ -1016,15 +1149,15 @@ async fn a_failed_or_partial_inbox_search_reads_nothing() {
 
         pull_at(&gmail, &store, &tasks, 1).await.unwrap();
 
-        assert!(gmail.reads().is_empty(), "{answer:?}: {:?}", gmail.reads());
+        assert_eq!(gmail.reads(), ["archived"], "{answer:?}");
         assert_eq!(
             task_of(&tasks, "archived").await.status,
-            Status::Open,
+            Status::Done,
             "{answer:?}"
         );
         assert_eq!(
             sync::waiting(&store, &[], now()).unwrap().len(),
-            2,
+            1,
             "{answer:?}"
         );
     }
@@ -1119,6 +1252,51 @@ async fn at_inbox_zero_an_archived_todo_is_completed() {
 
     assert_eq!(gmail.reads(), ["t1"]);
     assert_eq!(task_of(&tasks, "t1").await.status, Status::Done);
+}
+
+/// Issue #694, AC-6: the inbox pull is one call that asks for 50 threads, so a busy inbox with
+/// more than the default 20 recent threads to answer has every one of them waiting.
+#[tokio::test]
+async fn a_busy_inbox_has_every_recent_thread_waiting() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let ids: Vec<String> = (0..30).map(|n| format!("busy{n:02}")).collect();
+    gmail.set(
+        ids.iter()
+            .map(|id| thread(id, "Busy", &["INBOX"], &["INBOX"]))
+            .collect(),
+    );
+
+    let report = pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+
+    assert_eq!(report.to_answer, 30);
+    assert_eq!(sync::waiting(&store, &[], now()).unwrap().len(), 30);
+    let searches = gmail.searches();
+    assert_eq!(searches.len(), 1, "{searches:?}");
+    assert_eq!(searches[0]["pageSize"], 50);
+}
+
+/// Issue #694, AC-7: the recheck search asks for the documented `THREAD_VIEW_IDS_ONLY` view, and
+/// its answer as Google documents it (only `id` on each thread, with `resultCountEstimate`) keeps
+/// a listed thread without a read.
+#[tokio::test]
+async fn the_ids_only_answer_keeps_a_listed_thread() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
+    mirrored(&tasks, "kept", "Reply: kept").await;
+    *gmail.inbox_answer.lock().unwrap() = Some(Ok(json!({
+        "threads": [{ "id": "listed" }, { "id": "kept" }],
+        "resultCountEstimate": 2,
+    })));
+
+    check(&gmail, &store, &tasks).await;
+
+    assert_eq!(gmail.searches()[1]["view"], "THREAD_VIEW_IDS_ONLY");
+    assert!(gmail.reads().is_empty(), "{:?}", gmail.reads());
+    assert_eq!(task_of(&tasks, "kept").await.status, Status::Open);
 }
 
 /// Issue #697, AC-1, AC-3: closing a thread's Reply to-do in HyperMe takes it out of waiting

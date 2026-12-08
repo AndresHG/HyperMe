@@ -103,6 +103,49 @@ impl std::fmt::Display for SyncError {
 
 impl std::error::Error for SyncError {}
 
+/// What a fetch that ran past its time limit fails with.
+pub const TOOK_TOO_LONG: &str = "took too long";
+
+/// The kind of a failed call, for its warning: never the error's words, which may quote what
+/// the server answered (R-14).
+pub fn error_kind(error: &SyncError) -> &'static str {
+    match error {
+        SyncError::SignInAgain => "sign-in",
+        SyncError::NeedsUser(_) => "approval",
+        SyncError::ScopeMissing(_) => "scope",
+        SyncError::NotFound => "not found",
+        SyncError::Withheld => "withheld",
+        SyncError::Failed(reason) if reason == TOOK_TOO_LONG => "timeout",
+        error if looks_offline(error) => "offline",
+        SyncError::Failed(reason) if reason.ends_with("answered with an error") => "server error",
+        SyncError::Failed(reason) if reason.contains("expected a list of items") => {
+            "unreadable answer"
+        }
+        SyncError::Failed(reason) if reason.starts_with("could not reach the server") => {
+            "transport"
+        }
+        SyncError::Failed(_) => "other",
+    }
+}
+
+/// Whether a failed fetch looks like no connection at all rather than an answer from Google.
+pub fn looks_offline(error: &SyncError) -> bool {
+    let SyncError::Failed(reason) = error else {
+        return false;
+    };
+    let reason = reason.to_lowercase();
+    [
+        "error sending request",
+        "dns error",
+        "connection refused",
+        "network is unreachable",
+        "not connected to the internet",
+        "offline",
+    ]
+    .iter()
+    .any(|words| reason.contains(words))
+}
+
 impl From<String> for SyncError {
     fn from(reason: String) -> Self {
         SyncError::Failed(reason)
@@ -1008,7 +1051,13 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     now: UtcDateTime,
     zone: &(dyn Zone + Sync),
 ) -> Result<MailReport, SyncError> {
-    let args = expand_args(&pull.args, now, zone);
+    let mut args = expand_args(&pull.args, now, zone);
+    // Issue #694, AC-6: still one page, of the pull's page size.
+    if let Some(map) = args.as_object_mut() {
+        for (name, size) in &pull.page_size {
+            map.insert(name.clone(), Value::from(*size));
+        }
+    }
     let answer = caller.call(&pull.server, &pull.tool, args).await?;
     let mut report = MailReport {
         held_back: held_back(&answer),
@@ -1165,17 +1214,31 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     (key.clone(), value)
                 })
                 .collect();
-            // Every page, up to MAIL_RECHECK_PAGES: a list that is not whole (more pages, held
-            // back threads, or an answer in another shape) must never lead to a read. An answer
-            // object without its list is an empty inbox, as Google leaves empty lists out.
+            // Every page, up to MAIL_RECHECK_PAGES. An answer object without its list is an empty
+            // inbox, as Google leaves empty lists out. Issue #694, AC-1: a list that is not whole
+            // (more pages, held back threads, or an answer in another shape) or a failed search
+            // still keeps the threads it did list, and every other one is read: the read decides.
+            let pages = std::sync::atomic::AtomicU32::new(0);
+            let stopped = Mutex::new(None);
             let page = |answer: &Value| {
+                pages.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 Ok(if held_back(answer) > 0 {
+                    *stopped
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some("held back");
                     None
                 } else {
-                    items(answer, pull).ok().map(<[Value]>::to_vec)
+                    let list = items(answer, pull).ok().map(<[Value]>::to_vec);
+                    if list.is_none() {
+                        *stopped
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some("unknown shape");
+                    }
+                    list
                 })
             };
-            let listed = match cursor_pages(
+            let (listed, gave_up) = match cursor_pages(
                 caller,
                 pull,
                 cursor,
@@ -1185,17 +1248,30 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             )
             .await
             {
-                Ok(listed) if listed.whole => listed,
-                Ok(_) => break 'recheck,
+                Ok(listed) if listed.whole => (listed.items, None),
+                Ok(listed) => {
+                    let why = stopped
+                        .into_inner()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or(if pages.into_inner() >= MAIL_RECHECK_PAGES {
+                            "more pages"
+                        } else {
+                            "unknown shape"
+                        });
+                    (listed.items, Some(why))
+                }
                 Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
-                Err(_) => break 'recheck,
+                Err(error) => (Vec::new(), Some(error_kind(&error))),
             };
             let in_inbox: Vec<String> = listed
-                .items
                 .iter()
                 .filter_map(|item| text_at(item, &pull.fields, "id"))
                 .collect();
+            let looked = missing.len();
             missing.retain(|(_, reference, _)| !in_inbox.contains(reference));
+            let listed = looked - missing.len();
+            let (mut read_count, mut removed) = (0_usize, 0_usize);
+            let mut left = missing.len().saturating_sub(MAIL_RECHECKS);
             // More than the cap: each pull starts further along, so none waits for good.
             missing.sort_by(|a, b| a.1.cmp(&b.1));
             let run = at_ms / (i64::from(SYNC_EVERY_MINUTES) * 60_000);
@@ -1212,10 +1288,14 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 args.insert(arg.to_owned(), Value::String(reference.clone()));
+                read_count += 1;
                 let finish = match caller.call(&pull.server, tool, Value::Object(args)).await {
                     Ok(answer) => {
                         match read_missing(&answer, pull, read, inbox, reference) {
-                            Missing::Unclear => continue,
+                            Missing::Unclear => {
+                                left += 1;
+                                continue;
+                            }
                             Missing::Gone => crate::tasks::Finish::Dropped,
                             Missing::Archived => crate::tasks::Finish::Done,
                             Missing::Inbox {
@@ -1261,6 +1341,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                                         .finish(*task_id, crate::tasks::Finish::Dropped, at_ms)
                                         .await
                                         .map_err(|e| e.to_string())?;
+                                    removed += 1;
                                     continue;
                                 }
                                 tasks
@@ -1277,8 +1358,12 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                         crate::tasks::Finish::Dropped
                     }
                     Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
-                    Err(_) => continue,
+                    Err(_) => {
+                        left += 1;
+                        continue;
+                    }
                 };
+                removed += 1;
                 // Issue #651, AC-1: out of the inbox, so no longer waiting for you.
                 if let Some(row) = cached.iter().find(|t| t.id == *reference && t.to_answer) {
                     store.upsert(&[MailMeta {
@@ -1293,6 +1378,19 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                         .map_err(|e| e.to_string())?;
                 }
             }
+            // Issue #694, AC-4: one line when it gave up on the list or removed something;
+            // counts and the reason only, never an id or anything from the mail.
+            if gave_up.is_some() || removed > 0 {
+                tracing::warn!(
+                    looked,
+                    listed,
+                    read = read_count,
+                    removed,
+                    left,
+                    gave_up = gave_up.unwrap_or("no"),
+                    "mail recheck"
+                );
+            }
         }
     }
     Ok(report)
@@ -1303,7 +1401,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
 pub const MAIL_RECHECKS: usize = 20;
 
 /// The most pages the inbox search of one mail pull reads (issue #651); with more left, the
-/// pull reads no thread.
+/// list is not whole and each thread it did not list is read (issue #694).
 pub const MAIL_RECHECK_PAGES: u32 = 5;
 
 /// Whether a thread never waits for an answer (issue #653): its last sender and, when known,
