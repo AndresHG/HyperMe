@@ -4651,7 +4651,7 @@ function googleView() {
     }],
     privacy: {
       accounts: [{ title: 'Google · work', reads: [calendar, 'Mail: read your inbox'], approvals: 'Google may ask for your OK before HyperMe reads some of it.', notes: [EVENTS_NOTE] }],
-      where_it_goes: 'Calendar and mail content leaves this Mac only for your own language model provider.',
+      where_it_goes: 'Calendar and mail content leaves this Mac only for your own language model provider, under your key, and only when you ask: for a summary, a draft or an answer to your question.',
       kept: 'Events are kept from 1 day back to 7 days ahead.',
     },
     error: null,
