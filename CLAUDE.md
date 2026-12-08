@@ -105,7 +105,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 
 ## Current phase
 
-**0.1.0 released on 3 December 2026** (dictation, phases 1 and 2); the owner closed 0.1 on his daily use, and its open live checks moved to 0.2. Work now goes into 0.2 and 0.3 (`docs/RELEASES.md`).
+**0.2.0 released on 8 December 2026** (voice commands and the to-do list), after 0.1.0 on 3 December (dictation, phases 1 and 2); the owner closed both on his daily use. Work now goes into 0.3; the 0.2.1 fixes ship inside 0.3.0 (`docs/RELEASES.md`).
 
 0.3 is the default since #675 removed the 0.3 preview switch; 0.3.0 is being prepared, and there is no separate 0.2.1 (owner, 8 December 2026).
 
