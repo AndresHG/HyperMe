@@ -41,6 +41,11 @@ mute_while_dictating = true
 # Preferred microphones by name, first first. Each dictation uses the first one connected, else
 # the system default. Settings writes this list; empty is the system default.
 microphones = []
+# With Bluetooth headphones as the system's input and no microphone picked above, listen with the
+# Mac's own microphone: Bluetooth headphones start their microphone almost a second late and
+# switch your audio to call quality. A Mac with no usable microphone of its own (none, or the lid
+# closed) uses the headphones.
+built_in_mic_with_bluetooth = true
 
 [speech]
 # Streaming speech-to-text: a provider from the catalogue and one of its models. The catalogue

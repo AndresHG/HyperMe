@@ -44,6 +44,8 @@ pub struct Device {
     pub gaps: Vec<(Duration, Duration)>,
     /// From the first key-down: the device goes away, its streams get `Gone` and deliver no more.
     pub gone_at: Option<Duration>,
+    /// From the first key-down: the device connects (a headset put on); not listed before.
+    pub arrives_at: Option<Duration>,
 }
 
 /// How a late start shows on a `bluetooth` input (spec 671, section 7.2). Which one a real
@@ -83,6 +85,7 @@ impl Device {
             play_fails: 0,
             gaps: Vec::new(),
             gone_at: None,
+            arrives_at: None,
         }
     }
 
@@ -99,7 +102,9 @@ impl Device {
 
     /// A Bluetooth headset whose real audio starts `late` after `play` is called, in `shape`:
     /// #645 measured 194 to 439 ms from key-down to recording. Opens as `built_in`; 16 kHz mono
-    /// in 10 ms buffers. The shape and the delay are placeholders until slice 0's results file.
+    /// in 10 ms buffers. Slice 0 measured a real headset in the `Zeros` shape
+    /// (docs/results/2026-12-08-headset-start.md); `measured_headset` is that headset, and this
+    /// one stays for the tests that run every shape.
     pub fn bluetooth(shape: Late, late: Duration) -> Device {
         let mut device = Device {
             name: "headset".into(),
@@ -129,6 +134,9 @@ pub struct Scenario {
     pub default_changes: Vec<(Duration, usize)>,
     /// The cost of `inputs()` (2 to 8 ms, docs/results/2026-11-27-mic-choice-cost.md).
     pub list_takes: Duration,
+    /// The lid is closed (clamshell on an external display): the built-in input is still
+    /// listed, as on a Mac, but `lid_closed` says so (#645, AC-3).
+    pub lid_closed: bool,
 }
 
 impl Scenario {
@@ -139,6 +147,7 @@ impl Scenario {
             default: 0,
             default_changes: Vec::new(),
             list_takes: Duration::from_millis(5),
+            lid_closed: false,
         }
     }
 }
@@ -183,6 +192,7 @@ struct World {
     /// The first key-down, which a device going away and a change of default count from.
     epoch: AtomicU64,
     gone: Mutex<Vec<bool>>,
+    arrived: Mutex<Vec<bool>>,
     play_fails: Mutex<Vec<u32>>,
     kinds: Mutex<HashMap<usize, InputKind>>,
     jobs: Mutex<VecDeque<Job>>,
@@ -191,6 +201,10 @@ struct World {
     opens: AtomicU32,
     lists: AtomicU32,
     learns: AtomicU32,
+    /// What `watch` was given; told of each change of default and each device that goes away.
+    watchers: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
+    /// Which of the scenario's changes of default have happened.
+    changed: Mutex<Vec<bool>>,
 }
 
 /// One open stream. The policy owns it through `ReplayStream`; the world only looks at it, so a
@@ -285,11 +299,21 @@ impl World {
 enum Due {
     Buffer(Arc<Slot>),
     Gone(usize),
+    /// The scenario's change of default at this index happens.
+    DefaultChange(usize),
+    /// The input connects.
+    Arrives(usize),
 }
 
 impl ReplayBackend {
     pub fn new(scenario: Scenario) -> ReplayBackend {
         let count = scenario.inputs.len();
+        let changes = scenario.default_changes.len();
+        let arrived = scenario
+            .inputs
+            .iter()
+            .map(|d| d.arrives_at.is_none())
+            .collect();
         let play_fails = scenario.inputs.iter().map(|d| d.play_fails).collect();
         ReplayBackend {
             world: Arc::new(World {
@@ -299,6 +323,7 @@ impl ReplayBackend {
                 origin: AtomicU64::new(u64::MAX),
                 epoch: AtomicU64::new(u64::MAX),
                 gone: Mutex::new(vec![false; count]),
+                arrived: Mutex::new(arrived),
                 play_fails: Mutex::new(play_fails),
                 kinds: Mutex::default(),
                 jobs: Mutex::default(),
@@ -307,6 +332,8 @@ impl ReplayBackend {
                 opens: AtomicU32::new(0),
                 lists: AtomicU32::new(0),
                 learns: AtomicU32::new(0),
+                watchers: Mutex::default(),
+                changed: Mutex::new(vec![false; changes]),
             }),
         }
     }
@@ -406,6 +433,18 @@ impl ReplayBackend {
                     consider(origin + ns(at), Due::Gone(i));
                 }
             }
+            let arrived = lock(&world.arrived);
+            for (i, d) in world.scenario.inputs.iter().enumerate() {
+                if let (Some(at), false) = (d.arrives_at, arrived[i]) {
+                    consider(origin + ns(at), Due::Arrives(i));
+                }
+            }
+            let changed = lock(&world.changed);
+            for (i, &(at, _)) in world.scenario.default_changes.iter().enumerate() {
+                if !changed[i] {
+                    consider(origin + ns(at), Due::DefaultChange(i));
+                }
+            }
         }
         for slot in world.live() {
             if let Play::Playing { next_ns, .. } = *lock(&slot.play) {
@@ -427,6 +466,15 @@ impl ReplayBackend {
                     *lock(&slot.play) = Play::Dead;
                     (lock(&slot.on_error))(StreamError::Gone);
                 }
+                self.tell_watchers();
+            }
+            Due::DefaultChange(index) => {
+                lock(&world.changed)[index] = true;
+                self.tell_watchers();
+            }
+            Due::Arrives(device) => {
+                lock(&world.arrived)[device] = true;
+                self.tell_watchers();
             }
             Due::Buffer(slot) => {
                 let period = world.period_ns(slot.device);
@@ -454,6 +502,14 @@ impl ReplayBackend {
                 });
                 (lock(&slot.on_audio))(&samples);
             }
+        }
+    }
+
+    /// Tells each watcher on a job of its own, as the system's notification would on a thread.
+    fn tell_watchers(&self) {
+        for watcher in lock(&self.world.watchers).iter() {
+            let watcher = watcher.clone();
+            lock(&self.world.jobs).push_back(Box::new(move || watcher()));
         }
     }
 
@@ -505,7 +561,7 @@ impl InputBackend for ReplayBackend {
             .inputs
             .iter()
             .enumerate()
-            .filter(|&(i, _)| !gone[i])
+            .filter(|&(i, _)| !gone[i] && lock(&world.arrived)[i])
             .map(|(i, d)| Input {
                 name: d.name.clone(),
                 device: ReplayDevice(i),
@@ -572,6 +628,14 @@ impl InputBackend for ReplayBackend {
         Ok((stream, format))
     }
 
+    fn lid_closed(&self) -> bool {
+        self.world.scenario.lid_closed
+    }
+
+    fn watch(&self, changed: Arc<dyn Fn() + Send + Sync>) {
+        lock(&self.world.watchers).push(changed);
+    }
+
     fn clock(&self) -> Clock {
         let world = self.world.clone();
         Arc::new(move || world.now())
@@ -626,8 +690,8 @@ mod tests {
     use hyperme_core::traits::Microphone;
     use tokio::sync::mpsc;
 
-    use super::super::Capture;
     use super::super::clips::{Clip, heard, heard_for, lost_lead, repeats};
+    use super::super::{Capture, MicSettings};
     use super::*;
 
     const RATE: u32 = 24_000;
@@ -638,6 +702,8 @@ mod tests {
         mic: Capture<ReplayBackend>,
         events: mpsc::Receiver<Event>,
         air: Clip,
+        /// What Settings shares with the microphone (#645).
+        settings: MicSettings,
     }
 
     /// What one dictation delivered to the engine's channel.
@@ -656,12 +722,17 @@ mod tests {
             let (tx, events) = mpsc::channel(1024);
             let air = scenario.air.clone();
             let backend = ReplayBackend::new(scenario);
-            let mic = Capture::with_backend(backend.clone(), tx, RATE, Preference::new(preferred));
+            let settings = MicSettings {
+                preference: Preference::new(preferred),
+                ..MicSettings::default()
+            };
+            let mic = Capture::with_backend(backend.clone(), tx, RATE, settings.clone());
             Rig {
                 backend,
                 mic,
                 events,
                 air,
+                settings,
             }
         }
 
@@ -727,11 +798,12 @@ mod tests {
             let lead = lost_lead(&dictation.pcm, RATE, &rig.air).expect("placed on the air");
             assert!(lead < Duration::from_millis(150), "first sound at {lead:?}");
             let word = rig.air.word(1).unwrap();
-            // All of word 1 but the part spoken before the first sound.
+            // All of word 1 but the part spoken before the first sound, within the detector's
+            // 20 ms window.
             let heard = ms(heard_for(&dictation.pcm, RATE, 1));
             let cut = ms(lead).saturating_sub(u64::from(word.start_ms));
             assert!(
-                heard + 10 >= u64::from(word.length_ms) - cut,
+                heard + 20 >= u64::from(word.length_ms) - cut,
                 "word 1: {heard} of {} ms",
                 word.length_ms
             );
@@ -974,5 +1046,137 @@ mod tests {
         rig.dictate();
         assert_eq!(rig.backend.opens(), 2, "the new default was not built");
         assert_eq!(rig.backend.deliveries().last().unwrap().device, 1);
+    }
+
+    /// The inputs one dictation recorded from, in order of first buffer.
+    fn recorded_from(rig: &mut Rig) -> (Dictation, Vec<usize>) {
+        let before = rig.backend.deliveries().len();
+        let dictation = rig.dictate();
+        let mut devices: Vec<usize> = Vec::new();
+        for d in &rig.backend.deliveries()[before..] {
+            if !devices.contains(&d.device) {
+                devices.push(d.device);
+            }
+        }
+        (dictation, devices)
+    }
+
+    /// The Mac's own microphone (0) and the measured headset (1), the headset the default.
+    fn macbook_with_headset() -> Scenario {
+        let mut scenario = Scenario::new(
+            Clip::name_first(),
+            vec![Device::built_in(), Device::measured_headset()],
+        );
+        scenario.default = 1;
+        scenario
+    }
+
+    /// #645 AC-3: with the lid closed (clamshell on an external display) the built-in input is
+    /// still listed but never chosen: the headset records, late but not silent, and the later
+    /// words arrive.
+    #[test]
+    fn a_closed_lid_records_from_the_headset() {
+        let mut scenario = macbook_with_headset();
+        scenario.lid_closed = true;
+        let mut rig = Rig::prepared(scenario);
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, vec![1]);
+        let third = ms(heard_for(&dictation.pcm, RATE, 3));
+        assert!(third.abs_diff(300) <= 10, "word 3 {third} ms");
+        assert_eq!(rig.settings.last_used.get().as_deref(), Some("headset"));
+    }
+
+    /// #645 AC-6: turning the switch off gives today's behaviour from the next dictation, with
+    /// no restart, and on again gives the Mac's own microphone back. Settings is told which
+    /// microphone each dictation used.
+    #[test]
+    fn the_switch_applies_from_the_next_dictation() {
+        let mut rig = Rig::prepared(macbook_with_headset());
+        assert_eq!(recorded_from(&mut rig).1, vec![0]);
+        assert_eq!(rig.settings.last_used.get().as_deref(), Some("built-in"));
+        rig.settings.bluetooth.set(false);
+        assert_eq!(recorded_from(&mut rig).1, vec![1]);
+        assert_eq!(rig.settings.last_used.get().as_deref(), Some("headset"));
+        rig.settings.bluetooth.set(true);
+        assert_eq!(recorded_from(&mut rig).1, vec![0]);
+    }
+
+    /// #645 AC-5 at the policy: a headset the user put first in the order is used, the switch
+    /// on.
+    #[test]
+    fn a_preferred_headset_is_used() {
+        let mut rig = Rig::with_preference(macbook_with_headset(), vec!["headset".into()]);
+        assert!(rig.mic.prepare(true));
+        rig.backend.advance(Duration::from_secs(1));
+        assert_eq!(recorded_from(&mut rig).1, vec![1]);
+    }
+
+    /// #645 AC-7 and spec 671: a start never asks the system for a kind, so a headset whose
+    /// kind is not learnt yet is used as before (late, never silent). Without the launch-time
+    /// build nothing is learnt before the first start; the stop learns every input's kind and
+    /// starts the watch, and the next dictation is on the Mac's own microphone.
+    #[test]
+    fn a_headset_of_unknown_kind_is_used_until_it_is_learnt() {
+        let mut rig = Rig::new(macbook_with_headset());
+        let learns = rig.backend.learns();
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, vec![1]);
+        assert_eq!(rig.backend.learns(), learns, "the start asked the system");
+        assert!(
+            !heard(&dictation.pcm, RATE).is_empty(),
+            "a silent dictation"
+        );
+        rig.backend.advance(MS);
+        assert_eq!(recorded_from(&mut rig).1, vec![0]);
+    }
+
+    /// #645 AC-7: a headset that connects between dictations, and becomes the default, is known
+    /// by the next start through the watch, so that start is on the Mac's own microphone; when
+    /// it drops, the next start follows the default back. With the switch off it is followed
+    /// as the default, as before.
+    #[test]
+    fn a_headset_that_connects_between_dictations_is_followed() {
+        for on in [true, false] {
+            let mut headset = Device::measured_headset();
+            headset.arrives_at = Some(Duration::from_millis(2_000));
+            headset.gone_at = Some(Duration::from_millis(6_000));
+            let mut scenario = Scenario::new(Clip::name_first(), vec![Device::built_in(), headset]);
+            scenario.default_changes = vec![
+                (Duration::from_millis(2_000), 1),
+                (Duration::from_millis(6_000), 0),
+            ];
+            let mut rig = Rig::prepared(scenario);
+            rig.settings.bluetooth.set(on);
+            assert_eq!(recorded_from(&mut rig).1, vec![0], "before");
+            // The headset connects at 2 s, while no dictation runs.
+            rig.backend.advance(Duration::from_secs(1));
+            let (dictation, devices) = recorded_from(&mut rig);
+            assert_eq!(devices, vec![if on { 0 } else { 1 }], "switch on: {on}");
+            if on {
+                let lead = lost_lead(&dictation.pcm, RATE, &rig.air).unwrap();
+                assert!(lead < Duration::from_millis(150), "first sound at {lead:?}");
+            }
+            // It drops at 6 s.
+            rig.backend.advance(Duration::from_secs(3));
+            assert_eq!(recorded_from(&mut rig).1, vec![0], "after, switch on: {on}");
+        }
+    }
+
+    /// #645 AC-7: a dictation in progress is not switched mid-way. The headset connects and
+    /// becomes the default at 500 ms, inside the dictation; the dictation stays on the Mac's own
+    /// microphone, and with the switch off the next one is on the headset.
+    #[test]
+    fn a_dictation_is_not_switched_mid_way() {
+        let mut headset = Device::measured_headset();
+        headset.arrives_at = Some(Duration::from_millis(500));
+        let mut scenario = Scenario::new(Clip::name_first(), vec![Device::built_in(), headset]);
+        scenario.default_changes = vec![(Duration::from_millis(500), 1)];
+        let mut rig = Rig::prepared(scenario);
+        rig.settings.bluetooth.set(false);
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, vec![0]);
+        let words: Vec<usize> = heard(&dictation.pcm, RATE).iter().map(|h| h.word).collect();
+        assert_eq!(words, vec![1, 2, 3, 4]);
+        assert_eq!(recorded_from(&mut rig).1, vec![1]);
     }
 }

@@ -53,6 +53,10 @@ pub struct Dictation {
     /// #221, AC-2: preferred microphones by name, first first. Empty is the system default.
     #[serde(default)]
     pub microphones: Vec<String>,
+    /// #645, AC-6: with a Bluetooth input as the system default and no microphone picked, listen
+    /// with the Mac's own microphone. Optional: an older file takes the default, on.
+    #[serde(default = "yes")]
+    pub built_in_mic_with_bluetooth: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

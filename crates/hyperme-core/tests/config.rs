@@ -721,12 +721,26 @@ fn microphone_settings_load_from_an_older_file_and_save_into_it() {
     use hyperme_core::config::set_value;
     let older: String = DEFAULT_CONFIG
         .lines()
-        .filter(|l| !l.starts_with("microphones") && !l.starts_with("mute_while_dictating"))
+        .filter(|l| {
+            !l.starts_with("microphones")
+                && !l.starts_with("mute_while_dictating")
+                && !l.starts_with("built_in_mic_with_bluetooth")
+        })
         .map(|l| format!("{l}\n"))
         .collect();
     let config = parse(&older).unwrap();
     assert!(config.dictation.microphones.is_empty());
     assert!(config.dictation.mute_while_dictating);
+    // #645, AC-6: the Bluetooth switch is on by default, in an older file too.
+    assert!(config.dictation.built_in_mic_with_bluetooth);
+    assert!(
+        parse(DEFAULT_CONFIG)
+            .unwrap()
+            .dictation
+            .built_in_mic_with_bluetooth
+    );
+    let off = set_value(&older, "dictation", "built_in_mic_with_bluetooth", "false").unwrap();
+    assert!(!parse(&off).unwrap().dictation.built_in_mic_with_bluetooth);
 
     let text = set_value(
         &older,

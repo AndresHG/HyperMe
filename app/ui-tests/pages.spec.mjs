@@ -1117,6 +1117,27 @@ test('settings', async ({ page }) => {
   expect(layout).toEqual({ scrollTop: 0, mics: 2, inside: true });
 });
 
+// #645, AC-6: Settings → Microphone has the Bluetooth switch, on by default, with its hint, inside
+// General's card; switching it saves `[dictation] built_in_mic_with_bluetooth` and asks for no
+// restart. The microphone the last dictation used is shown.
+test('settings-microphone-bluetooth-switch', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const row = page.locator('#general .card-rows > .row[data-words^="bluetooth"]');
+  await expect(row).toContainText("With Bluetooth headphones, listen with the Mac's microphone");
+  await expect(row).toContainText(
+    'Bluetooth headphones start their microphone almost a second late and switch your audio to call quality.',
+  );
+  await expect(page.locator('#general')).toContainText('Last dictation used MacBook Pro Microphone.');
+  const box = row.locator('input[type="checkbox"]');
+  await expect(box).toBeChecked();
+  await expect(row).toHaveScreenshot('settings-microphone-bluetooth.png');
+  await box.uncheck();
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([{ section: 'dictation', key: 'built_in_mic_with_bluetooth', value: false }]);
+  await expect(page.locator('#banner')).toHaveCount(0);
+});
+
 // Spec 391, R-11 (#454): General has "Reset position", as the menu does, only with the native
 // bubble; its quiet button calls the same reset as the menu item.
 test('settings-general-reset-position-without-bubble', async ({ page }) => {

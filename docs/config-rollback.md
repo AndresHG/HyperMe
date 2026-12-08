@@ -8,6 +8,7 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | --- | --- | --- |
 | `[dictation]` | the line `command_hotkey = …` | set a command key (Settings → Shortcuts) or added one by hand |
 | `[dictation]` | the line `sheet_hotkey = …` | changed the quick-sheet shortcut (Settings → Shortcuts) or added one by hand |
+| `[dictation]` | the line `built_in_mic_with_bluetooth = …` | turned "With Bluetooth headphones, listen with the Mac's microphone" off or on (Settings → General) or added it by hand |
 | `[history]` | the lines `keep_chats = …`, `chats_retention_days = …` and `keep_usage = …` | changed Keep chats, how long chats are kept, or Keep usage stats (Settings → Privacy) |
 | `[preview]` | the whole section: the `[preview]` line, `v0_2 = …` and `v0_3 = …` | turned on the 0.2 preview (Settings → Advanced, until it was removed on 4 December 2026) or the 0.3 preview |
 | `[commands]` | the whole section, with every `[[commands.keywords]]` and `[commands.day]` block under it, including `off = …` | chose a Voice commands model or turned a tool off (Settings → AI models → Voice commands), or added command settings by hand |

@@ -75,8 +75,13 @@ export class Settings {
       await commands.settingsSet(section, key, value);
       this.error = '';
       // Provider settings reach the next dictation at once (R-8); the rest need a restart.
-      // So does muting while dictating (#221).
-      const live = section === 'speech' || section === 'cleanup' || section === 'commands' || key === 'mute_while_dictating';
+      // So do muting while dictating (#221) and the Bluetooth switch (#645).
+      const live =
+        section === 'speech' ||
+        section === 'cleanup' ||
+        section === 'commands' ||
+        key === 'mute_while_dictating' ||
+        key === 'built_in_mic_with_bluetooth';
       if (!live) this.banner = true;
     } catch (e) {
       // The view is read again first, so the refusal's message is the one left on screen

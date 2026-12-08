@@ -10,7 +10,11 @@
 //!
 //! Which device (#221): the first of the user's preferred microphones that is connected, else
 //! the system default (`hyperme_core::microphones::pick`). With no preference, start costs what
-//! it did before: no device list is read. When the device in use goes away mid-dictation, the
+//! it did before: no device list is read. With "With Bluetooth headphones, listen with the Mac's
+//! microphone" on (#645, the default), a Bluetooth default gives way to the Mac's own microphone
+//! when it is usable (`hyperme_core::microphones::choose`): a headset starts almost a second
+//! late. The kinds of the inputs are learnt off key-down (at launch, when the system's inputs
+//! change, after a stop), so a start decides from the cache. When the device in use goes away mid-dictation, the
 //! stream's error callback starts a short-lived thread that moves capture to the next choice,
 //! and the dictation goes on (AC-4). Nothing polls: idle CPU stays at zero.
 //!
@@ -26,7 +30,9 @@ use std::time::Duration;
 
 use hyperme_core::audio::{Framer, Resampler, frame_samples, mix_to_mono};
 use hyperme_core::dictation::Event;
-use hyperme_core::microphones::{Preference, pick};
+use hyperme_core::microphones::{
+    BuiltInWithBluetooth, Choice, Inputs, LastUsed, Preference, choose,
+};
 use hyperme_core::traits::{Error, ErrorKind, Microphone};
 use tokio::sync::mpsc;
 
@@ -45,6 +51,15 @@ pub use self::cpal::{CpalBackend, microphones, warm_up};
 /// The capture policy over the system's input through `cpal`: the microphone the app uses.
 pub type CpalMicrophone = Capture<CpalBackend>;
 
+/// What the capture policy shares with Settings, each read at the next start: the preferred
+/// order (#221), the Bluetooth switch, and the name of the microphone last used (#645).
+#[derive(Debug, Clone, Default)]
+pub struct MicSettings {
+    pub preference: Preference,
+    pub bluetooth: BuiltInWithBluetooth,
+    pub last_used: LastUsed,
+}
+
 /// The chosen microphone, delivering frames at `rate` to the state machine.
 pub struct Capture<B: InputBackend> {
     core: Arc<Core<B>>,
@@ -56,7 +71,9 @@ struct Core<B: InputBackend> {
     clock: Clock,
     events: mpsc::Sender<Event>,
     rate: u32,
-    preference: Preference,
+    settings: MicSettings,
+    /// Whether `watch` was called (once per policy).
+    watching: AtomicBool,
     state: Mutex<State<B>>,
 }
 
@@ -126,7 +143,16 @@ impl CpalMicrophone {
 
     /// As `new`, with the user's preferred microphones, which Settings may change at any time.
     pub fn with_preference(events: mpsc::Sender<Event>, rate: u32, preference: Preference) -> Self {
-        Capture::with_backend(CpalBackend::default(), events, rate, preference)
+        let settings = MicSettings {
+            preference,
+            ..MicSettings::default()
+        };
+        Self::with_settings(events, rate, settings)
+    }
+
+    /// As `new`, with everything Settings may change at any time.
+    pub fn with_settings(events: mpsc::Sender<Event>, rate: u32, settings: MicSettings) -> Self {
+        Capture::with_backend(CpalBackend::default(), events, rate, settings)
     }
 }
 
@@ -136,7 +162,7 @@ impl<B: InputBackend> Capture<B> {
         backend: B,
         events: mpsc::Sender<Event>,
         rate: u32,
-        preference: Preference,
+        settings: MicSettings,
     ) -> Self {
         Capture {
             core: Arc::new(Core {
@@ -144,7 +170,8 @@ impl<B: InputBackend> Capture<B> {
                 backend,
                 events,
                 rate,
-                preference,
+                settings,
+                watching: AtomicBool::new(false),
                 state: Mutex::new(State {
                     stream: None,
                     recording: false,
@@ -167,14 +194,18 @@ impl<B: InputBackend> Capture<B> {
         self.core.backend.spawn(
             "hyperme-mic-prepare",
             Box::new(move || {
+                // #645: the kinds first, holding no lock, so the choice below and every start
+                // decide from the cache; then the system tells of new inputs.
+                core.learn_unknown();
+                core.watch();
                 // Under the lock, so a key-down meanwhile waits for this build and reuses it.
                 let mut state = core.lock();
                 if state.stream.is_some() || state.recording {
                     return;
                 }
                 let built = core
-                    .choose(&core.preference.get(), None)
-                    .and_then(|d| core.build(&d));
+                    .choose(&core.settings.preference.get(), None, None)
+                    .and_then(|(d, _)| core.build(&d));
                 let prepared = match built {
                     Ok(built) => {
                         let device = (built.device.clone(), built.id.clone());
@@ -213,38 +244,104 @@ impl<B: InputBackend> Core<B> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The device a dictation uses: the first connected preference, else the system default.
-    /// `failed` is a device that just went away and may still be listed for a moment.
-    fn choose(&self, preferred: &[String], failed: Option<&str>) -> Result<B::Device, Error> {
-        let mut listed: Option<Vec<Input<B::Device>>> = None;
-        if !preferred.is_empty() || failed.is_some() {
-            let inputs = self.backend.inputs();
-            let names: Vec<String> = inputs.iter().map(|input| input.name.clone()).collect();
-            if let Some(index) = pick(preferred, &names, failed) {
-                return Ok(inputs
-                    .into_iter()
-                    .nth(index)
+    /// The device a dictation uses (`hyperme_core::microphones::choose`), and whether it is the
+    /// Mac's own microphone in place of a Bluetooth default. `failed` is a device that just went
+    /// away and may still be listed for a moment; `current` is the healthy stream a start may
+    /// reuse, so a start on the built-in microphone needs no device list to find it again.
+    fn choose(
+        &self,
+        preferred: &[String],
+        failed: Option<&str>,
+        current: Option<&Built<B>>,
+    ) -> Result<(B::Device, bool), Error> {
+        let mut facts = Facts {
+            backend: &self.backend,
+            listed: None,
+            default: None,
+            current: current
+                .filter(|built| self.kind_of(built.id.as_ref()) == Some(InputKind::BuiltIn))
+                .map(|built| (built.name.clone(), built.device.clone())),
+        };
+        let on = self.settings.bluetooth.is_on();
+        match choose(preferred, failed, on, &mut facts) {
+            Choice::Listed(index) => Ok((
+                facts
+                    .list()
+                    .get(index)
                     .expect("index from the same list")
-                    .device);
-            }
-            listed = Some(inputs);
+                    .device
+                    .clone(),
+                false,
+            )),
+            Choice::BuiltIn => match facts.built_in(failed) {
+                Some(device) => Ok((device, true)),
+                None => Ok((self.default(&mut facts, failed)?, false)),
+            },
+            Choice::Default => Ok((self.default(&mut facts, failed)?, false)),
         }
-        let default = self
-            .backend
-            .default_input()
+    }
+
+    /// The system default, or with `failed` still the default, any other input.
+    fn default(&self, facts: &mut Facts<'_, B>, failed: Option<&str>) -> Result<B::Device, Error> {
+        let default = facts
+            .default()
             .ok_or_else(|| device_error("no microphone found"))?;
         match failed {
             Some(failed) if self.backend.name(&default) == failed => {
                 // The default has not moved off the device that went away yet: any other input.
-                listed
-                    .unwrap_or_default()
-                    .into_iter()
+                facts
+                    .list()
+                    .iter()
                     .find(|input| input.name != failed)
-                    .map(|input| input.device)
+                    .map(|input| input.device.clone())
                     .ok_or_else(|| device_error("no other microphone found"))
             }
             _ => Ok(default),
         }
+    }
+
+    /// A stream on the system default, for a dictation whose built-in microphone failed.
+    fn build_default(self: &Arc<Self>) -> Result<Built<B>, Error> {
+        let mut facts = Facts {
+            backend: &self.backend,
+            listed: None,
+            default: None,
+            current: None,
+        };
+        let device = self.default(&mut facts, None)?;
+        self.build(&device)
+    }
+
+    fn kind_of(&self, id: Option<&B::Id>) -> Option<InputKind> {
+        id.and_then(|id| self.backend.kind(id))
+    }
+
+    /// Asks the system for the kind of every input not learnt yet. Off key-down only, holding no
+    /// lock of the policy's (spec 671: a start never asks).
+    fn learn_unknown(&self) {
+        for input in self.backend.inputs() {
+            if self
+                .backend
+                .id(&input.device)
+                .is_some_and(|id| self.backend.kind(&id).is_none())
+            {
+                self.backend.learn(&input.device);
+            }
+        }
+    }
+
+    /// From now on, a change of the system's inputs learns the new ones' kinds, so a headset
+    /// that connects between dictations is known at the next start (#645, AC-7). Once.
+    fn watch(self: &Arc<Self>) {
+        if self.watching.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let core = Arc::downgrade(self);
+        self.backend.watch(Arc::new(move || {
+            if let Some(core) = core.upgrade() {
+                core.learn_unknown();
+            }
+        }));
     }
 
     fn build(self: &Arc<Self>, device: &B::Device) -> Result<Built<B>, Error> {
@@ -318,8 +415,8 @@ impl<B: InputBackend> Core<B> {
             }
             let Some(old) = failed.as_deref() else { return };
             let next = self
-                .choose(&self.preference.get(), gone.then_some(old))
-                .and_then(|device| self.build(&device))
+                .choose(&self.settings.preference.get(), gone.then_some(old), None)
+                .and_then(|(device, _)| self.build(&device))
                 .and_then(|built| match built.stream.play() {
                     Ok(()) => Ok(built),
                     Err(e) => Err(device_error(format!("could not start the microphone: {e}"))),
@@ -328,6 +425,7 @@ impl<B: InputBackend> Core<B> {
                 Ok(built) => {
                     // Device names are not dictation content, so they are safe to log.
                     tracing::warn!("microphone: {old} stopped; recording from {}", built.name);
+                    self.settings.last_used.set(built.name.clone());
                     state.stream = Some(built);
                     return;
                 }
@@ -338,6 +436,71 @@ impl<B: InputBackend> Core<B> {
                 }
             }
         }
+    }
+}
+
+/// What `choose` asks of the system, each read at most once per choice.
+struct Facts<'a, B: InputBackend> {
+    backend: &'a B,
+    listed: Option<Vec<Input<B::Device>>>,
+    default: Option<Option<B::Device>>,
+    /// The stream a start may reuse, when it is on the Mac's own microphone: its name and device.
+    current: Option<(String, B::Device)>,
+}
+
+impl<B: InputBackend> Facts<'_, B> {
+    fn list(&mut self) -> &[Input<B::Device>] {
+        self.listed.get_or_insert_with(|| self.backend.inputs())
+    }
+
+    fn default(&mut self) -> Option<B::Device> {
+        self.default
+            .get_or_insert_with(|| self.backend.default_input())
+            .clone()
+    }
+
+    fn is(&self, device: &B::Device, kind: InputKind) -> bool {
+        self.backend
+            .id(device)
+            .is_some_and(|id| self.backend.kind(&id) == Some(kind))
+    }
+
+    /// The Mac's own microphone other than `except`, known by its learnt kind: the stream in
+    /// use when it is on it, so no device list is read; else from the list.
+    fn built_in(&mut self, except: Option<&str>) -> Option<B::Device> {
+        if let Some((name, device)) = &self.current
+            && Some(name.as_str()) != except
+        {
+            return Some(device.clone());
+        }
+        let listed = self.listed.get_or_insert_with(|| self.backend.inputs());
+        let found = listed
+            .iter()
+            .filter(|input| Some(input.name.as_str()) != except)
+            .map(|input| input.device.clone())
+            .collect::<Vec<_>>();
+        found
+            .into_iter()
+            .find(|device| self.is(device, InputKind::BuiltIn))
+    }
+}
+
+impl<B: InputBackend> Inputs for Facts<'_, B> {
+    fn names(&mut self) -> Vec<String> {
+        self.list().iter().map(|input| input.name.clone()).collect()
+    }
+
+    fn default_is_bluetooth(&mut self) -> bool {
+        self.default()
+            .is_some_and(|device| self.is(&device, InputKind::Bluetooth))
+    }
+
+    fn lid_closed(&mut self) -> bool {
+        self.backend.lid_closed()
+    }
+
+    fn has_built_in(&mut self, except: Option<&str>) -> bool {
+        self.built_in(except).is_some()
     }
 }
 
@@ -404,7 +567,7 @@ impl<B: InputBackend> Microphone for Capture<B> {
         // under the lock would delay the start it measures (review of #459).
         let core = &self.core;
         let entered = (core.clock)();
-        let preferred = core.preference.get();
+        let preferred = core.settings.preference.get();
         let mut state = core.lock();
         let healthy = |built: &&Built<B>| !built.shared.broken.load(Ordering::SeqCst);
         // Listing the devices costs 2 to 8 ms (docs/results/2026-11-27-mic-choice-cost.md), so
@@ -415,15 +578,28 @@ impl<B: InputBackend> Microphone for Capture<B> {
             .filter(healthy)
             .is_some_and(|built| preferred.first() == Some(&built.name));
         let mut fresh = false;
+        // #645: the Mac's own microphone in place of a Bluetooth default. If it cannot start,
+        // this dictation falls back to the default: late, but never silent.
+        let mut redirected = false;
         if !on_first {
-            let device = core.choose(&preferred, None)?;
+            let (device, built_in) =
+                core.choose(&preferred, None, state.stream.as_ref().filter(healthy))?;
+            redirected = built_in;
             let reusable =
                 state.stream.as_ref().filter(healthy).is_some_and(|built| {
                     built.id.is_some() && built.id == core.backend.id(&device)
                 });
             if !reusable {
                 state.stream = None;
-                state.stream = Some(core.build(&device)?);
+                state.stream = Some(match core.build(&device) {
+                    Ok(built) => built,
+                    Err(e) if redirected => {
+                        tracing::warn!("microphone: the Mac's own did not open: {}", e.message);
+                        redirected = false;
+                        core.build_default()?
+                    }
+                    Err(e) => return Err(e),
+                });
                 fresh = true;
             }
         }
@@ -432,15 +608,29 @@ impl<B: InputBackend> Microphone for Capture<B> {
             built.shared.reset.store(true, Ordering::SeqCst);
         }
         let playing = (core.clock)();
-        let result = play_or_rebuild(&mut state.stream, fresh, || {
-            core.choose(&preferred, None)
-                .and_then(|device| core.build(&device))
+        let mut result = play_or_rebuild(&mut state.stream, fresh, || {
+            core.choose(&preferred, None, None)
+                .and_then(|(device, _)| core.build(&device))
         });
+        if let (Err(e), true) = (&result, redirected) {
+            tracing::warn!("microphone: the Mac's own did not start: {}", e.message);
+            state.stream = None;
+            result = core.build_default().and_then(|built| {
+                let slot = &mut state.stream;
+                *slot = Some(built);
+                play_or_rebuild(slot, true, || Err(device_error("not rebuilt")))
+            });
+        }
         let started = (core.clock)();
+        let mut used = None;
         if result.is_ok() {
             state.recording = true;
+            used = state.stream.as_ref().map(|built| built.name.clone());
         }
         drop(state);
+        if let Some(name) = used {
+            core.settings.last_used.set(name);
+        }
         perf::mark_at("mic start", entered);
         perf::mark_at("mic play", playing);
         perf::mark_at("mic started", started);
@@ -463,28 +653,28 @@ impl<B: InputBackend> Microphone for Capture<B> {
             state.stream = None;
         }
         // Spec 671: an input whose kind is not known yet is asked about once, by a job that
-        // holds no lock, so neither this stop nor the next start waits for the system.
-        let unknown = state
-            .stream
-            .as_ref()
-            .filter(|built| {
-                built
-                    .id
-                    .as_ref()
-                    .is_some_and(|id| core.backend.kind(id).is_none())
-            })
-            .map(|built| built.device.clone());
+        // holds no lock, so neither this stop nor the next start waits for the system. With it,
+        // the other inputs' kinds, and the watch if launch did not start it (#645).
+        let unknown = state.stream.as_ref().is_some_and(|built| {
+            built
+                .id
+                .as_ref()
+                .is_some_and(|id| core.backend.kind(id).is_none())
+        }) || !core.watching.load(Ordering::SeqCst);
         drop(state);
         // After the pause and outside the lock (review of #459).
         if let Some((arrived, sampled)) = first {
             perf::mark_at("first buffer", arrived);
             perf::mark_at("first sample", sampled);
         }
-        if let Some(device) = unknown {
+        if unknown {
             let learner = core.clone();
             core.backend.spawn(
                 "hyperme-mic-learn",
-                Box::new(move || learner.backend.learn(&device)),
+                Box::new(move || {
+                    learner.learn_unknown();
+                    learner.watch();
+                }),
             );
         }
     }

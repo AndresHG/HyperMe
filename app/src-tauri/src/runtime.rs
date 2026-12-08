@@ -14,7 +14,7 @@ use hyperme_core::dictation::{
 };
 use hyperme_core::dictionary::Dictionary;
 use hyperme_core::fallback::FallbackStreak;
-use hyperme_core::microphones::{MuteSettings, Muting, Preference};
+use hyperme_core::microphones::{MuteSettings, Muting};
 use hyperme_core::trace::{self, TimingSink, TraceSink};
 use hyperme_core::traits::{
     DictationId, Error, ErrorKind, History, Inserter, TimingLine, TimingLog,
@@ -102,8 +102,9 @@ struct Shared {
     command_pending: Option<(crate::voice_commands::Step, Option<pill::CommandView>)>,
     /// The voice-command models, built once per provider change on the cleanup host (spec 27).
     command_models: Option<Arc<any::CommandModels>>,
-    /// The preferred microphones, which Settings changes for the next dictation (#221).
-    microphones: Preference,
+    /// The preferred microphones (#221), the Bluetooth switch and the microphone last used
+    /// (#645), which Settings changes or reads; a change reaches the next dictation.
+    microphones: hyperme_platform::microphone::MicSettings,
     /// "Mute audio while dictating", which Settings changes for the next dictation (#221).
     mute: MuteSettings,
     /// The quick sheet's keys while it is open (spec 391, R-25): dropped when any other view
@@ -304,7 +305,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         command_pending: None,
         command_models: None,
         edited: None,
-        microphones: Preference::default(),
+        microphones: Default::default(),
         mute: MuteSettings::new(true),
         sheet_keys: CardKeys::new(MacCardKeyTap),
         sheet_touched: Instant::now(),
@@ -444,7 +445,12 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         let shared = lock(app);
         (shared.microphones.clone(), shared.mute.clone())
     };
-    microphones.set(config.dictation.microphones.clone());
+    microphones
+        .preference
+        .set(config.dictation.microphones.clone());
+    microphones
+        .bluetooth
+        .set(config.dictation.built_in_mic_with_bluetooth);
     mute.set(config.dictation.mute_while_dictating);
     // The mute waits for the start sound, so the user still hears it (#221, AC-7).
     let mute_delay = if config.dictation.sounds {
@@ -452,7 +458,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     } else {
         Duration::ZERO
     };
-    let mic = CpalMicrophone::with_preference(mic_tx, SAMPLE_RATE, microphones);
+    let mic = CpalMicrophone::with_settings(mic_tx, SAMPLE_RATE, microphones);
     // The first dictation would otherwise build the stream on key-down (#441); only with the
     // permission granted, so a launch never prompts.
     mic.prepare(hyperme_platform::permissions::microphone().granted());
@@ -637,7 +643,18 @@ async fn perf_taps(events: mpsc::Sender<Event>, taps: u32) {
 
 /// The preferred microphones, from Settings, for the next dictation (#221, AC-2).
 pub fn set_microphones(app: &AppHandle, names: Vec<String>) {
-    lock(app).microphones.set(names);
+    lock(app).microphones.preference.set(names);
+}
+
+/// "With Bluetooth headphones, listen with the Mac's microphone", from Settings, for the next
+/// dictation (#645, AC-6).
+pub fn set_built_in_with_bluetooth(app: &AppHandle, on: bool) {
+    lock(app).microphones.bluetooth.set(on);
+}
+
+/// The microphone the last dictation recorded from, for Settings (#645, AC-6).
+pub fn last_microphone(app: &AppHandle) -> Option<String> {
+    lock(app).microphones.last_used.get()
 }
 
 /// "Mute audio while dictating", from Settings, for the next dictation (#221, AC-7).

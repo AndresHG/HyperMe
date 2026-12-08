@@ -1220,6 +1220,8 @@ export type ConfigView_Deserialize = {
 	sounds: boolean,
 	show_while_idle: boolean,
 	mute_while_dictating: boolean,
+	/**  #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone". */
+	built_in_mic_with_bluetooth: boolean,
 	speech_provider: string,
 	speech_model: string,
 	speech_endpoint: string,
@@ -1260,6 +1262,8 @@ export type ConfigView_Serialize = {
 	sounds: boolean,
 	show_while_idle: boolean,
 	mute_while_dictating: boolean,
+	/**  #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone". */
+	built_in_mic_with_bluetooth: boolean,
 	speech_provider: string,
 	speech_model: string,
 	speech_endpoint: string,
@@ -2339,6 +2343,11 @@ export type MicrophoneView = {
 export type MicrophonesView = {
 	ordered: boolean,
 	microphones: MicrophoneView[],
+	/**
+	 *  The microphone the last dictation recorded from since launch; empty before one (#645,
+	 *  AC-6).
+	 */
+	last_used: string,
 };
 
 /**  A model menu for the page: the models, and one line when the listing failed. */
