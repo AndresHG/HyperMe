@@ -93,8 +93,9 @@ switch is on (R-1).
   thread read for each to-do that search does not list, at most 20 per check; the rest wait for
   the next check. A thread still waiting whose to-do is already closed is checked the same way.
   The search follows the next-page token up to 5 pages, with no page size of its own; when pages
-  remain after 5, when it fails, holds threads back for approval, or answers without its list,
-  that check reads no thread, since an incomplete list must never close a to-do. (Owner, by
+  remain after 5, when it fails, holds threads back for approval, or answers in another shape,
+  that check reads no thread, since an incomplete list must never close a to-do. An answer with
+  no thread list and nothing held back is an empty inbox (inbox zero), and its to-dos are read. (Owner, by
   button, 8 December 2026: "Yes, within 30 minutes"; issue #651.)
 - R-4. Each item shall show the sender's display name, the subject, Gmail's preview line and the
   time of the last message, as plain text, and two buttons: **Reply** and **Draft**.

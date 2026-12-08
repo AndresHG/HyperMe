@@ -144,9 +144,10 @@ search = { query = "in:inbox newer_than:14d {words}" }
 # way it leaves "waiting for you". Anything unclear or failed leaves it for a later pull.
 recheck = { query = "in:inbox newer_than:{days}d", view = "THREAD_VIEW_METADATA_ONLY" }
 # That search reads every page nextPageToken leads to, up to 5. With more pages left, threads
-# held back for approval (omittedContent), or an answer without its list, it reads no thread
-# that pull. No pageSize is sent: neither the server's default nor its maximum is verified, and
-# a bad value would fail every search. Only this search pages; the inbox pull above reads one.
+# held back for approval (omittedContent), or an answer in another shape, it reads no thread
+# that pull; an answer without its list and nothing held back is an empty inbox. No pageSize is
+# sent: neither the server's default nor its maximum is verified, and a bad value would fail
+# every search. Only this search pages; the inbox pull above reads one.
 cursor = { arg = "pageToken", next = "nextPageToken" }
 inbox_label = "INBOX"
 gone_labels = ["TRASH"]

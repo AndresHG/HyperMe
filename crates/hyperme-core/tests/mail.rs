@@ -987,14 +987,14 @@ async fn more_pages_than_the_cap_read_nothing() {
     assert_eq!(task_of(&tasks, "archived").await.status, Status::Open);
 }
 
-/// Issue #651, AC-2 and AC-3: an inbox search that fails, answers without its list, or holds
+/// Issue #651, AC-2 and AC-3: an inbox search that fails, answers in another shape, or holds
 /// threads back for approval reads no thread and leaves every to-do and row as it was; the pull
 /// still succeeds.
 #[tokio::test]
 async fn a_failed_or_partial_inbox_search_reads_nothing() {
     let answers = [
         Err(SyncError::Failed("connection reset".to_owned())),
-        Ok(json!({ "resultCountEstimate": 0 })),
+        Ok(json!("not an answer")),
         Ok(json!({ "threads": [{ "id": "listed" }],
                    "omittedContent": [{ "reason": "DATA_PROTECTION_POLICY" }] })),
     ];
@@ -1098,4 +1098,21 @@ async fn a_no_reply_reminder_in_a_persons_thread_keeps_its_todo() {
 
     assert_eq!(task_of(&tasks, "t1").await.status, Status::Open);
     assert_eq!(sync::waiting(&store, now()).unwrap().len(), 1);
+}
+
+/// Issue #651, AC-2: at inbox zero Google's answer leaves the empty list out; with nothing held
+/// back that is an empty inbox, so an archived thread's to-do is completed on the next check.
+#[tokio::test]
+async fn at_inbox_zero_an_archived_todo_is_completed() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    mirrored(&tasks, "t1", "Reply: t1").await;
+    gmail.answer("t1", Ok(thread("t1", "Old", &["IMPORTANT"], &[])));
+    *gmail.inbox_answer.lock().unwrap() = Some(Ok(json!({ "resultCountEstimate": 0 })));
+
+    check(&gmail, &store, &tasks).await;
+
+    assert_eq!(gmail.reads(), ["t1"]);
+    assert_eq!(task_of(&tasks, "t1").await.status, Status::Done);
 }
