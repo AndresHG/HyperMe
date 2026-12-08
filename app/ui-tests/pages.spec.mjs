@@ -4761,7 +4761,7 @@ test('home-today-reply', async ({ page }) => {
 // and fades without moving anything. Drop sends the Draft's serial. With To empty the panel says
 // so and Save is refused. Invented data.
 const draftPanel = (over = {}, draft = {}) => ({
-  kind: 'command', serial: 4, step: 'confirm', title: 'New draft in Google · personal', lines: [], options: [],
+  kind: 'command', serial: 4, step: 'confirm', title: 'Reply to Alex Rivera', lines: [], options: [],
   main: 'Save draft', second: null, attention: null, similar: [], note: null, sheet_frame: true, working: null, tone: 'plain',
   draft: {
     account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
@@ -4783,7 +4783,7 @@ test('pill-draft-panel', async ({ page }) => {
   await expect(panel).toBeVisible();
   // D-2: the old card is not drawn for a Draft.
   await expect(page.locator('#card')).toHaveCount(0);
-  await expect(panel.locator('header h1')).toHaveText('New draft in Google · personal');
+  await expect(panel.locator('header h1')).toHaveText('Reply to Alex Rivera');
   await expect(panel.locator('header .account')).toHaveText('Google · personal');
   await expect(panel.locator('mark')).toHaveText('[date]');
   // Answer 8: the mark sits in its own block, outside the scrolling text.
