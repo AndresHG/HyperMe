@@ -3328,6 +3328,8 @@ test('dictionary-more', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(row.getByRole('button', { name: 'centrix', exact: true })).toBeVisible();
   await expect(row.locator('.dict-item:visible')).toHaveCount(10);
+  // The whole page with every misspelling showing, before a menu opens over them.
+  expect(await layoutProblems(page)).toEqual([]);
   // Tab walks every misspelling, then Less (Option-Tab: WebKit on a Mac tabs to buttons with
   // it, or with Tab once Full Keyboard Access is on).
   await row.getByRole('button', { name: 'zen trix', exact: true }).focus();
@@ -3342,7 +3344,9 @@ test('dictionary-more', async ({ page }) => {
   await expect(row.getByRole('button', { name: 'centrix', exact: true })).toHaveAttribute('aria-expanded', 'true');
   // WCAG 2.5.3: the names hold the visible text.
   await expect(row.getByRole('button', { name: 'Less for Zentrix' })).toHaveText('Less');
-  expect(await layoutProblems(page)).toEqual([]);
+  // The open menu lies over the misspellings below it, so only its own text is checked here;
+  // the page's was checked above, before it opened.
+  expect(await layoutProblems(page, '[role="menu"]')).toEqual([]);
 });
 
 // AC-3: edit one misspelling; it keeps its place and the others stay.
