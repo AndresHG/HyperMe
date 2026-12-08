@@ -994,9 +994,10 @@ pub struct MailReport {
 /// Runs a mail pull for one account (G-5, R-26, R-27): calls the search with the pull's
 /// arguments, caches the threads' metadata, applies retention, and, when the pull mirrors,
 /// upserts a task for each thread to answer and marks it done once the account has answered.
-/// Open tasks whose thread the search did not return are read now and then with the thread
-/// read, to fix their title or close them (issue #608); bodies are read in memory only and
-/// never stored.
+/// Open tasks whose thread the search did not return are resolved at every pull with one
+/// ids-only inbox search and a thread read for each one it does not list, to fix their title or
+/// close them (issues #608, #651); bodies are read in memory only and never stored. A thread
+/// from a no-reply sender never waits and drops its open task (issue #653).
 pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     caller: &C,
     store: &dyn MailStore,
@@ -1048,7 +1049,24 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             arrived_day: local_day(now, zone),
             check_date: false,
         };
+        let open = tasks.open().await.map_err(|e| e.to_string())?;
         for thread in &threads {
+            // Issue #653, AC-3: a no-reply sender never waits; its open to-do is dropped.
+            if no_reply(pull, &thread.sender) {
+                let task = open.iter().find(|task| {
+                    matches!(&task.source, Source::Mirror { name, account: owner, reference, .. }
+                        if *name == pull.server
+                            && owner.as_deref() == Some(account)
+                            && *reference == thread.id)
+                });
+                if let Some(task) = task {
+                    tasks
+                        .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                continue;
+            }
             let was_waiting = before.iter().any(|b| b.id == thread.id && b.to_answer);
             if !thread.to_answer && !was_waiting {
                 continue;
@@ -1071,19 +1089,14 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             }
         }
 
-        // Issue #608: open tasks whose thread the search did not return keep whatever title
-        // they were saved with. Each is read in one slot out of MAIL_RECHECK_SLOTS (about once
-        // every 8.5 hours), at most MAIL_RECHECKS per pull, never one the search returned.
+        // Issue #651: every open task whose thread the search did not return is resolved at
+        // each pull: one ids-only search of the inbox back to the oldest of them keeps those
+        // still there; each of the others, at most MAIL_RECHECKS, is read (issue #608).
         if let (Some(inbox), Some(tool), Some(read)) =
             (&pull.inbox_label, &pull.body_tool, &pull.thread)
+            && !pull.recheck.is_empty()
         {
-            let run = at_ms / (i64::from(SYNC_EVERY_MINUTES) * 60_000);
-            let slot = usize::try_from(run.rem_euclid(MAIL_RECHECK_SLOTS as i64)).unwrap_or(0);
-            let cycle = usize::try_from(run.div_euclid(MAIL_RECHECK_SLOTS as i64)).unwrap_or(0);
-            let mut missing: Vec<(crate::tasks::TaskId, String)> = tasks
-                .open()
-                .await
-                .map_err(|e| e.to_string())?
+            let mut missing: Vec<(crate::tasks::TaskId, String, i64)> = open
                 .into_iter()
                 .filter_map(|task| match task.source {
                     Source::Mirror {
@@ -1093,22 +1106,59 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                         ..
                     } if name == pull.server
                         && owner.as_deref() == Some(account)
-                        && recheck_slot(&reference) == slot
                         && !threads.iter().any(|t| t.id == reference) =>
                     {
-                        Some((task.id, reference))
+                        Some((task.id, reference, task.created_at))
                     }
                     _ => None,
                 })
                 .collect();
-            // More than the cap in one slot: each cycle starts further along, so none waits
-            // for good.
+            if missing.is_empty() {
+                return Ok(report);
+            }
+            // A task was saved when its thread had a message within the last 7 days.
+            let oldest = missing.iter().map(|m| m.2).min().unwrap_or(at_ms);
+            let day_ms = 86_400_000;
+            let days = ((at_ms - oldest).max(0) + day_ms - 1) / day_ms + ANSWER_WINDOW.whole_days();
+            let args: Map<String, Value> = pull
+                .args
+                .iter()
+                .chain(&pull.recheck)
+                .map(|(key, value)| {
+                    let value = match value {
+                        Value::String(text) => {
+                            Value::String(text.replace("{days}", &days.to_string()))
+                        }
+                        other => other.clone(),
+                    };
+                    (key.clone(), value)
+                })
+                .collect();
+            let in_inbox: Vec<String> = match caller
+                .call(&pull.server, &pull.tool, Value::Object(args))
+                .await
+            {
+                Ok(answer) => match items(&answer, pull) {
+                    Ok(listed) => listed
+                        .iter()
+                        .filter_map(|item| text_at(item, &pull.fields, "id"))
+                        .collect(),
+                    Err(_) => return Ok(report),
+                },
+                Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
+                Err(_) => return Ok(report),
+            };
+            missing.retain(|(_, reference, _)| !in_inbox.contains(reference));
+            // More than the cap: each pull starts further along, so none waits for good.
             missing.sort_by(|a, b| a.1.cmp(&b.1));
-            let start = cycle.wrapping_mul(MAIL_RECHECKS) % missing.len().max(1);
+            let run = at_ms / (i64::from(SYNC_EVERY_MINUTES) * 60_000);
+            let start = (run * MAIL_RECHECKS as i64).rem_euclid(missing.len().max(1) as i64);
+            let start = usize::try_from(start).unwrap_or(0);
             missing.rotate_left(start);
             missing.truncate(MAIL_RECHECKS);
+            let cached = store.all(Some(account))?;
             let arg = pull.body_arg.as_deref().unwrap_or("id");
-            for (task_id, reference) in &missing {
+            for (task_id, reference, _) in &missing {
                 let mut args: Map<String, Value> = read
                     .args
                     .iter()
@@ -1128,18 +1178,22 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                                 labels,
                             } => {
                                 // AC-1 keeps it open whatever its category; only the account
-                                // writing last marks it done (R-27).
+                                // writing last marks it done (R-27), and a no-reply sender
+                                // drops it (issue #653).
                                 let answered = pull
                                     .done_label
                                     .as_ref()
                                     .is_some_and(|done| labels.contains(done));
+                                let sender = sender
+                                    .map(|header| Mailbox::parse(&header))
+                                    .unwrap_or_default();
+                                let quiet = no_reply(pull, &sender);
                                 let thread = MailMeta {
                                     account: account.to_owned(),
                                     id: reference.clone(),
                                     subject: subject.unwrap_or_else(|| "(no subject)".to_owned()),
-                                    sender: sender
-                                        .map(|header| Mailbox::parse(&header))
-                                        .unwrap_or_default(),
+                                    to_answer: !answered && !quiet,
+                                    sender,
                                     // The thread read has no snippet and the body is never kept
                                     // (R-18): the cached snippet stays.
                                     snippet: before
@@ -1149,9 +1203,15 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                                         .unwrap_or_default(),
                                     received_at: date.and_then(|d| mail_date(&d)).unwrap_or(now),
                                     labels,
-                                    to_answer: !answered,
                                 };
                                 store.upsert(std::slice::from_ref(&thread))?;
+                                if quiet {
+                                    tasks
+                                        .finish(*task_id, crate::tasks::Finish::Dropped, at_ms)
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                    continue;
+                                }
                                 tasks
                                     .upsert_mirror(reply(&thread), answered.then_some(at_ms))
                                     .await
@@ -1168,6 +1228,13 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
                     Err(_) => continue,
                 };
+                // Issue #651, AC-1: out of the inbox, so no longer waiting for you.
+                if let Some(row) = cached.iter().find(|t| t.id == *reference && t.to_answer) {
+                    store.upsert(&[MailMeta {
+                        to_answer: false,
+                        ..row.clone()
+                    }])?;
+                }
                 tasks
                     .finish(*task_id, finish, at_ms)
                     .await
@@ -1178,22 +1245,26 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     Ok(report)
 }
 
-/// The most threads one mail pull reads that its search did not return (issue #608, AC-5).
-pub const MAIL_RECHECKS: usize = 5;
+/// The most threads one mail pull reads that its search and the inbox search did not return
+/// (issue #651, AC-3): a mass archive is read over several pulls.
+pub const MAIL_RECHECKS: usize = 20;
 
-/// A missing thread is read in one sync slot out of this many: 17 half hours, about once every
-/// 8.5 hours while the user is present (issue #608). 17 shares no factor with the 48 half hours
-/// of a day, so a row's slot moves through the day and a user present only part of each day
-/// still reaches every row within a few days.
-pub const MAIL_RECHECK_SLOTS: usize = 17;
-
-/// The slot, `0..MAIL_RECHECK_SLOTS`, in which a missing thread is read: a stable hash of its
-/// id (FNV-1a), so rows spread over the slots and each keeps its own.
-pub fn recheck_slot(reference: &str) -> usize {
-    let hash = reference.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    (hash % MAIL_RECHECK_SLOTS as u64) as usize
+/// Whether a sender never waits for an answer (issue #653): the whole local part of its
+/// address, `+tag` dropped, is one of the pull's `no_reply` names, case and the separators `-`,
+/// `_` and `.` folded on both sides.
+fn no_reply(pull: &Pull, sender: &Mailbox) -> bool {
+    let fold = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !matches!(c, '-' | '_' | '.'))
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let Some(address) = sender.address.as_deref() else {
+        return false;
+    };
+    let local = address.rsplit_once('@').map_or(address, |(local, _)| local);
+    let local = fold(local.split_once('+').map_or(local, |(local, _)| local));
+    !local.is_empty() && pull.no_reply.iter().any(|name| fold(name) == local)
 }
 
 /// What reading a missing thread says (issue #608).
@@ -1274,17 +1345,18 @@ fn mail_meta(id: String, item: &Value, pull: &Pull, account: &str, now: UtcDateT
         .done_label
         .as_ref()
         .is_some_and(|done| last.contains(done));
+    let sender = field("sender")
+        .map(|header| Mailbox::parse(&header))
+        .unwrap_or_default();
     MailMeta {
         account: account.to_owned(),
         id,
         subject: field("subject").unwrap_or_else(|| "(no subject)".to_owned()),
-        sender: field("sender")
-            .map(|header| Mailbox::parse(&header))
-            .unwrap_or_default(),
+        to_answer: !excluded && !answered && !no_reply(pull, &sender),
+        sender,
         snippet: field("snippet").unwrap_or_default(),
         received_at: field("date").and_then(|d| mail_date(&d)).unwrap_or(now),
         labels,
-        to_answer: !excluded && !answered,
     }
 }
 

@@ -134,14 +134,22 @@ body_path = "messages.-1.plaintextBody"
 # every inbox tab, the last 14 days, and the user's words, which Gmail matches against sender,
 # subject and text. Read-only; nothing it answers is stored.
 search = { query = "in:inbox newer_than:14d {words}" }
-# Issue #608: an open Reply task whose thread this search did not return (older pages, or gone)
-# is read with get_thread and the thread read below, about once every 8.5 hours, a few per pull.
-# Drafts are left out. Any message in the inbox: it takes the real subject and stays open; every
-# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Anything
-# unclear or failed leaves it for a later pull.
+# Issues #608 and #651 (owner, by button, 8 December 2026: "Yes, within 30 minutes"): when open
+# Reply tasks have threads this search did not return, each pull runs search_threads once more
+# with these arguments over the ones above: every inbox tab, back to the oldest such task plus
+# the 7 days ({days}), ids only. A thread it lists is still in the inbox and its task stays. Each
+# of the others, at most 20 a pull, is read with get_thread and the thread read below. Drafts
+# are left out. Any message in the inbox: it takes the real subject and stays open; every
+# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Either
+# way it leaves "waiting for you". Anything unclear or failed leaves it for a later pull.
+recheck = { query = "in:inbox newer_than:{days}d", view = "THREAD_VIEW_METADATA_ONLY" }
 inbox_label = "INBOX"
 gone_labels = ["TRASH"]
 skip_labels = ["DRAFT"]
+# Issue #653 (owner, by button, 8 December 2026: "Yes, keep them out"): a thread whose last
+# sender's whole local part, +tag dropped, case and - _ . folded, is one of these never waits
+# for an answer and drops its open Reply task. Decided from the address the search already sends.
+no_reply = ["noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "mailer-daemon"]
 mirror = true
 into = "mail"
 

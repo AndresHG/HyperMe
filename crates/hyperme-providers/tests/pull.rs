@@ -183,6 +183,8 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         inbox_label: None,
         gone_labels: Vec::new(),
         skip_labels: Vec::new(),
+        recheck: Default::default(),
+        no_reply: Vec::new(),
         close_tool: None,
         check_tool: None,
         check_args: Default::default(),

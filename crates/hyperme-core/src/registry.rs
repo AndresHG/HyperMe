@@ -172,6 +172,18 @@ pub struct Pull {
     /// as an unsent draft (issue #608).
     #[serde(default)]
     pub skip_labels: Vec<String>,
+    /// Mail: the one extra search each pull runs when open mirrored tasks are missing from its
+    /// answer (issue #651, AC-3): the pull's own tool, with these arguments over `args` and
+    /// `{days}` filled with the days back to the oldest such task, plus the 7 days a thread
+    /// waits. Its answer names the threads still in the inbox, which are kept; the others are
+    /// read with the body tool. Empty: missing tasks are left alone.
+    #[serde(default)]
+    pub recheck: BTreeMap<String, Value>,
+    /// Mail: the sender local parts that never wait for an answer (issue #653), compared with
+    /// the whole local part of the last message's sender, `+tag` dropped, case and the
+    /// separators `-`, `_` and `.` folded.
+    #[serde(default)]
+    pub no_reply: Vec<String>,
     /// Issues: the "ask before" tool that closes an item at its source when its task is ticked
     /// done, and the arguments always sent with it (spec 92 slice 11, D-5).
     pub close_tool: Option<String>,
