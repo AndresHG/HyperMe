@@ -562,6 +562,46 @@ pub fn needs_ok_alert(
     }
 }
 
+/// The accounts a pull of `connector`'s `server` reads: enabled, with the server switched on,
+/// and signed in. One marked "Sign in again" is skipped (specs/97, R-10). One with no sign-in in
+/// the Keychain (a Linear account saved while 0.3 was off, #675 AC-3a) is marked so Settings
+/// says "Sign in again", and skipped: the job neither fails nor raises an alert for it, and the
+/// accounts after it are still pulled.
+pub(super) fn signed_in_accounts<'a>(
+    connectors: &'a hyperme_core::config::Connectors,
+    connector: &hyperme_core::registry::Connector,
+    server: &str,
+    keychain: &dyn hyperme_core::secrets::SecretStore,
+    status: &dyn hyperme_core::health::AccountStatusStore,
+    now: UtcDateTime,
+) -> Vec<&'a hyperme_core::connector_settings::AccountEntry> {
+    let needs_token = !matches!(connector.auth, hyperme_core::registry::Auth::None);
+    connectors
+        .accounts
+        .iter()
+        .filter(|a| {
+            a.enabled
+                && a.connector == connector.id
+                && hyperme_core::connector_setup::features_on(connector, a)
+                    .iter()
+                    .any(|f| f == server)
+        })
+        .filter(|a| {
+            let account = a.id();
+            if status.sign_in_needed(&account).unwrap_or(false) {
+                return false;
+            }
+            if needs_token && !matches!(keychain.get(&account), Ok(Some(_))) {
+                if let Err(e) = status.mark_sign_in_needed(&account, now) {
+                    tracing::warn!("account state: {e}");
+                }
+                return false;
+            }
+            true
+        })
+        .collect()
+}
+
 /// The pulls through each account's remote MCP servers, with the job's allowlist (G-5, R-22).
 pub(super) struct McpSyncer {
     pub(super) app: tauri::AppHandle,
@@ -570,7 +610,7 @@ pub(super) struct McpSyncer {
 
 impl Syncer for McpSyncer {
     async fn sync(&self, id: &str, allowlist: &[String], now: UtcDateTime) -> Result<(), String> {
-        use hyperme_core::health::{AccountStatusStore, ServerStatusStore, after_pull, pull_runs};
+        use hyperme_core::health::{ServerStatusStore, after_pull, pull_runs};
         use hyperme_providers::mcp::McpCaller;
 
         let config = config(&self.app)?;
@@ -580,15 +620,16 @@ impl Syncer for McpSyncer {
         };
         let today = local_day(now);
         let mut failures = Vec::new();
-        for entry in config.connectors.accounts.iter().filter(|a| {
-            a.enabled
-                && a.connector == connector.id
-                && hyperme_core::connector_setup::features_on(connector, a).contains(&server.id)
-        }) {
+        let keychain = crate::connectors::connector_keychain();
+        for entry in signed_in_accounts(
+            &config.connectors,
+            connector,
+            &server.id,
+            &keychain,
+            &*self.store,
+            now,
+        ) {
             let account = entry.id();
-            if self.store.sign_in_needed(&account).unwrap_or(false) {
-                continue; // Settings shows "Sign in again" (specs/97, R-10).
-            }
             if Checking::running(&account, &server.id) {
                 continue; // The user is answering its approval card now (specs/166).
             }
@@ -700,5 +741,47 @@ mod shared_auth_tests {
         let registered = shared_auth(github, keychain, account).unwrap();
         assert!(!Arc::ptr_eq(&signed_in, &registered));
         forget_auth(account);
+    }
+}
+
+#[cfg(test)]
+mod signed_in_tests {
+    use super::*;
+    use hyperme_core::health::{AccountStatusStore, MemoryAccountStatus};
+    use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+
+    /// #675 AC-3a (review of PR 696): a Linear account saved with no sign-in in the Keychain is
+    /// marked "Sign in again" and left out of the pull, with nothing to fail or alert on; the
+    /// account after it is still pulled, and the next run skips the marked one without asking
+    /// the Keychain again.
+    #[test]
+    fn an_account_with_no_sign_in_is_marked_and_the_next_is_pulled() {
+        let connectors = hyperme_core::config::Config::parse(
+            &format!(
+                "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"old\"\n\
+                 [[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"new\"\n",
+                hyperme_core::config::DEFAULT_CONFIG
+            ),
+            std::path::Path::new("c.toml"),
+        )
+        .unwrap()
+        .connectors;
+        let registry = hyperme_core::connector_settings::registry(None, &connectors).unwrap();
+        let linear = registry.get("linear").unwrap();
+        let keychain = MemorySecretStore::default();
+        keychain.set("linear:new", "fake-linear-refresh").unwrap();
+        let status = MemoryAccountStatus::default();
+        let now = UtcDateTime::now();
+
+        for _ in 0..2 {
+            let pulled: Vec<String> =
+                signed_in_accounts(&connectors, linear, "linear", &keychain, &status, now)
+                    .iter()
+                    .map(|a| a.id())
+                    .collect();
+            assert_eq!(pulled, ["linear:new"]);
+        }
+        assert!(status.sign_in_needed("linear:old").unwrap());
+        assert!(!status.sign_in_needed("linear:new").unwrap());
     }
 }
