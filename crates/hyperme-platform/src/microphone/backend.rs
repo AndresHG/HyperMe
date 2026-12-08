@@ -83,6 +83,14 @@ pub trait InputBackend: Send + Sync + 'static {
     where
         F: FnOnce(Format) -> OnAudio;
 
+    /// Whether the lid is closed (#645): a closed lid's microphone may still be listed but hears
+    /// nothing. False on a Mac without a lid, and where the system cannot say.
+    fn lid_closed(&self) -> bool;
+    /// Calls `changed` whenever the system's inputs or its default input change, on a
+    /// short-lived thread of the backend's (never on the system's own notification thread),
+    /// with no polling, for as long as the backend lives (#645, AC-7).
+    fn watch(&self, changed: Arc<dyn Fn() + Send + Sync>);
+
     /// The clock of the perf marks.
     fn clock(&self) -> Clock;
     /// Runs a short job off the caller's thread. Returns whether it was started.

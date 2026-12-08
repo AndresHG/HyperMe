@@ -171,6 +171,8 @@ struct ConfigView {
     sounds: bool,
     show_while_idle: bool,
     mute_while_dictating: bool,
+    /// #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone".
+    built_in_mic_with_bluetooth: bool,
     speech_provider: String,
     speech_model: String,
     speech_endpoint: String,
@@ -235,6 +237,7 @@ fn config_view(config: &Config) -> ConfigView {
         sounds: config.dictation.sounds,
         show_while_idle: config.dictation.show_while_idle,
         mute_while_dictating: config.dictation.mute_while_dictating,
+        built_in_mic_with_bluetooth: config.dictation.built_in_mic_with_bluetooth,
         speech_provider: config.speech.provider.clone(),
         speech_model: config.speech.model.clone(),
         speech_endpoint: config.speech.endpoint.clone(),
@@ -485,6 +488,10 @@ pub fn settings_set(
         // Reaches the next dictation without a restart (#221).
         crate::runtime::set_mute(&app, value == "true");
     }
+    if section == "dictation" && key == "built_in_mic_with_bluetooth" {
+        // Reaches the next dictation without a restart (#645, AC-6).
+        crate::runtime::set_built_in_with_bluetooth(&app, value == "true");
+    }
     if section == "history" {
         // Turning traces off, or a new retention, applies now (spec 182, R-9a).
         crate::runtime::refresh_traces(&app);
@@ -509,6 +516,9 @@ pub struct MicrophoneView {
 pub struct MicrophonesView {
     ordered: bool,
     microphones: Vec<MicrophoneView>,
+    /// The microphone the last dictation recorded from since launch; empty before one (#645,
+    /// AC-6).
+    last_used: String,
 }
 
 fn microphones_view(
@@ -524,6 +534,7 @@ fn microphones_view(
         names.sort_by_key(|n| Some(n.as_str()) != default);
     }
     MicrophonesView {
+        last_used: String::new(),
         ordered: !preferred.is_empty(),
         microphones: names
             .into_iter()
@@ -544,7 +555,10 @@ pub fn microphones_list(app: AppHandle) -> MicrophonesView {
         .map(|c| c.dictation.microphones.clone())
         .unwrap_or_default();
     let (connected, default) = hyperme_platform::microphone::microphones();
-    microphones_view(&preferred, &connected, default.as_deref())
+    MicrophonesView {
+        last_used: crate::runtime::last_microphone(&app).unwrap_or_default(),
+        ..microphones_view(&preferred, &connected, default.as_deref())
+    }
 }
 
 /// Saves the user's order of microphones; an empty list is the system default (#221, AC-2).

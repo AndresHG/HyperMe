@@ -559,10 +559,11 @@ export const commands = {
 	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
 	sheetTouched: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_touched", undefined, options),
 	/**
-	 *  Text typed in the box and sent with ↵ (R-23): through the command router as if said after
-	 *  the name. A command shows its card, which closes the sheet and gives the keyboard back; a
-	 *  question or plain words go to Chat, continuing `thread` when the page shows one (R-20), and
-	 *  its answer streams as `chat://progress`.
+	 *  Text typed in the box and sent with ↵ (R-23). Plain text goes straight to Chat (#617, AC-4),
+	 *  continuing `thread` when the page shows one (R-20), and its answer streams as
+	 *  `chat://progress`. Text that starts with the name goes through the command router with the
+	 *  name taken off (AC-5): a command shows its card, which closes the sheet and gives the keyboard
+	 *  back; words the router reads as a question go to Chat as typed.
 	 */
 	sheetAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SheetAsked>("sheet_ask", { thread, text }, options),
 	/**
@@ -1214,6 +1215,8 @@ export type ConfigView_Deserialize = {
 	sounds: boolean,
 	show_while_idle: boolean,
 	mute_while_dictating: boolean,
+	/**  #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone". */
+	built_in_mic_with_bluetooth: boolean,
 	speech_provider: string,
 	speech_model: string,
 	speech_endpoint: string,
@@ -1252,6 +1255,8 @@ export type ConfigView_Serialize = {
 	sounds: boolean,
 	show_while_idle: boolean,
 	mute_while_dictating: boolean,
+	/**  #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone". */
+	built_in_mic_with_bluetooth: boolean,
 	speech_provider: string,
 	speech_model: string,
 	speech_endpoint: string,
@@ -2326,6 +2331,11 @@ export type MicrophoneView = {
 export type MicrophonesView = {
 	ordered: boolean,
 	microphones: MicrophoneView[],
+	/**
+	 *  The microphone the last dictation recorded from since launch; empty before one (#645,
+	 *  AC-6).
+	 */
+	last_used: string,
 };
 
 /**  A model menu for the page: the models, and one line when the listing failed. */

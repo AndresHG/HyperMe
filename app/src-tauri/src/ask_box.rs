@@ -1,9 +1,10 @@
 //! The quick sheet's ask box (spec 391, slice 4; R-23, R-24): one line to type to Hyper on every
 //! tab. It takes the keyboard only when clicked or opened by the shortcut (R-6): the pill's panel
 //! may become key only while the box has the cursor (`sheet_panel::box_may_take_cursor`), and the
-//! app in front is never activated. Typed text goes through the voice-command router as if it
-//! had been said after the name: a command shows its card from the sheet, with its usual preview;
-//! a question, or plain words, opens or continues a thread on the Chat tab. A dictation while the
+//! app in front is never activated. Typed text is a question for Chat, and the router is not
+//! called; only text that starts with the name ("Hyper, …"), checked as dictation checks it, goes
+//! through the voice-command router (#617). A command shows its card from the sheet, with its
+//! usual preview; a question opens or continues a thread on the Chat tab. A dictation while the
 //! box has the cursor puts its words in the box, and one while a draft's Edit form has it puts them
 //! in the form ([`FieldInserter`], issue 561). Esc in the box, a command's
 //! card or the sheet closing gives the keyboard back to the app that had it.
@@ -135,10 +136,11 @@ pub fn sheet_ask_dictate(app: AppHandle, cancel: bool) -> Result<bool, String> {
     crate::runtime::ask_mic(&app, cancel)
 }
 
-/// Text typed in the box and sent with ↵ (R-23): through the command router as if said after
-/// the name. A command shows its card, which closes the sheet and gives the keyboard back; a
-/// question or plain words go to Chat, continuing `thread` when the page shows one (R-20), and
-/// its answer streams as `chat://progress`.
+/// Text typed in the box and sent with ↵ (R-23). Plain text goes straight to Chat (#617, AC-4),
+/// continuing `thread` when the page shows one (R-20), and its answer streams as
+/// `chat://progress`. Text that starts with the name goes through the command router with the
+/// name taken off (AC-5): a command shows its card, which closes the sheet and gives the keyboard
+/// back; words the router reads as a question go to Chat as typed.
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn sheet_ask(
@@ -150,15 +152,38 @@ pub async fn sheet_ask(
     if text.is_empty() {
         return Err("Type a question or a command".to_owned());
     }
-    match crate::voice_commands::typed(&app, text).await {
+    let command = async |words: String| match crate::voice_commands::typed(&app, &words).await {
         crate::voice_commands::Typed::Card(step, card) => {
             crate::runtime::command_from_box(&app, *step, card);
             Ok(SheetAsked::Card)
         }
-        crate::voice_commands::Typed::Chat => crate::chats::ask(&app, thread, text)
-            .await
-            .map(|thread| SheetAsked::Thread { thread }),
+        crate::voice_commands::Typed::Chat => to_chat(&app, thread, text).await,
         crate::voice_commands::Typed::Failed(message) => Err(message),
+    };
+    ask_with(text, command, async || to_chat(&app, thread, text).await).await
+}
+
+/// Asks `text` in Chat, continuing `thread` when given.
+async fn to_chat(app: &AppHandle, thread: Option<i64>, text: &str) -> Result<SheetAsked, String> {
+    crate::chats::ask(app, thread, text)
+        .await
+        .map(|thread| SheetAsked::Thread { thread })
+}
+
+/// Where typed text goes (#617): to `command` with the words after the name when it starts with
+/// the name, by the router's own name check (greetings, any case, the separators after it), else
+/// to `chat`, and the router is not called (AC-4, AC-5). The name's misheard forms are not
+/// looked for: they come from speech, and a dictation into the box has had them turned into the
+/// name already. The name alone, with nothing after it, is a question for Chat.
+async fn ask_with(
+    text: &str,
+    command: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
+    chat: impl AsyncFnOnce() -> Result<SheetAsked, String>,
+) -> Result<SheetAsked, String> {
+    use hyperme_core::commands::route::{Route, route};
+    match route(text, false, false) {
+        Route::Command { text: words } => command(words).await,
+        Route::Dictation | Route::Edit { .. } => chat().await,
     }
 }
 
@@ -294,5 +319,77 @@ mod tests {
             serde_json::to_value(SheetAsked::Card).unwrap(),
             serde_json::json!({"kind": "card"})
         );
+    }
+
+    /// Where a typed ask went in a test: Chat, or the router with these words.
+    #[derive(Debug, PartialEq)]
+    enum Went {
+        Chat,
+        Router(String),
+    }
+
+    async fn sent(text: &str) -> Vec<Went> {
+        let went = Mutex::new(Vec::new());
+        let asked = ask_with(
+            text,
+            async |words| {
+                went.lock().unwrap().push(Went::Router(words));
+                Ok(SheetAsked::Card)
+            },
+            async || {
+                went.lock().unwrap().push(Went::Chat);
+                Ok(SheetAsked::Thread { thread: 1 })
+            },
+        )
+        .await;
+        assert!(asked.is_ok(), "{text:?}");
+        went.into_inner().unwrap()
+    }
+
+    /// #617, AC-4: text that does not start with the name goes straight to Chat, and the router
+    /// is never called, however much it reads like a command.
+    #[tokio::test]
+    async fn plain_typed_text_goes_to_chat_without_the_router() {
+        for text in [
+            "what is on today?",
+            "remind me to call the bank tomorrow",
+            "create a ticket for this in GitHub",
+            "¿Qué tengo hoy?",
+            "I told them Hyper is our app",
+            "Hyper's settings are open",
+            "hyperlink this to the doc",
+            "Hyper",
+            "Hey Hyper.",
+        ] {
+            assert_eq!(sent(text).await, [Went::Chat], "{text:?}");
+        }
+    }
+
+    /// #617, AC-5: text that starts with the name, as dictation accepts it (a greeting before it,
+    /// any case, a comma or none), goes to the router with the name taken off.
+    #[tokio::test]
+    async fn typed_text_after_the_name_goes_to_the_router_without_it() {
+        for (text, words) in [
+            (
+                "Hyper, remind me to call the bank",
+                "remind me to call the bank",
+            ),
+            ("hyper add milk", "add milk"),
+            (
+                "HYPER: create a ticket for this",
+                "create a ticket for this",
+            ),
+            ("hey hyper, add milk", "add milk"),
+            ("Hey Hyper add milk", "add milk"),
+            ("Oye Hyper, apunta leche", "apunta leche"),
+            ("Hyper, please add milk", "add milk"),
+            ("Hyper, what is on today?", "what is on today?"),
+        ] {
+            assert_eq!(
+                sent(text).await,
+                [Went::Router(words.to_owned())],
+                "{text:?}"
+            );
+        }
     }
 }
