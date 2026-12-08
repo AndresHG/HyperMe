@@ -28,7 +28,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
   4 December 2026: 0.2 is the default), waves of sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
-  spec, the proposed 0.3 preview switch, the waves and the rules that never bend
+  spec, the 0.3 preview switch (removed on 8 December 2026: 0.3 is the default), the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
 - `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
@@ -106,6 +106,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 ## Current phase
 
 **0.1.0 released on 3 December 2026** (dictation, phases 1 and 2); the owner closed 0.1 on his daily use, and its open live checks moved to 0.2. Work now goes into 0.2 and 0.3 (`docs/RELEASES.md`).
+
+0.3 is the default since #675 removed the 0.3 preview switch; 0.3.0 is being prepared, and there is no separate 0.2.1 (owner, 8 December 2026).
 
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
