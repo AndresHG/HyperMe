@@ -99,7 +99,9 @@ jobs:
         timeout-minutes: 13
         run: |
           for try in 1 2 3; do
-            timeout 240 npx playwright install-deps webkit && exit 0
+            # A try killed while dpkg was configuring leaves it interrupted; finish that first.
+            if [ "$try" -gt 1 ]; then sudo dpkg --configure -a || true; fi
+            timeout -k 15 240 npx playwright install-deps webkit && exit 0
             echo "::warning::installing WebKit's system libraries failed or hung (try $try of 3)"
           done
           exit 1
