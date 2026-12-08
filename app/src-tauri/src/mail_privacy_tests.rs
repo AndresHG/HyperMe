@@ -201,19 +201,64 @@ fn setup(model: &Model) -> Result<Setup<&Model>, String> {
     })
 }
 
-/// Gmail's `search_threads` for a summary typed in Chat (issue 644, AC-8): one thread, the body
-/// marker in its snippet and the subject marker in its subject; it keeps the arguments it got.
-struct Search(Mutex<Vec<Value>>);
+/// Gmail's `search_threads` for a summary typed in Chat (issue 644, AC-8): `found` threads, each
+/// with the body marker in its snippet and the subject marker in its subject; it keeps the
+/// arguments it got.
+struct Search {
+    sent: Mutex<Vec<Value>>,
+    found: usize,
+}
+
+impl Search {
+    fn finding(found: usize) -> Search {
+        Search {
+            sent: Mutex::new(Vec::new()),
+            found,
+        }
+    }
+}
 
 impl ToolCaller for Search {
     async fn call(&self, _: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
         assert_eq!(tool, "search_threads");
-        self.0.lock().unwrap().push(args);
-        Ok(json!({"threads": [{"id": "t-1042", "messages": [{
-            "subject": format!("Invoice {SUBJECT}"), "sender": "Alex Rivera <alex@example.test>",
-            "snippet": format!("The code is {BODY}-4471"), "internalDate": "1764900000000",
-            "labelIds": ["INBOX", "CATEGORY_UPDATES"]}]}]}))
+        self.sent.lock().unwrap().push(args);
+        let threads: Vec<Value> = (0..self.found)
+            .map(|n| {
+                json!({"id": format!("t-104{}", 2 + n), "messages": [{
+                    "subject": format!("Invoice {SUBJECT} {n}"),
+                    "sender": "Alex Rivera <alex@example.test>",
+                    "snippet": format!("The code is {BODY}-447{n}"),
+                    "internalDate": format!("17649000{n}0000"),
+                    "labelIds": ["INBOX", "CATEGORY_UPDATES"]}]})
+            })
+            .collect();
+        Ok(json!({ "threads": threads }))
     }
+}
+
+impl ToolCaller for &Search {
+    async fn call(&self, server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
+        (**self).call(server, tool, args).await
+    }
+}
+
+/// [`hyperme_core::mail::summary::locate`] for `typed`, with nothing cached, through the Gmail
+/// search `search` as the app runs it for one account.
+async fn typed_locate(typed: &str, search: &Search) -> hyperme_core::mail::summary::Located {
+    let now: time::UtcDateTime = time::macros::datetime!(2026-12-05 09:00 UTC).into();
+    let pull = mail_pull();
+    let accounts = vec![("google:personal".to_owned(), search, &pull)];
+    hyperme_core::mail::summary::locate(typed, typed, &[], now, |terms| async move {
+        hyperme_core::mail::summary::search_all(
+            &accounts,
+            &terms,
+            now,
+            Duration::from_secs(5),
+            &Default::default(),
+        )
+        .await
+    })
+    .await
 }
 
 /// A summary's or follow-up's turn about the thread, read through `gmail` as the app reads it.
@@ -480,23 +525,22 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
     .unwrap();
 
     // Issue 644 (AC-6, AC-8): a summary typed in Chat, its thread not on this Mac, so found by
-    // the Gmail search with the words alone, then summarized in a new thread tied to it.
+    // the Gmail search with the words alone: two threads, so the choice card, then the second
+    // picked and summarized in a new thread tied to it, and its row.
     let typed = "resume el correo sobre la factura";
-    let search = Search(Mutex::new(Vec::new()));
-    let words = hyperme_core::mail::summary::search_words(typed);
-    let found = hyperme_core::sync::search_mail(
-        &search,
-        "google:personal",
-        &mail_pull(),
-        &words,
-        time::macros::datetime!(2026-12-05 09:00 UTC).into(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(found.len(), 1);
-    let sent = search.0.lock().unwrap().clone();
+    let search = Search::finding(2);
+    let hyperme_core::mail::summary::Located::Several(threads) = typed_locate(typed, &search).await
+    else {
+        panic!("two threads found");
+    };
+    let sent = search.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "one search");
     assert_eq!(sent[0]["query"], "in:inbox newer_than:14d factura");
+    let choices: Vec<_> = threads.iter().map(crate::mail_summary::choice).collect();
+    let card = crate::mail_summary::choose_view(&choices);
+    assert_eq!(card.options.len(), 2);
+    tracing::warn!("typed summary: choices {choices:?}");
+    let picked = choices[1].clone();
     let typed_summary = answers(&format!("Alex sends the invoice; {SUMMARY} noted."));
     let (typed_thread, _) = crate::chats::run_turn(
         history,
@@ -506,7 +550,10 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
         typed,
         None,
         &NoTools,
-        Some(mail_turn(Kind::Summary, true, &Gmail::Reads)),
+        Some(MailTurn {
+            tie: Some((crate::mail_summary::mail_of(&picked.target), picked.title)),
+            ..mail_turn(Kind::Summary, false, &Gmail::Reads)
+        }),
         |_| {},
         |_| {},
     )
@@ -525,6 +572,21 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
     said.words = typed.to_owned();
     said.text = typed.to_owned();
     log(End::Done, &said);
+
+    // Issue 644: a summary typed in Chat that Gmail does not find either: the no-match line and
+    // the notice's row.
+    let none = "resume el correo de Nadie";
+    let search = Search::finding(0);
+    let hyperme_core::mail::summary::Located::None(checked) = typed_locate(none, &search).await
+    else {
+        panic!("nothing found");
+    };
+    let line = hyperme_core::mail::summary::no_match_line(none, checked);
+    assert!(line.contains("in your inbox"), "{line}");
+    let mut said = summary_said(vec!["Typed in Chat".to_owned()]);
+    said.words = none.to_owned();
+    said.text = none.to_owned();
+    log(End::Failed, &said);
 
     // A summary whose read fails, and one whose model fails.
     for (read, model) in [(Gmail::Fails, answers("unused")), (Gmail::Reads, failing())] {
@@ -695,7 +757,7 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
             i64::MAX,
         )
         .unwrap();
-    assert_eq!(rows.len(), 8, "one row per command");
+    assert_eq!(rows.len(), 9, "one row per command");
     for row in &rows {
         let text = format!("{row:?}");
         assert_none(
