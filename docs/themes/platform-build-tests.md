@@ -28,9 +28,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   ([#645](https://github.com/AndresHG/hyperme/issues/645)).
 - Spec 671, the test rig, approved in full by the owner on 8 December 2026, with Q-1 to Q-3 all
   "A": a nightly cloud check every night once built; a nightly job on his Mac reading the timing
-  log, with both tables published; a red report opens a public issue with speeds only (his
+  log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b
   onward waits for the one-coordinator structure, in the order in `tasks.md`.
+- The 0.2.1 list was closed on 8 December 2026 and its leftovers moved to the 0.3.1 milestone
+  (owner: "we can move them to 0.3.1, right?").
 - The 0.2.0 release page and its `latest.json` stay as published. Its keychain line understates
   the prompts, and the corrected wording goes into the 0.3.0 notes only (owner, 8 December 2026:
   "we can leave that line it is fine"; [#690](https://github.com/AndresHG/hyperme/issues/690), [#716](https://github.com/AndresHG/hyperme/issues/716)).
@@ -69,11 +71,12 @@ Stop your own copy by pid and report the dialog. Screenshots are of your own tes
 
 **A tool whose first real run needs the owner is run whole without him first**, from the same
 release build, with every round and pause, and the evidence goes to the coordinator before
-his time is booked. On 8 December 2026 the first AirPods run stopped in its first second on a
+his time is booked. On 8 December 2026 the first run with a Bluetooth headset stopped in its first second on a
 tool bug that no unit test had reached, and cost him a prepared sitting (PR 710).
 
 **Closing keywords close issues.** GitHub closes an issue when a merged commit or pull request
-body says "fix #n", "fixes #n", "close #n" or "resolves #n", even mid-sentence. On 8 December
+body says "fix #n", "fixes #n", "close #n" or "resolves #n", anywhere in the text
+([GitHub's docs](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)). On 8 December
 2026, "the thread that will … fix #645" in a spec commit closed #645 before its fix existed.
 Write "for #n" or "issue n" anywhere except the pull request that really closes it.
 
@@ -92,7 +95,8 @@ measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` o
 pid leaves the helpers out; say so if you quote one.
 
 **Paid calls** on the owner's key need his yes, with the count and the cost. **His databases**
-are read for numbers only.
+are read for counts, classes and timings only, never text or mail content, only with his yes
+each time, and opened read-only (`sqlite3 "file:…?mode=ro"`).
 
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
