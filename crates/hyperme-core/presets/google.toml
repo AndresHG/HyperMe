@@ -63,8 +63,12 @@ label = "Calendar: read your events and add the ones you confirm"
 note = "HyperMe can read your calendar and add events to it. It adds an event only after you see it on a card and press Enter. It never changes, answers or deletes your events, and never invites anyone."
 missing = "Sign in again to let Hyper add events"
 
+# Mail is 0.3 (#667): while the 0.3 preview is off the registry leaves this server out, so the
+# sign-in neither offers mail nor asks Google for it. Accounts that already granted it keep the
+# grant; nothing is revoked.
 [[servers]]
 id = "gmail"
+preview = "v0_3"
 label = "Mail: read your inbox"
 url = "https://gmailmcp.googleapis.com/mcp/v1"
 daily_units = 5000

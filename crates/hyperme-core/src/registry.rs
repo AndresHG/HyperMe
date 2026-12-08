@@ -313,6 +313,12 @@ pub struct Server {
     pub daily_units: Option<u32>,
     /// What each tool costs in units; a tool not named costs 1.
     pub units: BTreeMap<String, u32>,
+    /// The preview switch the whole server waits for (#667: Gmail waits for 0.3). While it is
+    /// off the registry marks it not offered, so the sign-in neither offers nor asks for it.
+    pub preview: Preview,
+    /// Whether this version offers the server at sign-in: false while its preview switch is
+    /// off (set by the registry; #667).
+    pub offered: bool,
 }
 
 /// An optional feature with no switch of its own (spec 232 R-32, R-33, R-35a): signed in with
@@ -644,12 +650,27 @@ impl Pull {
     }
 }
 
-/// `connector` with its implied features for these switches (spec 232 R-32, R-36): offered
-/// while their preview switch is on; otherwise gone, with
+/// `connector` with its implied features and preview servers for these switches (spec 232
+/// R-32, R-36; #667): offered while their preview switch is on; otherwise gone, with
 /// their scopes. An action that needs one stays, so `plan_only` still keeps it from the router
 /// and the gate refuses it, but offers no default switch.
 fn with_implied(mut connector: Connector, v0_3: bool) -> Connector {
     let mut dropped = Vec::new();
+    // A server that waits for a preview switch stays, so a pull, an approval or an account
+    // page that names it still resolves, but is not offered: the sheet has no switch for it, a
+    // sign-in naming it is refused and nothing asks for its scopes (#667).
+    for server in &mut connector.servers {
+        server.offered = server.preview.allowed(v0_3);
+        if !server.offered {
+            dropped.push(server.id.clone());
+            dropped.extend(
+                server
+                    .optional_scopes
+                    .keys()
+                    .map(|feature| format!("{}.{feature}", server.id)),
+            );
+        }
+    }
     for server in &mut connector.servers {
         let implied = std::mem::take(&mut server.implied);
         for (feature, entry) in implied {
@@ -818,6 +839,7 @@ struct ServerFile {
     daily_units: Option<u32>,
     #[serde(default)]
     units: BTreeMap<String, u32>,
+    preview: Option<String>,
 }
 
 /// Words that make a tool name one that sends or posts, wherever they stand (#380).
@@ -1000,6 +1022,8 @@ impl CustomServer {
                 implied: BTreeMap::new(),
                 daily_units: None,
                 units: BTreeMap::new(),
+                preview: Preview::None,
+                offered: true,
             }],
             tools: self.tools.clone(),
             unlisted: ToolAccess::Ask,
@@ -1213,6 +1237,16 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                 )));
             }
         }
+        let preview = match server.preview.as_deref() {
+            None => Preview::None,
+            Some("v0_3") => Preview::V0_3,
+            Some(other) => {
+                return Err(fail(format!(
+                    "server {}: preview {other:?} must be \"v0_3\"",
+                    server.id
+                )));
+            }
+        };
         servers.push(Server {
             id: server.id,
             transport: Transport::Http(server.url),
@@ -1224,6 +1258,8 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             implied: server.implied,
             daily_units: server.daily_units,
             units: server.units,
+            preview,
+            offered: true,
         });
     }
     for action in &file.actions {

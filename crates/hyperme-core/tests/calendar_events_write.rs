@@ -123,21 +123,14 @@ fn with_0_3_on_the_calendar_sign_in_asks_the_write_scope() {
 }
 
 /// AC-17, R-36: with 0.3 off, the consent is the 0.2 one: no write scope, and nothing a page
-/// sends can add it.
+/// sends can add it. #667: nor mail, which is 0.3 too.
 #[test]
 fn with_0_3_off_the_sign_in_is_the_0_2_one() {
     let google = google(false);
-    let features = setup::sign_in_features(&google, &strings(&["calendar", "gmail"]));
-    assert_eq!(features, strings(&["calendar", "gmail"]));
+    let features = setup::sign_in_features(&google, &strings(&["calendar"]));
+    assert_eq!(features, strings(&["calendar"]));
     let scopes = setup::consent_scopes(&google, &features).unwrap();
-    assert_eq!(
-        scopes,
-        strings(&[
-            READ[0],
-            READ[1],
-            "https://www.googleapis.com/auth/gmail.readonly"
-        ])
-    );
+    assert_eq!(scopes, strings(&[READ[0], READ[1]]));
     let error = setup::consent_scopes(&google, &strings(&["calendar", "calendar.events_write"]))
         .unwrap_err();
     assert!(error.contains("events_write"), "{error}");

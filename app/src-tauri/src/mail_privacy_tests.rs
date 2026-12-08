@@ -145,7 +145,9 @@ fn failing() -> Model {
 }
 
 fn mail_pull() -> hyperme_core::registry::Pull {
-    let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
+    let registry = hyperme_core::connector_settings::registry(None, &Default::default())
+        .unwrap()
+        .with_v0_3(true);
     registry
         .get("google")
         .unwrap()
@@ -367,7 +369,9 @@ async fn gmail_server() -> GmailWrite {
     GmailWrite {
         mcp,
         server,
-        registry: hyperme_core::connector_settings::registry(None, &Default::default()).unwrap(),
+        registry: hyperme_core::connector_settings::registry(None, &Default::default())
+            .unwrap()
+            .with_v0_3(true),
         account: hyperme_core::connector_settings::AccountEntry {
             connector: "google".to_owned(),
             label: "personal".to_owned(),

@@ -43,7 +43,8 @@ fn error_of(dir: &Path) -> String {
 /// unverified until slice 1 checks them.
 #[test]
 fn the_google_preset_is_built_in_data() {
-    let registry = Registry::load(None, &[]).unwrap();
+    // With the 0.3 switch on: mail drafts are 0.3 (#667).
+    let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
     let google = registry.get("google").unwrap();
     assert_eq!(google.name, "Google");
     assert!(google.builtin);

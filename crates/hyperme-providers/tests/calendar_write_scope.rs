@@ -116,7 +116,7 @@ async fn the_consent_holds_the_write_scope_only_with_0_3_on() {
     for v0_3 in [true, false] {
         let google = google(&oauth, &mcp, &format!("consent-{v0_3}"), v0_3);
         let client = setup::oauth_client(&google, &store).unwrap();
-        let features = core_setup::sign_in_features(&google, &strings(&["calendar", "gmail"]));
+        let features = core_setup::sign_in_features(&google, &strings(&["calendar"]));
         let signed = setup::sign_in_account(
             &client,
             &google,
