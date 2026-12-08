@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver, OpenCards};
 use hyperme_core::mail::draft::{self, CREATE_DRAFT, Prepared, ReplyFields};
+use hyperme_core::people::Mailbox;
 use hyperme_core::sync::ThreadMessage;
 use tauri::AppHandle;
 
@@ -502,7 +503,37 @@ pub fn card_view(
     CommandView {
         draft: Some(Box::new(view)),
         lines: vec![],
-        ..notice(&preview.title, vec![], Some(&preview.enter))
+        ..notice(&title_of(card), vec![], Some(&preview.enter))
+    }
+}
+
+/// The preview's title (#652): "Reply to" the sender of the thread's latest message from someone
+/// in To (else its latest message), by display name or the address before the @; "New draft"
+/// with no thread. The account is the line under it.
+fn title_of(card: &DraftCard) -> String {
+    let senders: Vec<Mailbox> = card
+        .thread
+        .iter()
+        .rev()
+        .map(|m| Mailbox::parse(&m.sender))
+        .collect();
+    let in_to = |m: &&Mailbox| {
+        m.address
+            .as_deref()
+            .is_some_and(|a| card.fields.to.iter().any(|t| t.eq_ignore_ascii_case(a)))
+    };
+    let Some(sender) = senders.iter().find(in_to).or(senders.first()) else {
+        return "New draft".to_owned();
+    };
+    let name = sender.name.clone().or_else(|| {
+        sender
+            .address
+            .as_deref()
+            .map(|a| a.split('@').next().unwrap_or(a).to_owned())
+    });
+    match name.filter(|n| !n.trim().is_empty()) {
+        Some(name) => format!("Reply to {name}"),
+        None => "New draft".to_owned(),
     }
 }
 
@@ -1274,7 +1305,7 @@ mod tests {
     fn view_of(card: &DraftCard) -> DraftView {
         let registry = cs::registry(None, &Connectors::default()).unwrap();
         let view = card_view(card, registry.get("google").unwrap(), &account());
-        assert_eq!(view.title, "New draft in Google · personal");
+        assert_eq!(view.title, "Reply to Alex");
         assert_eq!(view.main.as_deref(), Some("Save draft"));
         assert_eq!(view.step, CommandStep::Confirm);
         assert!(view.second.is_none(), "no Paste as text on a draft");
@@ -1315,6 +1346,37 @@ mod tests {
             !debug.contains("Alex") && !debug.contains("Invoice"),
             "{debug}"
         );
+    }
+
+    /// #652 AC-1, AC-2: a reply's title names the sender, or the address before the @ when the
+    /// sender gives no name; a draft with no thread is "New draft"; the account line stays.
+    #[test]
+    fn issue652_ac1_title_is_reply_to_sender_or_new_draft() {
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let google = registry.get("google").unwrap();
+        let title_of = |card: &DraftCard| card_view(card, google, &account()).title;
+
+        let mut reply = card(&["alex.rivera@example.test"], false, "x");
+        reply.thread[0].sender = "Alex Rivera <alex.rivera@example.test>".to_owned();
+        assert_eq!(title_of(&reply), "Reply to Alex Rivera");
+
+        // The account wrote the last message: the title names who the reply goes to.
+        reply.thread.push(ThreadMessage {
+            sender: "Sam <sam@example.test>".to_owned(),
+            ..ThreadMessage::default()
+        });
+        assert_eq!(title_of(&reply), "Reply to Alex Rivera");
+
+        reply.thread.truncate(1);
+        reply.thread[0].sender = "<alex.rivera@example.test>".to_owned();
+        assert_eq!(title_of(&reply), "Reply to alex.rivera");
+
+        let mut new = card(&["alex@example.test"], false, "x");
+        new.thread.clear();
+        new.fields.reply_to_message_id = None;
+        let view = card_view(&new, google, &account());
+        assert_eq!(view.title, "New draft");
+        assert_eq!(view.draft.unwrap().account, "Google · personal");
     }
 
     /// AC-9, AC-10 (R-17): an empty To is shown and refuses ↵; a Reply-To that differs warns.
