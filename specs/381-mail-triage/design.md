@@ -94,10 +94,12 @@ One builder, `draft_request(thread, words, style, about_user)`, makes every draf
   decide for the user (offered options, yes or no, what only the user knows), writing as if the
   user had answered with the blank standing for the answer; add nothing the thread does not ask
   for, and only acknowledge a mail that asks nothing (slice 7,
-  docs/results/2026-12-06-mail-quality.md); answer the single line `NO_REPLY_NEEDED` when the
-  mail needs no reply at all, and never comment on the mail itself in the body (#654;
-  `draft::answer` reads the line, and `draft::is_commentary` a body that opens by describing the
-  mail, as no reply needed);
+  docs/results/2026-12-06-mail-quality.md); never comment on the mail itself in the body, and,
+  only when the user gave no words and there is no last draft, answer the single line
+  `NO_REPLY_NEEDED` when the mail needs no reply at all (#654). `draft::answer` reads the line as
+  no reply needed only when it was offered and stands alone or with one short line after it;
+  otherwise, and for a body `draft::is_commentary` finds opening by plainly describing the mail
+  or the draft, the draft fails with Retry;
 - the last three messages, each wrapped (below) and cut to 4,000 characters;
 - the user's words when there are any (only what the user said or typed in this follow-up),
   between their own delimiters;

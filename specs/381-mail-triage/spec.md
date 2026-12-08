@@ -149,13 +149,18 @@ switch is on (R-1).
   card says the draft failed, with Retry.
   *Amended 8 December 2026 (owner, by button through the General Coordinator: "Yes, say so";
   #654):* when the mail needs no reply at all (a newsletter, an automated notice, a receipt, a
-  promotion), the model answers the single line `NO_REPLY_NEEDED` instead of a body, and the
-  draft panel shows the reply's title (#652) with the line "This mail needs no reply", no Save,
-  and Close; nothing is written to Gmail. A draft never comments on the mail itself (what kind of
-  mail it is, whether it needs an answer): the request says so (`reply_v4`), and a cheap local
-  check reads a body whose first sentence, after a greeting, describes the mail ("This is a
-  newsletter…", "Este correo es informativo…") as no reply needed too, never as a draft. A mail
-  that asks something still gets its draft.
+  promotion), the model answers the line `NO_REPLY_NEEDED` instead of a body, and the draft
+  panel shows the reply's title (#652) with the line "This mail needs no reply", no Save, and
+  Close; nothing is written to Gmail. The request offers that line only when the user gave no
+  words and there is no last draft (the Draft button); when the user asked for the reply in Chat,
+  their words are never overridden, and the line, if the model answers it anyway, is a failed
+  draft with Retry. The line counts only alone or followed by at most one short line; followed
+  by a reply, the draft fails, with Retry. A draft never comments on the mail itself (what kind
+  of mail it is, whether it needs an answer): the request says so in every case (`reply_v4`),
+  and a cheap local check reads a body whose first sentence, after a greeting, plainly describes
+  the mail or the draft ("This email is a newsletter…", "Here is a draft…", "El correo es un
+  boletín…") as a failed draft with Retry, never as a draft and never as no reply needed. Only
+  the line gives "no reply needed". A mail that asks something still gets its draft.
 - R-15a. The draft request shall be built by one function with a named slot for what the app
   knows about the user and the people in the thread. In 0.3 that slot holds the email style
   only; the memory of the work after 1.0 plugs in there (MT-11: "based on my knowledge base,
