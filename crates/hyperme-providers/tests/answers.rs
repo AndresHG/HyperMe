@@ -684,8 +684,10 @@ async fn ac17_a_mail_draft_on_haiku_low_goes_through_messages() {
 
     let ready = draft::prepare(&Thread, &model, pull, inputs).await.unwrap();
 
-    assert_eq!(ready.body, "Hi Alex,\n\nWe will pay on [date].");
-    assert!(!ready.body.contains(THINKING));
+    assert_eq!(
+        ready.answer,
+        draft::Answer::Reply("Hi Alex,\n\nWe will pay on [date].".to_owned())
+    );
     let posted = posts(&seen);
     assert_eq!(posted.len(), 1);
     assert!(posted[0].starts_with("POST /v1/messages"), "{}", posted[0]);

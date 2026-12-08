@@ -66,7 +66,11 @@ pub(crate) fn language_line(language: Option<Lang>) -> &'static str {
     }
 }
 
-/// The draft request (R-15, `reply_v3`: slice 7 added the rules that never decide for the user and the words around a blank): one system message with the rules, and one user
+/// The line the model answers, alone, when the mail needs no reply (#654, owner, 8 December
+/// 2026): a fixed first line the app reads, never words in a body.
+pub const NO_REPLY_NEEDED: &str = "NO_REPLY_NEEDED";
+
+/// The draft request (R-15, `reply_v4`: slice 7 added the rules that never decide for the user and the words around a blank; #654 the no-reply line and no remark about the mail): one system message with the rules, and one user
 /// message with each message of the thread wrapped as data, the earlier turns and the last
 /// draft in their data wrapper, and the user's words between their own tags. Mail text never
 /// sits in the system message.
@@ -89,8 +93,12 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
          answered, the blank standing for the answer: never say {who} is unsure or will confirm \
          later, and never ask the sender to choose instead.\n\
          Add no proposal, deadline, meeting, question or request that the thread does not ask \
-         for. When the last message asks nothing (a receipt, a notice, thanks), write only a \
-         short acknowledgement.\n\
+         for. When the last message asks nothing but a person would still answer it (thanks, \
+         news from someone {who} knows), write only a short acknowledgement.\n\
+         When the mail needs no reply at all (a newsletter, an automated notice, a receipt, a \
+         promotion), answer with the single line {NO_REPLY_NEEDED} and nothing else.\n\
+         Never comment on the email itself in the reply: never say what kind of mail it is or \
+         whether it needs an answer. The body holds only the words {who} sends.\n\
          {language}\n\
          Keep it short: a few sentences. Style: {style}.\n\
          {note}",
@@ -128,6 +136,179 @@ pub fn checked(answer: &str) -> Result<String, Error> {
         return Err(refuse("the answer was not plain text"));
     }
     Ok(text.to_owned())
+}
+
+/// What the model answered (#654): a reply's body, or that the mail needs no reply. Its `Debug`
+/// holds no words of the body (R-30).
+#[derive(Clone, PartialEq, Eq)]
+pub enum Answer {
+    Reply(String),
+    NoReplyNeeded,
+}
+
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Answer::Reply(body) => write!(f, "Reply({} chars)", body.chars().count()),
+            Answer::NoReplyNeeded => f.write_str("NoReplyNeeded"),
+        }
+    }
+}
+
+/// The model's answer read (#654, R-15): [`NO_REPLY_NEEDED`] as its first line, or a body that
+/// opens by describing the mail ([`is_commentary`]), is no reply needed; anything else is a
+/// reply, [`checked`] as before.
+pub fn answer(text: &str) -> Result<Answer, Error> {
+    let first = text.trim().lines().next().unwrap_or_default();
+    let first = first.trim_matches(|c: char| c.is_whitespace() || "*`_\"'[].".contains(c));
+    if first.eq_ignore_ascii_case(NO_REPLY_NEEDED) {
+        return Ok(Answer::NoReplyNeeded);
+    }
+    let body = checked(text)?;
+    if is_commentary(&body) {
+        return Ok(Answer::NoReplyNeeded);
+    }
+    Ok(Answer::Reply(body))
+}
+
+/// Openings of a sentence that describes the mail rather than answers it (#654, AC-3), each
+/// followed in the same sentence by one of [`MAIL_KINDS`].
+const ABOUT_THE_MAIL: &[&str] = &[
+    "this is a ",
+    "this is an ",
+    "this is just",
+    "this is only",
+    "this is purely",
+    "this email",
+    "this e-mail",
+    "this mail",
+    "this message",
+    "this newsletter",
+    "this notification",
+    "this appears",
+    "this seems",
+    "this looks like",
+    "the email",
+    "the e-mail",
+    "the mail",
+    "the message",
+    "it is a ",
+    "it is an ",
+    "it's a ",
+    "it's an ",
+    "este correo",
+    "este mensaje",
+    "este email",
+    "este e-mail",
+    "este boletín",
+    "este boletin",
+    "esta notificación",
+    "esto es un",
+    "esto es una",
+    "el correo",
+    "el mensaje",
+    "es un ",
+    "es una ",
+    "parece un",
+    "parece una",
+    "se trata de",
+];
+
+/// What such a sentence calls the mail, or says about answering it.
+const MAIL_KINDS: &[&str] = &[
+    "newsletter",
+    "notification",
+    "automated",
+    "automatic",
+    "auto-generated",
+    "promotional",
+    "marketing",
+    "advertisement",
+    "informational",
+    "digest",
+    "no reply",
+    "no response",
+    "no action",
+    "not require",
+    "not need",
+    "doesn't require",
+    "doesn't need",
+    "not ask",
+    "not expect",
+    "boletín",
+    "boletin",
+    "notificación",
+    "notificacion",
+    "automático",
+    "automática",
+    "automatico",
+    "automatica",
+    "promocional",
+    "publicitario",
+    "publicidad",
+    "informativo",
+    "informativa",
+    "no requiere",
+    "no necesita",
+    "no hace falta",
+    "no es necesario",
+    "sin respuesta",
+];
+
+/// Sentences that say, on their own, that no answer is needed.
+const NO_ANSWER: &[&str] = &[
+    "no reply is needed",
+    "no reply needed",
+    "no reply is required",
+    "no response is needed",
+    "no response needed",
+    "no response is required",
+    "no answer is needed",
+    "no answer needed",
+    "there is nothing to reply",
+    "there's nothing to reply",
+    "no hace falta responder",
+    "no hace falta contestar",
+    "no es necesario responder",
+    "no es necesario contestar",
+    "no requiere respuesta",
+    "no necesita respuesta",
+    "no hay que responder",
+    "no hay nada que responder",
+];
+
+/// Whether a draft opens by describing the mail instead of answering it (#654, AC-3): its first
+/// sentence, after a greeting line, starts as "This is a newsletter…", "This email does not
+/// require…", "Este correo es informativo…" or "No reply is needed…". A cheap, narrow check: a
+/// reply that only mentions the mail ("Thanks for the newsletter") passes.
+pub fn is_commentary(body: &str) -> bool {
+    let mut lines = body.trim().lines().filter(|l| !l.trim().is_empty());
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let first = first.trim();
+    let greeting = first.ends_with([',', ':', '!']) && first.split_whitespace().count() <= 6;
+    let text: String = if greeting {
+        lines.collect::<Vec<_>>().join("\n")
+    } else {
+        body.trim().to_owned()
+    };
+    let text = text
+        .trim_start_matches(|c: char| c.is_whitespace() || "([\"'*_¡¿“«-".contains(c))
+        .to_lowercase()
+        .replace('’', "'");
+    let sentence = text
+        .split(['.', '!', '?', '\n', '…'])
+        .next()
+        .unwrap_or_default();
+    if NO_ANSWER.iter().any(|s| sentence.starts_with(s)) {
+        return true;
+    }
+    ABOUT_THE_MAIL.iter().any(|opening| {
+        sentence
+            .strip_prefix(opening)
+            .is_some_and(|rest| MAIL_KINDS.iter().any(|k| rest.contains(k)))
+    })
 }
 
 /// The account's own addresses (R-17): those Gmail marks it sent from with the pull's done
@@ -651,12 +832,13 @@ pub struct Inputs<'a> {
     pub last_draft: Option<&'a str>,
 }
 
-/// A draft ready for its card: the fields the app set, the model's text, and the thread read,
-/// kept in memory for the marks until the card ends (R-14). Its `Debug` holds no mail text.
+/// A draft ready for its card: the fields the app set, the model's answer (a body, or no reply
+/// needed, #654), and the thread read, kept in memory for the marks until the card ends (R-14).
+/// Its `Debug` holds no mail text.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Prepared {
     pub fields: ReplyFields,
-    pub body: String,
+    pub answer: Answer,
     pub thread: Vec<ThreadMessage>,
 }
 
@@ -664,7 +846,7 @@ impl std::fmt::Debug for Prepared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Prepared")
             .field("to", &self.fields.to.len())
-            .field("body", &self.body.chars().count())
+            .field("answer", &self.answer)
             .field("thread", &self.thread.len())
             .finish()
     }
@@ -741,6 +923,10 @@ where
     root.record("task_model", model.model());
     let result = read_and_write(caller, model, pull, inputs).await;
     match &result {
+        Ok(Prepared {
+            answer: Answer::NoReplyNeeded,
+            ..
+        }) => root.record("outcome", "no_reply"),
         Ok(_) => root.record("outcome", "card"),
         Err(error) => {
             root.record("error_kind", error.kind());
@@ -801,11 +987,11 @@ where
         .instrument(answer_span)
         .await
         .map_err(|e| PrepareError::Model(e.kind, e.message))?;
-    let body = checked(&answer).map_err(|e| PrepareError::Model(e.kind, e.message))?;
+    let answer = self::answer(&answer).map_err(|e| PrepareError::Model(e.kind, e.message))?;
     let fields = reply_fields(&thread, &own, done, inputs.fallback_subject);
     Ok(Prepared {
         fields,
-        body,
+        answer,
         thread,
     })
 }

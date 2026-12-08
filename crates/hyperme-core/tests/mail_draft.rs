@@ -720,8 +720,11 @@ async fn ac6_prepare_reads_once_asks_once_and_sets_the_fields() {
     assert_eq!(ready.fields.to, ["alex@example.test"]);
     assert_eq!(ready.fields.subject, "Re: Invoice 1042");
     assert_eq!(ready.fields.reply_to_message_id.as_deref(), Some("m-2"));
-    assert_eq!(ready.body, "Hi Alex,\n\nWe will pay on [date].");
-    assert_eq!(draft::blanks(&ready.body), ["[date]"]);
+    let Answer::Reply(body) = &ready.answer else {
+        panic!("a reply")
+    };
+    assert_eq!(body, "Hi Alex,\n\nWe will pay on [date].");
+    assert_eq!(draft::blanks(body), ["[date]"]);
     let debug = format!("{ready:?}");
     assert!(!debug.contains("Alex") && !debug.contains("pay"), "{debug}");
 }
@@ -824,4 +827,139 @@ fn ac9_edit_fills_to_and_subject() {
     let changed = draft::edited(&fields, vec!["alex@example.test".to_owned()], "Re: Invoice");
     assert!(!changed.reply_to_differs);
     assert!(draft::may_save(&changed));
+}
+
+// --- Issue #654: "This mail needs no reply", and no commentary in a draft --------------------
+
+use hyperme_core::mail::draft::Answer;
+
+fn newsletter_thread() -> Value {
+    json!({"messages": [
+        {"id": "n-1", "sender": "Tooling Weekly <news@weekly.example.test>",
+         "toRecipients": ["me@example.test"], "subject": "This week in tooling",
+         "plaintextBody": "Five new releases this week. Read them on our site.",
+         "labelIds": ["INBOX"]},
+    ]})
+}
+
+/// #654 AC-1: the model says no reply is needed with a fixed first line, never as text in a
+/// body; the line is read with spacing, case and light markup around it, and nothing else.
+#[test]
+fn issue654_ac1_the_no_reply_signal_is_a_fixed_line() {
+    for signal in [
+        "NO_REPLY_NEEDED",
+        "  no_reply_needed  \n",
+        "`NO_REPLY_NEEDED`",
+        "**NO_REPLY_NEEDED**.",
+        "NO_REPLY_NEEDED\nA newsletter.",
+    ] {
+        assert_eq!(
+            draft::answer(signal).unwrap(),
+            Answer::NoReplyNeeded,
+            "{signal:?}"
+        );
+    }
+    // Inside a body it is not the signal: the body is a draft.
+    assert_eq!(
+        draft::answer("Hi Alex,\n\nNO_REPLY_NEEDED is the code.").unwrap(),
+        Answer::Reply("Hi Alex,\n\nNO_REPLY_NEEDED is the code.".to_owned())
+    );
+    // The checks of R-15 still hold for a reply.
+    assert!(draft::answer("   ").is_err());
+    assert!(draft::answer(&"a".repeat(4001)).is_err());
+    // Its Debug holds no words of the draft (R-30).
+    let debug = format!("{:?}", Answer::Reply("quillfeather".to_owned()));
+    assert!(!debug.contains("quillfeather"), "{debug}");
+}
+
+/// #654 AC-1, AC-4: Draft on a newsletter whose model answers the signal prepares no body, with
+/// the recipients still set for the panel's title; Draft on a mail that asks a question still
+/// gets its reply, as before.
+#[tokio::test]
+async fn issue654_ac1_ac4_prepare_answers_no_reply_or_a_reply() {
+    let gmail = Thread(newsletter_thread(), Mutex::new(0));
+    let fake = model("NO_REPLY_NEEDED");
+    let ready = draft::prepare(&gmail, &fake, &mail_pull(), inputs(&[]))
+        .await
+        .unwrap();
+    assert_eq!(ready.answer, Answer::NoReplyNeeded);
+    assert_eq!(ready.fields.to, ["news@weekly.example.test"]);
+    assert_eq!(*gmail.1.lock().unwrap(), 1);
+
+    let gmail = Thread(alex_thread(), Mutex::new(0));
+    let fake = model("Hi Alex,\n\nWe will pay on [date].");
+    let ready = draft::prepare(&gmail, &fake, &mail_pull(), inputs(&[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        ready.answer,
+        Answer::Reply("Hi Alex,\n\nWe will pay on [date].".to_owned())
+    );
+}
+
+/// #654 AC-2: the request (`reply_v4`) names the no-reply line and forbids any remark about the
+/// mail itself inside the body.
+#[test]
+fn issue654_ac2_the_request_forbids_commentary_and_names_the_signal() {
+    let thread = vec![from(
+        "Tooling Weekly <news@weekly.example.test>",
+        &["me@example.test"],
+        "Five new releases this week. Read them on our site.",
+    )];
+    let request = draft::request(&ask_with(
+        MailParts {
+            messages: &thread,
+            ..MailParts::default()
+        },
+        "formal",
+    ));
+    let Message::System(system) = &request[0] else {
+        unreachable!()
+    };
+    assert!(system.contains(draft::NO_REPLY_NEEDED), "{system}");
+    assert!(
+        system.contains("Never comment on the email itself"),
+        "{system}"
+    );
+}
+
+/// #654 AC-3: the cheap local check catches a body that opens by describing the mail, in English
+/// and Spanish, after a greeting too; real replies that mention the mail pass.
+#[test]
+fn issue654_ac3_commentary_is_caught_and_replies_pass() {
+    for commentary in [
+        "This is a newsletter and does not ask for an answer.",
+        "This email does not require a reply.",
+        "Hi Tooling Weekly,\n\nThis is an automated notification; no response is needed.",
+        "No reply is needed for this message.",
+        "(This appears to be a promotional email.)",
+        "Este correo es informativo y no requiere respuesta.",
+        "Hola,\n\nEste mensaje es un boletín automático.",
+        "Esto es una notificación automática, no hace falta responder.",
+        "No es necesario responder a este correo.",
+    ] {
+        assert!(draft::is_commentary(commentary), "{commentary:?}");
+        assert_eq!(
+            draft::answer(commentary).unwrap(),
+            Answer::NoReplyNeeded,
+            "{commentary:?}"
+        );
+    }
+    for reply in [
+        "Thanks for the newsletter, I'll read it.",
+        "Hi Priya,\n\nThis email is to confirm that I received the invoice.",
+        "This is a great idea. Let's do it on [date].",
+        "The newsletter was great, thank you.",
+        "Hi Alex,\n\nThe message is clear. We will pay on [date].",
+        "Gracias por el boletín, lo leeré.",
+        "Hola Ana,\n\nEste correo es para confirmar la reunión del [día].",
+        "Esto es una gran noticia, ¡enhorabuena!",
+        "Buenos días,\n\nNo es necesario que me lo reenvíes, ya lo tengo.",
+    ] {
+        assert!(!draft::is_commentary(reply), "{reply:?}");
+        assert!(
+            matches!(draft::answer(reply).unwrap(), Answer::Reply(_)),
+            "{reply:?}"
+        );
+    }
 }
