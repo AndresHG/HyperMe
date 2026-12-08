@@ -62,7 +62,9 @@ got=$(printf 'docs/PRD.md\nCargo.toml' | sh "$classify")
 
 # AC-3: every file a Rust source compiles in (include_str!, include_bytes!) must count as code,
 # or a change to it would skip the test that reads it. The path is resolved from the source
-# file's folder, as rustc does.
+# file's folder, as rustc does. Not covered: a test that opens a document when it runs
+# (std::fs, Node's readFileSync). None does today; one that starts to must list the document in
+# scripts/ci-docs-only.sh.
 resolve() {
   # resolve <folder> <relative path>: prints the path from the repository root.
   out=$1
@@ -83,6 +85,23 @@ resolve() {
 included=$(cd "$root" && git ls-files -z '*.rs' | xargs -0 perl -0777 -ne \
   'while (/include_(?:str|bytes)!\(\s*"([^"]+)"/g) { print "$ARGV\t$1\n" }')
 [ -n "$included" ] || { echo "FAIL: found no include_str! in the tree; the check is broken" >&2; failures=$((failures + 1)); }
+# Every use must be one this check can read: a plain string. A path built another way
+# (concat!, env!, a raw string) would pass unseen, so it fails here until the check learns it.
+# shellcheck disable=SC2016
+unreadable=$(cd "$root" && git ls-files -z '*.rs' | xargs -0 perl -0777 -ne \
+  'while (/(include_(?:str|bytes)!\(\s*)(?!")(.{0,60})/gs) { ($a = $2) =~ s/\s+/ /g; print "$ARGV: $a\n" }')
+if [ -n "$unreadable" ]; then
+  echo "FAIL: include_str! or include_bytes! with a path that is not a plain string:" >&2
+  echo "$unreadable" >&2
+  failures=$((failures + 1))
+fi
+# A link in a code folder that points at a document would hide the document's change.
+links=$(cd "$root" && git ls-files -s | awk '$1 == "120000"')
+if [ -n "$links" ]; then
+  echo "FAIL: tracked symbolic links, which the documentation rule cannot follow:" >&2
+  echo "$links" >&2
+  failures=$((failures + 1))
+fi
 tab=$(printf '\t')
 while IFS="$tab" read -r source relative; do
   [ -n "$source" ] || continue

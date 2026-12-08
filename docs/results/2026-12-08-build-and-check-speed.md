@@ -30,5 +30,6 @@ After, by check (first probe run): Plan 6 s, Lint workflow YAML 10 s, CI gate 2 
 (full history) 9 s, Licences and advisories 36 s and 26 s. The Rust, page and script jobs were
 skipped. The CI workflow alone took 20 s, 20 s and 26 s.
 
-A code pull request runs the same jobs as before plus Plan's checkout and the gate, about 10 s
-on Linux runners, in parallel with the Rust jobs.
+A code pull request runs the same jobs as before. The Rust, page and script jobs now start
+after Plan (6 s measured) and the gate adds 2 s at the end: about 10 s in all, an estimate from
+those two job times, not a measured difference.
