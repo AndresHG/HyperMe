@@ -65,11 +65,13 @@ missing = "Sign in again to let Hyper add events"
 
 # Mail is 0.3 (#667): while the 0.3 preview is off the registry leaves this server out, so the
 # sign-in neither offers mail nor asks Google for it. Accounts that already granted it keep the
-# grant; nothing is revoked.
+# grant; nothing is revoked. With 0.3 on, an account whose saved switches or granted scopes lack
+# mail shows this line, and its sheet opens with mail ticked (#668).
 [[servers]]
 id = "gmail"
 preview = "v0_3"
 label = "Mail: read your inbox"
+missing = "Sign in again to let Hyper read your mail"
 url = "https://gmailmcp.googleapis.com/mcp/v1"
 daily_units = 5000
 units = { search_threads = 10, get_thread = 1, get_message = 1, create_draft = 10 }

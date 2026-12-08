@@ -34,8 +34,12 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 6. **Get it reviewed** by someone who did not write it. The review checks the change against what
    was agreed, not only the code style.
 
-Coding agents follow the fuller path in `CLAUDE.md`, "The build path", which adds a design review
-before code for larger changes.
+Coding agents follow the fuller path in `CLAUDE.md`, "The build path". It adds a design review
+before code for larger changes and for any change to what is sent to or read from an outside
+service, and a verifier pass that runs the change against each `AC-n` before it is called done.
+Those passes (architect, critic, design, verifier) are defined in `.claude/agents/`. What is
+decided and known about each area is in [docs/themes/](docs/themes/README.md), and a question for
+the maintainer is a card in the [decision queue](docs/DECISION_QUEUE.md).
 
 ## Checks
 
@@ -103,7 +107,7 @@ release never contains them, and CI checks that (spec 182, R-17). Warnings and e
 | `area: core`, `area: speech`, `area: cleanup`, `area: audio`, `area: input`, `area: ui`, `area: app`, `area: flowbench`, `area: docs`, `area: ci` | The part of the code |
 | `good first issue` | Small, well bounded, with its acceptance criteria written; a good start |
 | `help wanted` | The maintainer would welcome a pull request |
-| `needs decision` | Waiting on a choice by the maintainer; do not start yet |
+| `needs decision` | A card in the [decision queue](docs/DECISION_QUEUE.md): a choice by the maintainer. `Blocking:` in the title, or no prefix on an older issue, means do not start yet; `Default:` means the default was applied and he may overturn it |
 | `privacy` | Changes what leaves the machine; always `size: L` |
 | `bug`, `enhancement`, `documentation`, `question`, `dependencies` | The kind of issue |
 | `roadmap`, `validation`, `harness` | Phase trackers, gate checks, and tooling for coding agents |

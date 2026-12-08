@@ -319,6 +319,9 @@ pub struct Server {
     /// Whether this version offers the server at sign-in: false while its preview switch is
     /// off (set by the registry; #667).
     pub offered: bool,
+    /// The account row's line when the server is offered but the account has not got it, such
+    /// as mail for an account connected before 0.3 (#668, as `Implied::missing`).
+    pub missing: Option<String>,
 }
 
 /// An optional feature with no switch of its own (spec 232 R-32, R-33, R-35a): signed in with
@@ -840,6 +843,7 @@ struct ServerFile {
     #[serde(default)]
     units: BTreeMap<String, u32>,
     preview: Option<String>,
+    missing: Option<String>,
 }
 
 /// Words that make a tool name one that sends or posts, wherever they stand (#380).
@@ -1024,6 +1028,7 @@ impl CustomServer {
                 units: BTreeMap::new(),
                 preview: Preview::None,
                 offered: true,
+                missing: None,
             }],
             tools: self.tools.clone(),
             unlisted: ToolAccess::Ask,
@@ -1260,6 +1265,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             units: server.units,
             preview,
             offered: true,
+            missing: server.missing,
         });
     }
     for action in &file.actions {

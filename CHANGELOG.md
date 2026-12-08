@@ -71,7 +71,7 @@ Mail, the calendar page and Linear are in the code but stay off: they ship with 
 
 - With a Bluetooth microphone such as AirPods, the microphone starts late and the first words of
   a dictation can be cut, so a "Hyper" command may be typed as text instead of run. A wired or
-  built-in microphone is not affected. The fix is first in 0.2.1 (#645).
+  built-in microphone is not affected. The fix comes in the next version (#645).
 - This build is not notarised by Apple. The first time you open it, macOS blocks it: open it once
   from System Settings → Privacy & Security → **Open Anyway**, or run
   `xattr -dr com.apple.quarantine /Applications/HyperMe.app` (with your own path if you put it

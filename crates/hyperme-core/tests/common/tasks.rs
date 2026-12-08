@@ -136,6 +136,18 @@ impl TaskStore for MemoryTaskStore {
         }))
     }
 
+    async fn finished_since(&self, since_ms: i64) -> Result<Vec<Task>, TaskError> {
+        Ok(self.with(|tasks| {
+            tasks
+                .iter()
+                .filter(|t| {
+                    t.status != Status::Open && t.finished_at.is_some_and(|f| f >= since_ms)
+                })
+                .cloned()
+                .collect()
+        }))
+    }
+
     async fn task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
         Ok(self.with(|tasks| tasks.iter().find(|t| t.id == id).cloned()))
     }

@@ -99,11 +99,16 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/RESEARCH.md`: verdict, product focus, pitch and field map from the research of
   24 November 2026
 - `KICKOFF.md`: the first two sessions, step by step
+- `docs/research/2026-12-08-how-we-build.md`: how the work is organised, adopted by the owner on
+  8 December 2026: one coordinator, themes as files, four gates, one decision queue
+- `docs/themes/`: one file per big area with its decisions, rules, open questions, budgets and
+  links. Read the theme file of the area you work in before you start, and update it in your
+  pull request
 - `CONTRIBUTING.md` and `specs/README.md`: how a change is sized, specified and tested
 
 ## Current phase
 
-**0.1.0 released on 3 December 2026** (dictation, phases 1 and 2); the owner closed 0.1 on his daily use, and its open live checks moved to 0.2. Work now goes into 0.2 and 0.3 (`docs/RELEASES.md`).
+**0.2.0 released on 8 December 2026** (voice commands and the to-do list), after 0.1.0 on 3 December (dictation, phases 1 and 2); the owner closed both on his daily use. Work now goes into 0.3; the 0.2.1 fixes ship inside 0.3.0 (`docs/RELEASES.md`).
 
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
@@ -218,6 +223,24 @@ earlier ones here: Google first for mail and calendar, actions wait for Enter, d
 email before meetings, first users are people in tech companies (developers first), and the
 research checks are dropped.
 
+## How the work is organised
+
+One coordinator session and no layers (owner, 8 December 2026). 0.2.0 and 0.3.0 are finished by
+their current coordinators; this shape applies from then on.
+
+- **The coordinator** is the only session that asks the owner, installs or touches his running
+  copy, and hands out the screen. It writes no product code.
+- **Threads** are short: one issue, one writer per area of code, its own worktree, ended when
+  its pull request merges. At most three to five write at once.
+- **Themes are files**, not sessions: `docs/themes/<theme>.md`.
+- **Gates** are fresh passes at fixed points of the build path, each defined in
+  `.claude/agents/`: `architect`, `critic`, `design`, `verifier`. These are the project's own,
+  not a plugin's agent of the same name.
+- **Questions for the owner** are cards in one queue (`docs/DECISION_QUEUE.md`): blocking, or
+  default and veto. Where the build path says to ask the owner, a thread opens a card and goes
+  on with the rest; the coordinator asks him.
+- **A version** is two weeks with its list frozen on day one; what is not done is cut or moved.
+
 ## The build path
 
 Every new piece of code follows these steps, in this order (owner, 6 December 2026). The size of
@@ -234,9 +257,11 @@ without saying so in the pull request.
    (S, M) or in the spec's "Prior art and reuse" section (L).
 4. **Write it down.** S: the expected behaviour and a repro. M: `AC-n` in the issue. L: a spec,
    approved before production code.
-5. **Review the design (L, and any M that adds a module or changes an interface).** An architect
+5. **Review the design (L, and any M that adds a module, changes an interface, or changes what
+   data goes to or comes from an outside service).** An architect
    pass and a critic pass on the spec and design, each in a clean context, before the spec is
-   approved. Their findings are answered in the spec.
+   approved. Their findings are answered in the spec. For a change to the data flow alone, the
+   architect's pass is a short one on that flow.
 6. **Test first, and only tests that earn their place.** Each test proves one behaviour or one
    logic change and cites its `AC-n`. No test written to raise a count, to restate the code, or to
    cover the same behaviour twice.
@@ -244,16 +269,28 @@ without saying so in the pull request.
    reviewer that did not write it checks that the change does what was agreed, misses nothing
    and overlaps nothing that exists. The review is told what the costly failure would be and
    answers MERGE or FIX FIRST with file and line. Anything that takes keyboard or mouse input
-   from other apps, or touches the live dictation path, gets two independent reviews. Merge only
-   after the fixes are pushed and every check is green.
+   from other apps, or touches the live dictation path, gets two independent reviews. A change
+   the user sees also gets the design pass, on screenshots a machine made. Merge only after the
+   fixes are pushed and every check is green.
+8. **Verify before it is called done** (owner, 8 December 2026). A verifier that did not write
+   the change runs its tests or the built app against each `AC-n` and answers passed, failed or
+   "needs a person", with evidence. No hands-on step reaches the owner unless the verifier ran
+   it first and wrote the step from what it ran.
+
+The passes of steps 5, 7 and 8 are defined in `.claude/agents/` (`architect`, `critic`, `design`,
+`verifier`); call them by name, in a fresh context, and give each what its file asks for. If
+your session does not offer the project's gate by that name, start a general agent, tell it to
+read the gate's file and follow it, and say in the pull request that you did.
 
 | Step | S | M | L |
 | --- | --- | --- | --- |
 | Owner's answer on behaviour | if any behaviour changes | yes | yes |
 | Reuse and library check | one line in the issue | in the issue | in the spec |
 | Written down as | repro and expected behaviour | `AC-n` in the issue | spec, approved |
-| Architect and critic on the design | no | when it adds a module or changes an interface | yes |
+| Architect and critic on the design | no | when it adds a module, changes an interface, or changes what data goes to or comes from an outside service | yes |
 | Clean-context review after the code | one | one | one, or two for input and dictation code |
+| Design pass on screenshots | if the user sees the change | if the user sees the change | if the user sees the change |
+| Verifier against each `AC-n` | its test passes; a full pass before any step goes to the owner | yes | yes, each slice |
 
 ## Spec first, test first
 

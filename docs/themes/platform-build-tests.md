@@ -1,0 +1,109 @@
+# Platform, build and tests
+
+## What it is
+
+How HyperMe is built, checked, installed and released, and the rules for working on the one Mac
+the owner also uses: the Rust workspace and Tauri shell, CI, the test copies, the install of his
+copy, measuring the budgets, build output on disk, licences, and the test rig that lets a machine
+run a check before he is asked. Also the shape of the work itself: one coordinator, short
+threads, four gates ([how we build](../research/2026-12-08-how-we-build.md)).
+
+Not here: the release notes and version contents ([RELEASES.md](../RELEASES.md)), and the steps
+of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
+
+## Decisions
+
+- Rust core inside Tauri 2 with a thin web UI; SQLite; secrets in the keychain; platform code
+  behind a trait or a `cfg(target_os)` module ([CLAUDE.md](../../CLAUDE.md)).
+- Dependencies are MIT, Apache-2.0 or BSD, with the named exceptions in `deny.toml`; never
+  GPL code (owner, 26 and 29 November 2026).
+- macOS releases ship unsigned for now; no Apple Developer account (owner, 27 November 2026).
+- No telemetry (PRD Q-18). Never merge while a check is red (owner, 28 November 2026).
+- One coordinator, themes as files, four gates, one decision queue, versions of two weeks with
+  the list frozen on day one. The owner, 8 December 2026: "the seven recommendations sound good
+  to me" ([how we build](../research/2026-12-08-how-we-build.md), section 8.1).
+- Money: free changes first, measured; a larger Mac runner and a nightly job's minutes are
+  priced and brought to him before any is bought (same section).
+- The test rig is built beside his feedback list, starting with the late microphone start
+  ([#645](https://github.com/AndresHG/hyperme/issues/645)).
+- The two daily rounds of questions are at 9:00 and 19:00; anything that blocks a release
+  still comes at once (owner, 8 December 2026, same section, answer 7).
+
+## Rules
+
+**Only the coordinator** asks the owner, installs, touches his running copy, and hands out the
+screen. A thread that needs any of these asks the coordinator.
+
+**Installing his copy** (`~/Applications/HyperMe.app`):
+
+1. Only on his own words, typed in the coordinator's session ("Install it"). A relayed yes does
+   not count. Stopping or reopening his copy without an install needs the same, each time.
+2. Build the commit with `CARGO_INCREMENTAL=0` and the `custom-protocol` feature.
+3. Keep a dated copy of his `config.toml` ([config-rollback.md](../config-rollback.md)).
+4. Stop his copy by its pid, checked first, never by name. Then
+   `sh scripts/bundle-macos.sh --no-build`.
+5. Check the installed commit: `defaults read ~/Applications/HyperMe.app/Contents/Info
+   HyperMeGitCommit`. Then `open ~/Applications/HyperMe.app`, with the display on.
+6. After two minutes check: Hyper's window is there ([#602](https://github.com/AndresHG/hyperme/issues/602): with the display
+   off at launch Hyper was never built), memory and CPU are at idle, and his config still
+   holds his model choices and `[preview] v0_3`.
+7. At most one install a day, of a build the verifier has checked
+   ([how we build](../research/2026-12-08-how-we-build.md), section 6).
+
+**Test copies.** Copy the binary to `$TMPDIR`, sign it with `sign_test_binary`
+(`scripts/signing.sh`), start it, and stop it by its own pid. One at a time, only in the slot
+the coordinator gives, and no window unless the check needs one. A test copy listens to the same
+key as his app, so it records and pastes beside it
+([0.2 plan](../plans/2026-11-29-v0-2.md)).
+
+**System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
+Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
+
+**A cancelled check is not green.** Read every check on the head commit before a merge: a
+"pending" left by a cancelled run can hide behind a green one. A check that never started is
+not green either.
+
+**Idle memory** is the footprint of every HyperMe process, the app and its WebKit helpers,
+measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
+pid leaves the helpers out; say so if you quote one.
+
+**Paid calls** on the owner's key need his yes, with the count and the cost. **His databases**
+are read for numbers only.
+
+**Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
+merges ([CLEANUP.md](../CLEANUP.md)).
+
+## Open questions
+
+- The time of the one daily sitting is not fixed
+  ([how we build](../research/2026-12-08-how-we-build.md), section 8.1, answer 7).
+- Whether a session offers the four gates by name is untried: the sessions that reviewed
+  pull request 676 did not, and read the gate's file instead.
+- Unverified, to settle by trying: whether an end-to-end driver handles several windows and the
+  panel, whether a test build inherits a hosted runner's permissions, whether hotkeys work
+  there ([how we build](../research/2026-12-08-how-we-build.md), section 4).
+- `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
+- Installing is still done by hand from the steps above; the note asks for one script
+  ([#684](https://github.com/AndresHG/hyperme/issues/684)).
+- The test rig: its spec is being written ([#671](https://github.com/AndresHG/hyperme/issues/671)).
+- Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
+  harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
+
+## Budgets
+
+| Measure | Target | Measured by |
+| --- | --- | --- |
+| Idle memory | under 100 MB | `scripts/measure-idle.sh` |
+| Idle CPU | near 0% | `scripts/measure-idle.sh` |
+| One run of the checks | measured 8 December 2026: median 9.6 min, 90th percentile 19.3 min; no target set yet | GitHub |
+
+## Links
+
+- [CONTRIBUTING.md](../../CONTRIBUTING.md), [CLEANUP.md](../CLEANUP.md),
+  [RELEASING.md](../RELEASING.md), [RELEASES.md](../RELEASES.md), `deny.toml`,
+  `.github/workflows/`, `scripts/`.
+- The gates: [`.claude/agents/`](../../.claude/agents). The decision queue:
+  [DECISION_QUEUE.md](../DECISION_QUEUE.md).
+- Specs: [182 trace store](../../specs/182-trace-store/spec.md),
+  [257 UI framework](../../specs/257-ui-framework/spec.md) for the page tests.
+- Results: `docs/results/`, numbers only, with date, machine and network.

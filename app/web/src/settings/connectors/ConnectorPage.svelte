@@ -7,7 +7,7 @@
   import { commands, type ConnectorPage, type DestinationEntry, type ToolAccess } from '../../lib/ipc';
   import { tone, useSettings } from '../state.svelte';
 
-  let { page, onsignin }: { page: ConnectorPage; onsignin: () => void } = $props();
+  let { page, onsignin }: { page: ConnectorPage; onsignin: (features: string[]) => void } = $props();
   const s = useSettings();
   const connector = $derived(page.id.split(':')[0] ?? page.id);
   let token = $state('');
@@ -142,14 +142,15 @@
   </div>
   <div class="row" class:hidden={!(page.account && page.oauth)} data-words="sign in again disconnect account">
     <div class="what">Account<small>Disconnect removes access and deletes what HyperMe cached from this account.</small></div>
-    <span style="white-space:nowrap"><button onclick={onsignin}>Sign in again</button> <button onclick={disconnect}>Disconnect</button></span>
+    <span style="white-space:nowrap"><button onclick={() => onsignin(page.features)}>Sign in again</button> <button onclick={disconnect}>Disconnect</button></span>
   </div>
   <!-- Spec 232 R-33: an older account may read events but not add them until it signs in again;
-       the app never asks on its own. -->
-  {#each page.sign_in_lines as line (line)}
-    <div class="row" data-words="sign in again add events calendar write">
-      <div class="what">{line}<small>Google adds the new access only with a new sign-in.</small></div>
-      <button onclick={onsignin}>Sign in</button>
+       #668: one connected without mail may not read it. The line's sheet opens with what is
+       missing ticked; the app never asks on its own. -->
+  {#each page.sign_in_lines as line (line.line)}
+    <div class="row" data-words="sign in again add events calendar write read mail">
+      <div class="what">{line.line}<small>Google adds the new access only with a new sign-in.</small></div>
+      <button onclick={() => onsignin(line.features)}>Sign in</button>
     </div>
   {/each}
   <!-- Spec 232 R-26: events said with no calendar named go to this account. -->

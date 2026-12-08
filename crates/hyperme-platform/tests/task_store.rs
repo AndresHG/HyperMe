@@ -1130,3 +1130,41 @@ async fn a_mirror_reopens_as_arrived_only_when_its_source_is_newer() {
     assert_eq!(back.created_at, THU_BEGAN + 60);
     assert_eq!(back.arrived_day, day(THU));
 }
+
+/// Issue #697, AC-1, AC-3: the store gives every task finished (done or dropped) since a moment,
+/// for waiting for you to leave out closed Reply to-dos; open tasks and older closes are not in
+/// it.
+#[tokio::test]
+async fn finished_since_reads_the_tasks_closed_since_a_moment() {
+    let store = open("finished-since");
+    let old = store.add(new("Closed long ago")).await.unwrap();
+    let done = store
+        .upsert_mirror(issue("1", "Reply: A"), None)
+        .await
+        .unwrap();
+    let dropped = store
+        .upsert_mirror(issue("2", "Reply: B"), None)
+        .await
+        .unwrap();
+    store
+        .upsert_mirror(issue("3", "Reply: C"), None)
+        .await
+        .unwrap();
+    store
+        .finish(old, Finish::Done, THU_BEGAN - 1)
+        .await
+        .unwrap();
+    store.finish(done, Finish::Done, THU_BEGAN).await.unwrap();
+    store
+        .finish(dropped, Finish::Dropped, THU_BEGAN + 10)
+        .await
+        .unwrap();
+    let ids: Vec<_> = store
+        .finished_since(THU_BEGAN)
+        .await
+        .unwrap()
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, vec![done, dropped]);
+}

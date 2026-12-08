@@ -1,0 +1,65 @@
+# Deep runs and agents
+
+## What it is
+
+Handing one heavy task (a reply draft, later a call summary or a Chat question) to the user's
+own Claude Code or Codex, on their own login, in a project they chose, read-only, with the
+result coming back to the task's own card. Also everything about other agents and paid accounts:
+plan sign-ins, HyperMe's own MCP server that lets other tools read its memory, and coding
+hand-offs, which stay in Later. HyperMe is a personal agent for daily work and never does
+coding work itself.
+
+Not here: the quick draft and its card ([mail-calendar-connectors.md](mail-calendar-connectors.md)),
+and how this repository's own agents work ([platform-build-tests.md](platform-build-tests.md)).
+
+## Decisions
+
+- Deep runs (owner, 2 December 2026, DD-1 to DD-7): started by the user, one task, the agent
+  may read every folder and tool of its own setup and search the web, each search and page
+  shown; no shell, secret files refused, every write refused and shown as refused; the result
+  leaves the app only after Enter; no background, scheduled or batch runs
+  ([CLAUDE.md](../../CLAUDE.md), [research](../research/2026-12-02-deep-drafts.md)).
+- The trial: deep reply drafts in Claude Code only, behind a switch of its own, approved by
+  the owner on 6 December 2026 ("Approve the spec"); he called it "a very important feature
+  that we will be using in a lot of places" ([spec 507](../../specs/507-deep-runs-trial/spec.md)).
+  No date and no build yet: after 0.3's own work, and the trial day waits for his word.
+- Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key; "Continue with
+  ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
+  on the user's login, never an embedded interface
+  ([research](../research/2026-11-27-paid-accounts-and-agent-sessions.md)).
+- No agent framework runtime; a small in-process tool-calling loop is enough.
+- HyperMe stays standalone: it never indexes or searches the user's files; a separate app with
+  an MCP server is an ordinary connector (owner, 27 November 2026).
+
+## Rules
+
+- The agent is the user's own, unmodified, and read-only: a change that lets a run write,
+  run a shell, or start without the user is a change to a decision above and needs the owner.
+- Examples and test projects are invented; a run on the owner's real mail or folders is his
+  own step, never a thread's.
+- A change to what a run is sent or may use changes what leaves the Mac, so it is L and gets
+  the architect and critic passes; spec 507 had two rounds of each.
+
+## Open questions
+
+- The trial's decision rule (spec 507, R-40) says whether 0.4 builds deep runs as the
+  research's slices say; it has no result yet ([#507](https://github.com/AndresHG/hyperme/issues/507)).
+- Sending a run to the project the task belongs to, proposed on the start card
+  ([#625](https://github.com/AndresHG/hyperme/issues/625)).
+- Deep runs that extract knowledge for the knowledge base: research ([#508](https://github.com/AndresHG/hyperme/issues/508)).
+- Whether onboarding offers "Continue with ChatGPT" ([PRD](../PRD.md) Q-17).
+- Phase 5, meetings and coding agents ([#29](https://github.com/AndresHG/hyperme/issues/29)).
+
+## Budgets
+
+Spec 507 sets a run's limits (spend, turns, time, and 10 minutes for an unanswered card) under
+its "Budgets" heading. There are no background runs, so deep runs add nothing to the app's idle
+budgets.
+
+## Links
+
+- Spec: [507 deep runs trial](../../specs/507-deep-runs-trial/spec.md).
+- Research: [deep drafts](../research/2026-12-02-deep-drafts.md),
+  [paid accounts and agent sessions](../research/2026-11-27-paid-accounts-and-agent-sessions.md),
+  [email drafts through Claude](../research/2026-11-28-email-drafts-through-claude.md).
+- [RELEASES.md](../RELEASES.md) for what 0.4 holds.

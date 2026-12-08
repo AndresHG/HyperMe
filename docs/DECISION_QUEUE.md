@@ -1,0 +1,64 @@
+# The decision queue
+
+Every question for the owner is a card in one queue, so it survives any session, is asked once,
+and is asked by one session only. Adopted on 8 December 2026
+([how we build](research/2026-12-08-how-we-build.md), sections 3.3 and 8.1).
+
+## A card
+
+A card is an issue with the label `needs decision`, opened from the **Decision card** form
+(`.github/ISSUE_TEMPLATE/decision.yml`). It holds:
+
+- **The question**, in plain product words: what the user would see or what HyperMe would do.
+  No crate, licence or code words. One decision per card.
+- **Where it stands**: one or two lines, so the card reads on its own.
+- **The options**, two to four.
+- **The recommended default**, and why.
+- **The class**: blocking, or default and veto.
+- **The cost if the default is wrong**: what would have to be undone, and how long that takes.
+- **The owner's answer**, in his words, with the date. Empty until he answers.
+
+The title starts with the class: `Blocking: …` or `Default: …`.
+
+An agent cannot fill the form from the command line. It opens the card with
+`gh issue create --label "needs decision"`, a title that starts with the class, and a body
+with the same headings as the form. Issues that carried the label before 8 December 2026 keep
+their titles until they are next touched.
+
+## Two classes
+
+**Blocking.** The work waits for his answer. Anything that changes what the product does,
+that cannot be undone, that leaves the app, or that touches privacy, money, his running copy
+or his data.
+
+**Default and veto.** The thread applies the recommended default, writes on the card what it
+did, and goes on. He sees the card in the next round and can overturn it. This class is for
+wording, look details inside the design system, sizing, and the order of work.
+
+If a thread is not sure which class a question is, it is blocking.
+
+## Rounds
+
+- Only the coordinator asks the owner. A thread that has a question opens a card and goes on
+  with the rest of its work.
+- The coordinator asks in rounds of **at most four or five cards**, each **by button**, ranked
+  by how much the answer changes and how unsure the default is. Blocking cards come first.
+- A round starts with a short summary of where things stand, then the cards.
+- There are two rounds a day, at 9:00 and 19:00 (the owner, 8 December 2026). Anything that
+  blocks a release still comes at once.
+
+## After the answer
+
+1. His words and the date go into the card, and into the theme file in
+   [`docs/themes/`](themes/README.md) under "Decisions". A relayed or summarised yes is not
+   his answer.
+2. If the answer changes a spec, the spec's Decisions get it too.
+3. The card is closed. A default-and-veto card is closed once he has seen it in a round.
+4. A veto reopens the work as a new issue that links the card.
+
+## What is not a card
+
+- Routine steps: pushing, opening a pull request, rebasing, removing a worktree.
+- The go to install or to stop his running copy: that is his own typed line in the
+  coordinator's session, each time ([themes/platform-build-tests.md](themes/platform-build-tests.md)).
+- His own feedback list, which starts on his word.

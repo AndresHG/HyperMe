@@ -178,7 +178,13 @@ fn older_accounts_need_a_new_sign_in_to_add_events() {
             !setup::may_use(&google, entry, "calendar.events_write"),
             "{name}"
         );
-        assert_eq!(setup::missing(&google, entry), strings(&[line]), "{name}");
+        // #668: accounts without mail saved or granted get the mail line too.
+        let events = setup::missing(&google, entry)
+            .into_iter()
+            .filter(|(feature, _)| feature == "calendar.events_write")
+            .map(|(_, line)| line)
+            .collect::<Vec<_>>();
+        assert_eq!(events, strings(&[line]), "{name}");
         let error = actions::gate(&google, entry, "create_event").unwrap_err();
         assert!(error.contains(line), "{name}: {error}");
     }

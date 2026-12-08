@@ -263,7 +263,7 @@ async fn threads_to_answer_and_their_tasks() {
         assert_eq!(report.threads, 4);
         assert_eq!(report.to_answer, 2);
     }
-    assert_eq!(sync::threads_to_answer(&store, now()).unwrap(), 2);
+    assert_eq!(sync::threads_to_answer(&store, &[], now()).unwrap(), 2);
     let all = tasks.snapshot(date(), 0).await.unwrap();
     let titles: Vec<&str> = all.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles.len(), 2, "no duplicates: {titles:?}");
@@ -684,7 +684,7 @@ async fn a_thread_found_deleted_or_archived_leaves_waiting() {
         thread("listed", "Listed", &["INBOX"], &["INBOX"]),
     ]);
     check(&gmail, &store, &tasks).await;
-    assert_eq!(sync::waiting(&store, now()).unwrap().len(), 3);
+    assert_eq!(sync::waiting(&store, &[], now()).unwrap().len(), 3);
 
     gmail.set(listed_thread());
     gmail.answer("deleted", Err(SyncError::NotFound));
@@ -696,7 +696,7 @@ async fn a_thread_found_deleted_or_archived_leaves_waiting() {
 
     assert_eq!(task_of(&tasks, "deleted").await.status, Status::Dropped);
     assert_eq!(task_of(&tasks, "archived").await.status, Status::Done);
-    let waiting: Vec<String> = sync::waiting(&store, now())
+    let waiting: Vec<String> = sync::waiting(&store, &[], now())
         .unwrap()
         .into_iter()
         .map(|t| t.id)
@@ -831,7 +831,7 @@ async fn no_reply_senders_do_not_wait() {
 
     assert_eq!(report.threads, senders.len());
     assert_eq!(report.to_answer, 0);
-    assert!(sync::waiting(&store, now()).unwrap().is_empty());
+    assert!(sync::waiting(&store, &[], now()).unwrap().is_empty());
     assert!(tasks.snapshot(date(), 0).await.unwrap().is_empty());
 }
 
@@ -856,7 +856,7 @@ async fn an_address_that_only_contains_the_words_still_waits() {
     let report = pull_at(&gmail, &store, &tasks, 0).await.unwrap();
 
     assert_eq!(report.to_answer, 2);
-    assert_eq!(sync::waiting(&store, now()).unwrap().len(), 2);
+    assert_eq!(sync::waiting(&store, &[], now()).unwrap().len(), 2);
     assert_eq!(tasks.snapshot(date(), 0).await.unwrap().len(), 2);
 }
 
@@ -899,7 +899,7 @@ async fn a_reread_thread_from_a_no_reply_sender_is_dropped() {
     check(&gmail, &store, &tasks).await;
 
     assert_eq!(task_of(&tasks, "t1").await.status, Status::Dropped);
-    let waiting: Vec<String> = sync::waiting(&store, now())
+    let waiting: Vec<String> = sync::waiting(&store, &[], now())
         .unwrap()
         .into_iter()
         .map(|t| t.id)
@@ -928,7 +928,7 @@ async fn the_no_reply_names_are_config() {
         let store = MemoryMail::default();
         let tasks = MemoryTaskStore::default();
         pull_with(&gmail, &store, &tasks, &pull, 0).await.unwrap();
-        let mut ids: Vec<String> = sync::waiting(&store, now())
+        let mut ids: Vec<String> = sync::waiting(&store, &[], now())
             .unwrap()
             .into_iter()
             .map(|t| t.id)
@@ -1022,7 +1022,11 @@ async fn a_failed_or_partial_inbox_search_reads_nothing() {
             Status::Open,
             "{answer:?}"
         );
-        assert_eq!(sync::waiting(&store, now()).unwrap().len(), 2, "{answer:?}");
+        assert_eq!(
+            sync::waiting(&store, &[], now()).unwrap().len(),
+            2,
+            "{answer:?}"
+        );
     }
 }
 
@@ -1068,7 +1072,7 @@ async fn a_waiting_row_whose_todo_is_done_leaves_when_archived() {
     pull_at(&gmail, &store, &tasks, 1).await.unwrap();
 
     assert_eq!(gmail.reads(), ["ticked"]);
-    let waiting: Vec<String> = sync::waiting(&store, now())
+    let waiting: Vec<String> = sync::waiting(&store, &[], now())
         .unwrap()
         .into_iter()
         .map(|t| t.id)
@@ -1097,7 +1101,7 @@ async fn a_no_reply_reminder_in_a_persons_thread_keeps_its_todo() {
     pull_at(&gmail, &store, &tasks, 1).await.unwrap();
 
     assert_eq!(task_of(&tasks, "t1").await.status, Status::Open);
-    assert_eq!(sync::waiting(&store, now()).unwrap().len(), 1);
+    assert_eq!(sync::waiting(&store, &[], now()).unwrap().len(), 1);
 }
 
 /// Issue #651, AC-2: at inbox zero Google's answer leaves the empty list out; with nothing held
@@ -1115,4 +1119,75 @@ async fn at_inbox_zero_an_archived_todo_is_completed() {
 
     assert_eq!(gmail.reads(), ["t1"]);
     assert_eq!(task_of(&tasks, "t1").await.status, Status::Done);
+}
+
+/// Issue #697, AC-1, AC-3: closing a thread's Reply to-do in HyperMe takes it out of waiting
+/// for you, read from the task store; a thread whose to-do is still open stays. Only the mail
+/// pull's own mirrors count: a finished task of another mirror with the same account and
+/// reference hides nothing.
+#[tokio::test]
+async fn a_reply_closed_in_hyperme_leaves_waiting_and_an_open_one_stays() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(vec![
+        thread("t1", "Contract question", &["INBOX"], &["INBOX"]),
+        thread("t4", "Lunch?", &["INBOX"], &["INBOX"]),
+    ]);
+    sync::pull_mail(
+        &gmail,
+        &store,
+        &tasks,
+        "google:work",
+        &mail_pull(),
+        now(),
+        &Plus1,
+    )
+    .await
+    .unwrap();
+    let open = tasks.open().await.unwrap();
+    let t1 = open
+        .iter()
+        .find(|t| t.title == "Reply: Contract question")
+        .unwrap();
+    let at = (now() - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+    tasks.finish(t1.id, Finish::Dropped, at).await.unwrap();
+    let other = tasks
+        .upsert_mirror(
+            NewTask {
+                title: "Issue t4".to_owned(),
+                notes: None,
+                day: None,
+                due: None,
+                source: Source::Mirror {
+                    name: "github".to_owned(),
+                    account: Some("google:work".to_owned()),
+                    reference: "t4".to_owned(),
+                    url: None,
+                    untrusted: false,
+                },
+                blocked_by: Vec::new(),
+                created_at: at,
+                arrived_day: date(),
+                check_date: false,
+            },
+            Some(at),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        tasks.task(other).await.unwrap().unwrap().status,
+        Status::Done
+    );
+
+    let closed = sync::closed_replies(&tasks, &["gmail".to_owned()], now())
+        .await
+        .unwrap();
+    let waiting: Vec<String> = sync::waiting(&store, &closed, now())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(waiting, vec!["t4"]);
+    assert_eq!(sync::threads_to_answer(&store, &closed, now()).unwrap(), 1);
 }

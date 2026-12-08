@@ -1638,6 +1638,35 @@ fn the_cards_reply_link_names_the_threads_account() {
     );
 }
 
+/// Issue #697, AC-1: a thread whose Reply to-do was dropped in HyperMe leaves the card's mail
+/// part, its count and the "what's on today" answer (the day card), all through the one filter;
+/// the thread whose to-do is still open stays (AC-3).
+#[test]
+fn a_reply_closed_in_hyperme_leaves_the_card_and_the_day_answer() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("morning_mail_closed", at);
+    let t1 = store
+        .open_now()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title == "Reply: t1")
+        .unwrap();
+    let at_ms = (at - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+    block_on(store.finish(t1.id, Finish::Dropped, at_ms)).unwrap();
+    let mut synced = mail_sync_job();
+    synced.last_status = Some(JobStatus::Ok);
+    block_on(store.save_job(&synced)).unwrap();
+    let mut s = setup(store, at, mail_feeds(), false);
+    s.runner.v0_3 = true;
+    let card = block_on(s.runner.day_card()).unwrap();
+    let Some(Part::Ready(items)) = &card.mail else {
+        panic!("the mail part should be ready after the pull");
+    };
+    let ids: Vec<&str> = items.iter().map(|m| m.thread.as_str()).collect();
+    assert_eq!(ids, vec!["t3", "t6", "t0", "t5", "t7", "t2", "t4"]);
+    assert_eq!(card.mail_to_answer, Part::Ready(7));
+}
+
 /// Spec 381 AC-1, R-1: with the 0.3 preview off the card is 0.2's, even with a mail feed and
 /// threads in the cache: no mail part, five to-dos.
 #[test]
