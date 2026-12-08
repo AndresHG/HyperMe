@@ -79,7 +79,8 @@
 
   // The ask box (R-23, R-24). `boxed`: it has the cursor, so the panel is key and no sheet key
   // acts. `fresh`: New was pressed on the Chat tab, so the next question starts a thread.
-  const ASK_PLACEHOLDER = 'Ask Hyper or give a command';
+  // Plain text is a question for Chat; only text that starts with the name runs a command (#617).
+  const ASK_PLACEHOLDER = 'Ask a question, or “Hyper, …” for a command';
   let askField = $state<HTMLInputElement | null>(null);
   let draft = $state('');
   let askStatus = $state('');
