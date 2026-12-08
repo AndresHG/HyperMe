@@ -12,6 +12,9 @@ rust-version.workspace = true
 # HYPERME_HYPER_SPIKE) into the native bubble. Only for the gate's measuring builds, through the
 # app's gate391; release builds have none of it.
 gate391 = []
+# Spec 671: the replay microphone (made-up inputs on a clock a test moves) for other crates'
+# tests and the rig. Never in a release (AC-6, app/src-tauri/tests/release_build.rs).
+replay = []
 
 [dependencies]
 hyperme-core.workspace = true
