@@ -592,26 +592,43 @@ pub async fn typed_in(
     text: &str,
     in_mail: Option<&crate::mail_summary::InMail>,
 ) -> Typed {
+    let from = if in_mail.is_some() {
+        "Typed in a mail chat"
+    } else {
+        "Typed in the quick sheet"
+    };
+    typed_from(app, text, in_mail, false, from).await
+}
+
+/// [`typed`], from a Chat thread not tied to a mail (issue 644): the router is offered only the
+/// mail command and the tools that leave the words a question (AC-3).
+pub async fn typed_mail(app: &AppHandle, text: &str) -> Typed {
+    typed_from(app, text, None, true, "Typed in Chat").await
+}
+
+async fn typed_from(
+    app: &AppHandle,
+    text: &str,
+    in_mail: Option<&crate::mail_summary::InMail>,
+    mail_only: bool,
+    from: &str,
+) -> Typed {
     let command = typed_command(text);
     let mut said = Said::of(&command);
     // HyperMe's own sheet has the keyboard: Paste as text copies instead of pasting into the
     // app behind it.
     said.pid = None;
-    said.steps.push(if in_mail.is_some() {
-        "Typed in a mail chat".to_owned()
-    } else {
-        "Typed in the quick sheet".to_owned()
-    });
+    said.steps.push(from.to_owned());
     // #617: typed text has no dictation, so its stages run in a trace of their own.
     let root = hyperme_core::trace::typed_command();
     let found = {
         use tracing::Instrument;
-        work_out_in(app, &command, &mut said, in_mail)
+        work_out_in(app, &command, &mut said, in_mail, mail_only)
             .instrument(root.clone())
             .await
     };
     let typed = typed_route(found);
-    let (end, outcome, error_kind) = typed_end(&typed);
+    let (end, outcome, error_kind) = typed_end(&typed, mail_only);
     root.record("outcome", outcome);
     if let Some(kind) = error_kind {
         root.record("error_kind", kind);
@@ -624,9 +641,20 @@ pub async fn typed_in(
 }
 
 /// How typed text's command ends here, if it does (a notice or a failure), with its trace's
-/// outcome and error kind (#617): a card or Chat ends later, elsewhere.
-fn typed_end(typed: &Typed) -> (Option<End>, &'static str, Option<&'static str>) {
+/// outcome and error kind (#617): a card or Chat ends later, elsewhere. Typed in Chat
+/// (`mail_only`, issue 644), a router failure is no command's end: Chat answers the words, so
+/// it leaves no row, and its trace keeps the kind.
+fn typed_end(typed: &Typed, mail_only: bool) -> (Option<End>, &'static str, Option<&'static str>) {
     match typed {
+        Typed::Failed(message) if mail_only => (
+            None,
+            "chat",
+            Some(if message == TOO_LONG {
+                "deadline"
+            } else {
+                "router"
+            }),
+        ),
         Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
             (Some(End::Failed), "failed", None)
         }
@@ -718,15 +746,17 @@ async fn work_out(
 ) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
     // Spec 381 R-23: a follow-up spoken while a mail thread's answer card is open.
     let in_mail = crate::mail_summary::open_in_mail(app);
-    work_out_in(app, command, said, in_mail.as_ref()).await
+    work_out_in(app, command, said, in_mail.as_ref(), false).await
 }
 
-/// [`work_out`], in the mail thread `in_mail` when given (spec 381 R-23, R-23b).
+/// [`work_out`], in the mail thread `in_mail` when given (spec 381 R-23, R-23b); `mail_only`:
+/// typed in Chat, offered only the mail command (issue 644, AC-3).
 async fn work_out_in(
     app: &AppHandle,
     command: &Command,
     said: &mut Said,
     in_mail: Option<&crate::mail_summary::InMail>,
+    mail_only: bool,
 ) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
@@ -752,6 +782,11 @@ async fn work_out_in(
     };
     let connectors = connectors?;
     let registry = command_tools(&connectors, &config, in_mail);
+    let registry = if mail_only {
+        crate::mail_summary::mail_only(registry)
+    } else {
+        registry
+    };
     let table = KeywordTable::new(&keywords::rows(&config));
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));
@@ -1995,14 +2030,28 @@ mod tests {
     /// failed, a card or Chat ends nothing here.
     #[test]
     fn typed_text_past_the_deadline_ends_too_long_with_a_deadline_trace() {
-        let late = typed_end(&Typed::Failed(TOO_LONG.into()));
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()), false);
         assert_eq!(late, (Some(End::TooLong), "failed", Some("deadline")));
-        let failed = typed_end(&Typed::Failed("Groq: offline".into()));
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()), false);
         assert_eq!(failed, (Some(End::Failed), "failed", None));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
-        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)));
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), false);
         assert_eq!(notice, (Some(End::Failed), "failed", None));
-        assert_eq!(typed_end(&Typed::Chat), (None, "chat", None));
+        assert_eq!(typed_end(&Typed::Chat, false), (None, "chat", None));
+    }
+
+    /// Issue 644 AC-3 (review of PR 649): typed in Chat, a router that failed or ran past the
+    /// deadline leaves no command row, since Chat answers the words; its trace still ends
+    /// `chat` with the error kind. A no-match notice still ends failed.
+    #[test]
+    fn issue644_a_router_failure_typed_in_chat_leaves_no_command_row() {
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()), true);
+        assert_eq!(late, (None, "chat", Some("deadline")));
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()), true);
+        assert_eq!(failed, (None, "chat", Some("router")));
+        let (step, view) = notice_for(Some(&said(None)), "No mail found", "");
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), true);
+        assert_eq!(notice, (Some(End::Failed), "failed", None));
     }
 
     /// R-23: typed text is a command said after the name with no dictation behind it: no

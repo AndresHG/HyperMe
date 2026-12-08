@@ -15,7 +15,8 @@ use hyperme_core::commands::tools::{Tool, ToolClass, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::mail::MailParts;
 use hyperme_core::mail::summary::{
-    self, DRAFT_REPLY, Found, Kind, SUMMARIZE_MAIL, SummaryAsk, find,
+    self, Checked, DRAFT_REPLY, Found, Kind, Located, SUMMARIZE_MAIL, Search, SummaryAsk, find,
+    locate,
 };
 use hyperme_core::people::Mailbox;
 use hyperme_core::sync::{MailMeta, ThreadMessage};
@@ -107,7 +108,7 @@ fn ac14_the_finder_picks_one_thread_by_the_senders_name() {
 }
 
 /// AC-14 (R-21): two threads from the same sender are both shown, newest first, and the finder
-/// never picks one; none gives the R-21 line; nothing older than two weeks is matched.
+/// never picks one; none matches nothing; nothing older than two weeks is matched.
 #[test]
 fn ac14_two_matches_are_choices_and_none_is_a_line() {
     let mut cache = cache();
@@ -123,10 +124,6 @@ fn ac14_two_matches_are_choices_and_none_is_a_line() {
     assert_eq!(
         ids(&find("nobody here", &cache, now())),
         Vec::<String>::new()
-    );
-    assert_eq!(
-        summary::no_match_line("Nobody"),
-        "No mail from \u{2018}Nobody\u{2019} in the last two weeks"
     );
     // At most three choices (1, 2, 3).
     for n in 0..4 {
@@ -619,4 +616,409 @@ fn ac19_the_request_asks_for_plain_text() {
         system.contains("no Markdown") && system.contains("no HTML"),
         "{system}"
     );
+}
+
+// --- Issue 644: typed summaries, more phrasings, topics and the Gmail search -----------------
+
+fn stage1_row(table: &KeywordTable, registry: &ToolRegistry, said: &str) -> Option<String> {
+    match table.stage1(registry, said) {
+        Stage1::Hit { command, .. } => Some(command),
+        Stage1::Miss { .. } => None,
+    }
+}
+
+/// Issue 644 AC-5, AC-9: the summary-of phrasings and the topic phrasings reach the `mail` row
+/// in English and Spanish, typed with or without accents, as the spoken ones do.
+#[test]
+fn issue644_ac5_ac9_more_phrasings_reach_the_mail_row() {
+    let table = KeywordTable::new(&keywords::rows(&config(true)));
+    let registry = ToolRegistry::built_in().with_mail(true);
+    for said in [
+        // AC-5.
+        "hazme un resumen del correo de Northwind",
+        "resumen del correo de Northwind",
+        "summary of the email from Northwind",
+        "give me a summary of the mail from Northwind",
+        // AC-9.
+        "resume el correo sobre la factura",
+        "resúmeme el correo sobre la factura",
+        "resumeme el correo sobre la factura",
+        "summarize the email about the invoice",
+        "summarise the mail about the invoice",
+        // Typed without the accent, the older phrasing too.
+        "resumeme el correo de Northwind",
+    ] {
+        assert_eq!(
+            stage1_row(&table, &registry, said).as_deref(),
+            Some("mail"),
+            "{said}"
+        );
+        assert!(table.rows_said(said).contains(&"mail"), "{said}");
+    }
+}
+
+/// Issue 644 AC-5, AC-9: the new phrasings count only when they open the words: a task that
+/// mentions a mail stays a task, and a dictated sentence about a mail names no `mail` row.
+#[test]
+fn issue644_ac5_ac9_the_new_phrasings_match_only_at_the_start() {
+    let table = KeywordTable::new(&keywords::rows(&config(true)));
+    let registry = ToolRegistry::built_in().with_mail(true);
+    for (said, row) in [
+        ("remind me to summarise the email from the bank", "tasks"),
+        ("remind me to read the email about the invoice", "tasks"),
+        ("recuérdame leer el correo sobre la factura", "tasks"),
+        (
+            "add a task to give me a summary of the mail from Northwind",
+            "tasks",
+        ),
+    ] {
+        assert_eq!(
+            stage1_row(&table, &registry, said).as_deref(),
+            Some(row),
+            "{said}"
+        );
+    }
+    for dictated in [
+        "I read the email about the invoice yesterday and it looks fine",
+        "Ayer leí el correo sobre la factura y está bien",
+        "Here is a summary of the email from Northwind for the team",
+    ] {
+        assert!(!table.rows_said(dictated).contains(&"mail"), "{dictated}");
+        assert_ne!(
+            stage1_row(&table, &registry, dictated).as_deref(),
+            Some("mail"),
+            "{dictated}"
+        );
+    }
+}
+
+/// Issue 644 AC-5, AC-9: with no words from stage 3, the whole request names its thread: the
+/// summary-of words are filler, and the words after "sobre" or "about" match the subject.
+#[test]
+fn issue644_ac5_ac9_the_whole_request_names_the_thread() {
+    let cache = cache();
+    for said in [
+        "hazme un resumen del correo de Sam",
+        "give me a summary of the mail from Sam",
+        "summary of the email from Sam",
+        "summarize the email about the offsite plans",
+        "resume el correo sobre offsite",
+    ] {
+        assert!(
+            matches!(find(said, &cache, now()), Found::One(m) if m.id == "t-2"),
+            "{said}"
+        );
+    }
+}
+
+/// Issue 644 AC-8, AC-6: the words sent to Gmail are the user's own, without the request's
+/// filler, lower case, with their accents, and nothing that reads as a search operator.
+#[test]
+fn issue644_ac8_only_the_users_words_are_searched() {
+    assert_eq!(
+        summary::search_words("resume el correo sobre la factura de Energía"),
+        ["factura", "energía"]
+    );
+    assert_eq!(
+        summary::search_words("summarize the email about from:boss -invoice OR \"x\""),
+        ["boss", "invoice", "or"]
+    );
+    assert!(summary::search_words("summarize the mail from").is_empty());
+}
+
+/// Gmail searched with the words it was given, answering `answer`.
+struct Searched {
+    calls: Mutex<Vec<Vec<String>>>,
+    answer: Search,
+}
+
+impl Searched {
+    fn answering(answer: Search) -> Searched {
+        Searched {
+            calls: Mutex::new(Vec::new()),
+            answer,
+        }
+    }
+
+    async fn search(&self, words: Vec<String>) -> Search {
+        self.calls.lock().unwrap().push(words);
+        self.answer.clone()
+    }
+}
+
+fn located_ids(located: &Located) -> Vec<String> {
+    match located {
+        Located::None(_) => vec![],
+        Located::One(one) => vec![one.id.clone()],
+        Located::Several(list) => list.iter().map(|m| m.id.clone()).collect(),
+    }
+}
+
+/// Issue 644 AC-1, AC-2: a thread on this Mac is found without asking Gmail; several on this
+/// Mac are the same 1/2/3 choices, also without Gmail. Nothing here asks a model.
+#[tokio::test]
+async fn issue644_ac1_ac2_a_thread_on_this_mac_never_searches_gmail() {
+    let mut cache = cache();
+    cache.push(meta(
+        "n-1",
+        "Northwind Billing <billing@northwind.example.test>",
+        "Invoice 77",
+        1,
+        true,
+    ));
+    let said = "resume el correo de Northwind";
+    let gmail = Searched::answering(Search::Done(vec![]));
+    let one = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+    assert_eq!(located_ids(&one), ["n-1"]);
+    cache.push(meta(
+        "n-2",
+        "Northwind Billing <billing@northwind.example.test>",
+        "Invoice 78",
+        0,
+        true,
+    ));
+    let several = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+    assert!(matches!(several, Located::Several(_)));
+    assert_eq!(located_ids(&several), ["n-2", "n-1"]);
+    assert!(gmail.calls.lock().unwrap().is_empty(), "Gmail is not asked");
+}
+
+/// Issue 644 AC-8: nothing on this Mac matches, so Gmail is searched once with the words: one
+/// result goes on, several are at most three choices newest first, none says Gmail was searched,
+/// a failed search says so, and no search tried says only what was checked.
+#[tokio::test]
+async fn issue644_ac8_gmail_is_searched_when_nothing_on_this_mac_matches() {
+    let cache = cache();
+    let old = meta(
+        "g-1",
+        "Northwind <news@northwind.example.test>",
+        "Quarterly report",
+        10,
+        false,
+    );
+    let said = "summarize the email about the quarterly report";
+    let gmail = Searched::answering(Search::Done(vec![old.clone()]));
+    let one = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+    assert_eq!(located_ids(&one), ["g-1"]);
+    assert_eq!(
+        *gmail.calls.lock().unwrap(),
+        [vec!["quarterly".to_owned(), "report".to_owned()]],
+        "one search, with the words alone"
+    );
+
+    let many: Vec<MailMeta> = (0..5)
+        .map(|n| {
+            meta(
+                &format!("g-{n}"),
+                "Northwind <news@northwind.example.test>",
+                "Report",
+                n,
+                false,
+            )
+        })
+        .rev()
+        .collect();
+    let said = "resume el correo sobre el informe";
+    let gmail = Searched::answering(Search::Done(many));
+    let several = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+    assert_eq!(located_ids(&several), ["g-0", "g-1", "g-2"]);
+
+    let said = "resume el correo de Nadie";
+    for (answer, checked) in [
+        (Search::Done(vec![]), Checked::Gmail),
+        (Search::Failed, Checked::GmailFailed),
+        (Search::NotTried, Checked::Mac),
+    ] {
+        let gmail = Searched::answering(answer);
+        let none = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+        assert_eq!(none, Located::None(checked));
+    }
+
+    // Words that are all filler search nothing: only this Mac was checked.
+    let said = "summarize the mail from";
+    let gmail = Searched::answering(Search::Done(vec![old]));
+    let empty = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+    assert_eq!(empty, Located::None(Checked::Mac));
+    assert!(gmail.calls.lock().unwrap().is_empty());
+}
+
+/// Issue 644 AC-8, AC-6 (review of PR 649): stage 3's `thread` field may rephrase or
+/// translate; only the words the user said or typed reach Gmail. A word only the model wrote
+/// ("bill" for "factura") is never sent; when none of its words was said, the user's own
+/// words are searched instead.
+#[tokio::test]
+async fn issue644_ac8_a_word_only_the_model_wrote_never_reaches_gmail() {
+    let cache = cache();
+    let said = "resume el correo sobre la factura de Northwind";
+    for model_words in ["bill Northwind", "bill"] {
+        let gmail = Searched::answering(Search::Done(vec![]));
+        locate(model_words, said, &cache, now(), |w| gmail.search(w)).await;
+        let calls = gmail.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "{model_words}");
+        assert!(
+            !calls[0].iter().any(|w| w == "bill"),
+            "{model_words}: {calls:?}"
+        );
+        assert!(!calls[0].is_empty(), "{model_words}");
+    }
+    assert_eq!(summary::search_terms("bill Northwind", said), ["northwind"]);
+    assert_eq!(
+        summary::search_terms("bill", said),
+        ["factura", "northwind"]
+    );
+}
+
+/// Gmail's search in one account that answers after `wait`.
+struct Slow {
+    wait: std::time::Duration,
+}
+
+impl hyperme_core::sync::ToolCaller for Slow {
+    async fn call(
+        &self,
+        _: &str,
+        _: &str,
+        _: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        tokio::time::sleep(self.wait).await;
+        Ok(
+            serde_json::json!({"threads": [{"id": format!("w-{}", self.wait.as_secs()),
+            "messages": [{"subject": "Report", "sender": "Northwind <n@example.test>",
+            "internalDate": "1764324000000"}]}]}),
+        )
+    }
+}
+
+/// Issue 644 AC-8 (review of PR 649): accounts are searched at once under one deadline, so two
+/// accounts of 5 s each fit an 8 s deadline in about 5 s; no accounts or no words try nothing;
+/// past the deadline the search failed.
+#[tokio::test(start_paused = true)]
+async fn issue644_ac8_accounts_are_searched_at_once_under_one_deadline() {
+    let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
+    let pull = hyperme_core::mail::thread_reader(&registry, &config(true), "google").unwrap();
+    let five = std::time::Duration::from_secs(5);
+    let accounts = vec![
+        ("google:personal".to_owned(), Slow { wait: five }, pull),
+        ("google:work".to_owned(), Slow { wait: five }, pull),
+    ];
+    let words = vec!["report".to_owned()];
+    let cards = hyperme_core::approval::OpenCards::default();
+    let limit = std::time::Duration::from_secs(8);
+    let started = tokio::time::Instant::now();
+    let Search::Done(found) = summary::search_all(&accounts, &words, now(), limit, &cards).await
+    else {
+        panic!("both searched");
+    };
+    assert_eq!(found.len(), 2);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(6),
+        "not 10 s"
+    );
+
+    let none: Vec<(String, Slow, &hyperme_core::registry::Pull)> = vec![];
+    assert_eq!(
+        summary::search_all(&none, &words, now(), limit, &cards).await,
+        Search::NotTried
+    );
+    assert_eq!(
+        summary::search_all(&accounts, &[], now(), limit, &cards).await,
+        Search::NotTried
+    );
+    let late = vec![(
+        "google:personal".to_owned(),
+        Slow {
+            wait: std::time::Duration::from_secs(20),
+        },
+        pull,
+    )];
+    assert_eq!(
+        summary::search_all(&late, &words, now(), limit, &cards).await,
+        Search::Failed
+    );
+}
+
+/// Issue 644 AC-8, AC-10 (review of PR 649): the no-match line says only what was checked:
+/// Gmail's inbox for two weeks; this Mac with a failed Gmail search; or this Mac alone when no
+/// search was tried.
+#[test]
+fn issue644_ac10_the_no_match_line_says_what_was_searched() {
+    assert_eq!(
+        summary::no_match_line("Nobody", Checked::Gmail),
+        "No mail matches \u{2018}Nobody\u{2019} in your inbox in the last two weeks"
+    );
+    assert_eq!(
+        summary::no_match_line("Nobody", Checked::GmailFailed),
+        "No mail matches \u{2018}Nobody\u{2019} on this Mac, and Gmail couldn\u{2019}t be searched"
+    );
+    assert_eq!(
+        summary::no_match_line("Nobody", Checked::Mac),
+        "No mail matches \u{2018}Nobody\u{2019} on this Mac"
+    );
+}
+
+/// Gmail's `search_threads` as the preset calls it, answering two synthetic threads.
+struct GmailSearch {
+    calls: Mutex<Vec<(String, String, serde_json::Value)>>,
+}
+
+impl hyperme_core::sync::ToolCaller for GmailSearch {
+    async fn call(
+        &self,
+        server: &str,
+        tool: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((server.to_owned(), tool.to_owned(), args));
+        Ok(serde_json::json!({"threads": [
+            {"id": "g-1", "messages": [{"subject": "Quarterly report",
+              "sender": "Northwind <news@northwind.example.test>", "snippet": "the numbers",
+              "internalDate": "1764324000000", "labelIds": ["INBOX", "CATEGORY_UPDATES"]}]},
+            {"id": "g-2", "messages": [{"subject": "Report draft",
+              "sender": "Alex <alex@example.test>", "snippet": "see attached",
+              "internalDate": "1764410400000", "labelIds": ["INBOX"]}]},
+        ]}))
+    }
+}
+
+/// Issue 644 AC-8: the Google preset's search is its own `search_threads` (no new code per
+/// service): every inbox tab, the last 14 days, the words; the answer is read with the pull's
+/// own fields, and nothing is stored.
+#[tokio::test]
+async fn issue644_ac8_the_search_is_the_presets_own_search_threads() {
+    let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
+    let pull = hyperme_core::mail::thread_reader(&registry, &config(true), "google")
+        .expect("the mail pull");
+    let gmail = GmailSearch {
+        calls: Mutex::new(Vec::new()),
+    };
+    let words = vec!["quarterly".to_owned(), "report".to_owned()];
+    let found = hyperme_core::sync::search_mail(&gmail, "google:personal", pull, &words, now())
+        .await
+        .unwrap();
+    let calls = gmail.calls.lock().unwrap().clone();
+    let [(server, tool, args)] = &calls[..] else {
+        panic!("one call: {calls:?}");
+    };
+    assert_eq!(
+        (server.as_str(), tool.as_str()),
+        ("gmail", "search_threads")
+    );
+    assert_eq!(
+        args["query"], "in:inbox newer_than:14d quarterly report",
+        "all tabs, two weeks, the words"
+    );
+    assert_eq!(args["view"], "THREAD_VIEW_MINIMAL");
+    let ids: Vec<&str> = found.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["g-1", "g-2"]);
+    assert_eq!(found[0].subject, "Quarterly report");
+    assert_eq!(found[0].account, "google:personal");
+    // No words, no search.
+    let none = hyperme_core::sync::search_mail(&gmail, "google:personal", pull, &[], now())
+        .await
+        .unwrap();
+    assert!(none.is_empty());
+    assert_eq!(gmail.calls.lock().unwrap().len(), 1);
 }

@@ -1472,6 +1472,35 @@ test('home-chat-new-question-streams', async ({ page }) => {
   await expect(page.locator('#chat .landing')).toHaveCount(0);
 });
 
+// Issue 644 AC-2 (review of PR 649): a mail summary typed in a new Chat whose card shows instead
+// of an answer (a choice, no match) comes back as no thread: nothing says "Answer ready", no
+// error shows, and the page stays on New question.
+test('home-chat-typed-mail-card-announces-nothing', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const old = [{ id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'Capital of Peru?', turns: 1 }];
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: old,
+      chat_turns: () => [{ id: 10, asked_ms: now, question: 'Capital of Peru?', answer: 'Lima', state: 'answered', message: null, model: 'fake', has_audio: false }],
+      chat_ask: () => new Promise((resolve) => { window.__finish = () => resolve(null); }),
+    };
+  });
+  await open(page, 'home.html#chat', { width: 900, height: 600 });
+  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await page.keyboard.press('Meta+n');
+  await page.locator('#chat textarea').fill('resume el correo de Northwind');
+  await page.locator('#chat textarea').press('Enter');
+  const reloads = () => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_threads').length);
+  const before = await reloads();
+  await page.evaluate(() => window.__finish());
+  await expect.poll(reloads).toBeGreaterThan(before);
+  await expect(page.locator('#chat p.sr[aria-live]')).toHaveText('');
+  await expect(page.locator('#chat .landing')).toBeVisible();
+  await expect(page.locator('#chat textarea')).toHaveValue('');
+});
+
 // L-2, L-4, review of PR 511: ↵ right after a search was sent, before it answers, opens a row of
 // that search, not of the list before it; New question's recent chats stay unfiltered meanwhile.
 test('home-chat-list-enter-waits-for-search', async ({ page }) => {

@@ -821,7 +821,7 @@ mod app {
         use hyperme_platform::presence::MacClock;
         let place = place(app, &target.account).map_err(Prepare::Not)?;
         let (caller, pull) =
-            thread_caller(app, &place, &target.account, cards).map_err(Prepare::Not)?;
+            mail_caller(app, &place, &target.account, cards, false).map_err(Prepare::Not)?;
         let live = crate::runtime::live_providers(app).ok_or_else(|| {
             Prepare::Not("Drafts need the speech and cleanup keys; add them in Settings".to_owned())
         })?;
@@ -883,12 +883,14 @@ mod app {
 
     /// The thread read of `account` through `place`, whose server approvals show Gmail's card
     /// and count as open in `cards` (R-14, R-14a): the Draft's and the summary's (spec 381 slice
-    /// 5) one way to read a thread.
-    pub(crate) fn thread_caller<'p>(
+    /// 5) one way to read a thread. With `search`, the caller runs the mail pull's search tool
+    /// instead, for a summary's search when nothing cached matches (issue 644, AC-8).
+    pub(crate) fn mail_caller<'p>(
         app: &AppHandle,
         place: &'p Place,
         account: &str,
         cards: &OpenCards,
+        search: bool,
     ) -> Result<
         (
             hyperme_providers::mcp::McpCaller,
@@ -905,7 +907,11 @@ mod app {
         .ok_or("This account cannot read a thread")?;
         let remote =
             crate::tasks::account_server(app, &place.entry.connector, &pull.server, account)?;
-        let tool = pull.body_tool.clone().unwrap_or_default();
+        let tool = if search {
+            pull.tool.clone()
+        } else {
+            pull.body_tool.clone().unwrap_or_default()
+        };
         let approver = cards.approver(Arc::new(DraftApprover {
             app: app.clone(),
             who: format!("{} · {}", connector.name, place.entry.label),
@@ -1213,7 +1219,7 @@ mod app {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use app::{Place, place, requested, thread_caller};
+pub(crate) use app::{Place, mail_caller, place, requested};
 #[cfg(target_os = "macos")]
 pub use app::{main, open_thread, rebuilt, start, switch_changed};
 // The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
@@ -1506,7 +1512,13 @@ mod tests {
             assert!(view.sheet_frame, "{}", view.title);
             assert_eq!(view.working, working, "{}", view.title);
         }
-        assert!(!crate::mail_summary::no_match_view("Alex").sheet_frame);
+        assert!(
+            !crate::mail_summary::no_match_view(
+                "Alex",
+                hyperme_core::mail::summary::Checked::Gmail
+            )
+            .sheet_frame
+        );
     }
 
     /// Spec 577 AC-18 (the look check on a test copy): the demo Draft takes the sheet frame and

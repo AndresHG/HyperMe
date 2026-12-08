@@ -170,17 +170,26 @@ words = [
 tools = ["create_event"]
 
 # Mail summaries (0.3 preview, spec 381 R-21): "Hyper, summarize the mail from Alex" opens a
-# Chat thread with the summary. The thread is found on this Mac from the words; the model never
-# picks it.
+# Chat thread with the summary, also typed in a new Chat (issue 644). The thread is found on
+# this Mac from the words, else in Gmail; the model never picks it. "about" and "sobre" name it
+# by its topic (issue 644, AC-9).
 [[commands.keywords]]
 command = "mail"
 description = "summarize one email thread"
 # Only when the command opens with these words, so "remind me to summarise the email from the
-# bank" stays a task.
+# bank" stays a task. "resumeme", without its accent, matches typed text with or without it.
 words = [
   "summarize the mail from", "summarise the mail from", "summarize the email from",
   "summarise the email from", "summarize the emails from", "summarise the emails from",
-  "resume el correo de", "resúmeme el correo de", "resume el email de", "resúmeme el email de",
+  "summary of the mail from", "summary of the email from", "give me a summary of the mail from",
+  "give me a summary of the email from",
+  "summarize the mail about", "summarise the mail about", "summarize the email about",
+  "summarise the email about",
+  "resume el correo de", "resumeme el correo de", "resume el email de", "resumeme el email de",
+  "hazme un resumen del correo de", "hazme un resumen del email de", "resumen del correo de",
+  "resumen del email de",
+  "resume el correo sobre", "resumeme el correo sobre", "resume el email sobre",
+  "resumeme el email sobre",
 ]
 tools = ["summarize_mail"]
 opens = true
