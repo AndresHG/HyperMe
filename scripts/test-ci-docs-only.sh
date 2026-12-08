@@ -136,7 +136,8 @@ fi
 
 # The guard itself, on sources written for it. `crates/x/src/case.rs` is the file each time.
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
 mkdir -p "$work/crates/x/src"
 # guard <name> <words expected in the problem, or nothing for a pass> <Rust source>
 guard() {
