@@ -81,18 +81,49 @@ resolve() {
   printf '%s\n' "$out"
 }
 
-# shellcheck disable=SC2016  # the dollar signs are Perl's
-included=$(cd "$root" && git ls-files -z '*.rs' | xargs -0 perl -0777 -ne \
-  'while (/include_(?:str|bytes)!\(\s*"([^"]+)"/g) { print "$ARGV\t$1\n" }')
-[ -n "$included" ] || { echo "FAIL: found no include_str! in the tree; the check is broken" >&2; failures=$((failures + 1)); }
-# Every use must be one this check can read: a plain string. A path built another way
-# (concat!, env!, a raw string) would pass unseen, so it fails here until the check learns it.
-# shellcheck disable=SC2016
-unreadable=$(cd "$root" && git ls-files -z '*.rs' | xargs -0 perl -0777 -ne \
-  'while (/(include_(?:str|bytes)!\(\s*)(?!")(.{0,60})/gs) { ($a = $2) =~ s/\s+/ /g; print "$ARGV: $a\n" }')
-if [ -n "$unreadable" ]; then
-  echo "FAIL: include_str! or include_bytes! with a path that is not a plain string:" >&2
-  echo "$unreadable" >&2
+# included_paths: reads Rust file names (ended by NUL, relative to the current folder) and prints
+# `file<TAB>path` for every include_str! and include_bytes! whose path is a plain string, on the
+# macro's line or on the next (rustfmt wraps a long path).
+included_paths() {
+  # shellcheck disable=SC2016  # the dollar signs are Perl's
+  xargs -0 perl -0777 -ne 'while (/include_(?:str|bytes)!\(\s*"([^"]+)"/g) { print "$ARGV\t$1\n" }'
+}
+
+# unreadable_paths: the same input; prints `file: text` for every use whose path is not a plain
+# string (concat!, env!, a raw string). Such a path would pass unseen, so it fails until this
+# check learns to read it. `\s*+` keeps the white space it matched: a plain `\s*` gives it back,
+# and the look-ahead then sees a wrapped path's line break instead of its quote (issue 709).
+unreadable_paths() {
+  # shellcheck disable=SC2016
+  xargs -0 perl -0777 -ne \
+    'while (/include_(?:str|bytes)!\(\s*+(?!")(.{0,60})/gs) { ($a = $1) =~ s/\s+/ /g; print "$ARGV: $a\n" }'
+}
+
+# include_problems: the same input; prints one line for each use that is unreadable or that
+# compiles in a file scripts/ci-docs-only.sh reads as documentation. Nothing printed is a pass.
+include_problems() {
+  list=$(mktemp)
+  cat > "$list"
+  unreadable_paths < "$list" | sed 's/^/not a plain string: /'
+  tab=$(printf '\t')
+  included_paths < "$list" | while IFS="$tab" read -r source relative; do
+    path=$(resolve "$(dirname "$source")" "$relative")
+    if [ "$(printf '%s\n' "$path" | sh "$classify")" != true ]; then
+      echo "documentation compiled in: $source compiles in $path"
+    fi
+  done
+  rm -f "$list"
+}
+
+# The repository's own sources.
+[ -n "$(cd "$root" && git ls-files -z '*.rs' | included_paths)" ] \
+  || { echo "FAIL: found no include_str! in the tree; the check is broken" >&2; failures=$((failures + 1)); }
+problems=$(cd "$root" && git ls-files -z '*.rs' | include_problems)
+if [ -n "$problems" ]; then
+  echo "FAIL: include_str! or include_bytes! that the documentation rule cannot allow:" >&2
+  echo "$problems" >&2
+  echo "      A path must be a plain string, and a document the build reads must be listed in" >&2
+  echo "      scripts/ci-docs-only.sh." >&2
   failures=$((failures + 1))
 fi
 # A link in a code folder that points at a document would hide the document's change.
@@ -102,18 +133,55 @@ if [ -n "$links" ]; then
   echo "$links" >&2
   failures=$((failures + 1))
 fi
-tab=$(printf '\t')
-while IFS="$tab" read -r source relative; do
-  [ -n "$source" ] || continue
-  path=$(resolve "$(dirname "$source")" "$relative")
-  if [ "$(printf '%s\n' "$path" | sh "$classify")" != true ]; then
-    echo "FAIL: $source compiles in $path, which scripts/ci-docs-only.sh reads as documentation." >&2
-    echo "      Add it to the documents the build reads in that script." >&2
-    failures=$((failures + 1))
+
+# The guard itself, on sources written for it. `crates/x/src/case.rs` is the file each time.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+mkdir -p "$work/crates/x/src"
+# guard <name> <words expected in the problem, or nothing for a pass> <Rust source>
+guard() {
+  printf '%s\n' "$3" > "$work/crates/x/src/case.rs"
+  got=$(cd "$work" && printf 'crates/x/src/case.rs\0' | include_problems)
+  if [ -z "$2" ]; then
+    [ -z "$got" ] || { echo "FAIL: $1: expected a pass, got: $got" >&2; failures=$((failures + 1)); }
+  else
+    printf '%s' "$got" | grep -q "$2" \
+      || { echo "FAIL: $1: expected a problem with '$2', got: ${got:-a pass}" >&2; failures=$((failures + 1)); }
   fi
-done <<LIST
-$included
-LIST
+}
+guard "a plain path to code" "" 'const A: &str = include_str!("../../y/src/page.svelte");'
+guard "a plain path to code, after a space" "" 'const A: &str = include_str!( "../../y/src/page.svelte");'
+# Issue 709: rustfmt puts a long path on its own line.
+guard "a wrapped plain path to code (709, AC-1)" "" 'const A: &str = include_str!(
+    "../../y/src/a_component_with_a_long_name.svelte"
+);'
+guard "a wrapped plain path, bytes, deeper indent (709, AC-1)" "" 'fn f() {
+        let _ = include_bytes!(
+
+            "../../y/fixtures/long_name.bin"
+        );
+}'
+guard "a wrapped concat! (709, AC-2)" "not a plain string: crates/x/src/case.rs: concat!" 'const A: &str = include_str!(
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/PRD.md")
+);'
+guard "a wrapped raw string (709, AC-2)" "not a plain string" 'const A: &str = include_str!(
+    r"../../../docs/PRD.md"
+);'
+guard "a wrapped constant (709, AC-2)" "not a plain string" 'const A: &str = include_str!(
+    PATH
+);'
+guard "concat! on the same line" "not a plain string" 'const A: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/x.md"));'
+guard "a wrapped plain path to a document (709, AC-3)" "documentation compiled in: crates/x/src/case.rs compiles in docs/PRD.md" 'const A: &str = include_str!(
+    "../../../docs/PRD.md"
+);'
+guard "a plain path to a document" "documentation compiled in" 'const A: &str = include_str!("../../../specs/27-voice-commands/spec.md");'
+guard "the document the rule lists as code" "" 'const A: &str = include_str!(
+    "../../../docs/config-rollback.md"
+);'
+guard "two uses, the second one bad" "documentation compiled in" 'const A: &str = include_str!("../../y/a.toml");
+const B: &str = include_str!(
+    "../../../README.md"
+);'
 
 # The resolver itself.
 [ "$(resolve crates/hyperme-core/tests ../../../docs/config-rollback.md)" = docs/config-rollback.md ] \
