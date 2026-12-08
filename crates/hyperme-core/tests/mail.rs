@@ -45,9 +45,13 @@ fn date() -> Date {
 /// (issue #608): the thread, or an error. `inbox` is what the ids-only search of every inbox
 /// thread answers (issue #651): these ids, or, when unset, those of `threads`; `inbox_pages`
 /// answers it page by page, each but the last with a `nextPageToken`; `inbox_answer` replaces
-/// its answer outright.
+/// its answer outright. As `McpCaller` does for the sync job, it refuses before anything is sent
+/// any tool outside the job's allowlist: the one this version builds for a Google account
+/// ([`gmail_job_allowlist`]), or `allowlist` when set. A fake that answered every tool hid a
+/// job whose stored list lacked `get_thread` (issue #694 follow-up).
 #[derive(Default)]
 struct FakeGmail {
+    allowlist: Mutex<Option<Vec<String>>>,
     threads: Mutex<Vec<Value>>,
     inbox: Mutex<Option<Vec<String>>>,
     inbox_pages: Mutex<Option<Vec<Vec<String>>>>,
@@ -104,6 +108,18 @@ impl FakeGmail {
 
 impl ToolCaller for FakeGmail {
     async fn call(&self, _server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
+        let allowlist = self
+            .allowlist
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(gmail_job_allowlist);
+        if !allowlist.iter().any(|allowed| allowed == tool) {
+            // `ConnectorError::NotAllowed`, as `McpCaller` maps it: a plain failure.
+            return Err(SyncError::Failed(format!(
+                "the server does not allow {tool}"
+            )));
+        }
         self.calls
             .lock()
             .unwrap()
@@ -193,6 +209,34 @@ fn thread(id: &str, subject: &str, labels: &[&str], last: &[&str]) -> Value {
               "labelIds": last_labels },
         ],
     })
+}
+
+/// The connectors of a config with one Google account, `google:work`.
+fn google_connectors() -> Connectors {
+    hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n",
+            include_str!("../src/config/default-config.toml")
+        ),
+        std::path::Path::new("config.toml"),
+    )
+    .unwrap()
+    .connectors
+}
+
+/// The sync jobs this version builds for `google:work`.
+fn google_jobs() -> Vec<hyperme_core::scheduler::Job> {
+    let connectors = google_connectors();
+    sync::sync_jobs(&cs::registry(None, &connectors).unwrap(), &connectors)
+}
+
+/// The tools `sync:google-gmail` may call, as this version builds the job.
+fn gmail_job_allowlist() -> Vec<String> {
+    google_jobs()
+        .into_iter()
+        .find(|j| j.name == "sync:google-gmail")
+        .unwrap()
+        .allowlist
 }
 
 fn mail_pull() -> Pull {
@@ -1368,4 +1412,150 @@ async fn a_reply_closed_in_hyperme_leaves_waiting_and_an_open_one_stays() {
         .collect();
     assert_eq!(waiting, vec!["t4"]);
     assert_eq!(sync::threads_to_answer(&store, &closed, now()).unwrap(), 1);
+}
+
+/// Issue #694 follow-up: the fake refuses, as `McpCaller` does, a tool outside the job's
+/// allowlist, before anything is sent; with the job this version builds, the recheck's read is
+/// allowed. So a mail test can no longer pass on a read the sync job could not make.
+#[tokio::test]
+async fn the_fake_applies_the_jobs_allowlist() {
+    assert_eq!(gmail_job_allowlist(), ["search_threads", "get_thread"]);
+    let gmail = FakeGmail::default();
+    let refused = gmail
+        .call(
+            "gmail",
+            "create_draft",
+            json!({ "to": "someone@example.test" }),
+        )
+        .await;
+    assert!(matches!(refused, Err(SyncError::Failed(_))), "{refused:?}");
+    *gmail.allowlist.lock().unwrap() = Some(vec!["search_threads".to_owned()]);
+    let refused = gmail
+        .call("gmail", "get_thread", json!({ "threadId": "t1" }))
+        .await;
+    assert!(matches!(refused, Err(SyncError::Failed(_))), "{refused:?}");
+    assert!(gmail.calls.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+/// Issue #694 follow-up, AC-1 (live failure of 9 December 2026, 0.3.0): a thread with an open
+/// Reply to-do was archived in Gmail, and the next sync left the to-do open with no "mail
+/// recheck" line. The sync job calls only the tools of its job row, and `scheduler::seed` kept a
+/// stored row's allowlist, so a `sync:google-gmail` row saved before #608 (only
+/// `search_threads`) never got `get_thread`. After one pull under the seeded job the to-do is
+/// done and the thread no longer waits; the job's tools are exactly the ones this version builds.
+#[tokio::test]
+async fn an_archived_todo_closes_under_a_job_saved_before_the_recheck() {
+    use hyperme_core::scheduler::seed;
+    let built = google_jobs();
+    let fresh = built
+        .iter()
+        .find(|j| j.name == "sync:google-gmail")
+        .unwrap();
+    assert!(fresh.allowlist.contains(&"get_thread".to_owned()));
+    // The row as a copy from before #608 (6 December 2026) saved it, with its state.
+    let mut stored = fresh.clone();
+    stored.allowlist = vec!["search_threads".to_owned()];
+    stored.last_run = Some(now() - Duration::minutes(30));
+    let jobs = seed(vec![stored], built.clone());
+    let job = jobs.iter().find(|j| j.name == "sync:google-gmail").unwrap();
+    assert_eq!(
+        job.allowlist, fresh.allowlist,
+        "never more than the code's own job"
+    );
+
+    let gmail = FakeGmail::default();
+    *gmail.allowlist.lock().unwrap() = Some(job.allowlist.clone());
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    // Pull 1: the thread is in the inbox and waits; its Reply to-do is made.
+    gmail.set(vec![
+        thread("offsite", "Offsite", &["INBOX"], &["INBOX"]),
+        thread("listed", "Listed", &["INBOX"], &["INBOX"]),
+    ]);
+    pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+    assert_eq!(task_of(&tasks, "offsite").await.status, Status::Open);
+
+    // Archived in Gmail: no message keeps INBOX, so neither search returns it.
+    gmail.set(listed_thread());
+    gmail.answer(
+        "offsite",
+        Ok(thread("offsite", "Offsite", &["IMPORTANT"], &[])),
+    );
+    pull_at(&gmail, &store, &tasks, 1).await.unwrap();
+
+    assert_eq!(
+        gmail.reads(),
+        ["offsite"],
+        "the job may read the missing thread"
+    );
+    assert_eq!(task_of(&tasks, "offsite").await.status, Status::Done);
+    let waiting = sync::waiting(&store, &[], now() + Duration::minutes(30)).unwrap();
+    assert!(waiting.iter().all(|t| t.id != "offsite"), "{waiting:?}");
+}
+
+/// Issue #694 follow-up, AC-3: a read that is refused (a job without `get_thread`) or fails
+/// writes the "mail recheck" line, with how many failed and the kind of failure: counts and
+/// kinds only, never an id, subject or sender. The to-do stays open for a later pull.
+#[tokio::test]
+async fn a_failed_read_writes_the_recheck_line() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let warnings = Warnings::default();
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(warnings.clone()));
+    // As in `the_recheck_line_has_counts_only`: a second dispatcher keeps the callsite's
+    // interest from being cached as "never" by a test on another thread.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    tracing::callsite::rebuild_interest_cache();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    mirrored(&tasks, "refusedzebraid", "Reply: Quokkasubject").await;
+
+    // Refused: the job's stored list from before #608.
+    let gmail = FakeGmail::default();
+    gmail.set(listed_thread());
+    *gmail.allowlist.lock().unwrap() = Some(vec!["search_threads".to_owned()]);
+    gmail.answer(
+        "refusedzebraid",
+        Ok(thread(
+            "refusedzebraid",
+            "Quokkasubject",
+            &["IMPORTANT"],
+            &[],
+        )),
+    );
+    check(&gmail, &store, &tasks)
+        .with_subscriber(dispatch.clone())
+        .await;
+
+    // Failed: the read is allowed and the server answers with an error.
+    let gmail = FakeGmail::default();
+    gmail.set(listed_thread());
+    gmail.answer(
+        "refusedzebraid",
+        Err(SyncError::Failed(
+            "get_thread answered with an error".to_owned(),
+        )),
+    );
+    pull_at(&gmail, &store, &tasks, 1)
+        .with_subscriber(dispatch)
+        .await
+        .unwrap();
+
+    let lines = warnings.0.lock().unwrap().clone();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, kind) in lines.iter().zip(["other", "server error"]) {
+        for field in [
+            "looked=1",
+            "removed=0",
+            "failed=1",
+            "left=1",
+            &format!("read_error={kind:?}"),
+        ] {
+            assert!(line.contains(field), "{field}: {line}");
+        }
+        for marker in ["zebraid", "quokka", "example.test"] {
+            assert!(!line.to_lowercase().contains(marker), "{marker}: {line}");
+        }
+    }
+    assert_eq!(task_of(&tasks, "refusedzebraid").await.status, Status::Open);
 }

@@ -660,6 +660,71 @@ fn built_in_jobs_come_from_the_config_and_keep_their_state() {
     assert_eq!(jobs.len(), builtin.len() + 1);
 }
 
+/// Issue #694 follow-up, AC-2: a stored built-in sync row takes the tools this version builds
+/// for it, never more and never fewer: a row saved before #608 gains `get_thread`, and a tool
+/// no longer in the code's own job list is dropped. It keeps only its state: on or off, the last
+/// run and status, and the day's failures. A job the user added is kept exactly as stored.
+#[test]
+fn seed_refreshes_built_in_tools_and_keeps_state() {
+    let text = format!(
+        "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\n",
+        hyperme_core::config::DEFAULT_CONFIG
+    );
+    let connectors = Config::parse(&text, std::path::Path::new("config.toml"))
+        .unwrap()
+        .connectors;
+    let registry = hyperme_core::connector_settings::registry(None, &connectors).unwrap();
+    let built = hyperme_core::sync::sync_jobs(&registry, &connectors);
+    let fresh = built
+        .iter()
+        .find(|job| job.name == "sync:google-gmail")
+        .unwrap()
+        .clone();
+    assert!(fresh.allowlist.contains(&"get_thread".to_owned()));
+
+    let mut stored = fresh.clone();
+    stored.allowlist = vec!["search_threads".to_owned(), "send_message".to_owned()];
+    stored.enabled = false;
+    stored.last_run = Some(local(25, 23, 39));
+    stored.last_status = Some(JobStatus::Failed("timeout".to_owned()));
+    stored.fails_today = 1;
+    stored.fails_day = Some(Date::from_calendar_date(2026, Month::November, 25).unwrap());
+    stored.schedule = Schedule::EveryWhilePresent { minutes: 5 };
+    let mut prompt = Job::new(
+        "weekly review",
+        JobKind::Prompt,
+        Schedule::At {
+            time: hm(17, 0),
+            weekdays: WeekdaySet::from_array([Weekday::Friday]),
+        },
+    );
+    prompt.allowlist = vec!["gmail.search_threads".into()];
+    prompt.prompt = Some("List the threads I archived this week".into());
+    prompt.last_run = Some(local(21, 17, 0));
+    prompt.catch_up = SignedDuration::hours(2);
+
+    let jobs = seed(vec![stored.clone(), prompt.clone()], built.clone());
+
+    let got = jobs.iter().find(|j| j.name == fresh.name).unwrap();
+    assert_eq!(got.allowlist, fresh.allowlist, "the tools the code builds");
+    assert!(
+        got.allowlist
+            .iter()
+            .all(|tool| fresh.allowlist.contains(tool))
+    );
+    assert_eq!(got.schedule, fresh.schedule);
+    assert_eq!(got.catch_up, fresh.catch_up);
+    assert_eq!(got.kind, fresh.kind);
+    assert!(!got.enabled, "state kept");
+    assert_eq!(got.last_run, stored.last_run);
+    assert_eq!(got.last_status, stored.last_status);
+    assert_eq!(got.fails_today, 1);
+    assert_eq!(got.fails_day, stored.fails_day);
+    let user = jobs.iter().find(|j| j.name == prompt.name).unwrap();
+    assert_eq!(user, &prompt, "a user job is not changed at all");
+    assert_eq!(jobs.len(), built.len() + 1);
+}
+
 // --- A new job list ------------------------------------------------------------------------
 
 /// Slice 7 (app), "rebuild the job list when connectors change": an account added while
