@@ -114,7 +114,7 @@ Checked live on probe pull request 688 (closed unmerged), on GitHub-hosted stand
 
 | Probe | Blocking checks | Report |
 | --- | --- | --- |
-| One quarantined test, made to fail on purpose | all green on Linux and macOS; the Test step ran 1624 of 1625 tests on Linux | the test ran alone, failed, 1 warning on the run |
+| One quarantined test, made to fail on purpose | all green on Linux; on Linux the Test step ran 1628 tests and skipped 12 (the 11 ignored ones and the quarantined one) | the test ran alone, failed, 1 warning on the run |
 | The same, plus an entry that names no test | `Rust (., Linux)` red at the report step | 1 error: the entry matches no test |
 
 Before the quarantine, the two unreliable tests of 7 and 8 December (issues 648 and 656) each
