@@ -109,7 +109,9 @@ impl ToolCaller for FakeGmail {
             .unwrap()
             .push((tool.to_owned(), args.clone()));
         match tool {
-            "search_threads" if args["view"] == "THREAD_VIEW_METADATA_ONLY" => {
+            // THREAD_VIEW_IDS_ONLY: only `id` on each thread (Google's search_threads reference,
+            // read 8 December 2026).
+            "search_threads" if args["view"] == "THREAD_VIEW_IDS_ONLY" => {
                 if let Some(answer) = self.inbox_answer.lock().unwrap().clone() {
                     return answer;
                 }
@@ -138,6 +140,9 @@ impl ToolCaller for FakeGmail {
             }
             "search_threads" => {
                 let mut threads = self.threads.lock().unwrap().clone();
+                // One page: pageSize threads, 20 when unset and 50 at most, as Google documents.
+                let size = args["pageSize"].as_u64().map_or(20, |n| n.min(50)) as usize;
+                threads.truncate(size);
                 // As Gmail answers (live probe, 6 December 2026): THREAD_VIEW_MINIMAL and
                 // _SUMMARY send subject and snippet; THREAD_VIEW_METADATA_ONLY, or any other
                 // view, does not.
@@ -754,7 +759,7 @@ async fn one_ids_only_search_back_to_the_oldest_todo() {
     assert_eq!(searches[0]["query"], mail_pull().args["query"]);
     assert_eq!(
         searches[1],
-        json!({ "query": "in:inbox newer_than:10d", "view": "THREAD_VIEW_METADATA_ONLY",
+        json!({ "query": "in:inbox newer_than:10d", "view": "THREAD_VIEW_IDS_ONLY",
                 "pageSize": 50 })
     );
     assert_eq!(gmail.reads(), ["newer"]);
@@ -943,8 +948,8 @@ async fn the_no_reply_names_are_config() {
 }
 
 /// Issue #651, AC-2 and AC-3: the inbox search follows `nextPageToken` and a thread on a later
-/// page is kept without a read. Issue #694, AC-5: it asks for the documented largest page (50);
-/// the inbox pull does not.
+/// page is kept without a read. Issue #694, AC-5 and AC-6: it and the inbox pull ask for the
+/// documented largest page (50).
 #[tokio::test]
 async fn a_thread_on_a_later_page_is_kept_without_a_read() {
     let gmail = FakeGmail::default();
@@ -961,8 +966,7 @@ async fn a_thread_on_a_later_page_is_kept_without_a_read() {
     let searches = gmail.searches();
     assert_eq!(searches.len(), 3, "{searches:?}");
     assert_eq!(searches[2]["pageToken"], "p1");
-    assert!(searches[0].get("pageSize").is_none(), "{searches:?}");
-    assert!(searches[1..].iter().all(|args| args["pageSize"] == 50));
+    assert!(searches.iter().all(|args| args["pageSize"] == 50));
 }
 
 /// Issue #694, AC-1: with more pages left after `MAIL_RECHECK_PAGES` (5), the list is not whole,
@@ -1122,6 +1126,10 @@ async fn a_held_back_or_failed_inbox_search_still_reads_and_removes() {
                    "omittedContent": [{ "reason": "DATA_PROTECTION_POLICY" }] })),
         Ok(json!("not an answer")),
         Err(SyncError::Failed("connection reset".to_owned())),
+        // AC-7: a server that refuses the ids-only view.
+        Err(SyncError::Failed(
+            "search_threads answered with an error".to_owned(),
+        )),
     ];
     for answer in answers {
         let gmail = FakeGmail::default();
@@ -1240,4 +1248,49 @@ async fn at_inbox_zero_an_archived_todo_is_completed() {
 
     assert_eq!(gmail.reads(), ["t1"]);
     assert_eq!(task_of(&tasks, "t1").await.status, Status::Done);
+}
+
+/// Issue #694, AC-6: the inbox pull is one call that asks for 50 threads, so a busy inbox with
+/// more than the default 20 recent threads to answer has every one of them waiting.
+#[tokio::test]
+async fn a_busy_inbox_has_every_recent_thread_waiting() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let ids: Vec<String> = (0..30).map(|n| format!("busy{n:02}")).collect();
+    gmail.set(
+        ids.iter()
+            .map(|id| thread(id, "Busy", &["INBOX"], &["INBOX"]))
+            .collect(),
+    );
+
+    let report = pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+
+    assert_eq!(report.to_answer, 30);
+    assert_eq!(sync::waiting(&store, now()).unwrap().len(), 30);
+    let searches = gmail.searches();
+    assert_eq!(searches.len(), 1, "{searches:?}");
+    assert_eq!(searches[0]["pageSize"], 50);
+}
+
+/// Issue #694, AC-7: the recheck search asks for the documented `THREAD_VIEW_IDS_ONLY` view, and
+/// its answer as Google documents it (only `id` on each thread, with `resultCountEstimate`) keeps
+/// a listed thread without a read.
+#[tokio::test]
+async fn the_ids_only_answer_keeps_a_listed_thread() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
+    mirrored(&tasks, "kept", "Reply: kept").await;
+    *gmail.inbox_answer.lock().unwrap() = Some(Ok(json!({
+        "threads": [{ "id": "listed" }, { "id": "kept" }],
+        "resultCountEstimate": 2,
+    })));
+
+    check(&gmail, &store, &tasks).await;
+
+    assert_eq!(gmail.searches()[1]["view"], "THREAD_VIEW_IDS_ONLY");
+    assert!(gmail.reads().is_empty(), "{:?}", gmail.reads());
+    assert_eq!(task_of(&tasks, "kept").await.status, Status::Open);
 }

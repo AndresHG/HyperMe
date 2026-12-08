@@ -1050,7 +1050,13 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     now: UtcDateTime,
     zone: &(dyn Zone + Sync),
 ) -> Result<MailReport, SyncError> {
-    let args = expand_args(&pull.args, now, zone);
+    let mut args = expand_args(&pull.args, now, zone);
+    // Issue #694, AC-6: still one page, of the pull's page size.
+    if let Some(map) = args.as_object_mut() {
+        for (name, size) in &pull.page_size {
+            map.insert(name.clone(), Value::from(*size));
+        }
+    }
     let answer = caller.call(&pull.server, &pull.tool, args).await?;
     let mut report = MailReport {
         held_back: held_back(&answer),
