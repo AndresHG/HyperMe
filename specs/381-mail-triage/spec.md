@@ -162,7 +162,8 @@ switch is on (R-1).
   card says the draft failed, with Retry.
   *Amended 8 December 2026 (owner, by button through the General Coordinator: "Yes, say so";
   #654):* when the mail needs no reply at all (a newsletter, an automated notice, a receipt, a
-  promotion), the model answers the line `NO_REPLY_NEEDED` instead of a body, and the draft
+  promotion; and, by the owner's second answer the same day, any mail that asks the user
+  nothing, such as a digest, a survey request or a suspicious "verify your account" mail), the model answers the line `NO_REPLY_NEEDED` instead of a body, and the draft
   panel shows the reply's title (#652) with the line "This mail needs no reply", no Save, and
   Close; nothing is written to Gmail. The request offers that line only when the user gave no
   words and there is no last draft (the Draft button); when the user asked for the reply in Chat,
