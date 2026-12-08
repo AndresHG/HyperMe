@@ -566,7 +566,8 @@ pub fn needs_ok_alert(
 /// and signed in. One marked "Sign in again" is skipped (specs/97, R-10). One with no sign-in in
 /// the Keychain (a Linear account saved while 0.3 was off, #675 AC-3a) is marked so Settings
 /// says "Sign in again", and skipped: the job neither fails nor raises an alert for it, and the
-/// accounts after it are still pulled.
+/// accounts after it are still pulled. One whose Keychain item cannot be read (locked after
+/// sleep, a denied prompt) is skipped for this run only and never marked (review of PR 696).
 pub(super) fn signed_in_accounts<'a>(
     connectors: &'a hyperme_core::config::Connectors,
     connector: &hyperme_core::registry::Connector,
@@ -591,13 +592,24 @@ pub(super) fn signed_in_accounts<'a>(
             if status.sign_in_needed(&account).unwrap_or(false) {
                 return false;
             }
-            if needs_token && !matches!(keychain.get(&account), Ok(Some(_))) {
-                if let Err(e) = status.mark_sign_in_needed(&account, now) {
-                    tracing::warn!("account state: {e}");
-                }
-                return false;
+            if !needs_token {
+                return true;
             }
-            true
+            match keychain.get(&account) {
+                Ok(Some(_)) => true,
+                Ok(None) => {
+                    if let Err(e) = status.mark_sign_in_needed(&account, now) {
+                        tracing::warn!("account state: {e}");
+                    }
+                    false
+                }
+                // A locked Keychain (after sleep) or a denied prompt is no lost sign-in: skip
+                // this run only, unmarked. Neither the secret nor the account is logged.
+                Err(_) => {
+                    tracing::warn!("a sync skipped an account: the Keychain could not be read");
+                    false
+                }
+            }
         })
         .collect()
 }
@@ -783,5 +795,63 @@ mod signed_in_tests {
         }
         assert!(status.sign_in_needed("linear:old").unwrap());
         assert!(!status.sign_in_needed("linear:new").unwrap());
+    }
+
+    /// A Keychain that refuses one account's read: locked, or its prompt denied.
+    struct Refusing {
+        refused: &'static str,
+        inner: MemorySecretStore,
+    }
+
+    impl SecretStore for Refusing {
+        fn get(&self, key: &str) -> Result<Option<String>, hyperme_core::secrets::SecretError> {
+            if key == self.refused {
+                return Err(hyperme_core::secrets::SecretError("locked".to_owned()));
+            }
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), hyperme_core::secrets::SecretError> {
+            self.inner.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), hyperme_core::secrets::SecretError> {
+            self.inner.delete(key)
+        }
+    }
+
+    /// Review of PR 696: a Keychain read that fails is no lost sign-in. The account is skipped
+    /// for this run and not marked "Sign in again"; the account after it is still pulled, and
+    /// once the Keychain reads again the account is pulled too.
+    #[test]
+    fn an_unreadable_keychain_skips_the_account_without_marking_it() {
+        let connectors = hyperme_core::config::Config::parse(
+            &format!(
+                "{}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                 [[connectors.accounts]]\nconnector = \"github\"\nlabel = \"home\"\n",
+                hyperme_core::config::DEFAULT_CONFIG
+            ),
+            std::path::Path::new("c.toml"),
+        )
+        .unwrap()
+        .connectors;
+        let registry = hyperme_core::connector_settings::registry(None, &connectors).unwrap();
+        let github = registry.get("github").unwrap();
+        let keychain = Refusing {
+            refused: "github:work",
+            inner: MemorySecretStore::default(),
+        };
+        keychain.set("github:work", "fake-gh-token").unwrap();
+        keychain.set("github:home", "fake-gh-token").unwrap();
+        let status = MemoryAccountStatus::default();
+        let now = UtcDateTime::now();
+        let pulled = |keychain: &dyn SecretStore| -> Vec<String> {
+            signed_in_accounts(&connectors, github, "issues", keychain, &status, now)
+                .iter()
+                .map(|a| a.id())
+                .collect()
+        };
+
+        assert_eq!(pulled(&keychain), ["github:home"]);
+        assert!(!status.sign_in_needed("github:work").unwrap());
+        assert_eq!(pulled(&keychain.inner), ["github:work", "github:home"]);
     }
 }
