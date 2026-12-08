@@ -33,7 +33,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   changing a command, regenerate them ([CONTRIBUTING](../../CONTRIBUTING.md), "Checks").
 - A change to a page runs the page checks and, on a Mac, the screenshot checks
   (`app/ui-tests`).
-- The owner's own history, chats and tasks are read for numbers only
+- The owner's own history, chats and tasks are read for counts, classes and timings only, never
+  text, with his yes each time and read-only
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
 
 ## Open questions

@@ -59,9 +59,8 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
 
 ## Open questions
 
-- Tab now reaches the buttons inside a sheet (#662, PR 705), which is the usual dialog
-  behaviour. It goes to the owner in the 19:00 round of 8 December 2026 as shown-afterwards,
-  default-and-veto; no veto recorded yet. Calendar's j, k, t and d keys still act while Settings
+- Tab now moves between the buttons inside a sheet as well as its fields (#662, PR 705). It was
+  shown to the owner by the General Coordinator on 8 December 2026 as default-and-veto; he has raised no objection so far. Calendar's j, k, t and d keys still act while Settings
   is open (an older gap, noted in PR 705).
 - The native bubble has no off-screen snapshot test, so its look needs the owner's screen. The
   test rig is to add one ([#671](https://github.com/AndresHG/hyperme/issues/671)).
