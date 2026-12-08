@@ -33,3 +33,25 @@ skipped. The CI workflow alone took 20 s, 20 s and 26 s.
 A code pull request runs the same jobs as before. The Rust, page and script jobs now start
 after Plan (6 s measured) and the gate adds 2 s at the end: about 10 s in all, an estimate from
 those two job times, not a measured difference.
+
+## 2. Less debug information in development and test builds (issue 677)
+
+A clean build of everything the test step builds: `cargo test --workspace --no-run --locked`
+with `CARGO_INCREMENTAL=0`, a new target folder for each build, crates already downloaded and the
+pages already built, on the local machine. Before is Cargo's default (`debug = true`); after is
+`debug = "line-tables-only"` for the workspace's crates and `debug = false` for dependencies.
+Two passes, the second in the opposite order. Other sessions were building on the same machine
+(load average 18 to 48 on 10 cores), so wall time is noisy; processor time is the steadier
+number.
+
+| Build | Wall time | Processor time (user + system) | Target folder |
+| --- | --- | --- | --- |
+| Before, pass 1 (run first) | 299 s | 859 s | 7.40 GB |
+| After, pass 1 (run second) | 114 s | 608 s | 5.40 GB |
+| After, pass 2 (run first) | 165 s | 648 s | 5.42 GB |
+| Before, pass 2 (run second) | 202 s | 759 s | 7.36 GB |
+| Before, mean | 250 s | 809 s | 7.38 GB |
+| After, mean | 139 s | 628 s | 5.41 GB |
+| Change | not reliable under this load | 22% less | 27% less |
+
+Not measured: the effect on CI runners, where the cache action restores most of the build.
