@@ -6,7 +6,7 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.3.0] - not yet released
+## [0.3.0] - 2026-12-<date>
 
 HyperMe now helps with your mail and your calendar. The morning card lists the mail waiting for
 your answer, newest first, and each one is a Reply task in Home's Today: **Reply** opens the thread

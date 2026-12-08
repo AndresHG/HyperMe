@@ -108,9 +108,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 
 ## Current phase
 
-**0.2.0 released on 8 December 2026** (voice commands and the to-do list), after 0.1.0 on 3 December (dictation, phases 1 and 2); the owner closed both on his daily use. Work now goes into 0.3; the 0.2.1 fixes ship inside 0.3.0 (`docs/RELEASES.md`).
+**0.3.0 released on <date> December 2026** (email and calendar), after 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
 
-0.3 is the default since #675 removed the 0.3 preview switch; 0.3.0 is being prepared, and there is no separate 0.2.1 (owner, 8 December 2026).
+Work now goes into 0.3.1, the leftovers list, under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
 
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
@@ -227,8 +227,8 @@ research checks are dropped.
 
 ## How the work is organised
 
-One coordinator session and no layers (owner, 8 December 2026). 0.2.0 and 0.3.0 are finished by
-their current coordinators; this shape applies from then on.
+One coordinator session and no layers (owner, 8 December 2026). 0.2.0 and 0.3.0 were finished by
+their own coordinators; this shape applies from 0.3.1 on.
 
 - **The coordinator** is the only session that asks the owner, installs or touches his running
   copy, and hands out the screen. It writes no product code.
