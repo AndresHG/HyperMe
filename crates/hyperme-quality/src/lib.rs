@@ -5,6 +5,7 @@
 pub mod commands;
 pub mod edits;
 pub mod mail;
+pub mod micstart;
 pub mod replay;
 pub mod report;
 pub mod score;
