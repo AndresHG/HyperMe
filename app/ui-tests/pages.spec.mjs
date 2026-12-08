@@ -4552,6 +4552,7 @@ function googleView(on) {
     default_destination: '', destinations: [],
     default_events: on ? { label: 'Default for events', on: true } : null,
     sign_in_lines: on ? ['Sign in again to let Hyper add events'] : [],
+    sign_in_features: on ? ['calendar', 'gmail', 'calendar.events_write'] : ['calendar', 'gmail'],
     tools: [
       { name: 'list_events', access: 'read', default: 'read' },
       { name: 'create_event', access: 'ask', default: 'ask' },
@@ -4631,6 +4632,31 @@ for (const on of [true, false]) {
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
 }
+// #668 AC-1, AC-4: an account connected without mail shows "Sign in again to let Hyper read your
+// mail"; its Sign in opens the sheet with mail ticked, while "Sign in again" keeps the saved
+// switches. Rust decides the line and the switches; the page only uses them. Invented account.
+test('connector-google-mail-line', async ({ page }) => {
+  const view = googleView(true);
+  Object.assign(view.pages[0], {
+    features: ['calendar', 'calendar.events_write'],
+    sign_in_lines: ['Sign in again to let Hyper read your mail'],
+    sign_in_features: ['calendar', 'calendar.events_write', 'gmail'],
+  });
+  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
+  await open(page, 'home.html#home');
+  for (const [button, mail] of [['Sign in', true], ['Sign in again', false]]) {
+    await page.evaluate(() => window.openSettings('connectors/google:work'));
+    const account = page.locator('#connectors');
+    const line = button === 'Sign in' ? account.locator('.row', { hasText: 'Sign in again to let Hyper read your mail' }) : account;
+    await line.getByRole('button', { name: button, exact: true }).click();
+    const dialog = page.locator('#connectors-oauth');
+    await expect(dialog).toContainText('Step 2 of 2');
+    await expect(dialog.getByLabel('Calendar: read your events and add the ones you confirm')).toBeChecked();
+    const box = dialog.getByLabel('Mail: read your inbox');
+    if (mail) await expect(box).toBeChecked();
+    else await expect(box).not.toBeChecked();
+  }
+});
 // Spec 381 slice 6 (AC-18, R-34): with the 0.3 preview on, Privacy says that the last messages
 // of one thread go to the answers model provider only on a draft, a summary or a follow-up; with
 // it off, Rust sends no line and the page shows none. Invented account.

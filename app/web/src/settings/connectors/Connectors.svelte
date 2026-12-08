@@ -113,6 +113,6 @@
     {/if}
   {/if}
   {#if view === 'page' && page}
-    <ConnectorPage {page} onsignin={() => connect(page.id.split(':')[0] ?? page.id, page.label, page.features)} />
+    <ConnectorPage {page} onsignin={(features) => connect(page.id.split(':')[0] ?? page.id, page.label, features)} />
   {/if}
 </section>

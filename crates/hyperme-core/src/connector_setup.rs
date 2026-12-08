@@ -77,37 +77,40 @@ pub fn sign_in_features(connector: &Connector, chosen: &[String]) -> Vec<String>
     features
 }
 
-/// Whether the provider granted every scope of the implied `feature` (`server.feature`) to
-/// `account`, a granted wider scope covering a narrower one (spec 232 R-33). An account with no
-/// scopes recorded signed in before they were, so it has not. A switch the user saved (drafts,
-/// Linear's write) is taken as granted, as before scopes were recorded.
+/// Whether the provider granted every scope of `feature` to `account`, a granted wider scope
+/// covering a narrower one (spec 232 R-33). For an implied feature (`server.feature`), an
+/// account with no scopes recorded signed in before they were, so it has not. A server
+/// (`gmail`) is checked against its own scopes only once scopes are recorded (#668), so an
+/// older account that saved it keeps it. A switch the user saved (drafts, Linear's write) is
+/// taken as granted, as before scopes were recorded.
 fn granted(connector: &Connector, account: &AccountEntry, feature: &str) -> bool {
-    let Some((server_id, optional)) = feature.split_once('.') else {
-        return true;
+    let (server_id, optional) = match feature.split_once('.') {
+        Some((server, optional)) => (server, Some(optional)),
+        None => (feature, None),
     };
     let Some(server) = connector.server(server_id) else {
         return false;
     };
-    if !server.implied.contains_key(optional) {
-        return true;
-    }
-    let Some(granted) = &account.granted_scopes else {
-        return false;
+    let scopes = match optional {
+        None => &server.scopes,
+        Some(optional) if server.implied.contains_key(optional) => server
+            .optional_scopes
+            .get(optional)
+            .map_or(&[][..], Vec::as_slice),
+        Some(_) => return true,
     };
-    server
-        .optional_scopes
-        .get(optional)
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .all(|scope| {
-            granted.contains(scope)
-                || granted.iter().any(|g| {
-                    connector
-                        .scope_covers
-                        .get(g)
-                        .is_some_and(|covered| covered.contains(scope))
-                })
-        })
+    let Some(granted) = &account.granted_scopes else {
+        return optional.is_none();
+    };
+    scopes.iter().all(|scope| {
+        granted.contains(scope)
+            || granted.iter().any(|g| {
+                connector
+                    .scope_covers
+                    .get(g)
+                    .is_some_and(|covered| covered.contains(scope))
+            })
+    })
 }
 
 /// Whether this version offers `feature`: a switch of the setup sheet, or an implied feature
@@ -126,14 +129,38 @@ pub fn may_use(connector: &Connector, account: &AccountEntry, feature: &str) -> 
         && granted(connector, account, feature)
 }
 
-/// The account row's lines for implied features it may not use yet, though their server is on:
-/// "Sign in again to let Hyper add events" (spec 232 R-33). The app never asks on its own.
-pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<String> {
+/// The features `account` may not use yet that a new sign-in would give it, each with the
+/// account row's line: an implied feature whose server is on ("Sign in again to let Hyper add
+/// events", spec 232 R-33), and an offered server with a `missing` line that the account has
+/// not saved or, with scopes recorded, was not granted ("Sign in again to let Hyper read your
+/// mail", #668). The app never asks on its own, and nothing here writes or signs in.
+pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<(String, String)> {
     let on = features_on(connector, account);
-    implied(connector)
-        .filter(|(id, server, _)| on.contains(&server.id) && !may_use(connector, account, id))
-        .map(|(_, _, entry)| entry.missing.clone())
+    let implied = implied(connector)
+        .filter(|(_, server, _)| on.contains(&server.id))
+        .map(|(id, _, entry)| (id, &entry.missing));
+    let servers = connector
+        .servers
+        .iter()
+        .filter(|server| server.offered)
+        .filter_map(|server| Some((server.id.clone(), server.missing.as_ref()?)));
+    implied
+        .chain(servers)
+        .filter(|(id, _)| !may_use(connector, account, id))
+        .map(|(id, line)| (id, line.clone()))
         .collect()
+}
+
+/// The switches the sheet opens with from a `missing` line: the account's own, then each
+/// feature it is missing (#668: mail ticked). The plain "Sign in again" keeps `features_on`.
+pub fn sign_in_again(connector: &Connector, account: &AccountEntry) -> Vec<String> {
+    let mut features = features_on(connector, account);
+    for (id, _) in missing(connector, account) {
+        if !features.contains(&id) {
+            features.push(id);
+        }
+    }
+    features
 }
 
 /// The implied features' lines for the setup sheet and Privacy (spec 232 R-35a).

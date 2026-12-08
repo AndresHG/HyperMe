@@ -329,3 +329,143 @@ fn an_empty_label_becomes_personal_before_sign_in() {
     assert!(account_label("my work").is_err());
     assert!(account_label("1st").is_err());
 }
+
+const MAIL_LINE: &str = "Sign in again to let Hyper read your mail";
+const EVENTS_LINE: &str = "Sign in again to let Hyper add events";
+const CALENDAR_READ: [&str; 2] = [
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.events.readonly",
+];
+const CALENDAR_WRITE: &str = "https://www.googleapis.com/auth/calendar.events";
+const MAIL_READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
+
+/// One invented Google account, "work", with these saved switches and recorded scopes.
+fn google_account(features: &[&str], granted: Option<&[&str]>) -> cs::AccountEntry {
+    let granted = granted.map_or(String::new(), |scopes| {
+        format!("granted_scopes = {scopes:?}\n")
+    });
+    connectors(&format!(
+        "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\nfeatures = {features:?}\n{granted}"
+    ))
+    .accounts
+    .remove(0)
+}
+
+fn pair(feature: &str, line: &str) -> (String, String) {
+    (feature.to_owned(), line.to_owned())
+}
+
+/// #668 AC-1: with 0.3 on, a Google account whose saved switches lack mail shows "Sign in again
+/// to let Hyper read your mail": one connected calendar-only while 0.3 was off (no scopes
+/// recorded) and one re-signed calendar-only (scopes recorded). A mail-only account gets no
+/// calendar line: only a server whose preset has a `missing` line is offered this way.
+#[test]
+fn an_account_without_mail_is_offered_mail_with_0_3_on() {
+    let registry = cs::registry(None, &Connectors::default())
+        .unwrap()
+        .with_v0_3(true);
+    let google = registry.get("google").unwrap();
+    let calendar_only = google_account(&["calendar"], None);
+    let re_signed = google_account(
+        &["calendar", "calendar.events_write"],
+        Some(&[CALENDAR_READ[0], CALENDAR_READ[1], CALENDAR_WRITE]),
+    );
+    assert_eq!(
+        setup::missing(google, &calendar_only),
+        [
+            pair("calendar.events_write", EVENTS_LINE),
+            pair("gmail", MAIL_LINE)
+        ]
+    );
+    assert_eq!(
+        setup::missing(google, &re_signed),
+        [pair("gmail", MAIL_LINE)]
+    );
+    let mail_only = google_account(&["gmail"], Some(&[MAIL_READ]));
+    assert!(setup::missing(google, &mail_only).is_empty());
+}
+
+/// #668 AC-2: no mail line for an account that may read mail: a 0.1 account with mail saved
+/// and no scopes recorded, a 0.3 account with mail saved and granted, and an account with no
+/// saved switches (it has the defaults, mail among them). An account that saved mail but whose
+/// recorded scopes lack it (Google's consent screen left it unticked) gets the line.
+#[test]
+fn an_account_that_may_read_mail_gets_no_mail_line() {
+    let registry = cs::registry(None, &Connectors::default())
+        .unwrap()
+        .with_v0_3(true);
+    let google = registry.get("google").unwrap();
+    let from_0_1 = google_account(&["calendar", "gmail", "gmail.drafts"], None);
+    let granted = google_account(
+        &["calendar", "calendar.events_write", "gmail"],
+        Some(&[
+            CALENDAR_READ[0],
+            CALENDAR_READ[1],
+            CALENDAR_WRITE,
+            MAIL_READ,
+        ]),
+    );
+    let defaults = google_account(&[], None);
+    for (name, account) in [
+        ("0.1", &from_0_1),
+        ("granted", &granted),
+        ("defaults", &defaults),
+    ] {
+        let missing = setup::missing(google, account);
+        assert!(
+            missing.iter().all(|(feature, _)| feature != "gmail"),
+            "{name}: {missing:?}"
+        );
+    }
+    let unticked = google_account(
+        &["calendar", "calendar.events_write", "gmail"],
+        Some(&[CALENDAR_READ[0], CALENDAR_READ[1], CALENDAR_WRITE]),
+    );
+    assert_eq!(
+        setup::missing(google, &unticked),
+        [pair("gmail", MAIL_LINE)]
+    );
+}
+
+/// #668 AC-3: with 0.3 off, mail is not offered, so no account shows the mail line, and the
+/// line's sheet would keep the saved switches.
+#[test]
+fn with_0_3_off_no_account_is_offered_mail() {
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let google = registry.get("google").unwrap();
+    for account in [
+        google_account(&["calendar"], None),
+        google_account(&["calendar"], Some(&CALENDAR_READ)),
+        google_account(&["calendar", "gmail"], Some(&CALENDAR_READ)),
+    ] {
+        assert!(
+            setup::missing(google, &account).is_empty(),
+            "{:?}",
+            account.features
+        );
+        assert_eq!(setup::sign_in_again(google, &account), account.features);
+    }
+}
+
+/// #668 AC-4: the line's sheet opens with the saved switches and mail ticked; a 0.1 account
+/// that may read mail keeps its switches, plus only adding events (its own line, R-33).
+#[test]
+fn signing_in_from_the_mail_line_ticks_mail() {
+    let registry = cs::registry(None, &Connectors::default())
+        .unwrap()
+        .with_v0_3(true);
+    let google = registry.get("google").unwrap();
+    let calendar_only = google_account(
+        &["calendar", "calendar.events_write"],
+        Some(&[CALENDAR_READ[0], CALENDAR_READ[1], CALENDAR_WRITE]),
+    );
+    assert_eq!(
+        setup::sign_in_again(google, &calendar_only),
+        ["calendar", "calendar.events_write", "gmail"]
+    );
+    let from_0_1 = google_account(&["calendar", "gmail"], None);
+    assert_eq!(
+        setup::sign_in_again(google, &from_0_1),
+        ["calendar", "gmail", "calendar.events_write"]
+    );
+}

@@ -190,9 +190,17 @@ async fn granted_scopes_come_from_the_token_answer() {
         Some(&unticked.granted),
     )
     .unwrap();
+    // #668: a calendar-only account is offered mail too.
+    let lines: Vec<String> = core_setup::missing(&google, &connectors.accounts[0])
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
     assert_eq!(
-        core_setup::missing(&google, &connectors.accounts[0]),
-        strings(&["Sign in again to let Hyper add events"])
+        lines,
+        strings(&[
+            "Sign in again to let Hyper add events",
+            "Sign in again to let Hyper read your mail"
+        ])
     );
 
     oauth.set_granted(Granted::Missing);

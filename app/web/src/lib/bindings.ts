@@ -1352,8 +1352,16 @@ export type ConnectorPage_Deserialize = {
 	 *  the connector offers no such default (Google with the 0.3 switch off).
 	 */
 	default_events?: DefaultSwitch | null,
-	/**  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33). */
+	/**
+	 *  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33),
+	 *  and "Sign in again to let Hyper read your mail" for one without mail (#668).
+	 */
 	sign_in_lines: string[],
+	/**
+	 *  The switches the sheet opens with from a sign-in line: `features` plus what the account
+	 *  is missing, so mail is ticked (#668).
+	 */
+	sign_in_features: string[],
 };
 
 /**  One account's or custom server's page. */
@@ -1404,8 +1412,16 @@ export type ConnectorPage_Serialize = {
 	 *  the connector offers no such default (Google with the 0.3 switch off).
 	 */
 	default_events: DefaultSwitch | null,
-	/**  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33). */
+	/**
+	 *  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33),
+	 *  and "Sign in again to let Hyper read your mail" for one without mail (#668).
+	 */
 	sign_in_lines: string[],
+	/**
+	 *  The switches the sheet opens with from a sign-in line: `features` plus what the account
+	 *  is missing, so mail is ticked (#668).
+	 */
+	sign_in_features: string[],
 };
 
 /**  One row of the list page or of Setup check. */

@@ -100,8 +100,12 @@ pub struct Page {
     /// The account switch "Default for events" and whether it is on (spec 232 R-26); none when
     /// the connector offers no such default (Google with the 0.3 switch off).
     default_events: Option<DefaultSwitch>,
-    /// "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33).
+    /// "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33),
+    /// and "Sign in again to let Hyper read your mail" for one without mail (#668).
     sign_in_lines: Vec<String>,
+    /// The switches the sheet opens with from a sign-in line: `features` plus what the account
+    /// is missing, so mail is ticked (#668).
+    sign_in_features: Vec<String>,
 }
 
 /// An account switch with its words, such as "Default for events".
@@ -294,7 +298,15 @@ fn build_view(
                     })
                 }),
                 sign_in_lines: entry
-                    .map(|a| setup_core::missing(connector, a))
+                    .map(|a| {
+                        setup_core::missing(connector, a)
+                            .into_iter()
+                            .map(|(_, line)| line)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                sign_in_features: entry
+                    .map(|a| setup_core::sign_in_again(connector, a))
                     .unwrap_or_default(),
                 disconnect_note: match &connector.auth {
                     Auth::Device(device) => Some(format!(
@@ -1967,7 +1979,17 @@ mod tests {
                     ("Default for events", true)
                 );
                 assert!(!home.default_events.as_ref().unwrap().on);
-                assert!(work.sign_in_lines.is_empty());
+                // #668 AC-1, AC-4: "work" was connected without mail, so its row offers mail
+                // and the line's sheet opens with mail ticked; Sign in again keeps its switches.
+                assert_eq!(
+                    work.sign_in_lines,
+                    ["Sign in again to let Hyper read your mail"]
+                );
+                assert_eq!(work.features, ["calendar", "calendar.events_write"]);
+                assert_eq!(
+                    work.sign_in_features,
+                    ["calendar", "calendar.events_write", "gmail"]
+                );
                 assert_eq!(
                     home.sign_in_lines,
                     ["Sign in again to let Hyper add events"]
@@ -1985,6 +2007,7 @@ mod tests {
                 assert!(sheet.notes.is_empty());
                 assert!(work.default_events.is_none() && home.default_events.is_none());
                 assert!(work.sign_in_lines.is_empty() && home.sign_in_lines.is_empty());
+                assert_eq!(work.sign_in_features, work.features);
                 assert!(view.privacy.accounts.iter().all(|a| a.notes.is_empty()));
             }
         }
