@@ -1,6 +1,6 @@
-//! Microphone capture with `cpal`: the chosen input device, mixed to mono, resampled to the
+//! Microphone capture: the chosen input device, mixed to mono, resampled to the
 //! speech provider's rate and cut into 20 ms frames, each sent to the state machine as
-//! `Event::Audio` (design.md, "Audio"). `cpal` covers macOS (Core Audio), Linux and Windows.
+//! `Event::Audio` (design.md, "Audio").
 //!
 //! The input stream is built on the first `start`, then resumed on each `start` and paused on
 //! each `stop` (the owner's option B, 26 November 2026): resuming is faster than building, and a
@@ -13,45 +13,66 @@
 //! it did before: no device list is read. When the device in use goes away mid-dictation, the
 //! stream's error callback starts a short-lived thread that moves capture to the next choice,
 //! and the dictation goes on (AC-4). Nothing polls: idle CPU stays at zero.
+//!
+//! Spec 671 splits it along one seam (`backend`): this module is the capture policy over any
+//! backend (which device, reuse or rebuild, the stream prepared at launch, the rescue); `cpal`
+//! is the system's input, threads and clock; `replay` (tests and the `replay` feature only) is
+//! made-up devices on a clock a test moves, with the clips of `clips`.
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use hyperme_core::audio::{Framer, Resampler, frame_samples, mix_to_mono};
 use hyperme_core::dictation::Event;
 use hyperme_core::microphones::{Preference, pick};
 use hyperme_core::traits::{Error, ErrorKind, Microphone};
 use tokio::sync::mpsc;
 
+pub mod backend;
+#[cfg(any(test, feature = "replay"))]
+pub mod clips;
+mod cpal;
+#[cfg(any(test, feature = "replay"))]
+pub mod replay;
+
+pub use self::backend::{
+    Clock, Format, Input, InputBackend, InputKind, InputStream, OnAudio, OnError, StreamError,
+};
+pub use self::cpal::{CpalBackend, microphones, warm_up};
+
+/// The capture policy over the system's input through `cpal`: the microphone the app uses.
+pub type CpalMicrophone = Capture<CpalBackend>;
+
 /// The chosen microphone, delivering frames at `rate` to the state machine.
-pub struct CpalMicrophone {
-    core: Arc<Core>,
+pub struct Capture<B: InputBackend> {
+    core: Arc<Core<B>>,
 }
 
 /// Shared with the stream's error callback, which moves a dictation to another device.
-struct Core {
+struct Core<B: InputBackend> {
+    backend: B,
+    clock: Clock,
     events: mpsc::Sender<Event>,
     rate: u32,
     preference: Preference,
-    state: Mutex<State>,
+    state: Mutex<State<B>>,
 }
 
-#[derive(Default)]
-struct State {
+struct State<B: InputBackend> {
     /// Built on the first start, paused between dictations. Dropping it releases the device.
-    stream: Option<Built>,
+    stream: Option<Built<B>>,
     /// Between a start and a stop.
     recording: bool,
 }
 
-struct Built {
-    stream: cpal::Stream,
-    /// The device it was built for, to notice when the choice changes.
-    device: Option<cpal::DeviceId>,
+struct Built<B: InputBackend> {
+    stream: B::Stream,
+    /// The device it was built for, whose kind is learnt after a stop.
+    device: B::Device,
+    /// Its id, read once at the build, to notice when the choice changes.
+    id: Option<B::Id>,
     /// Its name, which a preference names and a rescue skips.
     name: String,
     /// The device's sample rate, for the perf marks.
@@ -66,8 +87,8 @@ struct Shared {
     reset: AtomicBool,
     /// Set by the stream's error callback, for example when the device goes away.
     broken: AtomicBool,
-    /// For the perf marks (#441): when the first callback after a start arrived, on
-    /// `perf::now`'s clock, and how many device frames it carried; 0 until it has.
+    /// For the perf marks (#441): when the first callback after a start arrived, on the
+    /// backend's clock, and how many device frames it carried; 0 until it has.
     first_at: AtomicU64,
     first_frames: AtomicU64,
 }
@@ -78,21 +99,13 @@ mod perf {
     pub fn mark_at(name: &str, ns: u64) {
         crate::perf_marks::mark_at(name, ns);
     }
-    #[cfg(target_os = "macos")]
-    pub fn now() -> u64 {
-        crate::perf_marks::uptime_ns()
-    }
     #[cfg(not(target_os = "macos"))]
     pub fn mark_at(_: &str, _: u64) {}
-    #[cfg(not(target_os = "macos"))]
-    pub fn now() -> u64 {
-        0
-    }
 }
 
-impl fmt::Debug for CpalMicrophone {
+impl<B: InputBackend> fmt::Debug for Capture<B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CpalMicrophone")
+        f.debug_struct("Capture")
             .field("rate", &self.core.rate)
             .field("built", &self.core.lock().stream.is_some())
             .finish()
@@ -104,74 +117,6 @@ impl fmt::Debug for CpalMicrophone {
 const RESCUE_TRIES: u32 = 6;
 const RESCUE_WAIT: Duration = Duration::from_millis(50);
 
-/// A device's name as the system shows it, which Settings lists and saves.
-fn device_name(device: &cpal::Device) -> String {
-    device
-        .description()
-        .map(|d| d.name().to_string())
-        .unwrap_or_default()
-}
-
-/// Starts Core Audio in this process on a short-lived thread, so the first dictation after
-/// launch does not pay for it on key-down: the first default-device query costs about 89 ms
-/// cold and 18 µs warm (docs/results/2026-11-27-mic-choice-cost.md, #250). It reads device
-/// properties only: no device is opened, so the microphone indicator stays off and macOS asks
-/// for no permission.
-pub fn warm_up() {
-    let _ = std::thread::Builder::new()
-        .name("hyperme-audio-warm-up".into())
-        .spawn(|| {
-            let _ = cpal::default_host()
-                .default_input_device()
-                .map(|device| device.id());
-        });
-}
-
-/// The names of the connected microphones, for Settings, and the system default's name.
-pub fn microphones() -> (Vec<String>, Option<String>) {
-    let host = cpal::default_host();
-    let names = host
-        .input_devices()
-        .map(|devices| devices.map(|d| device_name(&d)).collect())
-        .unwrap_or_default();
-    (names, host.default_input_device().map(|d| device_name(&d)))
-}
-
-/// The device a dictation uses: the first connected preference, else the system default.
-/// `failed` is a device that just went away and may still be listed for a moment.
-fn choose(preferred: &[String], failed: Option<&str>) -> Result<cpal::Device, Error> {
-    let host = cpal::default_host();
-    let mut listed: Option<Vec<cpal::Device>> = None;
-    if !preferred.is_empty() || failed.is_some() {
-        let devices: Vec<cpal::Device> = host
-            .input_devices()
-            .map(|d| d.collect())
-            .unwrap_or_default();
-        let names: Vec<String> = devices.iter().map(device_name).collect();
-        if let Some(index) = pick(preferred, &names, failed) {
-            return Ok(devices
-                .into_iter()
-                .nth(index)
-                .expect("index from the same list"));
-        }
-        listed = Some(devices);
-    }
-    let default = host
-        .default_input_device()
-        .ok_or_else(|| device_error("no microphone found"))?;
-    match failed {
-        Some(failed) if device_name(&default) == failed => {
-            // The default has not moved off the device that went away yet: any other input.
-            listed
-                .unwrap_or_default()
-                .into_iter()
-                .find(|d| device_name(d) != failed)
-                .ok_or_else(|| device_error("no other microphone found"))
-        }
-        _ => Ok(default),
-    }
-}
-
 impl CpalMicrophone {
     /// `rate` is the speech provider's sample rate; frames go to `events`. The system default
     /// microphone, as in the walkthrough's test.
@@ -181,12 +126,29 @@ impl CpalMicrophone {
 
     /// As `new`, with the user's preferred microphones, which Settings may change at any time.
     pub fn with_preference(events: mpsc::Sender<Event>, rate: u32, preference: Preference) -> Self {
-        CpalMicrophone {
+        Capture::with_backend(CpalBackend::default(), events, rate, preference)
+    }
+}
+
+impl<B: InputBackend> Capture<B> {
+    /// The policy over `backend`; as `CpalMicrophone::with_preference` otherwise.
+    pub fn with_backend(
+        backend: B,
+        events: mpsc::Sender<Event>,
+        rate: u32,
+        preference: Preference,
+    ) -> Self {
+        Capture {
             core: Arc::new(Core {
+                clock: backend.clock(),
+                backend,
                 events,
                 rate,
                 preference,
-                state: Mutex::default(),
+                state: Mutex::new(State {
+                    stream: None,
+                    recording: false,
+                }),
             }),
         }
     }
@@ -202,66 +164,133 @@ impl CpalMicrophone {
             return false;
         }
         let core = self.core.clone();
-        std::thread::Builder::new()
-            .name("hyperme-mic-prepare".into())
-            .spawn(move || {
+        self.core.backend.spawn(
+            "hyperme-mic-prepare",
+            Box::new(move || {
                 // Under the lock, so a key-down meanwhile waits for this build and reuses it.
                 let mut state = core.lock();
                 if state.stream.is_some() || state.recording {
                     return;
                 }
-                let built = choose(&core.preference.get(), None).and_then(|d| core.build(&d));
-                match built {
-                    Ok(built) => state.stream = Some(built),
+                let built = core
+                    .choose(&core.preference.get(), None)
+                    .and_then(|d| core.build(&d));
+                let prepared = match built {
+                    Ok(built) => {
+                        let device = (built.device.clone(), built.id.clone());
+                        state.stream = Some(built);
+                        Some(device)
+                    }
                     // The first start tries again and reports it.
-                    Err(e) => tracing::warn!("microphone: not prepared: {}", e.message),
+                    Err(e) => {
+                        tracing::warn!("microphone: not prepared: {}", e.message);
+                        None
+                    }
+                };
+                drop(state);
+                // Spec 671: the kind of the prepared input, learnt here, holding no lock, so a
+                // start never asks the system for it.
+                if let Some((device, Some(id))) = prepared
+                    && core.backend.kind(&id).is_none()
+                {
+                    core.backend.learn(&device);
                 }
-            })
-            .is_ok()
+            }),
+        )
+    }
+
+    /// The kind of the input the stream is built on, from the backend's cache only: `None`
+    /// before a stream is built and until its kind has been learnt (spec 671, AC-2).
+    pub fn kind(&self) -> Option<InputKind> {
+        let state = self.core.lock();
+        let id = state.stream.as_ref()?.id.as_ref()?;
+        self.core.backend.kind(id)
     }
 }
 
-impl Core {
-    fn lock(&self) -> MutexGuard<'_, State> {
+impl<B: InputBackend> Core<B> {
+    fn lock(&self) -> MutexGuard<'_, State<B>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn build(self: &Arc<Self>, device: &cpal::Device) -> Result<Built, Error> {
-        let supported = device
-            .default_input_config()
-            .map_err(|e| device_error(format!("could not read the microphone format: {e}")))?;
-        let config = supported.config();
-        let shared = Arc::new(Shared::default());
-        let pipeline = Pipeline::new(
-            supported.sample_rate(),
-            self.rate,
-            config.channels,
-            self.events.clone(),
-            shared.clone(),
-        );
-        let core = Arc::downgrade(self);
-        let stream = match supported.sample_format() {
-            SampleFormat::F32 => {
-                input_stream::<f32>(device, &config, pipeline, shared.clone(), core)
+    /// The device a dictation uses: the first connected preference, else the system default.
+    /// `failed` is a device that just went away and may still be listed for a moment.
+    fn choose(&self, preferred: &[String], failed: Option<&str>) -> Result<B::Device, Error> {
+        let mut listed: Option<Vec<Input<B::Device>>> = None;
+        if !preferred.is_empty() || failed.is_some() {
+            let inputs = self.backend.inputs();
+            let names: Vec<String> = inputs.iter().map(|input| input.name.clone()).collect();
+            if let Some(index) = pick(preferred, &names, failed) {
+                return Ok(inputs
+                    .into_iter()
+                    .nth(index)
+                    .expect("index from the same list")
+                    .device);
             }
-            SampleFormat::I16 => {
-                input_stream::<i16>(device, &config, pipeline, shared.clone(), core)
-            }
-            SampleFormat::I32 => {
-                input_stream::<i32>(device, &config, pipeline, shared.clone(), core)
-            }
-            other => {
-                return Err(device_error(format!(
-                    "unsupported microphone sample format: {other}"
-                )));
-            }
+            listed = Some(inputs);
         }
-        .map_err(|e| device_error(format!("could not open the microphone: {e}")))?;
+        let default = self
+            .backend
+            .default_input()
+            .ok_or_else(|| device_error("no microphone found"))?;
+        match failed {
+            Some(failed) if self.backend.name(&default) == failed => {
+                // The default has not moved off the device that went away yet: any other input.
+                listed
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|input| input.name != failed)
+                    .map(|input| input.device)
+                    .ok_or_else(|| device_error("no other microphone found"))
+            }
+            _ => Ok(default),
+        }
+    }
+
+    fn build(self: &Arc<Self>, device: &B::Device) -> Result<Built<B>, Error> {
+        let shared = Arc::new(Shared::default());
+        let on_error = {
+            let core = Arc::downgrade(self);
+            let shared = shared.clone();
+            Box::new(move |error: StreamError| {
+                if error != StreamError::Passing && !shared.broken.swap(true, Ordering::SeqCst) {
+                    // Not on the audio thread: the rescue takes locks and builds a stream.
+                    if let Some(core) = core.upgrade() {
+                        let shared = shared.clone();
+                        let gone = error == StreamError::Gone;
+                        let rescuer = core.clone();
+                        core.backend.spawn(
+                            "hyperme-mic-rescue",
+                            Box::new(move || rescuer.rescue(&shared, gone)),
+                        );
+                    }
+                }
+            })
+        };
+        let pipeline = {
+            let (events, rate, shared, clock) = (
+                self.events.clone(),
+                self.rate,
+                shared.clone(),
+                self.clock.clone(),
+            );
+            move |format: Format| -> OnAudio {
+                let mut pipeline =
+                    Pipeline::new(format.rate, rate, format.channels, events, shared)
+                        .clocked(clock);
+                Box::new(move |samples: &[f32]| pipeline.push(samples))
+            }
+        };
+        let (stream, format) = self
+            .backend
+            .open(device, pipeline, on_error)
+            .map_err(device_error)?;
         Ok(Built {
             stream,
-            device: device.id().ok(),
-            name: device_name(device),
-            device_rate: supported.sample_rate(),
+            device: device.clone(),
+            id: self.backend.id(device),
+            name: self.backend.name(device),
+            device_rate: format.rate,
             shared,
         })
     }
@@ -288,7 +317,8 @@ impl Core {
                 None => {}
             }
             let Some(old) = failed.as_deref() else { return };
-            let next = choose(&self.preference.get(), gone.then_some(old))
+            let next = self
+                .choose(&self.preference.get(), gone.then_some(old))
                 .and_then(|device| self.build(&device))
                 .and_then(|built| match built.stream.play() {
                     Ok(()) => Ok(built),
@@ -304,21 +334,20 @@ impl Core {
                 Err(e) => {
                     drop(state);
                     tracing::warn!("microphone: no replacement yet: {}", e.message);
-                    std::thread::sleep(RESCUE_WAIT);
+                    self.backend.sleep(RESCUE_WAIT);
                 }
             }
         }
     }
 }
 
-/// A stream that can be started; the seam `play_or_rebuild` is tested through.
-trait Playable {
-    fn play(&self) -> Result<(), String>;
-}
-
-impl Playable for Built {
+impl<B: InputBackend> InputStream for Built<B> {
     fn play(&self) -> Result<(), String> {
-        self.stream.play().map_err(|e| e.to_string())
+        self.stream.play()
+    }
+
+    fn pause(&self) -> Result<(), String> {
+        self.stream.pause()
     }
 }
 
@@ -326,7 +355,7 @@ impl Playable for Built {
 /// dictation; `fresh` is false) that fails, as after sleep and wake or a Bluetooth reconnect,
 /// is dropped and `rebuild` runs once, so that dictation still starts (reviews of #466). A
 /// stream that fails to start is never kept.
-fn play_or_rebuild<S: Playable>(
+fn play_or_rebuild<S: InputStream>(
     slot: &mut Option<S>,
     fresh: bool,
     rebuild: impl FnOnce() -> Result<S, Error>,
@@ -369,15 +398,15 @@ fn device_error(what: impl fmt::Display) -> Error {
     }
 }
 
-impl Microphone for CpalMicrophone {
+impl<B: InputBackend> Microphone for Capture<B> {
     fn start(&mut self) -> Result<(), Error> {
         // The marks' times are taken here and written once the lock is released: file work
         // under the lock would delay the start it measures (review of #459).
-        let entered = perf::now();
         let core = &self.core;
+        let entered = (core.clock)();
         let preferred = core.preference.get();
         let mut state = core.lock();
-        let healthy = |built: &&Built| !built.shared.broken.load(Ordering::SeqCst);
+        let healthy = |built: &&Built<B>| !built.shared.broken.load(Ordering::SeqCst);
         // Listing the devices costs 2 to 8 ms (docs/results/2026-11-27-mic-choice-cost.md), so
         // a stream on the first preference, which nothing can beat, is reused without it.
         let on_first = state
@@ -387,10 +416,10 @@ impl Microphone for CpalMicrophone {
             .is_some_and(|built| preferred.first() == Some(&built.name));
         let mut fresh = false;
         if !on_first {
-            let device = choose(&preferred, None)?;
+            let device = core.choose(&preferred, None)?;
             let reusable =
                 state.stream.as_ref().filter(healthy).is_some_and(|built| {
-                    built.device.is_some() && built.device == device.id().ok()
+                    built.id.is_some() && built.id == core.backend.id(&device)
                 });
             if !reusable {
                 state.stream = None;
@@ -402,11 +431,12 @@ impl Microphone for CpalMicrophone {
             built.shared.first_at.store(0, Ordering::SeqCst);
             built.shared.reset.store(true, Ordering::SeqCst);
         }
-        let playing = perf::now();
+        let playing = (core.clock)();
         let result = play_or_rebuild(&mut state.stream, fresh, || {
-            choose(&preferred, None).and_then(|device| core.build(&device))
+            core.choose(&preferred, None)
+                .and_then(|device| core.build(&device))
         });
-        let started = perf::now();
+        let started = (core.clock)();
         if result.is_ok() {
             state.recording = true;
         }
@@ -418,7 +448,8 @@ impl Microphone for CpalMicrophone {
     }
 
     fn stop(&mut self) {
-        let mut state = self.core.lock();
+        let core = &self.core;
+        let mut state = core.lock();
         state.recording = false;
         let first = state
             .stream
@@ -431,11 +462,30 @@ impl Microphone for CpalMicrophone {
         {
             state.stream = None;
         }
+        // Spec 671: an input whose kind is not known yet is asked about once, by a job that
+        // holds no lock, so neither this stop nor the next start waits for the system.
+        let unknown = state
+            .stream
+            .as_ref()
+            .filter(|built| {
+                built
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| core.backend.kind(id).is_none())
+            })
+            .map(|built| built.device.clone());
         drop(state);
         // After the pause and outside the lock (review of #459).
         if let Some((arrived, sampled)) = first {
             perf::mark_at("first buffer", arrived);
             perf::mark_at("first sample", sampled);
+        }
+        if let Some(device) = unknown {
+            let learner = core.clone();
+            core.backend.spawn(
+                "hyperme-mic-learn",
+                Box::new(move || learner.backend.learn(&device)),
+            );
         }
     }
 }
@@ -450,6 +500,8 @@ struct Pipeline {
     shared: Arc<Shared>,
     device_rate: u32,
     rate: u32,
+    /// The backend's clock, for the first buffer's time.
+    clock: Clock,
 }
 
 impl Pipeline {
@@ -469,7 +521,14 @@ impl Pipeline {
             shared,
             device_rate,
             rate,
+            clock: Arc::new(|| 0),
         }
+    }
+
+    /// Stamps the first buffer after a start on `clock`.
+    fn clocked(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
     }
 
     fn push(&mut self, interleaved: &[f32]) {
@@ -477,7 +536,7 @@ impl Pipeline {
             // A clock read and two stores: no file work on the audio thread (#441).
             let frames = (interleaved.len() / self.channels.max(1)) as u64;
             self.shared.first_frames.store(frames, Ordering::SeqCst);
-            self.shared.first_at.store(perf::now(), Ordering::SeqCst);
+            self.shared.first_at.store((self.clock)(), Ordering::SeqCst);
             self.resampler = Resampler::new(self.device_rate, self.rate);
             self.framer = Framer::new(frame_samples(self.rate));
         }
@@ -493,50 +552,6 @@ impl Pipeline {
             let _ = events.try_send(Event::Audio(frame));
         });
     }
-}
-
-fn input_stream<T>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    mut pipeline: Pipeline,
-    shared: Arc<Shared>,
-    core: Weak<Core>,
-) -> Result<cpal::Stream, cpal::Error>
-where
-    T: SizedSample,
-    f32: FromSample<T>,
-{
-    let mut block = Vec::new();
-    device.build_input_stream(
-        *config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
-            block.clear();
-            block.extend(data.iter().map(|&s| f32::from_sample(s)));
-            pipeline.push(&block);
-        },
-        // The error never carries audio, so it is safe to log.
-        move |err| {
-            tracing::warn!("microphone: {err}");
-            if needs_rebuild(err.kind()) && !shared.broken.swap(true, Ordering::SeqCst) {
-                // Not on Core Audio's thread: the rescue takes locks and builds a stream.
-                if let Some(core) = core.upgrade() {
-                    let shared = shared.clone();
-                    let gone = err.kind() == cpal::ErrorKind::DeviceNotAvailable;
-                    std::thread::spawn(move || core.rescue(&shared, gone));
-                }
-            }
-        },
-        None,
-    )
-}
-
-/// Whether a stream error means the stream must be rebuilt. A glitch (an overrun, which macOS
-/// reports when a stream starts) or a followed route change does not.
-fn needs_rebuild(kind: cpal::ErrorKind) -> bool {
-    !matches!(
-        kind,
-        cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied
-    )
 }
 
 #[cfg(test)]
@@ -571,13 +586,17 @@ mod tests {
         fails: bool,
     }
 
-    impl Playable for FakeStream {
+    impl InputStream for FakeStream {
         fn play(&self) -> Result<(), String> {
             if self.fails {
                 Err("the device is gone".into())
             } else {
                 Ok(())
             }
+        }
+
+        fn pause(&self) -> Result<(), String> {
+            Ok(())
         }
     }
 
@@ -675,24 +694,6 @@ mod tests {
             "old audio leaked into the frame"
         );
         assert!(rx.try_recv().is_err());
-    }
-
-    /// A glitch must not force a rebuild on the next start, which would cost the latency that
-    /// play and pause save; a lost device must.
-    #[test]
-    fn only_lasting_stream_errors_force_a_rebuild() {
-        assert!(!needs_rebuild(cpal::ErrorKind::Xrun));
-        assert!(!needs_rebuild(cpal::ErrorKind::DeviceChanged));
-        assert!(needs_rebuild(cpal::ErrorKind::DeviceNotAvailable));
-        assert!(needs_rebuild(cpal::ErrorKind::StreamInvalidated));
-    }
-
-    /// #250: launch never waits for Core Audio to start; the warm-up runs on its own thread.
-    #[test]
-    fn warming_up_returns_at_once() {
-        let started = std::time::Instant::now();
-        warm_up();
-        assert!(started.elapsed() < Duration::from_millis(20));
     }
 
     #[test]
