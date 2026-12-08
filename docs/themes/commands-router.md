@@ -19,8 +19,11 @@ Not here: the tools a command calls on a connector
   intent detection without it (owner, 27 November 2026, [PRD](../PRD.md) Q-3).
 - Anything that creates, sends or posts outside the app shows a preview and waits for Enter
   (owner, 26 November 2026, PRD Q-8).
-- A small model of the Luna or Haiku class fills the fields (owner, 28 November 2026,
-  [spec 27](../../specs/27-voice-commands/spec.md), C-3).
+- Which model fills the fields ([spec 27](../../specs/27-voice-commands/spec.md), C-3): a small,
+  fast model (owner, 28 November 2026); the default became the one that met the time budget in
+  a measured run, with the others still selectable (29 November 2026); then accuracy before
+  speed, "I'm fine with taking even one more second", and the default changes only on a
+  measured run with its price beside it (5 December 2026). The model's name is in config.
 - Voice edits: the selected text may go to the user's own cleanup provider when they ask Hyper
   to edit it (owner, 27 November 2026, [spec 151](../../specs/151-voice-edits/spec.md)).
 - The first tracker for "create a ticket" is GitHub; Linear follows in 0.3 (owner, 25 and
@@ -36,6 +39,8 @@ Not here: the tools a command calls on a connector
   ([SPEC](../SPEC.md), section 4).
 - Routing and command prompts are scored on the command set of the quality harness
   (`crates/hyperme-quality/sets/commands`); the numbers go to `docs/results/`.
+- One run of the command bench was noisy in 0.2 and needed a third, paced run, each on the
+  owner's yes (`docs/results/2026-12-07-command-bench-slice2.md`). A lesson, not yet a rule.
 
 ## Open questions
 
@@ -53,8 +58,9 @@ Not here: the tools a command calls on a connector
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Key-down to recording with the router on | under 50 ms | spec 27, R-34 and R-35 |
-| The keyword stage | under 1 ms | spec 27 |
+| Key-down to recording with the router on | under 50 ms | spec 27, R-34 |
+| Idle memory and CPU added by commands | none | spec 27, R-35 |
+| The router, a pure function | under 1 ms | spec 27, R-6 |
 
 The stage timings measured so far are in `docs/results/2026-11-29-command-stages.md` and
 `docs/results/2026-12-07-command-bench-slice2.md`.

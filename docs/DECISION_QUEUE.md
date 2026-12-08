@@ -20,6 +20,11 @@ A card is an issue with the label `needs decision`, opened from the **Decision c
 
 The title starts with the class: `Blocking: …` or `Default: …`.
 
+An agent cannot fill the form from the command line. It opens the card with
+`gh issue create --label "needs decision"`, a title that starts with the class, and a body
+with the same headings as the form. Issues that carried the label before 8 December 2026 keep
+their titles until they are next touched.
+
 ## Two classes
 
 **Blocking.** The work waits for his answer. Anything that changes what the product does,

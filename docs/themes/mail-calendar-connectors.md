@@ -53,7 +53,7 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
 - Not verified live: paging of the Gmail read with a page token, and the metadata-only thread
   view used when a thread is checked again ([#651](https://github.com/AndresHG/hyperme/issues/651)). Watch
   `~/Library/Logs/HyperMe/warnings.log` after the next install.
-- Google token life, on watch until 14 December 2026 ([#119](https://github.com/AndresHG/hyperme/issues/119)).
+- Google token life, on watch until 14 December 2026 by the 0.2 hand-over ([#119](https://github.com/AndresHG/hyperme/issues/119)).
 - An account connected without mail is not offered mail when 0.3 turns on ([#668](https://github.com/AndresHG/hyperme/issues/668)); a
   newsletter Draft sometimes fails the format check ([#665](https://github.com/AndresHG/hyperme/issues/665)); turning drafts off for
   one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639)).

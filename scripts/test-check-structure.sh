@@ -69,8 +69,35 @@ echo "See [a spec](../../specs/0-nothing/spec.md)." >>"$work/root/docs/themes/ta
 expect fail "a link that leads nowhere" "leads nowhere"
 
 fresh
-sed 's/^disallowedTools:/disallowedtools:/' "$work/root/.claude/agents/critic.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/critic.md"
-expect fail "a misspelt frontmatter field" "'disallowedtools' is not a field"
+awk '/^## Budgets$/ { print; print ""; skip = 1; next } /^## Links$/ { skip = 0 } !skip { print }' \
+  "$work/root/docs/themes/tasks-home.md" >"$work/t" && mv "$work/t" "$work/root/docs/themes/tasks-home.md"
+expect fail "a theme with an empty section" "empty section: ## Budgets"
+
+fresh
+mkdir -p "$work/root/docs"
+echo "See [nothing](themes/nothing.md)." >"$work/root/docs/DECISION_QUEUE.md"
+expect fail "a decision queue link that leads nowhere" "DECISION_QUEUE.md: link"
+
+fresh
+sed 's/^tools:/Tools:/' "$work/root/.claude/agents/critic.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/critic.md"
+expect fail "a misspelt frontmatter field" "'Tools' is not a field"
+
+fresh
+sed '/^tools:/d' "$work/root/.claude/agents/critic.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/critic.md"
+expect fail "a gate with no tool list" "no 'tools' line"
+
+fresh
+sed 's/^tools:.*/tools: Read, Bash, Write/' "$work/root/.claude/agents/verifier.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/verifier.md"
+expect fail "a gate that may write" "tool 'Write' is not one a gate may have"
+
+fresh
+sed 's/^tools:.*/&\
+permissionMode: bypassPermissions/' "$work/root/.claude/agents/design.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/design.md"
+expect fail "a gate with a permission mode" "sets no permissionMode"
+
+fresh
+sed 's/^description:.*/description: Review gate #1 of the path/' "$work/root/.claude/agents/critic.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/critic.md"
+expect fail "a description YAML would cut short" "contains ' #'"
 
 fresh
 sed '/^description:/d' "$work/root/.claude/agents/verifier.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/verifier.md"

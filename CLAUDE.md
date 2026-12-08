@@ -231,9 +231,11 @@ their current coordinators; this shape applies from then on.
   its pull request merges. At most three to five write at once.
 - **Themes are files**, not sessions: `docs/themes/<theme>.md`.
 - **Gates** are fresh passes at fixed points of the build path, each defined in
-  `.claude/agents/`: `architect`, `critic`, `design`, `verifier`.
+  `.claude/agents/`: `architect`, `critic`, `design`, `verifier`. These are the project's own,
+  not a plugin's agent of the same name.
 - **Questions for the owner** are cards in one queue (`docs/DECISION_QUEUE.md`): blocking, or
-  default and veto. A thread opens a card and goes on with the rest.
+  default and veto. Where the build path says to ask the owner, a thread opens a card and goes
+  on with the rest; the coordinator asks him.
 - **A version** is two weeks with its list frozen on day one; what is not done is cut or moved.
 
 ## The build path

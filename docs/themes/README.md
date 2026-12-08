@@ -24,8 +24,8 @@ Every theme file has these six sections, with these headings, in this order
 2. **Decisions**: what the owner decided, each with its date and his words where they are
    recorded, and a link to where it is written in full.
 3. **Rules**: how work in this area is done, where no spec or check says it yet.
-4. **Open questions**: what is not decided or not verified, each with its issue or its card in
-   the [decision queue](../DECISION_QUEUE.md).
+4. **Open questions**: what is not decided or not verified, each with its issue, its card in
+   the [decision queue](../DECISION_QUEUE.md), or the document that records it as open.
 5. **Budgets**: the numbers the area must keep, and how each is measured.
 6. **Links**: its specs, research, results and open issues.
 

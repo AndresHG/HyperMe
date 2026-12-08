@@ -36,20 +36,22 @@ screen. A thread that needs any of these asks the coordinator.
 
 1. Only on his own words, typed in the coordinator's session ("Install it"). A relayed yes does
    not count. Stopping or reopening his copy without an install needs the same, each time.
-2. Keep a dated copy of his `config.toml` ([config-rollback.md](../config-rollback.md)).
-3. Stop his copy by its pid, checked first. Never by name.
-4. Build the commit with `CARGO_INCREMENTAL=0` and the `custom-protocol` feature, then
+2. Build the commit with `CARGO_INCREMENTAL=0` and the `custom-protocol` feature.
+3. Keep a dated copy of his `config.toml` ([config-rollback.md](../config-rollback.md)).
+4. Stop his copy by its pid, checked first, never by name. Then
    `sh scripts/bundle-macos.sh --no-build`.
 5. Check the installed commit: `defaults read ~/Applications/HyperMe.app/Contents/Info
    HyperMeGitCommit`. Then `open ~/Applications/HyperMe.app`, with the display on.
 6. After two minutes check: Hyper's window is there, memory and CPU are at idle, and his
    config still holds his model choices and `[preview] v0_3`.
-7. At most one install a day, of a build the verifier has checked.
+7. At most one install a day, of a build the verifier has checked
+   ([how we build](../research/2026-12-08-how-we-build.md), section 6).
 
 **Test copies.** Copy the binary to `$TMPDIR`, sign it with `sign_test_binary`
 (`scripts/signing.sh`), start it, and stop it by its own pid. One at a time, only in the slot
 the coordinator gives, and no window unless the check needs one. A test copy listens to the same
-key as his app.
+key as his app, so it records and pastes beside it
+([0.2 plan](../plans/2026-11-29-v0-2.md)).
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
@@ -70,12 +72,15 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 
 ## Open questions
 
-- The owner's times for the two daily rounds of questions and the one sitting: not yet said.
+- The owner's times for the two daily rounds of questions and the one sitting: not yet said
+  ([how we build](../research/2026-12-08-how-we-build.md), section 8.1, answer 7).
 - Unverified, to settle by trying: whether an end-to-end driver handles several windows and the
   panel, whether a test build inherits a hosted runner's permissions, whether hotkeys work
   there ([how we build](../research/2026-12-08-how-we-build.md), section 4).
-- `scripts/check-structure.sh` is not yet run by CI ([#670](https://github.com/AndresHG/hyperme/issues/670)).
-- Installing is still done by hand from the steps above; the note asks for one script.
+- `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
+- Installing is still done by hand from the steps above; the note asks for one script
+  ([#684](https://github.com/AndresHG/hyperme/issues/684)).
+- The test rig: its spec is being written ([#671](https://github.com/AndresHG/hyperme/issues/671)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
 

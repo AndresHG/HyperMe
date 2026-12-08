@@ -28,7 +28,7 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
 
 [DESIGN.md](../DESIGN.md) is the design system and a test holds every page to its tokens. These
 rules came out of specs 391 and 577 and the look reviews, and are not in it yet
-([#526](https://github.com/AndresHG/hyperme/issues/526) is the pass that moves them there):
+([#683](https://github.com/AndresHG/hyperme/issues/683) moves them there):
 
 - **The big panel beside Hyper is drawn as the quick sheet** (`.sheet-frame`, dark scheme),
   never as a wider pill card.
@@ -40,18 +40,23 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   A disabled main button drops the accent.
 - **Bottom bar order**: main, secondary, More, and a destructive button alone at the right.
   Text edge 16 pt, lines 20 pt.
-- **Key hints sit in the note line** above the bottom bar and leave by opacity; no button
-  moves. (The quick sheet still puts key hints inside buttons; that is the known exception.)
-- **Hyper at rest does not move.** With Reduce motion, changes are opacity only. The amber
-  mark's moment plays once per arrival, never for something the user parked.
+- **Key hints sit in the note line** above the bottom bar, never inside a button, and leave by
+  opacity; no button moves (spec 577). The quick sheet still puts key hints inside its buttons:
+  an inconsistency not yet fixed ([#683](https://github.com/AndresHG/hyperme/issues/683)), not a pattern to copy.
+- **Hyper waits alive**: breath, blink and a small movement every 20 to 60 s, the owner's
+  choice of 4 December 2026 ("Breathe and blink", spec 391, D-13 and R-46). Nothing else moves
+  while it waits, and nothing runs while it is hidden. With Reduce motion it holds a still pose
+  and changes are by opacity only. The amber mark's moment plays once per arrival, never for
+  something the user parked.
 - **A look is judged on a screenshot a machine made**, and the owner is shown looks in a
   batch, on real screenshots, after the design gate
-  ([how we build](../research/2026-12-08-how-we-build.md), section 3.1).
+  ([how we build](../research/2026-12-08-how-we-build.md), sections 3.1 and 3.3; the batch is
+  the style coordinator's lesson from spec 577, where ten defaults were judged in one look).
 
 ## Open questions
 
 - The native bubble has no off-screen snapshot test, so its look needs the owner's screen. The
-  test rig is to add one ([how we build](../research/2026-12-08-how-we-build.md), section 4).
+  test rig is to add one ([#671](https://github.com/AndresHG/hyperme/issues/671)).
 - The look of Hyper's dictation pill is the owner's pick and holds the first listening frame
   step ([#573](https://github.com/AndresHG/hyperme/issues/573)).
 - On his feedback list, not started: tags for the kind of to-do, row buttons that move on

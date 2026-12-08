@@ -16,7 +16,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - Cloud speech and language models first; no local models for dictation in version 1 (owner,
   24 November 2026, [CLAUDE.md](../../CLAUDE.md)).
 - Spanish and English, one language per dictation, detected automatically; mixed sentences are
-  not a requirement (owner, 26 November 2026, [PRD](../PRD.md) Q-10).
+  not a requirement (owner, 24 November 2026, [RESEARCH.md](../RESEARCH.md), section 2). Both
+  are tested at public release; other languages work, labelled untested (26 November 2026,
+  [PRD](../PRD.md) Q-10).
 - One key; "Hyper" in the first words routes to commands (owner, 26 and 27 November 2026, PRD Q-3).
 - History keeps audio and text on the Mac, 30 days or unlimited, so a dropped connection never
   loses a dictation (owner, 26 November 2026).
@@ -31,9 +33,6 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 - A change to the hotkey, capture, paste or the engine gets two independent critics and merges
   only when both say MERGE.
-- One bench run is noisy (0.2 needed a third, paced run): a latency number is the median of
-  several paced runs or comes from the traces of real dictations
-  ([spec 182](../../specs/182-trace-store/spec.md)), and goes to `docs/results/`.
 - Clips and transcripts of real speech never enter the repository; the harness's sets are
   synthetic or stay on the owner's Mac.
 - A paid run on the owner's key needs his yes

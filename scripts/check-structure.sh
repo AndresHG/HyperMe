@@ -1,13 +1,15 @@
 #!/bin/sh
 # Checks the files that hold how HyperMe is built (issue 670):
 #
-#   - every theme file in docs/themes/ has the six fixed sections, in order, and is listed in
-#     docs/themes/README.md; the seven themes exist; its relative links lead to files
+#   - every theme file in docs/themes/ has the six fixed sections, in order and none empty,
+#     and is listed in docs/themes/README.md; the seven themes exist; relative links in the
+#     theme files and in docs/DECISION_QUEUE.md lead to files
 #   - every gate in .claude/agents/ parses as a Claude Code subagent file: frontmatter opened
 #     on line 1 and closed, a `name` equal to the file name, a `description`, only fields
-#     Claude Code knows (it ignores an unknown one without a word, so a misspelt
-#     `disallowedTools` would hand a gate the tools to write), and the four parts of its body;
-#     the four gates exist
+#     Claude Code knows (it ignores an unknown one without a word), and the four parts of its
+#     body; the four gates exist
+#   - no gate can write: `tools` is there and names only Read, Grep, Glob and Bash, and there
+#     is no `permissionMode`. What a gate does through Bash is held by its instructions only.
 #
 #   scripts/check-structure.sh [ROOT]
 #
@@ -45,21 +47,28 @@ for file in "$themes"/*.md; do
   [ "$found" = "$want" ] ||
     problem "docs/themes/$base: sections are '$found', want '$want'"
 
+  empty=$(awk '
+    /^## / { if (title != "" && lines == 0) print title; title = $0; lines = 0; next }
+    title != "" && NF > 0 { lines++ }
+    END { if (title != "" && lines == 0) print title }' "$file" | tr '\n' ' ')
+  [ -z "$empty" ] || problem "docs/themes/$base: empty section: $empty"
+
   if [ -f "$themes/README.md" ]; then
     grep -q "($base)" "$themes/README.md" || problem "docs/themes/README.md does not list $base"
   fi
 done
 
-# Relative links in the theme files and the README lead to a file or folder that exists.
-for file in "$themes"/*.md; do
+# Relative links in the theme files, their README and the decision queue lead to a file or
+# folder that exists.
+for file in "$themes"/*.md "$root/docs/DECISION_QUEUE.md"; do
   [ -f "$file" ] || continue
-  base=$(basename "$file")
+  shown=${file#"$root"/}
   grep -o '](\([^)]*\))' "$file" | sed 's/^](//; s/)$//' | while IFS= read -r link; do
     case "$link" in
       http://* | https://* | '#'* | mailto:*) continue ;;
     esac
     target=${link%%#*}
-    [ -e "$themes/$target" ] || echo "docs/themes/$base: link '$link' leads nowhere"
+    [ -e "$(dirname "$file")/$target" ] || echo "$shown: link '$link' leads nowhere"
   done
 done >"${TMPDIR:-/tmp}/check-structure.$$"
 while IFS= read -r line; do
@@ -117,11 +126,23 @@ for file in "$agents"/*.md; do
 
   description=$(echo "$front" | sed -n 's/^description:[[:space:]]*//p')
   [ -n "$description" ] || problem "$where: description is missing or empty"
-  # An unquoted YAML value that contains ': ' does not parse.
+  # An unquoted YAML value does not parse with ': ' in it, and ends at ' #'.
   case "$description" in
     '"'* | "'"*) ;;
     *": "*) problem "$where: description contains ': ' and is not quoted, so the YAML does not parse" ;;
+    *" #"*) problem "$where: description contains ' #' and is not quoted, so YAML cuts it there" ;;
   esac
+
+  # A gate reads and runs checks; it never gets a tool that writes, nor a permission mode.
+  tools=$(echo "$front" | sed -n 's/^tools:[[:space:]]*//p')
+  [ -n "$tools" ] || problem "$where: no 'tools' line, so the gate would inherit every tool"
+  for tool in $(echo "$tools" | tr ',' ' '); do
+    case "$tool" in
+      Read | Grep | Glob | Bash) ;;
+      *) problem "$where: tool '$tool' is not one a gate may have (Read, Grep, Glob, Bash)" ;;
+    esac
+  done
+  echo "$front" | grep -q '^permissionMode:' && problem "$where: a gate sets no permissionMode"
 
   for part in "## When you run" "## What you are given" "## What you answer" "## What you must not do"; do
     sed -n "$((close + 1)),\$p" "$file" | grep -qx "$part" || problem "$where: the body has no '$part'"
