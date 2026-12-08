@@ -39,13 +39,13 @@ Mail, the calendar page and Linear are in the code but stay off: they ship with 
 - The quick sheet: Today, Waiting, Chat and Dictations in tabs beside Hyper, with an ask box you
   can type or speak into, and a shortcut to open it. Settings → General → **Reset position**
   brings Hyper back to the bottom centre (spec 391).
-- Choose the model per task: one entry per provider (Anthropic, OpenAI, Groq) on each provider's
-  own API, a default model for tasks, and a different model for commands, Chat or cleanup if you
-  want one. Your old settings move over on their own (spec 560).
-- Custom MCP servers: tools that send or post start switched off until you turn them on (#570).
+- HyperMe now calls Anthropic, OpenAI and Groq each on its own API, with one entry per provider
+  and a reasoning level per model. Your old settings move over on their own (spec 560).
 
 ### Changed
 
+- Custom MCP servers: tools that send or post now start switched off until you turn them on
+  (#570).
 - Quitting asks before you lose a correction you have not saved in History (#375).
 - The personal dictionary never overwrites a word it learned while you were editing (#373).
 - Your own entries for "Hyper" add to the built-in mishearings instead of replacing them, with
@@ -72,7 +72,8 @@ Mail, the calendar page and Linear are in the code but stay off: they ship with 
   built-in microphone is not affected. The fix is first in 0.2.1 (#645).
 - This build is not notarised by Apple. The first time you open it, macOS blocks it: open it once
   from System Settings → Privacy & Security → **Open Anyway**, or run
-  `xattr -dr com.apple.quarantine /Applications/HyperMe.app`. If you update from 0.1 with
+  `xattr -dr com.apple.quarantine /Applications/HyperMe.app` (with your own path if you put it
+  elsewhere). If you update from 0.1 with
   **Check for updates…**, this step is not needed, but macOS asks once for your login password so
   the new build can read HyperMe's provider keys.
 
