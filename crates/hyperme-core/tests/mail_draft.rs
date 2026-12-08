@@ -863,11 +863,28 @@ fn issue654_ac1_the_no_reply_signal_is_a_fixed_line() {
     let with_reply = "NO_REPLY_NEEDED\n\nHi Alex,\n\nThanks for the update. We will pay on \
                       [date].\n\nBest regards";
     assert!(draft::answer(with_reply, true).is_err());
-    // Inside a body it is not the signal: the body is a draft.
-    assert_eq!(
-        draft::answer("Hi Alex,\n\nNO_REPLY_NEEDED is the code.", true).unwrap(),
-        Answer::Reply("Hi Alex,\n\nNO_REPLY_NEEDED is the code.".to_owned())
+    // The line may carry a short note after the token on the same line.
+    for signal in [
+        "NO_REPLY_NEEDED - newsletter",
+        "NO_REPLY_NEEDED: this is a promotion",
+    ] {
+        assert_eq!(
+            draft::answer(signal, true).unwrap(),
+            Answer::NoReplyNeeded,
+            "{signal:?}"
+        );
+    }
+    // Anywhere else in the body the token is never shown: the draft fails, with Retry.
+    assert!(
+        draft::answer(
+            "Since this is a newsletter, no reply is needed.\n\nNO_REPLY_NEEDED",
+            true
+        )
+        .is_err()
     );
+    for allowed in [false, true] {
+        assert!(draft::answer("Hi,\n\nNO_REPLY_NEEDED", allowed).is_err());
+    }
     // The checks of R-15 still hold for a reply.
     assert!(draft::answer("   ", true).is_err());
     assert!(draft::answer(&"a".repeat(4001), true).is_err());
@@ -976,8 +993,9 @@ fn issue654_ac2_the_request_forbids_commentary_and_names_the_signal() {
     }
 }
 
-/// #654 AC-3: the cheap local check catches a body whose first sentence plainly describes the
-/// mail itself, in English and Spanish, after a greeting too, and such a body is a failed draft
+/// #654 AC-3: the cheap local check catches a body that opens with a short "Here is a draft:"
+/// line, or whose first sentence names the mail and says it needs no answer (a kind word such as
+/// "newsletter" counts only with a no-answer phrase in the same paragraph), in English and Spanish, after a greeting too, and such a body is a failed draft
 /// (Retry), never a draft and never "no reply needed". Real replies that mention the mail, a
 /// message, a notification or a newsletter pass.
 #[test]
@@ -985,13 +1003,16 @@ fn issue654_ac3_commentary_is_caught_and_replies_pass() {
     for commentary in [
         "This email does not require a reply.",
         "This email is a newsletter and asks for no answer.",
+        "This email is a newsletter and needs no reply.",
         "Hi Tooling Weekly,\n\nThis message is an automated notification; no response is needed.",
         "No reply is needed for this message.",
-        "(This email appears to be promotional.)",
+        "(This email appears to be promotional; no reply is needed.)",
         "Here is a draft reply:\n\nHi Alex,\n\nThanks for the invoice.",
+        "Hi Alex,\n\nHere is a draft reply:\n\nThanks for the invoice.",
+        "Aquí tienes el borrador:\n\nHola Ana,\n\nGracias por la factura.",
         "Este correo es informativo y no requiere respuesta.",
-        "Hola,\n\nEste mensaje es un boletín automático.",
-        "El correo es un boletín.",
+        "Hola,\n\nEste mensaje es un boletín automático, no hace falta responder.",
+        "El correo es un boletín y no necesita respuesta.",
         "Esta notificación es automática; no hace falta responder.",
         "No es necesario responder a este correo.",
     ] {
@@ -1014,6 +1035,12 @@ fn issue654_ac3_commentary_is_caught_and_replies_pass() {
         "The email campaign is ready; marketing signed off.",
         "It's a good idea to automate the newsletter.",
         "Es un placer; el boletín sale el lunes.",
+        "Here's the draft of the RFC; let me know what you think.",
+        "Here's the reply from legal: approved.",
+        "Aquí tienes el borrador del contrato, revísalo cuando puedas.",
+        "The email was an automated alert from CI; I'm fixing the build.",
+        "The message is a notification from Sentry about the timeout, fix deployed.",
+        "El correo es automático: lo manda el pipeline cuando falla el build.",
     ] {
         assert!(!draft::is_commentary(reply), "{reply:?}");
         assert!(

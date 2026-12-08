@@ -174,24 +174,40 @@ impl std::fmt::Debug for Answer {
     }
 }
 
-/// The model's answer read (#654, R-15). [`NO_REPLY_NEEDED`] as the first line, alone or with
-/// one short line after it, is no reply needed when `no_reply_allowed` (the user gave no words and
-/// there is no last draft); asked for a reply, or followed by more, it is a failed draft. A body
-/// that opens by describing the mail ([`is_commentary`]) is a failed draft too, never shown.
-/// Anything else is a reply, [`checked`] as before. A failure's card has Retry.
+/// The model's answer read (#654, R-15). A first line that starts with [`NO_REPLY_NEEDED`]
+/// (any case, light markup around it) is no reply needed when `no_reply_allowed` (the user gave
+/// no words and there is no last draft) and what follows the token, on that line and the next,
+/// is one short line at most; asked for a reply, or followed by more, it is a failed draft. The
+/// token anywhere else fails the draft too, so it is never shown. A body that opens by describing
+/// the mail ([`is_commentary`]) is a failed draft, never shown. Anything else is a reply,
+/// [`checked`] as before. A failure's card has Retry.
 pub fn answer(text: &str, no_reply_allowed: bool) -> Result<Answer, Error> {
+    let markup = |c: char| c.is_whitespace() || "*`_\"'[].".contains(c);
     let mut lines = text.trim().lines();
-    let first = lines.next().unwrap_or_default();
-    let first = first.trim_matches(|c: char| c.is_whitespace() || "*`_\"'[].".contains(c));
-    if first.eq_ignore_ascii_case(NO_REPLY_NEEDED) {
-        let rest = lines.collect::<Vec<_>>().join("\n");
-        let rest = rest.trim();
-        let short = !rest.contains('\n') && rest.chars().count() <= NO_REPLY_NOTE_CHARS;
+    let first = lines.next().unwrap_or_default().trim_start_matches(markup);
+    let token = NO_REPLY_NEEDED.len();
+    if first
+        .get(..token)
+        .is_some_and(|t| t.eq_ignore_ascii_case(NO_REPLY_NEEDED))
+    {
+        let note = first[token..].trim_start_matches(|c: char| markup(c) || ":-—–,".contains(c));
+        let after = std::iter::once(note)
+            .chain(lines)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let after = after.trim();
+        let short = !after.contains('\n') && after.chars().count() <= NO_REPLY_NOTE_CHARS;
         return match (no_reply_allowed, short) {
             (true, true) => Ok(Answer::NoReplyNeeded),
             (false, _) => Err(refused("the answer was not a reply")),
             (true, false) => Err(refused("the answer was not one reply")),
         };
+    }
+    if text
+        .to_ascii_lowercase()
+        .contains(&NO_REPLY_NEEDED.to_ascii_lowercase())
+    {
+        return Err(refused("the answer was not a reply"));
     }
     let body = checked(text)?;
     if is_commentary(&body) {
@@ -200,7 +216,9 @@ pub fn answer(text: &str, no_reply_allowed: bool) -> Result<Answer, Error> {
     Ok(Answer::Reply(body))
 }
 
-/// Openings of a draft that are a remark about the draft, not its words (#654, AC-3).
+/// Openings of a draft that are a remark about the draft, not its words (#654, AC-3). Each
+/// counts only on a short first line that ends in ":" ("Here is a draft reply:"), so "Here's
+/// the reply from legal: approved." passes.
 const ABOUT_THE_DRAFT: &[&str] = &[
     "here is a draft",
     "here's a draft",
@@ -217,10 +235,11 @@ const ABOUT_THE_DRAFT: &[&str] = &[
     "aquí tienes la respuesta",
 ];
 
-/// Openings that name the mail itself (#654, AC-3). Each counts only when a word of
-/// [`IS_WORDS`] follows it and then one of [`MAIL_KINDS`], or one of [`NEEDS_NO_ANSWER`] follows
-/// it directly: "This email is a newsletter", "El correo es un boletín", "This email does not
-/// require a reply". "The email notification bug" passes.
+/// Openings that name the mail itself (#654, AC-3). Each counts when one of [`NEEDS_NO_ANSWER`]
+/// follows it directly ("This email does not require a reply"), or when a word of [`IS_WORDS`]
+/// follows it, then one of [`MAIL_KINDS`], and the same paragraph holds one of
+/// [`SAYS_NO_ANSWER`] ("This email is a newsletter and needs no reply"). "The email notification
+/// bug" and "The email was an automated alert from CI; I'm fixing the build" pass.
 const NAMES_THE_MAIL: &[&str] = &[
     "this email",
     "this e-mail",
@@ -304,6 +323,32 @@ const NEEDS_NO_ANSWER: &[&str] = &[
     "no pide",
 ];
 
+/// What the paragraph of a kind word must also say for it to count: that no answer is needed.
+const SAYS_NO_ANSWER: &[&str] = &[
+    "no reply",
+    "no response",
+    "no answer",
+    "needs no",
+    "requires no",
+    "not need a reply",
+    "n't need a reply",
+    "not need a response",
+    "n't need a response",
+    "not require a reply",
+    "n't require a reply",
+    "not require a response",
+    "n't require a response",
+    "no requiere respuesta",
+    "no necesita respuesta",
+    "no pide respuesta",
+    "sin respuesta",
+    "no hace falta responder",
+    "no hace falta contestar",
+    "no es necesario responder",
+    "no es necesario contestar",
+    "no hay que responder",
+];
+
 /// Sentences that say, on their own, that no answer is needed.
 const NO_ANSWER: &[&str] = &[
     "no reply is needed",
@@ -327,30 +372,41 @@ const NO_ANSWER: &[&str] = &[
 ];
 
 /// Whether a draft opens by plainly describing the mail, or itself, instead of answering (#654,
-/// AC-3): "Here is a draft…", or a first sentence, after a greeting line, such as "This email is
-/// a newsletter…", "This email does not require…", "El correo es un boletín…" or "No reply is
-/// needed…". A cheap, narrow check: a reply that only mentions the mail ("Thanks for the
-/// newsletter", "The email notification bug is fixed") passes.
+/// AC-3): a short first line "Here is a draft reply:", or a first sentence, after a greeting line
+/// (which may itself be followed by that short line), such as "This email is a newsletter and
+/// needs no reply", "This email does not require…", "El correo es un boletín y no necesita
+/// respuesta" or "No reply is needed…". A cheap, narrow check: a reply that only mentions the
+/// mail ("Thanks for the newsletter", "The email notification bug is fixed") passes.
 pub fn is_commentary(body: &str) -> bool {
     let lower = |text: &str| {
         text.trim_start_matches(|c: char| c.is_whitespace() || "([\"'*_¡¿“«-".contains(c))
             .to_lowercase()
             .replace('’', "'")
     };
-    let whole = lower(body);
-    if ABOUT_THE_DRAFT.iter().any(|o| whole.starts_with(o)) {
-        return true;
-    }
+    let intro = |line: &str| {
+        let line = lower(line);
+        let line = line.trim_end();
+        line.ends_with(':')
+            && line.split_whitespace().count() <= 8
+            && ABOUT_THE_DRAFT.iter().any(|o| line.starts_with(o))
+    };
     let mut lines = body.trim().lines().filter(|l| !l.trim().is_empty());
     let Some(first) = lines.next() else {
         return false;
     };
     let first = first.trim();
+    if intro(first) {
+        return true;
+    }
     let greeting = first.ends_with([',', ':', '!']) && first.split_whitespace().count() <= 6;
     let text = if greeting {
-        lower(&lines.collect::<Vec<_>>().join("\n"))
+        let rest: Vec<&str> = lines.collect();
+        if rest.first().is_some_and(|l| intro(l)) {
+            return true;
+        }
+        lower(&rest.join("\n"))
     } else {
-        whole
+        lower(body)
     };
     let sentence = text
         .split(['.', '!', '?', '\n', '…'])
@@ -359,6 +415,8 @@ pub fn is_commentary(body: &str) -> bool {
     if NO_ANSWER.iter().any(|s| sentence.starts_with(s)) {
         return true;
     }
+    let paragraph = text.split("\n\n").next().unwrap_or_default();
+    let says_no_answer = SAYS_NO_ANSWER.iter().any(|s| paragraph.contains(s));
     NAMES_THE_MAIL.iter().any(|opening| {
         let Some(rest) = sentence.strip_prefix(opening) else {
             return false;
@@ -375,9 +433,10 @@ pub fn is_commentary(body: &str) -> bool {
             return false;
         }
         while words.next_if(|w| BETWEEN.contains(w)).is_some() {}
-        words
-            .next()
-            .is_some_and(|w| MAIL_KINDS.iter().any(|k| w.starts_with(k)))
+        says_no_answer
+            && words
+                .next()
+                .is_some_and(|w| MAIL_KINDS.iter().any(|k| w.starts_with(k)))
     })
 }
 
