@@ -54,8 +54,9 @@ jobs:
     # Runs inside Playwright's own image for the version app/ui-tests pins: WebKit and its system
     # libraries are already in it, so nothing is installed from Ubuntu's mirror while the job
     # runs. That install (apt, 134 MB) ran past the job's time limit whenever the mirror was slow
-    # (#712). The tag comes from app/ui-tests/package.json through the plan job, so the image
-    # always matches the package; a version with no image fails the job when it starts.
+    # (#712). The tag comes from app/ui-tests/package-lock.json through the plan job, so the image
+    # is always the one for the version `npm ci` installs; a version with no image fails the job
+    # when it starts.
     # `-noble` is Ubuntu 24.04: Playwright 1.59 has no WebKit for Ubuntu 26.04.
     # The runner itself stays on 24.04 as well, so the host does not change on its own.
     needs: plan
@@ -140,9 +141,10 @@ jobs:
       - id: playwright
         run: |
           set -euo pipefail
-          version=$(jq -er '.devDependencies["@playwright/test"]' app/ui-tests/package.json)
+          # The lockfile, not package.json: it names the version `npm ci` really installs.
+          version=$(jq -er '.packages["node_modules/@playwright/test"].version' app/ui-tests/package-lock.json)
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "app/ui-tests/package.json must pin @playwright/test to one exact version, found '$version'" >&2
+            echo "app/ui-tests/package-lock.json has no plain version for @playwright/test, found '$version'" >&2
             exit 1
           fi
           echo "version=$version" | tee -a "$GITHUB_OUTPUT"
