@@ -95,14 +95,20 @@ sitting (7 to 8 December).
    native bubble has no test that renders it off screen, so each look check needed his screen; one
    round needed a twelve-minute slot and two password dialogs.
 5. **Waiting for checks.** A docs-only pull request took 14 to 46 minutes to go green. Two
-   unreliable tests turned two pull requests red in one night. GitHub cancelled Mac jobs for lack
-   of capacity. A cold release build takes 10 to 13 minutes, and each worktree keeps 4 to 20 GB of
-   build output.
+   unreliable tests turned two pull requests red in one night, and each rerun cost 20 to 40
+   minutes. On one pull request the checks never started and needed an empty commit. GitHub
+   cancelled Mac jobs for lack of capacity. A cold release build takes 10 to 13 minutes, and each
+   worktree keeps 4 to 20 GB of build output.
 6. **Scope moved while the version was open.** The provider layer (three pieces of work) joined
    0.2 on 7 December, and each sitting added items to the open version.
 7. **Rules lived in sessions.** How to install, how to run a test copy, the look rules of the
    panel beside Hyper: none of it was in a file, so it was relayed, and long-lived sessions
    re-derived their own rules after each context reset.
+8. **Design mistakes were found after the build, not before it.** Two mail changes of size M
+   passed their tests and were stopped only by the review afterwards: the first sent words the
+   model had invented to the Gmail search, and the second read only the first page of the inbox.
+   Neither had a design pass, because an M gets one only when it adds a module or changes an
+   interface. Each cost a second build and a second round of checks.
 
 ## 2. What the field says
 
@@ -225,7 +231,7 @@ source's argument or experience.
 Owner
   └── Coordinator (one session; the only one that asks him, installs, and holds the screen)
         ├── reads and writes: the board, the decision queue, the theme files
-        ├── starts: threads (short sessions, one issue each, one writer per area, in a worktree)
+        ├── starts: threads (short sessions, one issue each, one writer per area)
         └── gates, each a fresh pass defined in a file:
               architect · critic · design · verifier
 ```
@@ -248,7 +254,7 @@ Owner
 
 | Gate | When | Gets | Answers |
 | --- | --- | --- | --- |
-| Architect | spec of an L, or an M that adds a module or changes an interface | the spec, the theme file, the code it touches | fits the architecture and budgets, or what to change |
+| Architect | spec of an L, or an M that adds a module, changes an interface, or changes what data goes to or comes from an outside service (a short pass on the data flow) | the spec, the theme file, the code it touches | fits the architecture and budgets, or what to change |
 | Critic | the same spec, in a separate pass; and every pull request after its tests pass | the spec or the diff, and what the costly failure would be | MERGE or FIX FIRST with file and line; two critics for input and dictation code |
 | Design | any change the user sees | `docs/DESIGN.md`, the theme's look rules, and screenshots made by the test rig | within the design system, or what differs |
 | Verifier | before anything is called done, and before any step is given to the owner | the acceptance criteria and the built app in the test rig | each criterion passed, failed, or "needs a person", with evidence |
@@ -284,7 +290,9 @@ orders the queue, the screen and the installs.
 ### 3.4 What moves from sessions into files
 
 The install procedure, the test copy procedure, the look rules of the panel beside Hyper, the
-rule that a cancelled check is not green, how idle memory is measured: all of these are in the
+rule that a cancelled check is not green, how idle memory is measured, that mail examples are
+always invented, that a change to a reply or summary prompt merges only after a quality run the
+owner agreed to: all of these are in the
 hand-over notes of 8 December and none is in the repository. Each becomes a script, a test or a
 short section of a theme file. Where a rule can be a check, it becomes a check rather than a line
 in `CLAUDE.md`, which should stay a short map.
