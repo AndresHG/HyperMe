@@ -55,3 +55,29 @@ number.
 | Change | not reliable under this load | 22% less | 27% less |
 
 Not measured: the effect on CI runners, where the cache action restores most of the build.
+
+## Research: one compile cache shared by worktrees (sccache), measured, not adopted
+
+sccache 0.21.0, the official program for Apple silicon, checksum verified, run from a temporary
+folder and removed afterwards. The same build as section 2 (`cargo test --workspace --no-run
+--locked`, `CARGO_INCREMENTAL=0`, a new target folder each time, crates downloaded, pages built),
+on `master` after the change of section 2, on the local machine, three builds in this order:
+
+| Build | Wall time | Load average at start | Compiler calls served from the cache | Target folder |
+| --- | --- | --- | --- | --- |
+| No cache | 102 s | 6 | none | 5.40 GB |
+| sccache, empty cache, same worktree | 129 s | 35 | 0 of 396 | 5.40 GB |
+| sccache, filled cache, a second new worktree at another path | 119 s | 29 | 394 of 396 | 5.36 GB |
+
+- Of 675 compiler calls, 396 can be cached and 273 cannot: 162 by crate type (dynamic
+  libraries and similar), 72 programs (which include every test program), 29 proc-macros, and
+  10 others.
+- The cache held 0.33 GB after the first build and 0.34 GB after the second.
+- With base folders set to the two worktrees, the second worktree missed 2 of 396.
+- Processor time is not comparable: with sccache the compiler runs under its server, outside
+  what `time` counts for the build (410 s and 390 s reported, against 618 s without).
+- Other sessions were building during the two sccache builds, so their wall times are high by
+  an unknown amount. One pass only.
+
+Not measured: a quiet machine; a build after a small change in one crate; tests run from a
+cache filled by another worktree.
