@@ -40,6 +40,8 @@ pub struct Device {
     pub zeros_after_play: Duration,
     /// The first this many calls to `play` fail.
     pub play_fails: u32,
+    /// The first this many calls to `open` fail.
+    pub open_fails: u32,
     /// No callbacks in these stretches (start, length from key-down); that air is lost.
     pub gaps: Vec<(Duration, Duration)>,
     /// From the first key-down: the device goes away, its streams get `Gone` and deliver no more.
@@ -83,6 +85,7 @@ impl Device {
             silent_after_play: Duration::ZERO,
             zeros_after_play: Duration::ZERO,
             play_fails: 0,
+            open_fails: 0,
             gaps: Vec::new(),
             gone_at: None,
             arrives_at: None,
@@ -194,6 +197,7 @@ struct World {
     gone: Mutex<Vec<bool>>,
     arrived: Mutex<Vec<bool>>,
     play_fails: Mutex<Vec<u32>>,
+    open_fails: Mutex<Vec<u32>>,
     kinds: Mutex<HashMap<usize, InputKind>>,
     jobs: Mutex<VecDeque<Job>>,
     streams: Mutex<Vec<Weak<Slot>>>,
@@ -315,6 +319,7 @@ impl ReplayBackend {
             .map(|d| d.arrives_at.is_none())
             .collect();
         let play_fails = scenario.inputs.iter().map(|d| d.play_fails).collect();
+        let open_fails = scenario.inputs.iter().map(|d| d.open_fails).collect();
         ReplayBackend {
             world: Arc::new(World {
                 scenario,
@@ -325,6 +330,7 @@ impl ReplayBackend {
                 gone: Mutex::new(vec![false; count]),
                 arrived: Mutex::new(arrived),
                 play_fails: Mutex::new(play_fails),
+                open_fails: Mutex::new(open_fails),
                 kinds: Mutex::default(),
                 jobs: Mutex::default(),
                 streams: Mutex::default(),
@@ -609,6 +615,13 @@ impl InputBackend for ReplayBackend {
         world.spend(input.open_takes);
         if lock(&world.gone)[device.0] {
             return Err("could not open the microphone: it went away".into());
+        }
+        {
+            let mut fails = lock(&world.open_fails);
+            if fails[device.0] > 0 {
+                fails[device.0] -= 1;
+                return Err("could not open the microphone".into());
+            }
         }
         let format = Format {
             rate: input.rate,
@@ -1084,6 +1097,56 @@ mod tests {
         let third = ms(heard_for(&dictation.pcm, RATE, 3));
         assert!(third.abs_diff(300) <= 10, "word 3 {third} ms");
         assert_eq!(rig.settings.last_used.get().as_deref(), Some("headset"));
+    }
+
+    /// #645 AC-3, never silent (reviews of PR 720): when the Mac's own microphone does not
+    /// start, kept from the last dictation and again once rebuilt, the dictation falls back to
+    /// the headset: late, but the later words arrive, and Settings names the headset.
+    #[test]
+    fn a_built_in_microphone_that_does_not_start_falls_back_to_the_headset() {
+        let mut scenario = macbook_with_headset();
+        scenario.inputs[0].play_fails = 2;
+        let mut rig = Rig::prepared(scenario);
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, vec![1]);
+        // The failed tries and the headset's own late start cost more of the lead; the last word
+        // arrives whole.
+        let last = ms(heard_for(&dictation.pcm, RATE, 4));
+        assert!(
+            last.abs_diff(u64::from(rig.air.word(4).unwrap().length_ms)) <= 10,
+            "word 4 {last} ms"
+        );
+        assert_eq!(rig.settings.last_used.get().as_deref(), Some("headset"));
+    }
+
+    /// #645 AC-3, never silent: a built-in microphone that does not open, or that opens fresh
+    /// for this start and does not start, gives the headset for that dictation, and the next
+    /// dictation tries the Mac's own microphone again.
+    #[test]
+    fn a_fresh_built_in_microphone_that_fails_falls_back_to_the_headset() {
+        for (open_fails, play_fails) in [(1, 0), (0, 1)] {
+            let mut scenario = macbook_with_headset();
+            scenario.inputs[0].open_fails = open_fails;
+            scenario.inputs[0].play_fails = play_fails;
+            // Prepared on the headset with the switch off, so the start builds the built-in
+            // microphone fresh once the switch is on.
+            let mut rig = Rig::new(scenario);
+            rig.settings.bluetooth.set(false);
+            assert!(rig.mic.prepare(true));
+            rig.backend.advance(Duration::from_secs(1));
+            rig.settings.bluetooth.set(true);
+            let (dictation, devices) = recorded_from(&mut rig);
+            assert_eq!(
+                devices,
+                vec![1],
+                "open fails {open_fails}, play fails {play_fails}"
+            );
+            assert!(
+                !heard(&dictation.pcm, RATE).is_empty(),
+                "a silent dictation"
+            );
+            assert_eq!(recorded_from(&mut rig).1, vec![0]);
+        }
     }
 
     /// #645 AC-6: turning the switch off gives today's behaviour from the next dictation, with

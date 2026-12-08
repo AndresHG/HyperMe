@@ -196,6 +196,25 @@ pub fn still_on(
     }
 }
 
+/// What the capture code is given for a round. The input named is measured as it is: the
+/// Bluetooth switch (#645) is off, so a Bluetooth default is not redirected to the Mac's own
+/// microphone. With `as_dictation` the switch is on, as in a dictation with the default setting:
+/// #645 AC-8 measures that, on the headset phase with `--headset default`.
+pub fn mic_settings(
+    input: &Input,
+    as_dictation: bool,
+) -> hyperme_platform::microphone::MicSettings {
+    let preference = match input {
+        Input::Default => hyperme_core::microphones::Preference::default(),
+        Input::Named(name) => hyperme_core::microphones::Preference::new(vec![name.clone()]),
+    };
+    hyperme_platform::microphone::MicSettings {
+        preference,
+        bluetooth: hyperme_core::microphones::BuiltInWithBluetooth::new(as_dictation),
+        ..Default::default()
+    }
+}
+
 /// A round's plan and what each start showed.
 #[derive(Debug, Clone)]
 pub struct Round {
@@ -302,7 +321,7 @@ pub fn summary(round: &Round) -> String {
 const USAGE: &str = "\
 usage:
   HYPERME_PERF_LOG=<a new file> hyperme-quality mic-start [--headset NAME] [--built-in NAME]
-      [--only headset|built-in] [--hold-ms 1500] [--out FILE]
+      [--only headset|built-in] [--hold-ms 1500] [--out FILE] [--as-dictation]
   hyperme-quality mic-start --list
 
 Measures how late the microphone starts (spec 671, AC-8): on the headset 20 starts 3 s apart,
@@ -311,7 +330,13 @@ Measures how late the microphone starts (spec 671, AC-8): on the headset 20 star
 
 NAME is an input as --list shows it, or `default` (the system's default input, the default).
 The times go to --out (mic-start.tsv) and a summary to the terminal. No audio is kept and
-nothing is sent. macOS only.";
+nothing is sent. macOS only.
+
+Each input is measured as named: a Bluetooth default is not redirected to the Mac's own
+microphone. --as-dictation turns on \"With Bluetooth headphones, listen with the Mac's
+microphone\", as a dictation does by default (#645): #645's AC-8 is
+`mic-start --only headset --headset default --as-dictation` with the headset as the default.
+Each start prints the microphone it recorded from.";
 
 /// Waits for the next item on `rx` until `deadline`, from plain (non-async) code such as the
 /// live loop. The timer is built inside the runtime: built outside it, tokio panics with "no
@@ -335,6 +360,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
     let mut hold = Duration::from_millis(1500);
     let mut out = std::path::PathBuf::from("mic-start.tsv");
     let mut list = false;
+    let mut as_dictation = false;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let mut value = || {
@@ -366,6 +392,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
             }
             "--out" => out = value()?.into(),
             "--list" => list = true,
+            "--as-dictation" => as_dictation = true,
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -396,14 +423,14 @@ pub fn main(args: &[String]) -> Result<(), String> {
         .into_iter()
         .filter(|p| only.is_none_or(|phase| p.phase == phase))
         .collect();
-    live::run(&plans, &out)
+    live::run(&plans, &out, as_dictation)
 }
 
 #[cfg(not(target_os = "macos"))]
 mod live {
     use super::Plan;
 
-    pub fn run(_: &[Plan], _: &std::path::Path) -> Result<(), String> {
+    pub fn run(_: &[Plan], _: &std::path::Path, _: bool) -> Result<(), String> {
         Err("mic-start runs on macOS only: the capture code writes its marks only there".into())
     }
 }
@@ -415,15 +442,14 @@ mod live {
     use std::time::{Duration, Instant};
 
     use hyperme_core::dictation::Event;
-    use hyperme_core::microphones::Preference;
     use hyperme_core::traits::Microphone;
     use hyperme_platform::microphone::{CpalMicrophone, microphones};
     use hyperme_platform::perf_marks::uptime_ns;
     use tokio::sync::mpsc;
 
     use super::{
-        Input, Plan, Round, Start, TSV_HEADER, first_sound, next_before, start_times, still_on,
-        summary, tsv,
+        Input, Plan, Round, Start, TSV_HEADER, first_sound, mic_settings, next_before, start_times,
+        still_on, summary, tsv,
     };
 
     /// The speech provider's rate; the capture code resamples to it and cuts 20 ms frames.
@@ -431,7 +457,7 @@ mod live {
     /// The first start waits at least this long for `prepare`'s build on its own thread.
     const PREPARED: Duration = Duration::from_secs(2);
 
-    pub fn run(plans: &[Plan], out: &Path) -> Result<(), String> {
+    pub fn run(plans: &[Plan], out: &Path, as_dictation: bool) -> Result<(), String> {
         let log = marks_file()?;
         if out.exists() {
             return Err(format!(
@@ -463,7 +489,7 @@ mod live {
             .map_err(|e| format!("starting the runtime: {e}"))?;
         let mut rounds = Vec::new();
         let result = plans.iter().try_for_each(|plan| {
-            let round = measure(&runtime, plan, &log)?;
+            let round = measure(&runtime, plan, &log, as_dictation)?;
             print!("{}", summary(&round));
             std::fs::OpenOptions::new()
                 .append(true)
@@ -505,13 +531,12 @@ mod live {
         runtime: &tokio::runtime::Runtime,
         plan: &Plan,
         log: &Path,
+        as_dictation: bool,
     ) -> Result<Round, String> {
-        let preference = match &plan.input {
-            Input::Default => Preference::default(),
-            Input::Named(name) => Preference::new(vec![name.clone()]),
-        };
+        let settings = mic_settings(&plan.input, as_dictation);
+        let used = settings.last_used.clone();
         let (events, mut frames) = mpsc::channel(512);
-        let mut microphone = CpalMicrophone::with_preference(events, RATE, preference);
+        let mut microphone = CpalMicrophone::with_settings(events, RATE, settings);
         // Later starts reuse the paused stream, as in the app.
         microphone.prepare(true);
         let default_at_start = microphones().1;
@@ -566,11 +591,12 @@ mod live {
                 Err(e) => return Err(format!("reading the marks: {e}")),
             };
             eprintln!(
-                "  {} {}/{}: {}",
+                "  {} {}/{}: {}, recorded from {}",
                 plan.phase.word(),
                 i + 1,
                 plan.starts,
-                start.shape().word()
+                start.shape().word(),
+                used.get().unwrap_or_else(|| "nothing".into())
             );
             starts.push(start);
         }
@@ -671,6 +697,29 @@ mod tests {
             }
         );
         assert!(start_times("first sample\t1\n", None).is_err());
+    }
+
+    /// #645 (review of PR 720): each input is measured as named, the Bluetooth switch off, so a
+    /// run with `--headset default` measures the headset and not the Mac's own microphone; only
+    /// `--as-dictation` turns the switch on, as a dictation has it.
+    #[test]
+    fn the_bluetooth_switch_is_off_unless_asked() {
+        for input in [Input::Default, Input::parse("AirPods Pro")] {
+            assert!(!mic_settings(&input, false).bluetooth.is_on());
+            assert!(mic_settings(&input, true).bluetooth.is_on());
+        }
+        assert_eq!(
+            mic_settings(&Input::parse("AirPods Pro"), false)
+                .preference
+                .get(),
+            ["AirPods Pro"]
+        );
+        assert!(
+            mic_settings(&Input::Default, false)
+                .preference
+                .get()
+                .is_empty()
+        );
     }
 
     /// AC-8: a round that has left its input (the headset dropped and the capture code fell
