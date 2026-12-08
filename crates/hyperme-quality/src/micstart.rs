@@ -596,7 +596,9 @@ mod live {
                 i + 1,
                 plan.starts,
                 start.shape().word(),
-                used.get().unwrap_or_else(|| "nothing".into())
+                used.get()
+                    .filter(|_| !start.failed)
+                    .unwrap_or_else(|| "nothing".into())
             );
             starts.push(start);
         }
