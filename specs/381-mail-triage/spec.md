@@ -226,13 +226,15 @@ switch is on (R-1).
   the last 7 days, R-26), matching the sender's name and the subject's words with case, accents
   and punctuation folded (the one name resolver of #353 when it lands); the words after "about"
   or "sobre" match the subject. When nothing cached matches, the app shall run one read-only
-  search in Gmail with the user's words alone: the Google preset's own `search_threads`, with
-  `in:inbox newer_than:14d <words>` (every inbox tab, the last 14 days; Gmail matches sender,
-  subject and text), in each account whose search is set to Read. Nothing it answers is stored.
+  search in Gmail with the user's words alone (never a word only stage 3 wrote): the Google
+  preset's own `search_threads`, with `in:inbox newer_than:14d <words>` (every inbox tab, the
+  last 14 days; Gmail matches sender, subject and text), in every account whose search is set to
+  Read, all at once under one deadline (the thread read's, R-14a). Nothing it answers is stored.
   On one match it continues; on several it shows the newest three with 1, 2, 3 and waits (spec
-  27, R-24); on none it says "No mail matches '<words>' in your inbox in the last two weeks", or,
-  when Gmail could not be searched, "No mail matches '<words>' on this Mac, and Gmail couldn't be
-  searched". The model never picks the thread. *The owner, by button through the General
+  27, R-24); on none it says only what was checked: "No mail matches '<words>' in your inbox in
+  the last two weeks" after a search; "No mail matches '<words>' on this Mac, and Gmail couldn't
+  be searched" when every search failed or took too long; "No mail matches '<words>' on this
+  Mac" when no search was tried (no words of the user's, or no account's search set to Read). The model never picks the thread. *The owner, by button through the General
   Coordinator, 8 December 2026: "Yes, search Gmail too" (#644, AC-8); the cache and the
   no-match line are now stated as built (AC-10).*
 - R-22. The app shall read the thread (R-14), ask the answers model for a short summary with no
@@ -254,7 +256,7 @@ switch is on (R-1).
   mail thread, with the 0.3 preview on: the router is offered only `summarize_mail` (and the
   tools that leave the words a question), a summary streams into the Chat page in a new thread
   tied to its mail, a choice or the no-match line shows its card, and anything else, a router
-  failure or timeout included, is answered by Chat as before.
+  failure or timeout included, is answered by Chat as before, with no failed command row.
 - R-23a. In a thread with a mail thread tied to it, every way to ask shall take the R-23 path: a
   typed follow-up (`chat_ask`), a spoken follow-up while the answer card is open (spec 271, R-5),
   and Regenerate and Switch model (`chat_regenerate`). Each re-reads the mail thread, offers no
