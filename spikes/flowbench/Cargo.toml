@@ -33,3 +33,11 @@ tokio-tungstenite = { version = "0.30.0", features = ["native-tls"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["io-util", "test-util"] }
+
+# As in the root Cargo.toml (issue 677): line tables for this crate, no debug information for
+# dependencies, in development and test builds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
