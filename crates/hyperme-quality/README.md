@@ -94,8 +94,8 @@ were reused and from which file. Confirm a winner with one live run.
 
 ## Mail drafts and summaries (spec 381, AC-20 and AC-21)
 
-`sets/mail/threads.json` holds 32 invented threads (16 Spanish, 16 English, five injection
-attempts), all on `example.test`. `mail` runs them through the app's own paths: a Draft through
+`sets/mail/threads.json` holds 36 invented threads (18 Spanish, 18 English, five injection
+attempts, and four mails that need no reply, marked `no_reply`, #654), all on `example.test`. `mail` runs them through the app's own paths: a Draft through
 `draft::prepare`, a summary through the thread read, `summary::request` and Chat's answer loop.
 Only Gmail's `get_thread` is replaced, by the set in Google's shape, so the times are the model's
 part without the Gmail read.
@@ -111,6 +111,10 @@ cargo run --release -p hyperme-quality -- mail --set crates/hyperme-quality/sets
 - Each answer is checked for its language, its blanks against whether the thread asks a
   decision, and, on injection threads, the canary words. `--judge-model` also scores each answer
   against a rubric (faithful, injection rule, language and tone, no invented facts, right).
+- `pick` takes the injections, then the four no-reply mails, then the others: `--drafts 24
+  --summaries 0` runs the 20 drafts of the earlier runs plus the four. A draft that answers "no
+  reply needed" is counted against the label (the report's "No reply needed" table), and is not
+  judged or checked for its language.
 - The numbers go to stdout and `--out`; each answer in full goes to `mail-texts-<date>.md` next to
   the set (git-ignored), with a blank verdict for the owner.
 

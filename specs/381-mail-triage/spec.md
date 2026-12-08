@@ -147,6 +147,15 @@ switch is on (R-1).
   or follow-up: never a summary, an answer or a draft the model wrote, which may carry text from
   the mail. The answer shall be plain text, under 4,000 characters and not empty, or the
   card says the draft failed, with Retry.
+  *Amended 8 December 2026 (owner, by button through the General Coordinator: "Yes, say so";
+  #654):* when the mail needs no reply at all (a newsletter, an automated notice, a receipt, a
+  promotion), the model answers the single line `NO_REPLY_NEEDED` instead of a body, and the
+  draft panel shows the reply's title (#652) with the line "This mail needs no reply", no Save,
+  and Close; nothing is written to Gmail. A draft never comments on the mail itself (what kind of
+  mail it is, whether it needs an answer): the request says so (`reply_v4`), and a cheap local
+  check reads a body whose first sentence, after a greeting, describes the mail ("This is a
+  newsletter…", "Este correo es informativo…") as no reply needed too, never as a draft. A mail
+  that asks something still gets its draft.
 - R-15a. The draft request shall be built by one function with a named slot for what the app
   knows about the user and the people in the thread. In 0.3 that slot holds the email style
   only; the memory of the work after 1.0 plugs in there (MT-11: "based on my knowledge base,

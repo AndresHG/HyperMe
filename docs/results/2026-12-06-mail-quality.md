@@ -192,6 +192,14 @@ reply as if the user had answered" rule targets, and it is not an invention.
 **Result:** the condition the decision set is met. Haiku with light thinking stopped inventing, so
 one model stays for everything, as the owner chose in spec 560's Q-7.
 
+### No reply needed (#654, 8 December 2026): not run yet
+
+The set gained four invented mails that need no reply (`en-noreply-1`, `en-noreply-2`,
+`es-noreply-1`, `es-noreply-2`: two newsletters and two automated notices), and the prompt is
+now `reply_v4`. The run that measures it waits for the owner's go: `--drafts 24 --summaries 0`
+with the same config and judge, about 0.3 US cents of Haiku and about 14 to 17 of Opus judging
+by the numbers above.
+
 ## Phase 2: hand checks on the owner's Mac (AC-21 idle, AC-22)
 
 On the installed HyperMe with the 0.3 switch on, in one screen turn. Nothing is sent: Drafts are
