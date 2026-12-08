@@ -313,6 +313,20 @@ NAME is an input as --list shows it, or `default` (the system's default input, t
 The times go to --out (mic-start.tsv) and a summary to the terminal. No audio is kept and
 nothing is sent. macOS only.";
 
+/// Waits for the next item on `rx` until `deadline`, from plain (non-async) code such as the
+/// live loop. The timer is built inside the runtime: built outside it, tokio panics with "no
+/// reactor running", which stopped the first AirPods run (#645).
+pub fn next_before<T>(
+    runtime: &tokio::runtime::Runtime,
+    deadline: tokio::time::Instant,
+    rx: &mut tokio::sync::mpsc::Receiver<T>,
+) -> Option<T> {
+    runtime
+        .block_on(async { tokio::time::timeout_at(deadline, rx.recv()).await })
+        .ok()
+        .flatten()
+}
+
 /// The `mic-start` subcommand.
 pub fn main(args: &[String]) -> Result<(), String> {
     let mut headset = Input::Default;
@@ -408,7 +422,8 @@ mod live {
     use tokio::sync::mpsc;
 
     use super::{
-        Input, Plan, Round, Start, TSV_HEADER, first_sound, start_times, still_on, summary, tsv,
+        Input, Plan, Round, Start, TSV_HEADER, first_sound, next_before, start_times, still_on,
+        summary, tsv,
     };
 
     /// The speech provider's rate; the capture code resamples to it and cuts 20 ms frames.
@@ -515,10 +530,7 @@ mod live {
             let sound = if started.is_ok() {
                 let tokio_deadline = tokio::time::Instant::from_std(deadline);
                 first_sound(std::iter::from_fn(|| {
-                    let frame = runtime
-                        .block_on(tokio::time::timeout_at(tokio_deadline, frames.recv()))
-                        .ok()
-                        .flatten();
+                    let frame = next_before(runtime, tokio_deadline, &mut frames);
                     match frame? {
                         Event::Audio(frame) => Some((uptime_ns(), frame)),
                         _ => Some((uptime_ns(), Vec::new())),
@@ -580,6 +592,22 @@ mod live {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The live loop waits for frames from plain code, outside any runtime: an item that is
+    /// there comes back, and an empty channel gives up at the deadline instead of panicking.
+    #[test]
+    fn frames_are_awaited_from_outside_the_runtime() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        tx.try_send(7).unwrap();
+        let soon = tokio::time::Instant::now() + Duration::from_millis(50);
+        assert_eq!(next_before(&runtime, soon, &mut rx), Some(7));
+        let soon = tokio::time::Instant::now() + Duration::from_millis(50);
+        assert_eq!(next_before(&runtime, soon, &mut rx), None);
+    }
 
     /// AC-8: the first frame that is not all zeros is found, and buffers of zeros before it
     /// do not count as sound; with only zeros there is none.
