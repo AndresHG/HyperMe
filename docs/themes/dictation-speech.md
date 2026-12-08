@@ -77,12 +77,17 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 ## Open questions
 
-- The Bluetooth redirect (#645, closed by PR 720) is checked only by tests. Still to do, in the
-  owner's 0.3.0 sitting ([#716](https://github.com/AndresHG/hyperme/issues/716), steps 1 to 4):
-  - the live measurement with his headset (AC-8);
-  - real dictations with a Bluetooth headset as the default input ([#486](https://github.com/AndresHG/hyperme/issues/486));
-  - his default-and-veto on the switch's words;
-  - the closed-lid check, only if he works that way.
+- The Bluetooth redirect (#645, closed by PR 720) was checked live in the owner's 0.3.0
+  sitting, 8 to 9 December 2026 ([#716](https://github.com/AndresHG/hyperme/issues/716)):
+  - Step 1 (AC-8) passed: 35 of 35 starts recorded from the Mac's microphone, none from the
+    headset; median first sound 78, 93 and 99 ms after pauses of 3, 30 and 90 s
+    ([results](../results/2026-12-08-headset-start-after-fix.md)).
+  - Step 2, on the installed 0.3.0: the first word was there in 3 of 3 dictations, the reminder
+    command ran, and the music did not dip. Still open in
+    [#486](https://github.com/AndresHG/hyperme/issues/486): the launch-time look at the microphone
+    indicator, and one dictation after the headset goes in its case and reconnects.
+  - That speech sometimes mishears the name "Hyper", so a command is pasted as text, is known.
+    It waits for the owner's feedback round.
   **Unverified:** the lid read has never run with the lid really closed, and whether a closed
   lid's microphone still lists is unknown. If he never works lid-closed, both stay unverified.
   A Mac with only a headset still loses about 0.85 s at the start. Follow-ups:

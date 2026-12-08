@@ -19,7 +19,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - An open task with neither a day nor a due date stays in Today after the day it arrived, until
   done or dropped, in the last group, oldest first, with no roll-over count (owner, 9 December
   2026, "Fix in 0.3.0 overnight"; [#737](https://github.com/AndresHG/hyperme/issues/737), spec 92
-  R-21 amended). Today's rule lives twice, in `belongs_to` and in the store's `WANTED` query:
+  R-21 amended). The order is shown to him in the 0.3.0 re-check as default-and-veto. Two rare
+  gaps that existed before it wait in [#740](https://github.com/AndresHG/hyperme/issues/740)
+  (0.3.1). Today's rule lives twice, in `belongs_to` and in the store's `WANTED` query:
   change both together.
 - This project's own tickets live in GitHub Projects; task mirrors start with GitHub, then
   Linear.
