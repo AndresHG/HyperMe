@@ -630,6 +630,61 @@ test('history-correct-quit-discard', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_correct');
 });
 
+// #662, AC-1: Tab and Shift+Tab stay inside the sheet on top; with a question over the details,
+// only the question holds them. AC-2: focus that falls to the page goes back into the sheet on
+// top, to the control that had it. Esc and Enter keep working in the questions.
+test('sheet-focus-stays-on-top', async ({ page }) => {
+  const editor = await startCorrect(page);
+  const details = page.locator('[role="dialog"][aria-label="Dictation details"]');
+  const holds = (sheet) => sheet.evaluate((s) => s.contains(document.activeElement));
+  const tabs = async (sheet, key, times) => {
+    for (let i = 0; i < times; i++) {
+      await page.keyboard.press(key);
+      expect(await holds(sheet), `${key} ${i + 1} left the sheet for ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 60))}`).toBe(true);
+    }
+  };
+  // AC-1: the details alone.
+  await tabs(details, 'Tab', 12);
+  await tabs(details, 'Shift+Tab', 12);
+  // AC-2: in the details alone.
+  await details.getByRole('button', { name: 'Cancel' }).focus();
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(details.getByRole('button', { name: 'Cancel' })).toBeFocused();
+
+  // A question over the details: only it holds the focus.
+  await editor.focus();
+  await page.keyboard.press('Escape');
+  const discard = page.locator('[role="dialog"][aria-label="Discard correction"]');
+  await expect(discard.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+  await tabs(discard, 'Tab', 5);
+  await tabs(discard, 'Shift+Tab', 5);
+  await discard.getByRole('button', { name: 'Keep editing' }).focus();
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(discard.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+  // Esc still answers the question on top only.
+  await page.keyboard.press('Escape');
+  await expect(discard).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await tabs(details, 'Tab', 3);
+
+  // The quit question: Save is its default; focus that falls goes back to it, and Enter saves.
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  const quit = page.locator('[role="dialog"][aria-label="Save before quitting"]');
+  const save = quit.getByRole('button', { name: 'Save' });
+  await expect(save).toBeFocused();
+  await tabs(quit, 'Shift+Tab', 4);
+  await tabs(quit, 'Tab', 4);
+  await save.focus();
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(save).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#agree')).toBeVisible();
+  await expect(page.locator('#agree').getByRole('button', { name: 'Keep ground truth' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agree')).toHaveCount(0);
+  await expect(editor).toBeFocused();
+});
+
 // #375, AC-7 (owner, 7 December 2026: "Restart asks"): Settings' Restart and the restart after an
 // installed update ask the same question in its own words; Discard then restarts.
 test('history-correct-restart', async ({ page }) => {

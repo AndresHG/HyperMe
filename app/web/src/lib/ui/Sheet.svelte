@@ -34,6 +34,53 @@
   }
 
   const me = Symbol();
+  const onTop = () => open && stack[stack.length - 1] === me;
+  let box = $state<HTMLDivElement>();
+  // The control in this sheet that last had the focus: where focus that falls to the page goes
+  // back to (#662, AC-2). The page gives each sheet its default control the focus when it opens.
+  let last: HTMLElement | null = null;
+
+  // The controls Tab moves between, in order: enabled, shown, not taken out with tabindex="-1",
+  // and one radio per group (the checked one, as WebKit does).
+  function controls(): HTMLElement[] {
+    if (!box) return [];
+    const all = box.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex]');
+    return [...all].filter((el) => {
+      if (el.tabIndex < 0 || el.matches(':disabled') || el.closest('[inert]') || el.getClientRects().length === 0) return false;
+      if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || el.checked || !el.name) return true;
+      return !box!.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]:checked`) && box!.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]`) === el;
+    });
+  }
+
+  // #662, AC-1: Tab and Shift+Tab go round the controls of the sheet on top, never to the page or
+  // a sheet under it.
+  function tab(e: KeyboardEvent) {
+    if (!box) return;
+    e.preventDefault();
+    const list = controls();
+    if (list.length === 0) return;
+    const at = document.activeElement;
+    let i = at instanceof HTMLElement ? list.indexOf(at) : -1;
+    if (i === -1) {
+      // From the sheet itself or a control Tab skips: the next one after it in the page's order.
+      const after = at && box.contains(at) ? list.findIndex((el) => at.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) : -1;
+      i = e.shiftKey ? (after === -1 ? list.length : after) : (after === -1 ? -1 : after - 1);
+    }
+    list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length]?.focus();
+  }
+
+  // #662, AC-2: focus that falls to the page while this sheet is on top goes back into it, once
+  // the page has had its turn to place it (its effects run before a timer).
+  function fell(e: FocusEvent) {
+    if (e.relatedTarget !== null || !onTop()) return;
+    setTimeout(() => {
+      if (!onTop() || !box) return;
+      const now = document.activeElement;
+      if (now !== null && now !== document.body && now !== document.documentElement) return;
+      (last?.isConnected && box.contains(last) ? last : controls()[0])?.focus();
+    });
+  }
+
   $effect(() => {
     if (!open) return;
     stack.push(me);
@@ -46,11 +93,20 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (!open || e.key !== 'Escape' || e.defaultPrevented || stack[stack.length - 1] !== me) return;
+    if (e.defaultPrevented || !onTop()) return;
+    if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) return tab(e);
+    if (e.key !== 'Escape') return;
     // Handled here, even when the page keeps the sheet open to ask first.
     e.preventDefault();
     close();
   }}
+/>
+
+<svelte:document
+  onfocusin={(e) => {
+    if (box && e.target instanceof HTMLElement && box.contains(e.target)) last = e.target;
+  }}
+  onfocusout={fell}
 />
 
 {#if open}
@@ -63,7 +119,7 @@
       close();
     }}
   ></div>
-  <div class="sheet" class:alert={size === 'alert'} class:medium={size === 'medium'} role="dialog" aria-modal="true" aria-label={label}>{@render children()}</div>
+  <div bind:this={box} class="sheet" class:alert={size === 'alert'} class:medium={size === 'medium'} role="dialog" aria-modal="true" aria-label={label}>{@render children()}</div>
 {/if}
 
 <style>
