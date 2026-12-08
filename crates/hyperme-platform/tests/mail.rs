@@ -91,7 +91,7 @@ async fn the_mail_pull_keeps_metadata_only() {
     .await
     .unwrap();
     assert_eq!((report.threads, report.to_answer), (2, 1));
-    assert_eq!(sync::threads_to_answer(&store, now()).unwrap(), 1);
+    assert_eq!(sync::threads_to_answer(&store, &[], now()).unwrap(), 1);
     let cached = store.all(Some("google:work")).unwrap();
     assert_eq!(cached.len(), 2);
     assert_eq!(cached[0].labels, ["INBOX"]);
