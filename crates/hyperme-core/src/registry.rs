@@ -172,6 +172,19 @@ pub struct Pull {
     /// as an unsent draft (issue #608).
     #[serde(default)]
     pub skip_labels: Vec<String>,
+    /// Mail: the one extra search each pull runs when open mirrored tasks are missing from its
+    /// answer (issue #651, AC-3): the pull's own tool, with these arguments over `args` and
+    /// `{days}` filled with the days back to the oldest such task, plus the 7 days a thread
+    /// waits. Its answer names the threads still in the inbox, which are kept; the others are
+    /// read with the body tool, but only when every page was read (`cursor`). Empty or without
+    /// a cursor: missing tasks are left alone.
+    #[serde(default)]
+    pub recheck: BTreeMap<String, Value>,
+    /// Mail: the sender local parts that never wait for an answer (issue #653), compared with
+    /// the whole local part of the last message's sender, `+tag` dropped, case and the
+    /// separators `-`, `_` and `.` folded.
+    #[serde(default)]
+    pub no_reply: Vec<String>,
     /// Issues: the "ask before" tool that closes an item at its source when its task is ticked
     /// done, and the arguments always sent with it (spec 92 slice 11, D-5).
     pub close_tool: Option<String>,
@@ -195,6 +208,8 @@ pub struct Pull {
     /// (Linear: `state` `unstarted`, then `started`; L-3).
     pub over: Option<Over>,
     /// Issues: pages by a cursor instead of a page number (Linear: `cursor` and `hasNextPage`).
+    /// Calendar: every page of the events. Mail: only the `recheck` search pages, up to 5
+    /// (issue #651).
     pub cursor: Option<Cursor>,
     /// Issues: the read tool and path that say who the account is, read once per pull
     /// (Linear: `get_user` `me`, `id`). Without it, GitHub's login common to the list.

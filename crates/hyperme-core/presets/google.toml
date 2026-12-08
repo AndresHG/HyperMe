@@ -122,7 +122,7 @@ tool = "search_threads"
 args = { query = "in:inbox newer_than:7d -category:promotions -category:social -category:updates -category:forums", view = "THREAD_VIEW_MINIMAL" }
 keep = ["id", "messages[].subject", "messages[].sender", "messages[].snippet", "messages[].internalDate", "messages[].labelIds"]
 list = "threads"
-fields = { id = "id", subject = "messages.0.subject", sender = "messages.-1.sender", snippet = "messages.-1.snippet", date = "messages.-1.internalDate|messages.-1.date", labels = "messages.-1.labelIds", last_labels = "messages.-1.labelIds" }
+fields = { id = "id", subject = "messages.0.subject", first_sender = "messages.0.sender", sender = "messages.-1.sender", snippet = "messages.-1.snippet", date = "messages.-1.internalDate|messages.-1.date", labels = "messages.-1.labelIds", last_labels = "messages.-1.labelIds" }
 exclude_labels = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"]
 done_label = "SENT"
 link = "https://mail.google.com/mail/#all/{id}"
@@ -134,14 +134,29 @@ body_path = "messages.-1.plaintextBody"
 # every inbox tab, the last 14 days, and the user's words, which Gmail matches against sender,
 # subject and text. Read-only; nothing it answers is stored.
 search = { query = "in:inbox newer_than:14d {words}" }
-# Issue #608: an open Reply task whose thread this search did not return (older pages, or gone)
-# is read with get_thread and the thread read below, about once every 8.5 hours, a few per pull.
-# Drafts are left out. Any message in the inbox: it takes the real subject and stays open; every
-# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Anything
-# unclear or failed leaves it for a later pull.
+# Issues #608 and #651 (owner, by button, 8 December 2026: "Yes, within 30 minutes"): when open
+# Reply tasks have threads this search did not return, each pull runs search_threads once more
+# with these arguments over the ones above: every inbox tab, back to the oldest such task plus
+# the 7 days ({days}), ids only. A thread it lists is still in the inbox and its task stays. Each
+# of the others, at most 20 a pull, is read with get_thread and the thread read below. Drafts
+# are left out. Any message in the inbox: it takes the real subject and stays open; every
+# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Either
+# way it leaves "waiting for you". Anything unclear or failed leaves it for a later pull.
+recheck = { query = "in:inbox newer_than:{days}d", view = "THREAD_VIEW_METADATA_ONLY" }
+# That search reads every page nextPageToken leads to, up to 5. With more pages left, threads
+# held back for approval (omittedContent), or an answer in another shape, it reads no thread
+# that pull; an answer without its list and nothing held back is an empty inbox. No pageSize is
+# sent: neither the server's default nor its maximum is verified, and a bad value would fail
+# every search. Only this search pages; the inbox pull above reads one.
+cursor = { arg = "pageToken", next = "nextPageToken" }
 inbox_label = "INBOX"
 gone_labels = ["TRASH"]
 skip_labels = ["DRAFT"]
+# Issue #653 (owner, by button, 8 December 2026: "Yes, keep them out"): a thread whose first and
+# last senders' whole local parts, +tag dropped, case and - _ . folded, are among these never
+# waits for an answer and drops its open Reply task, so a no-reply reminder in a person's thread
+# does not hide it. Decided from the addresses the search already sends.
+no_reply = ["noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "mailer-daemon"]
 mirror = true
 into = "mail"
 

@@ -126,7 +126,13 @@ EARS form. "The app" is HyperMe running on macOS.
   account, url}`, where `url` is the meeting link or the event's link.
 - R-26. The mail pull shall give a count of threads to answer: inbox threads from the last 7
   days, outside Gmail's Promotions, Social, Updates and Forums categories, whose last message is
-  not from the account itself.
+  not from the account itself, and whose first and last senders are not both no-reply
+  addresses (so a no-reply reminder in a person's thread does not hide it): the whole local
+  part, with any `+tag` dropped and case and separators folded, is not one of `noreply`,
+  `no-reply`, `no_reply`, `donotreply`, `do-not-reply` or `mailer-daemon` (a list in the preset,
+  not in code). Such a thread's open Reply task is dropped at the next pull, with no extra call.
+  (Owner, by button, 8 December 2026: "Yes, keep them out"; issue #653. Decided from the address
+  only; bulk headers stay out of scope.)
 - R-27. Items meant for the task list shall be upserted as mirrored tasks keyed by `(source,
   source_account, source_ref)` (for example `("gmail", "personal", <thread id>)`), with a title,
   an optional day or due date, and a link back to the source. When the source closes (the
