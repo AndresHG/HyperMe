@@ -100,8 +100,18 @@ pub struct Page {
     /// The account switch "Default for events" and whether it is on (spec 232 R-26); none when
     /// the connector offers no such default (Google with the 0.3 switch off).
     default_events: Option<DefaultSwitch>,
-    /// "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33).
-    sign_in_lines: Vec<String>,
+    /// "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33),
+    /// and "Sign in again to let Hyper read your mail" for one without mail (#668), each with
+    /// the switches its sheet opens with.
+    sign_in_lines: Vec<SignInLine>,
+}
+
+/// One account row line asking for a new sign-in, and the switches its sheet opens with: the
+/// saved ones, plus mail for the mail line (#668).
+#[derive(Debug, Serialize, specta::Type)]
+pub struct SignInLine {
+    line: String,
+    features: Vec<String>,
 }
 
 /// An account switch with its words, such as "Default for events".
@@ -294,7 +304,15 @@ fn build_view(
                     })
                 }),
                 sign_in_lines: entry
-                    .map(|a| setup_core::missing(connector, a))
+                    .map(|a| {
+                        setup_core::missing(connector, a)
+                            .into_iter()
+                            .map(|(feature, line)| SignInLine {
+                                line,
+                                features: setup_core::features_for_missing(connector, a, &feature),
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 disconnect_note: match &connector.auth {
                     Auth::Device(device) => Some(format!(
@@ -1943,8 +1961,13 @@ mod tests {
              features = [\"calendar\", \"calendar.events_write\"]\n\
              granted_scopes = [\"https://www.googleapis.com/auth/calendar.events\"]\n\
              default_events = true\n\
-             [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"home\"\n",
+             [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"home\"\n\
+             [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"desk\"\n\
+             features = [\"calendar\"]\n",
         );
+        let lines = |page: &Page| -> Vec<String> {
+            page.sign_in_lines.iter().map(|l| l.line.clone()).collect()
+        };
         let store = MemorySecretStore::default();
         let now = UtcDateTime::now();
         for v0_3 in [true, false] {
@@ -1967,11 +1990,27 @@ mod tests {
                     ("Default for events", true)
                 );
                 assert!(!home.default_events.as_ref().unwrap().on);
-                assert!(work.sign_in_lines.is_empty());
+                // #668 AC-1, AC-4: "work" was connected without mail, so its row offers mail
+                // and the line's sheet opens with mail ticked; Sign in again keeps its switches.
+                assert_eq!(lines(work), ["Sign in again to let Hyper read your mail"]);
+                assert_eq!(work.features, ["calendar", "calendar.events_write"]);
                 assert_eq!(
-                    home.sign_in_lines,
-                    ["Sign in again to let Hyper add events"]
+                    work.sign_in_lines[0].features,
+                    ["calendar", "calendar.events_write", "gmail"]
                 );
+                assert_eq!(lines(home), ["Sign in again to let Hyper add events"]);
+                // Review of PR 685: each line has its own switches; only the mail line ticks
+                // mail, so "desk"'s add-events line opens with its saved switches alone.
+                let desk = page("google:desk");
+                assert_eq!(
+                    lines(desk),
+                    [
+                        "Sign in again to let Hyper add events",
+                        "Sign in again to let Hyper read your mail"
+                    ]
+                );
+                assert_eq!(desk.sign_in_lines[0].features, ["calendar"]);
+                assert_eq!(desk.sign_in_lines[1].features, ["calendar", "gmail"]);
                 // Only the account that may add events gets the note (review of PR 450).
                 let notes: Vec<usize> = view
                     .privacy
@@ -1979,12 +2018,12 @@ mod tests {
                     .iter()
                     .map(|a| a.notes.len())
                     .collect();
-                assert_eq!(notes, [1, 0]);
+                assert_eq!(notes, [1, 0, 0]);
             } else {
                 assert_eq!(calendar.label, "Calendar: read your events");
                 assert!(sheet.notes.is_empty());
                 assert!(work.default_events.is_none() && home.default_events.is_none());
-                assert!(work.sign_in_lines.is_empty() && home.sign_in_lines.is_empty());
+                assert!(view.pages.iter().all(|p| p.sign_in_lines.is_empty()));
                 assert!(view.privacy.accounts.iter().all(|a| a.notes.is_empty()));
             }
         }
