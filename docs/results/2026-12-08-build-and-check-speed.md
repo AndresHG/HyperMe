@@ -1,0 +1,35 @@
+# Build and check speed, 2026-12-08
+
+Numbers before and after each change that makes the checks and builds faster
+(`docs/research/2026-12-08-how-we-build.md`, section 5). Numbers only.
+
+## Setup
+
+| Item | Value |
+| --- | --- |
+| Date | 2026-12-08 |
+| Local machine | MacBookPro18,3, Apple M1 Pro, 10 cores, 16 GB, macOS 26.6.2 |
+| Toolchain | rustc 1.100.0, cargo 1.100.0 |
+| CI runners | GitHub-hosted standard: `ubuntu-latest`, `ubuntu-24.04`, `macos-latest` (M1, 3 cores, 7 GB) |
+| Baseline period | 28 November to 8 December 2026, workflow CI on pull requests, 815 runs |
+
+Baseline for the whole workflow, from the 588 runs that ended in success or failure: median
+9.6 minutes, 14.7 at the 75th percentile, 19.3 at the 90th. The macOS Rust job was the slowest
+job in 32 of 40 sampled runs.
+
+## 1. Documentation-only pull requests (issue 672)
+
+Time from the push until every check on the pull request is green, CI and Security together.
+
+| | Runs | Time to green |
+| --- | --- | --- |
+| Before: pull requests 660, 657 and 647 | 3 | 14 min, 21 min (one rerun), 46 min |
+| After: probe pull request 674, three pushes | 3 | 40 s, 44 s, 43 s |
+
+After, by check (first probe run): Plan 6 s, Lint workflow YAML 10 s, CI gate 2 s, Secret scan
+(full history) 9 s, Licences and advisories 36 s and 26 s. The Rust, page and script jobs were
+skipped. The CI workflow alone took 20 s, 20 s and 26 s.
+
+A code pull request runs the same jobs as before. The Rust, page and script jobs now start
+after Plan (6 s measured) and the gate adds 2 s at the end: about 10 s in all, an estimate from
+those two job times, not a measured difference.
