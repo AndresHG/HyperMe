@@ -21,6 +21,19 @@ pub struct CpalBackend {
     kinds: Mutex<HashMap<cpal::DeviceId, InputKind>>,
 }
 
+impl CpalBackend {
+    /// Keeps a kind the system gave. A failed lookup keeps nothing, so the next stop asks again
+    /// rather than leaving a headset "other" for the rest of the session (reviews of PR 700).
+    fn keep(&self, id: cpal::DeviceId, kind: Option<InputKind>) {
+        if let Some(kind) = kind {
+            self.kinds
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id, kind);
+        }
+    }
+}
+
 /// A built `cpal` input stream.
 pub struct CpalStream(cpal::Stream);
 
@@ -91,10 +104,7 @@ impl InputBackend for CpalBackend {
         let Ok(id) = device.id() else { return };
         // Asked with no lock held; the cache is locked only to store the answer.
         let kind = transport::kind(device, &id);
-        self.kinds
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, kind);
+        self.keep(id, kind);
     }
 
     fn open<F>(
@@ -240,11 +250,8 @@ mod transport {
     /// On macOS `cpal`'s device id is the device's UID (cpal 0.18,
     /// `host/coreaudio/macos/device.rs`); Core Audio turns it back into a device and gives its
     /// transport type.
-    pub fn kind(_: &cpal::Device, id: &cpal::DeviceId) -> InputKind {
-        match device(id.id()).and_then(transport_type) {
-            Some(t) => from_transport(t),
-            None => InputKind::Other,
-        }
+    pub fn kind(_: &cpal::Device, id: &cpal::DeviceId) -> Option<InputKind> {
+        device(id.id()).and_then(transport_type).map(from_transport)
     }
 
     pub(super) fn from_transport(transport: u32) -> InputKind {
@@ -329,15 +336,16 @@ mod transport {
 
     use super::InputKind;
 
-    pub fn kind(device: &cpal::Device, _: &cpal::DeviceId) -> InputKind {
+    pub fn kind(device: &cpal::Device, _: &cpal::DeviceId) -> Option<InputKind> {
         use cpal::InterfaceType;
-        match device.description().map(|d| d.interface_type()) {
-            Ok(InterfaceType::BuiltIn) => InputKind::BuiltIn,
-            Ok(InterfaceType::Bluetooth) => InputKind::Bluetooth,
-            Ok(InterfaceType::Usb) => InputKind::Usb,
-            Ok(InterfaceType::Virtual) => InputKind::Virtual,
+        let interface = device.description().ok()?.interface_type();
+        Some(match interface {
+            InterfaceType::BuiltIn => InputKind::BuiltIn,
+            InterfaceType::Bluetooth => InputKind::Bluetooth,
+            InterfaceType::Usb => InputKind::Usb,
+            InterfaceType::Virtual => InputKind::Virtual,
             _ => InputKind::Other,
-        }
+        })
     }
 }
 
@@ -361,6 +369,18 @@ mod tests {
         let started = std::time::Instant::now();
         warm_up();
         assert!(started.elapsed() < Duration::from_millis(20));
+    }
+
+    /// Spec 671 AC-2, reviews of PR 700: a lookup that failed is not kept, so the input is asked
+    /// about again; one that answered is kept.
+    #[test]
+    fn a_failed_lookup_is_asked_again() {
+        let backend = CpalBackend::default();
+        let id = cpal::DeviceId::new(cpal::default_host().id(), "hyperme-test");
+        backend.keep(id.clone(), None);
+        assert_eq!(backend.kind(&id), None);
+        backend.keep(id.clone(), Some(InputKind::Bluetooth));
+        assert_eq!(backend.kind(&id), Some(InputKind::Bluetooth));
     }
 
     /// Spec 671 R-11: the kind is read from Core Audio's transport type, never from a name; both

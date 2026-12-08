@@ -92,6 +92,23 @@ fn the_release_script_registers_the_url_scheme() {
     }
 }
 
+/// The feature names a `--features` argument on `line` asks for, whole: a feature such as
+/// `trigger` is not `rig`.
+fn features(line: &str) -> impl Iterator<Item = &str> {
+    line.split("--features")
+        .skip(1)
+        .filter_map(|rest| rest.split_whitespace().next())
+        .flat_map(|list| list.trim_matches(['"', '\'']).split(','))
+        .map(|feature| feature.rsplit('/').next().unwrap_or(feature))
+}
+
+#[test]
+fn release_features_are_read_whole() {
+    let line = "cargo build --features custom-protocol,trigger,hyperme-platform/replay";
+    let found: Vec<&str> = features(line).collect();
+    assert_eq!(found, ["custom-protocol", "trigger", "replay"]);
+}
+
 /// Spec 671 AC-6, R-7: a release holds no rig code. The feature tree of the build the release
 /// scripts make names neither `replay` (the replay microphone) nor `rig`, and neither script
 /// asks for them. With the feature off, `microphone::replay` and `microphone::clips` are not
@@ -104,7 +121,7 @@ fn no_rig_in_a_release() {
             .filter(|line| !line.trim_start().starts_with('#') && line.contains("--features"))
         {
             assert!(
-                !line.contains("replay") && !line.contains("rig"),
+                !features(line).any(|f| f == "replay" || f == "rig"),
                 "{script} builds a release with a test feature: {line}"
             );
         }
