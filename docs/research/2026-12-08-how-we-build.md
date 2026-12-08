@@ -414,8 +414,8 @@ He took the recommendation on each, as it was put to him that day:
    and the nightly job's hosted minutes are priced and brought to him before any is bought.
 6. **Order**: the test rig is built beside the feedback list, not before it, starting with the
    late microphone start ([#645](https://github.com/AndresHG/hyperme/issues/645)).
-7. **His times**: still open; he has not yet said when the two rounds of questions and the
-   sitting suit him.
+7. **His times**: the two rounds of questions are at 9:00 and 19:00 (answered later the same day);
+   anything that blocks a release still comes at once. The time of the sitting is not fixed.
 
 The build-out runs in parallel with the 0.2.0 and 0.3.0 releases, which stay with the current
 coordinators until they are published.
