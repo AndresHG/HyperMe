@@ -3453,7 +3453,7 @@ mod draft_card_tests {
         Card::Command(CommandView {
             serial: 4,
             step: CommandStep::Confirm,
-            title: "New draft in Google · personal".into(),
+            title: "Reply to Alex Rivera".into(),
             lines: vec![],
             options: vec![],
             main: Some("Save draft".into()),
