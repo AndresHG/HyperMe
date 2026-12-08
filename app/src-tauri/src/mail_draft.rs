@@ -503,17 +503,33 @@ pub fn card_view(
     CommandView {
         draft: Some(Box::new(view)),
         lines: vec![],
-        ..notice(&title_of(card), vec![], Some(&preview.enter))
+        ..notice(
+            &title_of(&card.fields.to, &card.thread),
+            vec![],
+            Some(&preview.enter),
+        )
     }
+}
+
+/// The draft panel's line when the mail needs no reply (#654, owner, 8 December 2026).
+pub const NO_REPLY_LINE: &str = "This mail needs no reply";
+
+/// The draft panel when the model answered that the mail needs no reply (#654): the title the
+/// reply would have had (#652), the one line, no Save, and Close; nothing is written to Gmail.
+pub fn no_reply_view(fields: &ReplyFields, thread: &[ThreadMessage]) -> CommandView {
+    notice(
+        &title_of(&fields.to, thread),
+        vec![NO_REPLY_LINE.to_owned()],
+        None,
+    )
 }
 
 /// The preview's title (#652): "Reply to" whom the reply goes to, the thread's latest sender who
 /// is in To, else the first in To (never a sender outside To, who may be the user), by the
 /// name the thread gives that address or the address before the @. "New draft" with no thread
 /// or an empty To.
-fn title_of(card: &DraftCard) -> String {
-    let to = &card.fields.to;
-    if card.thread.is_empty() || to.is_empty() {
+fn title_of(to: &[String], thread: &[ThreadMessage]) -> String {
+    if thread.is_empty() || to.is_empty() {
         return "New draft".to_owned();
     }
     let is = |mailbox: &Mailbox, address: &str| {
@@ -522,15 +538,13 @@ fn title_of(card: &DraftCard) -> String {
             .as_deref()
             .is_some_and(|a| a.eq_ignore_ascii_case(address))
     };
-    let address = card
-        .thread
+    let address = thread
         .iter()
         .rev()
         .map(|m| Mailbox::parse(&m.sender))
         .find_map(|m| to.iter().find(|t| is(&m, t)))
         .unwrap_or(&to[0]);
-    let name = card
-        .thread
+    let name = thread
         .iter()
         .rev()
         .flat_map(|m| std::iter::once(&m.sender).chain(&m.to).chain(&m.cc))
@@ -597,7 +611,7 @@ pub fn read_first_view(account: &str) -> CommandView {
 mod app {
     use super::*;
     use hyperme_core::actions::Gate;
-    use hyperme_core::mail::draft::{AboutUser, Inputs, PrepareError, Refusal};
+    use hyperme_core::mail::draft::{AboutUser, Answer, Inputs, PrepareError, Refusal};
     use hyperme_core::sync::MailStore;
 
     /// What one Draft (or summary, spec 381 slice 5) needs from the app, looked up at the press
@@ -780,22 +794,40 @@ mod app {
         };
         let label = label_of(&target.account).to_owned();
         match prepared {
-            Ok((connector, ready)) => {
+            Ok((
+                _,
+                Prepared {
+                    answer: Answer::NoReplyNeeded,
+                    fields,
+                    thread,
+                },
+            )) => {
+                // #654: nothing to save; the command ends and the panel says so, with Close.
+                ended(app, said, End::Done, no_reply_view(&fields, &thread))
+            }
+            Ok((
+                connector,
+                Prepared {
+                    answer: Answer::Reply(body),
+                    fields,
+                    thread,
+                },
+            )) => {
                 if let Some(chat) = &target.chat {
                     // The last draft shown, in memory only, for "make it shorter" (R-24).
                     crate::mail_summary::shown(
                         chat.thread,
                         &crate::mail_summary::mail_of(&target),
-                        &ready.body,
+                        &body,
                     );
                 }
                 let card = DraftCard {
                     target,
                     connector,
-                    fields: ready.fields,
-                    original: ready.body.clone(),
-                    body: ready.body,
-                    thread: ready.thread,
+                    fields,
+                    original: body.clone(),
+                    body,
+                    thread,
                 };
                 let Ok(found) = place.connector() else {
                     root.record("outcome", "failed");
@@ -1551,6 +1583,27 @@ mod tests {
         .unwrap();
         assert_eq!(edited.fields.to, ["sam@example.test"]);
         assert_eq!(view.draft.unwrap().text, "New text");
+    }
+
+    /// #654 AC-1 (owner, 8 December 2026, "Yes, say so"): when the mail needs no reply, the
+    /// draft panel says so in one line under the title the reply would have had (#652), with no
+    /// Save (no main button, so the page shows Close alone), at the sheet frame, plainly.
+    #[test]
+    fn issue654_ac1_no_reply_state_says_so_with_close_only() {
+        let reply = card(&["alex@example.test"], false, "");
+        let view = no_reply_view(&reply.fields, &reply.thread);
+        assert_eq!(view.title, "Reply to Alex");
+        assert_eq!(view.lines, [NO_REPLY_LINE]);
+        assert_eq!(NO_REPLY_LINE, "This mail needs no reply");
+        assert!(view.main.is_none() && view.draft.is_none() && view.second.is_none());
+        assert_eq!(view.step, CommandStep::Notice);
+        assert!(view.sheet_frame && view.working.is_none());
+        assert_eq!(view.tone, crate::pill::Tone::Plain);
+        let empty = card(&[], false, "");
+        assert_eq!(
+            no_reply_view(&empty.fields, &empty.thread).title,
+            "New draft"
+        );
     }
 
     /// R-13, R-14b: the drafts-off and Ask cards.
