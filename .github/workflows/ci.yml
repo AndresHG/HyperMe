@@ -57,6 +57,7 @@ jobs:
     # (#712). The tag comes from app/ui-tests/package.json through the plan job, so the image
     # always matches the package; a version with no image fails the job when it starts.
     # `-noble` is Ubuntu 24.04: Playwright 1.59 has no WebKit for Ubuntu 26.04.
+    # The runner itself stays on 24.04 as well, so the host does not change on its own.
     needs: plan
     if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-24.04

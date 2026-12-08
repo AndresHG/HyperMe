@@ -3321,7 +3321,9 @@ test('dictionary-more', async ({ page }) => {
   await expect(row.getByRole('button', { name: 'centrix', exact: true })).toHaveAttribute('aria-expanded', 'true');
   // WCAG 2.5.3: the names hold the visible text.
   await expect(row.getByRole('button', { name: 'Less for Zentrix' })).toHaveText('Less');
-  expect(await layoutProblems(page)).toEqual([]);
+  // The open menu lies over the misspellings below it, so only its own text is checked here;
+  // the page's was checked above, before it opened.
+  expect(await layoutProblems(page, '[role="menu"]')).toEqual([]);
 });
 
 // AC-3: edit one misspelling; it keeps its place and the others stay.
