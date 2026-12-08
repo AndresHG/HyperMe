@@ -1,0 +1,19 @@
+# Quarantined tests (issue 679): unreliable tests that still run and report, but cannot turn a
+# check red. One test a line, six fields separated by spaces:
+#
+#   platform  package  test  owner  issue  expires
+#
+#   platform  linux, macos or all: where the test is quarantined
+#   package   the crate, as in `cargo nextest run -p`
+#   test      the test's full path inside its binary, exactly, such as store::tests::keeps_order
+#   owner     the GitHub name of whoever fixes it, with @
+#   issue     the issue that tracks the fix, with #
+#   expires   YYYY-MM-DD, at most 14 days ahead; past this day every check fails until the test
+#             is fixed and the entry removed, or the entry is renewed on purpose
+#
+# Rust tests of the root workspace only. scripts/ci-quarantine.sh reads this file. Quarantine a
+# test only when it fails without a change that explains it; a test that fails every time is
+# broken, not unreliable.
+#
+# Example:
+#   macos hyperme-core trace_store::tests::newest_first @AndresHG #656 2026-12-20

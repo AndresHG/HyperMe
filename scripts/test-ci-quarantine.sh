@@ -1,0 +1,175 @@
+#!/bin/sh
+# Tests scripts/ci-quarantine.sh (issue 679). The costly mistakes: an entry that quarantines more
+# than the one test it names, and an entry that stays for ever.
+#
+#   sh scripts/test-ci-quarantine.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+failures=0
+today=2026-12-08
+
+run() {
+  QUARANTINE_FILE="$work/list" QUARANTINE_TODAY="$today" sh "$root/scripts/ci-quarantine.sh" "$@"
+}
+
+# accepts <name> <line>: the list holding only this line passes the check.
+accepts() {
+  printf '%s\n' "$2" > "$work/list"
+  if ! run check > /dev/null 2>&1; then
+    echo "FAIL: $1: expected the check to pass" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+# refuses <name> <words expected in the message> <line>
+refuses() {
+  printf '%s\n' "$3" > "$work/list"
+  if out=$(run check 2>&1); then
+    echo "FAIL: $1: expected the check to fail" >&2
+    failures=$((failures + 1))
+  elif ! printf '%s' "$out" | grep -q "$2"; then
+    echo "FAIL: $1: expected a message with '$2', got: $out" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+good="macos hyperme-core trace_store::tests::newest_first @someone #656"
+
+# AC-1, AC-3: a whole entry, in date.
+accepts "an entry that expires today" "$good 2026-12-08"
+accepts "an entry that expires in 14 days" "$good 2026-12-22"
+accepts "platform linux" "linux hyperme-core a::b @someone #1 2026-12-10"
+accepts "platform all" "all hyperme-core a::b @someone #1 2026-12-10"
+
+# AC-3: no owner, no issue, no date, a date that passed, a date too far ahead.
+refuses "expired yesterday" "expired on 2026-12-07" "$good 2026-12-07"
+refuses "15 days ahead" "more than 14 days ahead" "$good 2026-12-23"
+refuses "next year" "more than 14 days ahead" "$good 2027-12-08"
+refuses "no date" "six fields" "$good"
+refuses "no owner" "six fields" "macos hyperme-core a::b #656 2026-12-10"
+refuses "an owner without @" "owner must be" "macos hyperme-core a::b someone #656 2026-12-10"
+refuses "an owner that is only @" "owner must be" "macos hyperme-core a::b @ #656 2026-12-10"
+refuses "an issue without #" "issue must be" "macos hyperme-core a::b @someone 656 2026-12-10"
+refuses "an issue that is not a number" "issue must be" "macos hyperme-core a::b @someone #soon 2026-12-10"
+refuses "an issue that is only #" "issue must be" "macos hyperme-core a::b @someone # 2026-12-10"
+refuses "a date in another form" "YYYY-MM-DD" "macos hyperme-core a::b @someone #1 10/12/2026"
+refuses "a day that does not exist" "not a date" "macos hyperme-core a::b @someone #1 2026-12-32"
+refuses "a seventh field" "six fields" "$good 2026-12-10 please"
+refuses "an unknown platform" "platform must be" "windows hyperme-core a::b @someone #1 2026-12-10"
+
+# The costly mistake: only an exact name, never a pattern or a piece of filter.
+refuses "a pattern for the test" "not a test's full path" "all hyperme-core * @someone #1 2026-12-10"
+refuses "a regular expression" "not a test's full path" "all hyperme-core /store.*/ @someone #1 2026-12-10"
+refuses "a filter inside the test" "not a test's full path" "all hyperme-core a)|all( @someone #1 2026-12-10"
+refuses "a pattern for the package" "not a crate name" "all hyperme-* a::b @someone #1 2026-12-10"
+refuses "a filter inside the package" "not a crate name" "all x)|all( a::b @someone #1 2026-12-10"
+
+# The same test twice.
+printf '%s\n%s\n' "$good 2026-12-10" "$good 2026-12-11" > "$work/list"
+if run check > /dev/null 2>&1; then
+  echo "FAIL: the same test twice: expected the check to fail" >&2
+  failures=$((failures + 1))
+fi
+
+# AC-5: an empty list, and one with only comments and blank lines, passes and excludes nothing.
+: > "$work/list"
+[ -z "$(run exclude linux)" ] || { echo "FAIL: an empty list excludes something" >&2; failures=$((failures + 1)); }
+printf '# a comment\n\n   # another\n' > "$work/list"
+run check > /dev/null 2>&1 || { echo "FAIL: comments only: expected the check to pass" >&2; failures=$((failures + 1)); }
+[ -z "$(run exclude macos)" ] || { echo "FAIL: comments only excludes something" >&2; failures=$((failures + 1)); }
+[ -z "$(run entries macos)" ] || { echo "FAIL: comments only lists an entry" >&2; failures=$((failures + 1)); }
+
+# AC-2: the filters, by platform. Each names one package and one exact test.
+cat > "$work/list" <<LIST
+# two entries
+macos hyperme-core trace_store::tests::newest_first @someone #656 2026-12-10
+all hyperme-app pill::tests::opens @other #700 2026-12-12
+linux hyperme-providers oauth::tests::port @other #701 2026-12-12
+LIST
+want_macos="package(=hyperme-core) & test(=trace_store::tests::newest_first)
+package(=hyperme-app) & test(=pill::tests::opens)"
+[ "$(run entries macos)" = "$want_macos" ] || { echo "FAIL: entries macos: $(run entries macos)" >&2; failures=$((failures + 1)); }
+want_linux="package(=hyperme-app) & test(=pill::tests::opens)
+package(=hyperme-providers) & test(=oauth::tests::port)"
+[ "$(run entries linux)" = "$want_linux" ] || { echo "FAIL: entries linux: $(run entries linux)" >&2; failures=$((failures + 1)); }
+want_exclude="(package(=hyperme-app) & test(=pill::tests::opens)) | (package(=hyperme-providers) & test(=oauth::tests::port))"
+[ "$(run exclude linux)" = "$want_exclude" ] || { echo "FAIL: exclude linux: $(run exclude linux)" >&2; failures=$((failures + 1)); }
+
+# AC-3: a list that is out of date gives no filters at all, so the test step cannot run on it.
+printf '%s\n' "$good 2026-12-01" > "$work/list"
+if run exclude macos > /dev/null 2>&1 || run entries macos > /dev/null 2>&1; then
+  echo "FAIL: an expired list still gave filters" >&2
+  failures=$((failures + 1))
+fi
+
+# AC-2, AC-4: the report. A stand-in for `cargo nextest` exits as nextest would: 0 for a pass,
+# 100 for a failed test, 4 when the filter matches no test.
+cat > "$work/nextest" <<'STUB'
+#!/bin/sh
+for arg in "$@"; do last=$arg; done
+echo "$last" >> "$STUB_LOG"
+case "$last" in
+  *passes*) exit 0 ;;
+  *fails*) exit 100 ;;
+  *) exit 4 ;;
+esac
+STUB
+chmod +x "$work/nextest"
+report() {
+  : > "$work/log"
+  STUB_LOG="$work/log" QUARANTINE_NEXTEST="$work/nextest" GITHUB_STEP_SUMMARY="$work/summary" run report "$1"
+}
+cat > "$work/list" <<LIST
+all hyperme-core a::passes @someone #1 2026-12-10
+all hyperme-core a::fails @someone #2 2026-12-10
+macos hyperme-core a::fails_on_the_mac @someone #3 2026-12-10
+LIST
+: > "$work/summary"
+if ! out=$(report linux 2>&1); then
+  echo "FAIL: a failing quarantined test failed the report: $out" >&2
+  failures=$((failures + 1))
+fi
+printf '%s' "$out" | grep -q '::warning::Quarantined test failed (it does not block): package(=hyperme-core) & test(=a::fails)' \
+  || { echo "FAIL: no warning for the failed test: $out" >&2; failures=$((failures + 1)); }
+[ "$(wc -l < "$work/log" | tr -d ' ')" = 2 ] || { echo "FAIL: linux ran $(cat "$work/log")" >&2; failures=$((failures + 1)); }
+{ grep -q 'failed.*a::fails' "$work/summary" && grep -q 'passed this time.*a::passes' "$work/summary"; } \
+  || { echo "FAIL: the summary: $(cat "$work/summary")" >&2; failures=$((failures + 1)); }
+# Each test is run on its own, by its exact name.
+grep -qx 'package(=hyperme-core) & test(=a::passes)' "$work/log" \
+  || { echo "FAIL: the filter passed to nextest: $(cat "$work/log")" >&2; failures=$((failures + 1)); }
+# An entry that matches no test fails the report.
+printf '%s\n' "all hyperme-core a::renamed_away @someone #1 2026-12-10" > "$work/list"
+if out=$(report linux 2>&1); then
+  echo "FAIL: an entry that matches no test passed the report" >&2
+  failures=$((failures + 1))
+fi
+printf '%s' "$out" | grep -q '::error::Quarantine entry matches no test' \
+  || { echo "FAIL: no error for the dead entry: $out" >&2; failures=$((failures + 1)); }
+# An expired list is not run at all.
+printf '%s\n' "all hyperme-core a::passes @someone #1 2026-12-01" > "$work/list"
+if report linux > /dev/null 2>&1 || [ -s "$work/log" ]; then
+  echo "FAIL: an expired list was run" >&2
+  failures=$((failures + 1))
+fi
+
+# A missing list is an error, not an empty quarantine.
+rm "$work/list"
+if run check > /dev/null 2>&1; then
+  echo "FAIL: a missing list: expected the check to fail" >&2
+  failures=$((failures + 1))
+fi
+
+# The repository's own list is well formed and in date today.
+if ! sh "$root/scripts/ci-quarantine.sh" check; then
+  echo "FAIL: .config/quarantine.txt does not pass the check" >&2
+  failures=$((failures + 1))
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed" >&2
+  exit 1
+fi
+echo "ci-quarantine: all passed"
