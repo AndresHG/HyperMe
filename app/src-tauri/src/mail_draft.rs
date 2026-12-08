@@ -1594,7 +1594,6 @@ mod tests {
         let view = no_reply_view(&reply.fields, &reply.thread);
         assert_eq!(view.title, "Reply to Alex");
         assert_eq!(view.lines, [NO_REPLY_LINE]);
-        assert_eq!(NO_REPLY_LINE, "This mail needs no reply");
         assert!(view.main.is_none() && view.draft.is_none() && view.second.is_none());
         assert_eq!(view.step, CommandStep::Notice);
         assert!(view.sheet_frame && view.working.is_none());

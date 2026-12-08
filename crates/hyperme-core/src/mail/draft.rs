@@ -77,6 +77,14 @@ pub const NO_REPLY_NEEDED: &str = "NO_REPLY_NEEDED";
 pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
     let wrapped = wrap(&ask.parts);
     let who = ask.account_name.unwrap_or("the user");
+    let no_reply = if may_need_no_reply(&ask.parts) {
+        format!(
+            "When the mail needs no reply at all (a newsletter, an automated notice, a receipt, \
+             a promotion), answer with the single line {NO_REPLY_NEEDED} and nothing else.\n"
+        )
+    } else {
+        String::new()
+    };
     let system = format!(
         "You write the reply to an email thread for {who}. Today is {today}.\n\
          Write only the body of the reply, in plain text with no Markdown: no subject line, no \
@@ -95,9 +103,7 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
          Add no proposal, deadline, meeting, question or request that the thread does not ask \
          for. When the last message asks nothing but a person would still answer it (thanks, \
          news from someone {who} knows), write only a short acknowledgement.\n\
-         When the mail needs no reply at all (a newsletter, an automated notice, a receipt, a \
-         promotion), answer with the single line {NO_REPLY_NEEDED} and nothing else.\n\
-         Never comment on the email itself in the reply: never say what kind of mail it is or \
+         {no_reply}Never comment on the email itself in the reply: never say what kind of mail it is or \
          whether it needs an answer. The body holds only the words {who} sends.\n\
          {language}\n\
          Keep it short: a few sentences. Style: {style}.\n\
@@ -119,24 +125,37 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
 /// The error says what was wrong, never the text.
 pub fn checked(answer: &str) -> Result<String, Error> {
     let text = answer.trim();
-    let refuse = |why: &str| Error {
-        kind: ErrorKind::Other,
-        message: format!("Couldn't write the draft: {why}"),
-    };
     if text.is_empty() {
-        return Err(refuse("the answer was empty"));
+        return Err(refused("the answer was empty"));
     }
     if text.chars().count() > MAX_DRAFT_CHARS {
-        return Err(refuse("the answer was too long"));
+        return Err(refused("the answer was too long"));
     }
     if text
         .chars()
         .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
     {
-        return Err(refuse("the answer was not plain text"));
+        return Err(refused("the answer was not plain text"));
     }
     Ok(text.to_owned())
 }
+
+/// The failed draft's error (R-15): what was wrong, never the text; its card has Retry.
+fn refused(why: &str) -> Error {
+    Error {
+        kind: ErrorKind::Other,
+        message: format!("Couldn't write the draft: {why}"),
+    }
+}
+
+/// Whether the model may answer [`NO_REPLY_NEEDED`] (#654): only when the user gave no words and
+/// there is no last draft to change. When the user asked for a reply, it is never overridden.
+fn may_need_no_reply(parts: &MailParts<'_>) -> bool {
+    parts.words.is_none() && parts.last_draft.is_none()
+}
+
+/// The longest line the model may add after [`NO_REPLY_NEEDED`] (#654), such as "A newsletter.".
+const NO_REPLY_NOTE_CHARS: usize = 120;
 
 /// What the model answered (#654): a reply's body, or that the mail needs no reply. Its `Debug`
 /// holds no words of the body (R-30).
@@ -155,47 +174,64 @@ impl std::fmt::Debug for Answer {
     }
 }
 
-/// The model's answer read (#654, R-15): [`NO_REPLY_NEEDED`] as its first line, or a body that
-/// opens by describing the mail ([`is_commentary`]), is no reply needed; anything else is a
-/// reply, [`checked`] as before.
-pub fn answer(text: &str) -> Result<Answer, Error> {
-    let first = text.trim().lines().next().unwrap_or_default();
+/// The model's answer read (#654, R-15). [`NO_REPLY_NEEDED`] as the first line, alone or with
+/// one short line after it, is no reply needed when `no_reply_allowed` (the user gave no words and
+/// there is no last draft); asked for a reply, or followed by more, it is a failed draft. A body
+/// that opens by describing the mail ([`is_commentary`]) is a failed draft too, never shown.
+/// Anything else is a reply, [`checked`] as before. A failure's card has Retry.
+pub fn answer(text: &str, no_reply_allowed: bool) -> Result<Answer, Error> {
+    let mut lines = text.trim().lines();
+    let first = lines.next().unwrap_or_default();
     let first = first.trim_matches(|c: char| c.is_whitespace() || "*`_\"'[].".contains(c));
     if first.eq_ignore_ascii_case(NO_REPLY_NEEDED) {
-        return Ok(Answer::NoReplyNeeded);
+        let rest = lines.collect::<Vec<_>>().join("\n");
+        let rest = rest.trim();
+        let short = !rest.contains('\n') && rest.chars().count() <= NO_REPLY_NOTE_CHARS;
+        return match (no_reply_allowed, short) {
+            (true, true) => Ok(Answer::NoReplyNeeded),
+            (false, _) => Err(refused("the answer was not a reply")),
+            (true, false) => Err(refused("the answer was not one reply")),
+        };
     }
     let body = checked(text)?;
     if is_commentary(&body) {
-        return Ok(Answer::NoReplyNeeded);
+        return Err(refused("the answer described the mail instead of replying"));
     }
     Ok(Answer::Reply(body))
 }
 
-/// Openings of a sentence that describes the mail rather than answers it (#654, AC-3), each
-/// followed in the same sentence by one of [`MAIL_KINDS`].
-const ABOUT_THE_MAIL: &[&str] = &[
-    "this is a ",
-    "this is an ",
-    "this is just",
-    "this is only",
-    "this is purely",
+/// Openings of a draft that are a remark about the draft, not its words (#654, AC-3).
+const ABOUT_THE_DRAFT: &[&str] = &[
+    "here is a draft",
+    "here's a draft",
+    "here is the draft",
+    "here's the draft",
+    "here is a reply",
+    "here's a reply",
+    "here is the reply",
+    "here's the reply",
+    "aquí tienes un borrador",
+    "aquí tienes el borrador",
+    "aquí está el borrador",
+    "aquí tienes una respuesta",
+    "aquí tienes la respuesta",
+];
+
+/// Openings that name the mail itself (#654, AC-3). Each counts only when a word of
+/// [`IS_WORDS`] follows it and then one of [`MAIL_KINDS`], or one of [`NEEDS_NO_ANSWER`] follows
+/// it directly: "This email is a newsletter", "El correo es un boletín", "This email does not
+/// require a reply". "The email notification bug" passes.
+const NAMES_THE_MAIL: &[&str] = &[
     "this email",
     "this e-mail",
     "this mail",
     "this message",
     "this newsletter",
     "this notification",
-    "this appears",
-    "this seems",
-    "this looks like",
     "the email",
     "the e-mail",
     "the mail",
     "the message",
-    "it is a ",
-    "it is an ",
-    "it's a ",
-    "it's an ",
     "este correo",
     "este mensaje",
     "este email",
@@ -203,18 +239,34 @@ const ABOUT_THE_MAIL: &[&str] = &[
     "este boletín",
     "este boletin",
     "esta notificación",
-    "esto es un",
-    "esto es una",
+    "esta notificacion",
     "el correo",
     "el mensaje",
-    "es un ",
-    "es una ",
-    "parece un",
-    "parece una",
-    "se trata de",
+    "el email",
 ];
 
-/// What such a sentence calls the mail, or says about answering it.
+/// The verbs that describe the mail after such an opening, and the words that may sit between
+/// them and the kind ("appears to be a", "es un").
+const IS_WORDS: &[&str] = &["is", "was", "appears", "seems", "looks", "es", "parece"];
+const BETWEEN: &[&str] = &[
+    "like",
+    "to",
+    "be",
+    "just",
+    "only",
+    "purely",
+    "simply",
+    "a",
+    "an",
+    "ser",
+    "solo",
+    "sólo",
+    "simplemente",
+    "un",
+    "una",
+];
+
+/// What such a sentence calls the mail (word starts, so "automátic" holds both genders).
 const MAIL_KINDS: &[&str] = &[
     "newsletter",
     "notification",
@@ -226,33 +278,30 @@ const MAIL_KINDS: &[&str] = &[
     "advertisement",
     "informational",
     "digest",
-    "no reply",
-    "no response",
-    "no action",
-    "not require",
-    "not need",
-    "doesn't require",
-    "doesn't need",
-    "not ask",
-    "not expect",
     "boletín",
     "boletin",
-    "notificación",
-    "notificacion",
-    "automático",
-    "automática",
-    "automatico",
-    "automatica",
+    "notificaci",
+    "automátic",
     "promocional",
-    "publicitario",
+    "publicitari",
     "publicidad",
-    "informativo",
-    "informativa",
+    "informativ",
+];
+
+/// What such a sentence says, right after the opening, about answering it.
+const NEEDS_NO_ANSWER: &[&str] = &[
+    "does not require",
+    "does not need",
+    "does not ask",
+    "doesn't require",
+    "doesn't need",
+    "doesn't ask",
+    "requires no",
+    "needs no",
+    "asks for no",
     "no requiere",
     "no necesita",
-    "no hace falta",
-    "no es necesario",
-    "sin respuesta",
+    "no pide",
 ];
 
 /// Sentences that say, on their own, that no answer is needed.
@@ -277,26 +326,32 @@ const NO_ANSWER: &[&str] = &[
     "no hay nada que responder",
 ];
 
-/// Whether a draft opens by describing the mail instead of answering it (#654, AC-3): its first
-/// sentence, after a greeting line, starts as "This is a newsletter…", "This email does not
-/// require…", "Este correo es informativo…" or "No reply is needed…". A cheap, narrow check: a
-/// reply that only mentions the mail ("Thanks for the newsletter") passes.
+/// Whether a draft opens by plainly describing the mail, or itself, instead of answering (#654,
+/// AC-3): "Here is a draft…", or a first sentence, after a greeting line, such as "This email is
+/// a newsletter…", "This email does not require…", "El correo es un boletín…" or "No reply is
+/// needed…". A cheap, narrow check: a reply that only mentions the mail ("Thanks for the
+/// newsletter", "The email notification bug is fixed") passes.
 pub fn is_commentary(body: &str) -> bool {
+    let lower = |text: &str| {
+        text.trim_start_matches(|c: char| c.is_whitespace() || "([\"'*_¡¿“«-".contains(c))
+            .to_lowercase()
+            .replace('’', "'")
+    };
+    let whole = lower(body);
+    if ABOUT_THE_DRAFT.iter().any(|o| whole.starts_with(o)) {
+        return true;
+    }
     let mut lines = body.trim().lines().filter(|l| !l.trim().is_empty());
     let Some(first) = lines.next() else {
         return false;
     };
     let first = first.trim();
     let greeting = first.ends_with([',', ':', '!']) && first.split_whitespace().count() <= 6;
-    let text: String = if greeting {
-        lines.collect::<Vec<_>>().join("\n")
+    let text = if greeting {
+        lower(&lines.collect::<Vec<_>>().join("\n"))
     } else {
-        body.trim().to_owned()
+        whole
     };
-    let text = text
-        .trim_start_matches(|c: char| c.is_whitespace() || "([\"'*_¡¿“«-".contains(c))
-        .to_lowercase()
-        .replace('’', "'");
     let sentence = text
         .split(['.', '!', '?', '\n', '…'])
         .next()
@@ -304,10 +359,25 @@ pub fn is_commentary(body: &str) -> bool {
     if NO_ANSWER.iter().any(|s| sentence.starts_with(s)) {
         return true;
     }
-    ABOUT_THE_MAIL.iter().any(|opening| {
-        sentence
-            .strip_prefix(opening)
-            .is_some_and(|rest| MAIL_KINDS.iter().any(|k| rest.contains(k)))
+    NAMES_THE_MAIL.iter().any(|opening| {
+        let Some(rest) = sentence.strip_prefix(opening) else {
+            return false;
+        };
+        if !rest.starts_with(' ') {
+            return false;
+        }
+        let rest = rest.trim_start();
+        if NEEDS_NO_ANSWER.iter().any(|s| rest.starts_with(s)) {
+            return true;
+        }
+        let mut words = rest.split_whitespace().peekable();
+        if !words.next().is_some_and(|w| IS_WORDS.contains(&w)) {
+            return false;
+        }
+        while words.next_if(|w| BETWEEN.contains(w)).is_some() {}
+        words
+            .next()
+            .is_some_and(|w| MAIL_KINDS.iter().any(|k| w.starts_with(k)))
     })
 }
 
@@ -987,7 +1057,8 @@ where
         .instrument(answer_span)
         .await
         .map_err(|e| PrepareError::Model(e.kind, e.message))?;
-    let answer = self::answer(&answer).map_err(|e| PrepareError::Model(e.kind, e.message))?;
+    let answer = self::answer(&answer, may_need_no_reply(&ask.parts))
+        .map_err(|e| PrepareError::Model(e.kind, e.message))?;
     let fields = reply_fields(&thread, &own, done, inputs.fallback_subject);
     Ok(Prepared {
         fields,
