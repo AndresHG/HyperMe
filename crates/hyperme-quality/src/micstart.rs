@@ -36,6 +36,8 @@ pub enum Shape {
     Zeros,
     /// No frame that is not all zeros within the hold.
     NoSound,
+    /// `start` returned an error; no sound either.
+    DidNotStart,
 }
 
 impl Shape {
@@ -46,6 +48,7 @@ impl Shape {
             Shape::Silent => "silent",
             Shape::Zeros => "zeros",
             Shape::NoSound => "no sound",
+            Shape::DidNotStart => "did not start",
         }
     }
 }
@@ -57,11 +60,16 @@ pub struct Start {
     pub started: Option<u64>,
     pub first_sample: Option<u64>,
     pub first_sound: Option<u64>,
+    /// `start` returned an error.
+    pub failed: bool,
 }
 
 impl Start {
     /// The step that took longest, if it took [`LATE_MS`] or more.
     pub fn shape(&self) -> Shape {
+        if self.failed {
+            return Shape::DidNotStart;
+        }
         let Some(sound) = self.first_sound else {
             return Shape::NoSound;
         };
@@ -108,6 +116,7 @@ pub fn start_times(marks: &str, first_sound_ns: Option<u64>) -> Result<Start, St
         started: ms(find("mic started")),
         first_sample: ms(find("first sample")),
         first_sound: ms(first_sound_ns),
+        failed: false,
     })
 }
 
@@ -172,6 +181,21 @@ pub fn ac8_plan(headset: &Input, built_in: &Input, hold: Duration) -> Vec<Plan> 
     ]
 }
 
+/// Whether a round is still on the input it began on, after a stop: a named input must still
+/// be listed (else the capture code falls back to the default without a word), and with the
+/// default, the default must not have moved (macOS moves it when a headset drops or comes back).
+pub fn still_on(
+    input: &Input,
+    default_at_start: Option<&str>,
+    listed: &[String],
+    default: Option<&str>,
+) -> bool {
+    match input {
+        Input::Named(name) => listed.contains(name),
+        Input::Default => default.is_some() && default == default_at_start,
+    }
+}
+
 /// A round's plan and what each start showed.
 #[derive(Debug, Clone)]
 pub struct Round {
@@ -188,7 +212,8 @@ pub fn void(rounds: &[Round]) -> Option<String> {
             .filter(|r| r.plan.phase == phase)
             .flat_map(|r| &r.starts);
         starts.fold((0, 0), |(all, none), s| {
-            (all + 1, none + usize::from(s.shape() == Shape::NoSound))
+            let silent = matches!(s.shape(), Shape::NoSound | Shape::DidNotStart);
+            (all + 1, none + usize::from(silent))
         })
     };
     let (_, built_in_none) = count(Phase::BuiltIn);
@@ -320,6 +345,9 @@ pub fn main(args: &[String]) -> Result<(), String> {
                 let ms: u64 = v
                     .parse()
                     .map_err(|_| format!("--hold-ms takes a number, not {v:?}"))?;
+                if ms < 1500 {
+                    return Err("--hold-ms is 1500 or more: AC-8 holds each start 1.5 s".into());
+                }
                 hold = Duration::from_millis(ms);
             }
             "--out" => out = value()?.into(),
@@ -379,7 +407,9 @@ mod live {
     use hyperme_platform::perf_marks::uptime_ns;
     use tokio::sync::mpsc;
 
-    use super::{Input, Plan, Round, Start, TSV_HEADER, first_sound, start_times, summary, tsv};
+    use super::{
+        Input, Plan, Round, Start, TSV_HEADER, first_sound, start_times, still_on, summary, tsv,
+    };
 
     /// The speech provider's rate; the capture code resamples to it and cuts 20 ms frames.
     const RATE: u32 = 16_000;
@@ -432,6 +462,9 @@ mod live {
         result?;
         match super::void(&rounds) {
             Some(why) => println!("The run is void and must be done again: {why}."),
+            None if plans.len() < 4 => {
+                println!("Enough sound in these rounds; the void rule is for the whole run.");
+            }
             None => println!("The run counts."),
         }
         println!("Numbers in {}", out.display());
@@ -466,6 +499,7 @@ mod live {
         let mut microphone = CpalMicrophone::with_preference(events, RATE, preference);
         // Later starts reuse the paused stream, as in the app.
         microphone.prepare(true);
+        let default_at_start = microphones().1;
         let mut starts = Vec::with_capacity(plan.starts);
         for i in 0..plan.starts {
             std::thread::sleep(if i == 0 {
@@ -475,8 +509,9 @@ mod live {
             });
             while frames.try_recv().is_ok() {}
             let offset = std::fs::metadata(log).map_or(0, |m| m.len());
-            let deadline = Instant::now() + plan.hold;
             let started = microphone.start();
+            // Held from when `start` returns, so a start that blocks still gets its full hold.
+            let deadline = Instant::now() + plan.hold;
             let sound = if started.is_ok() {
                 let tokio_deadline = tokio::time::Instant::from_std(deadline);
                 first_sound(std::iter::from_fn(|| {
@@ -497,9 +532,25 @@ mod live {
             if let Err(e) = &started {
                 eprintln!("start {} did not start: {}", i + 1, e.message);
             }
+            let (listed, default) = microphones();
+            if !still_on(
+                &plan.input,
+                default_at_start.as_deref(),
+                &listed,
+                default.as_deref(),
+            ) {
+                return Err(format!(
+                    "the {} input went away or the default input changed by start {}: this \
+                     round is not kept. Reconnect it and run that phase again with --only",
+                    plan.phase.word(),
+                    i + 1
+                ));
+            }
             let start = match read_from(log, offset) {
-                Ok(marks) if started.is_ok() => start_times(&marks, sound)?,
-                Ok(_) => Start::default(),
+                Ok(marks) => Start {
+                    failed: started.is_err(),
+                    ..start_times(&marks, sound)?
+                },
                 Err(e) => return Err(format!("reading the marks: {e}")),
             };
             eprintln!(
@@ -574,6 +625,11 @@ mod tests {
         assert_eq!(shape(1, 50, 380, Some(400)), Shape::Silent);
         assert_eq!(shape(1, 50, 40, Some(400)), Shape::Zeros);
         assert_eq!(shape(1, 50, 40, None), Shape::NoSound);
+        let failed = Start {
+            failed: true,
+            ..Start::default()
+        };
+        assert_eq!(failed.shape(), Shape::DidNotStart);
 
         let start = start_times(&marks(1, 400, 390), Some(at + 420 * ms)).unwrap();
         assert_eq!(
@@ -582,10 +638,35 @@ mod tests {
                 play: Some(1),
                 started: Some(400),
                 first_sample: Some(390),
-                first_sound: Some(420)
+                first_sound: Some(420),
+                failed: false
             }
         );
         assert!(start_times("first sample\t1\n", None).is_err());
+    }
+
+    /// AC-8: a round that has left its input (the headset dropped and the capture code fell
+    /// back to another) is caught, so its starts are never labelled as the headset's.
+    #[test]
+    fn a_round_that_leaves_its_input_is_caught() {
+        let listed = vec!["Headset".to_owned(), "Built-in".to_owned()];
+        let named = Input::Named("Headset".to_owned());
+        assert!(still_on(&named, None, &listed, Some("Built-in")));
+        assert!(!still_on(&named, None, &listed[1..], Some("Built-in")));
+        let default = Input::Default;
+        assert!(still_on(
+            &default,
+            Some("Headset"),
+            &listed,
+            Some("Headset")
+        ));
+        assert!(!still_on(
+            &default,
+            Some("Headset"),
+            &listed,
+            Some("Built-in")
+        ));
+        assert!(!still_on(&default, None, &listed, None));
     }
 
     /// AC-8's void rule: any built-in start without sound, or more than one headset start in
