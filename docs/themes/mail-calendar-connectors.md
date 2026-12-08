@@ -58,7 +58,7 @@ it is closed first, the one coordinator takes the install and the sitting.
   - **"Yes, say it plainly"**: the Privacy sentence (card #698) becomes, in full: "Calendar and
     mail content leaves this Mac only for your own language model provider, under your key,
     and only when you ask: for a summary, a draft or an answer to your question." It shows in
-    Settings → Privacy and on the Google sign-in sheet.
+    Settings → Privacy, the only place with that sentence; the Google sign-in sheet has no copy.
 - **Card #703**, on its default (not a click): shown to the owner on 8 December 2026 with no
   objection. A mail moved back to the inbox shows again in "waiting for you"; a Reply closed in
   HyperMe stays closed. To be built in 0.3.1.
