@@ -1606,7 +1606,8 @@ mod tests {
         let sheet = &view.sheets[0];
         assert!(sheet.client_saved);
         assert_eq!(sheet.client_id.as_deref(), Some("fake-id.apps.example"));
-        assert_eq!(sheet.features.len(), 3);
+        // Calendar only: mail is not offered while 0.3 is off (#667).
+        assert_eq!(sheet.features.len(), 1);
         assert!(view.pages[0].oauth);
         assert_eq!(view.pages[0].label, "work");
         assert_eq!(view.pages[0].features, ["calendar"]);

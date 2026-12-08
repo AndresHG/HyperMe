@@ -69,7 +69,8 @@ fn registry(create_draft: Option<&str>) -> Registry {
         tools: [("google".to_owned(), lists)].into(),
         ..Connectors::default()
     };
-    cs::registry(None, &connectors).unwrap()
+    // Mail is 0.3 (#667).
+    cs::registry(None, &connectors).unwrap().with_v0_3(true)
 }
 
 async fn world() -> (FakeMcp, RemoteServer) {

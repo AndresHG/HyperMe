@@ -205,7 +205,7 @@ fn status(state: ServerState, last_alert: Option<Date>) -> ServerStatus {
 /// AC-6, R-17 (spec 166, R-8): a server a background pull saved as "Needs your OK" waits, for
 /// every enabled account that reads it, with Review on the account's page; "Not allowed",
 /// "Blocked", a disabled account, a server switched off and a server this version does not read
-/// do not.
+/// do not. Mail is 0.3, so the switch is on (#667).
 #[test]
 fn connector_waits_come_from_saved_needs_your_ok_states() {
     let connectors = Connectors {
@@ -216,7 +216,7 @@ fn connector_waits_come_from_saved_needs_your_ok_states() {
         ],
         ..Connectors::default()
     };
-    let registry = cs::registry(None, &connectors).unwrap();
+    let registry = cs::registry(None, &connectors).unwrap().with_v0_3(true);
     let servers = MemoryServerStatus::default();
     let save = |account: &str, server: &str, s: ServerStatus| {
         servers.save(account, server, &s).unwrap();

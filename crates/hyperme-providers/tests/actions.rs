@@ -114,7 +114,9 @@ fn draft() -> serde_json::Value {
 #[tokio::test]
 async fn enter_creates_the_draft() {
     let (mcp, remote) = server().await;
-    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let registry = cs::registry(None, &Connectors::default())
+        .unwrap()
+        .with_v0_3(true); // mail is 0.3 (#667)
     let google = registry.get("google").unwrap();
     let enter = card(Decision::Enter);
     let result = run_action(
@@ -142,7 +144,9 @@ async fn enter_creates_the_draft() {
 #[tokio::test]
 async fn esc_leaves_nothing() {
     let (mcp, remote) = server().await;
-    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let registry = cs::registry(None, &Connectors::default())
+        .unwrap()
+        .with_v0_3(true); // mail is 0.3 (#667)
     let google = registry.get("google").unwrap();
     let result = run_action(
         &remote,

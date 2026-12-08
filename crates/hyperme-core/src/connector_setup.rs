@@ -31,7 +31,8 @@ pub struct Feature {
 /// wizard, GitHub's private repositories start off (#339).
 pub fn features(connector: &Connector) -> Vec<Feature> {
     let mut features = Vec::new();
-    for server in &connector.servers {
+    // A server this version does not offer has no switch (#667: mail while 0.3 is off).
+    for server in connector.servers.iter().filter(|server| server.offered) {
         // A new sign-in asks the implied features with the server, so its switch says so.
         let implied_label = server.implied.values().find_map(|e| e.label.as_ref());
         if let Some(label) = implied_label.or(server.label.as_ref()) {
@@ -406,17 +407,25 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
             })
         })
         .collect();
+    // G-3, R-21, R-18, R-19. Mail only with the 0.3 switch on, when HyperMe may read it (#667).
+    let (where_it_goes, kept) = if registry.v0_3() {
+        (
+            "Calendar and mail content leaves this Mac only for your own language model \
+             provider, under your key, when a briefing, a summary, a sync or a question needs it.",
+            "Events are kept from 1 day back to 7 days ahead and mail details (sender, subject, \
+             snippet) for 14 days, then deleted. Mail bodies are never kept on disk.",
+        )
+    } else {
+        (
+            "Calendar content leaves this Mac only for your own language model provider, under \
+             your key, when a briefing, a sync or a question needs it.",
+            "Events are kept from 1 day back to 7 days ahead, then deleted.",
+        )
+    };
     Privacy {
         accounts,
-        // G-3, R-21.
-        where_it_goes: "Calendar and mail content leaves this Mac only for your own language \
-                        model provider, under your key, when a briefing, a summary, a sync or a \
-                        question needs it."
-            .to_owned(),
-        // R-18, R-19.
-        kept: "Events are kept from 1 day back to 7 days ahead and mail details (sender, \
-               subject, snippet) for 14 days, then deleted. Mail bodies are never kept on disk."
-            .to_owned(),
+        where_it_goes: where_it_goes.to_owned(),
+        kept: kept.to_owned(),
         mail_requests: registry.v0_3().then(|| MAIL_REQUESTS.to_owned()),
     }
 }
