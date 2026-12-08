@@ -31,6 +31,10 @@ Not here: the tools a command calls on a connector
 - Choices: pick one of a fixed set with a confidence score, first for routing (approved
   6 December 2026, [spec 567](../../specs/567-choices/spec.md)).
 - HyperMe never does coding work itself ([deep-runs-agents.md](deep-runs-agents.md)).
+- Text typed in the bubble's ask box goes straight to Chat and the router is not called; only
+  text that starts with the name ("Hyper, …", the same check as dictation) runs as a command
+  (owner, 8 December 2026, [#617](https://github.com/AndresHG/hyperme/issues/617)). The Chat
+  page's own typed path and the mail chat still go through the router.
 
 ## Rules
 
@@ -41,6 +45,8 @@ Not here: the tools a command calls on a connector
   (`crates/hyperme-quality/sets/commands`); the numbers go to `docs/results/`.
 - One run of the command bench was noisy in 0.2 and needed a third, paced run, each on the
   owner's yes (`docs/results/2026-12-07-command-bench-slice2.md`). A lesson, not yet a rule.
+- One name check: typed text and dictation both decide "is this a command?" with
+  `hyperme_core::commands::route::route`; never a second parser (#617).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse
@@ -48,8 +54,6 @@ Not here: the tools a command calls on a connector
 
 ## Open questions
 
-- A question taken for a command in the sheet's ask box times out at 4 s and leaves no trace
-  ([#617](https://github.com/AndresHG/hyperme/issues/617)).
 - Routing through the provider's own choice feature waits for an owner answer and his feedback
   list ([#567](https://github.com/AndresHG/hyperme/issues/567)).
 - A saved config keeps its old keyword list, so new default keywords never reach existing users

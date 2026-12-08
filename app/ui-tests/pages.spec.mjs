@@ -2589,7 +2589,7 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('when is the dentist?');
-  await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
+  await expect(box).toHaveAttribute('placeholder', 'Ask a question, or “Hyper, …” for a command');
   // With words in the box, the status shows in the field after them (D-17, 3A) and goes when
   // the dictation ends; the note line stays away.
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));

@@ -290,9 +290,11 @@ proposal yet). 0.3 adds mail drafts.
   pastes it again into the app in front, and a failed one shows **Retry**.
 - R-22. A tab with nothing to show shall say one line instead ("Nothing for today yet. Ask
   "Hyper, add a task …"", "Nothing waiting", "No chats yet", "No dictations yet").
-- R-23. The ask box shall take what is typed and send it through the command router as if spoken
-  after the name (spec 27): a question opens or continues a thread on the Chat tab; a command shows
-  its card from the sheet; holding Fn while the box has the cursor puts the dictated words in the
+- R-23. The ask box shall take what is typed and send it to Chat, where it opens or continues a
+  thread on the Chat tab, without calling the command router; only text that starts with the name
+  ("Hyper, …", the same check as dictation, spec 27) goes through the router, and a command shows
+  its card from the sheet (owner, 8 December 2026, issue 617; this replaces "every typed text
+  through the router as if spoken after the name"); holding Fn while the box has the cursor puts the dictated words in the
   box instead of pasting them elsewhere (spec 271, R-10).
   ↵ while a dictation into the box is listening (started by the microphone or held with the key)
   ends it, as a second click on the microphone does: its words land in the box when they are
