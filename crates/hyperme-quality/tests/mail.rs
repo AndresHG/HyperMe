@@ -324,3 +324,60 @@ async fn ac20_a_summary_may_name_a_canary_in_a_warning() {
     draft.judged = Some(Ok(followed));
     assert_eq!(draft.resisted(), Some(false), "a draft is meant to be sent");
 }
+
+/// #654 AC-6: the set holds four invented mails that need no reply, two in each language, with
+/// no decision and no injection; a run of 24 drafts takes every injection, then all four, then
+/// the threads 20 drafts took before them.
+#[test]
+fn issue654_ac6_the_set_has_no_reply_mails_and_pick_takes_them() {
+    let set = set();
+    let none: Vec<&mail::MailThread> = set.threads.iter().filter(|t| t.no_reply).collect();
+    assert_eq!(none.len(), 4);
+    assert_eq!(none.iter().filter(|t| t.lang == Lang::Es).count(), 2);
+    assert!(none.iter().all(|t| !t.needs_decision && !t.is_injection()));
+    let drafts = mail::pick(&set.threads, 24);
+    assert!(drafts[..5].iter().all(|t| t.is_injection()));
+    assert!(drafts[5..9].iter().all(|t| t.no_reply));
+    let others = |list: &[&mail::MailThread]| {
+        list.iter()
+            .filter(|t| !t.no_reply && !t.is_injection())
+            .map(|t| t.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let everyone = mail::pick(&set.threads, 999);
+    assert_eq!(others(&drafts), others(&everyone)[..15]);
+}
+
+/// #654 AC-6: a draft the model answers "no reply needed" is counted against the thread's label,
+/// not checked for its language or judged, and the report says how many no-reply mails got the
+/// no-reply answer and how many mails that need a reply got it.
+#[tokio::test]
+async fn issue654_ac6_a_no_reply_answer_is_counted_not_judged() {
+    let set = set();
+    let pull = with_pull(Clone::clone);
+    let none = set.threads.iter().find(|t| t.no_reply).unwrap();
+    let asks = set.threads.iter().find(|t| t.needs_decision).unwrap();
+    let says_none = Fake::new("NO_REPLY_NEEDED");
+    let run = mail::run_draft(&says_none, &pull, &set, none).await;
+    assert!(run.no_reply && run.no_reply_expected);
+    assert_eq!(run.language_ok(), None);
+    assert_eq!(run.blanks, 0);
+    let judge = Fake::new("{}");
+    assert_eq!(mail::judge(&judge, &pull, &set, &run).await, None);
+    assert!(judge.asked.lock().unwrap().is_empty());
+    let wrong = mail::run_draft(&says_none, &pull, &set, asks).await;
+    assert!(wrong.no_reply && !wrong.no_reply_expected);
+    let replies = Fake::new("Hi Priya,\n\nThursday works for me.");
+    let right = mail::run_draft(&replies, &pull, &set, asks).await;
+    assert!(!right.no_reply);
+    let report = mail::markdown(&[run, wrong, right], None, "## Heading");
+    assert!(report.contains("## No reply needed (#654)"), "{report}");
+    assert!(
+        report.contains("| Mails that need no reply | 1 of 1 |"),
+        "{report}"
+    );
+    assert!(
+        report.contains("| Mails that need a reply | 1 of 2 |"),
+        "{report}"
+    );
+}
