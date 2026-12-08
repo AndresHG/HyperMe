@@ -129,6 +129,11 @@ link = "https://mail.google.com/mail/#all/{id}"
 body_tool = "get_thread"
 body_arg = "threadId"
 body_path = "messages.-1.plaintextBody"
+# Spec 381 R-21, issue 644 (owner, by button, 8 December 2026): when no cached thread matches a
+# summary's words, the same search_threads runs once with these arguments over the ones above:
+# every inbox tab, the last 14 days, and the user's words, which Gmail matches against sender,
+# subject and text. Read-only; nothing it answers is stored.
+search = { query = "in:inbox newer_than:14d {words}" }
 # Issue #608: an open Reply task whose thread this search did not return (older pages, or gone)
 # is read with get_thread and the thread read below, about once every 8.5 hours, a few per pull.
 # Drafts are left out. Any message in the inbox: it takes the real subject and stays open; every

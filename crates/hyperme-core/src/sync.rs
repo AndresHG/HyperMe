@@ -1288,6 +1288,44 @@ fn mail_meta(id: String, item: &Value, pull: &Pull, account: &str, now: UtcDateT
     }
 }
 
+/// Searches the mail service once for a summary's thread (spec 381 R-21; issue 644, AC-8): the
+/// pull's own search tool, with its arguments and `pull.search` over them, `{words}` filled with
+/// `words` (the user's words alone), each thread read with the pull's fields. Nothing is
+/// stored. No search and no call when the pull has none or there are no words.
+pub async fn search_mail<C: ToolCaller>(
+    caller: &C,
+    account: &str,
+    pull: &Pull,
+    words: &[String],
+    now: UtcDateTime,
+) -> Result<Vec<MailMeta>, SyncError> {
+    if pull.search.is_empty() || words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let said = words.join(" ");
+    let args: Map<String, Value> = pull
+        .args
+        .iter()
+        .chain(&pull.search)
+        .map(|(key, value)| {
+            let value = match value {
+                Value::String(text) => Value::String(text.replace("{words}", &said)),
+                other => other.clone(),
+            };
+            (key.clone(), value)
+        })
+        .collect();
+    let answer = caller
+        .call(&pull.server, &pull.tool, Value::Object(args))
+        .await?;
+    Ok(items(&answer, pull)?
+        .iter()
+        .filter_map(|item| {
+            text_at(item, &pull.fields, "id").map(|id| mail_meta(id, item, pull, account, now))
+        })
+        .collect())
+}
+
 /// The count of threads to answer for the morning card (R-26), from the cache only.
 pub fn threads_to_answer(store: &dyn MailStore, now: UtcDateTime) -> Result<usize, String> {
     Ok(waiting(store, now)?.len())

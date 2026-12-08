@@ -34,8 +34,9 @@ pub const LOOKBACK: Duration = Duration::days(14);
 pub const MAX_CHOICES: usize = 3;
 
 /// Words of the request that name no thread: "summarize the mail from", "resume el correo
-/// de", so the whole request names its thread when stage 3 gave no words.
-const FILLER: [&str; 33] = [
+/// de", "give me a summary of the email about" (issue 644), so the whole request names its
+/// thread when stage 3 gave no words.
+const FILLER: [&str; 38] = [
     "the",
     "a",
     "an",
@@ -68,13 +69,18 @@ const FILLER: [&str; 33] = [
     "summarise",
     "resume",
     "resumeme",
+    "resumen",
+    "hazme",
+    "summary",
+    "give",
+    "me",
     "please",
 ];
 
 /// What the finder found (R-21).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found<'a> {
-    /// "No mail from '<words>' in the last two weeks".
+    /// No cached thread matches.
     None,
     One(&'a MailMeta),
     /// A tie: the choices, newest first, at most [`MAX_CHOICES`].
@@ -89,9 +95,7 @@ pub enum Found<'a> {
 pub fn find<'a>(words: &str, threads: &'a [MailMeta], now: UtcDateTime) -> Found<'a> {
     let said: Vec<String> = folded_words(words)
         .into_iter()
-        .filter(|w| !FILLER.contains(&w.as_str()))
-        // "Alex's" splits into "alex" and "s": a lone letter names nothing; a digit may.
-        .filter(|w| w.chars().count() > 1 || w.chars().all(|c| c.is_ascii_digit()))
+        .filter(|w| names(w))
         .collect();
     if said.is_empty() {
         return Found::None;
@@ -123,12 +127,85 @@ pub fn find<'a>(words: &str, threads: &'a [MailMeta], now: UtcDateTime) -> Found
     }
 }
 
-/// The line when nothing matches (R-21).
-pub fn no_match_line(words: &str) -> String {
-    format!(
-        "No mail from \u{2018}{}\u{2019} in the last two weeks",
-        words.trim()
-    )
+/// Whether `folded`, one folded word of a request, may name a thread: not filler, and not a
+/// lone letter ("Alex's" splits into "alex" and "s"), though a digit may.
+fn names(folded: &str) -> bool {
+    !FILLER.contains(&folded)
+        && (folded.chars().count() > 1 || folded.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The words a mail search gets when nothing cached matches (issue 644, AC-8): the user's own
+/// words that [`find`] would match, lower case with their accents, and nothing else, so no
+/// filler and no search operator (`from:`, `-`, quotes; a lower-case "or" is a plain word).
+pub fn search_words(words: &str) -> Vec<String> {
+    words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .filter(|w| folded_words(w).iter().all(|f| names(f)))
+        .collect()
+}
+
+/// Where a summary's thread was found (R-21; issue 644, AC-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Located {
+    /// Nothing matches; `gmail`: the mail service was searched too.
+    None {
+        gmail: bool,
+    },
+    One(MailMeta),
+    /// The choices, newest first, at most [`MAX_CHOICES`].
+    Several(Vec<MailMeta>),
+}
+
+/// Finds the thread `words` name (R-21; issue 644, AC-8): first among `cached` with [`find`];
+/// when nothing there matches, once in the mail service with [`search_words`], through
+/// `search`, which answers `None` when it could not search. Its threads are taken as found
+/// there (sender, subject or text), newest first. Asks no model.
+pub async fn locate<F, Fut>(
+    words: &str,
+    cached: &[MailMeta],
+    now: UtcDateTime,
+    search: F,
+) -> Located
+where
+    F: FnOnce(Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = Option<Vec<MailMeta>>>,
+{
+    match find(words, cached, now) {
+        Found::One(thread) => return Located::One(thread.clone()),
+        Found::Several(threads) => {
+            return Located::Several(threads.into_iter().cloned().collect());
+        }
+        Found::None => {}
+    }
+    let said = search_words(words);
+    if said.is_empty() {
+        return Located::None { gmail: false };
+    }
+    let Some(mut found) = search(said).await else {
+        return Located::None { gmail: false };
+    };
+    found.sort_by_key(|t| std::cmp::Reverse(t.received_at));
+    found.truncate(MAX_CHOICES);
+    match found.len() {
+        0 => Located::None { gmail: true },
+        1 => Located::One(found.remove(0)),
+        _ => Located::Several(found),
+    }
+}
+
+/// The line when nothing matches (R-21; issue 644, AC-8, AC-10): what was searched, Gmail's
+/// inbox for two weeks, or only this Mac when Gmail could not be searched.
+pub fn no_match_line(words: &str, gmail: bool) -> String {
+    let words = words.trim();
+    if gmail {
+        format!("No mail matches \u{2018}{words}\u{2019} in your inbox in the last two weeks")
+    } else {
+        format!(
+            "No mail matches \u{2018}{words}\u{2019} on this Mac, and Gmail couldn\u{2019}t be searched"
+        )
+    }
 }
 
 /// A thread as the Chat list and the choice card name it: the sender (the address when it has

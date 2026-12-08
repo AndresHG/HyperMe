@@ -155,6 +155,11 @@ pub struct Pull {
     /// Mail: how the body tool reads a whole thread for a draft or a summary (spec 381 R-14),
     /// as data: the extra arguments, where the messages are and which fields are read.
     pub thread: Option<ThreadRead>,
+    /// Mail: the read-only search a summary runs in the mail service when no cached thread
+    /// matches (issue 644, AC-8): the pull's own tool, with these arguments over `args` and
+    /// `{words}` filled with the user's words. Empty: no such search.
+    #[serde(default)]
+    pub search: BTreeMap<String, Value>,
     /// Mail: an open mirrored task whose thread the search did not return is read now and then
     /// with the body tool and the thread read (issue #608): kept open with its real subject
     /// while any message has this label, closed otherwise. Without it, such tasks are left alone.
