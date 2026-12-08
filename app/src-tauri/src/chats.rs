@@ -670,6 +670,13 @@ impl Slot {
         }
     }
 
+    /// Whether `mine` still holds the slot: an answer that lost it writes nothing more (#596).
+    pub(crate) fn holds(&self, mine: &std::sync::Arc<tokio::sync::Notify>) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|c| std::sync::Arc::ptr_eq(c, mine))
+    }
+
     /// The answer holding `mine` ended: the slot is free, unless another took it since.
     pub(crate) fn done(&mut self, mine: &std::sync::Arc<tokio::sync::Notify>) {
         if self
@@ -692,20 +699,39 @@ fn slot() -> std::sync::MutexGuard<'static, Slot> {
 
 /// Holds the one answer slot for an answer whose first card `show` puts on screen, and only once
 /// it has shown (#582): a card refused because a key's card was replaced cancels no answer in
-/// flight, the newer card's own among them. `show` runs outside the slot's lock, since a card
-/// shown may cancel the answer it replaces.
-fn take_once_shown(
+/// flight, the newer card's own among them. `show` calls the hook it is given once the card has
+/// shown, under the lock that showed it (#596): a close that comes after it finds this answer in
+/// the slot, and the answer before it writes nothing more over the new card.
+fn take_when_shown(
     slot: &std::sync::Mutex<Slot>,
-    show: impl FnOnce() -> bool,
+    show: impl FnOnce(&mut dyn FnMut()) -> bool,
 ) -> Option<std::sync::Arc<tokio::sync::Notify>> {
-    if !show() {
-        return None;
-    }
-    Some(
-        slot.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take(),
-    )
+    let mut mine = None;
+    let shown = show(&mut || {
+        mine = Some(
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
+    });
+    mine.filter(|_| shown)
+}
+
+/// An update of the answer card, shown only while its answer `mine` still holds the slot,
+/// checked under the lock that shows it (#596). Returns whether `mine` held the slot then: a
+/// card closed or replaced cancels its answer under that lock, while "Open in Chat" takes the
+/// card away and lets the answer stream on.
+fn show_while_held(
+    app: &AppHandle,
+    card: crate::pill::Card,
+    mine: &std::sync::Arc<tokio::sync::Notify>,
+) -> bool {
+    let mut held = false;
+    crate::runtime::show_answer_update(app, card, || {
+        held = slot().holds(mine);
+        held
+    });
+    held
 }
 
 /// The answer card closed, or a dictation replaced it: an answer still streaming stops, kept
@@ -824,8 +850,8 @@ async fn stream_into_card(
     let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
     // The key's card is checked under the lock that shows the Thinking card, and the answer in
     // flight is cancelled only once it has shown (#582): a refused ⌘R changes nothing.
-    let Some(cancel) = take_once_shown(&IN_FLIGHT, || {
-        crate::runtime::show_question_card_for(app, card(AnswerState::Thinking), serial)
+    let Some(cancel) = take_when_shown(&IN_FLIGHT, |shown| {
+        crate::runtime::show_question_card_for(app, card(AnswerState::Thinking), serial, shown)
     }) else {
         return Err("No answer is showing".to_owned());
     };
@@ -849,15 +875,11 @@ async fn stream_into_card(
             kept.set();
             // The card learns its thread at once, so ⌘O opens it rather than the newest (spec
             // 391, R-29). The thread is known before the first word.
-            crate::runtime::show_question_card(app, card(AnswerState::Thinking), true);
+            let _ = show_while_held(app, card(AnswerState::Thinking), &cancel);
         },
         |piece| {
             text.push_str(piece);
-            crate::runtime::show_question_card(
-                app,
-                card(AnswerState::Streaming(text.clone())),
-                true,
-            );
+            let _ = show_while_held(app, card(AnswerState::Streaming(text.clone())), &cancel);
         },
     );
     // Closing the card, or another answer taking the slot, drops this one, which keeps the turn
@@ -870,7 +892,6 @@ async fn stream_into_card(
         }
     };
     guard.armed = false;
-    slot().done(&cancel);
     let (state, spoken) = match result {
         Ok((_, AnswerOutcome::Answered { text, .. })) => {
             (AnswerState::Done(text), Spoken::Answered)
@@ -883,9 +904,19 @@ async fn stream_into_card(
             let why = short_failure(&error.message);
             (AnswerState::Failed(why.clone()), Spoken::Failed(why))
         }
-        Err(message) => return Err(message),
+        Err(message) => {
+            slot().done(&cancel);
+            return Err(message);
+        }
     };
-    crate::runtime::show_question_card(app, card(state), true);
+    // Shown only while this answer holds the slot, then the slot is freed (#596). A card closed
+    // or replaced just as the answer came has cancelled it: the answer counts as stopped, so ⌘R
+    // never swaps the thread's answer after its card was closed.
+    let held = show_while_held(app, card(state), &cancel);
+    slot().done(&cancel);
+    if !held {
+        return Ok(Spoken::Cancelled);
+    }
     // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
     // thread, reads the finished turn.
     crate::home::refresh(app, &format!("chat/{}", shown.load(Ordering::Relaxed)));
@@ -1666,7 +1697,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|c| std::sync::Arc::ptr_eq(c, &newer))
         };
-        assert!(super::take_once_shown(&slot, || false).is_none());
+        assert!(super::take_when_shown(&slot, |_| false).is_none());
         assert!(holds_newer(), "a refused card leaves the slot alone");
         assert!(
             tokio::time::timeout(Duration::from_millis(10), newer.notified())
@@ -1674,8 +1705,9 @@ mod tests {
                 .is_err(),
             "the newer answer streams on"
         );
-        let mine = super::take_once_shown(&slot, || {
+        let mine = super::take_when_shown(&slot, |shown| {
             assert!(holds_newer(), "the card shows before the slot is taken");
+            shown();
             true
         });
         assert!(mine.is_some());
@@ -1686,6 +1718,66 @@ mod tests {
                 .is_ok(),
             "the answer before it was cancelled"
         );
+    }
+
+    /// #596: the answer slot is taken under the lock that shows the Thinking card, so a close
+    /// (Esc, a dictation's pill) that comes once that lock is released finds the new answer in
+    /// the slot and cancels it, not the one before; and from then on the old answer holds no
+    /// slot, so its updates and its Done card are refused.
+    #[tokio::test(start_paused = true)]
+    async fn the_slot_is_taken_under_the_lock_that_shows_the_card() {
+        // `card` stands for the panel's lock (`Shared`), the one every path takes first.
+        let (slot, card) = (Mutex::new(super::Slot::default()), Mutex::new(()));
+        let old = slot.lock().unwrap().take();
+        let mine = super::take_when_shown(&slot, |shown| {
+            let on_screen = card.lock().unwrap();
+            shown();
+            drop(on_screen);
+            // The card's lock is free: Esc closes the new card and cancels the answer in flight.
+            let _closing = card.lock().unwrap();
+            slot.lock().unwrap().cancel();
+            true
+        })
+        .expect("the card showed");
+        assert!(
+            !slot.lock().unwrap().holds(&old),
+            "the old answer's updates are refused"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), mine.notified())
+                .await
+                .is_ok(),
+            "the close cancelled the answer of the card it closed"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), old.notified())
+                .await
+                .is_ok(),
+            "the answer before it was cancelled when the card showed"
+        );
+    }
+
+    /// #596: the panel's side of the test above. `show_card_as` runs `shown` (the slot's take)
+    /// before its lock is released, and every path that closes or replaces an answer card cancels
+    /// its stream under that lock: no `cancel_answer` after it.
+    #[test]
+    fn the_slot_is_taken_and_cancelled_under_the_panels_lock() {
+        let runtime = include_str!("runtime.rs");
+        let body = |head: &str| {
+            let body = &runtime[runtime.find(head).expect(head)..];
+            &body[..body.find("\n}\n").expect("end of fn")]
+        };
+        let card = body("fn show_card_as(");
+        let unlocked = card.find("\n    };\n").expect("the lock's block ends");
+        assert!(card.find("shown();").expect("shown runs") < unlocked);
+        for head in ["fn show_card_as(", "fn show_when(", "fn hide_as("] {
+            let body = body(head);
+            let unlocked = body.find("\n    };\n").expect("the lock's block ends");
+            assert!(
+                !body[unlocked..].contains("cancel_answer"),
+                "{head} cancels after its lock"
+            );
+        }
     }
 
     /// Review of PR 338: ⌘↵ pastes only into the app the question came from, never with secure
