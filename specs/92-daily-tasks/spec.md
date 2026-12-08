@@ -140,6 +140,10 @@ EARS form. "The app" is HyperMe on macOS.
   morning card has shown today (a weekend, or before the card), items that arrived after the last
   look at Today are new, and with no look yet today, items that arrived after the day began (Day
   start). With a morning card, the later of the card and the last look still decides.
+  Amended 9 December 2026 (owner, 9 December 2026, picked "Fix in 0.3.0 overnight", #737): an
+  open task with neither a day nor a due date stays in Today after the day it arrived, until it is
+  done or dropped, in the last group, oldest first; it does not count roll-overs (R-13 and R-14
+  stay for dated tasks). Before this, it left Today the next day and was in no list.
 - R-22. Items that arrive during the day shall not produce a card or a sound. The only nudges in
   the day are the ones the PRD allows: a few minutes before a meeting (default 2 minutes), and
   when a task with a due time is due (default 10 minutes before).

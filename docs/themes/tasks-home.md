@@ -16,6 +16,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - HyperMe keeps its own task list and rolls unfinished items over; daily tasks and email come
   before meetings (owner, 26 November 2026, [PRD](../PRD.md) Q-6, D-1 to D-3). The evening
   summary is deferred ([spec 92](../../specs/92-daily-tasks/spec.md)).
+- An open task with neither a day nor a due date stays in Today after the day it arrived, until
+  done or dropped, in the last group, oldest first, with no roll-over count (owner, 9 December
+  2026, "Fix in 0.3.0 overnight"; [#737](https://github.com/AndresHG/hyperme/issues/737), spec 92
+  R-21 amended). Today's rule lives twice, in `belongs_to` and in the store's `WANTED` query:
+  change both together.
 - This project's own tickets live in GitHub Projects; task mirrors start with GitHub, then
   Linear.
 - Home and History approved 27 November 2026 ([spec 98](../../specs/98-home-window/spec.md));
