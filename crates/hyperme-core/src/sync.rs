@@ -1271,6 +1271,9 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             missing.retain(|(_, reference, _)| !in_inbox.contains(reference));
             let listed = looked - missing.len();
             let (mut read_count, mut removed) = (0_usize, 0_usize);
+            // A read that failed (refused, network, server): counted with its kind, so a read
+            // that can never run is not silent (issue #694 follow-up).
+            let (mut failed, mut read_error) = (0_usize, None);
             let mut left = missing.len().saturating_sub(MAIL_RECHECKS);
             // More than the cap: each pull starts further along, so none waits for good.
             missing.sort_by(|a, b| a.1.cmp(&b.1));
@@ -1358,7 +1361,9 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                         crate::tasks::Finish::Dropped
                     }
                     Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
-                    Err(_) => {
+                    Err(error) => {
+                        failed += 1;
+                        read_error = Some(error_kind(&error));
                         left += 1;
                         continue;
                     }
@@ -1378,14 +1383,16 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                         .map_err(|e| e.to_string())?;
                 }
             }
-            // Issue #694, AC-4: one line when it gave up on the list or removed something;
-            // counts and the reason only, never an id or anything from the mail.
-            if gave_up.is_some() || removed > 0 {
+            // Issue #694, AC-4: one line when it gave up on the list, removed something or a
+            // read failed; counts and kinds only, never an id or anything from the mail.
+            if gave_up.is_some() || removed > 0 || failed > 0 {
                 tracing::warn!(
                     looked,
                     listed,
                     read = read_count,
                     removed,
+                    failed,
+                    read_error = read_error.unwrap_or("no"),
                     left,
                     gave_up = gave_up.unwrap_or("no"),
                     "mail recheck"
