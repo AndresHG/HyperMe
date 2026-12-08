@@ -236,8 +236,10 @@ where
 }
 
 /// Searches every account in `accounts` at once with `words` (issue 644, AC-8): each its own
-/// caller and mail pull, all under one deadline `limit`, which stops while one of Gmail's
-/// approval cards in `cards` is open. A failure is logged by its kind alone (R-30).
+/// caller and mail pull, each under its own deadline `limit`, which stops while one of Gmail's
+/// approval cards in `cards` is open. The accounts that answered are used, so one that hangs
+/// hides no other's threads (issue 655); it failed only when every account failed. A failure
+/// is logged by its kind alone (R-30).
 pub async fn search_all<C: crate::sync::ToolCaller>(
     accounts: &[(String, C, &crate::registry::Pull)],
     words: &[String],
@@ -248,22 +250,24 @@ pub async fn search_all<C: crate::sync::ToolCaller>(
     if accounts.is_empty() || words.is_empty() {
         return Search::NotTried;
     }
-    let all = futures_util::future::join_all(accounts.iter().map(|(account, caller, pull)| {
-        crate::sync::search_mail(caller, account, pull, words, now)
-    }));
-    let Some(results) = crate::approval::within(limit, cards, all).await else {
-        tracing::warn!("mail search: deadline");
-        return Search::Failed;
-    };
+    let results = futures_util::future::join_all(accounts.iter().map(|(account, caller, pull)| {
+        crate::approval::within(
+            limit,
+            cards,
+            crate::sync::search_mail(caller, account, pull, words, now),
+        )
+    }))
+    .await;
     let mut found = Vec::new();
     let mut searched = false;
     for result in results {
         match result {
-            Ok(threads) => {
+            Some(Ok(threads)) => {
                 searched = true;
                 found.extend(threads);
             }
-            Err(_) => tracing::warn!("mail search: failed"),
+            Some(Err(_)) => tracing::warn!("mail search: failed"),
+            None => tracing::warn!("mail search: deadline"),
         }
     }
     if searched {
