@@ -44,6 +44,8 @@ Mail, the calendar page and Linear are in the code but stay off: they ship with 
 
 ### Changed
 
+- Connecting Google asks only for your calendar. Mail access is asked for with 0.3, when HyperMe
+  starts using it. An account you connected before keeps what it has; nothing is taken back (#667).
 - Custom MCP servers: tools that send or post now start switched off until you turn them on
   (#570).
 - Quitting asks before you lose a correction you have not saved in History (#375).
