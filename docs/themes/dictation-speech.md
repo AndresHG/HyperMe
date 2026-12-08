@@ -63,8 +63,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 - The microphone start is measured with `hyperme-quality mic-start` (spec 671, slice 0):
   numbers only, no audio kept, and no device names in the numbers file. `--as-dictation`
-  measures what a dictation would choose. The full run takes about 16 minutes; one round
-  (`--only headset`, 20 starts) about 1.5. A live run with the owner's headset needs his go, music
+  measures what a dictation would choose. The full run takes about 16 minutes;
+  `--only headset` about 13 (35 starts: 20 after 3 s pauses, 10 after 30 s, 5 after 90 s;
+  dry run on the 0.3.0 build, 8 December 2026). A live run with the owner's headset needs his go, music
   playing and the slot. The one prompt expected is the running session's own approval of the
   command, not a macOS microphone prompt; tell the coordinator before the run so it can alert him.
 - A change to the hotkey, capture, paste or the engine gets two independent critics and merges
