@@ -1149,45 +1149,45 @@ fn ac4a_the_jobs_never_build_a_model_request() {
         let server::McpSyncer { app: _, store: _ } = syncer;
     };
 
-    let production = |source: &'static str| source.split("#[cfg(test)]").next().unwrap();
-    let callers = [
-        ("chats.rs", production(include_str!("../chats.rs"))),
-        (
-            "mail_draft.rs",
-            production(include_str!("../mail_draft.rs")),
-        ),
-    ];
-    for (file, code) in callers {
-        assert!(code.contains("any::task_model("), "{file}");
+    // Read at run time from the repository, so no other crate's source is compiled in.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| {
+        std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    // The code before the file's tests; `tasks/mod.rs` and the job files are read whole.
+    let production = |path: &str| {
+        let source = read(path);
+        source.split("#[cfg(test)]").next().unwrap().to_owned()
+    };
+    for path in [
+        "app/src-tauri/src/chats.rs",
+        "app/src-tauri/src/mail_draft.rs",
+    ] {
+        assert!(production(path).contains("any::task_model("), "{path}");
     }
-    let jobs = [
-        ("tasks/mod.rs", include_str!("mod.rs")),
-        ("tasks/runner.rs", include_str!("runner.rs")),
-        ("tasks/server.rs", production(include_str!("server.rs"))),
-        ("tasks/today.rs", include_str!("today.rs")),
-        ("tasks/nudges.rs", include_str!("nudges.rs")),
-        ("runtime.rs", production(include_str!("../runtime.rs"))),
-        ("pill.rs", production(include_str!("../pill.rs"))),
-        ("home.rs", production(include_str!("../home.rs"))),
-        ("calendar.rs", production(include_str!("../calendar.rs"))),
-        (
-            "core sync.rs",
-            production(include_str!("../../../../crates/hyperme-core/src/sync.rs")),
-        ),
-        (
-            "core scheduler.rs",
-            production(include_str!(
-                "../../../../crates/hyperme-core/src/scheduler.rs"
-            )),
-        ),
-        (
-            "core brief.rs",
-            production(include_str!("../../../../crates/hyperme-core/src/brief.rs")),
-        ),
+    let whole = [
+        "app/src-tauri/src/tasks/mod.rs",
+        "app/src-tauri/src/tasks/runner.rs",
+        "app/src-tauri/src/tasks/today.rs",
+        "app/src-tauri/src/tasks/nudges.rs",
     ];
-    for (file, code) in jobs {
+    let before_tests = [
+        "app/src-tauri/src/tasks/server.rs",
+        "app/src-tauri/src/runtime.rs",
+        "app/src-tauri/src/pill.rs",
+        "app/src-tauri/src/home.rs",
+        "app/src-tauri/src/calendar.rs",
+        "crates/hyperme-core/src/sync.rs",
+        "crates/hyperme-core/src/scheduler.rs",
+        "crates/hyperme-core/src/brief.rs",
+    ];
+    let jobs = whole
+        .iter()
+        .map(|path| (path, read(path)))
+        .chain(before_tests.iter().map(|path| (path, production(path))));
+    for (path, code) in jobs {
         for builder in ["task_model(", "AnswerModel", "llm::"] {
-            assert!(!code.contains(builder), "{file} names {builder}");
+            assert!(!code.contains(builder), "{path} names {builder}");
         }
     }
 }
