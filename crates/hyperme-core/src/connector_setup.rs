@@ -151,14 +151,18 @@ pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<(String, St
         .collect()
 }
 
-/// The switches the sheet opens with from a `missing` line: the account's own, then each
-/// feature it is missing (#668: mail ticked). The plain "Sign in again" keeps `features_on`.
-pub fn sign_in_again(connector: &Connector, account: &AccountEntry) -> Vec<String> {
+/// The switches the sheet opens with from the `missing` line of `feature`: the account's own,
+/// plus `feature` when it is a server with a switch of its own (#668: the mail line ticks mail).
+/// An implied feature has no switch; `sign_in_features` adds it when its server is on. Optional
+/// switches such as drafts stay as saved. The plain "Sign in again" keeps `features_on`.
+pub fn features_for_missing(
+    connector: &Connector,
+    account: &AccountEntry,
+    feature: &str,
+) -> Vec<String> {
     let mut features = features_on(connector, account);
-    for (id, _) in missing(connector, account) {
-        if !features.contains(&id) {
-            features.push(id);
-        }
+    if !feature.contains('.') && !features.iter().any(|f| f == feature) {
+        features.push(feature.to_owned());
     }
     features
 }

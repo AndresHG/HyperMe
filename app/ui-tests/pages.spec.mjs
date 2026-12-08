@@ -4551,8 +4551,7 @@ function googleView(on) {
     approvals: [], disconnect_note: null, tickets: false, default_repo: '', repos: [], destination_label: null,
     default_destination: '', destinations: [],
     default_events: on ? { label: 'Default for events', on: true } : null,
-    sign_in_lines: on ? ['Sign in again to let Hyper add events'] : [],
-    sign_in_features: on ? ['calendar', 'gmail', 'calendar.events_write'] : ['calendar', 'gmail'],
+    sign_in_lines: on ? [{ line: 'Sign in again to let Hyper add events', features: ['calendar', 'gmail'] }] : [],
     tools: [
       { name: 'list_events', access: 'read', default: 'read' },
       { name: 'create_event', access: 'ask', default: 'ask' },
@@ -4633,21 +4632,28 @@ for (const on of [true, false]) {
   });
 }
 // #668 AC-1, AC-4: an account connected without mail shows "Sign in again to let Hyper read your
-// mail"; its Sign in opens the sheet with mail ticked, while "Sign in again" keeps the saved
-// switches. Rust decides the line and the switches; the page only uses them. Invented account.
+// mail"; its Sign in opens the sheet with mail ticked, while the add-events line and "Sign in
+// again" keep the saved switches (review of PR 685). Rust decides the lines and their switches;
+// the page only uses them. Invented account.
 test('connector-google-mail-line', async ({ page }) => {
   const view = googleView(true);
   Object.assign(view.pages[0], {
-    features: ['calendar', 'calendar.events_write'],
-    sign_in_lines: ['Sign in again to let Hyper read your mail'],
-    sign_in_features: ['calendar', 'calendar.events_write', 'gmail'],
+    features: ['calendar'],
+    sign_in_lines: [
+      { line: 'Sign in again to let Hyper add events', features: ['calendar'] },
+      { line: 'Sign in again to let Hyper read your mail', features: ['calendar', 'gmail'] },
+    ],
   });
   await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
   await open(page, 'home.html#home');
-  for (const [button, mail] of [['Sign in', true], ['Sign in again', false]]) {
+  for (const [where, button, mail] of [
+    ['Sign in again to let Hyper read your mail', 'Sign in', true],
+    ['Sign in again to let Hyper add events', 'Sign in', false],
+    [null, 'Sign in again', false],
+  ]) {
     await page.evaluate(() => window.openSettings('connectors/google:work'));
     const account = page.locator('#connectors');
-    const line = button === 'Sign in' ? account.locator('.row', { hasText: 'Sign in again to let Hyper read your mail' }) : account;
+    const line = where ? account.locator('.row', { hasText: where }) : account;
     await line.getByRole('button', { name: button, exact: true }).click();
     const dialog = page.locator('#connectors-oauth');
     await expect(dialog).toContainText('Step 2 of 2');

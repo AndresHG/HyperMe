@@ -1354,14 +1354,10 @@ export type ConnectorPage_Deserialize = {
 	default_events?: DefaultSwitch | null,
 	/**
 	 *  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33),
-	 *  and "Sign in again to let Hyper read your mail" for one without mail (#668).
+	 *  and "Sign in again to let Hyper read your mail" for one without mail (#668), each with
+	 *  the switches its sheet opens with.
 	 */
-	sign_in_lines: string[],
-	/**
-	 *  The switches the sheet opens with from a sign-in line: `features` plus what the account
-	 *  is missing, so mail is ticked (#668).
-	 */
-	sign_in_features: string[],
+	sign_in_lines: SignInLine[],
 };
 
 /**  One account's or custom server's page. */
@@ -1414,14 +1410,10 @@ export type ConnectorPage_Serialize = {
 	default_events: DefaultSwitch | null,
 	/**
 	 *  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33),
-	 *  and "Sign in again to let Hyper read your mail" for one without mail (#668).
+	 *  and "Sign in again to let Hyper read your mail" for one without mail (#668), each with
+	 *  the switches its sheet opens with.
 	 */
-	sign_in_lines: string[],
-	/**
-	 *  The switches the sheet opens with from a sign-in line: `features` plus what the account
-	 *  is missing, so mail is ticked (#668).
-	 */
-	sign_in_features: string[],
+	sign_in_lines: SignInLine[],
 };
 
 /**  One row of the list page or of Setup check. */
@@ -3003,6 +2995,15 @@ export type SignInError_Serialize = {
 	message: string,
 	testing: boolean,
 	fix_url: string | null,
+};
+
+/**
+ *  One account row line asking for a new sign-in, and the switches its sheet opens with: the
+ *  saved ones, plus mail for the mail line (#668).
+ */
+export type SignInLine = {
+	line: string,
+	features: string[],
 };
 
 /**  What a finished sign-in shows (the sheet's Done step). */

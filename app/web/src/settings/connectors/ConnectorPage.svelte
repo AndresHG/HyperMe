@@ -147,10 +147,10 @@
   <!-- Spec 232 R-33: an older account may read events but not add them until it signs in again;
        #668: one connected without mail may not read it. The line's sheet opens with what is
        missing ticked; the app never asks on its own. -->
-  {#each page.sign_in_lines as line (line)}
+  {#each page.sign_in_lines as line (line.line)}
     <div class="row" data-words="sign in again add events calendar write read mail">
-      <div class="what">{line}<small>Google adds the new access only with a new sign-in.</small></div>
-      <button onclick={() => onsignin(page.sign_in_features)}>Sign in</button>
+      <div class="what">{line.line}<small>Google adds the new access only with a new sign-in.</small></div>
+      <button onclick={() => onsignin(line.features)}>Sign in</button>
     </div>
   {/each}
   <!-- Spec 232 R-26: events said with no calendar named go to this account. -->

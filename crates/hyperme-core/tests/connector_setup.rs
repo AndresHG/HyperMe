@@ -427,8 +427,7 @@ fn an_account_that_may_read_mail_gets_no_mail_line() {
     );
 }
 
-/// #668 AC-3: with 0.3 off, mail is not offered, so no account shows the mail line, and the
-/// line's sheet would keep the saved switches.
+/// #668 AC-3: with 0.3 off, mail is not offered, so no account shows the mail line.
 #[test]
 fn with_0_3_off_no_account_is_offered_mail() {
     let registry = cs::registry(None, &Connectors::default()).unwrap();
@@ -443,29 +442,25 @@ fn with_0_3_off_no_account_is_offered_mail() {
             "{:?}",
             account.features
         );
-        assert_eq!(setup::sign_in_again(google, &account), account.features);
     }
 }
 
-/// #668 AC-4: the line's sheet opens with the saved switches and mail ticked; a 0.1 account
-/// that may read mail keeps its switches, plus only adding events (its own line, R-33).
+/// #668 AC-4: the mail line's sheet opens with the saved switches and mail ticked, drafts left
+/// as saved; the add-events line's sheet keeps the saved switches, never mail (the write scope
+/// has no switch and comes with the calendar).
 #[test]
-fn signing_in_from_the_mail_line_ticks_mail() {
+fn only_the_mail_line_ticks_mail() {
     let registry = cs::registry(None, &Connectors::default())
         .unwrap()
         .with_v0_3(true);
     let google = registry.get("google").unwrap();
-    let calendar_only = google_account(
-        &["calendar", "calendar.events_write"],
-        Some(&[CALENDAR_READ[0], CALENDAR_READ[1], CALENDAR_WRITE]),
+    let calendar_only = google_account(&["calendar"], None);
+    assert_eq!(
+        setup::features_for_missing(google, &calendar_only, "gmail"),
+        ["calendar", "gmail"]
     );
     assert_eq!(
-        setup::sign_in_again(google, &calendar_only),
-        ["calendar", "calendar.events_write", "gmail"]
-    );
-    let from_0_1 = google_account(&["calendar", "gmail"], None);
-    assert_eq!(
-        setup::sign_in_again(google, &from_0_1),
-        ["calendar", "gmail", "calendar.events_write"]
+        setup::features_for_missing(google, &calendar_only, "calendar.events_write"),
+        ["calendar"]
     );
 }
