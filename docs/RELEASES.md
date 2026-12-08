@@ -23,7 +23,7 @@ In conversation, "version 3" means 0.3.
 | Version | Phase | Features | Gate (from ROADMAP.md) | Target |
 | --- | --- | --- | --- | --- |
 | **0.1** | 1 and 2 | Dictation as good as Wispr Flow: hold or hands-free, cleanup levels, personal dictionary with Wispr Flow import, provider settings with any key or a local server, Home and History, local traces and **Report a problem**, in-app updates; tone per app (#219), microphone handling (#221); samples: correct a dictation in History and keep it, with its audio, as ground truth for the quality harness (#267, owner, 28 November 2026); History in day cards with the whole text, Play, Copy and Correct on hover and details in a sheet (V0.1 polish, owner, 28 November 2026; Send feedback is Later, #295). First public release | Edits per 100 characters at or below Wispr Flow's 11.6, internal names right, a week of daily use | **Done: 0.1.0 released 3 December 2026.** The owner closed the version on his daily use; the open live checks, five small bugs and PR 378 moved to 0.2 (owner, 3 December 2026) |
-| **0.2** | 3 and 4 (tasks) | Voice commands and the to-do list: one key for dictation, questions and commands; "Hyper, remind me to …"; the task list with dependencies, the morning card and nudges, with calendar events; voice edits of selected text; answers in a card; GitHub tickets; Home sidebar: Commands, the commands run and what the agent did (#231); Insights, usage stats modeled on Wispr Flow's plus commands run and tasks done (#235, needs a spec first) | Commands and the to-do list every day for two weeks | late January 2027 |
+| **0.2** | 3 and 4 (tasks) | Voice commands and the to-do list: one key for dictation, questions and commands; "Hyper, remind me to …"; the task list with dependencies, the morning card and nudges, with calendar events (the calendar page and events moved to 0.3); voice edits of selected text; answers in a card; GitHub tickets; Home sidebar: Commands, the commands run and what the agent did (#231); Insights, usage stats modeled on Wispr Flow's plus commands run and tasks done (#235, needs a spec first) | Commands and the to-do list every day for two weeks | **Done: closed by the owner on 8 December 2026 for release 0.2.0.** He closed the version on his daily use, as with 0.1; the two weeks of use were skipped. The Google sign-in watch (#119), the late Bluetooth microphone start (#645, first) and the rest of the 0.2.1 milestone follow in 0.2.1 (owner, 8 December 2026) |
 | **0.3** | 4 (email) | Email: Google mail triage, draft-only replies, approvals from connector servers; Home sidebar: Calendar with list and board views (#232); Linear as a tracker with sign-in (decided 29 November 2026); people-data hooks for the later people work (#353). Research on cleaning text while the user speaks (#220) moved to Later (owner, 7 December 2026: "0.3 stays about email and calendar. The research is done in a later version, with the speed pass.") | A week of daily mail drafts | late February 2027 |
 | **0.4** | 5 | Meetings: on-device live transcript, "Transcribe?" on a call, notes to proposed tickets, the Meetings page; deep runs: a reply draft, call summary or Chat question handed to the user's own Claude Code or Codex, read-only, result back behind Enter (decided 2 December 2026) | Tickets from a real meeting accepted with few edits | April 2027 |
 | **1.0** | | The four above, stable | A month with no breaking change | after 0.4 |
@@ -46,11 +46,11 @@ gantt
   Samples, corrections as ground truth :done, a4, 2026-11-28, 2026-11-29
   0.1.0 released :milestone, done, 2026-12-03, 0d
   section 0.2 Commands and to-do list
-  One key routes, commands, GitHub tickets :b1, 2026-12-15, 2027-01-20
-  To-do list, morning card, nudges, calendar :b2, 2026-11-26, 2027-01-27
-  Voice edits, answers card :b3, 2026-12-22, 2027-01-27
-  Home sidebar, Commands and Insights :b4, 2027-01-05, 2027-01-27
-  0.2.0 release :milestone, 2027-01-28, 0d
+  One key routes, commands, GitHub tickets :done, b1, 2026-11-28, 2026-12-08
+  To-do list, morning card, nudges :done, b2, 2026-11-26, 2026-12-08
+  Voice edits, answers card :done, b3, 2026-11-27, 2026-12-08
+  Home sidebar, Commands and Insights :done, b4, 2026-11-29, 2026-12-08
+  0.2.0 release :milestone, done, 2026-12-08, 0d
   section 0.3 Email
   Mail triage, draft replies, approvals :c1, 2026-11-27, 2027-02-24
   Home sidebar, Calendar list and board :c2, 2027-02-01, 2027-02-24
