@@ -1,5 +1,7 @@
 # Linear as a tracker, with "Sign in with Linear"
 
+> **Retired 8 December 2026 (#675):** the 0.3 preview switch is gone and 0.3 is the default. The requirements about the switch (spec 382 R-1 and the like: anything "behind the 0.3 switch", "with 0.3 off") no longer apply; the rest stands.
+
 **Status:** approved by the owner, 2 December 2026, in the 0.3 coordinator session ("Approve"), after his answers to L-1 to L-4, the GitHub similar-issues answer and the coordinator's clean-context review.
 **Issue:** [#382](https://github.com/AndresHG/hyperme/issues/382). **Size:** L (a new way to sign
 in, and the ticket command and issue mirrors made tracker-generic). **Version:** 0.3, behind the

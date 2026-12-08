@@ -54,7 +54,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   preview, and the commands that ship in 0.2 (approved 28 November 2026)
 - `specs/381-mail-triage/`: draft 0.3 spec for mail: threads waiting for you newest first with
   Reply (opens Gmail) and Draft (a draft-only reply after a preview), summaries of one thread in
-  Chat, behind the 0.3 preview switch (approved by the owner, 2 December 2026)
+  Chat (approved by the owner, 2 December 2026; the 0.3 preview switch was removed by #675)
 - `specs/271-chat/` and `specs/235-insights/`: 0.2 specs for the Chat and Insights pages of Home, with
   slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
   page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
