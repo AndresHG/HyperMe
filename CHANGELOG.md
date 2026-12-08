@@ -8,18 +8,19 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [0.3.0] - not yet released
 
-HyperMe now helps with your mail and your calendar. Home shows the mail waiting for your answer,
-newest first: **Reply** opens the thread in Gmail, and **Draft** writes a reply you read before it
-is saved as a Gmail draft. HyperMe never sends mail. Ask Hyper about one thread in Chat, see your
-week in Home's **Calendar**, add an event by voice behind a preview card, and file tickets in
-Linear as well as GitHub. Mail and calendar content goes only to your own model provider, and only
-when you ask.
+HyperMe now helps with your mail and your calendar. The morning card lists the mail waiting for
+your answer, newest first, and each one is a Reply task in Home's Today: **Reply** opens the thread
+in Gmail, and **Draft** writes a reply you read before it is saved as a Gmail draft. HyperMe never
+sends mail from your Google account. Ask Hyper about one thread in Chat, see your week in Home's
+**Calendar**, add an event by voice behind a preview card, and file tickets in Linear as well as
+GitHub. Mail and calendar content goes only to your own model provider, and only when you ask.
 
 ### Added
 
-- Mail waiting for you, in Home and on the morning card, from your Google account: threads that
-  wait on your answer, newest first, with **Reply** (opens Gmail) and **Draft** (a draft-only
-  reply after a preview). A mail that asks nothing gets "This mail needs no reply" (spec 381).
+- Mail waiting for you, from your Google account: threads that wait on your answer, newest first
+  on the morning card and as Reply tasks in Home's Today, with **Reply** (opens Gmail) and
+  **Draft** (a draft-only reply after a preview). A mail that asks nothing gets "This mail needs
+  no reply" (spec 381).
 - Summaries of one mail thread, and questions about it, in Chat (spec 381).
 - **Calendar** in Home, with week and day views, and calendar events by voice behind a preview
   card (spec 232).
@@ -34,10 +35,11 @@ when you ask.
 
 - A mail you close in HyperMe leaves "waiting for you", the morning card and "what's on today",
   and comes back only when someone writes in the thread again (#697).
-- Mail archived or deleted in Gmail leaves "waiting for you" at the next sync, even on a busy
-  inbox (#694).
+- Mail archived or deleted in Gmail leaves "waiting for you", even on a busy inbox; after a large
+  clean-up it can take a few syncs (#694).
 - With Bluetooth headphones, HyperMe listens with the Mac's microphone, so the first word is no
-  longer cut and your music keeps its quality. A switch in Settings → General turns it off (#645).
+  longer cut and your music keeps its quality, unless you picked the headset yourself or the lid is
+  closed. A switch in Settings → General turns it off (#645).
 - The quick sheet's ask box sends typed text straight to Chat; "Hyper, …" still runs a command
   (#617).
 - When a ticket's card opens, the similar-issue search sends the ticket's title words to the
