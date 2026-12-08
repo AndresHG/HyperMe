@@ -7,7 +7,9 @@
 //! own code paths (`draft::prepare` under the Draft's root span, `mail_draft::write_draft` and
 //! `said_after`, `chats::run_turn`, the command
 //! log rows of `voice_commands::log_row`) with the real trace store, command log, warnings file
-//! and timing log in a temporary folder. Then every file is read back byte by byte, and a Report
+//! and timing log in a temporary folder. Issue 644 adds a summary typed in Chat whose thread
+//! the Gmail search found (`sync::search_mail`, its answer holding the body marker in its
+//! snippet), its turn and its row. Then every file is read back byte by byte, and a Report
 //! a problem bundle is built from them, and no marker may be there.
 //!
 //! The timing log writes only pasted dictations, so a Draft or a summary leaves it empty by
@@ -197,6 +199,21 @@ fn setup(model: &Model) -> Result<Setup<&Model>, String> {
         deadline: Duration::from_secs(6),
         idle: Duration::from_secs(6),
     })
+}
+
+/// Gmail's `search_threads` for a summary typed in Chat (issue 644, AC-8): one thread, the body
+/// marker in its snippet and the subject marker in its subject; it keeps the arguments it got.
+struct Search(Mutex<Vec<Value>>);
+
+impl ToolCaller for Search {
+    async fn call(&self, _: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
+        assert_eq!(tool, "search_threads");
+        self.0.lock().unwrap().push(args);
+        Ok(json!({"threads": [{"id": "t-1042", "messages": [{
+            "subject": format!("Invoice {SUBJECT}"), "sender": "Alex Rivera <alex@example.test>",
+            "snippet": format!("The code is {BODY}-4471"), "internalDate": "1764900000000",
+            "labelIds": ["INBOX", "CATEGORY_UPDATES"]}]}]}))
+    }
 }
 
 /// A summary's or follow-up's turn about the thread, read through `gmail` as the app reads it.
@@ -462,6 +479,53 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
     .await
     .unwrap();
 
+    // Issue 644 (AC-6, AC-8): a summary typed in Chat, its thread not on this Mac, so found by
+    // the Gmail search with the words alone, then summarized in a new thread tied to it.
+    let typed = "resume el correo sobre la factura";
+    let search = Search(Mutex::new(Vec::new()));
+    let words = hyperme_core::mail::summary::search_words(typed);
+    let found = hyperme_core::sync::search_mail(
+        &search,
+        "google:personal",
+        &mail_pull(),
+        &words,
+        time::macros::datetime!(2026-12-05 09:00 UTC).into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.len(), 1);
+    let sent = search.0.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one search");
+    assert_eq!(sent[0]["query"], "in:inbox newer_than:14d factura");
+    let typed_summary = answers(&format!("Alex sends the invoice; {SUMMARY} noted."));
+    let (typed_thread, _) = crate::chats::run_turn(
+        history,
+        || setup(&typed_summary),
+        None,
+        None,
+        typed,
+        None,
+        &NoTools,
+        Some(mail_turn(Kind::Summary, true, &Gmail::Reads)),
+        |_| {},
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(
+        history
+            .lock()
+            .unwrap()
+            .mail_ref(typed_thread)
+            .unwrap()
+            .is_some(),
+        "AC-1: the typed summary's thread is tied to the mail"
+    );
+    let mut said = summary_said(vec!["Typed in Chat".to_owned(), "Summary shown".to_owned()]);
+    said.words = typed.to_owned();
+    said.text = typed.to_owned();
+    log(End::Done, &said);
+
     // A summary whose read fails, and one whose model fails.
     for (read, model) in [(Gmail::Fails, answers("unused")), (Gmail::Reads, failing())] {
         let (_, outcome) = crate::chats::run_turn(
@@ -631,7 +695,7 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
             i64::MAX,
         )
         .unwrap();
-    assert_eq!(rows.len(), 7, "one row per command");
+    assert_eq!(rows.len(), 8, "one row per command");
     for row in &rows {
         let text = format!("{row:?}");
         assert_none(
@@ -645,6 +709,10 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
     }
     let said: Vec<_> = rows.iter().filter_map(|r| r.said.as_deref()).collect();
     assert!(said.contains(&"Draft") && said.contains(&"summarize the mail from Alex"));
+    assert!(
+        said.contains(&"resume el correo sobre la factura"),
+        "issue 644"
+    );
 
     // The traces: the Draft's and the summary's read, answer, tokens and outcome (R-33), and no
     // mail word or subject in any of them.
@@ -692,7 +760,7 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
         .iter()
         .filter(|t| t.spans[0].name == "question")
         .collect();
-    assert_eq!(questions.len(), 4, "{text}");
+    assert_eq!(questions.len(), 5, "{text}");
     assert!(
         questions
             .iter()

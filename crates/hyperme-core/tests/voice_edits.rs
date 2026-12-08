@@ -1412,6 +1412,9 @@ async fn spec381_mail_rows_win_over_an_edit_with_nothing_selected() {
     for said in [
         "Hyper, summarize the mail from Alex",
         "Hyper, resume el correo de Álex",
+        // Issue 644 AC-9: the topic phrasings, spoken.
+        "Hyper, summarize the email about the invoice",
+        "Hyper, resume el correo sobre la factura",
     ] {
         let log = Log::new();
         let mut h = engine(&log, said, mail(&log, true, false));
@@ -1497,17 +1500,28 @@ async fn spec381_mail_rows_win_over_an_edit_with_nothing_selected() {
         );
     }
 
-    // Without the name, the words are a dictation: pasted, never a command.
-    let log = Log::new();
-    let mut h = engine(&log, "summarize the mail from Alex", mail(&log, true, true));
-    dictate(&h).await;
-    h.until(&Status::Done {
-        raw: false,
-        via: None,
-    })
-    .await;
-    assert!(position(&log, "command: ").is_none(), "{:?}", log.entries());
-    assert_eq!(log.pasted(), ["Cleaned dictation."]);
+    // Without the name, the words are a dictation: pasted, never a command. Issue 644 AC-9: a
+    // dictated sentence about a mail on a topic too.
+    for said in [
+        "summarize the mail from Alex",
+        "resume el correo sobre la factura",
+        "I read the email about the invoice yesterday",
+    ] {
+        let log = Log::new();
+        let mut h = engine(&log, said, mail(&log, true, true));
+        dictate(&h).await;
+        h.until(&Status::Done {
+            raw: false,
+            via: None,
+        })
+        .await;
+        assert!(
+            position(&log, "command: ").is_none(),
+            "{said}: {:?}",
+            log.entries()
+        );
+        assert_eq!(log.pasted(), ["Cleaned dictation."], "{said}");
+    }
 
     // With text selected, the summary's words are an edit too, in both languages.
     for said in [
