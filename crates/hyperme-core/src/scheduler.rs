@@ -201,17 +201,22 @@ pub fn builtin_jobs(tasks: &config::Tasks) -> Vec<Job> {
     vec![rollover, morning]
 }
 
-/// The job table at launch: each built-in job takes its kind, schedule and catch-up from the
-/// config and keeps its stored state; jobs the user added are kept as stored.
+/// The job table at launch: each built-in job is the one this version builds (kind, schedule,
+/// catch-up and the tools it may call) with only its stored state kept: on or off, the last
+/// run and its failures. Jobs the user added are kept as stored. A sync job saved before its
+/// pull gained a read tool gets that tool (issue #694 follow-up: a row saved before #608 kept
+/// only `search_threads`, so the mail recheck could never read a thread).
 pub fn seed(stored: Vec<Job>, builtin: Vec<Job>) -> Vec<Job> {
     let mut jobs: Vec<Job> = builtin
         .into_iter()
         .map(|b| match stored.iter().find(|s| s.name == b.name) {
             Some(s) => Job {
-                kind: b.kind,
-                schedule: b.schedule,
-                catch_up: b.catch_up,
-                ..s.clone()
+                enabled: s.enabled,
+                last_run: s.last_run,
+                last_status: s.last_status.clone(),
+                fails_today: s.fails_today,
+                fails_day: s.fails_day,
+                ..b
             },
             None => b,
         })
