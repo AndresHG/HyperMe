@@ -54,6 +54,8 @@ Not here: the tools a command calls on a connector
 
 ## Open questions
 
+- That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known
+  (owner's 0.3.0 sitting, 9 December 2026). It waits for the owner's feedback round.
 - Routing through the provider's own choice feature waits for an owner answer and his feedback
   list ([#567](https://github.com/AndresHG/hyperme/issues/567)).
 - A saved config keeps its old keyword list, so new default keywords never reach existing users
