@@ -15,7 +15,6 @@ pub mod draft;
 pub mod summary;
 
 use crate::chat::{AnswerEvent, AnswerModel, Earlier, Message};
-use crate::config::Config;
 use crate::registry::{Pull, Registry};
 use crate::sync::{Fence, ThreadMessage};
 use crate::traits::{Error, ErrorKind};
@@ -25,16 +24,8 @@ const MAIL: &str = "mail";
 /// The data wrapper kind for the earlier turns and the last draft.
 const TURNS: &str = "turns";
 
-/// The mail pull of `connector` that can read a whole thread, only while the 0.3 preview switch
-/// is on: with it off there is no thread reader and nothing reads mail for a model (0.3 plan).
-pub fn thread_reader<'a>(
-    registry: &'a Registry,
-    config: &Config,
-    connector: &str,
-) -> Option<&'a Pull> {
-    if !crate::preview::v0_3(config) {
-        return None;
-    }
+/// The mail pull of `connector` that can read a whole thread.
+pub fn thread_reader<'a>(registry: &'a Registry, connector: &str) -> Option<&'a Pull> {
     registry
         .get(connector)?
         .pulls

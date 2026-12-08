@@ -81,7 +81,7 @@ impl Commands {
     pub fn from_config(config: &Config, handler: Arc<dyn CommandHandler>) -> Commands {
         Commands {
             handler,
-            table: KeywordTable::new(&super::keywords::rows(config)),
+            table: KeywordTable::new(&config.commands.keywords),
         }
     }
 
@@ -91,8 +91,7 @@ impl Commands {
     /// asks only when the app said nothing is selected (a `Route::Command`); a copy that found
     /// nothing still says "Select text first". A draft's words ("make it shorter") are also an
     /// edit's, so they win only when `proved_empty`, not in a secure field (security review of
-    /// PR 521). The rows exist only with the 0.3 switch on, so with it off nothing changes
-    /// (spec 151).
+    /// PR 521).
     pub fn wins_over_edit(&self, text: &str, proved_empty: bool) -> bool {
         let rows = self.table.rows_said(text);
         rows.contains(&crate::mail::summary::SUMMARY_ROW)

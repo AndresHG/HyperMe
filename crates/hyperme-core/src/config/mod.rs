@@ -59,7 +59,7 @@ pub struct Config {
     /// The task list and the morning card. Optional: an older file takes the defaults.
     #[serde(default = "default_tasks")]
     pub tasks: Tasks,
-    /// Early features behind one switch (`crate::preview`). Optional: an older file is off.
+    /// The retired preview switches (#497, #675): read and ignored.
     #[serde(default)]
     pub preview: Preview,
     /// Voice commands: the keyword table of stage 1 (specs/27-voice-commands, R-8). Optional:

@@ -58,7 +58,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// The shipped Google preset, with only its endpoints pointed at the fakes, so the consent is
 /// the real one's.
-fn google(oauth: &FakeOAuth, mcp: &FakeMcp, name: &str, v0_3: bool) -> Connector {
+fn google(oauth: &FakeOAuth, mcp: &FakeMcp, name: &str) -> Connector {
     let text = include_str!("../../hyperme-core/presets/google.toml")
         .replace(
             "https://accounts.google.com/o/oauth2/v2/auth",
@@ -73,7 +73,6 @@ fn google(oauth: &FakeOAuth, mcp: &FakeMcp, name: &str, v0_3: bool) -> Connector
     std::fs::write(dir.join("fakegoogle.toml"), text).unwrap();
     cs::registry(Some(&dir), &Connectors::default())
         .unwrap()
-        .with_v0_3(v0_3)
         .get("fakegoogle")
         .unwrap()
         .clone()
@@ -105,54 +104,49 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// AC-17, R-32, R-33: with 0.3 on, the consent URL of a Google sign-in with the calendar on
-/// holds the write scope and never the full calendar scope, and the sign-in returns what Google
-/// granted, which the account saves with the write feature. With 0.3 off the URL lacks it.
+/// AC-17, R-32, R-33: the consent URL of a Google sign-in with the calendar on holds the write
+/// scope and never the full calendar scope, and the sign-in returns what Google granted, which
+/// the account saves with the write feature.
 #[tokio::test]
-async fn the_consent_holds_the_write_scope_only_with_0_3_on() {
+async fn the_consent_holds_the_write_scope() {
     let (oauth, mcp) = fakes().await;
     let store = MemorySecretStore::default();
     with_client(&store);
-    for v0_3 in [true, false] {
-        let google = google(&oauth, &mcp, &format!("consent-{v0_3}"), v0_3);
-        let client = setup::oauth_client(&google, &store).unwrap();
-        let features = core_setup::sign_in_features(&google, &strings(&["calendar"]));
-        let signed = setup::sign_in_account(
-            &client,
-            &google,
-            &AllowingBrowser,
-            &store,
-            "work",
-            &features,
-            DEFAULT_LISTEN_TIMEOUT,
-        )
-        .await
-        .unwrap();
-        let consent = oauth.authorize_queries().pop().unwrap();
-        let asked: Vec<&str> = consent["scope"].split(' ').collect();
-        assert!(
-            asked.contains(&CAL_LIST) && asked.contains(&CAL_READ),
-            "{v0_3}"
-        );
-        assert_eq!(asked.contains(&WRITE), v0_3, "{asked:?}");
-        assert!(!asked.contains(&FULL));
-        assert_eq!(signed.granted.contains(&WRITE.to_owned()), v0_3);
+    let google = google(&oauth, &mcp, "consent");
+    let client = setup::oauth_client(&google, &store).unwrap();
+    let features = core_setup::sign_in_features(&google, &strings(&["calendar"]));
+    let signed = setup::sign_in_account(
+        &client,
+        &google,
+        &AllowingBrowser,
+        &store,
+        "work",
+        &features,
+        DEFAULT_LISTEN_TIMEOUT,
+    )
+    .await
+    .unwrap();
+    let consent = oauth.authorize_queries().pop().unwrap();
+    let asked: Vec<&str> = consent["scope"].split(' ').collect();
+    assert!(asked.contains(&CAL_LIST) && asked.contains(&CAL_READ));
+    assert!(asked.contains(&WRITE), "{asked:?}");
+    assert!(!asked.contains(&FULL));
+    assert!(signed.granted.contains(&WRITE.to_owned()));
 
-        let mut connectors = Connectors::default();
-        core_setup::add_account(
-            &mut connectors,
-            "fakegoogle",
-            "work",
-            &features,
-            Some(&signed.granted),
-        )
-        .unwrap();
-        let account = &connectors.accounts[0];
-        assert_eq!(
-            core_setup::may_use(&google, account, "calendar.events_write"),
-            v0_3
-        );
-    }
+    let mut connectors = Connectors::default();
+    core_setup::add_account(
+        &mut connectors,
+        "fakegoogle",
+        "work",
+        &features,
+        Some(&signed.granted),
+    )
+    .unwrap();
+    assert!(core_setup::may_use(
+        &google,
+        &connectors.accounts[0],
+        "calendar.events_write"
+    ));
 }
 
 /// R-33, design.md "Failure modes": the user unticks the write scope on the consent page.
@@ -163,7 +157,7 @@ async fn granted_scopes_come_from_the_token_answer() {
     let (oauth, mcp) = fakes().await;
     let store = MemorySecretStore::default();
     with_client(&store);
-    let google = google(&oauth, &mcp, "granted", true);
+    let google = google(&oauth, &mcp, "granted");
     let client = setup::oauth_client(&google, &store).unwrap();
     let features = core_setup::sign_in_features(&google, &strings(&["calendar"]));
     let sign_in = || {
@@ -249,7 +243,7 @@ async fn a_missing_scope_means_sign_in_again() {
         let (oauth, mcp) = fakes().await;
         let store = Arc::new(MemorySecretStore::default());
         with_client(&store);
-        let google = google(&oauth, &mcp, "refused", true);
+        let google = google(&oauth, &mcp, "refused");
         let client = Arc::new(setup::oauth_client(&google, &*store).unwrap());
         let signed = setup::sign_in_account(
             &client,

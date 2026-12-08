@@ -464,18 +464,14 @@ pub fn tool_rows(connector: &Connector) -> Vec<ToolRow> {
         .collect()
 }
 
-/// Sets the user's switch for `tool` on `connector` (R-5). A 0.3 connector such as Linear is
-/// one only with the 0.3 switch on (spec 382 R-1).
+/// Sets the user's switch for `tool` on `connector` (R-5).
 pub fn set_tool(
     connectors: &mut Connectors,
     connector: &str,
     tool: &str,
     access: ToolAccess,
-    v0_3: bool,
 ) -> Result<(), String> {
-    let known = registry(None, connectors)
-        .map_err(|e| e.to_string())?
-        .with_v0_3(v0_3);
+    let known = registry(None, connectors).map_err(|e| e.to_string())?;
     let Some(found) = known.get(connector) else {
         return Err(format!("{connector} is not a connector"));
     };
@@ -557,8 +553,6 @@ pub fn add_choices(registry: &Registry, connectors: &Connectors) -> Vec<Choice> 
         .connectors()
         .iter()
         .filter(|connector| !is_custom(connectors, &connector.id))
-        // A 0.3 connector waits for its preview switch (spec 382 R-1); the registry knows it.
-        .filter(|connector| connector.preview.allowed(registry.v0_3()))
         .map(|connector| {
             let (ready, note) = match connector.auth {
                 Auth::OAuth(_) => (true, "Your own OAuth client, then sign in"),

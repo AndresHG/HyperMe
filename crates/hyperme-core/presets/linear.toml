@@ -13,9 +13,6 @@ name = "Linear"
 kind = "discovered-oauth-mcp"
 issuer = "https://mcp.linear.app"
 tools_verified = false
-# Behind the 0.3 preview switch (docs/plans/2026-12-01-v0-3.md): with it off, a Linear account
-# in the config is inert (R-1).
-preview = "v0_3"
 # A tool no list below names is off, not ask before, including tools the server adds later
 # (R-12). Linear's code review tools (merge_diff) never run, whatever the user switches.
 unlisted = "off"
@@ -52,7 +49,7 @@ created = { url = "url", identifier = "id" }
 fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
 
 # Open issues like the new one, listed under the title when the card opens (L-4, R-27): the
-# title as plain text, only in the chosen team, never holding the card. With the 0.3 switch only.
+# title as plain text, only in the chosen team, never holding the card.
 [actions.similar]
 tool = "list_issues"
 args = { query = "{title}", team = "{destination}", limit = 10, fields = ["id", "title", "url", "statusType"] }
@@ -74,6 +71,9 @@ cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" }
 list = "issues"
 fields = { id = "uuid", identifier = "id", title = "title", url = "url", updated = "updatedAt", assignees = "assigneeId" }
 mirror = true
+# A confirmed ticket asks this pull to run once, so the new issue shows among the tasks soon
+# (R-21).
+after_ticket = true
 check_tool = "get_issue"
 check_id = "id"
 check_args = { fields = ["uuid", "statusType", "assigneeId"] }

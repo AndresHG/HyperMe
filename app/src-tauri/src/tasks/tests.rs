@@ -142,7 +142,6 @@ fn setup(store: Arc<SqliteTaskStore>, at: UtcDateTime, feeds: Feeds, fail: bool)
                 calls: Arc::clone(&calls),
             },
             ui: ui.clone(),
-            v0_3: false,
         },
         ui,
         calls,
@@ -239,7 +238,7 @@ fn without_connectors_the_card_has_no_updating_parts() {
     assert_eq!(cards[0].0.yesterday, None);
 }
 
-/// 0.3 AC-4, AC-5: with 0.2 on and 0.3 off no mail is pulled, so the card has no mail feed: it
+/// 0.3 AC-4, AC-5: with no mail account no mail is pulled, so the card has no mail feed: it
 /// shows no mail count, even with threads still stored from before, and the calendar part
 /// works as before.
 #[test]
@@ -1068,7 +1067,6 @@ fn the_connectors_share_the_schedulers_store() {
         store: store.clone(),
         rules: DayRules::default(),
         on: true,
-        v0_3: false,
     });
     let shared = shared_store(app.handle()).expect("the managed store");
     assert!(Arc::ptr_eq(&shared, &store));
@@ -1090,14 +1088,13 @@ fn daily_tasks_refuse_while_off() {
     use tauri::Manager;
     for on in [false, true] {
         let app = tauri::test::mock_app();
-        let store = store(if on { "preview_on" } else { "preview_off" });
+        let store = store(if on { "tasks_on" } else { "tasks_off" });
         let (commands, _rx) = tokio::sync::mpsc::unbounded_channel();
         app.manage(Tasks {
             commands,
             store: store.clone(),
             rules: DayRules::default(),
             on,
-            v0_3: false,
         });
         assert!(shared_store(app.handle()).is_some());
         assert_eq!(daily_tasks_on(app.handle()), on);
@@ -1111,45 +1108,88 @@ fn daily_tasks_refuse_while_off() {
     }
 }
 
-/// The registry this version reads for a Google account, with the 0.3 preview as given.
-fn google_registry(v0_3: bool) -> hyperme_core::registry::Registry {
-    let mut config = hyperme_core::config::Config::parse(
+/// #675 AC-3: after the upgrade a stored Gmail sync job reads mail and Review may check it,
+/// beside Calendar's, with nothing to switch on.
+#[test]
+fn the_mail_and_calendar_jobs_read() {
+    let connectors = hyperme_core::config::Config::parse(
         &format!(
             "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n",
             hyperme_core::config::DEFAULT_CONFIG
         ),
         std::path::Path::new("c.toml"),
     )
-    .unwrap();
-    config.preview.v0_3 = v0_3;
-    let registry = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
-    hyperme_core::preview::gate_pulls(registry, &config)
+    .unwrap()
+    .connectors;
+    let registry = hyperme_core::connector_settings::registry(None, &connectors).unwrap();
+    for server in ["gmail", "calendar"] {
+        let (_, found) = server::sync_target(&registry, &format!("google-{server}")).unwrap();
+        assert_eq!(found.id, server);
+        assert!(server::review_target(&registry, "google", server).is_ok());
+    }
 }
 
-/// 0.3 AC-3: a Gmail sync job stored before the 0.3 preview reads nothing (the syncer ends
-/// before reaching any account); Calendar's job still reads. With 0.3 on, Gmail's job reads.
+/// #675 AC-4a: the answers model is built in two places only, both started by the user: Chat
+/// (`chats.rs`: a question with `day_context`, a mail summary) and a Draft (`mail_draft.rs`).
+/// The Sync, Morning and RollOver jobs cannot build one: the runner and the MCP syncer hold no
+/// model or provider (the patterns below list every field, so a new one fails to compile), and
+/// no code they run, in the app or in core, names a model builder.
 #[test]
-fn a_stored_mail_job_reads_nothing_before_0_3() {
-    let off = google_registry(false);
-    assert!(server::sync_target(&off, "google-gmail").is_none());
-    let (_, calendar) = server::sync_target(&off, "google-calendar").expect("calendar reads");
-    assert_eq!(calendar.id, "calendar");
-    let on = google_registry(true);
-    let (_, gmail) = server::sync_target(&on, "google-gmail").expect("mail reads with 0.3");
-    assert_eq!(gmail.id, "gmail");
-}
+fn ac4a_the_jobs_never_build_a_model_request() {
+    let _ = |runner: DailyRunner<FixedClock, FakeSyncer, Arc<FakeUi>>| {
+        let DailyRunner {
+            store: _,
+            clock: _,
+            rules: _,
+            syncer: _,
+            ui: _,
+        } = runner;
+    };
+    let _ = |syncer: server::McpSyncer| {
+        let server::McpSyncer { app: _, store: _ } = syncer;
+    };
 
-/// 0.3 AC-3: Review on Mail refuses before the 0.3 preview, as there is no pull to run;
-/// Calendar's Review still runs, and Mail's does with 0.3 on.
-#[test]
-fn review_refuses_mail_before_0_3() {
-    let off = google_registry(false);
-    assert_eq!(
-        server::review_target(&off, "google", "gmail").map(|_| ()),
-        Err("gmail is not read in this version".to_owned())
-    );
-    assert!(server::review_target(&off, "google", "calendar").is_ok());
-    assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
+    // Read at run time from the repository, so no other crate's source is compiled in.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| {
+        std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    // The code before the file's tests; `tasks/mod.rs` and the job files are read whole.
+    let production = |path: &str| {
+        let source = read(path);
+        source.split("#[cfg(test)]").next().unwrap().to_owned()
+    };
+    for path in [
+        "app/src-tauri/src/chats.rs",
+        "app/src-tauri/src/mail_draft.rs",
+    ] {
+        assert!(production(path).contains("any::task_model("), "{path}");
+    }
+    let whole = [
+        "app/src-tauri/src/tasks/mod.rs",
+        "app/src-tauri/src/tasks/runner.rs",
+        "app/src-tauri/src/tasks/today.rs",
+        "app/src-tauri/src/tasks/nudges.rs",
+    ];
+    let before_tests = [
+        "app/src-tauri/src/tasks/server.rs",
+        "app/src-tauri/src/runtime.rs",
+        "app/src-tauri/src/pill.rs",
+        "app/src-tauri/src/home.rs",
+        "app/src-tauri/src/calendar.rs",
+        "crates/hyperme-core/src/sync.rs",
+        "crates/hyperme-core/src/scheduler.rs",
+        "crates/hyperme-core/src/brief.rs",
+    ];
+    let jobs = whole
+        .iter()
+        .map(|path| (path, read(path)))
+        .chain(before_tests.iter().map(|path| (path, production(path))));
+    for (path, code) in jobs {
+        for builder in ["task_model(", "AnswerModel", "llm::"] {
+            assert!(!code.contains(builder), "{path} names {builder}");
+        }
+    }
 }
 
 /// Answers Linear's pull as its server would with nothing assigned: empty pages, and the
@@ -1175,31 +1215,25 @@ impl hyperme_core::sync::ToolCaller for EmptyLinear {
     }
 }
 
-fn linear_config(v0_3: bool) -> hyperme_core::config::Config {
-    let mut config = hyperme_core::config::Config::parse(
+fn linear_config() -> hyperme_core::config::Config {
+    hyperme_core::config::Config::parse(
         &format!(
             "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n",
             hyperme_core::config::DEFAULT_CONFIG
         ),
         std::path::Path::new("c.toml"),
     )
-    .unwrap();
-    config.preview.v0_3 = v0_3;
-    config
+    .unwrap()
 }
 
-/// Spec 382 slice 6, AC-12, AC-14, R-21: with the 0.3 switch on, Linear's server is a sync
-/// target, Review may check it with the pull's three read tools, and a server pull reads every
-/// state type through them. With the switch off it is none of these.
+/// Spec 382 slice 6, AC-12, AC-14, R-21: Linear's server is a sync target, Review may check it
+/// with the pull's three read tools, and a server pull reads every state type through them.
 #[test]
-fn a_linear_pull_runs_with_the_switch_on() {
+fn a_linear_pull_runs() {
     use hyperme_core::health::PullEnd;
-    let config = linear_config(true);
-    let registry = hyperme_core::preview::gate_pulls(
-        hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
-        &config,
-    );
-    let linear = registry.get("linear").expect("shown with 0.3 on");
+    let config = linear_config();
+    let registry = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+    let linear = registry.get("linear").expect("the Linear preset");
     let server_of = linear.server("linear").unwrap();
     assert!(server::sync_target(&registry, "linear-linear").is_some());
     assert!(server::review_target(&registry, "linear", "linear").is_ok());
@@ -1221,14 +1255,6 @@ fn a_linear_pull_runs_with_the_switch_on() {
     assert_eq!(pulled.items, 0);
     assert_eq!(pulled.end, PullEnd::Done { held_back: 0 });
     assert!(pulled.failures.is_empty());
-
-    let off = linear_config(false);
-    let registry = hyperme_core::preview::gate_pulls(
-        hyperme_core::connector_settings::registry(None, &off.connectors).unwrap(),
-        &off,
-    );
-    assert!(server::sync_target(&registry, "linear-linear").is_none());
-    assert!(server::review_target(&registry, "linear", "linear").is_err());
 }
 
 // --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---
@@ -1587,15 +1613,14 @@ fn mail_store(name: &str, at: UtcDateTime) -> Arc<SqliteTaskStore> {
     store
 }
 
-/// Spec 381 AC-4, AC-2, R-7, R-8: with the 0.3 preview on, the card's mail part says
+/// Spec 381 AC-4, AC-2, R-7, R-8: with a mail feed, the card's mail part says
 /// "Updating…" until the mail pull returns, then holds every thread waiting newest first with
 /// Reply's link, and Reply tasks are not among the to-dos.
 #[test]
-fn with_0_3_the_card_has_a_mail_part_newest_first() {
+fn the_card_has_a_mail_part_newest_first() {
     let at = local(FRI, 7, 40);
     let store = mail_store("morning_mail_part", at);
     let mut s = setup(store, at, mail_feeds(), false);
-    s.runner.v0_3 = true;
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
     block_on(s.runner.run(&mail_sync_job())).unwrap();
     let cards = s.ui.cards.lock().unwrap();
@@ -1625,7 +1650,6 @@ fn the_cards_reply_link_names_the_threads_account() {
     let store = mail_store("morning_mail_account", at);
     store.upsert(&[sent_thread("google:personal", at)]).unwrap();
     let mut s = setup(store, at, mail_feeds(), false);
-    s.runner.v0_3 = true;
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
     block_on(s.runner.run(&mail_sync_job())).unwrap();
     let cards = s.ui.cards.lock().unwrap();
@@ -1656,8 +1680,7 @@ fn a_reply_closed_in_hyperme_leaves_the_card_and_the_day_answer() {
     let mut synced = mail_sync_job();
     synced.last_status = Some(JobStatus::Ok);
     block_on(store.save_job(&synced)).unwrap();
-    let mut s = setup(store, at, mail_feeds(), false);
-    s.runner.v0_3 = true;
+    let s = setup(store, at, mail_feeds(), false);
     let card = block_on(s.runner.day_card()).unwrap();
     let Some(Part::Ready(items)) = &card.mail else {
         panic!("the mail part should be ready after the pull");
@@ -1667,26 +1690,10 @@ fn a_reply_closed_in_hyperme_leaves_the_card_and_the_day_answer() {
     assert_eq!(card.mail_to_answer, Part::Ready(7));
 }
 
-/// Spec 381 AC-1, R-1: with the 0.3 preview off the card is 0.2's, even with a mail feed and
-/// threads in the cache: no mail part, five to-dos.
+/// Spec 381 AC-5, R-9: Reply tasks in Today carry Reply, and Today keeps its order; other lines
+/// do not. With no mail mirror (no mail account), no line does.
 #[test]
-fn without_0_3_the_card_has_no_mail_part() {
-    let at = local(FRI, 7, 40);
-    let store = mail_store("morning_no_mail_part", at);
-    let mut s = setup(store, at, mail_feeds(), false);
-    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
-    block_on(s.runner.run(&mail_sync_job())).unwrap();
-    let cards = s.ui.cards.lock().unwrap();
-    for (card, _) in cards.iter() {
-        assert_eq!(card.mail, None);
-        assert_eq!(card.top.len(), hyperme_core::brief::MORNING_TOP);
-    }
-}
-
-/// Spec 381 AC-5, R-9: with the 0.3 preview on, Reply tasks in Today carry Reply, and Today
-/// keeps its order; other lines do not. With it off (no mail mirrors), no line does.
-#[test]
-fn reply_tasks_in_today_carry_reply_with_0_3_only() {
+fn reply_tasks_in_today_carry_reply() {
     let at = local(FRI, 7, 40);
     let store = mail_store("today_reply", at);
     let clock = FixedClock(at);

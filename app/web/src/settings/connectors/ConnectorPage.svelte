@@ -1,6 +1,6 @@
 <script lang="ts">
   // A connector account's page: on or off, its sign-in, the approvals its servers wait on
-  // (specs/166), today's requests, and each tool's access. Google with the 0.3 preview: the
+  // (specs/166), today's requests, and each tool's access. Google: the
   // "Sign in again to let Hyper add events" line and "Default for events" (spec 232). A tracker that lists its teams
   // (Linear, spec 382 R-15) shows them with a default and the name the user says.
   import { onMount } from 'svelte';

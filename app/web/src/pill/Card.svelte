@@ -106,9 +106,9 @@
         {#if t.mark}<em>{t.mark}</em>{/if}
       </div>
     {/each}
-    <!-- Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, then mail waiting for
-         you (R-4: sender, subject, preview, time, Reply), then the foot line. Without it these
-         fields are empty and the card is 0.2's. -->
+    <!-- Spec 381 R-7, with a mail feed: "n more" under the to-dos, then mail waiting for you
+         (R-4: sender, subject, preview, time, Reply), then the foot line. Without one these
+         fields are empty and the card has two parts. -->
     {#if card.todos_more}<button class="line more-line" onclick={() => commands.cardOpenToday()}>{card.todos_more}</button>{/if}
     {#if card.mail_part}
       <div class="line strong">{card.mail_part.title}</div>

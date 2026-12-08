@@ -37,8 +37,7 @@ pub fn gate(connector: &Connector, account: &AccountEntry, tool: &str) -> Result
     if let Some(needs) = action.and_then(|a| a.needs.as_ref())
         && !may_use(connector, account, needs)
     {
-        // A feature this version does not offer, such as adding events with the 0.3 switch
-        // off: no switch to name (review of PR 450).
+        // A feature this version does not offer: no switch to name (review of PR 450).
         if !offered(connector, needs) {
             return Err(format!("{tool} is not available in this version"));
         }

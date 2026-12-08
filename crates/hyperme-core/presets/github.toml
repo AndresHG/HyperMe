@@ -50,7 +50,7 @@ fixed = { method = "create" }
 fields = [["title", "Title"], ["body", "Text"], ["labels", "Labels"]]
 
 # Spec 382 L-4 (owner, 2 December 2026: "Yes, both"): open issues like the new one, listed on
-# the card. Used only with the 0.3 switch on: with it off, GitHub makes no search, as in 0.2.
+# the card.
 # The title's words only, without qualifiers or operators, so a dictated title cannot reach
 # another repository (R-30).
 [actions.similar]

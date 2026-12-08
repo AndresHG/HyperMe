@@ -551,16 +551,13 @@ fn with_switch(tool: &str, list: &str) -> Registry {
         tools: [("google".to_owned(), lists)].into(),
         ..Connectors::default()
     };
-    // Mail is 0.3 (#667).
-    cs::registry(None, &connectors).unwrap().with_v0_3(true)
+    cs::registry(None, &connectors).unwrap()
 }
 
 /// AC-8 (R-13): drafts switched off end on "Turn on drafts", before anything is read.
 #[test]
 fn ac8_drafts_off_refuses_before_any_read() {
-    let registry = cs::registry(None, &Connectors::default())
-        .unwrap()
-        .with_v0_3(true);
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
     let google = registry.get("google").unwrap();
     let refused = draft::checks(google, &account(&["calendar", "gmail"]), "get_thread");
     assert_eq!(refused, Err(Refusal::DraftsOff));

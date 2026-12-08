@@ -21,7 +21,7 @@
     /** What the row offers besides its check; Home offers them all. */
     actions?: TaskAction[];
     /** Spec 381 R-9: Reply on a Reply task opens its thread in Gmail. Rust marks the line
-     *  (`line.reply`) only with the 0.3 preview on; Home's Today passes this. */
+     *  (`line.reply`); Home's Today passes this. */
     reply?: (() => void) | null;
     /** Spec 381 R-9, R-11: Draft on a Reply task writes a reply for its thread; nothing is saved
      *  before ↵ on the pill's card. Shown with Reply. */

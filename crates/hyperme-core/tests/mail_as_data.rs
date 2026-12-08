@@ -5,15 +5,12 @@
 //! with no tools and no fallback. Tests cite AC-10, AC-12 and AC-18. Synthetic data only, no
 //! network, no key.
 
-use std::path::Path;
 use std::sync::Mutex;
 
 use hyperme_core::chat::{AnswerEvent, AnswerModel, Earlier, Message};
 use hyperme_core::commands::tools::Tool;
-use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::connector_settings as cs;
 use hyperme_core::mail::{self, MailParts};
-use hyperme_core::preview;
 use hyperme_core::sync::{self, SyncError, ThreadMessage, ToolCaller, untrusted, untrusted_text};
 use hyperme_core::traits::{Error, ErrorKind};
 use serde_json::{Value, json};
@@ -215,24 +212,13 @@ impl ToolCaller for FakeGmail {
     }
 }
 
-/// The config with both preview switches as given.
-fn config(v0_3: bool) -> Config {
-    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
-    let config = Config::parse(&text, Path::new("config.toml")).unwrap();
-    assert_eq!(preview::v0_3(&config), v0_3);
-    config
-}
-
 /// AC-12 and R-14 (reader half): the thread reader is the Google preset's data: `get_thread`
 /// on the gmail server with the thread's id and plain text, mapped to the last three messages'
-/// named fields and nothing else; its `Debug` holds no mail text. It is there only with the 0.3
-/// switch on; with it off there is none and nothing is read.
+/// named fields and nothing else; its `Debug` holds no mail text.
 #[tokio::test]
-async fn ac12_the_thread_reader_is_preset_data_behind_the_switch() {
+async fn ac12_the_thread_reader_is_preset_data() {
     let registry = cs::registry(None, &Default::default()).unwrap();
-    assert!(mail::thread_reader(&registry, &config(false), "google").is_none());
-    let on = config(true);
-    let pull = mail::thread_reader(&registry, &on, "google").unwrap();
+    let pull = mail::thread_reader(&registry, "google").unwrap();
     let gmail = FakeGmail::default();
     let messages = sync::read_thread(&gmail, pull, "t9").await.unwrap();
     let calls = gmail.calls.lock().unwrap().clone();
@@ -266,9 +252,6 @@ async fn ac12_the_thread_reader_is_preset_data_behind_the_switch() {
         !debug.contains("body 4") && !debug.contains("Person") && !debug.contains("Invoice"),
         "{debug}"
     );
-    // The switch off: the registry the app builds has no mail pull at all.
-    let gated = preview::gate_pulls(registry.clone(), &config(false));
-    assert!(mail::thread_reader(&gated, &on, "google").is_none());
 }
 
 /// What the fake model does.

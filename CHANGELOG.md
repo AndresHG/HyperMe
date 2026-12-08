@@ -6,6 +6,20 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Mail, calendar events by voice and Linear are on for everyone. The 0.3 preview switch in
+  Settings → Advanced is gone; a `[preview]` line left in `config.toml` is ignored (#675).
+- A Google account connected for the calendar only shows "Sign in again to let Hyper read your
+  mail"; its Sign in opens the sheet with mail ticked (#668).
+
+### Changed
+
+- When a ticket's card opens, the similar-issue search sends the ticket's title words to the
+  tracker you file it in (GitHub or Linear), to list open issues like it (#675).
+- A Linear preset file of your own needs `after_ticket = true` on its pull to sync after a
+  ticket, as the built-in one does (#675).
+
 ## [0.2.0] - 2026-12-08
 
 HyperMe now does what you ask, not only what you say. Hold the same key and start with "Hyper":

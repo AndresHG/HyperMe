@@ -62,7 +62,6 @@ impl Browser for AllowingBrowser {
 fn linear(fake: &FakeOAuth) -> Connector {
     let mut linear = Registry::load(None, &[])
         .unwrap()
-        .with_v0_3(true)
         .get("linear")
         .cloned()
         .unwrap();

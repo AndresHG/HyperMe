@@ -86,7 +86,7 @@ fn connectors() -> Connectors {
 }
 
 fn registry(connectors: &Connectors) -> Registry {
-    cs::registry(None, connectors).unwrap().with_v0_3(true)
+    cs::registry(None, connectors).unwrap()
 }
 
 /// Tuesday 1 December 2026, 10:00 in Madrid.
@@ -294,14 +294,7 @@ async fn switched_to_read_refuses_and_adds_nothing() {
     let (mcp, server) = world().await;
     let plan = lunch();
     let mut connectors = connectors();
-    cs::set_tool(
-        &mut connectors,
-        "google",
-        CREATE_EVENT,
-        ToolAccess::Read,
-        true,
-    )
-    .unwrap();
+    cs::set_tool(&mut connectors, "google", CREATE_EVENT, ToolAccess::Read).unwrap();
     let card = card(Decision::Enter);
     let error = run(&server, &connectors, &plan, &card, Duration::from_secs(5))
         .await

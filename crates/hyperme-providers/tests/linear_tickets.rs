@@ -20,7 +20,6 @@ use hyperme_core::commands::ticket::{self, Created, TicketPlan};
 use hyperme_core::config::Config;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::connectors::MemoryRequestLog;
-use hyperme_core::preview;
 use hyperme_core::registry::{Auth, Registry};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_providers::actions::{
@@ -59,8 +58,7 @@ fn card(decision: Decision) -> Card {
 
 /// "Create a ticket for this in Linear", planned as the app plans it, with GitHub beside it.
 fn plan() -> TicketPlan {
-    let text = include_str!("../../hyperme-core/src/config/default-config.toml")
-        .replace("v0_3 = false", "v0_3 = true");
+    let text = include_str!("../../hyperme-core/src/config/default-config.toml");
     let text = format!(
         "{text}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
          default_repo = \"octo-org/rocket\"\n\n[[connectors.accounts]]\nconnector = \"linear\"\n\
@@ -68,7 +66,7 @@ fn plan() -> TicketPlan {
          destinations = [{{ id = \"MOB\", name = \"Mobile\" }}]\n"
     );
     let config = Config::parse(&text, Path::new("config.toml")).unwrap();
-    let registry = preview::gate_pulls(cs::registry(None, &config.connectors).unwrap(), &config);
+    let registry = cs::registry(None, &config.connectors).unwrap();
     ticket::plan_with(
         &json!({"title": "Crash on upload", "body": "The sheet closes and the app quits.", "tracker": "Linear"}),
         &registry,
@@ -133,7 +131,6 @@ impl World {
         .unwrap();
         let mut linear = Registry::load(None, &[])
             .unwrap()
-            .with_v0_3(true)
             .get("linear")
             .cloned()
             .unwrap();

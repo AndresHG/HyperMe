@@ -15,7 +15,6 @@ use std::sync::Mutex;
 
 use hyperme_core::config::Config;
 use hyperme_core::connector_settings as cs;
-use hyperme_core::preview;
 use hyperme_core::registry::{Pull, Registry, ToolAccess};
 use hyperme_core::schedule::{Schedule, Zone};
 use hyperme_core::sync::{self, SyncError, ToolCaller};
@@ -44,21 +43,24 @@ fn now() -> UtcDateTime {
     )
 }
 
-fn config(v0_3: bool, features: &str) -> Config {
-    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
+fn config(features: &str) -> Config {
     let account = format!(
         "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\nfeatures = {features}\n"
     );
-    Config::parse(&format!("{text}\n{account}"), Path::new("config.toml")).unwrap()
+    Config::parse(
+        &format!("{DEFAULT_CONFIG}\n{account}"),
+        Path::new("config.toml"),
+    )
+    .unwrap()
 }
 
 /// The registry as the app builds it for jobs and close offers.
 fn gated(config: &Config) -> Registry {
-    preview::gate_pulls(cs::registry(None, &config.connectors).unwrap(), config)
+    cs::registry(None, &config.connectors).unwrap()
 }
 
 fn pull() -> Pull {
-    gated(&config(true, "[\"linear\", \"linear.write\"]"))
+    gated(&config("[\"linear\", \"linear.write\"]"))
         .get("linear")
         .unwrap()
         .pulls[0]
@@ -557,7 +559,7 @@ async fn mirrored_task(store: &MemoryTaskStore) -> Task {
 async fn ticking_a_linear_mirror_done_offers_to_close_it() {
     let store = MemoryTaskStore::default();
     let task = mirrored_task(&store).await;
-    let config = config(true, "[\"linear\", \"linear.write\"]");
+    let config = config("[\"linear\", \"linear.write\"]");
     let offer = sync::close_offer(&task, &gated(&config), &config.connectors).unwrap();
     assert_eq!(offer.question, "Close MOB-42 in Linear too?");
     assert_eq!(offer.account, ACCOUNT);
@@ -569,15 +571,13 @@ async fn ticking_a_linear_mirror_done_offers_to_close_it() {
     );
 }
 
-/// R-24, R-9: no offer without the account's write switch, or with the 0.3 switch off.
+/// R-24, R-9: no offer without the account's write switch.
 #[tokio::test]
-async fn no_close_offer_without_write_or_the_switch() {
+async fn no_close_offer_without_write() {
     let store = MemoryTaskStore::default();
     let task = mirrored_task(&store).await;
-    let read_only = config(true, "[\"linear\"]");
+    let read_only = config("[\"linear\"]");
     assert!(sync::close_offer(&task, &gated(&read_only), &read_only.connectors).is_none());
-    let off = config(false, "[\"linear\", \"linear.write\"]");
-    assert!(sync::close_offer(&task, &gated(&off), &off.connectors).is_none());
 }
 
 /// AC-14, R-25: the pull sends its query and nothing else: `list_issues` with the preset's
@@ -645,11 +645,10 @@ async fn the_pull_sends_only_its_query() {
 }
 
 /// AC-14, AC-15, R-21: one Linear job, every 30 minutes while present (which also runs it as the
-/// user sits down in the morning), whose allowlist holds the pull's three read tools only. None
-/// with the 0.3 switch off.
+/// user sits down in the morning), whose allowlist holds the pull's three read tools only.
 #[test]
 fn the_linear_job_reads_only_every_30_minutes() {
-    let config = config(true, "[\"linear\", \"linear.write\"]");
+    let config = config("[\"linear\", \"linear.write\"]");
     let registry = gated(&config);
     let jobs = sync::sync_jobs(&registry, &config.connectors);
     let job = jobs
@@ -662,17 +661,15 @@ fn the_linear_job_reads_only_every_30_minutes() {
     for tool in &job.allowlist {
         assert_eq!(linear.access(tool), ToolAccess::Read, "{tool}");
     }
-
-    let off = self::config(false, "[\"linear\", \"linear.write\"]");
-    assert!(sync::sync_jobs(&gated(&off), &off.connectors).is_empty());
 }
 
 /// AC-15, R-21 (core half): after a confirmed Linear ticket, the job to ask for once is the
-/// account's mirror job; a server without an issues pull has none. Asking (one queued run, never
+/// account's mirror job; a server without an issues pull has none, and GitHub's mirror, which
+/// does not say `after_ticket`, is not asked (#675). Asking (one queued run, never
 /// awaited on the card's path) lands with slice 5's ticket path (coordinator, 3 December 2026).
 #[test]
 fn a_ticket_asks_for_the_mirror_job() {
-    let config = config(true, "[\"linear\", \"linear.write\"]");
+    let config = config("[\"linear\", \"linear.write\"]");
     let registry = gated(&config);
     assert_eq!(
         sync::job_after_ticket(&registry, "linear", "linear").as_deref(),
@@ -680,14 +677,13 @@ fn a_ticket_asks_for_the_mirror_job() {
     );
     assert!(sync::job_after_ticket(&registry, "linear", "elsewhere").is_none());
     assert!(sync::job_after_ticket(&registry, "google", "calendar").is_none());
-    let off = self::config(false, "[\"linear\", \"linear.write\"]");
-    assert!(sync::job_after_ticket(&gated(&off), "linear", "linear").is_none());
+    assert!(sync::job_after_ticket(&registry, "github", "issues").is_none());
 }
 
 /// AC-16, R-26: Chat's `day_context` with a Linear mirror the pull stored (the user planned it
 /// for today), a GitHub mirror and a local task: both mirror titles come wrapped, the local task
-/// plain. It reads no preset and no switch, so with the 0.3 switch off and the Linear preset not
-/// loaded the stored mirror is still wrapped. A closing tag in the title cannot end the wrapper.
+/// plain. It reads no preset, so with the Linear preset not loaded the stored mirror is still
+/// wrapped. A closing tag in the title cannot end the wrapper.
 #[tokio::test]
 async fn day_context_wraps_a_stored_linear_title() {
     let fake = FakeLinear::default();
@@ -858,7 +854,7 @@ async fn rewritten_notes_are_not_shown_as_the_issue() {
     let store = MemoryTaskStore::default();
     let mut task = mirrored_task(&store).await;
     task.notes = Some("MOB-7".to_owned());
-    let config = config(true, "[\"linear\", \"linear.write\"]");
+    let config = config("[\"linear\", \"linear.write\"]");
     let offer = sync::close_offer(&task, &gated(&config), &config.connectors).unwrap();
     assert_eq!(offer.question, "Close MOB-42 in Linear too?");
     assert_eq!(
@@ -872,7 +868,7 @@ async fn rewritten_notes_are_not_shown_as_the_issue() {
 async fn default_features_allow_the_close_offer() {
     let store = MemoryTaskStore::default();
     let task = mirrored_task(&store).await;
-    let config = config(true, "[]");
+    let config = config("[]");
     assert!(sync::close_offer(&task, &gated(&config), &config.connectors).is_some());
 }
 
@@ -929,7 +925,7 @@ async fn a_partial_answer_writes_nothing() {
 /// "this issue".
 #[tokio::test]
 async fn the_close_card_names_the_key_after_issue() {
-    let config = config(true, "[\"linear\", \"linear.write\"]");
+    let config = config("[\"linear\", \"linear.write\"]");
     let registry = gated(&config);
     for (url, named) in [
         (

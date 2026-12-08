@@ -115,12 +115,6 @@ morning_from = "06:00"
 # or at this time if you are already there. Later than morning_from.
 morning_latest = "09:30"
 
-[preview]
-# Early features of the next version, before it ships.
-# Email (0.3): the mail pull, the mail count in the morning card and Reply tasks.
-# Off by default; Settings → Advanced → 0.3 preview turns it on. Takes effect after a restart.
-v0_3 = false
-
 # Voice commands ("Hyper, …"). Stage 1 matches the words after the name against these rows; when
 # exactly one row matches, its tools go straight to the model that fills the fields. Case and
 # punctuation never matter. A keyword written without accents matches with or without them; one
@@ -161,7 +155,7 @@ description = "create a ticket or issue in a tracker"
 words = ["ticket", "issue", "bug", "incidencia"]
 tools = ["create_ticket", "*__create_issue"]
 
-# Calendar events (0.3 preview, spec 232 R-24): "…" stands for a few words, and such a phrase
+# Calendar events (0.3, spec 232 R-24): "…" stands for a few words, and such a phrase
 # wins over another row's word inside it ("add … to my calendar" over "add"). No single words
 # such as "schedule" or "agenda": they pulled tickets and questions away (review of PR 468).
 [[commands.keywords]]
@@ -174,7 +168,7 @@ words = [
 ]
 tools = ["create_event"]
 
-# Mail summaries (0.3 preview, spec 381 R-21): "Hyper, summarize the mail from Alex" opens a
+# Mail summaries (0.3, spec 381 R-21): "Hyper, summarize the mail from Alex" opens a
 # Chat thread with the summary, also typed in a new Chat (issue 644). The thread is found on
 # this Mac from the words, else in Gmail; the model never picks it. "about" and "sobre" name it
 # by its topic (issue 644, AC-9).
@@ -199,7 +193,7 @@ words = [
 tools = ["summarize_mail"]
 opens = true
 
-# A draft asked in a mail thread in Chat (0.3 preview, spec 381 R-23): offered only there, so
+# A draft asked in a mail thread in Chat (0.3, spec 381 R-23): offered only there, so
 # these words mean nothing new anywhere else.
 [[commands.keywords]]
 command = "draft_reply"

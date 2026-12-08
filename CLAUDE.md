@@ -28,7 +28,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
   4 December 2026: 0.2 is the default), waves of sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
-  spec, the proposed 0.3 preview switch, the waves and the rules that never bend
+  spec, the 0.3 preview switch (removed on 8 December 2026: 0.3 is the default), the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
 - `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
@@ -54,7 +54,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   preview, and the commands that ship in 0.2 (approved 28 November 2026)
 - `specs/381-mail-triage/`: draft 0.3 spec for mail: threads waiting for you newest first with
   Reply (opens Gmail) and Draft (a draft-only reply after a preview), summaries of one thread in
-  Chat, behind the 0.3 preview switch (approved by the owner, 2 December 2026)
+  Chat (approved by the owner, 2 December 2026; the 0.3 preview switch was removed by #675)
 - `specs/271-chat/` and `specs/235-insights/`: 0.2 specs for the Chat and Insights pages of Home, with
   slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
   page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
@@ -109,6 +109,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 ## Current phase
 
 **0.2.0 released on 8 December 2026** (voice commands and the to-do list), after 0.1.0 on 3 December (dictation, phases 1 and 2); the owner closed both on his daily use. Work now goes into 0.3; the 0.2.1 fixes ship inside 0.3.0 (`docs/RELEASES.md`).
+
+0.3 is the default since #675 removed the 0.3 preview switch; 0.3.0 is being prepared, and there is no separate 0.2.1 (owner, 8 December 2026).
 
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same

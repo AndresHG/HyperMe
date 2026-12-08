@@ -43,9 +43,6 @@ pub struct Tasks {
     rules: DayRules,
     /// Whether daily tasks run: the config loaded at start-up.
     on: bool,
-    /// The 0.3 preview switch as it was at start-up: the morning card's mail part and Reply
-    /// in Today (spec 381 R-1).
-    v0_3: bool,
 }
 
 /// Whether the scheduler and the daily tasks run: a config that does not load counts as off
@@ -89,14 +86,11 @@ fn registry(
     config: &hyperme_core::config::Config,
 ) -> Result<hyperme_core::registry::Registry, String> {
     let dir = crate::runtime::data_dir(app).join("presets");
-    let registry = hyperme_core::connector_settings::registry(
+    hyperme_core::connector_settings::registry(
         dir.is_dir().then_some(dir.as_path()),
         &config.connectors,
     )
-    .map_err(|e| e.to_string())?;
-    // Mail is a 0.3 feature (owner, 1 December 2026): without the 0.3 preview no mail pull runs,
-    // so no mail is kept, counted or turned into Reply tasks.
-    Ok(hyperme_core::preview::gate_pulls(registry, config))
+    .map_err(|e| e.to_string())
 }
 
 /// The connectors' registry, from the presets and the config (spec 27: tickets).
@@ -146,14 +140,12 @@ pub fn start(app: &tauri::AppHandle) {
         .unwrap_or_default();
     let (commands, commands_rx) = tokio::sync::mpsc::unbounded_channel();
     let on = should_run_scheduler(loaded.as_deref());
-    let v0_3 = hyperme_core::preview::v0_3_or_off(loaded.as_deref());
     // The store stays open either way: the connectors keep their counts and cache in it.
     app.manage(Tasks {
         commands,
         store: store.clone(),
         rules,
         on,
-        v0_3,
     });
     // With no config: no scheduler, no roll-over, no morning card and no nudges. Dropping the
     // receiver makes every command to the scheduler a no-op.
@@ -223,7 +215,6 @@ pub fn start(app: &tauri::AppHandle) {
                 store: store.clone(),
             },
             ui: AppUi(app.clone()),
-            v0_3,
         };
         hyperme_core::scheduler::run(hyperme_core::scheduler::Parts {
             clock: MacClock,
@@ -241,7 +232,6 @@ pub fn start(app: &tauri::AppHandle) {
 /// The morning card's content now, for a day question (spec 271, R-6).
 pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
     let (store, rules) = state(app)?;
-    let v0_3 = mail_on(app);
     let runner = DailyRunner {
         store: store.clone(),
         clock: hyperme_platform::presence::MacClock,
@@ -251,7 +241,6 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
             store,
         },
         ui: AppUi(app.clone()),
-        v0_3,
     };
     runner.day_card().await
 }
@@ -333,11 +322,6 @@ pub fn jobs_changed(app: &tauri::AppHandle) {
 pub fn shared_store<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<SqliteTaskStore>> {
     use tauri::Manager;
     app.try_state::<Tasks>().map(|tasks| tasks.store.clone())
-}
-
-/// Whether the 0.3 preview was on at start-up, with daily tasks running (spec 381 R-1).
-pub(crate) fn mail_on(app: &tauri::AppHandle) -> bool {
-    tasks_on(app).is_ok_and(|t| t.v0_3)
 }
 
 pub(crate) fn state(app: &tauri::AppHandle) -> Result<(Arc<SqliteTaskStore>, DayRules), String> {

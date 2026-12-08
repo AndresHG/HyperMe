@@ -182,15 +182,6 @@ pub fn pressed(
     Some((step, said?))
 }
 
-/// Whether the 0.3 switch turned off closes the card holding `step` (R-2): a Draft's card, or
-/// an event's (spec 232 R-36), in any of their steps; any other command's card stays.
-pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
-    matches!(
-        step,
-        crate::voice_commands::Step::Mail { .. } | crate::voice_commands::Step::Event { .. }
-    )
-}
-
 /// Whether `step` is a Draft's open state other than its preview: "Read this thread?" or Retry
 /// (spec 577 R-5): a second Draft asked for brings it back.
 pub fn is_open_state(step: &crate::voice_commands::Step) -> bool {
@@ -630,12 +621,9 @@ mod app {
         }
     }
 
-    /// The config, registry and account, only with the 0.3 preview on (R-1, R-2).
+    /// The config, registry and account (R-1).
     pub(crate) fn place(app: &AppHandle, account: &str) -> Result<Place, String> {
         let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
-        if !hyperme_core::preview::v0_3(&config) {
-            return Err("Drafts need the 0.3 preview".to_owned());
-        }
         let entry = config
             .connectors
             .accounts
@@ -697,12 +685,8 @@ mod app {
             Err(why) => return ended(app, said, End::Failed, failed_view("No draft", &why, false)),
         };
         let checks = place.connector().and_then(|connector| {
-            let pull = hyperme_core::mail::thread_reader(
-                &place.registry,
-                &place.config,
-                &place.entry.connector,
-            )
-            .ok_or("This account cannot read a thread")?;
+            let pull = hyperme_core::mail::thread_reader(&place.registry, &place.entry.connector)
+                .ok_or("This account cannot read a thread")?;
             let tool = pull.body_tool.clone().unwrap_or_default();
             Ok(draft::checks(connector, &place.entry, &tool))
         });
@@ -966,12 +950,8 @@ mod app {
         String,
     > {
         let connector = place.connector()?;
-        let pull = hyperme_core::mail::thread_reader(
-            &place.registry,
-            &place.config,
-            &place.entry.connector,
-        )
-        .ok_or("This account cannot read a thread")?;
+        let pull = hyperme_core::mail::thread_reader(&place.registry, &place.entry.connector)
+            .ok_or("This account cannot read a thread")?;
         let remote =
             crate::tasks::account_server(app, &place.entry.connector, &pull.server, account)?;
         let tool = if search {
@@ -1274,21 +1254,12 @@ mod app {
             .filter(|l| l.starts_with(crate::pill::GMAIL_WEB))
             .ok_or_else(|| "This thread has no Gmail link".to_owned())
     }
-
-    /// The 0.3 preview switch changed: with it off, an open Draft card closes and creates
-    /// nothing (R-2).
-    pub fn switch_changed(app: &AppHandle) {
-        let on = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
-        if !on {
-            crate::runtime::close_on_switch_off(app, closes_on_switch_off);
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) use app::{Place, mail_caller, place, requested};
 #[cfg(target_os = "macos")]
-pub use app::{main, open_thread, rebuilt, start, switch_changed};
+pub use app::{main, open_thread, rebuilt, start};
 // The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use app::{said_after, write_draft};

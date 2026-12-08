@@ -23,12 +23,10 @@ fn account(features: &[&str]) -> AccountEntry {
 }
 
 /// R-23, G-2: creating a draft asks before it runs, and needs drafts switched on for the
-/// account; reads run; what is off never runs. Mail is 0.3, so the switch is on (#667).
+/// account; reads run; what is off never runs.
 #[test]
 fn drafts_ask_before_and_need_the_drafts_switch() {
-    let registry = cs::registry(None, &Connectors::default())
-        .unwrap()
-        .with_v0_3(true);
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
     let google = registry.get("google").unwrap();
     let with_drafts = account(&["calendar", "gmail", "gmail.drafts"]);
     let without = account(&["calendar", "gmail"]);
@@ -102,7 +100,6 @@ fn a_switch_cannot_turn_sending_on() {
         "google",
         "send_message",
         hyperme_core::registry::ToolAccess::Read,
-        false,
     )
     .unwrap();
     let registry = cs::registry(None, &connectors).unwrap();

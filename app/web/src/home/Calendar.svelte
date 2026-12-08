@@ -1,8 +1,7 @@
 <script lang="ts">
   // Home → Calendar (specs/232-calendar, slices A2 and A3): the Day and Week views with their
-  // header, the states of R-16 to R-21, the details popover and the keys of R-22a. Behind the
-  // 0.3 preview switch: listed only with it on (R-1, R-36). It opens on today, in the view Rust
-  // remembers (R-2).
+  // header, the states of R-16 to R-21, the details popover and the keys of R-22a. It opens on
+  // today, in the view Rust remembers (R-2).
   //
   // Opening reads only the cache and the task store (R-12). A range outside the cache is asked
   // for after it has been shown for 300 ms, so a held arrow fetches only the range it stops on

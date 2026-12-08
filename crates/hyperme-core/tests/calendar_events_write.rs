@@ -1,7 +1,7 @@
 //! Slice B2 of specs/232-calendar: the Google preset, sign-in and Settings for adding events.
-//! The write scope is asked with the calendar only while the 0.3 preview is on, an account may
+//! The write scope is asked with the calendar, an account may
 //! add events only with the write feature saved and the scope granted, and tools that change,
-//! answer or delete events never run (also in 0.2). Tests cite `specs/232-calendar/spec.md`.
+//! answer or delete events never run. Tests cite `specs/232-calendar/spec.md`.
 
 use hyperme_core::actions::{self, Gate};
 use hyperme_core::commands::tools::{ListedTool, ToolRegistry};
@@ -20,12 +20,12 @@ const READ: [&str; 2] = [
     "https://www.googleapis.com/auth/calendar.events.readonly",
 ];
 
-fn registry(connectors: &Connectors, v0_3: bool) -> Registry {
-    cs::registry(None, connectors).unwrap().with_v0_3(v0_3)
+fn registry(connectors: &Connectors) -> Registry {
+    cs::registry(None, connectors).unwrap()
 }
 
-fn google(v0_3: bool) -> Connector {
-    registry(&Connectors::default(), v0_3)
+fn google() -> Connector {
+    registry(&Connectors::default())
         .get("google")
         .unwrap()
         .clone()
@@ -73,12 +73,12 @@ fn calendar_tools() -> Vec<ListedTool> {
     .collect()
 }
 
-/// AC-17, R-32: with 0.3 on, a sign-in with the calendar on asks the write scope with the read
+/// AC-17, R-32: a sign-in with the calendar on asks the write scope with the read
 /// scopes, never the full calendar scope, and saves the write feature explicitly. The setup
 /// sheet has no switch of its own for it.
 #[test]
-fn with_0_3_on_the_calendar_sign_in_asks_the_write_scope() {
-    let google = google(true);
+fn the_calendar_sign_in_asks_the_write_scope() {
+    let google = google();
     assert!(
         setup::features(&google)
             .iter()
@@ -122,38 +122,10 @@ fn with_0_3_on_the_calendar_sign_in_asks_the_write_scope() {
     );
 }
 
-/// AC-17, R-36: with 0.3 off, the consent is the 0.2 one: no write scope, and nothing a page
-/// sends can add it. #667: nor mail, which is 0.3 too.
+/// AC-17, R-32: the full calendar scope is never asked.
 #[test]
-fn with_0_3_off_the_sign_in_is_the_0_2_one() {
-    let google = google(false);
-    let features = setup::sign_in_features(&google, &strings(&["calendar"]));
-    assert_eq!(features, strings(&["calendar"]));
-    let scopes = setup::consent_scopes(&google, &features).unwrap();
-    assert_eq!(scopes, strings(&[READ[0], READ[1]]));
-    let error = setup::consent_scopes(&google, &strings(&["calendar", "calendar.events_write"]))
-        .unwrap_err();
-    assert!(error.contains("events_write"), "{error}");
-    // Even an account that holds the feature from a 0.3 sign-in may not add events.
-    let from_0_3 = account(
-        &["calendar", "calendar.events_write"],
-        Some(&[READ[0], READ[1], WRITE]),
-    );
-    // Review of PR 450: a plain line, never a raw id or a switch that does not exist.
-    let error = actions::gate(&google, &from_0_3, "create_event").unwrap_err();
-    assert_eq!(error, "create_event is not available in this version");
-    assert!(setup::missing(&google, &from_0_3).is_empty());
-}
-
-/// AC-17, R-32: the full calendar scope is never asked, also in 0.2.
-#[test]
-fn the_full_calendar_scope_is_forbidden_in_both_states() {
-    for v0_3 in [false, true] {
-        assert!(
-            google(v0_3).forbidden_scopes.iter().any(|s| s == FULL),
-            "{v0_3}"
-        );
-    }
+fn the_full_calendar_scope_is_forbidden() {
+    assert!(google().forbidden_scopes.iter().any(|s| s == FULL));
 }
 
 /// AC-17, R-33: two older accounts, one with no saved switches and one whose granted scopes lack
@@ -161,7 +133,7 @@ fn the_full_calendar_scope_is_forbidden_in_both_states() {
 /// saved but no granted scopes recorded.
 #[test]
 fn older_accounts_need_a_new_sign_in_to_add_events() {
-    let google = google(true);
+    let google = google();
     let line = "Sign in again to let Hyper add events";
     let no_switches = account(&[], None);
     let read_only = account(
@@ -195,16 +167,13 @@ fn older_accounts_need_a_new_sign_in_to_add_events() {
         Some(&["https://www.googleapis.com/auth/gmail.readonly"]),
     );
     assert!(setup::missing(&google, &mail_only).is_empty());
-
-    // With 0.3 off nothing is offered and no line is shown.
-    assert!(setup::missing(&self::google(false), &no_switches).is_empty());
 }
 
 /// R-33: a scope Google says it granted covers the narrower one asked; drafts keep working for
 /// accounts signed in before scopes were recorded.
 #[test]
 fn drafts_still_work_for_accounts_without_recorded_scopes() {
-    let google = google(true);
+    let google = google();
     let old = account(&["calendar", "gmail", "gmail.drafts"], None);
     assert_eq!(
         actions::gate(&google, &old, "create_draft"),
@@ -213,7 +182,7 @@ fn drafts_still_work_for_accounts_without_recorded_scopes() {
 }
 
 /// AC-17, R-34: update, answer and delete are refused by the gate and never reach the router,
-/// also after the user switches each to "ask" and to "read", and in 0.2 too. The refusal does
+/// also after the user switches each to "ask" and to "read". The refusal does
 /// not mention email.
 #[test]
 fn changing_answering_or_deleting_events_never_runs() {
@@ -221,15 +190,15 @@ fn changing_answering_or_deleting_events_never_runs() {
         &["calendar", "calendar.events_write"],
         Some(&[READ[0], READ[1], WRITE]),
     );
-    for v0_3 in [false, true] {
+    {
         for switch in [None, Some(ToolAccess::Ask), Some(ToolAccess::Read)] {
             let mut connectors = Connectors::default();
             if let Some(access) = switch {
                 for tool in ["update_event", "respond_to_event", "delete_event"] {
-                    cs::set_tool(&mut connectors, "google", tool, access, v0_3).unwrap();
+                    cs::set_tool(&mut connectors, "google", tool, access).unwrap();
                 }
             }
-            let registry = registry(&connectors, v0_3);
+            let registry = registry(&connectors);
             let google = registry.get("google").unwrap();
             let router = ToolRegistry::built_in().with_connector(google, &calendar_tools());
             for tool in ["update_event", "respond_to_event", "delete_event"] {
@@ -239,11 +208,11 @@ fn changing_answering_or_deleting_events_never_runs() {
                 assert_eq!(google.access(tool), ToolAccess::Off);
                 assert!(
                     router.get(&format!("google__{tool}")).is_none(),
-                    "{tool} {switch:?} {v0_3}"
+                    "{tool} {switch:?}"
                 );
             }
             // Google's own create_event, with its attendees field, never reaches the router.
-            assert!(router.get("google__create_event").is_none(), "{v0_3}");
+            assert!(router.get("google__create_event").is_none());
             assert!(
                 router.get("create_event").is_none(),
                 "no built-in tool before B3"
@@ -261,15 +230,8 @@ fn create_event_switched_to_read_is_not_confirm() {
         Some(&[READ[0], READ[1], WRITE]),
     );
     let mut connectors = Connectors::default();
-    cs::set_tool(
-        &mut connectors,
-        "google",
-        "create_event",
-        ToolAccess::Read,
-        true,
-    )
-    .unwrap();
-    let registry = registry(&connectors, true);
+    cs::set_tool(&mut connectors, "google", "create_event", ToolAccess::Read).unwrap();
+    let registry = registry(&connectors);
     let google = registry.get("google").unwrap();
     assert_ne!(
         actions::gate(google, &entry, "create_event"),
@@ -285,15 +247,14 @@ fn create_event_switched_to_read_is_not_confirm() {
     assert_eq!(action.enter, "Add to calendar");
 }
 
-/// R-26, R-36: "Default for events" is offered on Google's accounts only with 0.3 on, and one
+/// R-26, R-36: "Default for events" is offered on Google's accounts, and one
 /// account at most holds it.
 #[test]
 fn one_account_is_the_default_for_events() {
     assert_eq!(
-        setup::default_label(&google(true)).as_deref(),
+        setup::default_label(&google()).as_deref(),
         Some("Default for events")
     );
-    assert_eq!(setup::default_label(&google(false)), None);
 
     let mut connectors = Connectors::default();
     for label in ["personal", "work"] {
@@ -351,14 +312,13 @@ fn granted_scopes_and_the_default_are_kept_in_the_config() {
     assert_eq!(connectors.accounts[0].granted_scopes, None);
 }
 
-/// AC-19, R-35a, R-36: with 0.3 on, the setup sheet's calendar line and the R-35a text; with it
-/// off, the 0.2 words.
+/// AC-19, R-35a, R-36: the setup sheet's calendar line and the R-35a text.
 #[test]
 fn the_setup_sheet_says_what_hyper_may_do() {
     let note = "HyperMe can read your calendar and add events to it. It adds an event only after \
                 you see it on a card and press Enter. It never changes, answers or deletes your \
                 events, and never invites anyone.";
-    let on = google(true);
+    let on = google();
     let calendar = setup::features(&on)
         .into_iter()
         .find(|f| f.id == "calendar")
@@ -368,18 +328,9 @@ fn the_setup_sheet_says_what_hyper_may_do() {
         "Calendar: read your events and add the ones you confirm"
     );
     assert_eq!(setup::notes(&on), strings(&[note]));
-
-    let off = google(false);
-    let calendar = setup::features(&off)
-        .into_iter()
-        .find(|f| f.id == "calendar")
-        .unwrap();
-    assert_eq!(calendar.label, "Calendar: read your events");
-    assert!(setup::notes(&off).is_empty());
 }
 
-/// AC-19, R-35a, R-36: the Privacy block's Google account carries the R-35a text only with 0.3
-/// on.
+/// AC-19, R-35a, R-36: the Privacy block's Google account carries the R-35a text.
 #[test]
 fn the_privacy_block_says_what_hyper_may_do() {
     let granted = strings(&[READ[0], READ[1], WRITE]);
@@ -404,7 +355,7 @@ fn the_privacy_block_says_what_hyper_may_do() {
         None,
     )
     .unwrap();
-    let on = setup::privacy(&registry(&connectors, true), &connectors);
+    let on = setup::privacy(&registry(&connectors), &connectors);
     let [work, home, mail] = &on.accounts[..] else {
         panic!("{:?}", on.accounts);
     };
@@ -418,8 +369,4 @@ fn the_privacy_block_says_what_hyper_may_do() {
     assert_eq!(home.reads, strings(&["Calendar: read your events"]));
     assert!(mail.notes.is_empty(), "{mail:?}");
     assert_eq!(mail.reads, strings(&["Mail: read your inbox"]));
-
-    let off = setup::privacy(&registry(&connectors, false), &connectors);
-    assert!(off.accounts.iter().all(|a| a.notes.is_empty()));
-    assert_eq!(off.accounts[0].reads[0], "Calendar: read your events");
 }

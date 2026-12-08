@@ -426,8 +426,8 @@ mod app {
             let line = "This tool is off in Settings → AI models → Voice commands";
             return not_added(app, said, not_added_view(line), "switched off");
         }
-        // Nothing may have changed since the card: the account still on, the 0.3 switch, the
-        // gate (asked again inside `run_event`).
+        // Nothing may have changed since the card: the account still on, the gate (asked again
+        // inside `run_event`).
         let place = (|| {
             let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
             let entry = config

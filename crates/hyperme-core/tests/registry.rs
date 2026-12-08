@@ -43,8 +43,7 @@ fn error_of(dir: &Path) -> String {
 /// unverified until slice 1 checks them.
 #[test]
 fn the_google_preset_is_built_in_data() {
-    // With the 0.3 switch on: mail drafts are 0.3 (#667).
-    let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
+    let registry = Registry::load(None, &[]).unwrap();
     let google = registry.get("google").unwrap();
     assert_eq!(google.name, "Google");
     assert!(google.builtin);
@@ -128,7 +127,7 @@ fn a_preset_file_in_the_folder_adds_a_connector() {
         .iter()
         .map(|c| c.id.as_str())
         .collect();
-    assert_eq!(ids, ["google", "github", "test"]);
+    assert_eq!(ids, ["google", "github", "linear", "test"]);
     let test = registry.get("test").unwrap();
     assert!(!test.builtin);
     assert_eq!(
@@ -220,6 +219,42 @@ fn broken_presets_are_refused_with_the_reason() {
     assert!(error_of(&dir).contains("google"));
 }
 
+/// #675 AC-2a: a preset file written while the 0.3 switch existed, which says
+/// `preview = "v0_3"` at connector, server and implied level and uses a built-in preset's id
+/// ("linear"), loads: the lines are ignored, the user's preset replaces the built-in one and the
+/// registry does not fail on the id.
+#[test]
+fn an_old_preset_file_with_preview_lines_loads_and_replaces_the_built_in() {
+    let dir = temp_dir("old_preview_lines");
+    let text = TEST_PRESET
+        .replace(r#"id = "test""#, "id = \"linear\"\npreview = \"v0_3\"")
+        .replace(
+            r#"scopes = ["notes.read"]"#,
+            "scopes = [\"notes.read\"]\npreview = \"v0_3\"\n\
+             optional_scopes = { write = [\"notes.write\"] }\n\
+             [servers.implied.write]\npreview = \"v0_3\"\n\
+             missing = \"Sign in again to let Hyper write notes\"",
+        );
+    std::fs::write(dir.join("linear.toml"), text).unwrap();
+    let registry = Registry::load(Some(&dir), &[]).unwrap();
+    let linear = registry.get("linear").unwrap();
+    assert!(!linear.builtin);
+    assert_eq!(linear.name, "Test");
+    assert!(
+        linear
+            .server("notes")
+            .unwrap()
+            .implied
+            .contains_key("write")
+    );
+    let count = registry
+        .connectors()
+        .iter()
+        .filter(|c| c.id == "linear")
+        .count();
+    assert_eq!(count, 1);
+}
+
 const CUSTOM: &str = r#"
 [[connectors.custom]]
 id = "wiki"
@@ -262,7 +297,10 @@ fn custom_servers_come_from_the_config() {
         .iter()
         .map(|c| c.id.as_str())
         .collect();
-    assert_eq!(ids, ["google", "github", "wiki", "files", "tracker"]);
+    assert_eq!(
+        ids,
+        ["google", "github", "linear", "wiki", "files", "tracker"]
+    );
 
     let wiki = registry.get("wiki").unwrap();
     assert_eq!(wiki.auth, Auth::Bearer);

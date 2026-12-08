@@ -1,7 +1,7 @@
 //! Spec 382 slice 4: Settings → Connectors for Linear, as the pure logic the page draws. The
 //! sheet's write switch and its consent scopes (R-9, AC-6 sheet half), the teams from the
 //! account's own `list_teams` with a default and the names the user says (R-15, AC-10 settings
-//! half), and the 0.3 switch asked by every Settings path (R-1). Team names are invented; the
+//! half), and Linear offered in Settings (R-1). Team names are invented; the
 //! `list_teams` answer has the shape recorded in slice 1
 //! (docs/results/2026-12-03-linear-live-check.md).
 
@@ -29,12 +29,7 @@ fn connectors(extra: &str) -> Connectors {
 }
 
 fn preset(id: &str) -> hyperme_core::registry::Connector {
-    Registry::load(None, &[])
-        .unwrap()
-        .with_v0_3(true)
-        .get(id)
-        .cloned()
-        .unwrap()
+    Registry::load(None, &[]).unwrap().get(id).cloned().unwrap()
 }
 
 /// A fake account server: answers one tool with recorded shapes, one page per call (the last
@@ -144,17 +139,9 @@ async fn the_teams_come_from_list_teams() {
 #[tokio::test]
 async fn a_switched_off_team_list_is_not_called() {
     let mut connectors = connectors(LINEAR);
-    cs::set_tool(
-        &mut connectors,
-        "linear",
-        "list_teams",
-        ToolAccess::Off,
-        true,
-    )
-    .unwrap();
+    cs::set_tool(&mut connectors, "linear", "list_teams", ToolAccess::Off).unwrap();
     let linear = cs::registry(None, &connectors)
         .unwrap()
-        .with_v0_3(true)
         .get("linear")
         .cloned()
         .unwrap();
@@ -255,44 +242,23 @@ fn odd_teams_are_refused() {
     assert!(Config::parse(&text, Path::new("config.toml")).is_err());
 }
 
-/// R-1: Settings asks the 0.3 switch. A Linear tool switch is refused with it off (Linear is
-/// not a connector this version shows) and saved with it on; GitHub's switches work either way.
+/// R-1: Linear's tool switches are saved like GitHub's.
 #[test]
-fn tool_switches_ask_the_0_3_switch() {
-    for v0_3 in [false, true] {
-        let mut connectors = connectors(LINEAR);
-        let linear = cs::set_tool(
-            &mut connectors,
-            "linear",
-            "list_teams",
-            ToolAccess::Off,
-            v0_3,
-        );
-        assert_eq!(linear.is_ok(), v0_3, "0.3 {v0_3}");
-        cs::set_tool(&mut connectors, "github", "get_me", ToolAccess::Off, v0_3).unwrap();
-    }
+fn linear_tool_switches_are_saved() {
+    let mut connectors = connectors(LINEAR);
+    cs::set_tool(&mut connectors, "linear", "list_teams", ToolAccess::Off).unwrap();
+    cs::set_tool(&mut connectors, "github", "get_me", ToolAccess::Off).unwrap();
 }
 
-/// R-1, R-3: the Add connector sheet offers "Sign in with Linear" only with the 0.3 switch on,
-/// ready to use; GitHub's and Google's choices are unchanged.
+/// R-1, R-3: the Add connector sheet offers "Sign in with Linear", ready to use.
 #[test]
-fn add_offers_linear_only_with_0_3() {
+fn add_offers_linear() {
     let connectors = connectors("");
     let registry = cs::registry(None, &connectors).unwrap();
-    let off = cs::add_choices(&registry.clone().with_v0_3(false), &connectors);
-    assert!(!off.iter().any(|c| c.id == "linear"));
-    let on = cs::add_choices(&registry.with_v0_3(true), &connectors);
-    let linear = on.iter().find(|c| c.id == "linear").unwrap();
+    let choices = cs::add_choices(&registry, &connectors);
+    let linear = choices.iter().find(|c| c.id == "linear").unwrap();
     assert!(linear.ready);
     assert_eq!(linear.note, "Sign in in your browser");
-    let names = |choices: &[cs::Choice]| -> Vec<(String, bool, String)> {
-        choices
-            .iter()
-            .filter(|c| c.id != "linear")
-            .map(|c| (c.id.clone(), c.ready, c.note.clone()))
-            .collect()
-    };
-    assert_eq!(names(&off), names(&on));
 }
 
 /// R-11, R-15: where the team list comes from is preset data; GitHub has none.
@@ -324,7 +290,7 @@ fn the_account_row_shows_the_default_team() {
          [[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
          default_repo = \"octo/app\"\n"
     ));
-    let registry = cs::registry(None, &connectors).unwrap().with_v0_3(true);
+    let registry = cs::registry(None, &connectors).unwrap();
     let works = |_: &str, _: &str| cs::AccountHealth::Works { synced: None };
     let rows = cs::list_rows(&registry, &connectors, &works, time::UtcDateTime::now());
     let state = |id: &str| rows.iter().find(|r| r.id == id).unwrap().state.clone();

@@ -8,7 +8,6 @@ use hyperme_core::commands::similar::{self, SimilarIssue};
 use hyperme_core::commands::ticket::{self, TicketPlan};
 use hyperme_core::config::Config;
 use hyperme_core::connector_settings as cs;
-use hyperme_core::preview;
 use hyperme_core::registry::Registry;
 use serde_json::{Value, json};
 
@@ -21,13 +20,16 @@ const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \
                       features = [\"linear\", \"linear.write\"]\ndefault_destination = \"MOB\"\n\
                       destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
 
-fn config(v0_3: bool, extra: &str) -> Config {
-    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
-    Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
+fn config(extra: &str) -> Config {
+    Config::parse(
+        &format!("{DEFAULT_CONFIG}\n{extra}"),
+        Path::new("config.toml"),
+    )
+    .unwrap()
 }
 
 fn registry(config: &Config) -> Registry {
-    preview::gate_pulls(cs::registry(None, &config.connectors).unwrap(), config)
+    cs::registry(None, &config.connectors).unwrap()
 }
 
 fn plan(config: &Config, args: Value) -> TicketPlan {
@@ -36,7 +38,7 @@ fn plan(config: &Config, args: Value) -> TicketPlan {
 
 fn search(config: &Config, title: &str) -> Option<similar::SimilarSearch> {
     let plan = plan(config, json!({"title": title}));
-    similar::search(&plan, &registry(config), preview::v0_3(config))
+    similar::search(&plan, &registry(config))
 }
 
 /// The answer as Linear's server gives it: JSON in the first text block (slice 1).
@@ -58,7 +60,7 @@ fn issue(id: &str, title: &str, state: &str) -> Value {
 /// server's order.
 #[test]
 fn linear_lists_three_open_issues() {
-    let config = config(true, LINEAR);
+    let config = config(LINEAR);
     let search = search(&config, "Crash when the upload sheet closes").unwrap();
     assert_eq!(search.account, "linear:test");
     assert_eq!(search.server, "linear");
@@ -123,7 +125,7 @@ fn linear_lists_three_open_issues() {
 /// is:open`; a title with `repo:other/x`, quotes, `OR`, `NOT` or brackets is sent without them.
 #[test]
 fn github_searches_the_titles_words_in_its_repository() {
-    let config = config(true, GITHUB);
+    let config = config(GITHUB);
     let plain = search(&config, "Crash on wake").unwrap();
     assert_eq!(plain.tool, "search_issues");
     assert_eq!(
@@ -169,7 +171,7 @@ fn title_words_drop_operators_and_qualifiers() {
 /// A title that holds a placeholder is sent as it is, never filled again.
 #[test]
 fn a_title_is_never_read_as_a_placeholder() {
-    let config = config(true, LINEAR);
+    let config = config(LINEAR);
     let search = search(&config, "Broken {destination} and {title}").unwrap();
     assert_eq!(
         search.arguments["query"],
@@ -178,49 +180,40 @@ fn a_title_is_never_read_as_a_placeholder() {
     assert_eq!(search.arguments["team"], "MOB");
 }
 
-/// AC-19, R-27: with the 0.3 switch off, a GitHub ticket makes no search.
-#[test]
-fn no_search_with_the_switch_off() {
-    let config = config(false, GITHUB);
-    assert!(search(&config, "Crash on wake").is_none());
-}
-
 /// AC-20, R-32, R-33: with the search tool switched to ask or off in Settings, no search is
 /// made; nor with a title of no words once cleaned.
 #[test]
 fn no_search_unless_the_tool_reads_and_a_word_is_left() {
     for access in ["ask", "off"] {
-        let linear = config(
-            true,
-            &format!("{LINEAR}\n[connectors.tools.linear]\n{access} = [\"list_issues\"]\n"),
-        );
+        let linear = config(&format!(
+            "{LINEAR}\n[connectors.tools.linear]\n{access} = [\"list_issues\"]\n"
+        ));
         assert!(search(&linear, "Crash").is_none(), "{access}");
-        let github = config(
-            true,
-            &format!("{GITHUB}\n[connectors.tools.github]\n{access} = [\"search_issues\"]\n"),
-        );
+        let github = config(&format!(
+            "{GITHUB}\n[connectors.tools.github]\n{access} = [\"search_issues\"]\n"
+        ));
         assert!(search(&github, "Crash").is_none(), "{access}");
     }
-    assert!(search(&config(true, LINEAR), "OR \"repo:x\"").is_none());
+    assert!(search(&config(LINEAR), "OR \"repo:x\"").is_none());
 }
 
 /// Security review of PR 437: titles from the server lose control and format characters, and
 /// a saved destination that could add a qualifier makes no search.
 #[test]
 fn shown_titles_are_plain_and_destinations_cannot_widen() {
-    let config = config(true, LINEAR);
+    let config = config(LINEAR);
     let search = search(&config, "Crash").unwrap();
     let answer = text_answer(json!({"issues": [
         issue("MOB-9", "Pay\u{202E}lacol\u{200B} now\u{0007}", "started"),
     ]}));
     assert_eq!(search.issues(&answer)[0].title, "Paylacol now");
 
-    let wide = self::config(true, GITHUB);
+    let wide = self::config(GITHUB);
     let plan = ticket::TicketPlan {
         destination: "a/b repo:c/d".to_owned(),
         ..plan(&wide, json!({"title": "Crash"}))
     };
-    assert!(similar::search(&plan, &registry(&wide), true).is_none());
+    assert!(similar::search(&plan, &registry(&wide)).is_none());
 }
 
 /// Review of PR 437: a link is offered only on the tracker's own host (`linear.app`,
@@ -228,7 +221,7 @@ fn shown_titles_are_plain_and_destinations_cannot_widen() {
 /// whole words up to 200 characters.
 #[test]
 fn links_stay_on_the_trackers_host_and_text_is_capped() {
-    let config = config(true, LINEAR);
+    let config = config(LINEAR);
     let search = search(&config, "Crash").unwrap();
     let with_url = |url: &str| {
         let answer = text_answer(json!({"issues": [
@@ -261,10 +254,10 @@ fn links_stay_on_the_trackers_host_and_text_is_capped() {
 /// last used with two trackers (R-16a, R-16b); never both. On the server its plan uses.
 #[test]
 fn the_likely_account_is_the_one_named_or_the_default() {
-    let both = config(true, &format!("{GITHUB}{LINEAR}"));
+    let both = config(&format!("{GITHUB}{LINEAR}"));
     let reg = registry(&both);
     let likely = |words: &str, last: Option<&str>| {
-        similar::likely_target(&reg, &both.connectors, words, last, true).map(|t| t.account)
+        similar::likely_target(&reg, &both.connectors, words, last).map(|t| t.account)
     };
     assert_eq!(
         likely("a Linear ticket for the crash", None).as_deref(),
@@ -292,20 +285,7 @@ fn the_likely_account_is_the_one_named_or_the_default() {
         Some("linear:test")
     );
     // On the server the plan, and so the search, uses.
-    let target =
-        similar::likely_target(&reg, &both.connectors, "a Linear ticket", None, true).unwrap();
+    let target = similar::likely_target(&reg, &both.connectors, "a Linear ticket", None).unwrap();
     let plan = plan(&both, json!({"title": "Crash", "tracker": "linear"}));
     assert_eq!((target.account, target.server), (plan.account, plan.server));
-
-    let off = config(false, &format!("{GITHUB}{LINEAR}"));
-    assert!(
-        similar::likely_target(
-            &registry(&off),
-            &off.connectors,
-            "a Linear ticket",
-            None,
-            false
-        )
-        .is_none()
-    );
 }

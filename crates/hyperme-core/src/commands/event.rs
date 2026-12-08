@@ -264,8 +264,7 @@ fn tool_schema(labels: &[&str]) -> Value {
 }
 
 impl ToolRegistry {
-    /// Adds `create_event` when an account may add events (R-24, R-33). With the 0.3 switch off
-    /// the registry offers no write feature, so no account may and the tool is absent (R-36).
+    /// Adds `create_event` when an account may add events (R-24, R-33).
     pub fn with_events(self, registry: &Registry, connectors: &Connectors) -> ToolRegistry {
         let all = calendars(registry, connectors);
         if !all.iter().any(Calendar::allowed) {

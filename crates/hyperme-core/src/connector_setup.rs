@@ -31,8 +31,7 @@ pub struct Feature {
 /// wizard, GitHub's private repositories start off (#339).
 pub fn features(connector: &Connector) -> Vec<Feature> {
     let mut features = Vec::new();
-    // A server this version does not offer has no switch (#667: mail while 0.3 is off).
-    for server in connector.servers.iter().filter(|server| server.offered) {
+    for server in &connector.servers {
         // A new sign-in asks the implied features with the server, so its switch says so.
         let implied_label = server.implied.values().find_map(|e| e.label.as_ref());
         if let Some(label) = implied_label.or(server.label.as_ref()) {
@@ -54,8 +53,7 @@ pub fn features(connector: &Connector) -> Vec<Feature> {
 }
 
 /// The implied features a connector offers now (`calendar.events_write`), each with its entry:
-/// no switch of their own, asked whenever their server is on (spec 232 R-32). The registry
-/// leaves them out while their preview switch is off.
+/// no switch of their own, asked whenever their server is on (spec 232 R-32).
 fn implied(connector: &Connector) -> impl Iterator<Item = (String, &Server, &Implied)> {
     connector.servers.iter().flat_map(|server| {
         server
@@ -113,15 +111,14 @@ fn granted(connector: &Connector, account: &AccountEntry, feature: &str) -> bool
     })
 }
 
-/// Whether this version offers `feature`: a switch of the setup sheet, or an implied feature
-/// while its preview switch is on.
+/// Whether this version offers `feature`: a switch of the setup sheet, or an implied feature.
 pub fn offered(connector: &Connector, feature: &str) -> bool {
     features(connector).iter().any(|f| f.id == feature)
         || implied(connector).any(|(id, _, _)| id == feature)
 }
 
-/// Whether `account` may use `feature`: offered now (an implied one only while its preview
-/// switch is on), saved among its switches and granted by the provider (spec 232 R-33, R-36).
+/// Whether `account` may use `feature`: offered now, saved among its switches and granted by
+/// the provider (spec 232 R-33, R-36).
 /// An account with no saved switches has the defaults, which never hold an implied feature.
 pub fn may_use(connector: &Connector, account: &AccountEntry, feature: &str) -> bool {
     offered(connector, feature)
@@ -131,7 +128,7 @@ pub fn may_use(connector: &Connector, account: &AccountEntry, feature: &str) -> 
 
 /// The features `account` may not use yet that a new sign-in would give it, each with the
 /// account row's line: an implied feature whose server is on ("Sign in again to let Hyper add
-/// events", spec 232 R-33), and an offered server with a `missing` line that the account has
+/// events", spec 232 R-33), and a server with a `missing` line that the account has
 /// not saved or, with scopes recorded, was not granted ("Sign in again to let Hyper read your
 /// mail", #668). The app never asks on its own, and nothing here writes or signs in.
 pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<(String, String)> {
@@ -142,7 +139,6 @@ pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<(String, St
     let servers = connector
         .servers
         .iter()
-        .filter(|server| server.offered)
         .filter_map(|server| Some((server.id.clone(), server.missing.as_ref()?)));
     implied
         .chain(servers)
@@ -388,15 +384,14 @@ pub struct Privacy {
     pub accounts: Vec<PrivacyAccount>,
     pub where_it_goes: String,
     pub kept: String,
-    /// With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
-    /// (spec 381, R-34); `None` with it off.
-    pub mail_requests: Option<String>,
+    /// What a Draft, a summary or a follow-up about a mail sends (spec 381, R-34).
+    pub mail_requests: String,
 }
 
 /// Spec 381 R-34, in plain words: what leaves the Mac when the user asks about one mail.
-pub const MAIL_REQUESTS: &str = "With the 0.3 preview on, HyperMe sends the last messages of one \
-     mail thread to your answers model provider, and only when you ask for a draft, a summary or \
-     a follow-up about that thread. Nothing else is sent to sort or list your mail.";
+pub const MAIL_REQUESTS: &str = "HyperMe sends the last messages of one mail thread to your \
+     answers model provider, and only when you ask for a draft, a summary or a follow-up about \
+     that thread. Nothing else is sent to sort or list your mail.";
 
 /// The Privacy block for the connected accounts.
 pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
@@ -438,25 +433,16 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
             })
         })
         .collect();
-    // G-3, R-21, R-18, R-19. Mail only with the 0.3 switch on, when HyperMe may read it (#667).
-    let (where_it_goes, kept) = if registry.v0_3() {
-        (
-            "Calendar and mail content leaves this Mac only for your own language model \
-             provider, under your key, when a briefing, a summary, a sync or a question needs it.",
-            "Events are kept from 1 day back to 7 days ahead and mail details (sender, subject, \
-             snippet) for 14 days, then deleted. Mail bodies are never kept on disk.",
-        )
-    } else {
-        (
-            "Calendar content leaves this Mac only for your own language model provider, under \
-             your key, when a briefing, a sync or a question needs it.",
-            "Events are kept from 1 day back to 7 days ahead, then deleted.",
-        )
-    };
+    // G-3, R-21, R-18, R-19.
     Privacy {
         accounts,
-        where_it_goes: where_it_goes.to_owned(),
-        kept: kept.to_owned(),
-        mail_requests: registry.v0_3().then(|| MAIL_REQUESTS.to_owned()),
+        where_it_goes: "Calendar and mail content leaves this Mac only for your own language \
+                        model provider, under your key, when a briefing, a summary, a sync or a \
+                        question needs it."
+            .to_owned(),
+        kept: "Events are kept from 1 day back to 7 days ahead and mail details (sender, \
+               subject, snippet) for 14 days, then deleted. Mail bodies are never kept on disk."
+            .to_owned(),
+        mail_requests: MAIL_REQUESTS.to_owned(),
     }
 }

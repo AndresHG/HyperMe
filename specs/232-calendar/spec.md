@@ -1,5 +1,7 @@
 # Calendar section of Home, and calendar events by voice
 
+> **Retired 8 December 2026 (#675):** the 0.3 preview switch is gone and 0.3 is the default. The requirements about the switch (spec 232 R-36 and the like: anything "behind the 0.3 switch", "with 0.3 off") no longer apply; the rest stands.
+
 **Status:** approved by the owner, 2 December 2026, in the 0.3 coordinator session ("Approve"), after his answers to CAL-1 to CAL-8 and D-6 and the coordinator's clean-context review.
 **Issue:** [#232](https://github.com/AndresHG/hyperme/issues/232). **Size:** L (more than one pull
 request, and part B asks Google for a calendar write scope).

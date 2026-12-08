@@ -263,10 +263,10 @@ fn store_snapshot() -> Vec<Task> {
     snapshot
 }
 
-/// AC-1, R-1: with the switch off (no mail source), the card is 0.2's: five to-dos, Reply
-/// tasks among them as before, no mail part.
+/// AC-1, R-1: with no mail source the card is 0.2's: five to-dos, Reply tasks among them as
+/// before, no mail part.
 #[test]
-fn without_the_switch_the_card_is_0_2s() {
+fn without_a_mail_source_the_card_is_0_2s() {
     let card = morning(&store_snapshot(), &now(), &sources(None));
     assert_eq!(card.top.len(), brief::MORNING_TOP);
     assert_eq!(card.more, 11 - brief::MORNING_TOP);
@@ -274,7 +274,7 @@ fn without_the_switch_the_card_is_0_2s() {
     assert_eq!(card.mail_to_answer, Part::Ready(8));
 }
 
-/// AC-4, AC-2, R-7: with the switch on, up to six to-dos then the rest counted, no Reply task
+/// AC-4, AC-2, R-7: with a mail source, up to six to-dos then the rest counted, no Reply task
 /// among them, and the mail part holding every thread waiting, newest first, each with its
 /// sender, subject, preview and time; within 150 ms from local data.
 #[test]

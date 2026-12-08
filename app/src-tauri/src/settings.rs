@@ -189,8 +189,6 @@ struct ConfigView {
     chats_retention_days: Option<u32>,
     keep_usage: bool,
     timing_log: bool,
-    /// The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`).
-    preview_v0_3: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -262,7 +260,6 @@ fn config_view(config: &Config) -> ConfigView {
         },
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
-        preview_v0_3: hyperme_core::preview::v0_3(config),
     }
 }
 
@@ -474,14 +471,6 @@ pub fn settings_set(
     {
         return rewrite_config(&app, |text| config::clear_value(text, &section, &key));
     }
-    // The 0.3 row: a retired `v0_2 = false` would keep 0.3 off whatever the row says, so it goes
-    // with the choice (security review of PR 505).
-    if section == "preview" && key == "v0_3" {
-        let on = value
-            .as_bool()
-            .ok_or("preview.v0_3 must be true or false")?;
-        return rewrite_config(&app, |text| hyperme_core::preview::set_v0_3(text, on));
-    }
     // Spec 560, R-51: the Commands row's level is the commands task's, in `[models.commands]`.
     if section == "commands" && key == "reasoning_effort" {
         let level = value.as_str().ok_or("the level must be a word")?.to_owned();
@@ -502,10 +491,6 @@ pub fn settings_set(
     if section == "dictation" && key == "built_in_mic_with_bluetooth" {
         // Reaches the next dictation without a restart (#645, AC-6).
         crate::runtime::set_built_in_with_bluetooth(&app, value == "true");
-    }
-    if section == "preview" {
-        // Spec 381 R-2: with the 0.3 switch off, an open Draft card closes, creating nothing.
-        crate::mail_draft::switch_changed(&app);
     }
     if section == "history" {
         // Turning traces off, or a new retention, applies now (spec 182, R-9a).

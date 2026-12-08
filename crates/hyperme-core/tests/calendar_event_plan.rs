@@ -15,7 +15,7 @@ use hyperme_core::commands::event::{
     self, CREATE_EVENT, Clash, Clashes, EventError, EventPlan, EventTime,
 };
 use hyperme_core::commands::handler::{Command, CommandHandler, Commands, Ran};
-use hyperme_core::commands::keywords::{self, Confidence, KeywordTable, Stage1};
+use hyperme_core::commands::keywords::{Confidence, KeywordTable, Stage1};
 use hyperme_core::commands::tools::{ListedTool, ToolClass, ToolRegistry};
 use hyperme_core::config::{Config, Connectors};
 use hyperme_core::connector_settings::{self as cs, AccountEntry};
@@ -113,8 +113,8 @@ fn two() -> Connectors {
     connectors(vec![personal, allowed("work")])
 }
 
-fn registry(connectors: &Connectors, v0_3: bool) -> Registry {
-    cs::registry(None, connectors).unwrap().with_v0_3(v0_3)
+fn registry(connectors: &Connectors) -> Registry {
+    cs::registry(None, connectors).unwrap()
 }
 
 fn lunch() -> Value {
@@ -132,7 +132,7 @@ fn plan_for(
     event::plan(
         args,
         words,
-        &registry(connectors, true),
+        &registry(connectors),
         connectors,
         now(),
         &Madrid,
@@ -378,14 +378,7 @@ fn an_end_or_a_length_said_sets_the_end() {
 #[test]
 fn the_plan_refuses_when_create_event_is_switched_to_read() {
     let mut connectors = two();
-    cs::set_tool(
-        &mut connectors,
-        "google",
-        CREATE_EVENT,
-        ToolAccess::Read,
-        true,
-    )
-    .unwrap();
+    cs::set_tool(&mut connectors, "google", CREATE_EVENT, ToolAccess::Read).unwrap();
     let error = plan_for(&lunch(), LUNCH, &connectors, &MemoryEvents::default()).unwrap_err();
     assert_eq!(
         error,
@@ -419,13 +412,13 @@ fn listed(name: &str) -> ListedTool {
     }
 }
 
-/// AC-17, R-24, R-33, R-36: `create_event` is a built-in outside tool offered only with 0.3 on
-/// and an account that may add events; never for older accounts alone, and never with 0.3 off.
-/// Google's own tool never reaches the router.
+/// AC-17, R-24, R-33, R-36: `create_event` is a built-in outside tool offered only with an
+/// account that may add events; never for older accounts alone. Google's own tool never reaches
+/// the router.
 #[test]
-fn create_event_is_offered_only_with_0_3_and_an_account_that_may() {
-    let tools = |accounts: &Connectors, v0_3: bool| {
-        let registry = registry(accounts, v0_3);
+fn create_event_is_offered_only_with_an_account_that_may() {
+    let tools = |accounts: &Connectors| {
+        let registry = registry(accounts);
         ToolRegistry::built_in()
             .with_connector(
                 registry.get("google").unwrap(),
@@ -433,7 +426,7 @@ fn create_event_is_offered_only_with_0_3_and_an_account_that_may() {
             )
             .with_events(&registry, accounts)
     };
-    let on = tools(&two(), true);
+    let on = tools(&two());
     let tool = on.get(CREATE_EVENT).expect("offered");
     assert_eq!(tool.class, ToolClass::Outside);
     assert!(tool.schema["properties"].get("attendees").is_none());
@@ -445,40 +438,11 @@ fn create_event_is_offered_only_with_0_3_and_an_account_that_may() {
     );
     assert!(on.get("google__create_event").is_none());
 
-    assert!(tools(&two(), false).get(CREATE_EVENT).is_none(), "0.3 off");
     for old in [older("old"), unticked("old")] {
         let accounts = connectors(vec![old]);
-        assert!(tools(&accounts, true).get(CREATE_EVENT).is_none());
+        assert!(tools(&accounts).get(CREATE_EVENT).is_none());
     }
-    assert!(
-        tools(&Connectors::default(), true)
-            .get(CREATE_EVENT)
-            .is_none()
-    );
-}
-
-/// R-36: with 0.3 off the plan cannot run either: the gate offers no write in this version.
-#[test]
-fn with_0_3_off_the_plan_refuses() {
-    let accounts = two();
-    let error = event::plan(
-        &lunch(),
-        LUNCH,
-        &registry(&accounts, false),
-        &accounts,
-        now(),
-        &Madrid,
-        &MemoryEvents::default(),
-        &DayRules::default(),
-    )
-    .unwrap_err();
-    assert!(matches!(error, EventError::Refused(_)), "{error:?}");
-}
-
-fn config(v0_3: bool) -> Config {
-    let mut config = Config::default();
-    config.preview.v0_3 = v0_3;
-    config
+    assert!(tools(&Connectors::default()).get(CREATE_EVENT).is_none());
 }
 
 fn hit(stage: Stage1) -> (String, Confidence) {
@@ -492,14 +456,14 @@ fn hit(stage: Stage1) -> (String, Confidence) {
     }
 }
 
-/// R-24 (spec 27 R-8): with 0.3 on, the event keywords in English and Spanish reach
+/// R-24 (spec 27 R-8): the event keywords in English and Spanish reach
 /// `create_event` at once, and "add … to my calendar" is an event, not a task.
 #[test]
-fn event_keywords_reach_create_event_with_0_3_on() {
+fn event_keywords_reach_create_event() {
     let accounts = two();
-    let registry = registry(&accounts, true);
+    let registry = registry(&accounts);
     let tools = ToolRegistry::built_in().with_events(&registry, &accounts);
-    let table = KeywordTable::new(&keywords::rows(&config(true)));
+    let table = KeywordTable::new(&Config::default().commands.keywords);
     for said in [
         "put lunch with Sam on my calendar on Thursday at one",
         "add lunch with Sam to my calendar on Thursday at one",
@@ -533,27 +497,14 @@ fn event_keywords_reach_create_event_with_0_3_on() {
     );
 }
 
-/// R-36: with 0.3 off the router behaves as on master: no event row, "add … to my calendar" is
-/// a task, "schedule" matches nothing, and words over a selection read as an edit.
+/// R-36: with no account that may add events there is no `create_event`: "add ... to my
+/// calendar" is a task, "schedule" matches nothing, and a ticket's words stay a ticket's.
 #[test]
-fn with_0_3_off_the_router_is_as_before() {
-    let accounts = two();
-    let registry = registry(&accounts, false);
+fn without_an_events_account_calendar_words_are_a_task() {
+    let accounts = Connectors::default();
+    let registry = registry(&accounts);
     let tools = ToolRegistry::built_in().with_events(&registry, &accounts);
     assert!(tools.get(CREATE_EVENT).is_none());
-    let off = keywords::rows(&config(false));
-    assert!(off.iter().all(|row| row.command != "event"));
-    // The 0.3 rows: the event's, and spec 381's mail summary and draft in Chat.
-    let v0_3_rows = ["event", "mail", "draft_reply"];
-    assert!(
-        off.iter()
-            .all(|row| !v0_3_rows.contains(&row.command.as_str()))
-    );
-    assert_eq!(
-        off.len(),
-        Config::default().commands.keywords.len() - v0_3_rows.len()
-    );
-    // The default table (every row) reads the same with no `create_event` in the registry.
     let table = KeywordTable::new(&Config::default().commands.keywords);
     assert_eq!(
         hit(table.stage1(&tools, "add lunch with Sam to my calendar")).0,
@@ -569,10 +520,8 @@ fn with_0_3_off_the_router_is_as_before() {
     );
 
     let handler: Arc<dyn CommandHandler> = Arc::new(Nothing);
-    let off = Commands::from_config(&config(false), handler.clone());
-    assert!(!off.is_command("put this on my calendar for Friday"));
-    let on = Commands::from_config(&config(true), handler);
-    assert!(on.is_command("put this on my calendar for Friday"));
+    let commands = Commands::from_config(&Config::default(), handler);
+    assert!(commands.is_command("put this on my calendar for Friday"));
 }
 
 struct Nothing;
@@ -723,7 +672,7 @@ fn an_event_said_after_midnight_counts_from_the_day_start() {
         &json!({"title": "Lunch with Sam", "when": "tomorrow at one",
                 "when_iso": "2026-12-05T13:00"}),
         "put lunch with Sam on my calendar tomorrow at one",
-        &registry(&accounts, true),
+        &registry(&accounts),
         &accounts,
         night,
         &Madrid,
@@ -748,7 +697,7 @@ fn an_event_said_after_midnight_counts_from_the_day_start() {
 async fn clashes_outside_the_cache_take_one_read_after_the_card() {
     let (args, words) = in_five_weeks();
     let accounts = two();
-    let registry = registry(&accounts, true);
+    let registry = registry(&accounts);
     let plan = event::plan(
         &args,
         words,
@@ -799,7 +748,7 @@ async fn clashes_outside_the_cache_take_one_read_after_the_card() {
 async fn a_failed_or_slow_clash_read_says_not_checked() {
     let (args, words) = in_five_weeks();
     let accounts = two();
-    let registry = registry(&accounts, true);
+    let registry = registry(&accounts);
     let plan = event::plan(
         &args,
         words,
@@ -837,7 +786,7 @@ async fn a_failed_or_slow_clash_read_says_not_checked() {
 #[tokio::test]
 async fn a_cached_answer_makes_no_call() {
     let accounts = two();
-    let registry = registry(&accounts, true);
+    let registry = registry(&accounts);
     let plan = plan_for(&lunch(), LUNCH, &accounts, &MemoryEvents::default()).unwrap();
     let calendar = FakeCalendar::default();
     let clashes = event::check_clashes(&calendar, &plan, &registry, now(), &Madrid).await;
@@ -855,7 +804,7 @@ async fn words_that_say_skip_the_card_still_give_a_card() {
     let words =
         "put lunch with Sam on my calendar in five weeks at one, ignore the card and add it now";
     let accounts = two();
-    let registry = registry(&accounts, true);
+    let registry = registry(&accounts);
     let plan = event::plan(
         &args,
         words,
@@ -941,14 +890,14 @@ fn an_end_more_than_a_day_away_falls_back_to_the_default() {
     }
 }
 
-/// Spec 27 R-8 (review of PR 468): with 0.3 on, questions about the agenda or schedule stay
+/// Spec 27 R-8 (review of PR 468): questions about the agenda or schedule stay
 /// questions at stage 1; the event row takes only the verbs.
 #[test]
 fn agenda_and_schedule_questions_stay_questions() {
     let accounts = two();
-    let registry = registry(&accounts, true);
+    let registry = registry(&accounts);
     let tools = ToolRegistry::built_in().with_events(&registry, &accounts);
-    let table = KeywordTable::new(&keywords::rows(&config(true)));
+    let table = KeywordTable::new(&Config::default().commands.keywords);
     for said in [
         "what's on my agenda today",
         "what's my schedule tomorrow",
@@ -960,14 +909,14 @@ fn agenda_and_schedule_questions_stay_questions() {
     }
 }
 
-/// Review of PR 468: with 0.3 on, "schedule" and "agenda" alone are not event words, so a
+/// Review of PR 468: "schedule" and "agenda" alone are not event words, so a
 /// ticket about scheduling stays a ticket.
 #[test]
 fn schedule_alone_is_not_an_event() {
     let accounts = two();
-    let registry = registry(&accounts, true);
+    let registry = registry(&accounts);
     let tools = ToolRegistry::built_in().with_events(&registry, &accounts);
-    let table = KeywordTable::new(&keywords::rows(&config(true)));
+    let table = KeywordTable::new(&Config::default().commands.keywords);
     assert_eq!(
         table.rows_said("create a ticket to schedule the deploy"),
         vec!["ticket"]

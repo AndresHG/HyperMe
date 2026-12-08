@@ -53,9 +53,6 @@ pub struct DailyRunner<C, Y, U> {
     pub rules: DayRules,
     pub syncer: Y,
     pub ui: U,
-    /// The 0.3 preview switch as it was at start-up: the mail part of the morning card (spec
-    /// 381 R-1, R-7).
-    pub v0_3: bool,
 }
 
 pub(super) fn ms(at: UtcDateTime) -> i64 {
@@ -171,8 +168,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         } else {
             Vec::new()
         };
-        // No mail feed (no mail account, or mail before the 0.3 preview): no count, even from
-        // threads kept earlier.
+        // No mail feed (no mail account): no count, even from threads kept earlier.
         let mail_to_answer = if feeds.mail.is_empty() {
             Part::Ready(0)
         } else if ready(&feeds.mail) {
@@ -180,9 +176,9 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         } else {
             Part::Pending
         };
-        // Spec 381 R-1, R-7, R-8: the mail part, only with the 0.3 preview on and a mail feed;
-        // newest first from the cache, "Updating…" until the pull returns. No model call.
-        let mail = if self.v0_3 && !feeds.mail.is_empty() {
+        // Spec 381 R-1, R-7, R-8: the mail part, only with a mail feed; newest first from the
+        // cache, "Updating…" until the pull returns. No model call.
+        let mail = if !feeds.mail.is_empty() {
             let waiting = if ready(&feeds.mail) {
                 let zone = &self.clock;
                 let mut addresses: std::collections::HashMap<String, Option<String>> =

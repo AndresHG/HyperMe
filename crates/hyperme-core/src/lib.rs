@@ -29,7 +29,6 @@ pub mod llm;
 pub mod mail;
 pub mod microphones;
 pub mod people;
-pub mod preview;
 pub mod registry;
 pub mod report;
 pub mod samples;
