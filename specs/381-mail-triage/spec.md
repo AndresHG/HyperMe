@@ -60,7 +60,8 @@ me". Spec 27 left the email command to 0.3, and the Gmail draft tool has no call
 ## Words used here
 
 - **Mail waiting for you:** inbox threads from the last 7 days, outside Gmail's four categories,
-  whose last message is not from the account: spec 97's "threads to answer" (R-26), unchanged.
+  whose last message is not from the account or from a no-reply address: spec 97's "threads to
+  answer" (R-26).
 - **Draft:** a Gmail draft in the user's account, created only after ↵ on a preview card.
 - **Mail thread in Chat:** a Chat thread (spec 271) that the app has tied to one mail thread,
   because it started from a summary of it.
@@ -83,7 +84,14 @@ switch is on (R-1).
 ### Mail waiting for you
 
 - R-3. The app shall list mail waiting for you from the local mail cache, newest first by the
-  last message's date, with no model call.
+  last message's date, with no model call. Threads from a no-reply sender are not waiting
+  (spec 97 R-26; owner, by button, 8 December 2026: "Yes, keep them out"; issue #653).
+- R-3a. Within 30 minutes, at the next mail check, a thread archived or deleted in Gmail shall
+  leave mail waiting for you, and its Reply to-do shall close: done when archived, dropped when
+  deleted (MT-12). Each check resolves every open Reply to-do the inbox pull did not return, with
+  one extra ids-only search of the inbox per account, back to the oldest such to-do, and one
+  thread read for each to-do that search does not list, at most 20 per check; the rest wait for
+  the next check. (Owner, by button, 8 December 2026: "Yes, within 30 minutes"; issue #651.)
 - R-4. Each item shall show the sender's display name, the subject, Gmail's preview line and the
   time of the last message, as plain text, and two buttons: **Reply** and **Draft**.
 - R-5. **Reply** shall open that thread in Gmail in the default browser, in the account it came
@@ -509,6 +517,8 @@ gave them):
 | MT-10 | Gmail adds his signature (R-17) |
 | MT-11 | A draft only when he asks; the thread goes to his answers provider for it. "Knowledge base" comes after 1.0; 0.3 uses the thread, his words in Chat and his email style, with a slot for memory later (R-15a, R-29) |
 | MT-12 | 7 December 2026, by button: when a thread with a Reply task leaves the inbox, "Archived = done, deleted = dropped": archived in Gmail means he dealt with it (the task is done), in the trash or gone means he dropped it (the task is dropped). The other option was "Both close as done". Already so since issue #608 (`sync.rs`, `read_missing`) |
+| MT-13 | 8 December 2026, by button: "Yes, within 30 minutes": deleted or archived mail leaves his to-dos and mail waiting for you at the next mail check (R-3a, issue #651) |
+| MT-14 | 8 December 2026, by button: "Yes, keep them out": no-reply senders are neither waiting nor Reply to-dos, decided from the sender's address only (R-3, spec 97 R-26, issue #653) |
 
 Proposed here:
 
