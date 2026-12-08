@@ -69,8 +69,8 @@ on `master` after the change of section 2, on the local machine, three builds in
 | sccache, empty cache, same worktree | 129 s | 35 | 0 of 396 | 5.40 GB |
 | sccache, filled cache, a second new worktree at another path | 119 s | 29 | 394 of 396 | 5.36 GB |
 
-- Of 675 compiler calls, 396 can be cached and 273 cannot: 162 by crate type (dynamic
-  libraries and similar), 72 programs (which include every test program), 29 proc-macros, and
+- Of 675 compiler calls, 396 can be cached and 273 cannot: 162 reported as "crate-type"
+  with no further detail, 72 programs (which include every test program), 29 proc-macros, and
   10 others.
 - The cache held 0.33 GB after the first build and 0.34 GB after the second.
 - With base folders set to the two worktrees, the second worktree missed 2 of 396.
