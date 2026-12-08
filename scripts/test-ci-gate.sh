@@ -1,0 +1,105 @@
+#!/bin/sh
+# Tests scripts/ci-gate.sh, the decision of the `CI gate` job (issue 672, AC-4; issue 678, AC-6).
+# The costly mistake is a gate that passes although a job failed, was cancelled or never ran.
+#
+#   sh scripts/test-ci-gate.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+failures=0
+
+# needs <plan> <code> <mac> <lint> <scripts> <pages> <rust-linux> <rust-macos> <swift-macos>
+needs() {
+  printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s"}},' "$1" "$2" "$3"
+  printf '"lint-workflows":{"result":"%s"},"scripts":{"result":"%s"},"pages":{"result":"%s"},' "$4" "$5" "$6"
+  printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"}}' "$7" "$8" "$9"
+}
+
+# expect <pass|fail> <name> <the nine values of needs>
+expect() {
+  want=$1 name=$2
+  shift 2
+  if NEEDS=$(needs "$@") sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  if [ "$got" != "$want" ]; then
+    echo "FAIL: $name: expected $want, got $got" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+# The three good runs.
+expect pass "code, every job passed" success true true success success success success success success
+expect pass "documentation only, heavy jobs skipped" success false true success skipped skipped skipped skipped skipped
+expect pass "code without the Mac (private repository)" success true false success success success success skipped skipped
+
+# A job failed or was cancelled.
+expect fail "Linux Rust failed" success true true success success success failure success success
+expect fail "Mac Rust failed" success true true success success success success failure success
+expect fail "Swift tests failed" success true true success success success success success failure
+expect fail "page tests failed" success true true success success failure success success success
+expect fail "scripts failed" success true true success failure success success success success
+expect fail "Mac Rust cancelled" success true true success success success success cancelled success
+expect fail "Linux Rust cancelled" success true true success success success cancelled success success
+expect fail "workflow lint failed on documentation" success false true failure skipped skipped skipped skipped skipped
+expect fail "workflow lint cancelled" success true true cancelled success success success success success
+
+# A job that had to run was skipped.
+expect fail "code, Mac Rust skipped" success true true success success success success skipped success
+expect fail "code, Swift tests skipped" success true true success success success success success skipped
+expect fail "code, page tests skipped" success true true success success skipped success success success
+expect fail "code, everything skipped" success true true success skipped skipped skipped skipped skipped
+
+# The plan failed or gave no answer, so every job after it was skipped.
+expect fail "plan failed" failure "" "" success skipped skipped skipped skipped skipped
+expect fail "plan cancelled" cancelled "" "" success skipped skipped skipped skipped skipped
+expect fail "plan passed without an answer on code" success "" true success skipped skipped skipped skipped skipped
+expect fail "plan passed without an answer on the Mac" success true "" success success success success skipped skipped
+expect fail "an answer that is not true or false" success yes true success success success success success success
+
+# A job ran although the plan said to skip it: the plan and the jobs disagree.
+expect fail "documentation, but Rust ran and failed" success false true success skipped skipped failure skipped skipped
+expect fail "documentation, but Rust ran and passed" success false true success skipped skipped success skipped skipped
+expect fail "no Mac, but the Mac job ran" success true false success success success success success skipped
+
+# A job missing from the list the gate waits for.
+if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
+  sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
+  echo "FAIL: a job missing from needs: expected fail, got pass" >&2
+  failures=$((failures + 1))
+fi
+if NEEDS='not json' sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
+  echo "FAIL: NEEDS that is not JSON: expected fail, got pass" >&2
+  failures=$((failures + 1))
+fi
+
+# Every job the gate script reads is one the workflow's gate waits for, and the other way round,
+# so a job added to the workflow cannot be left out of the decision.
+waited=$(sed -n '/^  gate:/,$p' "$root/.github/workflows/ci.yml" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)
+read_by_script="lint-workflows
+pages
+plan
+rust-linux
+rust-macos
+scripts
+swift-macos"
+if [ "$waited" != "$read_by_script" ]; then
+  echo "FAIL: the gate job waits for:" >&2
+  echo "$waited" >&2
+  echo "but scripts/ci-gate.sh decides on:" >&2
+  echo "$read_by_script" >&2
+  failures=$((failures + 1))
+fi
+# And the gate waits for every other job in the workflow.
+jobs=$(sed -n '/^jobs:/,$p' "$root/.github/workflows/ci.yml" | sed -n 's/^  \([a-z][a-z0-9-]*\):$/\1/p' | grep -v '^gate$' | sort)
+if [ "$jobs" != "$waited" ]; then
+  echo "FAIL: the workflow's jobs are:" >&2
+  echo "$jobs" >&2
+  echo "but the gate waits for:" >&2
+  echo "$waited" >&2
+  failures=$((failures + 1))
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed" >&2
+  exit 1
+fi
+echo "ci-gate: all passed"
