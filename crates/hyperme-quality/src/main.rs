@@ -32,6 +32,7 @@ usage:
   hyperme-quality mail --set crates/hyperme-quality/sets/mail [--config FILE] [--drafts 20]
                        [--summaries 10] [--pace-ms N] [--network TEXT] [--out FILE] [--dry-run]
                        [--judge-model MODEL [--judge-provider ID] [--judge-price IN,OUT]]
+  hyperme-quality mic-start --help   (how late the microphone starts; spec 671, AC-8)
 
 `mail` reads no config unless --config names one: it never opens the app's data folder.
 --judge-model scores each answer with that model (on the answers provider, or
@@ -49,6 +50,7 @@ fn main() -> ExitCode {
         Some("import") => Options::parse(&args[1..]).and_then(|o| import(&o)),
         Some("edit") => Options::parse(&args[1..]).and_then(|o| edit(&o)),
         Some("mail") => Options::parse(&args[1..]).and_then(|o| mail(&o)),
+        Some("mic-start") => hyperme_quality::micstart::main(&args[1..]),
         _ => Err(USAGE.to_owned()),
     };
     match result {
