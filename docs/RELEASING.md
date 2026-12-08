@@ -122,6 +122,9 @@ one, and they never move an old per-key item into the shared one (issue 522).
 1. Bump `version` in the root `Cargo.toml` (the app's version comes from there only; the
    numbering, including `-alpha.K` trial builds, is in [RELEASES.md](RELEASES.md)) and move the
    `[Unreleased]` entries in `CHANGELOG.md` under the new version. Merge that pull request.
+   The bump also updates `Cargo.lock` and `spikes/flowbench/Cargo.lock`: flowbench keeps a
+   lockfile of its own that names the workspace crates, and CI builds it with `--locked` (0.3.0
+   failed CI until it did).
 2. On an up-to-date, clean `master`:
 
    ```sh
