@@ -1,6 +1,7 @@
 # The test rig: a machine runs every step before the owner does
 
-**Status:** draft. Not approved. Approval is the owner's, asked by the coordinator.
+**Status:** approved by the owner in full on 8 December 2026 (slices 0 and 1 earlier the same day;
+the rest, with Q-1 to Q-3, by his own button answers relayed by the General Coordinator; section 12).
 **Issue:** [#671](https://github.com/AndresHG/hyperme/issues/671). **Size:** L: it adds a seam to the
 capture code, a developer tool, CI jobs and a rule for every later spec, and it needs several pull
 requests.
@@ -892,6 +893,19 @@ without asking you each time?** Issue 645 was opened this way, after asking you.
 - **C. Ask me each time.**
 
 With no answer: C. Q-3 matters only if Q-2 is A or B.
+
+### The owner's answers, 8 December 2026
+
+Given by his own clicks on the General Coordinator's questions, quoted as he chose them:
+
+- **Q-1:** "Yes, every night (Recommended)", option A. The nightly cloud check gets its schedule
+  once built.
+- **Q-2:** "Yes to both (Recommended)", option A. The nightly job reads the timing log on his Mac,
+  and both tables are published.
+- **Q-3:** "Yes, speeds only (Recommended)", option A. A red report opens a public issue with
+  speeds and percentages only, never how many dictations he made.
+- **The rest of the spec:** "Approve (Recommended)". Slices 0 and 1 were approved earlier that day
+  ("Yes, start (Recommended)").
 
 ## 13. Pre-mortem
 
