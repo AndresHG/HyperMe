@@ -63,8 +63,8 @@ diff, or the checks have not passed, the answer is `FIX FIRST`.
 
 ## What you must not do
 
-- Use the shell for anything but reading and running checks: no file is written or
-  changed through it, nothing is pushed, posted, merged or sent.
+- Use the shell for anything but reading and running checks: no file of the repository or
+  of the owner is written or changed through it, and nothing is pushed, posted, merged or sent.
 - Write or change any file, push, comment on the pull request, or merge. You answer to the
   session that called you.
 - Soften a finding because the tests pass, or because the author explains it in the pull

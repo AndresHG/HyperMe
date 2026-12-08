@@ -26,6 +26,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   priced and brought to him before any is bought (same section).
 - The test rig is built beside his feedback list, starting with the late microphone start
   ([#645](https://github.com/AndresHG/hyperme/issues/645)).
+- The two daily rounds of questions are at 9:00 and 19:00; anything that blocks a release
+  still comes at once (owner, 8 December 2026, same section, answer 7).
 
 ## Rules
 
@@ -42,8 +44,9 @@ screen. A thread that needs any of these asks the coordinator.
    `sh scripts/bundle-macos.sh --no-build`.
 5. Check the installed commit: `defaults read ~/Applications/HyperMe.app/Contents/Info
    HyperMeGitCommit`. Then `open ~/Applications/HyperMe.app`, with the display on.
-6. After two minutes check: Hyper's window is there, memory and CPU are at idle, and his
-   config still holds his model choices and `[preview] v0_3`.
+6. After two minutes check: Hyper's window is there ([#602](https://github.com/AndresHG/hyperme/issues/602): with the display
+   off at launch Hyper was never built), memory and CPU are at idle, and his config still
+   holds his model choices and `[preview] v0_3`.
 7. At most one install a day, of a build the verifier has checked
    ([how we build](../research/2026-12-08-how-we-build.md), section 6).
 
@@ -72,8 +75,10 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 
 ## Open questions
 
-- The owner's times for the two daily rounds of questions and the one sitting: not yet said
+- The time of the one daily sitting is not fixed
   ([how we build](../research/2026-12-08-how-we-build.md), section 8.1, answer 7).
+- Whether a session offers the four gates by name is untried: the sessions that reviewed
+  pull request 676 did not, and read the gate's file instead.
 - Unverified, to settle by trying: whether an end-to-end driver handles several windows and the
   panel, whether a test build inherits a hosted runner's permissions, whether hotkeys work
   there ([how we build](../research/2026-12-08-how-we-build.md), section 4).

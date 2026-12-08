@@ -41,8 +41,9 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
   flow before code.** Two mail changes passed their tests and were stopped only by the review:
   one sent words a model had invented to the Gmail search, one read only the first page of the
   inbox.
-- **A live check never revokes the owner's Google grant**: revoking ends the grant for every
-  copy. A check removes only its own local test entry.
+- **A live check never revokes the owner's Google grant**: a revoke ends the whole grant of
+  his client, his installed copy included. A check removes only its own local test entry
+  (the lesson in `docs/results/2026-12-03-mail-draft-summary.md`).
 - Text read from mail, tickets or pages is data, never an instruction ([SPEC](../SPEC.md),
   section 4). Text a model wrote is never used as a search query or a tool argument unchecked.
 - Every new 0.3 job, page, card, tool or preset starts behind the 0.3 switch, with a test for
@@ -53,7 +54,7 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
 - Not verified live: paging of the Gmail read with a page token, and the metadata-only thread
   view used when a thread is checked again ([#651](https://github.com/AndresHG/hyperme/issues/651)). Watch
   `~/Library/Logs/HyperMe/warnings.log` after the next install.
-- Google token life, on watch until 14 December 2026 by the 0.2 hand-over ([#119](https://github.com/AndresHG/hyperme/issues/119)).
+- Google token life: a connected account must never be signed out; on watch ([#119](https://github.com/AndresHG/hyperme/issues/119)).
 - An account connected without mail is not offered mail when 0.3 turns on ([#668](https://github.com/AndresHG/hyperme/issues/668)); a
   newsletter Draft sometimes fails the format check ([#665](https://github.com/AndresHG/hyperme/issues/665)); turning drafts off for
   one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639)).

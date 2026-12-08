@@ -84,7 +84,7 @@ expect fail "a misspelt frontmatter field" "'Tools' is not a field"
 
 fresh
 sed '/^tools:/d' "$work/root/.claude/agents/critic.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/critic.md"
-expect fail "a gate with no tool list" "no 'tools' line"
+expect fail "a gate with no tool list" "no 'tools: A, B' on one line"
 
 fresh
 sed 's/^tools:.*/tools: Read, Bash, Write/' "$work/root/.claude/agents/verifier.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/verifier.md"
@@ -94,6 +94,11 @@ fresh
 sed 's/^tools:.*/&\
 permissionMode: bypassPermissions/' "$work/root/.claude/agents/design.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/design.md"
 expect fail "a gate with a permission mode" "sets no permissionMode"
+
+fresh
+sed 's/^tools:.*/&\
+memory: project/' "$work/root/.claude/agents/architect.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/architect.md"
+expect fail "a gate with a memory across runs" "sets no memory"
 
 fresh
 sed 's/^description:.*/description: Review gate #1 of the path/' "$work/root/.claude/agents/critic.md" >"$work/t" && mv "$work/t" "$work/root/.claude/agents/critic.md"

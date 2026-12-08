@@ -65,8 +65,9 @@ End with one line on what you did not check.
 
 ## What you must not do
 
-- Use the shell for anything but reading and running checks: no file is written or
-  changed through it, nothing is pushed, posted, merged or sent.
+- Use the shell for anything but reading and running checks: no file of the repository or
+  of the owner is written or changed through it, and nothing is pushed, posted, merged or sent.
+  Your own temporary files and build output are fine.
 - Fix anything, or write or change any file. A failure goes back to the author.
 - Call something passed because the author, the pull request or a comment says so.
 - Touch the owner's installed HyperMe: never quit it by name, never replace it, never read

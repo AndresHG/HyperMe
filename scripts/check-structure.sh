@@ -8,8 +8,9 @@
 #     on line 1 and closed, a `name` equal to the file name, a `description`, only fields
 #     Claude Code knows (it ignores an unknown one without a word), and the four parts of its
 #     body; the four gates exist
-#   - no gate can write: `tools` is there and names only Read, Grep, Glob and Bash, and there
-#     is no `permissionMode`. What a gate does through Bash is held by its instructions only.
+#   - no gate can write: `tools` is there, on one line, and names only Read, Grep, Glob and
+#     Bash, and there is no `permissionMode`, `memory`, `hooks`, `mcpServers` or `skills`.
+#     What a gate does through Bash is held by its instructions only.
 #
 #   scripts/check-structure.sh [ROOT]
 #
@@ -135,14 +136,20 @@ for file in "$agents"/*.md; do
 
   # A gate reads and runs checks; it never gets a tool that writes, nor a permission mode.
   tools=$(echo "$front" | sed -n 's/^tools:[[:space:]]*//p')
-  [ -n "$tools" ] || problem "$where: no 'tools' line, so the gate would inherit every tool"
+  [ -n "$tools" ] || problem "$where: no 'tools: A, B' on one line, so the gate may inherit every tool"
   for tool in $(echo "$tools" | tr ',' ' '); do
     case "$tool" in
       Read | Grep | Glob | Bash) ;;
       *) problem "$where: tool '$tool' is not one a gate may have (Read, Grep, Glob, Bash)" ;;
     esac
   done
-  echo "$front" | grep -q '^permissionMode:' && problem "$where: a gate sets no permissionMode"
+  # Nor anything that gives it more than its file: a permission mode, a memory across runs
+  # (a gate is a fresh pass), hooks, connectors or skills.
+  for field in permissionMode memory hooks mcpServers skills; do
+    if echo "$front" | grep -q "^$field:"; then
+      problem "$where: a gate sets no $field"
+    fi
+  done
 
   for part in "## When you run" "## What you are given" "## What you answer" "## What you must not do"; do
     sed -n "$((close + 1)),\$p" "$file" | grep -qx "$part" || problem "$where: the body has no '$part'"

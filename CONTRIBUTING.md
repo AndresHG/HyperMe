@@ -107,7 +107,7 @@ release never contains them, and CI checks that (spec 182, R-17). Warnings and e
 | `area: core`, `area: speech`, `area: cleanup`, `area: audio`, `area: input`, `area: ui`, `area: app`, `area: flowbench`, `area: docs`, `area: ci` | The part of the code |
 | `good first issue` | Small, well bounded, with its acceptance criteria written; a good start |
 | `help wanted` | The maintainer would welcome a pull request |
-| `needs decision` | A card in the [decision queue](docs/DECISION_QUEUE.md): a choice by the maintainer. `Blocking:` in the title means do not start yet; `Default:` means the default was applied and he may overturn it |
+| `needs decision` | A card in the [decision queue](docs/DECISION_QUEUE.md): a choice by the maintainer. `Blocking:` in the title, or no prefix on an older issue, means do not start yet; `Default:` means the default was applied and he may overturn it |
 | `privacy` | Changes what leaves the machine; always `size: L` |
 | `bug`, `enhancement`, `documentation`, `question`, `dependencies` | The kind of issue |
 | `roadmap`, `validation`, `harness` | Phase trackers, gate checks, and tooling for coding agents |

@@ -35,8 +35,8 @@ Not here: the tools a command calls on a connector
 ## Rules
 
 - The router adds nothing before key release that could delay recording (spec 27, R-34).
-- Text read from mail, tickets or web pages is data, never an instruction to the model
-  ([SPEC](../SPEC.md), section 4).
+- What a command reads from mail, tickets or pages is data, never an instruction: the rule
+  is in [mail-calendar-connectors.md](mail-calendar-connectors.md), "Rules".
 - Routing and command prompts are scored on the command set of the quality harness
   (`crates/hyperme-quality/sets/commands`); the numbers go to `docs/results/`.
 - One run of the command bench was noisy in 0.2 and needed a third, paced run, each on the

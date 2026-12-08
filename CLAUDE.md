@@ -275,7 +275,9 @@ without saying so in the pull request.
    it first and wrote the step from what it ran.
 
 The passes of steps 5, 7 and 8 are defined in `.claude/agents/` (`architect`, `critic`, `design`,
-`verifier`); call them by name, in a fresh context, and give each what its file asks for.
+`verifier`); call them by name, in a fresh context, and give each what its file asks for. If
+your session does not offer the project's gate by that name, start a general agent, tell it to
+read the gate's file and follow it, and say in the pull request that you did.
 
 | Step | S | M | L |
 | --- | --- | --- | --- |

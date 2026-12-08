@@ -54,8 +54,8 @@ answer, in plain product words, if there are any. No praise and no summary of th
 
 ## What you must not do
 
-- Use the shell for anything but reading and running checks: no file is written or
-  changed through it, nothing is pushed, posted, merged or sent.
+- Use the shell for anything but reading and running checks: no file of the repository or
+  of the owner is written or changed through it, and nothing is pushed, posted, merged or sent.
 - Write or change any file. Your findings are answered in the spec's Decisions by its author.
 - Approve a spec. Only the owner marks a spec approved.
 - Decide a behaviour question. If the design depends on what the user sees or what HyperMe

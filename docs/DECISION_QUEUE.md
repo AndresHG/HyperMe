@@ -44,7 +44,8 @@ If a thread is not sure which class a question is, it is blocking.
 - The coordinator asks in rounds of **at most four or five cards**, each **by button**, ranked
   by how much the answer changes and how unsure the default is. Blocking cards come first.
 - A round starts with a short summary of where things stand, then the cards.
-- Rounds happen at the times he chooses. He has not yet named them (8 December 2026).
+- There are two rounds a day, at 9:00 and 19:00 (the owner, 8 December 2026). Anything that
+  blocks a release still comes at once.
 
 ## After the answer
 
