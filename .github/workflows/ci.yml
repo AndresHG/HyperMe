@@ -51,11 +51,18 @@ jobs:
   # `--ignore-snapshots`. Run the same locally: `npm run test:behaviour` in app/ui-tests.
   pages:
     name: Page behaviour tests (WebKit)
-    # Pinned: Playwright 1.59 has no WebKit for Ubuntu 26.04, which ubuntu-latest became in
-    # November 2026. Move to ubuntu-latest when a Playwright release supports it.
+    # Runs inside Playwright's own image for the version app/ui-tests pins: WebKit and its system
+    # libraries are already in it, so nothing is installed from Ubuntu's mirror while the job
+    # runs. That install (apt, 134 MB) ran past the job's time limit whenever the mirror was slow
+    # (#712). The tag comes from app/ui-tests/package.json through the plan job, so the image
+    # always matches the package; a version with no image fails the job when it starts.
+    # `-noble` is Ubuntu 24.04: Playwright 1.59 has no WebKit for Ubuntu 26.04.
     needs: plan
     if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.plan.outputs.playwright }}-noble
+      options: --user 1001
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -72,29 +79,6 @@ jobs:
         run: |
           npm ci --prefix app/web --no-audit --no-fund
           npm ci --prefix app/ui-tests --no-audit --no-fund
-
-      # The browser is cached per Playwright version; its system libraries are not, so they are
-      # installed on every run.
-      - name: Playwright version
-        id: playwright
-        working-directory: app/ui-tests
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@v4
-        id: browsers
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-webkit-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-
-      - name: Install WebKit
-        if: steps.browsers.outputs.cache-hit != 'true'
-        working-directory: app/ui-tests
-        run: npx playwright install --with-deps webkit
-
-      - name: Install WebKit's system libraries
-        if: steps.browsers.outputs.cache-hit == 'true'
-        working-directory: app/ui-tests
-        run: npx playwright install-deps webkit
 
       - name: Behaviour tests
         working-directory: app/ui-tests
@@ -127,6 +111,7 @@ jobs:
     outputs:
       os: ${{ steps.os.outputs.os }}
       code: ${{ steps.code.outputs.code }}
+      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,6 +134,17 @@ jobs:
             *) echo "scripts/ci-docs-only.sh printed '$code'" >&2; exit 1 ;;
           esac
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+      # The page job's container image is the one for this exact version.
+      - id: playwright
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.devDependencies["@playwright/test"]' app/ui-tests/package.json)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "app/ui-tests/package.json must pin @playwright/test to one exact version, found '$version'" >&2
+            exit 1
+          fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
 
       - id: os
         env:
