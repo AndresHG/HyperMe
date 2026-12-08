@@ -107,6 +107,19 @@ The sorted names of the passed tests are identical on Linux (1628) and in `spike
 (151). On macOS the only names missing are the 3 developer trace tests, which still run on
 Linux. The 151 `spikes/flowbench` names on macOS before were the same 151 as on Linux.
 
+## 4. Quarantine for unreliable tests (issue 679)
+
+The list starts empty, so the checks run the same commands as in section 3 and no time changes.
+Checked live on probe pull request 688 (closed unmerged), on GitHub-hosted standard runners:
+
+| Probe | Blocking checks | Report |
+| --- | --- | --- |
+| One quarantined test, made to fail on purpose | all green on Linux and macOS; the Test step ran 1624 of 1625 tests on Linux | the test ran alone, failed, 1 warning on the run |
+| The same, plus an entry that names no test | `Rust (., Linux)` red at the report step | 1 error: the entry matches no test |
+
+Before the quarantine, the two unreliable tests of 7 and 8 December (issues 648 and 656) each
+turned an unrelated pull request red, at 20 to 40 minutes per rerun.
+
 ## Research: one compile cache shared by worktrees (sccache), measured, not adopted
 
 sccache 0.21.0, the official program for Apple silicon, checksum verified, run from a temporary
