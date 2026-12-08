@@ -60,6 +60,10 @@ Not here: the tools a command calls on a connector
   ([#575](https://github.com/AndresHG/hyperme/issues/575)).
 - "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
   edits ([#364](https://github.com/AndresHG/hyperme/issues/364)).
+- The ask box's new placeholder, "Ask a question, or “Hyper, …” for a command", was shown to the
+  owner as default-and-veto (8 December 2026); no veto recorded yet. Follow-ups from its review,
+  two of them behaviour questions for him: [#722](https://github.com/AndresHG/hyperme/issues/722).
+- Answer-slot follow-ups from the reviews of #596, none urgent: [#707](https://github.com/AndresHG/hyperme/issues/707).
 - Quick notes, "Hyper, note that …": where they go ([#74](https://github.com/AndresHG/hyperme/issues/74), PRD Q-15).
 
 ## Budgets

@@ -38,6 +38,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 
 ## Open questions
 
+- State on 8 December 2026: #400, #374 and #634 are in the 0.3.1 milestone; #490, #228 and
+  #349 have no milestone.
 - Chat: open a thread by id that is not among the newest 200 ([#400](https://github.com/AndresHG/hyperme/issues/400)).
 - History details: player keys and sheet order under another sheet ([#374](https://github.com/AndresHG/hyperme/issues/374)); quit
   asks ([#634](https://github.com/AndresHG/hyperme/issues/634)).
