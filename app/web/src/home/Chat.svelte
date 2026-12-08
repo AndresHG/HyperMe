@@ -199,7 +199,9 @@
     announce = '';
     try {
       const id = await commands.chatAsk(from, question);
-      announce = 'Answer ready';
+      // A mail summary typed here may show its card (a choice, no match) instead of an answer
+      // (issue 644): nothing to announce then.
+      announce = id === null ? '' : 'Answer ready';
       await load();
       // Back to the thread only if the user is still there.
       if (open === from) await show(id);
