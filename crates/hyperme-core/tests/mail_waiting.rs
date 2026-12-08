@@ -123,6 +123,20 @@ fn a_message_after_the_close_brings_the_thread_back() {
     );
 }
 
+/// Issue #697, AC-1, AC-2: a last message at exactly the close time is not newer, so the thread
+/// stays hidden, as `reopen_arrived` keeps the to-do closed at that time.
+#[test]
+fn a_message_at_the_close_time_stays_hidden() {
+    let store = MemoryMail::default();
+    store.upsert(&[meta("same", 2, true)]).unwrap();
+    let gone = [closed(
+        "google:work",
+        "same",
+        now_utc() - Duration::hours(2),
+    )];
+    assert!(ids(&store, &gone).is_empty());
+}
+
 /// Issue #697, AC-5: the same thread id closed in another account hides nothing here.
 #[test]
 fn a_close_in_another_account_hides_nothing() {

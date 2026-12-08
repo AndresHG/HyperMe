@@ -1526,7 +1526,9 @@ pub fn threads_to_answer(
 /// Mail waiting for you (spec 381 R-3): the threads to answer of the last 7 days (R-26), from
 /// the cache only, in [`order_waiting`]'s order. No model call. A thread whose Reply to-do is
 /// in `closed` is left out until a message newer than the close arrives (#697, as #621 reopens
-/// the to-do); account and thread id must both match.
+/// the to-do); account and thread id must both match. Unlike the reopen, a last message at
+/// `now` (a date HyperMe could not read), in the future, or his own draft is not skipped here:
+/// such a thread shows while its to-do stays closed. Both sides fail toward showing.
 pub fn waiting(
     store: &dyn MailStore,
     closed: &[ClosedReply],

@@ -166,10 +166,10 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
             Part::Pending
         };
         // Threads whose Reply to-do was closed leave the mail count and list (#697).
-        let closed = if feeds.mail.is_empty() {
-            Vec::new()
-        } else {
+        let closed = if !feeds.mail.is_empty() && ready(&feeds.mail) {
             sync::closed_replies(&*self.store, &feeds.mail_mirrors, now).await?
+        } else {
+            Vec::new()
         };
         // No mail feed (no mail account, or mail before the 0.3 preview): no count, even from
         // threads kept earlier.
