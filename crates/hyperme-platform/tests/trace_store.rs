@@ -242,6 +242,9 @@ fn diagnostics_reads_the_traces_of_a_window() {
     for _ in 0..3 {
         dictation(&store, None, Outcome::Pasted);
     }
+    // A trace starts at the clock minus its real duration, so each later trace moves the clock
+    // on: on a frozen clock a slower trace would start earlier and the order would flake (#656).
+    clock.store(105 * DAY_MS + 60_000, Ordering::SeqCst);
     {
         let sink: Arc<dyn TraceSink> = store.clone();
         tracing::dispatcher::with_default(&subscriber(vec![sink]), || {
@@ -257,6 +260,7 @@ fn diagnostics_reads_the_traces_of_a_window() {
         });
         store.flush();
     }
+    clock.store(105 * DAY_MS + 120_000, Ordering::SeqCst);
     failed(&store, "speech_timeout");
 
     let since = 101 * DAY_MS;
