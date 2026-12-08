@@ -3307,6 +3307,8 @@ test('dictionary-more', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(row.getByRole('button', { name: 'centrix', exact: true })).toBeVisible();
   await expect(row.locator('.dict-item:visible')).toHaveCount(10);
+  // The whole page with every misspelling showing, before a menu opens over them.
+  expect(await layoutProblems(page)).toEqual([]);
   // Tab walks every misspelling, then Less (Option-Tab: WebKit on a Mac tabs to buttons with
   // it, or with Tab once Full Keyboard Access is on).
   await row.getByRole('button', { name: 'zen trix', exact: true }).focus();
