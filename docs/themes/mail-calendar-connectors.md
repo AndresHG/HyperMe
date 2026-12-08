@@ -6,9 +6,9 @@ The accounts HyperMe connects to and what it does with them: Google (Calendar an
 and Linear as trackers, and any MCP server the user adds. Mail waiting for you with Reply and
 Draft, summaries of one thread in Chat, draft-only replies, the Calendar section of Home and
 calendar events by voice, and the approvals a connector server asks for. All of it goes through
-one MCP client (`rmcp`); there is no integration code per service. Mail is 0.3. It is behind
-the `[preview] v0_3` switch until PR 696 merges ([#675](https://github.com/AndresHG/hyperme/issues/675));
-from then on it is on for everyone, and a stale `[preview]` line is read and ignored.
+one MCP client (`rmcp`); there is no integration code per service. Mail is 0.3, on for everyone
+since PR 696 merged on 8 December 2026 ([#675](https://github.com/AndresHG/hyperme/issues/675), closed): the
+`[preview] v0_3` switch is retired, and a stale `[preview]` line is read and ignored.
 
 Not here: the panel a Draft opens in ([hyper-panel-look.md](hyper-panel-look.md)), task mirrors
 from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
@@ -16,11 +16,13 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
 
 **Left to ship 0.3.0, in this order** (checklist [#716](https://github.com/AndresHG/hyperme/issues/716)):
 
-1. Merge PR 696, which removes the 0.3 switch (#675). It is open, reviewed, and waiting on CI.
-2. Merge the Privacy sentence PR (card #698). It is prepared on top of PR 696 and pushed after it.
-3. One install of a build cut from master, on the owner's own typed line, then his sitting: the
-   numbered list in #716.
-4. His word on the gate, the release notes in #716, and publishing on his yes.
+1. Done, 8 December 2026: PR 696 (#675), PR 727 (the Privacy sentence, card #698 closed) and
+   PR 728 (version 0.3.0 and its changelog) are merged. The 0.3.0 build from cd8e14c is made
+   and passed its checks without being started.
+2. The sitting, the numbered list in #716: step 0 is one test copy with the owner at the Mac,
+   then the install on his own typed line, then steps 1 to 12.
+3. His word on the gate, the release notes in #716, and publishing on his yes; then a docs PR
+   dates the 0.3.0 changelog heading and closes the 0.3 row in RELEASES.md.
 
 The 0.3 coordinator's session stays open until 0.3.0 is published and does that install. If
 it is closed first, the one coordinator takes the install and the sitting.
@@ -106,10 +108,9 @@ it is closed first, the one coordinator takes the install and the sitting.
   `pageSize = 50`, and the ids-only thread view (`THREAD_VIEW_IDS_ONLY`) the recheck uses
   ([#704](https://github.com/AndresHG/hyperme/issues/704), sitting in #716). The `mail recheck`
   line in `warnings.log` shows it.
-- **Card [#698](https://github.com/AndresHG/hyperme/issues/698)** stays open until the Privacy
-  sentence PR merges.
 - **The 0.3.0 sitting** is the numbered list in [#716](https://github.com/AndresHG/hyperme/issues/716),
-  after one install on the owner's own typed line. Microphone steps 1 to 4 come first. The mail
+  after a test copy (step 0) and one install on the owner's own typed line. Microphone steps 1
+  to 4 come first. The mail
   and calendar steps follow, written from what was run on the install build: the mail line
   (#668), a closed Reply (#697), mail archived in Gmail (#694), 0.3 on with no switch (#675),
   the calendar week, the Linear test ticket (#382) and the Privacy sentence (#698).
@@ -160,5 +161,5 @@ The `reply_v4` run cost 10.47 US cents for the judge and 0.29 US cents for 24 dr
   [577 draft in the sheet](../../specs/577-draft-in-sheet/spec.md).
 - Plan: [0.3](../plans/2026-12-01-v0-3.md). Research:
   [email drafts](../research/2026-11-28-email-drafts-through-claude.md).
-- 0.3.0 pull requests: 663, 669, 685, 699 and 701 merged; 696 and the Privacy sentence still to
-  merge. Release checklist and notes: [#716](https://github.com/AndresHG/hyperme/issues/716).
+- 0.3.0 pull requests, all merged: 663, 669, 685, 696, 699, 701, 727 (Privacy) and 728
+  (version). Release checklist and notes: [#716](https://github.com/AndresHG/hyperme/issues/716).
