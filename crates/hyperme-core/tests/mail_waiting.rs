@@ -59,10 +59,77 @@ fn waiting_for_you_is_the_threads_to_answer_of_the_week() {
             meta("early", 3, true),
         ])
         .unwrap();
-    let waiting = sync::waiting(&store, now_utc()).unwrap();
+    let waiting = sync::waiting(&store, &[], now_utc()).unwrap();
     let ids: Vec<&str> = waiting.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, vec!["early", "late"]);
-    assert_eq!(sync::threads_to_answer(&store, now_utc()).unwrap(), 2);
+    assert_eq!(sync::threads_to_answer(&store, &[], now_utc()).unwrap(), 2);
+}
+
+fn ms(at: UtcDateTime) -> i64 {
+    (at - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64
+}
+
+fn closed(account: &str, thread: &str, at: UtcDateTime) -> sync::ClosedReply {
+    sync::ClosedReply {
+        account: account.to_owned(),
+        thread: thread.to_owned(),
+        closed_at: ms(at),
+    }
+}
+
+fn ids(store: &MemoryMail, closed: &[sync::ClosedReply]) -> Vec<String> {
+    sync::waiting(store, closed, now_utc())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect()
+}
+
+/// Issue #697, AC-1: a thread whose Reply to-do was closed in HyperMe after its last message
+/// leaves waiting for you and its count, though the cache still has it to answer.
+#[test]
+fn a_thread_closed_in_hyperme_leaves_waiting() {
+    let store = MemoryMail::default();
+    store
+        .upsert(&[meta("closed", 3, true), meta("open", 2, true)])
+        .unwrap();
+    let gone = [closed(
+        "google:work",
+        "closed",
+        now_utc() - Duration::hours(1),
+    )];
+    assert_eq!(ids(&store, &gone), vec!["open"]);
+    assert_eq!(
+        sync::threads_to_answer(&store, &gone, now_utc()).unwrap(),
+        1
+    );
+}
+
+/// Issue #697, AC-2: a message newer than the close brings the thread back, as #621 reopens its
+/// to-do.
+#[test]
+fn a_message_after_the_close_brings_the_thread_back() {
+    let store = MemoryMail::default();
+    store.upsert(&[meta("again", 1, true)]).unwrap();
+    let gone = [closed(
+        "google:work",
+        "again",
+        now_utc() - Duration::hours(2),
+    )];
+    assert_eq!(ids(&store, &gone), vec!["again"]);
+    assert_eq!(
+        sync::threads_to_answer(&store, &gone, now_utc()).unwrap(),
+        1
+    );
+}
+
+/// Issue #697, AC-5: the same thread id closed in another account hides nothing here.
+#[test]
+fn a_close_in_another_account_hides_nothing() {
+    let store = MemoryMail::default();
+    store.upsert(&[meta("shared", 3, true)]).unwrap();
+    let gone = [closed("google:home", "shared", now_utc())];
+    assert_eq!(ids(&store, &gone), vec!["shared"]);
 }
 
 /// AC-4, R-7: to-dos drop first, then mail items, never below three of each; fewer rows than
