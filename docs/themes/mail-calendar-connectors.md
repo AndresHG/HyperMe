@@ -19,10 +19,27 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
 1. Done, 8 December 2026: PR 696 (#675), PR 727 (the Privacy sentence, card #698 closed) and
    PR 728 (version 0.3.0 and its changelog) are merged. The 0.3.0 build from cd8e14c is made
    and passed its checks without being started.
-2. The sitting, the numbered list in #716: step 0 is one test copy with the owner at the Mac,
-   then the install on his own typed line, then steps 1 to 12.
-3. His word on the gate, the release notes in #716, and publishing on his yes; then a docs PR
-   dates the 0.3.0 changelog heading and closes the 0.3 row in RELEASES.md.
+2. Done, 8 to 9 December 2026: the sitting on the installed 0.3.0 built from cd8e14c (the
+   numbered list in #716). Step 0 (the test copy), the install and steps 1, 3, 5, 6, 7, 8a, 10
+   and 11 passed. Step 4 (lid closed) was skipped: he does not work that way. The rest:
+   - Step 2 passed on what #486 checks: the first word was there in 3 of 3 dictations, a
+     command ran, and the music did not dip. One command was heard as "Bert, …" instead of
+     "Hyper, …" and pasted as text; two retries worked. He said "don't worry for now". It is a
+     strong review item for the feedback round and a known issue in the 0.3.0 notes.
+   - Step 8b passed as written: PR 701 keeps every closed Reply to-do off the card. But the
+     card counted 15 while Today showed 3, because Today hid open to-dos with no date that
+     arrived on an earlier day (`belongs_to` in `crates/hyperme-core/src/tasks.rs`). His button
+     answer, 9 December 2026 shortly after midnight: **"Fix in 0.3.0 overnight"**. Fixed by the
+     0.2 coordinator in #737, PR 738, merged as 3e8ad26.
+   - Step 9 failed: a mail archived in Gmail stayed waiting after a sync that ended ok. Cause:
+     `scheduler::seed` kept the saved job row's tool allowlist, so a Gmail sync row saved
+     before #608 lacked `get_thread`, and the recheck's reads were refused locally, with no
+     sign. His button answer: **"Yes, same build if small"**. The fix is PR 739 (#694
+     follow-up).
+   - Step 12 (the Linear test ticket) moved to the morning at his request.
+3. The morning: step 9 again and step 12 on the new build. Then his word on the gate, the
+   release notes in #716, and publishing on his yes; then a docs PR dates the 0.3.0 changelog
+   heading and closes the 0.3 row in RELEASES.md.
 
 The 0.3 coordinator's session stays open until 0.3.0 is published and does that install. If
 it is closed first, the one coordinator takes the install and the sitting.
@@ -101,25 +118,42 @@ it is closed first, the one coordinator takes the install and the sitting.
   - `search_threads` takes a `pageSize` of at most 50, defaulting to 20. Source: Google's Gmail
     MCP tool reference, developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads,
     read on 8 December 2026. The live server's acceptance is unverified (below).
+  - A saved job row can be older than the code's job. The stored tool allowlist must never
+    outlive a code change: `seed` now rebuilds built-in jobs from code and keeps only their
+    enabled and run state (PR 739).
+  - The test fake caller did not apply the job's allowlist, so the tests passed while the live
+    app failed. It does now.
+  - A refused read was counted as "left" with no log line. The `mail recheck` line now fires on
+    failed reads too, with `read_error="not allowed"`.
+  - A sitting step named the wrong screen: "Mail waiting for you · N" is on the morning card
+    and the day answer card, not on Home. Write sitting steps from the code, screen by screen.
+  - `scripts/release-macos.sh --publish` rebuilds. To publish the files that were tested, use
+    `gh release create` with the files in `dist/`.
+  - Read a test copy's windows by its pid. The click tool binds to the installed copy, because
+    both share a bundle id.
 
 ## Open questions
 
-- **Not verified on real mail until his sitting**: that the live Gmail server accepts
-  `pageSize = 50`, and the ids-only thread view (`THREAD_VIEW_IDS_ONLY`) the recheck uses
-  ([#704](https://github.com/AndresHG/hyperme/issues/704), sitting in #716). The `mail recheck`
-  line in `warnings.log` shows it.
-- **The 0.3.0 sitting** is the numbered list in [#716](https://github.com/AndresHG/hyperme/issues/716),
-  after a test copy (step 0) and one install on the owner's own typed line. Microphone steps 1
-  to 4 come first. The mail
-  and calendar steps follow, written from what was run on the install build: the mail line
-  (#668), a closed Reply (#697), mail archived in Gmail (#694), 0.3 on with no switch (#675),
-  the calendar week, the Linear test ticket (#382) and the Privacy sentence (#698).
-- Open, 0.3:
+- **Still unverified after the sitting of 8 to 9 December 2026** ([#716](https://github.com/AndresHG/hyperme/issues/716)):
+  - step 9 live, mail archived in Gmail leaving "waiting for you" (#694, PR 739), until the
+    morning re-check. With it, that the live Gmail server accepts `pageSize = 50` and the
+    ids-only thread view (`THREAD_VIEW_IDS_ONLY`) the recheck uses
+    ([#704](https://github.com/AndresHG/hyperme/issues/704)). The `mail recheck` line in
+    `warnings.log` shows it;
+  - the Linear write ([#382](https://github.com/AndresHG/hyperme/issues/382)), until step 12;
+  - the microphone with the lid closed (step 4, skipped);
+  - the per-tool Off switch in Settings does not apply to background sync jobs. This is a
+    product question for the owner, not changed.
+- Open, milestone 0.3:
   - [#381](https://github.com/AndresHG/hyperme/issues/381) and
     [#28](https://github.com/AndresHG/hyperme/issues/28) close at release;
-  - [#382](https://github.com/AndresHG/hyperme/issues/382) closes after his Linear write check;
-  - [#577](https://github.com/AndresHG/hyperme/issues/577), the Draft panel, is built (PRs 633,
-    637 and 646), with AC-19 to measure again (PR 650).
+  - [#382](https://github.com/AndresHG/hyperme/issues/382) closes after his Linear check,
+    otherwise moves to 0.3.1;
+  - [#577](https://github.com/AndresHG/hyperme/issues/577), the Draft panel, is built and ships
+    (PRs 633, 637 and 646). Only AC-19's idle measurement is left (PR 650); it moves to 0.3.1;
+  - [#486](https://github.com/AndresHG/hyperme/issues/486) is the 0.2 coordinator's;
+  - [#716](https://github.com/AndresHG/hyperme/issues/716) closes after publishing and the
+    hand-over read-back.
 - Open, 0.3.1:
   - a newsletter Draft sometimes fails the format check ([#665](https://github.com/AndresHG/hyperme/issues/665));
   - turning drafts off for one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639));
@@ -161,5 +195,6 @@ The `reply_v4` run cost 10.47 US cents for the judge and 0.29 US cents for 24 dr
   [577 draft in the sheet](../../specs/577-draft-in-sheet/spec.md).
 - Plan: [0.3](../plans/2026-12-01-v0-3.md). Research:
   [email drafts](../research/2026-11-28-email-drafts-through-claude.md).
-- 0.3.0 pull requests, all merged: 663, 669, 685, 696, 699, 701, 727 (Privacy) and 728
-  (version). Release checklist and notes: [#716](https://github.com/AndresHG/hyperme/issues/716).
+- 0.3.0 pull requests: 663, 669, 685, 696, 699, 701, 727 (Privacy), 728 (version) and 738
+  (Today), merged; 739 (sync jobs take this version's tools), the fix for step 9. Release
+  checklist and notes: [#716](https://github.com/AndresHG/hyperme/issues/716).
