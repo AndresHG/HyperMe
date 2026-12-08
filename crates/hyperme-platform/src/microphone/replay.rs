@@ -86,6 +86,17 @@ impl Device {
         }
     }
 
+    /// The headset as measured on 8 December 2026 (docs/results/2026-12-08-headset-start.md,
+    /// #645): `play` returns at once, the first buffer comes at about 280 ms, then about 550 ms
+    /// of buffers of zeros before real sound, the "zeros" shape on every start.
+    pub fn measured_headset() -> Device {
+        Device {
+            silent_after_play: Duration::from_millis(280),
+            zeros_after_play: Duration::from_millis(280 + 550),
+            ..Device::bluetooth(Late::Zeros, Duration::ZERO)
+        }
+    }
+
     /// A Bluetooth headset whose real audio starts `late` after `play` is called, in `shape`:
     /// #645 measured 194 to 439 ms from key-down to recording. Opens as `built_in`; 16 kHz mono
     /// in 10 ms buffers. The shape and the delay are placeholders until slice 0's results file.
@@ -700,12 +711,45 @@ mod tests {
         d.as_millis() as u64
     }
 
-    /// AC-1, pins known fault #645: with each Bluetooth shape 300 ms late, word 1 of
-    /// `name-first` reaches the engine for less than half its length, and word 1 of
-    /// `name-at-once` for none of it. The fix for #645 changes this test, under this name, to
-    /// its own criterion.
+    /// #645 AC-2 (this test pinned the fault for spec 671 AC-1; the fix changes it, under this
+    /// name, to #645's criterion): the measured headset is the system's default and the Mac's
+    /// own microphone is listed. The dictation records from the built-in microphone, whose first
+    /// sound comes within the built-in budget (under 150 ms from key-down), so word 1 arrives
+    /// whole even when it is spoken as the key goes down. The headset is never opened.
     #[test]
     fn late_start_first_words() {
+        for clip in [Clip::name_first(), Clip::name_at_once()] {
+            let mut scenario =
+                Scenario::new(clip, vec![Device::built_in(), Device::measured_headset()]);
+            scenario.default = 1;
+            let mut rig = Rig::prepared(scenario);
+            let dictation = rig.dictate();
+            let lead = lost_lead(&dictation.pcm, RATE, &rig.air).expect("placed on the air");
+            assert!(lead < Duration::from_millis(150), "first sound at {lead:?}");
+            let word = rig.air.word(1).unwrap();
+            // All of word 1 but the part spoken before the first sound.
+            let heard = ms(heard_for(&dictation.pcm, RATE, 1));
+            let cut = ms(lead).saturating_sub(u64::from(word.start_ms));
+            assert!(
+                heard + 10 >= u64::from(word.length_ms) - cut,
+                "word 1: {heard} of {} ms",
+                word.length_ms
+            );
+            assert!(
+                rig.backend.deliveries().iter().all(|d| d.device == 0),
+                "the headset was opened"
+            );
+            assert_eq!(rig.backend.opens(), 1, "the headset was opened");
+        }
+    }
+
+    /// #645 AC-3: with no other microphone (a Mac mini or a desktop with only the headset), the
+    /// headset is used as before: never silence. Its late start still costs the first words
+    /// (spec 671's pin of the fault, kept for this case): with each shape 300 ms late, word 1 of
+    /// `name-first` reaches the engine for less than half its length, word 1 of `name-at-once`
+    /// for none of it, and the later words arrive.
+    #[test]
+    fn only_a_headset_records_with_its_late_start() {
         for shape in Late::ALL {
             let late = Device::bluetooth(shape, Duration::from_millis(300));
             let mut rig = Rig::prepared(Scenario::new(Clip::name_first(), vec![late.clone()]));

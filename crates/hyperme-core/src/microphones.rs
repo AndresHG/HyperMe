@@ -27,6 +27,102 @@ pub fn pick(preferred: &[String], available: &[String], failed: Option<&str>) ->
         .find_map(|name| available.iter().position(|a| a == name))
 }
 
+/// What the system says about its inputs, for `choose`. Each answer is asked for only when the
+/// choice needs it, so a start with no preference and a default that is not Bluetooth reads no
+/// device list and asks nothing more than it did before #645.
+pub trait Inputs {
+    /// The names of the connected inputs, in the system's order. Costs a device list.
+    fn names(&mut self) -> Vec<String>;
+    /// Whether the system's default input is a Bluetooth input, by its transport, never its
+    /// name. False when that is not known yet: then the default is used, as before #645.
+    fn default_is_bluetooth(&mut self) -> bool;
+    /// Whether the lid is closed. A closed lid's microphone may still be listed but hears
+    /// nothing, so it is never chosen then.
+    fn lid_closed(&mut self) -> bool;
+    /// Whether the Mac's own microphone is connected, other than `except` (a microphone that
+    /// just went away and may still be listed).
+    fn has_built_in(&mut self, except: Option<&str>) -> bool;
+}
+
+/// Which input a dictation uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// The input at this index of `Inputs::names`: a preference.
+    Listed(usize),
+    /// The Mac's own microphone, instead of a Bluetooth default (#645).
+    BuiltIn,
+    /// The system default.
+    Default,
+}
+
+/// The input a dictation uses (#221, #645): the first preference that is connected (`pick`);
+/// else, with `built_in_with_bluetooth` on and a Bluetooth default, the Mac's own microphone
+/// when it is usable (connected, lid open); else the system default. A Bluetooth headset starts
+/// its microphone almost a second late and moves its audio to call quality while it is open.
+/// With no usable built-in microphone the default is used, so a dictation is never silent.
+pub fn choose(
+    preferred: &[String],
+    failed: Option<&str>,
+    built_in_with_bluetooth: bool,
+    inputs: &mut impl Inputs,
+) -> Choice {
+    if (!preferred.is_empty() || failed.is_some())
+        && let Some(index) = pick(preferred, &inputs.names(), failed)
+    {
+        return Choice::Listed(index);
+    }
+    if built_in_with_bluetooth
+        && inputs.default_is_bluetooth()
+        && !inputs.lid_closed()
+        && inputs.has_built_in(failed)
+    {
+        return Choice::BuiltIn;
+    }
+    Choice::Default
+}
+
+/// "With Bluetooth headphones, listen with the Mac's microphone" (#645), on by default, shared
+/// between Settings and the microphone so a change reaches the next dictation without a restart.
+#[derive(Debug, Clone)]
+pub struct BuiltInWithBluetooth(Arc<std::sync::atomic::AtomicBool>);
+
+impl Default for BuiltInWithBluetooth {
+    fn default() -> Self {
+        BuiltInWithBluetooth::new(true)
+    }
+}
+
+impl BuiltInWithBluetooth {
+    pub fn new(on: bool) -> Self {
+        BuiltInWithBluetooth(Arc::new(on.into()))
+    }
+
+    pub fn set(&self, on: bool) {
+        self.0.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The name of the microphone the last dictation recorded from, for Settings (#645, AC-6).
+#[derive(Debug, Clone, Default)]
+pub struct LastUsed(Arc<RwLock<Option<String>>>);
+
+impl LastUsed {
+    pub fn get(&self) -> Option<String> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set(&self, name: String) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(name);
+    }
+}
+
 /// The user's order of preferred microphones, shared between Settings and the microphone, so a
 /// change reaches the next dictation without a restart.
 #[derive(Debug, Clone, Default)]
@@ -228,6 +324,124 @@ mod tests {
         let preferred = names(&["Shure MV7", "MacBook Pro Microphone"]);
         let available = names(&["Shure MV7", "MacBook Pro Microphone"]);
         assert_eq!(pick(&preferred, &available, Some("Shure MV7")), Some(1));
+    }
+
+    /// A made-up system for `choose`, counting what it was asked.
+    #[derive(Default)]
+    struct System {
+        names: Vec<String>,
+        bluetooth_default: bool,
+        lid_closed: bool,
+        /// The name of the Mac's own microphone, when one is listed.
+        built_in: Option<String>,
+        lists: u32,
+        lid_reads: u32,
+    }
+
+    impl Inputs for System {
+        fn names(&mut self) -> Vec<String> {
+            self.lists += 1;
+            self.names.clone()
+        }
+        fn default_is_bluetooth(&mut self) -> bool {
+            self.bluetooth_default
+        }
+        fn lid_closed(&mut self) -> bool {
+            self.lid_reads += 1;
+            self.lid_closed
+        }
+        fn has_built_in(&mut self, except: Option<&str>) -> bool {
+            self.built_in
+                .as_deref()
+                .is_some_and(|b| Some(b) != except && self.names.iter().any(|n| n == b))
+        }
+    }
+
+    /// A MacBook with AirPods as the system's default input.
+    fn macbook_with_airpods() -> System {
+        System {
+            names: names(&["MacBook Pro Microphone", "AirPods Pro"]),
+            bluetooth_default: true,
+            built_in: Some("MacBook Pro Microphone".into()),
+            ..System::default()
+        }
+    }
+
+    /// #645 AC-1: with the switch on and no preference, a Bluetooth default gives the Mac's own
+    /// microphone. With the switch off it is the default, as before.
+    #[test]
+    fn a_bluetooth_default_gives_the_built_in_microphone() {
+        let mut system = macbook_with_airpods();
+        assert_eq!(choose(&[], None, true, &mut system), Choice::BuiltIn);
+        assert_eq!(choose(&[], None, false, &mut system), Choice::Default);
+    }
+
+    /// #645 AC-3: no usable built-in microphone means the headset, never silence: none listed
+    /// (a Mac mini, an iMac or a desktop with only the headset), or the lid closed (clamshell on
+    /// an external display), or the built-in one is the microphone that just went away.
+    #[test]
+    fn without_a_usable_built_in_microphone_the_headset_is_used() {
+        let mut desktop = System {
+            names: names(&["AirPods Pro"]),
+            bluetooth_default: true,
+            ..System::default()
+        };
+        assert_eq!(choose(&[], None, true, &mut desktop), Choice::Default);
+
+        let mut clamshell = System {
+            lid_closed: true,
+            ..macbook_with_airpods()
+        };
+        assert_eq!(choose(&[], None, true, &mut clamshell), Choice::Default);
+
+        let mut system = macbook_with_airpods();
+        assert_eq!(
+            choose(&[], Some("MacBook Pro Microphone"), true, &mut system),
+            Choice::Default
+        );
+    }
+
+    /// #645 AC-4: only a Bluetooth default is redirected. A wired, USB or other default is used
+    /// as today, and the choice reads no device list and no lid state for it.
+    #[test]
+    fn a_default_that_is_not_bluetooth_is_used_as_today() {
+        let mut system = System {
+            bluetooth_default: false,
+            ..macbook_with_airpods()
+        };
+        assert_eq!(choose(&[], None, true, &mut system), Choice::Default);
+        assert_eq!((system.lists, system.lid_reads), (0, 0));
+    }
+
+    /// #645 AC-5: the user's own pick wins, Bluetooth or not; the redirect applies only when the
+    /// system default would be used, including a preference that is not connected.
+    #[test]
+    fn the_users_pick_wins_over_the_redirect() {
+        let mut system = macbook_with_airpods();
+        let preferred = names(&["AirPods Pro"]);
+        assert_eq!(
+            choose(&preferred, None, true, &mut system),
+            Choice::Listed(1)
+        );
+        let preferred = names(&["Shure MV7"]);
+        assert_eq!(choose(&preferred, None, true, &mut system), Choice::BuiltIn);
+    }
+
+    /// #645 AC-7: each start asks again, so a headset that connects or drops between dictations
+    /// is followed at the next one.
+    #[test]
+    fn the_choice_follows_a_headset_between_dictations() {
+        let mut system = System {
+            names: names(&["MacBook Pro Microphone"]),
+            built_in: Some("MacBook Pro Microphone".into()),
+            ..System::default()
+        };
+        assert_eq!(choose(&[], None, true, &mut system), Choice::Default);
+        system = macbook_with_airpods();
+        assert_eq!(choose(&[], None, true, &mut system), Choice::BuiltIn);
+        system.names.pop();
+        system.bluetooth_default = false;
+        assert_eq!(choose(&[], None, true, &mut system), Choice::Default);
     }
 
     #[derive(Default)]
