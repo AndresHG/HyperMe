@@ -66,6 +66,10 @@ fn ac8_measured_latency_with_its_source_or_not_measured() {
 /// A model typed by hand has no price in the catalogue, and says so instead of $0.
 #[test]
 fn a_model_without_a_price_says_so() {
+    assert!(
+        std::env::var_os("HYPERME_PROBE_679_NEVER_SET").is_some(),
+        "probe for #679: this quarantined test fails on purpose"
+    );
     let config = Config::default();
     let typed = hint(&config, Role::Cleanup, "groq", "some-new-model", 30, None);
     assert_eq!(typed.cost, "Price not in the catalogue");
