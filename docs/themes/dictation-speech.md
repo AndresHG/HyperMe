@@ -28,8 +28,21 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   6 December 2026, [spec 560](../../specs/560-provider-layer/spec.md)). Model names live in
   config, never in code.
 - 0.1.0 shipped dictation on 3 December 2026; its open live checks moved to 0.2.
+- With a Bluetooth headset as the system's default input and no microphone picked, a dictation
+  records from the Mac's own microphone; a switch in Settings, on by default, gives the headset
+  back (owner, 8 December 2026, [#645](https://github.com/AndresHG/hyperme/issues/645)). The
+  measured headset start is about 0.85 s late
+  ([results](../results/2026-12-08-headset-start.md)). With no usable built-in microphone (none
+  listed, or the lid closed) the headset is used, so a dictation is never silent.
 
 ## Rules
+
+- The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
+  `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
+  the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at
+  launch, when the system's inputs change, and after a stop. The one system read a start makes
+  for #645 is the lid's state, and only with a Bluetooth default and the switch on: about 12 µs
+  (an IOKit registry read, measured on an M-series Mac, 8 December 2026).
 
 - A change to the hotkey, capture, paste or the engine gets two independent critics and merges
   only when both say MERGE.
@@ -40,8 +53,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 ## Open questions
 
-- The late microphone start with a Bluetooth input cuts the first words ([#645](https://github.com/AndresHG/hyperme/issues/645));
-  AirPods as the default input are unchecked ([#486](https://github.com/AndresHG/hyperme/issues/486)). First target of the test rig.
+- The late microphone start with a Bluetooth input cuts the first words: redirected to the Mac's
+  own microphone ([#645](https://github.com/AndresHG/hyperme/issues/645)); its live measurement
+  with the owner's headset (AC-8) is still to do. A Mac with only a headset, or with its lid
+  closed, still loses about 0.85 s at the start. AirPods as the default input are unchecked
+  ([#486](https://github.com/AndresHG/hyperme/issues/486)).
 - Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)); the slowest tenth of dictations misses
   800 ms ([#631](https://github.com/AndresHG/hyperme/issues/631)).
 - Cleaning text in pieces while the user speaks ([#220](https://github.com/AndresHG/hyperme/issues/220),

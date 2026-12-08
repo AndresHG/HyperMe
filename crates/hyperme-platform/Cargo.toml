@@ -44,7 +44,9 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = ["s
 # The battery level for R-33a (power.rs, #117): IOKit's power sources and their change
 # notification, so no polling. objc2's own bindings, MIT OR Apache-2.0 OR Zlib, like the
 # objc2 crates above; objc2-core-foundation is already in the tree through them.
-objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps"] }
+# Features `libc` and `pwr_mgt`: the lid's state on IOPMrootDomain (`AppleClamshellState`,
+# microphone/cpal.rs, #645); `libc` is already in the tree.
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps", "libc", "pwr_mgt"] }
 # CFNotificationCenter: the input-source change on the distributed center, delivered at once
 # while HyperMe is in the background (ax.rs, #480); a feature of the same crate.
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFPreferences", "CFRunLoop", "CFString"] }

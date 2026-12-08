@@ -55,6 +55,7 @@
     <div class="row" data-words="microphone mic input airpods usb order priority default">
       <div class="what">
         Microphone<small>{mics ? (mics.ordered ? 'Each dictation uses the first connected microphone in this order.' : 'The system default. Move a microphone up to prefer it.') : ''}</small>
+        {#if mics?.last_used}<small class="last-used">Last dictation used {mics.last_used}.</small>{/if}
       </div>
       <button class:hidden={!mics?.ordered} onclick={() => saveMics([])}>Use system default</button>
     </div>
@@ -71,6 +72,10 @@
           </span>
         </div>
       {/each}
+    </div>
+    <div class="row" data-words="bluetooth headphones airpods headset microphone mic call quality">
+      <div class="what">With Bluetooth headphones, listen with the Mac's microphone<small>Bluetooth headphones start their microphone almost a second late and switch your audio to call quality.</small></div>
+      <Setting section="dictation" key="built_in_mic_with_bluetooth" field="built_in_mic_with_bluetooth" />
     </div>
     <div class="row" data-words="bead dot idle show while idle bottom">
       <div class="what">Show while idle<small>A small still bead at the bottom centre; it grows into the pill when you dictate.</small></div>
