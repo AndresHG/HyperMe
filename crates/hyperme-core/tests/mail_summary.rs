@@ -937,6 +937,44 @@ async fn issue644_ac8_accounts_are_searched_at_once_under_one_deadline() {
     );
 }
 
+/// Issue 655: each account has its own deadline, so one account that hangs past it does not
+/// hide the thread another account found; the whole search still ends within one deadline.
+#[tokio::test(start_paused = true)]
+async fn issue655_a_hanging_account_does_not_hide_another_accounts_thread() {
+    let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
+    let pull = hyperme_core::mail::thread_reader(&registry, &config(true), "google").unwrap();
+    let accounts = vec![
+        (
+            "google:personal".to_owned(),
+            Slow {
+                wait: std::time::Duration::from_secs(60),
+            },
+            pull,
+        ),
+        (
+            "google:work".to_owned(),
+            Slow {
+                wait: std::time::Duration::from_secs(1),
+            },
+            pull,
+        ),
+    ];
+    let words = vec!["report".to_owned()];
+    let cards = hyperme_core::approval::OpenCards::default();
+    let limit = std::time::Duration::from_secs(8);
+    let started = tokio::time::Instant::now();
+    let Search::Done(found) = summary::search_all(&accounts, &words, now(), limit, &cards).await
+    else {
+        panic!("the answering account's thread is used");
+    };
+    let ids: Vec<&str> = found.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["w-1"]);
+    assert!(
+        started.elapsed() <= limit + std::time::Duration::from_secs(1),
+        "within one deadline"
+    );
+}
+
 /// Issue 644 AC-8, AC-10 (review of PR 649): the no-match line says only what was checked:
 /// Gmail's inbox for two weeks; this Mac with a failed Gmail search; or this Mac alone when no
 /// search was tried.
