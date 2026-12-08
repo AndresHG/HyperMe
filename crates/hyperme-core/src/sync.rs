@@ -1569,18 +1569,79 @@ pub async fn search_mail<C: ToolCaller>(
         .collect())
 }
 
+/// A thread's Reply to-do, closed (done or dropped) in HyperMe or by a pull: its mail account,
+/// thread id and close time (Unix ms). See [`closed_replies`] (#697).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedReply {
+    pub account: String,
+    pub thread: String,
+    pub closed_at: i64,
+}
+
+/// The Reply to-dos of the mail pulls named in `mirrors` that closed within the window of mail
+/// waiting for you, from the task store only (#697). Read once per card and handed to
+/// [`waiting`] and [`threads_to_answer`].
+pub async fn closed_replies<T: TaskStore>(
+    tasks: &T,
+    mirrors: &[String],
+    now: UtcDateTime,
+) -> Result<Vec<ClosedReply>, String> {
+    let since = (now - ANSWER_WINDOW - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+    let finished = tasks
+        .finished_since(since)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(finished
+        .into_iter()
+        .filter_map(|task| match (task.source, task.finished_at) {
+            (
+                Source::Mirror {
+                    name,
+                    account: Some(account),
+                    reference,
+                    ..
+                },
+                Some(closed_at),
+            ) if mirrors.contains(&name) => Some(ClosedReply {
+                account,
+                thread: reference,
+                closed_at,
+            }),
+            _ => None,
+        })
+        .collect())
+}
+
 /// The count of threads to answer for the morning card (R-26), from the cache only.
-pub fn threads_to_answer(store: &dyn MailStore, now: UtcDateTime) -> Result<usize, String> {
-    Ok(waiting(store, now)?.len())
+pub fn threads_to_answer(
+    store: &dyn MailStore,
+    closed: &[ClosedReply],
+    now: UtcDateTime,
+) -> Result<usize, String> {
+    Ok(waiting(store, closed, now)?.len())
 }
 
 /// Mail waiting for you (spec 381 R-3): the threads to answer of the last 7 days (R-26), from
-/// the cache only, in [`order_waiting`]'s order. No model call.
-pub fn waiting(store: &dyn MailStore, now: UtcDateTime) -> Result<Vec<MailMeta>, String> {
+/// the cache only, in [`order_waiting`]'s order. No model call. A thread whose Reply to-do is
+/// in `closed` is left out until a message newer than the close arrives (#697, as #621 reopens
+/// the to-do); account and thread id must both match. Unlike the reopen, a last message at
+/// `now` (a date HyperMe could not read), in the future, or his own draft is not skipped here:
+/// such a thread shows while its to-do stays closed. Both sides fail toward showing.
+pub fn waiting(
+    store: &dyn MailStore,
+    closed: &[ClosedReply],
+    now: UtcDateTime,
+) -> Result<Vec<MailMeta>, String> {
     let threads: Vec<MailMeta> = store
         .all(None)?
         .into_iter()
         .filter(|t| t.to_answer && t.received_at >= now - ANSWER_WINDOW)
+        .filter(|t| {
+            let last = (t.received_at - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+            !closed
+                .iter()
+                .any(|c| c.account == t.account && c.thread == t.id && last <= c.closed_at)
+        })
         .collect();
     Ok(order_waiting(&threads).into_iter().cloned().collect())
 }

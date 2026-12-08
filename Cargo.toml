@@ -47,3 +47,15 @@ missing_debug_implementations = "warn"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+# Development and test builds (the test profile inherits this one): line tables for our own
+# crates, so a panic's backtrace still names file and line, and no debug information for
+# dependencies. Cargo's guide on build performance recommends it; measured here on 8 December
+# 2026 it took about a fifth off a clean build's processor time and a quarter off the target
+# folder (issue 677, docs/results/2026-12-08-build-and-check-speed.md). To see local variables
+# in a debugger for one run: CARGO_PROFILE_DEV_DEBUG=true. The release profile is untouched.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

@@ -865,6 +865,15 @@ impl SqliteTaskStore {
         Ok(changed > 0)
     }
 
+    fn finished_since_now(&self, since_ms: i64) -> Result<Vec<Task>, TaskError> {
+        let db = self.db();
+        let mut query = sql(db.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM task
+             WHERE status != 'open' AND finished_at >= ?1 ORDER BY id"
+        )))?;
+        read_tasks(&mut query, [since_ms])
+    }
+
     fn task_now(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
         read_task(&self.db(), id)
     }
@@ -1077,6 +1086,10 @@ impl TaskStore for SqliteTaskStore {
 
     async fn task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
         self.task_now(id)
+    }
+
+    async fn finished_since(&self, since_ms: i64) -> Result<Vec<Task>, TaskError> {
+        self.finished_since_now(since_ms)
     }
 
     async fn remove(&self, id: TaskId) -> Result<(), TaskError> {

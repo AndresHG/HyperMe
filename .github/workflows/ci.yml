@@ -35,11 +35,14 @@ jobs:
   # tested on every pull request (docs/CLEANUP.md).
   scripts:
     name: Build cleanup script
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh
       - run: sh scripts/test-signing.sh
+      - run: sh scripts/test-ci-docs-only.sh
       - run: bash scripts/test-clean-builds.sh
 
   # The page behaviour tests (app/ui-tests, Playwright in WebKit) against the built pages and the
@@ -50,6 +53,8 @@ jobs:
     name: Page behaviour tests (WebKit)
     # Pinned: Playwright 1.59 has no WebKit for Ubuntu 26.04, which ubuntu-latest became in
     # November 2026. Move to ubuntu-latest when a Playwright release supports it.
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -103,17 +108,48 @@ jobs:
           path: app/ui-tests/test-results/
           retention-days: 7
 
-  # Chooses the operating systems. macOS is the first platform, so it runs on
-  # every pull request once the repository is public (standard runners are free
-  # for public repositories). While it is private, macOS minutes cost ten times
-  # Linux minutes, so macOS runs only on pushes to master and manual runs.
-  # Windows joins when there is a crate for it.
+  # Chooses what runs. Two answers, both read by the jobs below:
+  #
+  #   code: `false` only when every changed path is documentation (scripts/ci-docs-only.sh), so
+  #   the Rust, page and script jobs are skipped and the pull request is green in about a minute
+  #   (issue 672). A pull request is read from its merge commit, the commit every job tests:
+  #   the diff against its first parent is exactly what the pull request adds to its base. Pushes
+  #   to master and manual runs always run everything.
+  #
+  #   os: macOS is the first platform, so it runs on every pull request once the repository is
+  #   public (standard runners are free for public repositories). While it is private, macOS
+  #   minutes cost ten times Linux minutes, so macOS runs only on pushes to master and manual
+  #   runs. Windows joins when there is a crate for it.
   plan:
-    name: Plan platforms
+    name: Plan
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       os: ${{ steps.os.outputs.os }}
+      code: ${{ steps.code.outputs.code }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its parents
+
+      - id: code
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          code=true
+          # Two parents: the base branch first, the pull request's head second.
+          if [ "$EVENT" = "pull_request" ] && git rev-parse --verify --quiet 'HEAD^2' > /dev/null; then
+            git diff --name-only --no-renames 'HEAD^1' HEAD > "$RUNNER_TEMP/changed"
+            echo "Changed paths:"; cat "$RUNNER_TEMP/changed"
+            code=$(sh scripts/ci-docs-only.sh < "$RUNNER_TEMP/changed")
+          fi
+          case "$code" in
+            true | false) ;;
+            *) echo "scripts/ci-docs-only.sh printed '$code'" >&2; exit 1 ;;
+          esac
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
       - id: os
         env:
           PRIVATE: ${{ github.event.repository.private }}
@@ -128,6 +164,7 @@ jobs:
   rust:
     name: Rust (${{ matrix.crate }}, ${{ matrix.os }})
     needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -216,3 +253,32 @@ jobs:
             echo "A release build must not contain the developer trace exports" >&2
             exit 1
           fi
+
+  # The one check that says whether this run is good to merge on: it always runs, and passes only
+  # when every job above either passed or was skipped because the change is documentation only.
+  # A failed, cancelled or wrongly skipped job fails it (issue 672). The Security workflow's
+  # checks (secret scan, licences) are separate, never skipped, and count on their own.
+  gate:
+    name: CI gate
+    if: always()
+    needs: [plan, lint-workflows, scripts, pages, rust]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          code=$(echo "$NEEDS" | jq -r '.plan.outputs.code // ""')
+          # Always: the plan and the workflow lint passed.
+          echo "$NEEDS" | jq -e '.plan.result == "success" and .["lint-workflows"].result == "success"' > /dev/null \
+            || { echo "The plan or the workflow lint did not pass." >&2; exit 1; }
+          case "$code" in
+            true) want=success ;;
+            false) want=skipped ;;
+            *) echo "The plan gave no answer on code ('$code')." >&2; exit 1 ;;
+          esac
+          echo "$NEEDS" | jq -e --arg want "$want" '[.scripts, .pages, .rust] | all(.result == $want)' > /dev/null \
+            || { echo "code=$code, so scripts, pages and rust must each be '$want'." >&2; exit 1; }
+          echo "Good to merge on: code=$code."
