@@ -9,8 +9,8 @@
 #   sh scripts/ci-quarantine.sh exclude linux    # one filter for all of them, or nothing
 #   sh scripts/ci-quarantine.sh report linux     # run each one; warn on a failure, never fail
 #
-# `report` fails in one case only: an entry that matches no test, which is a renamed or deleted
-# test or a misspelt name. It writes a warning for the run and, in CI, a line in the run's summary.
+# `report` warns when a quarantined test fails and writes a line in the run's summary. It fails
+# when an entry matches no test (renamed, deleted or misspelt) or the test could not be run.
 #
 # QUARANTINE_FILE names another list and QUARANTINE_TODAY (YYYY-MM-DD) another today, for the
 # tests in scripts/test-ci-quarantine.sh; QUARANTINE_NEXTEST names a stand-in for `cargo nextest`.
@@ -46,7 +46,7 @@ check() {
   bad=0
   latest=$(days_after "$today" "$max_days")
   seen=""
-  while read -r line platform package test owner issue expires extra; do
+  while read -r line platform binary test owner issue expires extra; do
     [ -n "$line" ] || continue
     where="$list:$line"
     problem() {
@@ -54,16 +54,18 @@ check() {
       bad=$((bad + 1))
     }
     if [ -z "$expires" ] || [ -n "$extra" ]; then
-      problem "an entry is six fields: platform package test owner issue expires"
+      problem "an entry is six fields: platform binary test owner issue expires"
       continue
     fi
     case "$platform" in
       linux | macos | all) ;;
       *) problem "platform must be linux, macos or all, not '$platform'" ;;
     esac
-    # Exact names only: no pattern can quarantine more than the one test named.
-    case "$package" in
-      "" | *[!A-Za-z0-9_-]*) problem "package '$package' is not a crate name" ;;
+    # Exact names only: no pattern can quarantine more than the one test named. The binary is
+    # part of the name because two test programs of one crate can each hold a test of the same
+    # name (tests/github_mirrors.rs and tests/linear_mirrors.rs do).
+    case "$binary" in
+      "" | *[!A-Za-z0-9_:/-]*) problem "binary '$binary' is not a test program's name, such as hyperme-core::hints" ;;
     esac
     case "$test" in
       "" | *[!A-Za-z0-9_:]*) problem "test '$test' is not a test's full path, such as store::tests::keeps_order" ;;
@@ -90,9 +92,9 @@ check() {
       *) problem "expires must be YYYY-MM-DD, not '$expires'" ;;
     esac
     case " $seen " in
-      *" $package/$test "*) problem "$package $test is listed twice" ;;
+      *" $binary|$test "*) problem "$binary $test is listed twice" ;;
     esac
-    seen="$seen $package/$test"
+    seen="$seen $binary|$test"
   done <<LIST
 $(entries)
 LIST
@@ -109,45 +111,51 @@ filters() {
     linux | macos) ;;
     *) echo "usage: ci-quarantine.sh entries|exclude linux|macos" >&2; exit 2 ;;
   esac
-  while read -r line platform package test rest; do
+  while read -r line platform binary test rest; do
     [ -n "$line" ] || continue
     if [ "$platform" = all ] || [ "$platform" = "$wanted" ]; then
-      echo "package(=$package) & test(=$test)"
+      echo "binary_id(=$binary) & test(=$test)"
     fi
   done <<LIST
 $(entries)
 LIST
 }
 
-# Runs each quarantined test of a platform on its own and reports.
+# Runs each quarantined test of a platform on its own and reports. Only a failed test (nextest's
+# exit code 100) is a warning. No such test (4) and anything else (a build that fails, a filter
+# nextest cannot read) fail the step.
 report() {
-  dead=0
+  broken=0
   summary=${GITHUB_STEP_SUMMARY:-/dev/null}
-  filters "$1" > "${TMPDIR:-/tmp}/quarantine-filters.$$"
   while IFS= read -r filter; do
     [ -n "$filter" ] || continue
     status=0
     # shellcheck disable=SC2086  # the stand-in may be a command with arguments
-    ${QUARANTINE_NEXTEST:-cargo nextest} run --locked --no-fail-fast --no-tests=fail -E "$filter" || status=$?
+    ${QUARANTINE_NEXTEST:-cargo nextest} run --locked --no-fail-fast --no-tests=fail -E "$filter" < /dev/null || status=$?
     case "$status" in
       0)
         echo "Quarantined test passed this time: $filter"
         echo "- passed this time: \`$filter\`" >> "$summary"
         ;;
-      4)
-        # nextest's exit code for "no tests to run".
-        echo "::error::Quarantine entry matches no test: $filter. Fix the name or remove the entry (.config/quarantine.txt)."
-        echo "- **matches no test**: \`$filter\`" >> "$summary"
-        dead=$((dead + 1))
-        ;;
-      *)
+      100)
         echo "::warning::Quarantined test failed (it does not block): $filter"
         echo "- **failed** (does not block): \`$filter\`" >> "$summary"
         ;;
+      4)
+        echo "::error::Quarantine entry matches no test: $filter. Fix the name or remove the entry (.config/quarantine.txt)."
+        echo "- **matches no test**: \`$filter\`" >> "$summary"
+        broken=$((broken + 1))
+        ;;
+      *)
+        echo "::error::Could not run the quarantined test (nextest exit code $status): $filter"
+        echo "- **could not run** (exit code $status): \`$filter\`" >> "$summary"
+        broken=$((broken + 1))
+        ;;
     esac
-  done < "${TMPDIR:-/tmp}/quarantine-filters.$$"
-  rm -f "${TMPDIR:-/tmp}/quarantine-filters.$$"
-  [ "$dead" -eq 0 ]
+  done <<LIST
+$(filters "$1")
+LIST
+  [ "$broken" -eq 0 ]
 }
 
 # A missing list is an error, not an empty quarantine.

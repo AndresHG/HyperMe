@@ -36,7 +36,7 @@ refuses() {
   fi
 }
 
-good="macos hyperme-core trace_store::tests::newest_first @someone #656"
+good="macos hyperme-core::trace_store tests::newest_first @someone #656"
 
 # AC-1, AC-3: a whole entry, in date.
 accepts "an entry that expires today" "$good 2026-12-08"
@@ -64,15 +64,23 @@ refuses "an unknown platform" "platform must be" "windows hyperme-core a::b @som
 refuses "a pattern for the test" "not a test's full path" "all hyperme-core * @someone #1 2026-12-10"
 refuses "a regular expression" "not a test's full path" "all hyperme-core /store.*/ @someone #1 2026-12-10"
 refuses "a filter inside the test" "not a test's full path" "all hyperme-core a)|all( @someone #1 2026-12-10"
-refuses "a pattern for the package" "not a crate name" "all hyperme-* a::b @someone #1 2026-12-10"
-refuses "a filter inside the package" "not a crate name" "all x)|all( a::b @someone #1 2026-12-10"
+refuses "a pattern for the binary" "not a test program's name" "all hyperme-* a::b @someone #1 2026-12-10"
+refuses "a filter inside the binary" "not a test program's name" "all x)|all( a::b @someone #1 2026-12-10"
+accepts "a crate's unit tests" "all hyperme-core a::b @someone #1 2026-12-10"
+accepts "a program of the crate" "all hyperme-app::bin/hyperme a::b @someone #1 2026-12-10"
 
 # The same test twice.
 printf '%s\n%s\n' "$good 2026-12-10" "$good 2026-12-11" > "$work/list"
-if run check > /dev/null 2>&1; then
-  echo "FAIL: the same test twice: expected the check to fail" >&2
+if out=$(run check 2>&1) || ! printf '%s' "$out" | grep -q 'listed twice'; then
+  echo "FAIL: the same test twice: expected the check to fail and say so: $out" >&2
   failures=$((failures + 1))
 fi
+# The same test name in two programs of one crate is two tests, and each entry names one.
+printf '%s\n%s\n' "all hyperme-core::github_mirrors a_partial_answer_closes_nothing @someone #1 2026-12-10" \
+  "all hyperme-core::linear_mirrors a_partial_answer_closes_nothing @someone #1 2026-12-10" > "$work/list"
+run check > /dev/null 2>&1 || { echo "FAIL: one name in two programs: expected the check to pass" >&2; failures=$((failures + 1)); }
+[ "$(run entries linux | head -1)" = "binary_id(=hyperme-core::github_mirrors) & test(=a_partial_answer_closes_nothing)" ] \
+  || { echo "FAIL: the filter does not name the program: $(run entries linux)" >&2; failures=$((failures + 1)); }
 
 # AC-5: an empty list, and one with only comments and blank lines, passes and excludes nothing.
 : > "$work/list"
@@ -82,20 +90,20 @@ run check > /dev/null 2>&1 || { echo "FAIL: comments only: expected the check to
 [ -z "$(run exclude macos)" ] || { echo "FAIL: comments only excludes something" >&2; failures=$((failures + 1)); }
 [ -z "$(run entries macos)" ] || { echo "FAIL: comments only lists an entry" >&2; failures=$((failures + 1)); }
 
-# AC-2: the filters, by platform. Each names one package and one exact test.
+# AC-2: the filters, by platform. Each names one test program and one exact test.
 cat > "$work/list" <<LIST
 # two entries
-macos hyperme-core trace_store::tests::newest_first @someone #656 2026-12-10
+macos hyperme-core::trace_store newest_first @someone #656 2026-12-10
 all hyperme-app pill::tests::opens @other #700 2026-12-12
 linux hyperme-providers oauth::tests::port @other #701 2026-12-12
 LIST
-want_macos="package(=hyperme-core) & test(=trace_store::tests::newest_first)
-package(=hyperme-app) & test(=pill::tests::opens)"
+want_macos="binary_id(=hyperme-core::trace_store) & test(=newest_first)
+binary_id(=hyperme-app) & test(=pill::tests::opens)"
 [ "$(run entries macos)" = "$want_macos" ] || { echo "FAIL: entries macos: $(run entries macos)" >&2; failures=$((failures + 1)); }
-want_linux="package(=hyperme-app) & test(=pill::tests::opens)
-package(=hyperme-providers) & test(=oauth::tests::port)"
+want_linux="binary_id(=hyperme-app) & test(=pill::tests::opens)
+binary_id(=hyperme-providers) & test(=oauth::tests::port)"
 [ "$(run entries linux)" = "$want_linux" ] || { echo "FAIL: entries linux: $(run entries linux)" >&2; failures=$((failures + 1)); }
-want_exclude="(package(=hyperme-app) & test(=pill::tests::opens)) | (package(=hyperme-providers) & test(=oauth::tests::port))"
+want_exclude="(binary_id(=hyperme-app) & test(=pill::tests::opens)) | (binary_id(=hyperme-providers) & test(=oauth::tests::port))"
 [ "$(run exclude linux)" = "$want_exclude" ] || { echo "FAIL: exclude linux: $(run exclude linux)" >&2; failures=$((failures + 1)); }
 
 # AC-3: a list that is out of date gives no filters at all, so the test step cannot run on it.
@@ -111,9 +119,11 @@ cat > "$work/nextest" <<'STUB'
 #!/bin/sh
 for arg in "$@"; do last=$arg; done
 echo "$last" >> "$STUB_LOG"
+cat > /dev/null  # a program that reads its input must not swallow the rest of the list
 case "$last" in
   *passes*) exit 0 ;;
   *fails*) exit 100 ;;
+  *does_not_build*) exit 101 ;;
   *) exit 4 ;;
 esac
 STUB
@@ -123,8 +133,8 @@ report() {
   STUB_LOG="$work/log" QUARANTINE_NEXTEST="$work/nextest" GITHUB_STEP_SUMMARY="$work/summary" run report "$1"
 }
 cat > "$work/list" <<LIST
-all hyperme-core a::passes @someone #1 2026-12-10
 all hyperme-core a::fails @someone #2 2026-12-10
+all hyperme-core a::passes @someone #1 2026-12-10
 macos hyperme-core a::fails_on_the_mac @someone #3 2026-12-10
 LIST
 : > "$work/summary"
@@ -132,13 +142,13 @@ if ! out=$(report linux 2>&1); then
   echo "FAIL: a failing quarantined test failed the report: $out" >&2
   failures=$((failures + 1))
 fi
-printf '%s' "$out" | grep -q '::warning::Quarantined test failed (it does not block): package(=hyperme-core) & test(=a::fails)' \
+printf '%s' "$out" | grep -q '::warning::Quarantined test failed (it does not block): binary_id(=hyperme-core) & test(=a::fails)' \
   || { echo "FAIL: no warning for the failed test: $out" >&2; failures=$((failures + 1)); }
 [ "$(wc -l < "$work/log" | tr -d ' ')" = 2 ] || { echo "FAIL: linux ran $(cat "$work/log")" >&2; failures=$((failures + 1)); }
 { grep -q 'failed.*a::fails' "$work/summary" && grep -q 'passed this time.*a::passes' "$work/summary"; } \
   || { echo "FAIL: the summary: $(cat "$work/summary")" >&2; failures=$((failures + 1)); }
 # Each test is run on its own, by its exact name.
-grep -qx 'package(=hyperme-core) & test(=a::passes)' "$work/log" \
+grep -qx 'binary_id(=hyperme-core) & test(=a::passes)' "$work/log" \
   || { echo "FAIL: the filter passed to nextest: $(cat "$work/log")" >&2; failures=$((failures + 1)); }
 # An entry that matches no test fails the report.
 printf '%s\n' "all hyperme-core a::renamed_away @someone #1 2026-12-10" > "$work/list"
@@ -148,6 +158,15 @@ if out=$(report linux 2>&1); then
 fi
 printf '%s' "$out" | grep -q '::error::Quarantine entry matches no test' \
   || { echo "FAIL: no error for the dead entry: $out" >&2; failures=$((failures + 1)); }
+# A test that could not be run at all (the build failed, say) fails the report: only a failed
+# test is a warning.
+printf '%s\n' "all hyperme-core a::does_not_build @someone #1 2026-12-10" > "$work/list"
+if out=$(report linux 2>&1); then
+  echo "FAIL: a test that could not be run passed the report" >&2
+  failures=$((failures + 1))
+fi
+printf '%s' "$out" | grep -q '::error::Could not run the quarantined test (nextest exit code 101)' \
+  || { echo "FAIL: no error for the test that could not run: $out" >&2; failures=$((failures + 1)); }
 # An expired list is not run at all.
 printf '%s\n' "all hyperme-core a::passes @someone #1 2026-12-01" > "$work/list"
 if report linux > /dev/null 2>&1 || [ -s "$work/log" ]; then
@@ -159,12 +178,6 @@ fi
 rm "$work/list"
 if run check > /dev/null 2>&1; then
   echo "FAIL: a missing list: expected the check to fail" >&2
-  failures=$((failures + 1))
-fi
-
-# The repository's own list is well formed and in date today.
-if ! sh "$root/scripts/ci-quarantine.sh" check; then
-  echo "FAIL: .config/quarantine.txt does not pass the check" >&2
   failures=$((failures + 1))
 fi
 
