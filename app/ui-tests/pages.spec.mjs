@@ -542,6 +542,10 @@ test('history-correct-quit', async ({ page }) => {
   // AC-2: from another section, with Settings open, the question comes back to History on top.
   await page.keyboard.press('Meta+1');
   await page.keyboard.press('Meta+,');
+  // #648: Settings is open and holds the focus before the quit comes, as when a person quits.
+  // Quitting while its code was still loading let its style sheet land after Save had the focus,
+  // and WebKit then dropped the focus to the page now and then.
+  await expect(page.locator('.settings')).toBeFocused();
   await quit();
   await expect(ask).toBeVisible();
   await expect(ask.locator('h2')).toHaveText('Save your correction before quitting?');
