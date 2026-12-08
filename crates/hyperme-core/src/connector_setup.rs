@@ -437,8 +437,8 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
     Privacy {
         accounts,
         where_it_goes: "Calendar and mail content leaves this Mac only for your own language \
-                        model provider, under your key, when a briefing, a summary, a sync or a \
-                        question needs it."
+                        model provider, under your key, and only when you ask: for a summary, a \
+                        draft or an answer to your question."
             .to_owned(),
         kept: "Events are kept from 1 day back to 7 days ahead and mail details (sender, \
                subject, snippet) for 14 days, then deleted. Mail bodies are never kept on disk."

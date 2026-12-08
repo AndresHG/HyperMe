@@ -17,6 +17,8 @@ All notable changes to HyperMe are recorded here. The format follows
 
 - When a ticket's card opens, the similar-issue search sends the ticket's title words to the
   tracker you file it in (GitHub or Linear), to list open issues like it (#675).
+- Settings → Privacy says plainly that calendar and mail content goes to your own provider only
+  when you ask (#698).
 - A Linear preset file of your own needs `after_ticket = true` on its pull to sync after a
   ticket, as the built-in one does (#675).
 

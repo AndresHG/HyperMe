@@ -231,7 +231,13 @@ fn privacy_names_each_account_and_what_is_read() {
         ["Calendar: read your events", "Mail: read your inbox"]
     );
     assert_eq!(block.accounts[1].reads, ["Calendar: read your events"]);
-    assert!(block.where_it_goes.contains("language model provider"));
+    // #698: the owner's wording, said plainly: only when you ask.
+    assert_eq!(
+        block.where_it_goes,
+        "Calendar and mail content leaves this Mac only for your own language model provider, \
+         under your key, and only when you ask: for a summary, a draft or an answer to your \
+         question."
+    );
     assert!(block.kept.contains("14 days"));
     assert!(block.kept.contains("never"), "{}", block.kept);
 }
