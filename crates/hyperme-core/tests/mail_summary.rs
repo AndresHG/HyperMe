@@ -15,7 +15,8 @@ use hyperme_core::commands::tools::{Tool, ToolClass, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::mail::MailParts;
 use hyperme_core::mail::summary::{
-    self, DRAFT_REPLY, Found, Kind, Located, SUMMARIZE_MAIL, SummaryAsk, find, locate,
+    self, Checked, DRAFT_REPLY, Found, Kind, Located, SUMMARIZE_MAIL, Search, SummaryAsk, find,
+    locate,
 };
 use hyperme_core::people::Mailbox;
 use hyperme_core::sync::{MailMeta, ThreadMessage};
@@ -725,29 +726,29 @@ fn issue644_ac8_only_the_users_words_are_searched() {
     assert!(summary::search_words("summarize the mail from").is_empty());
 }
 
-/// Gmail searched with the words it was given, answering `threads`.
+/// Gmail searched with the words it was given, answering `answer`.
 struct Searched {
     calls: Mutex<Vec<Vec<String>>>,
-    threads: Option<Vec<MailMeta>>,
+    answer: Search,
 }
 
 impl Searched {
-    fn answering(threads: Option<Vec<MailMeta>>) -> Searched {
+    fn answering(answer: Search) -> Searched {
         Searched {
             calls: Mutex::new(Vec::new()),
-            threads,
+            answer,
         }
     }
 
-    async fn search(&self, words: Vec<String>) -> Option<Vec<MailMeta>> {
+    async fn search(&self, words: Vec<String>) -> Search {
         self.calls.lock().unwrap().push(words);
-        self.threads.clone()
+        self.answer.clone()
     }
 }
 
 fn located_ids(located: &Located) -> Vec<String> {
     match located {
-        Located::None { .. } => vec![],
+        Located::None(_) => vec![],
         Located::One(one) => vec![one.id.clone()],
         Located::Several(list) => list.iter().map(|m| m.id.clone()).collect(),
     }
@@ -765,11 +766,9 @@ async fn issue644_ac1_ac2_a_thread_on_this_mac_never_searches_gmail() {
         1,
         true,
     ));
-    let gmail = Searched::answering(Some(vec![]));
-    let one = locate("resume el correo de Northwind", &cache, now(), |w| {
-        gmail.search(w)
-    })
-    .await;
+    let said = "resume el correo de Northwind";
+    let gmail = Searched::answering(Search::Done(vec![]));
+    let one = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
     assert_eq!(located_ids(&one), ["n-1"]);
     cache.push(meta(
         "n-2",
@@ -778,18 +777,15 @@ async fn issue644_ac1_ac2_a_thread_on_this_mac_never_searches_gmail() {
         0,
         true,
     ));
-    let several = locate("resume el correo de Northwind", &cache, now(), |w| {
-        gmail.search(w)
-    })
-    .await;
+    let several = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
     assert!(matches!(several, Located::Several(_)));
     assert_eq!(located_ids(&several), ["n-2", "n-1"]);
     assert!(gmail.calls.lock().unwrap().is_empty(), "Gmail is not asked");
 }
 
 /// Issue 644 AC-8: nothing on this Mac matches, so Gmail is searched once with the words: one
-/// result goes on, several are at most three choices newest first, none is the line that says
-/// Gmail was searched, and a search that could not run says so.
+/// result goes on, several are at most three choices newest first, none says Gmail was searched,
+/// a failed search says so, and no search tried says only what was checked.
 #[tokio::test]
 async fn issue644_ac8_gmail_is_searched_when_nothing_on_this_mac_matches() {
     let cache = cache();
@@ -800,14 +796,9 @@ async fn issue644_ac8_gmail_is_searched_when_nothing_on_this_mac_matches() {
         10,
         false,
     );
-    let gmail = Searched::answering(Some(vec![old.clone()]));
-    let one = locate(
-        "summarize the email about the quarterly report",
-        &cache,
-        now(),
-        |w| gmail.search(w),
-    )
-    .await;
+    let said = "summarize the email about the quarterly report";
+    let gmail = Searched::answering(Search::Done(vec![old.clone()]));
+    let one = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
     assert_eq!(located_ids(&one), ["g-1"]);
     assert_eq!(
         *gmail.calls.lock().unwrap(),
@@ -827,47 +818,141 @@ async fn issue644_ac8_gmail_is_searched_when_nothing_on_this_mac_matches() {
         })
         .rev()
         .collect();
-    let gmail = Searched::answering(Some(many));
-    let several = locate("resume el correo sobre el informe", &cache, now(), |w| {
-        gmail.search(w)
-    })
-    .await;
+    let said = "resume el correo sobre el informe";
+    let gmail = Searched::answering(Search::Done(many));
+    let several = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
     assert_eq!(located_ids(&several), ["g-0", "g-1", "g-2"]);
 
-    let gmail = Searched::answering(Some(vec![]));
-    let none = locate("resume el correo de Nadie", &cache, now(), |w| {
-        gmail.search(w)
-    })
-    .await;
-    assert_eq!(none, Located::None { gmail: true });
-    let gmail = Searched::answering(None);
-    let unsearched = locate("resume el correo de Nadie", &cache, now(), |w| {
-        gmail.search(w)
-    })
-    .await;
-    assert_eq!(unsearched, Located::None { gmail: false });
+    let said = "resume el correo de Nadie";
+    for (answer, checked) in [
+        (Search::Done(vec![]), Checked::Gmail),
+        (Search::Failed, Checked::GmailFailed),
+        (Search::NotTried, Checked::Mac),
+    ] {
+        let gmail = Searched::answering(answer);
+        let none = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+        assert_eq!(none, Located::None(checked));
+    }
 
-    // Words that are all filler search nothing.
-    let gmail = Searched::answering(Some(vec![old]));
-    let empty = locate("summarize the mail from", &cache, now(), |w| {
-        gmail.search(w)
-    })
-    .await;
-    assert_eq!(empty, Located::None { gmail: false });
+    // Words that are all filler search nothing: only this Mac was checked.
+    let said = "summarize the mail from";
+    let gmail = Searched::answering(Search::Done(vec![old]));
+    let empty = locate(said, said, &cache, now(), |w| gmail.search(w)).await;
+    assert_eq!(empty, Located::None(Checked::Mac));
     assert!(gmail.calls.lock().unwrap().is_empty());
 }
 
-/// Issue 644 AC-8, AC-10: the no-match line says what was searched: Gmail's inbox for two weeks,
-/// or this Mac alone when Gmail could not be searched.
+/// Issue 644 AC-8, AC-6 (review of PR 649): stage 3's `thread` field may rephrase or
+/// translate; only the words the user said or typed reach Gmail. A word only the model wrote
+/// ("bill" for "factura") is never sent; when none of its words was said, the user's own
+/// words are searched instead.
+#[tokio::test]
+async fn issue644_ac8_a_word_only_the_model_wrote_never_reaches_gmail() {
+    let cache = cache();
+    let said = "resume el correo sobre la factura de Northwind";
+    for model_words in ["bill Northwind", "bill"] {
+        let gmail = Searched::answering(Search::Done(vec![]));
+        locate(model_words, said, &cache, now(), |w| gmail.search(w)).await;
+        let calls = gmail.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "{model_words}");
+        assert!(
+            !calls[0].iter().any(|w| w == "bill"),
+            "{model_words}: {calls:?}"
+        );
+        assert!(!calls[0].is_empty(), "{model_words}");
+    }
+    assert_eq!(summary::search_terms("bill Northwind", said), ["northwind"]);
+    assert_eq!(
+        summary::search_terms("bill", said),
+        ["factura", "northwind"]
+    );
+}
+
+/// Gmail's search in one account that answers after `wait`.
+struct Slow {
+    wait: std::time::Duration,
+}
+
+impl hyperme_core::sync::ToolCaller for Slow {
+    async fn call(
+        &self,
+        _: &str,
+        _: &str,
+        _: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        tokio::time::sleep(self.wait).await;
+        Ok(
+            serde_json::json!({"threads": [{"id": format!("w-{}", self.wait.as_secs()),
+            "messages": [{"subject": "Report", "sender": "Northwind <n@example.test>",
+            "internalDate": "1764324000000"}]}]}),
+        )
+    }
+}
+
+/// Issue 644 AC-8 (review of PR 649): accounts are searched at once under one deadline, so two
+/// accounts of 5 s each fit an 8 s deadline in about 5 s; no accounts or no words try nothing;
+/// past the deadline the search failed.
+#[tokio::test(start_paused = true)]
+async fn issue644_ac8_accounts_are_searched_at_once_under_one_deadline() {
+    let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
+    let pull = hyperme_core::mail::thread_reader(&registry, &config(true), "google").unwrap();
+    let five = std::time::Duration::from_secs(5);
+    let accounts = vec![
+        ("google:personal".to_owned(), Slow { wait: five }, pull),
+        ("google:work".to_owned(), Slow { wait: five }, pull),
+    ];
+    let words = vec!["report".to_owned()];
+    let cards = hyperme_core::approval::OpenCards::default();
+    let limit = std::time::Duration::from_secs(8);
+    let started = tokio::time::Instant::now();
+    let Search::Done(found) = summary::search_all(&accounts, &words, now(), limit, &cards).await
+    else {
+        panic!("both searched");
+    };
+    assert_eq!(found.len(), 2);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(6),
+        "not 10 s"
+    );
+
+    let none: Vec<(String, Slow, &hyperme_core::registry::Pull)> = vec![];
+    assert_eq!(
+        summary::search_all(&none, &words, now(), limit, &cards).await,
+        Search::NotTried
+    );
+    assert_eq!(
+        summary::search_all(&accounts, &[], now(), limit, &cards).await,
+        Search::NotTried
+    );
+    let late = vec![(
+        "google:personal".to_owned(),
+        Slow {
+            wait: std::time::Duration::from_secs(20),
+        },
+        pull,
+    )];
+    assert_eq!(
+        summary::search_all(&late, &words, now(), limit, &cards).await,
+        Search::Failed
+    );
+}
+
+/// Issue 644 AC-8, AC-10 (review of PR 649): the no-match line says only what was checked:
+/// Gmail's inbox for two weeks; this Mac with a failed Gmail search; or this Mac alone when no
+/// search was tried.
 #[test]
 fn issue644_ac10_the_no_match_line_says_what_was_searched() {
     assert_eq!(
-        summary::no_match_line("Nobody", true),
+        summary::no_match_line("Nobody", Checked::Gmail),
         "No mail matches \u{2018}Nobody\u{2019} in your inbox in the last two weeks"
     );
     assert_eq!(
-        summary::no_match_line("Nobody", false),
+        summary::no_match_line("Nobody", Checked::GmailFailed),
         "No mail matches \u{2018}Nobody\u{2019} on this Mac, and Gmail couldn\u{2019}t be searched"
+    );
+    assert_eq!(
+        summary::no_match_line("Nobody", Checked::Mac),
+        "No mail matches \u{2018}Nobody\u{2019} on this Mac"
     );
 }
 

@@ -628,7 +628,7 @@ async fn typed_from(
             .await
     };
     let typed = typed_route(found);
-    let (end, outcome, error_kind) = typed_end(&typed);
+    let (end, outcome, error_kind) = typed_end(&typed, mail_only);
     root.record("outcome", outcome);
     if let Some(kind) = error_kind {
         root.record("error_kind", kind);
@@ -641,9 +641,20 @@ async fn typed_from(
 }
 
 /// How typed text's command ends here, if it does (a notice or a failure), with its trace's
-/// outcome and error kind (#617): a card or Chat ends later, elsewhere.
-fn typed_end(typed: &Typed) -> (Option<End>, &'static str, Option<&'static str>) {
+/// outcome and error kind (#617): a card or Chat ends later, elsewhere. Typed in Chat
+/// (`mail_only`, issue 644), a router failure is no command's end: Chat answers the words, so
+/// it leaves no row, and its trace keeps the kind.
+fn typed_end(typed: &Typed, mail_only: bool) -> (Option<End>, &'static str, Option<&'static str>) {
     match typed {
+        Typed::Failed(message) if mail_only => (
+            None,
+            "chat",
+            Some(if message == TOO_LONG {
+                "deadline"
+            } else {
+                "router"
+            }),
+        ),
         Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
             (Some(End::Failed), "failed", None)
         }
@@ -2019,14 +2030,28 @@ mod tests {
     /// failed, a card or Chat ends nothing here.
     #[test]
     fn typed_text_past_the_deadline_ends_too_long_with_a_deadline_trace() {
-        let late = typed_end(&Typed::Failed(TOO_LONG.into()));
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()), false);
         assert_eq!(late, (Some(End::TooLong), "failed", Some("deadline")));
-        let failed = typed_end(&Typed::Failed("Groq: offline".into()));
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()), false);
         assert_eq!(failed, (Some(End::Failed), "failed", None));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
-        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)));
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), false);
         assert_eq!(notice, (Some(End::Failed), "failed", None));
-        assert_eq!(typed_end(&Typed::Chat), (None, "chat", None));
+        assert_eq!(typed_end(&Typed::Chat, false), (None, "chat", None));
+    }
+
+    /// Issue 644 AC-3 (review of PR 649): typed in Chat, a router that failed or ran past the
+    /// deadline leaves no command row, since Chat answers the words; its trace still ends
+    /// `chat` with the error kind. A no-match notice still ends failed.
+    #[test]
+    fn issue644_a_router_failure_typed_in_chat_leaves_no_command_row() {
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()), true);
+        assert_eq!(late, (None, "chat", Some("deadline")));
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()), true);
+        assert_eq!(failed, (None, "chat", Some("router")));
+        let (step, view) = notice_for(Some(&said(None)), "No mail found", "");
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), true);
+        assert_eq!(notice, (Some(End::Failed), "failed", None));
     }
 
     /// R-23: typed text is a command said after the name with no dictation behind it: no

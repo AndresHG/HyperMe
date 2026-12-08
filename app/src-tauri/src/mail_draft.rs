@@ -1512,7 +1512,13 @@ mod tests {
             assert!(view.sheet_frame, "{}", view.title);
             assert_eq!(view.working, working, "{}", view.title);
         }
-        assert!(!crate::mail_summary::no_match_view("Alex", true).sheet_frame);
+        assert!(
+            !crate::mail_summary::no_match_view(
+                "Alex",
+                hyperme_core::mail::summary::Checked::Gmail
+            )
+            .sheet_frame
+        );
     }
 
     /// Spec 577 AC-18 (the look check on a test copy): the demo Draft takes the sheet frame and

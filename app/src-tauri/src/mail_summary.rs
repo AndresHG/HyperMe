@@ -194,11 +194,11 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
     }
 }
 
-/// The card when nothing matches (R-21); `gmail`: Gmail was searched too (issue 644, AC-8).
-pub fn no_match_view(words: &str, gmail: bool) -> CommandView {
+/// The card when nothing matches (R-21), saying what was checked (issue 644, AC-8, AC-10).
+pub fn no_match_view(words: &str, checked: hyperme_core::mail::summary::Checked) -> CommandView {
     as_card(crate::mail_draft::failed_view(
         "No mail found",
-        &hyperme_core::mail::summary::no_match_line(words, gmail),
+        &hyperme_core::mail::summary::no_match_line(words, checked),
         false,
     ))
 }
@@ -425,10 +425,14 @@ mod app {
         let cached = tokio::task::spawn_blocking(move || readable(&app2))
             .await
             .unwrap_or_default();
-        match summary::locate(&words, &cached, now(), |said| search(app, said)).await {
-            Located::None { gmail } => (
+        let located = summary::locate(&words, &said.text, &cached, now(), |terms| {
+            search(app, terms)
+        })
+        .await;
+        match located {
+            Located::None(checked) => (
                 crate::voice_commands::Step::Notice(None),
-                Some(no_match_view(&words, gmail)),
+                Some(no_match_view(&words, checked)),
             ),
             Located::One(thread) => planned(app, choice(&thread), said.clone()),
             Located::Several(threads) => {
@@ -439,51 +443,57 @@ mod app {
         }
     }
 
-    /// One search in Gmail with the user's words `said` (issue 644, AC-8), in every account whose
-    /// search the user left on Read: the preset's own search, through Gmail's approval cards
-    /// within the draft's deadline. Only the words go to Google; nothing found is kept. `None`
-    /// when no account could be searched; a failure is logged by its kind alone (R-30).
-    async fn search(
-        app: &AppHandle,
-        said: Vec<String>,
-    ) -> Option<Vec<hyperme_core::sync::MailMeta>> {
-        let config = crate::runtime::config(app).ok()?;
-        let now = now();
-        let mut found = Vec::new();
-        let mut searched = false;
-        for account in config.connectors.accounts.iter().filter(|a| a.enabled) {
-            let account = account.id();
-            let Ok(place) = crate::mail_draft::place(app, &account) else {
-                continue;
-            };
-            let cards = OpenCards::default();
-            let Ok((caller, pull)) =
-                crate::mail_draft::mail_caller(app, &place, &account, &cards, true)
-            else {
-                continue;
-            };
-            let readable = place
-                .connector()
-                .is_ok_and(|c| matches!(draft::read_check(c, &pull.tool), Ok(Gate::Run)));
-            if pull.search.is_empty() || !readable {
-                continue;
-            }
-            match hyperme_core::approval::within(
-                crate::mail_draft::DEADLINE,
-                &cards,
-                hyperme_core::sync::search_mail(&caller, &account, pull, &said, now),
-            )
-            .await
-            {
-                Some(Ok(threads)) => {
-                    searched = true;
-                    found.extend(threads);
-                }
-                Some(Err(_)) => tracing::warn!("mail search: failed"),
-                None => tracing::warn!("mail search: deadline"),
-            }
-        }
-        searched.then_some(found)
+    /// One search in Gmail with the user's words `terms` (issue 644, AC-8), in every account
+    /// whose search the user left on Read, all at once: the preset's own search, through Gmail's
+    /// approval cards, under one deadline, the thread read's (R-14a). Only the words go to
+    /// Google; nothing found is kept. An account whose search is Ask or Off is skipped, as no
+    /// card can ask here; with none left, no search is tried.
+    async fn search(app: &AppHandle, terms: Vec<String>) -> summary::Search {
+        let Ok(config) = crate::runtime::config(app) else {
+            return summary::Search::NotTried;
+        };
+        let places: Vec<(String, crate::mail_draft::Place)> = config
+            .connectors
+            .accounts
+            .iter()
+            .filter(|a| a.enabled)
+            .filter_map(|a| {
+                let account = a.id();
+                crate::mail_draft::place(app, &account)
+                    .ok()
+                    .map(|place| (account, place))
+            })
+            .collect();
+        let cards = OpenCards::default();
+        let accounts: Vec<_> = places
+            .iter()
+            .filter(|(_, place)| {
+                let Some(pull) = hyperme_core::mail::thread_reader(
+                    &place.registry,
+                    &place.config,
+                    &place.entry.connector,
+                ) else {
+                    return false;
+                };
+                !pull.search.is_empty()
+                    && place
+                        .connector()
+                        .is_ok_and(|c| matches!(draft::read_check(c, &pull.tool), Ok(Gate::Run)))
+            })
+            .filter_map(|(account, place)| {
+                crate::mail_draft::mail_caller(app, place, account, &cards, true)
+                    .ok()
+                    .map(|(caller, pull)| (account.clone(), caller, pull))
+            })
+            .collect();
+        summary::search_all(
+            &accounts,
+            &terms,
+            now(),
+            crate::mail_draft::DEADLINE,
+            &cards,
+        )
+        .await
     }
 
     /// The summary of `choice`, once the user's switch for the read says how (R-14b): Off ends
@@ -605,27 +615,54 @@ mod app {
         let asked = asked_of(&plan);
         match crate::chats::summary_into_card(app, &said.text, said.dictation, asked).await {
             Ok(crate::chats::Spoken::Answered) => {
-                said.steps.push("Summary shown".to_owned());
-                crate::voice_commands::ended(app, End::Done, &said, None);
+                summary_ended(app, said, Ended::Shown);
                 None
             }
             Ok(crate::chats::Spoken::Failed(why)) => {
-                said.steps.push(format!("No summary: {why}"));
-                crate::voice_commands::ended(app, End::Failed, &said, None);
+                summary_ended(app, said, Ended::Failed(Some(why)));
                 None
             }
             Ok(crate::chats::Spoken::Cancelled) => {
-                crate::voice_commands::ended(app, End::Dropped, &said, None);
+                summary_ended(app, said, Ended::Dropped);
                 None
             }
             Err(why) => {
-                crate::voice_commands::ended(app, End::Failed, &said, None);
+                summary_ended(app, said, Ended::Failed(None));
                 Some((
                     crate::voice_commands::Step::Notice(None),
                     as_card(crate::mail_draft::failed_view("No summary", &why, false)),
                 ))
             }
         }
+    }
+
+    /// How a summary ended, for its command row (R-32).
+    enum Ended {
+        Shown,
+        /// With why, when it is known here.
+        Failed(Option<String>),
+        Dropped,
+    }
+
+    /// Ends a summary's command with its row: the words, the label, the account and the
+    /// outcome (R-32), spoken or typed in Chat alike.
+    fn summary_ended(app: &AppHandle, mut said: Said, ended: Ended) {
+        let end = match ended {
+            Ended::Shown => {
+                said.steps.push("Summary shown".to_owned());
+                End::Done
+            }
+            Ended::Failed(Some(why)) => {
+                said.steps.push(format!("No summary: {why}"));
+                End::Failed
+            }
+            Ended::Failed(None) => {
+                said.steps.push("No summary".to_owned());
+                End::Failed
+            }
+            Ended::Dropped => End::Dropped,
+        };
+        crate::voice_commands::ended(app, end, &said, None);
     }
 
     /// [`summarize`] for a summary typed in Chat (issue 644, AC-1): streamed into the Chat page
@@ -636,18 +673,16 @@ mod app {
         let asked = asked_of(&plan);
         match crate::chats::summary_into_page(app, &said.text, asked).await {
             Ok((thread, answered)) => {
-                let (step, end) = if answered {
-                    ("Summary shown", End::Done)
+                let ended = if answered {
+                    Ended::Shown
                 } else {
-                    ("No summary", End::Failed)
+                    Ended::Failed(None)
                 };
-                said.steps.push(step.to_owned());
-                crate::voice_commands::ended(app, end, &said, None);
+                summary_ended(app, said, ended);
                 Ok(thread)
             }
             Err(why) => {
-                said.steps.push(format!("No summary: {why}"));
-                crate::voice_commands::ended(app, End::Failed, &said, None);
+                summary_ended(app, said, Ended::Failed(Some(why.clone())));
                 Err(why)
             }
         }
@@ -664,10 +699,33 @@ mod app {
         thread: Option<i64>,
         text: &str,
     ) -> Option<Result<Option<i64>, String>> {
-        let crate::voice_commands::Typed::Card(step, card) =
-            crate::voice_commands::typed_mail(app, text).await
-        else {
-            return None;
+        match typed_next(crate::voice_commands::typed_mail(app, text).await) {
+            TypedNext::Chat => None,
+            TypedNext::Summary(plan, said) => {
+                Some(summarize_in_page(app, *plan, said).await.map(Some))
+            }
+            TypedNext::Card(step, card) => {
+                crate::runtime::command_from_box(app, *step, card);
+                Some(Ok(thread))
+            }
+        }
+    }
+
+    /// What the router's answer for text typed in Chat leads to (issue 644).
+    pub(crate) enum TypedNext {
+        /// A summary that need not ask first: streamed into the page (AC-1).
+        Summary(Box<Plan>, Said),
+        /// A choice, "Read this thread?" or the no-match card, shown as from the box (AC-2).
+        Card(Box<crate::voice_commands::Step>, Option<CommandView>),
+        /// No mail command, or the router failed or took too long: Chat answers (AC-3).
+        Chat,
+    }
+
+    /// [`TypedNext`] for the router's answer `typed`. Pure.
+    pub(crate) fn typed_next(typed: crate::voice_commands::Typed) -> TypedNext {
+        use crate::voice_commands::Typed;
+        let Typed::Card(step, card) = typed else {
+            return TypedNext::Chat;
         };
         match (*step, card) {
             (
@@ -676,11 +734,8 @@ mod app {
                     said: Some(said),
                 },
                 None,
-            ) => Some(summarize_in_page(app, *plan, said).await.map(Some)),
-            (step, card) => {
-                crate::runtime::command_from_box(app, step, card);
-                Some(Ok(thread))
-            }
+            ) if !plan.asks => TypedNext::Summary(plan, said),
+            (step, card) => TypedNext::Card(Box::new(step), card),
         }
     }
 
@@ -879,6 +934,8 @@ pub fn read_failure(error: hyperme_core::sync::SyncError, label: &str) -> String
     words
 }
 
+#[cfg(all(target_os = "macos", test))]
+use app::{TypedNext, typed_next};
 #[cfg(target_os = "macos")]
 pub use app::{
     answer, ask_typed, ask_typed_new, draft_step, dropped, in_mail, note, open_in_mail, pick,
@@ -1038,7 +1095,7 @@ mod tests {
             ["Alex Rivera · Invoice 1042", "Alex Rivera · Lunch"]
         );
         assert!(!format!("{:?}", choices[0]).contains("Invoice"));
-        let none = no_match_view("Nobody", true);
+        let none = no_match_view("Nobody", hyperme_core::mail::summary::Checked::Gmail);
         assert_eq!(
             none.lines,
             ["No mail matches \u{2018}Nobody\u{2019} in your inbox in the last two weeks"]
@@ -1096,5 +1153,84 @@ mod tests {
         let mut names: Vec<&str> = only.tools().iter().map(|t| t.name.as_str()).collect();
         names.sort_unstable();
         assert_eq!(names, ["answer", "just_dictation", SUMMARIZE_MAIL, "today"]);
+    }
+
+    fn typed_said() -> crate::voice_commands::Said {
+        crate::voice_commands::Said {
+            words: "resume el correo de Northwind".to_owned(),
+            pid: None,
+            dictation: None,
+            tool: hyperme_core::mail::summary::SUMMARIZE_MAIL.to_owned(),
+            text: "resume el correo de Northwind".to_owned(),
+            label: "Mail summary",
+            class: "read",
+            fields: None,
+            field: None,
+            steps: vec!["Typed in Chat".to_owned()],
+            link: None,
+            trace_key: None,
+            retry_of: None,
+            account: None,
+        }
+    }
+
+    fn summary_step(asks: bool) -> crate::voice_commands::Step {
+        crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Summary(Box::new(Plan {
+                target: Target {
+                    account: "google:personal".to_owned(),
+                    thread: "n-1".to_owned(),
+                    chat: None,
+                },
+                title: "Northwind · Invoice 77".to_owned(),
+                asks,
+            })),
+            said: Some(typed_said()),
+        }
+    }
+
+    /// Issue 644 AC-1, AC-2, AC-3 (review of PR 649): what typed Chat does with the router's
+    /// answer. A router failure or timeout, or no command, is answered by Chat; a no-match
+    /// notice, a choice or "Read this thread?" shows its card; a summary that need not ask
+    /// first streams into the page with its plan and words. Running the summary itself needs
+    /// the app, so its tied thread is proven by the marker-word test's `run_turn`.
+    #[test]
+    fn issue644_typed_chat_follows_the_routers_answer() {
+        use crate::voice_commands::{Step as Command, Typed};
+        for typed in [
+            Typed::Failed("Took too long".to_owned()),
+            Typed::Failed("Groq: offline".to_owned()),
+            Typed::Chat,
+        ] {
+            assert!(matches!(typed_next(typed), TypedNext::Chat));
+        }
+        let notice = Typed::Card(
+            Box::new(Command::Notice(None)),
+            Some(no_match_view(
+                "Nadie",
+                hyperme_core::mail::summary::Checked::Gmail,
+            )),
+        );
+        assert!(matches!(
+            typed_next(notice),
+            TypedNext::Card(step, Some(_)) if matches!(*step, Command::Notice(None))
+        ));
+        let pick = Typed::Card(
+            Box::new(Command::Mail {
+                step: crate::mail_draft::Step::Pick(vec![]),
+                said: Some(typed_said()),
+            }),
+            Some(choose_view(&[])),
+        );
+        assert!(matches!(typed_next(pick), TypedNext::Card(_, Some(_))));
+        let asks = Typed::Card(Box::new(summary_step(true)), Some(choose_view(&[])));
+        assert!(matches!(typed_next(asks), TypedNext::Card(_, Some(_))));
+        match typed_next(Typed::Card(Box::new(summary_step(false)), None)) {
+            TypedNext::Summary(plan, said) => {
+                assert_eq!(plan.target.thread, "n-1");
+                assert_eq!(said.text, "resume el correo de Northwind");
+            }
+            _ => panic!("a summary"),
+        }
     }
 }
