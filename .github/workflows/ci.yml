@@ -41,10 +41,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh
       - run: sh scripts/test-signing.sh
       - run: sh scripts/test-ci-docs-only.sh
       - run: sh scripts/test-ci-gate.sh
+      - run: sh scripts/test-ci-quarantine.sh
       - run: bash scripts/test-clean-builds.sh
 
   # The page behaviour tests (app/ui-tests, Playwright in WebKit) against the built pages and the
@@ -220,10 +221,27 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # Unreliable tests on .config/quarantine.txt are left out of the blocking run and run on
+      # their own below (issue 679). The list must be well formed and in date, or this fails.
+      - name: Quarantine list
+        id: quarantine
+        if: matrix.crate == '.'
+        run: |
+          sh scripts/ci-quarantine.sh check
+          echo "exclude=$(sh scripts/ci-quarantine.sh exclude linux)" | tee -a "$GITHUB_OUTPUT"
+
       - name: Test
         # Tests never call a paid API: they use local fakes and test servers,
         # so CI needs no keys.
-        run: cargo nextest run --locked --no-fail-fast
+        env:
+          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
+        run: cargo nextest run --locked --no-fail-fast ${EXCLUDE:+-E "not ($EXCLUDE)"}
+
+      - name: Quarantined tests (report only)
+        # A failed test here is a warning on the run, never a red check. An entry that matches
+        # no test, or a test that cannot be run, is an error.
+        if: steps.quarantine.outputs.exclude != ''
+        run: sh scripts/ci-quarantine.sh report linux
 
       - name: Doc tests
         # nextest does not run them. The workspace only: spikes/flowbench is a program without
@@ -235,9 +253,11 @@ jobs:
         # The exports are tested with their features on, against a local OTLP receiver; the
         # app as released must contain neither feature's crates.
         if: matrix.crate == '.'
+        env:
+          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
         run: |
           cargo clippy -p hyperme-devtrace --all-targets --features otel,trace-chrome --locked -- -D warnings
-          cargo nextest run -p hyperme-devtrace --features otel,trace-chrome --locked --no-fail-fast
+          cargo nextest run -p hyperme-devtrace --features otel,trace-chrome --locked --no-fail-fast ${EXCLUDE:+-E "not ($EXCLUDE)"}
           if cargo tree -p hyperme-app -e normal --target all --locked | grep -E 'opentelemetry|tracing-chrome'; then
             echo "A release build must not contain the developer trace exports" >&2
             exit 1
@@ -282,8 +302,20 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Quarantine list
+        id: quarantine
+        run: |
+          sh scripts/ci-quarantine.sh check
+          echo "exclude=$(sh scripts/ci-quarantine.sh exclude macos)" | tee -a "$GITHUB_OUTPUT"
+
       - name: Test
-        run: cargo nextest run --locked --no-fail-fast
+        env:
+          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
+        run: cargo nextest run --locked --no-fail-fast ${EXCLUDE:+-E "not ($EXCLUDE)"}
+
+      - name: Quarantined tests (report only)
+        if: steps.quarantine.outputs.exclude != ''
+        run: sh scripts/ci-quarantine.sh report macos
 
       - name: Doc tests
         # None exist today. Here as well as on Linux, so that a doc test written in code behind
