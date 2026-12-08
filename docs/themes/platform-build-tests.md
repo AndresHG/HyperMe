@@ -26,6 +26,14 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   priced and brought to him before any is bought (same section).
 - The test rig is built beside his feedback list, starting with the late microphone start
   ([#645](https://github.com/AndresHG/hyperme/issues/645)).
+- Spec 671, the test rig, approved in full by the owner on 8 December 2026, with Q-1 to Q-3 all
+  "A": a nightly cloud check every night once built; a nightly job on his Mac reading the timing
+  log, with both tables published; a red report opens a public issue with speeds only (his
+  words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b
+  onward waits for the one-coordinator structure, in the order in `tasks.md`.
+- The 0.2.0 release page and its `latest.json` stay as published. Its keychain line understates
+  the prompts, and the corrected wording goes into the 0.3.0 notes only (owner, 8 December 2026:
+  "we can leave that line it is fine"; [#690](https://github.com/AndresHG/hyperme/issues/690), [#716](https://github.com/AndresHG/hyperme/issues/716)).
 - The two daily rounds of questions are at 9:00 and 19:00; anything that blocks a release
   still comes at once (owner, 8 December 2026, same section, answer 7).
 
@@ -59,9 +67,25 @@ key as his app, so it records and pastes beside it
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
 
+**A tool whose first real run needs the owner is run whole without him first**, from the same
+release build, with every round and pause, and the evidence goes to the coordinator before
+his time is booked. On 8 December 2026 the first AirPods run stopped in its first second on a
+tool bug that no unit test had reached, and cost him a prepared sitting (PR 710).
+
+**Closing keywords close issues.** GitHub closes an issue when a merged commit or pull request
+body says "fix #n", "fixes #n", "close #n" or "resolves #n", even mid-sentence. On 8 December
+2026, "the thread that will … fix #645" in a spec commit closed #645 before its fix existed.
+Write "for #n" or "issue n" anywhere except the pull request that really closes it.
+
 **A cancelled check is not green.** Read every check on the head commit before a merge: a
 "pending" left by a cancelled run can hide behind a green one. A check that never started is
 not green either.
+
+**Read the step that failed before calling a test flaky.** On 8 December 2026 four red "Page
+behaviour tests (WebKit)" checks were the Ubuntu mirror hanging or slow while installing
+WebKit's libraries; no test had run. The fix runs the page tests in Playwright's own image
+(PR 718), with PR 719 (short limit and three tries) held as the fallback
+([#712](https://github.com/AndresHG/hyperme/issues/712)).
 
 **Idle memory** is the footprint of every HyperMe process, the app and its WebKit helpers,
 measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
@@ -85,7 +109,6 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
-- The test rig: its spec is being written ([#671](https://github.com/AndresHG/hyperme/issues/671)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
 
