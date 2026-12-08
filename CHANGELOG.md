@@ -6,6 +6,76 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+HyperMe now does what you ask, not only what you say. Hold the same key and start with "Hyper":
+"Hyper, remind me to call the dentist tomorrow at 10", "Hyper, what's on today?", "Hyper, make
+this shorter", "Hyper, create a ticket for this in GitHub". Everything else is still dictation.
+Mail, the calendar page and Linear are in the code but stay off: they ship with 0.3.
+
+### Added
+
+- Voice commands on the dictation key. A dictation that starts with "Hyper" (or "Hey Hyper",
+  "Oye Hyper") is a command and is never pasted. Simple commands are matched on the Mac in English
+  and Spanish; the rest go to your own language-model provider. Local actions, such as saving a
+  task, happen at once with Undo; anything that creates something outside the app (a GitHub
+  ticket) shows a preview card and waits for Enter.
+- A to-do list in Home's **Today**: tasks with due dates, tasks that wait on other tasks, and a
+  **Later** group. "Hyper, remind me to …" adds one, even offline. A morning card sums up the day,
+  and a nudge comes shortly before a task with a due time.
+- Voice edits of selected text: select text in any app and say "Hyper, make this shorter" or
+  "Hyper, translate this to Spanish". The edited text comes back on a card; Enter replaces the
+  selection, and nothing changes without it (#151).
+- Short answers in a card: ask "Hyper, …" a question and the answer appears beside the pill.
+- GitHub tickets by voice, after a "Sign in with GitHub": the card shows the title, body and
+  repository before anything is created.
+- **Chat** in Home: keep talking to Hyper in threads, typed or spoken, with your own model (#271).
+- **Commands** in Home: every command you ran, what Hyper understood and what it did (#231).
+- **Insights** in Home: words dictated, time saved, speaking speed, commands run and tasks done
+  (#235).
+- Hyper, the bubble: a small animated companion at the bottom of the screen that you can drag
+  anywhere. Hover for its name, click for the quick sheet, right-click for a menu. It shows your
+  voice level while you dictate and an amber mark when something waits for you (spec 391).
+- The quick sheet: Today, Waiting, Chat and Dictations in tabs beside Hyper, with an ask box you
+  can type or speak into, and a shortcut to open it. Settings → General → **Reset position**
+  brings Hyper back to the bottom centre (spec 391).
+- Choose the model per task: one entry per provider (Anthropic, OpenAI, Groq) on each provider's
+  own API, a default model for tasks, and a different model for commands, Chat or cleanup if you
+  want one. Your old settings move over on their own (spec 560).
+- Custom MCP servers: tools that send or post start switched off until you turn them on (#570).
+
+### Changed
+
+- Quitting asks before you lose a correction you have not saved in History (#375).
+- The personal dictionary never overwrites a word it learned while you were editing (#373).
+- Your own entries for "Hyper" add to the built-in mishearings instead of replacing them, with
+  Spanish forms (#607).
+- Dictating no longer closes an open quick sheet or card (#561).
+- The first dictation after launch starts recording sooner: the microphone is prepared at launch
+  once permission is granted, and the start sound plays off the dictation's own thread (#441).
+- Ground truth: you can save an empty correction, for a dictation that only caught background
+  voices (#378).
+
+### Fixed
+
+- A command card's Enter, ⌘Enter or digit key could freeze the app (#543).
+- Card keys act only on the card on screen and the card they were read from (#545, #581, #582).
+- Hyper stays where you drop it, inside the screen, and a move queued during a drag no longer
+  lands after the drop (#518, #590).
+- At launch, Hyper waits for a screen instead of leaving an empty bead (#602).
+- Commands typed in the ask box that time out now leave a trace and a log line (#617).
+
+### Known issues
+
+- With a Bluetooth microphone such as AirPods, the microphone starts late and the first words of
+  a dictation can be cut, so a "Hyper" command may be typed as text instead of run. A wired or
+  built-in microphone is not affected. The fix is first in 0.2.1 (#645).
+- This build is not notarised by Apple. The first time you open it, macOS blocks it: open it once
+  from System Settings → Privacy & Security → **Open Anyway**, or run
+  `xattr -dr com.apple.quarantine /Applications/HyperMe.app`. If you update from 0.1 with
+  **Check for updates…**, this step is not needed, but macOS asks once for your login password so
+  the new build can read HyperMe's provider keys.
+
 ## [0.1.0] - 2026-12-03
 
 The first release: dictation as good as Wispr Flow, on your own keys. On the owner's 50 samples
