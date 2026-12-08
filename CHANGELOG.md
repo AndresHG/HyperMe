@@ -6,8 +6,26 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - not yet released
+
+HyperMe now helps with your mail and your calendar. The morning card lists the mail waiting for
+your answer, newest first, and each one is a Reply task in Home's Today: **Reply** opens the thread
+in Gmail, and **Draft** writes a reply you read before it is saved as a Gmail draft. HyperMe never
+sends mail from your Google account. Ask Hyper about one thread in Chat, see your week in Home's
+**Calendar**, add an event by voice behind a preview card, and file tickets in Linear as well as
+GitHub. Mail and calendar content goes only to your own model provider, and only when you ask.
+
 ### Added
 
+- Mail waiting for you, from your Google account: threads that wait on your answer, newest first
+  on the morning card and as Reply tasks in Home's Today, with **Reply** (opens Gmail) and
+  **Draft** (a draft-only reply after a preview). A mail that asks nothing gets "This mail needs
+  no reply" (spec 381).
+- Summaries of one mail thread, and questions about it, in Chat (spec 381).
+- **Calendar** in Home, with week and day views, and calendar events by voice behind a preview
+  card (spec 232).
+- Linear as a tracker: "Sign in with Linear", and tickets by voice in Linear as in GitHub
+  (spec 382).
 - Mail, calendar events by voice and Linear are on for everyone. The 0.3 preview switch in
   Settings → Advanced is gone; a `[preview]` line left in `config.toml` is ignored (#675).
 - A Google account connected for the calendar only shows "Sign in again to let Hyper read your
@@ -15,12 +33,33 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ### Changed
 
+- A mail you close in HyperMe leaves "waiting for you", the morning card and "what's on today",
+  and comes back only when someone writes in the thread again (#697).
+- Mail archived or deleted in Gmail leaves "waiting for you", even on a busy inbox; after a large
+  clean-up it can take a few syncs (#694).
+- With Bluetooth headphones, HyperMe listens with the Mac's microphone, so the first word is no
+  longer cut and your music keeps its quality, unless you picked the headset yourself or the lid is
+  closed. A switch in Settings → General turns it off (#645).
+- The quick sheet's ask box sends typed text straight to Chat; "Hyper, …" still runs a command
+  (#617).
 - When a ticket's card opens, the similar-issue search sends the ticket's title words to the
   tracker you file it in (GitHub or Linear), to list open issues like it (#675).
 - Settings → Privacy says plainly that calendar and mail content goes to your own provider only
   when you ask (#698).
 - A Linear preset file of your own needs `after_ticket = true` on its pull to sync after a
   ticket, as the built-in one does (#675).
+
+### Fixed
+
+- Sheets keep the keyboard focus inside the topmost sheet (#662).
+- A question asked right after another, or closed at once, no longer leaves an old answer on
+  the new card (#596).
+
+### Updating from 0.2
+
+With **Check for updates…**, macOS asks for your login password so the new version can read
+HyperMe's saved keys: once for your provider keys, and once more if you connected Google or
+GitHub. Click **Always Allow**; with **Allow** it asks again every time HyperMe reads them.
 
 ## [0.2.0] - 2026-12-08
 
