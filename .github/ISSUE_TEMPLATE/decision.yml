@@ -1,0 +1,85 @@
+name: Decision card
+description: A question for the maintainer, for the decision queue. Opened by the people and agents building HyperMe.
+title: "Blocking: "
+labels: ["needs decision"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One decision per card, in plain product words. How the queue works, the two classes and the rounds:
+        [docs/DECISION_QUEUE.md](https://github.com/AndresHG/hyperme/blob/master/docs/DECISION_QUEUE.md).
+        Start the title with `Blocking:` or `Default:`. Never put real mail, dictated text or personal details in a card.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What the user would see or what HyperMe would do. No code, crate or licence words.
+      placeholder: When a draft is open and a new mail arrives in the same thread, should the panel say so?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Where it stands
+      description: One or two lines so the card reads on its own, with the issue or spec it comes from.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: Two to four, one per line.
+      placeholder: |
+        A. Say it in the note line.
+        B. Say nothing until the draft is saved.
+    validations:
+      required: true
+  - type: textarea
+    id: default
+    attributes:
+      label: Recommended default
+      description: Which option, and why in one or two lines.
+    validations:
+      required: true
+  - type: dropdown
+    id: class
+    attributes:
+      label: Class
+      description: Blocking if it changes what the product does, cannot be undone, leaves the app, or touches privacy, money, the maintainer's running copy or his data. Default and veto for wording, look details inside the design system, sizing and the order of work. If unsure, blocking.
+      options:
+        - "Blocking: the work waits for the answer"
+        - "Default and veto: the default is applied and shown afterwards"
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: Cost if the default is wrong
+      description: What would have to be undone, and how long that takes.
+    validations:
+      required: true
+  - type: dropdown
+    id: theme
+    attributes:
+      label: Theme
+      description: The theme file in docs/themes/ that will record the answer.
+      options:
+        - Dictation and speech
+        - Commands and the router
+        - Hyper, the panel and the look
+        - Mail, calendar and connectors
+        - Tasks and Home
+        - Platform, build and tests
+        - Deep runs and agents
+    validations:
+      required: true
+  - type: textarea
+    id: applied
+    attributes:
+      label: What was applied
+      description: Default and veto only. What the thread did on the default, with the pull request.
+  - type: textarea
+    id: answer
+    attributes:
+      label: The maintainer's answer
+      description: Leave empty when opening. Filled with his own words and the date when he answers.

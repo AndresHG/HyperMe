@@ -1,0 +1,80 @@
+# Hyper, the panel and the look
+
+## What it is
+
+Everything the user sees outside Home: Hyper (the native bubble at the bottom of the screen), the
+pill, the cards, the quick sheet and the big panel beside Hyper; and the look of every page, the
+design system. On the Mac the bubble is a native Swift piece
+(`crates/hyperme-platform/swift/HyperMeBubble`); everything else is Rust and web pages. The
+design gate (`.claude/agents/design.md`) reads this file's rules.
+
+Not here: what a card or a page does, which belongs to the theme of its feature.
+
+## Decisions
+
+- One shape at the bottom centre: dot, pill, card and quick sheet ([UX](../UX.md)).
+- A draggable bubble and a resizable sheet; the bubble is native Swift (owner, 2 December 2026,
+  "Approve, start building", [spec 391](../../specs/391-dot-quick-sheet/spec.md), D-8).
+- Hyper, the companion, replaced the logo pill (spec 391, D-9;
+  [research](../research/2026-12-03-companion-avatar.md)).
+- The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec
+  577 approved", [spec 577](../../specs/577-draft-in-sheet/spec.md)). Draft panel titles: he said
+  yes on 8 December 2026 ([#652](https://github.com/AndresHG/hyperme/issues/652)).
+- Svelte 5, TypeScript and Vite for the pages (approved 28 November 2026,
+  [spec 257](../../specs/257-ui-framework/spec.md)).
+- The logo is the speed pill (owner, 26 November 2026, `docs/brand/`).
+
+## Rules
+
+[DESIGN.md](../DESIGN.md) is the design system and a test holds every page to its tokens. These
+rules came out of specs 391 and 577 and the look reviews, and are not in it yet
+([#526](https://github.com/AndresHG/hyperme/issues/526) is the pass that moves them there):
+
+- **The big panel beside Hyper is drawn as the quick sheet** (`.sheet-frame`, dark scheme),
+  never as a wider pill card.
+- **Opening the panel**: the frame is cut, then the sheet rises. No size morph between a card
+  and the panel.
+- **Every state keeps the same frame, header and bottom bar**; only the middle changes. A
+  state's words sit at the top of the middle, on the text edge, never centred.
+- **Waiting is still text, no spinner.** A failure is red text with Retry as the accent button.
+  A disabled main button drops the accent.
+- **Bottom bar order**: main, secondary, More, and a destructive button alone at the right.
+  Text edge 16 pt, lines 20 pt.
+- **Key hints sit in the note line** above the bottom bar and leave by opacity; no button
+  moves. (The quick sheet still puts key hints inside buttons; that is the known exception.)
+- **Hyper at rest does not move.** With Reduce motion, changes are opacity only. The amber
+  mark's moment plays once per arrival, never for something the user parked.
+- **A look is judged on a screenshot a machine made**, and the owner is shown looks in a
+  batch, on real screenshots, after the design gate
+  ([how we build](../research/2026-12-08-how-we-build.md), section 3.1).
+
+## Open questions
+
+- The native bubble has no off-screen snapshot test, so its look needs the owner's screen. The
+  test rig is to add one ([how we build](../research/2026-12-08-how-we-build.md), section 4).
+- The look of Hyper's dictation pill is the owner's pick and holds the first listening frame
+  step ([#573](https://github.com/AndresHG/hyperme/issues/573)).
+- On his feedback list, not started: tags for the kind of to-do, row buttons that move on
+  hover, a stale "Show while idle" sentence, the amber mark's defaults.
+- Open work: focus inside the topmost sheet ([#662](https://github.com/AndresHG/hyperme/issues/662)), placement ([#600](https://github.com/AndresHG/hyperme/issues/600)), the
+  resize grip ([#410](https://github.com/AndresHG/hyperme/issues/410)), card keys on other layouts ([#403](https://github.com/AndresHG/hyperme/issues/403), [#344](https://github.com/AndresHG/hyperme/issues/344)),
+  spec 391 leftovers ([#587](https://github.com/AndresHG/hyperme/issues/587), [#465](https://github.com/AndresHG/hyperme/issues/465), [#406](https://github.com/AndresHG/hyperme/issues/406), [#503](https://github.com/AndresHG/hyperme/issues/503),
+  [#530](https://github.com/AndresHG/hyperme/issues/530)).
+
+## Budgets
+
+| Measure | Target | Measured by |
+| --- | --- | --- |
+| The bubble at rest | idle memory and CPU as the app's budgets | spec 391, R-50; `scripts/gate-391.sh` |
+| Key-down to recording with the bubble | under 50 ms | spec 391, R-52 |
+
+Gate results: `docs/results/2026-12-05-hyper-gate-96.md` and the files beside it.
+
+## Links
+
+- Specs: [391 bubble and quick sheet](../../specs/391-dot-quick-sheet/spec.md) with its
+  [design](../../specs/391-dot-quick-sheet/design.md), [577 draft in the sheet](../../specs/577-draft-in-sheet/spec.md),
+  [257 UI framework](../../specs/257-ui-framework/spec.md).
+- [DESIGN.md](../DESIGN.md), `app/web/src/lib/ui/tokens.css`, [UX.md](../UX.md), mockups in
+  `docs/ux/`, page tests in `app/ui-tests`.
+- Research: [bubble and Home](../research/2026-12-02-bubble-and-home.md).

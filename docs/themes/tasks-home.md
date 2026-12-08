@@ -1,0 +1,64 @@
+# Tasks and Home
+
+## What it is
+
+HyperMe's own task list (tasks with dependencies, the morning card, the scheduler, mirrors of
+tracker issues) and the Home window with its sections: History, Chat, Insights, Commands,
+Dictionary, and Settings inside Home, with Diagnostics and Report a problem. Home is where the
+user reads and manages; the bubble and the sheet are where they act.
+
+Not here: the Calendar section and mail rows ([mail-calendar-connectors.md](mail-calendar-connectors.md)),
+the Commands page's content ([commands-router.md](commands-router.md)), and the design system
+([hyper-panel-look.md](hyper-panel-look.md)).
+
+## Decisions
+
+- HyperMe keeps its own task list and rolls unfinished items over; daily tasks and email come
+  before meetings (owner, 26 November 2026, [PRD](../PRD.md) Q-6, D-1 to D-3). The evening
+  summary is deferred ([spec 92](../../specs/92-daily-tasks/spec.md)).
+- This project's own tickets live in GitHub Projects; task mirrors start with GitHub, then
+  Linear.
+- Home and History approved 27 November 2026 ([spec 98](../../specs/98-home-window/spec.md));
+  Chat and Insights approved 29 November 2026, "Approve all three"
+  (specs [271](../../specs/271-chat/spec.md) and [235](../../specs/235-insights/spec.md)).
+- Settings lives inside Home ([spec 257](../../specs/257-ui-framework/spec.md), approved
+  28 November 2026); Style is a page in Settings, not a Home section (owner, 29 November 2026).
+- No telemetry: traces stay on the Mac, with a Diagnostics view and a report bundle the user
+  previews (owner, PRD Q-18, [spec 200](../../specs/200-diagnostics/spec.md)).
+- Insights are computed on the Mac.
+
+## Rules
+
+- A page calls Rust only through the generated bindings (`app/web/src/lib/bindings.ts`); after
+  changing a command, regenerate them ([CONTRIBUTING](../../CONTRIBUTING.md), "Checks").
+- A change to a page runs the page checks and, on a Mac, the screenshot checks
+  (`app/ui-tests`).
+- The owner's own history, chats and tasks are read for numbers only
+  ([platform-build-tests.md](platform-build-tests.md), "Rules").
+
+## Open questions
+
+- Chat: open a thread by id that is not among the newest 200 ([#400](https://github.com/AndresHG/hyperme/issues/400)).
+- History details: player keys and sheet order under another sheet ([#374](https://github.com/AndresHG/hyperme/issues/374)); quit
+  asks ([#634](https://github.com/AndresHG/hyperme/issues/634)).
+- GitHub mirrors: a renamed or transferred repository brings a second task ([#490](https://github.com/AndresHG/hyperme/issues/490)).
+- Report a problem: record outbound calls with a fake opener ([#228](https://github.com/AndresHG/hyperme/issues/228)).
+- Later: people and names ([#349](https://github.com/AndresHG/hyperme/issues/349)); memory and the graph come after 1.0
+  ([research](../research/2026-11-29-entities-and-graph.md)).
+
+## Budgets
+
+| Measure | Target | Measured by |
+| --- | --- | --- |
+| The morning card from local data | within 150 ms | spec 92, R-18 |
+| Home open and closed | the app's idle memory budget | `docs/results/2026-11-26-home-window-memory.md` |
+
+## Links
+
+- Specs: [92 daily tasks](../../specs/92-daily-tasks/spec.md),
+  [98 Home and History](../../specs/98-home-window/spec.md),
+  [200 diagnostics](../../specs/200-diagnostics/spec.md),
+  [235 Insights](../../specs/235-insights/spec.md), [271 Chat](../../specs/271-chat/spec.md).
+- [UX.md](../UX.md), "Home"; research:
+  [Chat page layout](../research/2026-12-05-chat-page-layout.md).
+- Roadmap tracker: [#28](https://github.com/AndresHG/hyperme/issues/28).

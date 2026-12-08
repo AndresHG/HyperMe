@@ -1,0 +1,132 @@
+#!/bin/sh
+# Checks the files that hold how HyperMe is built (issue 670):
+#
+#   - every theme file in docs/themes/ has the six fixed sections, in order, and is listed in
+#     docs/themes/README.md; the seven themes exist; its relative links lead to files
+#   - every gate in .claude/agents/ parses as a Claude Code subagent file: frontmatter opened
+#     on line 1 and closed, a `name` equal to the file name, a `description`, only fields
+#     Claude Code knows (it ignores an unknown one without a word, so a misspelt
+#     `disallowedTools` would hand a gate the tools to write), and the four parts of its body;
+#     the four gates exist
+#
+#   scripts/check-structure.sh [ROOT]
+#
+# ROOT is the repository root (default: the folder above this script). Exits 1 with one line
+# per problem. scripts/test-check-structure.sh tests it.
+set -eu
+
+root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+themes="$root/docs/themes"
+agents="$root/.claude/agents"
+fail=0
+
+problem() {
+  echo "check-structure: $1" >&2
+  fail=1
+}
+
+# --- themes -------------------------------------------------------------------------------
+
+for name in dictation-speech commands-router hyper-panel-look mail-calendar-connectors \
+  tasks-home platform-build-tests deep-runs-agents; do
+  [ -f "$themes/$name.md" ] || problem "docs/themes/$name.md is missing"
+done
+[ -f "$themes/README.md" ] || problem "docs/themes/README.md is missing"
+
+for file in "$themes"/*.md; do
+  [ -f "$file" ] || continue
+  base=$(basename "$file")
+  [ "$base" = "README.md" ] && continue
+
+  head -n 1 "$file" | grep -q '^# ' || problem "docs/themes/$base: line 1 is not a '# ' title"
+
+  found=$(grep '^## ' "$file" | tr '\n' '|')
+  want="## What it is|## Decisions|## Rules|## Open questions|## Budgets|## Links|"
+  [ "$found" = "$want" ] ||
+    problem "docs/themes/$base: sections are '$found', want '$want'"
+
+  if [ -f "$themes/README.md" ]; then
+    grep -q "($base)" "$themes/README.md" || problem "docs/themes/README.md does not list $base"
+  fi
+done
+
+# Relative links in the theme files and the README lead to a file or folder that exists.
+for file in "$themes"/*.md; do
+  [ -f "$file" ] || continue
+  base=$(basename "$file")
+  grep -o '](\([^)]*\))' "$file" | sed 's/^](//; s/)$//' | while IFS= read -r link; do
+    case "$link" in
+      http://* | https://* | '#'* | mailto:*) continue ;;
+    esac
+    target=${link%%#*}
+    [ -e "$themes/$target" ] || echo "docs/themes/$base: link '$link' leads nowhere"
+  done
+done >"${TMPDIR:-/tmp}/check-structure.$$"
+while IFS= read -r line; do
+  problem "$line"
+done <"${TMPDIR:-/tmp}/check-structure.$$"
+rm -f "${TMPDIR:-/tmp}/check-structure.$$"
+
+# --- gates --------------------------------------------------------------------------------
+
+known="name description tools disallowedTools model permissionMode maxTurns autoCompactWindow skills mcpServers hooks memory background omitClaudeMd effort isolation color initialPrompt experimental"
+
+for name in architect critic design verifier; do
+  [ -f "$agents/$name.md" ] || problem ".claude/agents/$name.md is missing"
+done
+
+for file in "$agents"/*.md; do
+  [ -f "$file" ] || continue
+  base=$(basename "$file")
+  where=".claude/agents/$base"
+
+  [ "$(head -n 1 "$file")" = "---" ] || {
+    problem "$where: line 1 is not '---', so Claude Code skips the file"
+    continue
+  }
+  close=$(awk 'NR > 1 && $0 == "---" { print NR; exit }' "$file")
+  [ -n "$close" ] || {
+    problem "$where: the frontmatter is never closed with '---'"
+    continue
+  }
+
+  front=$(sed -n "2,$((close - 1))p" "$file")
+
+  # Top-level keys only: a line that starts in column 1. Indented lines belong to the key above.
+  echo "$front" | grep -v '^[[:space:]]' | grep -v '^$' | while IFS= read -r line; do
+    case "$line" in
+      [A-Za-z]*:*) ;;
+      *) echo "$where: frontmatter line '$line' is not 'key: value'"; continue ;;
+    esac
+    key=${line%%:*}
+    case " $known " in
+      *" $key "*) ;;
+      *) echo "$where: '$key' is not a field Claude Code reads" ;;
+    esac
+  done >"${TMPDIR:-/tmp}/check-structure.$$"
+  while IFS= read -r line; do
+    problem "$line"
+  done <"${TMPDIR:-/tmp}/check-structure.$$"
+  rm -f "${TMPDIR:-/tmp}/check-structure.$$"
+
+  agent=$(echo "$front" | sed -n 's/^name:[[:space:]]*//p')
+  [ "$agent" = "${base%.md}" ] || problem "$where: name is '$agent', want '${base%.md}'"
+  case "$agent" in
+    *:* | -*) problem "$where: a name cannot contain ':' or start with '-'" ;;
+  esac
+
+  description=$(echo "$front" | sed -n 's/^description:[[:space:]]*//p')
+  [ -n "$description" ] || problem "$where: description is missing or empty"
+  # An unquoted YAML value that contains ': ' does not parse.
+  case "$description" in
+    '"'* | "'"*) ;;
+    *": "*) problem "$where: description contains ': ' and is not quoted, so the YAML does not parse" ;;
+  esac
+
+  for part in "## When you run" "## What you are given" "## What you answer" "## What you must not do"; do
+    sed -n "$((close + 1)),\$p" "$file" | grep -qx "$part" || problem "$where: the body has no '$part'"
+  done
+done
+
+[ "$fail" = 0 ] && echo "check-structure: themes and gates are in order"
+exit "$fail"

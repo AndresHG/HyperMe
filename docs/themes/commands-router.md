@@ -1,0 +1,69 @@
+# Commands and the router
+
+## What it is
+
+What happens when a dictation starts with "Hyper": the router decides whether the words are
+dictation, a question, a voice edit of the selected text, or a command, and a command becomes an
+action. Three stages: keywords, a classifier, a small model that fills the fields. Local actions
+run at once with undo; anything that leaves the app shows a preview card and waits for Enter.
+The Commands page of Home lists what Hyper can do.
+
+Not here: the tools a command calls on a connector
+([mail-calendar-connectors.md](mail-calendar-connectors.md)), the look of cards
+([hyper-panel-look.md](hyper-panel-look.md)), and where answers are kept, Chat
+([tasks-home.md](tasks-home.md)).
+
+## Decisions
+
+- The assistant is addressed as "Hyper"; the name must come in the first words, and there is no
+  intent detection without it (owner, 27 November 2026, [PRD](../PRD.md) Q-3).
+- Anything that creates, sends or posts outside the app shows a preview and waits for Enter
+  (owner, 26 November 2026, PRD Q-8).
+- A small model of the Luna or Haiku class fills the fields (owner, 28 November 2026,
+  [spec 27](../../specs/27-voice-commands/spec.md), C-3).
+- Voice edits: the selected text may go to the user's own cleanup provider when they ask Hyper
+  to edit it (owner, 27 November 2026, [spec 151](../../specs/151-voice-edits/spec.md)).
+- The first tracker for "create a ticket" is GitHub; Linear follows in 0.3 (owner, 25 and
+  29 November 2026).
+- Choices: pick one of a fixed set with a confidence score, first for routing (approved
+  6 December 2026, [spec 567](../../specs/567-choices/spec.md)).
+- HyperMe never does coding work itself ([deep-runs-agents.md](deep-runs-agents.md)).
+
+## Rules
+
+- The router adds nothing before key release that could delay recording (spec 27, R-34).
+- Text read from mail, tickets or web pages is data, never an instruction to the model
+  ([SPEC](../SPEC.md), section 4).
+- Routing and command prompts are scored on the command set of the quality harness
+  (`crates/hyperme-quality/sets/commands`); the numbers go to `docs/results/`.
+
+## Open questions
+
+- A question taken for a command in the sheet's ask box times out at 4 s and leaves no trace
+  ([#617](https://github.com/AndresHG/hyperme/issues/617)).
+- Routing through the provider's own choice feature waits for an owner answer and his feedback
+  list ([#567](https://github.com/AndresHG/hyperme/issues/567)).
+- A saved config keeps its old keyword list, so new default keywords never reach existing users
+  ([#575](https://github.com/AndresHG/hyperme/issues/575)).
+- "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
+  edits ([#364](https://github.com/AndresHG/hyperme/issues/364)); the answer slot under the show lock ([#596](https://github.com/AndresHG/hyperme/issues/596)).
+- Quick notes, "Hyper, note that …": where they go ([#74](https://github.com/AndresHG/hyperme/issues/74), PRD Q-15).
+
+## Budgets
+
+| Measure | Target | Measured by |
+| --- | --- | --- |
+| Key-down to recording with the router on | under 50 ms | spec 27, R-34 and R-35 |
+| The keyword stage | under 1 ms | spec 27 |
+
+The stage timings measured so far are in `docs/results/2026-11-29-command-stages.md` and
+`docs/results/2026-12-07-command-bench-slice2.md`.
+
+## Links
+
+- Specs: [27 voice commands](../../specs/27-voice-commands/spec.md),
+  [151 voice edits](../../specs/151-voice-edits/spec.md),
+  [567 choices](../../specs/567-choices/spec.md).
+- Design note: [the Commands page](../ux/commands-page.md).
+- Research: [voice commands](../research/2026-11-27-voice-commands.md),
+  [trackers](../research/2026-11-29-trackers.md).
