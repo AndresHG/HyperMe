@@ -1131,10 +1131,24 @@ fn the_mail_and_calendar_jobs_read() {
 
 /// #675 AC-4a: the answers model is built in two places only, both started by the user: Chat
 /// (`chats.rs`: a question with `day_context`, a mail summary) and a Draft (`mail_draft.rs`).
-/// The code the Sync, Morning and RollOver jobs run (the runner, the MCP syncer, Today, the
-/// nudges) builds no model and asks for no Chat turn, summary or Draft.
+/// The Sync, Morning and RollOver jobs cannot build one: the runner and the MCP syncer hold no
+/// model or provider (the patterns below list every field, so a new one fails to compile), and
+/// no code they run, in the app or in core, names a model builder.
 #[test]
 fn ac4a_the_jobs_never_build_a_model_request() {
+    let _ = |runner: DailyRunner<FixedClock, FakeSyncer, Arc<FakeUi>>| {
+        let DailyRunner {
+            store: _,
+            clock: _,
+            rules: _,
+            syncer: _,
+            ui: _,
+        } = runner;
+    };
+    let _ = |syncer: server::McpSyncer| {
+        let server::McpSyncer { app: _, store: _ } = syncer;
+    };
+
     let production = |source: &'static str| source.split("#[cfg(test)]").next().unwrap();
     let callers = [
         ("chats.rs", production(include_str!("../chats.rs"))),
@@ -1152,19 +1166,28 @@ fn ac4a_the_jobs_never_build_a_model_request() {
         ("tasks/server.rs", production(include_str!("server.rs"))),
         ("tasks/today.rs", include_str!("today.rs")),
         ("tasks/nudges.rs", include_str!("nudges.rs")),
+        ("runtime.rs", production(include_str!("../runtime.rs"))),
+        ("pill.rs", production(include_str!("../pill.rs"))),
+        ("home.rs", production(include_str!("../home.rs"))),
+        ("calendar.rs", production(include_str!("../calendar.rs"))),
+        (
+            "core sync.rs",
+            production(include_str!("../../../../crates/hyperme-core/src/sync.rs")),
+        ),
+        (
+            "core scheduler.rs",
+            production(include_str!(
+                "../../../../crates/hyperme-core/src/scheduler.rs"
+            )),
+        ),
+        (
+            "core brief.rs",
+            production(include_str!("../../../../crates/hyperme-core/src/brief.rs")),
+        ),
     ];
     for (file, code) in jobs {
-        for call in [
-            "task_model(",
-            "command_models(",
-            "cleanup",
-            "AnswerModel",
-            "chats::",
-            "mail_draft::",
-            "mail_summary::",
-            "summary::",
-        ] {
-            assert!(!code.contains(call), "{file} calls {call}");
+        for builder in ["task_model(", "AnswerModel", "llm::"] {
+            assert!(!code.contains(builder), "{file} names {builder}");
         }
     }
 }

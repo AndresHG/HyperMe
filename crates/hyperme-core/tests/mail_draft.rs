@@ -551,7 +551,6 @@ fn with_switch(tool: &str, list: &str) -> Registry {
         tools: [("google".to_owned(), lists)].into(),
         ..Connectors::default()
     };
-    // Mail is 0.3 (#667).
     cs::registry(None, &connectors).unwrap()
 }
 

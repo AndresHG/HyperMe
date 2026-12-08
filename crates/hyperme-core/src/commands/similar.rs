@@ -4,7 +4,8 @@
 //! come from the preset. The app runs the search; nothing here sends anything.
 //!
 //! The search runs only when the account's effective setting for the search tool is read
-//! (R-32), and only when the cleaned title keeps a word (R-33). The title is the only thing about the ticket it sends (R-25, R-30).
+//! (R-32), and only when the cleaned title keeps a word (R-33). The title is the only thing
+//! about the ticket it sends (R-25, R-30).
 
 use std::collections::BTreeMap;
 

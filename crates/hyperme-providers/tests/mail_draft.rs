@@ -69,7 +69,6 @@ fn registry(create_draft: Option<&str>) -> Registry {
         tools: [("google".to_owned(), lists)].into(),
         ..Connectors::default()
     };
-    // Mail is 0.3 (#667).
     cs::registry(None, &connectors).unwrap()
 }
 

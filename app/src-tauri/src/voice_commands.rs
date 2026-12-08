@@ -2230,8 +2230,9 @@ mod tests {
         app.rows.lock().unwrap().clone()
     }
 
-    /// Spec 381 AC-1, AC-6, R-2, R-32: a Draft's card let go of (Esc) ends dropped in one row that holds the button, the label and the account, and no
-    /// mail; a failed one ends failed; once saved (its row already written) it writes none.
+    /// Spec 381 AC-1, AC-6, R-2, R-32: a Draft's card let go of (Esc) ends dropped in one row
+    /// that holds the button, the label and the account, and no mail; a failed one ends failed;
+    /// once saved (its row already written) it writes none.
     #[test]
     fn a_draft_card_let_go_of_ends_dropped_with_no_mail() {
         use crate::mail_draft::{DraftCard, Step as Mail, Target};
@@ -3059,6 +3060,35 @@ mod tests {
                 hyperme_platform::history::CommandOutcome::Failed,
             ]
         );
+    }
+
+    /// Spec 232 R-24: for an account that granted the write scope, the router's tools hold the
+    /// built-in `create_event` and never Google's own `google__create_event`, and the event
+    /// keyword row takes "put lunch with Sam on my calendar…".
+    #[test]
+    fn an_account_that_may_add_events_gets_the_event_tool_and_keywords() {
+        let text = format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\n\
+             features = [\"calendar\", \"calendar.events_write\"]\n\
+             granted_scopes = [\"https://www.googleapis.com/auth/calendar.calendarlist.readonly\", \
+             \"https://www.googleapis.com/auth/calendar.events.readonly\", \
+             \"https://www.googleapis.com/auth/calendar.events\"]\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        );
+        let config =
+            hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                .unwrap();
+        let registry =
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+        let tools = command_tools(&registry, &config, None);
+        let names: Vec<String> = tools.tools().iter().map(|t| t.name.clone()).collect();
+        assert!(names.iter().any(|n| n == CREATE_EVENT), "{names:?}");
+        assert!(!names.iter().any(|n| n == "google__create_event"));
+        let table = KeywordTable::new(&config.commands.keywords);
+        assert!(matches!(
+            table.stage1(&tools, "put lunch with Sam on my calendar on Thursday at one"),
+            Stage1::Hit { ref command, .. } if command == "event"
+        ));
     }
 
     /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when
