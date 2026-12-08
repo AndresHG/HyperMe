@@ -40,7 +40,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at
-  launch, when the system's inputs change, and after a stop.
+  launch, when the system's inputs change, and after a stop. The one system read a start makes
+  for #645 is the lid's state, and only with a Bluetooth default and the switch on: about 12 µs
+  (an IOKit registry read, measured on an M-series Mac, 8 December 2026).
 
 - A change to the hotkey, capture, paste or the engine gets two independent critics and merges
   only when both say MERGE.

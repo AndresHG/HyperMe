@@ -81,20 +81,26 @@ pub fn choose(
     Choice::Default
 }
 
-/// "With Bluetooth headphones, listen with the Mac's microphone" (#645), on by default, shared
-/// between Settings and the microphone so a change reaches the next dictation without a restart.
+/// A switch in Settings shared with the microphone, so a change reaches the next dictation
+/// without a restart. Both of the microphone's switches are on by default.
 #[derive(Debug, Clone)]
-pub struct BuiltInWithBluetooth(Arc<std::sync::atomic::AtomicBool>);
+pub struct Switch(Arc<std::sync::atomic::AtomicBool>);
 
-impl Default for BuiltInWithBluetooth {
+/// "Mute audio while dictating" (#221, AC-7).
+pub type MuteSettings = Switch;
+
+/// "With Bluetooth headphones, listen with the Mac's microphone" (#645, AC-6).
+pub type BuiltInWithBluetooth = Switch;
+
+impl Default for Switch {
     fn default() -> Self {
-        BuiltInWithBluetooth::new(true)
+        Switch::new(true)
     }
 }
 
-impl BuiltInWithBluetooth {
+impl Switch {
     pub fn new(on: bool) -> Self {
-        BuiltInWithBluetooth(Arc::new(on.into()))
+        Switch(Arc::new(on.into()))
     }
 
     pub fn set(&self, on: bool) {
@@ -152,28 +158,6 @@ pub trait OutputMute: Send + 'static {
     fn mute(&mut self) -> bool;
     /// Gives back what the last successful `mute` took.
     fn unmute(&mut self);
-}
-
-/// The settings for muting, shared with Settings so a change applies to the next dictation.
-#[derive(Debug, Clone)]
-pub struct MuteSettings {
-    on: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl MuteSettings {
-    pub fn new(on: bool) -> Self {
-        MuteSettings {
-            on: Arc::new(on.into()),
-        }
-    }
-
-    pub fn set(&self, on: bool) {
-        self.on.store(on, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub fn is_on(&self) -> bool {
-        self.on.load(std::sync::atomic::Ordering::Relaxed)
-    }
 }
 
 struct MuteState<O> {
