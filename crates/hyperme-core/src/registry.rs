@@ -176,7 +176,8 @@ pub struct Pull {
     /// answer (issue #651, AC-3): the pull's own tool, with these arguments over `args` and
     /// `{days}` filled with the days back to the oldest such task, plus the 7 days a thread
     /// waits. Its answer names the threads still in the inbox, which are kept; the others are
-    /// read with the body tool. Empty: missing tasks are left alone.
+    /// read with the body tool, but only when every page was read (`cursor`). Empty or without
+    /// a cursor: missing tasks are left alone.
     #[serde(default)]
     pub recheck: BTreeMap<String, Value>,
     /// Mail: the sender local parts that never wait for an answer (issue #653), compared with
@@ -207,6 +208,8 @@ pub struct Pull {
     /// (Linear: `state` `unstarted`, then `started`; L-3).
     pub over: Option<Over>,
     /// Issues: pages by a cursor instead of a page number (Linear: `cursor` and `hasNextPage`).
+    /// Calendar: every page of the events. Mail: only the `recheck` search pages, up to 5
+    /// (issue #651).
     pub cursor: Option<Cursor>,
     /// Issues: the read tool and path that say who the account is, read once per pull
     /// (Linear: `get_user` `me`, `id`). Without it, GitHub's login common to the list.
