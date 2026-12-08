@@ -2,7 +2,7 @@ name: CI
 
 # Build, lint and test every Rust crate on every pull request and on master.
 # `.` is the Cargo workspace at the root (crates/*); spikes/flowbench sits
-# outside it with its own lockfile. Add new standalone crates to the matrix's
+# outside it with its own lockfile. Add new standalone crates to the Linux job's
 # `crate` list; workspace members need no entry. CLAUDE.md: fmt, clippy -D warnings and tests pass before every commit.
 
 on:
@@ -22,6 +22,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  NEXTEST_VERSION: "0.9.152"
 
 jobs:
   lint-workflows:
@@ -40,9 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh
       - run: sh scripts/test-signing.sh
       - run: sh scripts/test-ci-docs-only.sh
+      - run: sh scripts/test-ci-gate.sh
       - run: bash scripts/test-clean-builds.sh
 
   # The page behaviour tests (app/ui-tests, Playwright in WebKit) against the built pages and the
@@ -102,7 +104,7 @@ jobs:
   #   the diff against its first parent is exactly what the pull request adds to its base. Pushes
   #   to master and manual runs always run everything.
   #
-  #   os: macOS is the first platform, so it runs on every pull request once the repository is
+  #   mac: macOS is the first platform, so it runs on every pull request once the repository is
   #   public (standard runners are free for public repositories). While it is private, macOS
   #   minutes cost ten times Linux minutes, so macOS runs only on pushes to master and manual
   #   runs. Windows joins when there is a crate for it.
@@ -111,7 +113,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      os: ${{ steps.os.outputs.os }}
+      mac: ${{ steps.mac.outputs.mac }}
       code: ${{ steps.code.outputs.code }}
       playwright: ${{ steps.playwright.outputs.version }}
     steps:
@@ -149,27 +151,28 @@ jobs:
           fi
           echo "version=$version" | tee -a "$GITHUB_OUTPUT"
 
-      - id: os
+      - id: mac
         env:
           PRIVATE: ${{ github.event.repository.private }}
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$PRIVATE" = "true" ] && [ "$EVENT" = "pull_request" ]; then
-            echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+            echo "mac=false" | tee -a "$GITHUB_OUTPUT"
           else
-            echo 'os=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
+            echo "mac=true" | tee -a "$GITHUB_OUTPUT"
           fi
 
-  rust:
-    name: Rust (${{ matrix.crate }}, ${{ matrix.os }})
+  # Everything that does not depend on the platform runs here, once (issue 678): format, the
+  # pages check, Clippy, every test, doc tests, the developer trace exports and the spike.
+  rust-linux:
+    name: Rust (${{ matrix.crate }}, Linux)
     needs: plan
     if: needs.plan.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         crate: [., spikes/flowbench]
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
     defaults:
       run:
         working-directory: ${{ matrix.crate }}
@@ -177,18 +180,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install system headers (cpal, Tauri)
-        if: runner.os == 'Linux'
         working-directory: .
         run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev
           libayatana-appindicator3-dev librsvg2-dev
 
-      # llvm-tools: on macOS, swift-rs promotes the native bubble's C functions with its
-      # llvm-objcopy, which Xcode 27 leaves internal (spec 391, design.md).
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy, llvm-tools
+          components: rustfmt, clippy
 
       # The app's build script builds its pages with Vite (specs/257-ui-framework, R-2).
       - uses: actions/setup-node@v4
@@ -207,6 +207,12 @@ jobs:
         with:
           workspaces: ${{ matrix.crate }}
 
+      # cargo-nextest (MIT OR Apache-2.0) runs each test in its own process, several at once.
+      # The version is pinned; 0.9.125 to 0.9.149 carry a security advisory.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+
       - name: Format
         run: cargo fmt --check
 
@@ -216,30 +222,11 @@ jobs:
       - name: Test
         # Tests never call a paid API: they use local fakes and test servers,
         # so CI needs no keys.
-        run: cargo test --locked
+        run: cargo nextest run --locked
 
-      - name: Native bubble (spec 391, AC-20)
-        # The Swift package's own tests: the panel's flags, events, clicks, drags and commands.
-        # `cargo build` above already built and linked it; Linux never builds Swift.
-        if: runner.os == 'macOS' && matrix.crate == '.'
-        working-directory: crates/hyperme-platform/swift/HyperMeBubble
-        run: swift test
-
-      - name: Native bubble, measuring build (spec 391, AC-23)
-        # The same tests compiled as the gate's measuring build (`HYPER_SPIKE`, which
-        # `--features gate391` sets through build.rs), so the code and tests that exist only in
-        # that build (the Hyper spike) run too; the plain run above does not compile them.
-        if: runner.os == 'macOS' && matrix.crate == '.'
-        working-directory: crates/hyperme-platform/swift/HyperMeBubble
-        env:
-          HYPERME_SWIFT_HYPER_SPIKE: "1"
-        run: swift test
-
-      - name: Native bubble gate build (spec 391, AC-23)
-        # The owner's gate runs a measuring build (`--features gate391`, macOS only); it must
-        # stay clean even though no release contains it.
-        if: runner.os == 'macOS' && matrix.crate == '.'
-        run: cargo clippy -p hyperme-app --features gate391 --all-targets --locked -- -D warnings
+      - name: Doc tests
+        # nextest does not run them.
+        run: cargo test --doc --locked
 
       - name: Developer trace exports (spec 182, AC-9)
         # The exports are tested with their features on, against a local OTLP receiver; the
@@ -247,11 +234,78 @@ jobs:
         if: matrix.crate == '.'
         run: |
           cargo clippy -p hyperme-devtrace --all-targets --features otel,trace-chrome --locked -- -D warnings
-          cargo test -p hyperme-devtrace --features otel,trace-chrome --locked
+          cargo nextest run -p hyperme-devtrace --features otel,trace-chrome --locked
           if cargo tree -p hyperme-app -e normal --target all --locked | grep -E 'opentelemetry|tracing-chrome'; then
             echo "A release build must not contain the developer trace exports" >&2
             exit 1
           fi
+
+  # What only a Mac can check (issue 678): Clippy and the tests again, because the code behind
+  # `cfg(target_os = "macos")` is compiled nowhere else, and the gate's measuring build. Format,
+  # the pages check, doc tests, the developer trace exports and spikes/flowbench hold nothing that
+  # differs on a Mac and run on Linux only.
+  rust-macos:
+    name: Rust (macOS)
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # llvm-tools: swift-rs promotes the native bubble's C functions with its llvm-objcopy,
+      # which Xcode 27 leaves internal (spec 391, design.md).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, llvm-tools
+
+      # The app's build script builds its pages with Vite (specs/257-ui-framework, R-2).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo nextest run --locked
+
+      - name: Native bubble gate build (spec 391, AC-23)
+        # The owner's gate runs a measuring build (`--features gate391`, macOS only); it must
+        # stay clean even though no release contains it.
+        run: cargo clippy -p hyperme-app --features gate391 --all-targets --locked -- -D warnings
+
+  # The native bubble's Swift package has its own tests and needs nothing from Cargo, so it runs
+  # beside the Rust job instead of after it (issue 678).
+  swift-macos:
+    name: Native bubble (Swift, macOS)
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: crates/hyperme-platform/swift/HyperMeBubble
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Native bubble (spec 391, AC-20)
+        # The panel's flags, events, clicks, drags and commands.
+        run: swift test
+
+      - name: Native bubble, measuring build (spec 391, AC-23)
+        # The same tests compiled as the gate's measuring build (`HYPER_SPIKE`, which
+        # `--features gate391` sets through build.rs), so the code and tests that exist only in
+        # that build (the Hyper spike) run too; the plain run above does not compile them.
+        env:
+          HYPERME_SWIFT_HYPER_SPIKE: "1"
+        run: swift test
 
   # The one check that says whether this run is good to merge on: it always runs, and passes only
   # when every job above either passed or was skipped because the change is documentation only.
@@ -260,24 +314,11 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [plan, lint-workflows, scripts, pages, rust]
+    needs: [plan, lint-workflows, scripts, pages, rust-linux, rust-macos, swift-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
       - env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          code=$(echo "$NEEDS" | jq -r '.plan.outputs.code // ""')
-          # Always: the plan and the workflow lint passed.
-          echo "$NEEDS" | jq -e '.plan.result == "success" and .["lint-workflows"].result == "success"' > /dev/null \
-            || { echo "The plan or the workflow lint did not pass." >&2; exit 1; }
-          case "$code" in
-            true) want=success ;;
-            false) want=skipped ;;
-            *) echo "The plan gave no answer on code ('$code')." >&2; exit 1 ;;
-          esac
-          echo "$NEEDS" | jq -e --arg want "$want" '[.scripts, .pages, .rust] | all(.result == $want)' > /dev/null \
-            || { echo "code=$code, so scripts, pages and rust must each be '$want'." >&2; exit 1; }
-          echo "Good to merge on: code=$code."
+        run: sh scripts/ci-gate.sh
