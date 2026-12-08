@@ -122,7 +122,8 @@ LIST
 }
 
 # Runs each quarantined test of a platform on its own and reports. Only a failed test (nextest's
-# exit code 100) is a warning. No such test (4) and anything else (a build that fails, a filter
+# exit code 100, which a test stopped by the quarantine profile's time limit also gives) is a
+# warning. No such test (4) and anything else (a build that fails, a filter
 # nextest cannot read) fail the step.
 report() {
   broken=0
@@ -131,7 +132,7 @@ report() {
     [ -n "$filter" ] || continue
     status=0
     # shellcheck disable=SC2086  # the stand-in may be a command with arguments
-    ${QUARANTINE_NEXTEST:-cargo nextest} run --locked --no-fail-fast --no-tests=fail -E "$filter" < /dev/null || status=$?
+    ${QUARANTINE_NEXTEST:-cargo nextest} run --profile quarantine --locked --no-fail-fast --no-tests=fail -E "$filter" < /dev/null || status=$?
     case "$status" in
       0)
         echo "Quarantined test passed this time: $filter"
@@ -160,6 +161,16 @@ LIST
 
 # A missing list is an error, not an empty quarantine.
 [ -f "$list" ] || { echo "No quarantine list at $list" >&2; exit 1; }
+
+# The platform is checked here: inside filters() the error would be lost in a substitution.
+case "${1:-}" in
+  entries | exclude | report)
+    case "${2:-}" in
+      linux | macos) ;;
+      *) echo "usage: ci-quarantine.sh ${1} linux|macos" >&2; exit 2 ;;
+    esac
+    ;;
+esac
 
 case "${1:-}" in
   check)

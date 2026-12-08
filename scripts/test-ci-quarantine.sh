@@ -174,6 +174,22 @@ if report linux > /dev/null 2>&1 || [ -s "$work/log" ]; then
   failures=$((failures + 1))
 fi
 
+# The report runs nextest with the quarantine profile, and that profile stops a test that hangs
+# (AC-2: a hanging quarantined test must not hold the job until it turns red).
+grep -q -- '--profile quarantine' "$root/scripts/ci-quarantine.sh" \
+  || { echo "FAIL: the report does not use the quarantine profile" >&2; failures=$((failures + 1)); }
+sed -n '/^\[profile\.quarantine\]/,/^\[/p' "$root/.config/nextest.toml" | grep -q '^slow-timeout = .*terminate-after' \
+  || { echo "FAIL: .config/nextest.toml has no time limit in [profile.quarantine]" >&2; failures=$((failures + 1)); }
+
+# Without a platform nothing is listed, excluded or run, and that is an error.
+printf '%s\n' "all hyperme-core a::passes @someone #1 2026-12-10" > "$work/list"
+for command in entries exclude report; do
+  if run "$command" > /dev/null 2>&1 || run "$command" windows > /dev/null 2>&1; then
+    echo "FAIL: $command without linux or macos: expected an error" >&2
+    failures=$((failures + 1))
+  fi
+done
+
 # A missing list is an error, not an empty quarantine.
 rm "$work/list"
 if run check > /dev/null 2>&1; then

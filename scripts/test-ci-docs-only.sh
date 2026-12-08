@@ -44,6 +44,7 @@ expect true "a licence" LICENSE-MIT
 expect true "a script" scripts/bundle-macos.sh
 expect true "Cargo's config" .cargo/config.toml
 expect true "the quarantine list" .config/quarantine.txt
+expect true "nextest's configuration" .config/nextest.toml
 expect true "a spike" spikes/flowbench/src/main.rs
 expect true "a root file that is not Markdown" notes.txt
 expect true "a folder whose name starts like docs" docs-tools/run.sh
