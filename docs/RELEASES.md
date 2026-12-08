@@ -56,7 +56,7 @@ gantt
   Home sidebar, Calendar week and day :done, c2, 2026-12-01, 2026-12-09
   0.3.0 release :milestone, done, 2026-12-09, 0d
   section 0.4 Meetings
-  On-device transcript, notes to tickets :d1, 2026-12-10, 2027-04-15
+  On-device transcript, notes to tickets :d1, 2027-02-25, 2027-04-15
   0.4.0 release :milestone, 2027-04-16, 0d
 ```
 
