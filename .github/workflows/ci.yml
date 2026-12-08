@@ -226,7 +226,9 @@ jobs:
         run: cargo nextest run --locked
 
       - name: Doc tests
-        # nextest does not run them.
+        # nextest does not run them. The workspace only: spikes/flowbench is a program without
+        # a library, which has no doc tests and makes `cargo test --doc` fail.
+        if: matrix.crate == '.'
         run: cargo test --doc --locked
 
       - name: Developer trace exports (spec 182, AC-9)
