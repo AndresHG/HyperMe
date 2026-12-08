@@ -55,7 +55,8 @@ Not here: the tools a command calls on a connector
 ## Open questions
 
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known
-  (owner's 0.3.0 sitting, 9 December 2026). It waits for the owner's feedback round.
+  (owner's 0.3.0 sitting, 9 December 2026). No issue: it is tracked in the owner's feedback list
+  held by the coordinator, and waits for his feedback round.
 - Routing through the provider's own choice feature waits for an owner answer and his feedback
   list ([#567](https://github.com/AndresHG/hyperme/issues/567)).
 - A saved config keeps its old keyword list, so new default keywords never reach existing users
@@ -63,8 +64,11 @@ Not here: the tools a command calls on a connector
 - "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
   edits ([#364](https://github.com/AndresHG/hyperme/issues/364)).
 - The ask box's new placeholder, "Ask a question, or “Hyper, …” for a command", was
-  shown to the owner by the General Coordinator on 8 December 2026 as default-and-veto; he has raised no objection so far. Follow-ups from its review, two of them behaviour questions for him:
-  [#722](https://github.com/AndresHG/hyperme/issues/722) (0.3.1).
+  shown to the owner by the General Coordinator on 8 December 2026 as default-and-veto; he has raised no objection so far. Follow-ups from its review are in
+  [#722](https://github.com/AndresHG/hyperme/issues/722) (0.3.1), with his two answers given (his
+  own button answers, 8 December 2026, in the General Coordinator session): "Yes, fall back to
+  Chat" (typed text after the name that is a question goes to Chat when no command matches) and
+  "Yes, both names" ("HyperMe, …" starts a command like "Hyper, …", typed or spoken).
 - Answer-slot follow-ups from the reviews of #596, none urgent: [#707](https://github.com/AndresHG/hyperme/issues/707) (0.3.1).
 - Quick notes, "Hyper, note that …": where they go ([#74](https://github.com/AndresHG/hyperme/issues/74), PRD Q-15).
 

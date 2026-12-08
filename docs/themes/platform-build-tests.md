@@ -67,7 +67,7 @@ screen. A thread that needs any of these asks the coordinator.
    HyperMeGitCommit`. Then `open ~/Applications/HyperMe.app`, with the display on.
 6. After two minutes check: Hyper's window is there ([#602](https://github.com/AndresHG/hyperme/issues/602): with the display
    off at launch Hyper was never built), memory and CPU are at idle, and his config still
-   holds his model choices and `[preview] v0_3`.
+   holds his model choices. (The 0.3 preview switch, `[preview] v0_3`, is retired since PR 696.)
 7. At most one install a day, of a build the verifier has checked
    ([how we build](../research/2026-12-08-how-we-build.md), section 6).
 
@@ -75,7 +75,11 @@ screen. A thread that needs any of these asks the coordinator.
 (`scripts/signing.sh`), start it, and stop it by its own pid. One at a time, only in the slot
 the coordinator gives, and no window unless the check needs one. A test copy listens to the same
 key as his app, so it records and pastes beside it
-([0.2 plan](../plans/2026-11-29-v0-2.md)).
+([0.2 plan](../plans/2026-11-29-v0-2.md)). A test copy of a fresh build reads his provider keys,
+and macOS then shows a keychain password prompt (a new build's signature is new to the
+keychain). So a fresh build is never started as a test copy unless he is at the Mac and has
+been told first; he clicks Allow, not Always Allow, and no session clicks it (owner's 0.3.0
+sitting, 8 December 2026).
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
@@ -106,8 +110,9 @@ WebKit's libraries; no test had run. The fix runs the page tests in Playwright's
 acquired by Runner of type hosted even after multiple attempts"), while GitHub's status page
 showed no incident; it was their capacity, not our limit of five Mac jobs at once. On such a
 day push once, rerun only the failed jobs (`gh run rerun <id> --failed`), one pull request at
-a time. `macos-latest`, `macos-26` and `macos-15` share that pool; only the Intel labels do
-not, and they test another architecture than the one we ship.
+a time. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
+labels do not, is observed from the queued jobs on 8 December 2026, not checked against
+GitHub's documentation; the Intel labels test another architecture than the one we ship.
 
 **Idle memory** is the footprint of every HyperMe process, the app and its WebKit helpers,
 measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
