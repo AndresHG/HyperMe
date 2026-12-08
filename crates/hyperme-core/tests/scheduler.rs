@@ -707,11 +707,6 @@ fn seed_refreshes_built_in_tools_and_keeps_state() {
 
     let got = jobs.iter().find(|j| j.name == fresh.name).unwrap();
     assert_eq!(got.allowlist, fresh.allowlist, "the tools the code builds");
-    assert!(
-        got.allowlist
-            .iter()
-            .all(|tool| fresh.allowlist.contains(tool))
-    );
     assert_eq!(got.schedule, fresh.schedule);
     assert_eq!(got.catch_up, fresh.catch_up);
     assert_eq!(got.kind, fresh.kind);

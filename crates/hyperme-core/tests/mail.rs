@@ -117,7 +117,7 @@ impl ToolCaller for FakeGmail {
         if !allowlist.iter().any(|allowed| allowed == tool) {
             // `ConnectorError::NotAllowed`, as `McpCaller` maps it: a plain failure.
             return Err(SyncError::Failed(format!(
-                "the server does not allow {tool}"
+                "the tool {tool} is not allowed here"
             )));
         }
         self.calls
@@ -1414,7 +1414,7 @@ async fn a_reply_closed_in_hyperme_leaves_waiting_and_an_open_one_stays() {
     assert_eq!(sync::threads_to_answer(&store, &closed, now()).unwrap(), 1);
 }
 
-/// Issue #694 follow-up: the fake refuses, as `McpCaller` does, a tool outside the job's
+/// Issue #694 follow-up, AC-1: the fake refuses, as `McpCaller` does, a tool outside the job's
 /// allowlist, before anything is sent; with the job this version builds, the recheck's read is
 /// allowed. So a mail test can no longer pass on a read the sync job could not make.
 #[tokio::test]
@@ -1543,7 +1543,7 @@ async fn a_failed_read_writes_the_recheck_line() {
 
     let lines = warnings.0.lock().unwrap().clone();
     assert_eq!(lines.len(), 2, "{lines:?}");
-    for (line, kind) in lines.iter().zip(["other", "server error"]) {
+    for (line, kind) in lines.iter().zip(["not allowed", "server error"]) {
         for field in [
             "looked=1",
             "removed=0",

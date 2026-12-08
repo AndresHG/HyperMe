@@ -121,6 +121,8 @@ pub fn error_kind(error: &SyncError) -> &'static str {
         SyncError::Failed(reason) if reason.contains("expected a list of items") => {
             "unreadable answer"
         }
+        // `ConnectorError::NotAllowed`: the job's allowlist refused the tool before it was sent.
+        SyncError::Failed(reason) if reason.ends_with("is not allowed here") => "not allowed",
         SyncError::Failed(reason) if reason.starts_with("could not reach the server") => {
             "transport"
         }

@@ -1562,7 +1562,7 @@ fn sent_thread(account: &str, at: UtcDateTime) -> hyperme_core::sync::MailMeta {
 
 fn mail_sync_job() -> Job {
     let mut job = job("sync:google-gmail", JobKind::Sync("google-gmail".into()));
-    job.allowlist = vec!["search_threads".into()];
+    job.allowlist = vec!["search_threads".into(), "get_thread".into()];
     job
 }
 
