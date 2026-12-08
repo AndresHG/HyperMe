@@ -55,3 +55,54 @@ number.
 | Change | not reliable under this load | 22% less | 27% less |
 
 Not measured: the effect on CI runners, where the cache action restores most of the build.
+
+## 3. nextest and the Mac job split (issue 678)
+
+Job and step times from the job logs, GitHub-hosted standard runners. "Empty cache" runs had no
+build cache to restore (the profile change of section 2 and the new job names each emptied it
+once); "warm cache" runs restored one. Before is the single `Rust (., macos-latest)` job with the
+Swift tests inside it; after is `Rust (macOS)` and `Native bubble (Swift, macOS)` side by side.
+
+| Job | Before, empty cache | After, empty cache | Before, warm cache | After, warm cache |
+| --- | --- | --- | --- | --- |
+| Rust on macOS | 1125 s | 624 s | 920 s | 323 s |
+| Swift tests on macOS | inside the job above | 241 s | inside the job above | 413 s |
+| Rust on Linux, workspace | 419 s | 380 s | 299 s | 217 s |
+| Rust on Linux, `spikes/flowbench` | 120 s | 95 s | 87 s | 74 s |
+| Rust on macOS, `spikes/flowbench` | 184 s | not run | 39 s | not run |
+| Slowest job of the run | 18.8 min | 10.4 min | 15.3 min | 6.9 min |
+| Mac minutes used by the run | 21.8 | 14.4 | 16.0 | 12.3 |
+
+Runs: before, empty cache: 48062652828 (pull request 680); before, warm cache: 48055635799
+(`master`, without section 2's profile); after: 48063736852, attempts 1 and 2 (pull request 681).
+
+| Step | Before, empty | After, empty | Before, warm | After, warm |
+| --- | --- | --- | --- | --- |
+| Test, macOS (build and run) | 447 s | 297 s | 337 s | 192 s |
+| Test, Linux (build and run) | 189 s | 144 s | 184 s | 106 s |
+| Clippy, macOS | 187 s | 215 s | 98 s | 54 s |
+| Clippy, Linux | 113 s | 108 s | 22 s | 28 s |
+| Swift tests, plain build | 187 s | 136 s | 195 s | 251 s |
+| Swift tests, measuring build | 137 s | 95 s | 135 s | 148 s |
+
+nextest's own time for running the tests, once built: 23.6 s on Linux (1625 tests), 60.1 s on
+macOS (1951 tests). `cargo test` reported 46.7 s and 73.2 s as the sum over its test programs
+on `master`. The Swift tests' time varies from run to run (136 s to 251 s for the same tests).
+
+Tests run, counted from the logs of runs 48062652828 (before) and 48063736852 (after):
+
+| Tests | Before | After |
+| --- | --- | --- |
+| Linux, workspace: passed | 1628 | 1628 (1625 and 3 with the developer trace features) |
+| Linux, workspace: ignored | 11 | 11 |
+| macOS, workspace: passed | 1954 | 1951 |
+| macOS, workspace: ignored | 16 | 16 |
+| `spikes/flowbench` on Linux | 151 | 151 |
+| `spikes/flowbench` on macOS | 151 | not run |
+| Swift, plain build | 141 | 141 |
+| Swift, measuring build | 145 | 145 |
+| Doc tests | 0 | 0 |
+
+The sorted names of the passed tests are identical on Linux (1628) and in `spikes/flowbench`
+(151). On macOS the only names missing are the 3 developer trace tests, which still run on
+Linux. The 151 `spikes/flowbench` names on macOS before were the same 151 as on Linux.
