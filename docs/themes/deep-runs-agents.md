@@ -20,8 +20,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   leaves the app only after Enter; no background, scheduled or batch runs
   ([CLAUDE.md](../../CLAUDE.md), [research](../research/2026-12-02-deep-drafts.md)).
 - The trial: deep reply drafts in Claude Code only, behind a switch of its own, approved by
-  the owner on 6 December 2026 ("Approve the spec"); he called it "a very important feature
-  that we will be using in a lot of places" ([spec 507](../../specs/507-deep-runs-trial/spec.md)).
+  the owner on 6 December 2026 ("Approve the spec";
+  [spec 507](../../specs/507-deep-runs-trial/spec.md)).
   No date and no build yet: after 0.3's own work, and the trial day waits for his word.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key; "Continue with
   ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
