@@ -149,12 +149,15 @@ search = { query = "in:inbox newer_than:14d {words}" }
 # message in the trash, or not found: it is dropped; otherwise (archived) it is done. Either
 # way it leaves "waiting for you". Anything unclear or failed leaves it for a later pull.
 recheck = { query = "in:inbox newer_than:{days}d", view = "THREAD_VIEW_METADATA_ONLY" }
-# That search reads every page nextPageToken leads to, up to 5. With more pages left, threads
-# held back for approval (omittedContent), or an answer in another shape, it reads no thread
-# that pull; an answer without its list and nothing held back is an empty inbox. No pageSize is
-# sent: neither the server's default nor its maximum is verified, and a bad value would fail
-# every search. Only this search pages; the inbox pull above reads one.
+# That search reads every page nextPageToken leads to, up to 5; an answer without its list and
+# nothing held back is an empty inbox. Issue #694: with more pages left, threads held back for
+# approval (omittedContent), an answer in another shape, or a failed search, the threads it did
+# list still stay, every other one is read as above (at most 20 a pull), and the read decides; a
+# line with counts only goes to warnings.log. pageSize is 20 by default and 50 at most (Google's
+# Gmail MCP search_threads reference, read 8 December 2026), so 5 pages list up to 250 threads.
+# Only this search pages and takes pageSize; the inbox pull above reads one page.
 cursor = { arg = "pageToken", next = "nextPageToken" }
+page_size = { pageSize = 50 }
 inbox_label = "INBOX"
 gone_labels = ["TRASH"]
 skip_labels = ["DRAFT"]

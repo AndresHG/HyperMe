@@ -506,48 +506,9 @@ pub fn withheld_marks() -> Vec<(String, Date)> {
     WITHHELD.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
-/// What a fetch that ran past [`FETCH_LIMIT`] fails with.
-pub const TOOK_TOO_LONG: &str = "took too long";
-
-/// The kind of a failed fetch, for its warning: never the error's words, which may quote what
-/// the server answered (R-14).
-pub fn error_kind(error: &SyncError) -> &'static str {
-    match error {
-        SyncError::SignInAgain => "sign-in",
-        SyncError::NeedsUser(_) => "approval",
-        SyncError::ScopeMissing(_) => "scope",
-        SyncError::NotFound => "not found",
-        SyncError::Withheld => "withheld",
-        SyncError::Failed(reason) if reason == TOOK_TOO_LONG => "timeout",
-        error if looks_offline(error) => "offline",
-        SyncError::Failed(reason) if reason.ends_with("answered with an error") => "server error",
-        SyncError::Failed(reason) if reason.contains("expected a list of items") => {
-            "unreadable answer"
-        }
-        SyncError::Failed(reason) if reason.starts_with("could not reach the server") => {
-            "transport"
-        }
-        SyncError::Failed(_) => "other",
-    }
-}
-
-/// Whether a failed fetch looks like no connection at all rather than an answer from Google.
-pub fn looks_offline(error: &SyncError) -> bool {
-    let SyncError::Failed(reason) = error else {
-        return false;
-    };
-    let reason = reason.to_lowercase();
-    [
-        "error sending request",
-        "dns error",
-        "connection refused",
-        "network is unreachable",
-        "not connected to the internet",
-        "offline",
-    ]
-    .iter()
-    .any(|words| reason.contains(words))
-}
+/// What a fetch that ran past [`FETCH_LIMIT`] fails with, and the kind of a failed fetch for its
+/// warning, shared with the mail recheck (issue #694).
+pub use hyperme_core::sync::{TOOK_TOO_LONG, error_kind, looks_offline};
 
 /// One read of a range, as the page asks it.
 pub struct Ask<'a> {
