@@ -4987,6 +4987,38 @@ test('pill-draft-panel-states', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-draft-panel-failed.png');
 });
 
+// Issue #654 AC-1 (owner, 8 December 2026, "Yes, say so"): when the mail needs no reply, the draft
+// panel says so under the reply's title (#652), plainly, with no Save and Close alone; Close sends
+// the state's serial (card_draft_close). Invented data.
+test('pill-draft-panel-no-reply', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const view = draftPanel({ serial: 21, title: 'Reply to Lumen Notes', lines: ['This mail needs no reply'], main: null, step: 'notice', draft: null });
+  await page.evaluate((c) => window.__mockEmit('card', c), view);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('header h1')).toHaveText('Reply to Lumen Notes');
+  await expect(panel.locator('.state .state-line')).toHaveText(['This mail needs no reply']);
+  await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  await expect(panel.getByRole('button', { name: /Save/ })).toHaveCount(0);
+  await expect(panel.locator('footer .hint')).toHaveText('esc Close');
+  const plain = await panel.evaluate((el) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--color-label)';
+    el.append(probe);
+    const want = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(el.querySelector('.state-line')).color, want];
+  });
+  expect(plain[0]).toBe(plain[1]);
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await layoutProblems(page)).toEqual([]);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-draft-panel-no-reply.png');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 21 }]);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('card_dismiss');
+});
+
 // Spec 232 slice B4 (AC-15, R-27 to R-30): the event's preview card shows What, When, Calendar,
 // Where and each clash as plain text (a title from someone else's invitation never becomes
 // markup), ↵ Add to calendar; a retry says first, in the attention colour, that it may already

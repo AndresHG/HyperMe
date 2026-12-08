@@ -383,6 +383,14 @@ async fn gmail_server() -> GmailWrite {
     }
 }
 
+/// The reply's body of a prepared Draft (#654: the model may also answer no reply needed).
+fn body_of(ready: &draft::Prepared) -> String {
+    match &ready.answer {
+        draft::Answer::Reply(body) => body.clone(),
+        draft::Answer::NoReplyNeeded => panic!("the fake answers a reply"),
+    }
+}
+
 /// ↵ on a Draft's card as the app runs it: `write_draft` against the fake server, and the
 /// command log row `said_after` makes of it.
 async fn save(
@@ -394,8 +402,8 @@ async fn save(
         target: target.clone(),
         connector: "google".to_owned(),
         fields: ready.fields.clone(),
-        body: ready.body.clone(),
-        original: ready.body.clone(),
+        body: body_of(ready),
+        original: body_of(ready),
         thread: Vec::new(),
     };
     let end = crate::mail_draft::write_draft(
@@ -431,7 +439,7 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
     )
     .await
     .unwrap();
-    assert!(ready.body.contains(DRAFT), "the fake's draft is used");
+    assert!(body_of(&ready).contains(DRAFT), "the fake's draft is used");
     let (end, said) = save(gmail, &target, &ready).await;
     assert_eq!(end, End::Confirmed);
     log(end, &said);
@@ -443,8 +451,8 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
         target: target.clone(),
         connector: "google".to_owned(),
         fields: ready.fields.clone(),
-        body: ready.body.clone(),
-        original: ready.body.clone(),
+        body: body_of(&ready),
+        original: body_of(&ready),
         thread: Vec::new(),
     };
     let mut shown =

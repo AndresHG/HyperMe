@@ -87,14 +87,21 @@ provider's connection is opened at the same time, so the two overlap (R-36).
 
 One builder, `draft_request(thread, words, style, about_user)`, makes every draft request:
 
-- a system prompt in code (`reply_v3`, `mail::draft::request`): write only the reply's body, in
+- a system prompt in code (`reply_v4`, `mail::draft::request`): write only the reply's body, in
   plain text, in the language rule's language, short, in the email style, no subject, no
   signature; answer what the last message asks; never promise a date, amount, place or fact the
   thread does not hold, and write a blank in square brackets where the user must decide; never
   decide for the user (offered options, yes or no, what only the user knows), writing as if the
   user had answered with the blank standing for the answer; add nothing the thread does not ask
   for, and only acknowledge a mail that asks nothing (slice 7,
-  docs/results/2026-12-06-mail-quality.md);
+  docs/results/2026-12-06-mail-quality.md); never comment on the mail itself in the body, and,
+  only when the user gave no words and there is no last draft, answer the single line
+  `NO_REPLY_NEEDED` when the mail needs no reply at all (#654). `draft::answer` reads a first
+  line that starts with the token as no reply needed only when it was offered and at most one
+  short line follows the token; otherwise, for the token anywhere else, and for a body
+  `draft::is_commentary` finds opening by plainly describing the mail or the draft (a short
+  "Here is a draft:" line, or the mail named and said to need no answer, a kind word counting
+  only with a no-answer phrase in the same paragraph), the draft fails with Retry;
 - the last three messages, each wrapped (below) and cut to 4,000 characters;
 - the user's words when there are any (only what the user said or typed in this follow-up),
   between their own delimiters;

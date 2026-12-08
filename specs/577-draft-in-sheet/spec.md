@@ -67,6 +67,11 @@ Function names belong to section 7; the requirements say what the user sees.
 - **R-2.** The draft panel shall show the same set of states as the Draft card today (writing,
   read first, the preview, the Edit form, saving, saved, drafts off, failed with Retry, nothing
   saved), with the same words. Their layout is the style coordinator's (section 8).
+  *Amended 8 December 2026 (owner, by button through the General Coordinator: "Yes, say so";
+  #654, spec 381 R-15 as amended):* a tenth state, **no reply needed**: the reply's title (#652),
+  the line "This mail needs no reply" in `--color-label` at the top of the middle, no Save, and
+  Close alone in the bottom bar (`card_draft_close` with its serial). Like saved and nothing
+  saved, it holds its keys for at most 60 s (R-12a) and keeps the linger (R-14).
 - **R-3.** When a Draft starts while the quick sheet is open, the draft panel shall take the
   sheet's place in the panel (spec 391 R-53, as for a command card).
 - **R-4.** The draft panel's size and place shall be the sheet frame for Hyper's current place,
@@ -131,7 +136,7 @@ Function names belong to section 7; the requirements say what the user sees.
   restored, the draft panel shall hold no keys for the rest of that Draft; Save, Edit, More and Drop
   work by click (the owner's "click-only for now"; Q-3).
 - **R-12a.** Every state the draft panel shows (read first, writing, saving, saved, failed, drafts
-  off, nothing saved) shall hold its keys (↵, Esc) for at most 60 s from when it appeared; after
+  off, nothing saved, no reply needed) shall hold its keys (↵, Esc) for at most 60 s from when it appeared; after
   that it is click-only too.
 - **R-13.** Every save, by ↵ or by a click on Save, shall go through the action gate and the
   confirmation step, as today.
@@ -142,7 +147,7 @@ Function names belong to section 7; the requirements say what the user sees.
 
 - **R-14.** While the draft panel shows a Draft (its preview or Edit form) or its writing or saving
   state, it shall not close on a timer (Q-6). The other states (read first, saved, failed, drafts
-  off, nothing saved) keep today's linger: they hold no text to lose.
+  off, nothing saved, no reply needed) keep today's linger: they hold no text to lose.
 - **R-14a.** The draft panel shall not close on a click outside it or when another app comes to
   the front.
 - **R-15.** The draft panel shall close when the Draft is saved, after the saved state's linger.
@@ -416,7 +421,7 @@ sheet (one class or a small shared component), never copied, so slice 3b's chang
    - Writing and Saving: `--color-label-secondary`, still text, no spinner (nothing animates at
      rest), and the bar buttons disabled in the PR 591 style. While saving, the preview stays on
      screen under the words if the view still has it.
-   - Saved, and nothing saved: `--color-label`.
+   - Saved, nothing saved, and no reply needed (#654): `--color-label`.
    - Failed: `--color-red-text`, up to two lines, with Retry as the accent button.
    - Drafts off: `--color-label-secondary`, with its button as a plain one.
    - Read first: its question in `--color-label`, with its yes as the accent button.

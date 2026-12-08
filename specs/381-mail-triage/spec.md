@@ -160,6 +160,27 @@ switch is on (R-1).
   or follow-up: never a summary, an answer or a draft the model wrote, which may carry text from
   the mail. The answer shall be plain text, under 4,000 characters and not empty, or the
   card says the draft failed, with Retry.
+  *Amended 8 December 2026 (owner, by button through the General Coordinator: "Yes, say so";
+  #654):* when the mail needs no reply at all (a newsletter, an automated notice, a receipt, a
+  promotion; and, by the owner's second answer the same day, any mail that asks the user
+  nothing, such as a digest, a survey request or a suspicious "verify your account" mail), the model answers the line `NO_REPLY_NEEDED` instead of a body, and the draft
+  panel shows the reply's title (#652) with the line "This mail needs no reply", no Save, and
+  Close; nothing is written to Gmail. The request offers that line only when the user gave no
+  words and there is no last draft (the Draft button); when the user asked for the reply in Chat,
+  their words are never overridden, and the line, if the model answers it anyway, is a failed
+  draft with Retry. The line counts only when the answer's first line starts with it and what
+  follows it, on that line and the next, is at most one short line; followed by a reply, the
+  draft fails, with Retry. The token anywhere else in the answer fails the draft too, so it is
+  never shown. A draft never comments on the mail itself (what kind of mail it is, whether it
+  needs an answer): the request says so in every case (`reply_v4`), and a cheap local check
+  reads as a failed draft with Retry, never as a draft and never as no reply needed: a short
+  first line, or the line after a greeting, that ends in ":" and opens "Here is a draft…" or
+  "Aquí tienes el borrador…"; a first sentence that opens "No reply is needed…"; or one that
+  names the mail and says it needs no answer ("This email does not require a reply"). A kind
+  word ("This email is a newsletter…", "El correo es un boletín…") counts only together with a
+  no-answer phrase in the same paragraph ("…and needs no reply"), so a reply about an automated
+  alert or a notification passes. Only the line gives "no reply needed". A mail that asks
+  something still gets its draft.
 - R-15a. The draft request shall be built by one function with a named slot for what the app
   knows about the user and the people in the thread. In 0.3 that slot holds the email style
   only; the memory of the work after 1.0 plugs in there (MT-11: "based on my knowledge base,

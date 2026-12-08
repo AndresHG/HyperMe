@@ -720,8 +720,11 @@ async fn ac6_prepare_reads_once_asks_once_and_sets_the_fields() {
     assert_eq!(ready.fields.to, ["alex@example.test"]);
     assert_eq!(ready.fields.subject, "Re: Invoice 1042");
     assert_eq!(ready.fields.reply_to_message_id.as_deref(), Some("m-2"));
-    assert_eq!(ready.body, "Hi Alex,\n\nWe will pay on [date].");
-    assert_eq!(draft::blanks(&ready.body), ["[date]"]);
+    let Answer::Reply(body) = &ready.answer else {
+        panic!("a reply")
+    };
+    assert_eq!(body, "Hi Alex,\n\nWe will pay on [date].");
+    assert_eq!(draft::blanks(body), ["[date]"]);
     let debug = format!("{ready:?}");
     assert!(!debug.contains("Alex") && !debug.contains("pay"), "{debug}");
 }
@@ -824,4 +827,225 @@ fn ac9_edit_fills_to_and_subject() {
     let changed = draft::edited(&fields, vec!["alex@example.test".to_owned()], "Re: Invoice");
     assert!(!changed.reply_to_differs);
     assert!(draft::may_save(&changed));
+}
+
+// --- Issue #654: "This mail needs no reply", and no commentary in a draft --------------------
+
+use hyperme_core::mail::draft::Answer;
+
+fn newsletter_thread() -> Value {
+    json!({"messages": [
+        {"id": "n-1", "sender": "Tooling Weekly <news@weekly.example.test>",
+         "toRecipients": ["me@example.test"], "subject": "This week in tooling",
+         "plaintextBody": "Five new releases this week. Read them on our site.",
+         "labelIds": ["INBOX"]},
+    ]})
+}
+
+/// #654 AC-1: the model says no reply is needed with a fixed first line, never as text in a
+/// body; the line is read with spacing, case and light markup around it, alone or with one short
+/// line after it. Followed by a whole reply, it is not trusted: the draft fails, with Retry.
+#[test]
+fn issue654_ac1_the_no_reply_signal_is_a_fixed_line() {
+    for signal in [
+        "NO_REPLY_NEEDED",
+        "  no_reply_needed  \n",
+        "`NO_REPLY_NEEDED`",
+        "**NO_REPLY_NEEDED**.",
+        "NO_REPLY_NEEDED\nA newsletter.",
+    ] {
+        assert_eq!(
+            draft::answer(signal, true).unwrap(),
+            Answer::NoReplyNeeded,
+            "{signal:?}"
+        );
+    }
+    let with_reply = "NO_REPLY_NEEDED\n\nHi Alex,\n\nThanks for the update. We will pay on \
+                      [date].\n\nBest regards";
+    assert!(draft::answer(with_reply, true).is_err());
+    // The line may carry a short note after the token on the same line.
+    for signal in [
+        "NO_REPLY_NEEDED - newsletter",
+        "NO_REPLY_NEEDED: this is a promotion",
+    ] {
+        assert_eq!(
+            draft::answer(signal, true).unwrap(),
+            Answer::NoReplyNeeded,
+            "{signal:?}"
+        );
+    }
+    // Anywhere else in the body the token is never shown: the draft fails, with Retry.
+    assert!(
+        draft::answer(
+            "Since this is a newsletter, no reply is needed.\n\nNO_REPLY_NEEDED",
+            true
+        )
+        .is_err()
+    );
+    for allowed in [false, true] {
+        assert!(draft::answer("Hi,\n\nNO_REPLY_NEEDED", allowed).is_err());
+    }
+    // The checks of R-15 still hold for a reply.
+    assert!(draft::answer("   ", true).is_err());
+    assert!(draft::answer(&"a".repeat(4001), true).is_err());
+    // Its Debug holds no words of the draft (R-30).
+    let debug = format!("{:?}", Answer::Reply("quillfeather".to_owned()));
+    assert!(!debug.contains("quillfeather"), "{debug}");
+}
+
+/// #654 AC-1, AC-4: Draft on a newsletter whose model answers the signal prepares no body, with
+/// the recipients still set for the panel's title; Draft on a mail that asks a question still
+/// gets its reply, as before.
+#[tokio::test]
+async fn issue654_ac1_ac4_prepare_answers_no_reply_or_a_reply() {
+    let gmail = Thread(newsletter_thread(), Mutex::new(0));
+    let fake = model("NO_REPLY_NEEDED");
+    let ready = draft::prepare(&gmail, &fake, &mail_pull(), inputs(&[]))
+        .await
+        .unwrap();
+    assert_eq!(ready.answer, Answer::NoReplyNeeded);
+    assert_eq!(ready.fields.to, ["news@weekly.example.test"]);
+    assert_eq!(*gmail.1.lock().unwrap(), 1);
+
+    let gmail = Thread(alex_thread(), Mutex::new(0));
+    let fake = model("Hi Alex,\n\nWe will pay on [date].");
+    let ready = draft::prepare(&gmail, &fake, &mail_pull(), inputs(&[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        ready.answer,
+        Answer::Reply("Hi Alex,\n\nWe will pay on [date].".to_owned())
+    );
+}
+
+/// #654 AC-1, AC-4: when the user asked for the reply in their own words (Chat) or there is a
+/// last draft to change, the model answering the signal anyway fails the draft, with Retry; it
+/// never shows the no-reply panel.
+#[tokio::test]
+async fn issue654_ac1_ac4_the_signal_fails_when_the_user_asked_for_a_reply() {
+    let gmail = Thread(newsletter_thread(), Mutex::new(0));
+    let fake = model("NO_REPLY_NEEDED");
+    let asked = Inputs {
+        words: Some("reply that I'll read it later"),
+        ..inputs(&[])
+    };
+    let failed = draft::prepare(&gmail, &fake, &mail_pull(), asked)
+        .await
+        .unwrap_err();
+    assert!(matches!(failed, PrepareError::Model(..)), "{failed:?}");
+    assert!(failed.retry());
+
+    let gmail = Thread(newsletter_thread(), Mutex::new(0));
+    let changing = Inputs {
+        last_draft: Some("Hi,\n\nThanks, I'll read it later."),
+        ..inputs(&[])
+    };
+    let failed = draft::prepare(&gmail, &fake, &mail_pull(), changing)
+        .await
+        .unwrap_err();
+    assert!(matches!(failed, PrepareError::Model(..)), "{failed:?}");
+}
+
+/// #654 AC-2: the request (`reply_v4`) forbids any remark about the mail itself inside the body
+/// in every case, and names the no-reply line only when the user gave no words and there is no
+/// last draft (the user's own words are never overridden).
+#[test]
+fn issue654_ac2_the_request_forbids_commentary_and_names_the_signal() {
+    let thread = vec![from(
+        "Tooling Weekly <news@weekly.example.test>",
+        &["me@example.test"],
+        "Five new releases this week. Read them on our site.",
+    )];
+    let system = |parts: MailParts<'_>| {
+        let request = draft::request(&ask_with(parts, "formal"));
+        let Message::System(system) = &request[0] else {
+            unreachable!()
+        };
+        system.clone()
+    };
+    let button = system(MailParts {
+        messages: &thread,
+        ..MailParts::default()
+    });
+    assert!(button.contains(draft::NO_REPLY_NEEDED), "{button}");
+    assert!(
+        button.contains("Never comment on the email itself"),
+        "{button}"
+    );
+    for asked in [
+        MailParts {
+            messages: &thread,
+            words: Some("reply that I'll read it later"),
+            ..MailParts::default()
+        },
+        MailParts {
+            messages: &thread,
+            last_draft: Some("Hi,\n\nThanks, I'll read it later."),
+            ..MailParts::default()
+        },
+    ] {
+        let system = system(asked);
+        assert!(!system.contains(draft::NO_REPLY_NEEDED), "{system}");
+        assert!(
+            system.contains("Never comment on the email itself"),
+            "{system}"
+        );
+    }
+}
+
+/// #654 AC-3: the cheap local check catches a body that opens with a short "Here is a draft:"
+/// line, or whose first sentence names the mail and says it needs no answer (a kind word such as
+/// "newsletter" counts only with a no-answer phrase in the same paragraph), in English and Spanish, after a greeting too, and such a body is a failed draft
+/// (Retry), never a draft and never "no reply needed". Real replies that mention the mail, a
+/// message, a notification or a newsletter pass.
+#[test]
+fn issue654_ac3_commentary_is_caught_and_replies_pass() {
+    for commentary in [
+        "This email does not require a reply.",
+        "This email is a newsletter and asks for no answer.",
+        "This email is a newsletter and needs no reply.",
+        "Hi Tooling Weekly,\n\nThis message is an automated notification; no response is needed.",
+        "No reply is needed for this message.",
+        "(This email appears to be promotional; no reply is needed.)",
+        "Here is a draft reply:\n\nHi Alex,\n\nThanks for the invoice.",
+        "Hi Alex,\n\nHere is a draft reply:\n\nThanks for the invoice.",
+        "Aquí tienes el borrador:\n\nHola Ana,\n\nGracias por la factura.",
+        "Este correo es informativo y no requiere respuesta.",
+        "Hola,\n\nEste mensaje es un boletín automático, no hace falta responder.",
+        "El correo es un boletín y no necesita respuesta.",
+        "Esta notificación es automática; no hace falta responder.",
+        "No es necesario responder a este correo.",
+    ] {
+        assert!(draft::is_commentary(commentary), "{commentary:?}");
+        assert!(draft::answer(commentary, true).is_err(), "{commentary:?}");
+    }
+    for reply in [
+        "Thanks for the newsletter, I'll read it.",
+        "Hi Priya,\n\nThis email is to confirm that I received the invoice.",
+        "This is a great idea. Let's do it on [date].",
+        "The newsletter was great, thank you.",
+        "Hi Alex,\n\nThe message is clear. We will pay on [date].",
+        "Gracias por el boletín, lo leeré.",
+        "Hola Ana,\n\nEste correo es para confirmar la reunión del [día].",
+        "Esto es una gran noticia, ¡enhorabuena!",
+        "Buenos días,\n\nNo es necesario que me lo reenvíes, ya lo tengo.",
+        "The email notification bug is fixed in [version].",
+        "This is a known issue with the automated deploy; I'll fix it by [date].",
+        "The message queue does not need a restart, I checked.",
+        "The email campaign is ready; marketing signed off.",
+        "It's a good idea to automate the newsletter.",
+        "Es un placer; el boletín sale el lunes.",
+        "Here's the draft of the RFC; let me know what you think.",
+        "Here's the reply from legal: approved.",
+        "Aquí tienes el borrador del contrato, revísalo cuando puedas.",
+        "The email was an automated alert from CI; I'm fixing the build.",
+        "The message is a notification from Sentry about the timeout, fix deployed.",
+        "El correo es automático: lo manda el pipeline cuando falla el build.",
+    ] {
+        assert!(!draft::is_commentary(reply), "{reply:?}");
+        assert!(
+            matches!(draft::answer(reply, true).unwrap(), Answer::Reply(_)),
+            "{reply:?}"
+        );
+    }
 }
