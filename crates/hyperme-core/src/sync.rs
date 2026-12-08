@@ -1165,14 +1165,13 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                 })
                 .collect();
             // Every page, up to MAIL_RECHECK_PAGES: a list that is not whole (more pages, held
-            // back threads, or an answer without its list) must never lead to a read.
+            // back threads, or an answer in another shape) must never lead to a read. An answer
+            // object without its list is an empty inbox, as Google leaves empty lists out.
             let page = |answer: &Value| {
                 Ok(if held_back(answer) > 0 {
                     None
                 } else {
-                    lookup(answer, &pull.list)
-                        .and_then(Value::as_array)
-                        .cloned()
+                    items(answer, pull).ok().map(<[Value]>::to_vec)
                 })
             };
             let listed = match cursor_pages(
