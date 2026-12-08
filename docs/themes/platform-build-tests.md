@@ -36,6 +36,17 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
 - The 0.2.0 release page and its `latest.json` stay as published. Its keychain line understates
   the prompts, and the corrected wording goes into the 0.3.0 notes only (owner, 8 December 2026:
   "we can leave that line it is fine"; [#690](https://github.com/AndresHG/hyperme/issues/690), [#716](https://github.com/AndresHG/hyperme/issues/716)).
+- Faster checks, free changes only, merged on 8 December 2026 ([results](../results/2026-12-08-build-and-check-speed.md)):
+  documentation-only pull requests skip the Rust and page jobs behind one `CI gate` check
+  (PR 673, with its guard fixed in PR 714); less debug information in development and test
+  builds (PR 680); the page tests run in Playwright's own image (PR 718); `cargo nextest` runs
+  the Rust tests and the Mac job is split into a Rust job and a Swift job (PR 681); unreliable
+  Rust tests go to `.config/quarantine.txt` with an owner and an expiry date, still run and
+  reported (PR 687).
+- sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
+  adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
+  273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
+  on a busy machine). Nothing was bought; a larger Mac runner was priced and not bought.
 - The two daily rounds of questions are at 9:00 and 19:00; anything that blocks a release
   still comes at once (owner, 8 December 2026, same section, answer 7).
 
@@ -87,8 +98,16 @@ not green either.
 **Read the step that failed before calling a test flaky.** On 8 December 2026 four red "Page
 behaviour tests (WebKit)" checks were the Ubuntu mirror hanging or slow while installing
 WebKit's libraries; no test had run. The fix runs the page tests in Playwright's own image
-(PR 718), with PR 719 (short limit and three tries) held as the fallback
+(PR 718); PR 719 (short limit and three tries), the fallback, was closed unused
 ([#712](https://github.com/AndresHG/hyperme/issues/712)).
+
+**GitHub's Apple-silicon machines can run short.** On 8 December 2026, from 13:00 UTC, 31 of
+186 Mac jobs waited 10 to 58 minutes and were cancelled with no step run ("The job was not
+acquired by Runner of type hosted even after multiple attempts"), while GitHub's status page
+showed no incident; it was their capacity, not our limit of five Mac jobs at once. On such a
+day push once, rerun only the failed jobs (`gh run rerun <id> --failed`), one pull request at
+a time. `macos-latest`, `macos-26` and `macos-15` share that pool; only the Intel labels do
+not, and they test another architecture than the one we ship.
 
 **Idle memory** is the footprint of every HyperMe process, the app and its WebKit helpers,
 measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
@@ -113,6 +132,9 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
+- Faster checks, left for 0.3.1: run the Swift tests only when needed ([#708](https://github.com/AndresHG/hyperme/issues/708)); gaps in the
+  documentation-only guard ([#711](https://github.com/AndresHG/hyperme/issues/711)); what runs on `master` after a merge, where most runs
+  cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
 
@@ -122,7 +144,7 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 | --- | --- | --- |
 | Idle memory | under 100 MB | `scripts/measure-idle.sh` |
 | Idle CPU | near 0% | `scripts/measure-idle.sh` |
-| One run of the checks | measured 8 December 2026: median 9.6 min, 90th percentile 19.3 min; no target set yet | GitHub |
+| One run of the checks | no target set yet. Before 8 December 2026: median 9.6 min, 90th percentile 19.3 min. After, slowest job with a warm cache: 6.9 min (was 15.3); a documentation-only pull request: about 40 s (was 14 to 46 min) | GitHub, [results](../results/2026-12-08-build-and-check-speed.md) |
 
 ## Links
 
