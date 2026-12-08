@@ -77,7 +77,9 @@
       if (!onTop() || !box) return;
       const now = document.activeElement;
       if (now !== null && now !== document.body && now !== document.documentElement) return;
-      (last?.isConnected && box.contains(last) ? last : controls()[0])?.focus();
+      // A control that is gone or hidden takes no focus: then the sheet's first one.
+      if (last?.isConnected && box.contains(last)) last.focus();
+      if (!box.contains(document.activeElement)) controls()[0]?.focus();
     });
   }
 
@@ -94,7 +96,7 @@
 <svelte:window
   onkeydown={(e) => {
     if (e.defaultPrevented || !onTop()) return;
-    if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) return tab(e);
+    if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) return tab(e);
     if (e.key !== 'Escape') return;
     // Handled here, even when the page keeps the sheet open to ask first.
     e.preventDefault();

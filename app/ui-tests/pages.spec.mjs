@@ -685,6 +685,33 @@ test('sheet-focus-stays-on-top', async ({ page }) => {
   await expect(editor).toBeFocused();
 });
 
+// #662, AC-1: Tab now reaches Settings' buttons over History. ↵ and Space on them belong to
+// Settings: they never paste the selected dictation or open its details under Settings.
+test('sheet-focus-settings-over-history', async ({ page }) => {
+  await open(page, 'home.html#history');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+,');
+  const settings = page.locator('[role="dialog"][aria-label="Settings"]');
+  const close = settings.getByRole('button', { name: 'Close settings' });
+  await expect(page.locator('.settings')).toBeFocused();
+  for (let i = 0; i < 80 && !(await close.evaluate((b) => b === document.activeElement)); i++) {
+    await page.keyboard.press('Tab');
+    expect(await settings.evaluate((s) => s.contains(document.activeElement))).toBe(true);
+  }
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(settings).toHaveCount(0);
+  await expect(page.locator('#details')).toHaveCount(0);
+  await page.keyboard.press('Meta+,');
+  await expect(page.locator('.settings')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await close.focus();
+  await page.keyboard.press('Enter');
+  await expect(settings).toHaveCount(0);
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_paste');
+});
+
 // #375, AC-7 (owner, 7 December 2026: "Restart asks"): Settings' Restart and the restart after an
 // installed update ask the same question in its own words; Discard then restarts.
 test('history-correct-restart', async ({ page }) => {
