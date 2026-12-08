@@ -29,11 +29,28 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   config, never in code.
 - 0.1.0 shipped dictation on 3 December 2026; its open live checks moved to 0.2.
 - With a Bluetooth headset as the system's default input and no microphone picked, a dictation
-  records from the Mac's own microphone; a switch in Settings, on by default, gives the headset
-  back (owner, 8 December 2026, [#645](https://github.com/AndresHG/hyperme/issues/645)). The
-  measured headset start is about 0.85 s late
+  records from the Mac's own microphone (owner, 8 December 2026, "The Mac's microphone",
+  [#645](https://github.com/AndresHG/hyperme/issues/645)). A switch in Settings → General controls
+  it: on (the default) means the Mac's microphone; turning it off gives the headset back. The
+  measured start, 8 December 2026: a Bluetooth headset about 0.85 s late, the same after a pause of
+  3 s, 30 s or 90 s; the built-in microphone 0.09 s
   ([results](../results/2026-12-08-headset-start.md)). With no usable built-in microphone (none
-  listed, or the lid closed) the headset is used, so a dictation is never silent.
+  listed, or the lid closed) the headset is used, so a dictation is never silent. Built in
+  [PR 720](https://github.com/AndresHG/hyperme/pull/720), merged 8 December 2026 for 0.3.0.
+- Shown to the owner by the General Coordinator on 8 December 2026 as default-and-veto; he has
+  raised no objection so far:
+  - the switch's words, "With Bluetooth headphones, listen with the Mac's microphone";
+  - its hint, "Bluetooth headphones start their microphone almost a second late and switch your
+    audio to call quality.";
+  - the fallback is said in Settings only, with no pop-up: the Microphone row of
+    Settings → General shows "Last dictation used …".
+- Who runs the microphone work: until 0.3.0 is published, the 0.2 coordinator's session runs the
+  measuring tool (#716 step 1) and is the one writer of the audio code. After that, the one
+  coordinator starts a thread for it.
+- A test rig runs every step before the owner does: spec 671 approved in full, 8 December
+  2026 (Q-1 to Q-3 all "A", his words in [section 12](../../specs/671-test-rig/spec.md)). Slice 0
+  (the `mic-start` tool) and slice 1 (the input seam and the replay microphone) are merged; the
+  rest waits for the one-coordinator structure ([platform-build-tests.md](platform-build-tests.md)).
 
 ## Rules
 
@@ -44,6 +61,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   for #645 is the lid's state, and only with a Bluetooth default and the switch on: about 12 µs
   (an IOKit registry read, measured on an M-series Mac, 8 December 2026).
 
+- The microphone start is measured with `hyperme-quality mic-start` (spec 671, slice 0):
+  numbers only, no audio kept, and no device names in the numbers file. `--as-dictation`
+  measures what a dictation would choose. The full run takes about 16 minutes; one round
+  (`--only headset`, 20 starts) about 1.5. A live run with the owner's headset needs his go, music
+  playing and the slot. The one prompt expected is the running session's own approval of the
+  command, not a macOS microphone prompt; tell the coordinator before the run so it can alert him.
 - A change to the hotkey, capture, paste or the engine gets two independent critics and merges
   only when both say MERGE.
 - Clips and transcripts of real speech never enter the repository; the harness's sets are
@@ -53,11 +76,19 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 ## Open questions
 
-- The late microphone start with a Bluetooth input cuts the first words: redirected to the Mac's
-  own microphone ([#645](https://github.com/AndresHG/hyperme/issues/645)); its live measurement
-  with the owner's headset (AC-8) is still to do. A Mac with only a headset, or with its lid
-  closed, still loses about 0.85 s at the start. AirPods as the default input are unchecked
-  ([#486](https://github.com/AndresHG/hyperme/issues/486)).
+- The Bluetooth redirect (#645, closed by PR 720) is checked only by tests. Still to do, in the
+  owner's 0.3.0 sitting ([#716](https://github.com/AndresHG/hyperme/issues/716), steps 1 to 4):
+  - the live measurement with his headset (AC-8);
+  - real dictations with a Bluetooth headset as the default input ([#486](https://github.com/AndresHG/hyperme/issues/486));
+  - his default-and-veto on the switch's words;
+  - the closed-lid check, only if he works that way.
+  **Unverified:** the lid read has never run with the lid really closed, and whether a closed
+  lid's microphone still lists is unknown. If he never works lid-closed, both stay unverified.
+  A Mac with only a headset still loses about 0.85 s at the start. Follow-ups:
+  [#723](https://github.com/AndresHG/hyperme/issues/723) (0.3.1); slice 1's deferred pieces,
+  including key-down timing before and after on his Mac:
+  [#702](https://github.com/AndresHG/hyperme/issues/702) (0.3.1).
+  **Unverified:** that Wispr Flow offers the same redirect. Never state it as fact.
 - Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)); the slowest tenth of dictations misses
   800 ms ([#631](https://github.com/AndresHG/hyperme/issues/631)).
 - Cleaning text in pieces while the user speaks ([#220](https://github.com/AndresHG/hyperme/issues/220),
@@ -78,7 +109,8 @@ Idle memory and CPU are in [platform-build-tests.md](platform-build-tests.md).
 
 ## Links
 
-- Specs: [25 dictation core](../../specs/25-dictation-core/spec.md),
+- Specs: [671 test rig](../../specs/671-test-rig/spec.md),
+  [25 dictation core](../../specs/25-dictation-core/spec.md),
   [93 dictionary](../../specs/93-personal-dictionary/spec.md),
   [96 provider settings](../../specs/96-provider-settings/spec.md),
   [182 trace store](../../specs/182-trace-store/spec.md),
@@ -87,4 +119,5 @@ Idle memory and CPU are in [platform-build-tests.md](platform-build-tests.md).
 - Other open issues: tone per app [#252](https://github.com/AndresHG/hyperme/issues/252), formatting on Groq [#253](https://github.com/AndresHG/hyperme/issues/253), dictionary
   checks [#214](https://github.com/AndresHG/hyperme/issues/214), feedback on a dictation [#295](https://github.com/AndresHG/hyperme/issues/295), sharing samples [#288](https://github.com/AndresHG/hyperme/issues/288),
   engine threads [#485](https://github.com/AndresHG/hyperme/issues/485) and [#481](https://github.com/AndresHG/hyperme/issues/481).
-- Results: `docs/results/`, the files on speed tests, mic start, dictionary and cleanup.
+- Results: `docs/results/`, the files on speed tests, mic start, dictionary and cleanup;
+  the headset start: [2026-12-08-headset-start.md](../results/2026-12-08-headset-start.md).

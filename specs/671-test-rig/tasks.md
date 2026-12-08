@@ -29,7 +29,7 @@ one slice edits, and how that is handled:
 
 | Files | Slices | Rule |
 | --- | --- | --- |
-| `crates/hyperme-platform/src/microphone*` | 1, #645's fix, 2b | one writer of the audio code: the 0.2 coordinator's thread, which fixes #645, in that order |
+| `crates/hyperme-platform/src/microphone*` | 1, #645's fix, 2b | one writer of the audio code: until 0.3.0 is published, the 0.2 coordinator's session (it fixed #645); after that, a thread the one coordinator starts; in that order |
 | `crates/hyperme-quality/src/main.rs`, `src/replay.rs` | 0, 1, 1b, 2 | 0 and 2 each add their own file (`micstart.rs`, `budgets.rs`) and one subcommand arm in `main.rs`, rebased on whichever merged first; 1 before 1b |
 | `crates/hyperme-platform/src/trace_store.rs` | 2, 2b | 2 before 2b |
 | `.github/workflows/` | 1 and 6 (the tree step), 3 (one step), 4 (two jobs), 5 (one workflow), 7, 8 | each change agreed with the build-speed thread, which owns those files; new workflows are new files |
@@ -48,8 +48,9 @@ proved through slice 1's seam; then slice 2b.
 
 ## Slice 0: measuring a real headset (S)
 
-**Who:** the 0.2 coordinator's thread, which fixes #645 and is the one writer of the audio code.
-It writes the tool and runs it in the slot the General Coordinator gives it.
+**Who:** until 0.3.0 is published, the 0.2 coordinator's session, which fixed #645 and is the
+one writer of the audio code; it wrote the tool and runs it in the slot it is given. After that,
+a thread the one coordinator starts.
 
 **Files:** `crates/hyperme-quality/src/micstart.rs` and one subcommand arm in `main.rs`;
 `docs/results/<date>-headset-start.md` (numbers only). No file of the audio code changes.
@@ -77,7 +78,8 @@ anywhere and no audio is kept.
 
 ## Slice 1: the replay microphone (M)
 
-**Who:** the 0.2 coordinator's thread, the one writer of the audio code, as its first pull
+**Who:** the one writer of the audio code (the 0.2 coordinator's session until 0.3.0 is
+published, then a thread the one coordinator starts), as its first pull
 request on that code. It can start when the spec is approved, beside slice 0; it does not wait
 for the design of the fix.
 
@@ -152,7 +154,7 @@ or prints anything that is not a number.
 
 ## Slice 2b: the kind of input on the trace (S)
 
-After #645's fix has merged, by the same thread. One declared field on the dictation's trace:
+After #645's fix has merged, by the one writer of the audio code at that time. One declared field on the dictation's trace:
 the kind the seam gave at the start, five fixed words or "unknown". The report gains key-down per
 kind. AC-18. Two reviews.
 
