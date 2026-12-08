@@ -12,7 +12,7 @@
   import { changed, closeWindow, draft } from './draft.svelte';
   import { stop as stopAudio } from './player.svelte';
   import { forget, say, stateOf } from './rows.svelte';
-  import { closeSettings, openSettings } from './settings.svelte';
+  import { closeSettings, openSettings, sheet } from './settings.svelte';
 
   const PAGE = 50;
 
@@ -424,8 +424,9 @@
 
   // ---- Keys (R-13) ----
   function onkeydown(e: KeyboardEvent) {
-    // A modal has its own keys: Esc closes it, ↵ presses its focused button.
-    if (agreeFor !== null || details !== null) return;
+    // A modal has its own keys: Esc closes it, ↵ presses its focused button. Settings is one
+    // too: ↵ on its Close button once pasted the selected dictation (#662).
+    if (agreeFor !== null || details !== null || sheet.open) return;
     keys(e);
     typeToSearch(e);
   }

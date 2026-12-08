@@ -162,11 +162,17 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         } else {
             Part::Pending
         };
+        // Threads whose Reply to-do was closed leave the mail count and list (#697).
+        let closed = if !feeds.mail.is_empty() && ready(&feeds.mail) {
+            sync::closed_replies(&*self.store, &feeds.mail_mirrors, now).await?
+        } else {
+            Vec::new()
+        };
         // No mail feed (no mail account): no count, even from threads kept earlier.
         let mail_to_answer = if feeds.mail.is_empty() {
             Part::Ready(0)
         } else if ready(&feeds.mail) {
-            Part::Ready(sync::threads_to_answer(&*self.store, now)? as u32)
+            Part::Ready(sync::threads_to_answer(&*self.store, &closed, now)? as u32)
         } else {
             Part::Pending
         };
@@ -178,7 +184,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
                 let mut addresses: std::collections::HashMap<String, Option<String>> =
                     std::collections::HashMap::new();
                 Part::Ready(
-                    sync::waiting(&*self.store, now)?
+                    sync::waiting(&*self.store, &closed, now)?
                         .into_iter()
                         .map(|m| {
                             let local = m.received_at.to_offset(zone.offset_at(m.received_at));

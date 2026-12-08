@@ -91,3 +91,77 @@ fn the_release_script_registers_the_url_scheme() {
         assert!(call.contains("--register-scheme"), "{call}");
     }
 }
+
+/// The feature names a `--features` argument on `line` asks for, whole: a feature such as
+/// `trigger` is not `rig`.
+fn features(line: &str) -> impl Iterator<Item = &str> {
+    line.split("--features")
+        .skip(1)
+        .filter_map(|rest| rest.split_whitespace().next())
+        .flat_map(|list| list.trim_matches(['"', '\'']).split(','))
+        .map(|feature| feature.rsplit('/').next().unwrap_or(feature))
+}
+
+#[test]
+fn release_features_are_read_whole() {
+    let line = "cargo build --features custom-protocol,trigger,hyperme-platform/replay";
+    let found: Vec<&str> = features(line).collect();
+    assert_eq!(found, ["custom-protocol", "trigger", "replay"]);
+}
+
+/// Spec 671 AC-6, R-7: a release holds no rig code. The feature tree of the build the release
+/// scripts make names neither `replay` (the replay microphone) nor `rig`, and neither script
+/// asks for them. With the feature off, `microphone::replay` and `microphone::clips` are not
+/// compiled at all (`cfg(any(test, feature = "replay"))`).
+#[test]
+fn no_rig_in_a_release() {
+    for script in ["scripts/bundle-macos.sh", "scripts/release-macos.sh"] {
+        for line in read(script)
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#') && line.contains("--features"))
+        {
+            assert!(
+                !features(line).any(|f| f == "replay" || f == "rig"),
+                "{script} builds a release with a test feature: {line}"
+            );
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args([
+            "tree",
+            "--locked",
+            "--target",
+            "all",
+            "-p",
+            "hyperme-app",
+            "-e",
+            "features",
+            "--features",
+            "custom-protocol",
+            // Inverted: every feature of the platform crate that is on, and what turns it on, on
+            // every target (the app depends on it only on macOS).
+            "-i",
+            "hyperme-platform",
+            "--prefix",
+            "none",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let tree = String::from_utf8(out.stdout).unwrap();
+    // A feature known to be there is found, so an empty or failed listing cannot pass.
+    assert!(
+        tree.contains(r#"hyperme-app feature "custom-protocol""#),
+        "the release feature tree of hyperme-platform does not show the app's custom-protocol \
+         feature, so it was not read; stdout: {tree:?}; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for line in tree.lines() {
+        assert!(
+            !line.contains(r#"feature "replay""#) && !line.contains(r#"feature "rig""#),
+            "the release feature tree has a test feature: {line}"
+        );
+    }
+}

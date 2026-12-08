@@ -676,6 +676,13 @@ pub trait TaskStore {
     /// sync reads it to know whether an issue that came back should reopen it (spec 92 slice 11).
     fn task(&self, id: TaskId) -> impl Future<Output = Result<Option<Task>, TaskError>> + Send;
 
+    /// Every task finished (done or dropped) at or after `since_ms` (Unix ms), without its
+    /// blockers: what mail waiting for you leaves out once its Reply to-do is closed (#697).
+    fn finished_since(
+        &self,
+        since_ms: i64,
+    ) -> impl Future<Output = Result<Vec<Task>, TaskError>> + Send;
+
     /// Deletes a task and its links, for ⌘Z right after adding it (R-3).
     fn remove(&self, id: TaskId) -> impl Future<Output = Result<(), TaskError>> + Send;
 

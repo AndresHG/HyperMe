@@ -1197,7 +1197,7 @@ fn card_replaced(shared: &mut Shared) -> bool {
 /// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
 /// set when it showed, so what follows acts on this view and no later one (review of PR 446).
 fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
-    let (generation, was_pill, unfinished, dropped, sheet_ended, keyboard_back, own) = {
+    let (generation, was_pill, dropped, sheet_ended, keyboard_back, own) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return None;
@@ -1218,6 +1218,11 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         let shown_parks = (view.kind == crate::sheet_panel::KIND).then_some(true);
         let dropped = take_step(app, &mut shared, shown_parks);
         let unfinished = card_replaced(&mut shared);
+        // An answer still streaming stops with its card, under this lock, so it can never stop
+        // an answer whose card shows after it (review of PR 338; #596).
+        if unfinished {
+            crate::chats::cancel_answer();
+        }
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
         // does not rise later (review of PR 535).
@@ -1227,7 +1232,6 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         (
             shared.generation,
             was_pill,
-            unfinished,
             dropped,
             sheet_ended,
             keyboard_back,
@@ -1245,11 +1249,6 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     // A command card's step goes with its card: the command ended (spec 27).
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
-    }
-    // An answer still streaming stops with its card: it would spend tokens for nothing and could
-    // write into the thread a new question continues (review of PR 338).
-    if unfinished {
-        crate::chats::cancel_answer();
     }
     let width = pill::width_for(&view);
     shadow(app, pill::wants_shadow(view.kind));
@@ -1340,7 +1339,7 @@ fn place_current(app: &AppHandle) {
 /// R-18) replaces only a card still on screen. A dictation in progress is never interrupted;
 /// the day stays in Home's Today. Unanswered, it shrinks back into the dot.
 pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, false, None, |_| true);
+    show_card_as(app, card, update, false, None, |_| true, || {});
 }
 
 /// A card that rises on its own (spec 391, R-30): held while the sheet is open, ringing the
@@ -1350,7 +1349,7 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
     let mark = own.clone();
     // Held (the sheet is open) or refused (a dictation records): it waits as its mark. The
     // decision and `Shared::own` are taken under the lock that shows the card (review of PR 535).
-    if show_card_as(app, card, false, false, Some(own), |_| true) != CardFate::Shown {
+    if show_card_as(app, card, false, false, Some(own), |_| true, || {}) != CardFate::Shown {
         own_left(app, Some(&mark));
     }
 }
@@ -1428,20 +1427,42 @@ fn rise_held_when_free(app: &AppHandle) {
 /// A card of the question in progress (spec 271, R-1, R-6): its answer or the day card. It shows
 /// during the dictation that asked, and the engine's closing pill does not replace it.
 pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, true, None, |_| true);
+    show_card_as(app, card, update, true, None, |_| true, || {});
+}
+
+/// An update of a question's answer card, shown only while `holds` (its answer still holds the
+/// one answer slot), checked under the lock that shows it (#596): an answer another took the
+/// slot from never writes over the new card.
+pub fn show_answer_update(app: &AppHandle, card: pill::Card, holds: impl FnOnce() -> bool) {
+    show_card_as(app, card, true, true, None, |_| holds(), || {});
 }
 
 /// A question's new card in place of the card `serial` (a key's, #582): shown only while that
 /// card is still the one on screen, checked under the lock that shows it; with `None` (a click,
-/// a new question) as `show_question_card` shows it. Returns whether it showed.
-pub fn show_question_card_for(app: &AppHandle, card: pill::Card, serial: Option<u64>) -> bool {
-    show_card_as(app, card, false, true, None, |s| s.card.answers(serial)) == CardFate::Shown
+/// a new question) as `show_question_card` shows it. `shown` runs under that lock once the card
+/// has shown (#596). Returns whether it showed.
+pub fn show_question_card_for(
+    app: &AppHandle,
+    card: pill::Card,
+    serial: Option<u64>,
+    shown: &mut dyn FnMut(),
+) -> bool {
+    show_card_as(
+        app,
+        card,
+        false,
+        true,
+        None,
+        |s| s.card.answers(serial),
+        shown,
+    ) == CardFate::Shown
 }
 
 /// Shows a card. `own`: it rose on its own (spec 391, R-30), so while the sheet is open it is
 /// held instead (R-53), and once shown it is the card that leaves a mark if not answered.
 /// `may`: shown only when it holds for what is on the panel, checked under the lock that shows
-/// it, as for `show_when` (#582).
+/// it, as for `show_when` (#582). `shown`: run under that lock once the card is on the panel
+/// (#596); it must not take that lock.
 fn show_card_as(
     app: &AppHandle,
     card: pill::Card,
@@ -1449,6 +1470,7 @@ fn show_card_as(
     question: bool,
     own: Option<pill::OwnCard>,
     may: impl FnOnce(&Shared) -> bool,
+    shown: impl FnOnce(),
 ) -> CardFate {
     let generation = {
         let mut shared = lock(app);
@@ -1535,6 +1557,12 @@ fn show_card_as(
             take_step(app, &mut shared, Some(called))
         };
         shared.card.show(card.clone(), update);
+        shown();
+        // Spec 271, R-23: an answer still streaming for the answer card this one replaced stops
+        // under this lock, so it can never stop an answer whose card shows after it (#596).
+        if let Some((_, true)) = answer_gone {
+            crate::chats::cancel_answer();
+        }
         let keyboard_back = had_key && !panel_may_become_key();
         (
             shared.generation,
@@ -1546,12 +1574,9 @@ fn show_card_as(
         )
     };
     let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone) = generation;
-    // Spec 271, R-20, R-23: with Keep chats off its thread goes with the card; a stream still
-    // running for it stops.
-    if let Some((thread, cancel)) = answer_gone {
-        if cancel {
-            crate::chats::cancel_answer();
-        }
+    // Spec 271, R-20: with Keep chats off its thread goes with the card (its stream stopped
+    // above).
+    if let Some((thread, _)) = answer_gone {
         let _ = with_history_mut(app, |h| h.card_closed(thread));
         crate::mail_summary::prune(app);
     }
@@ -2763,7 +2788,7 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
 /// what is on it, so a card leaves as under a pill state ([`card_replaced`]); otherwise the card
 /// is closed (spec 271, R-20).
 fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -> bool {
-    let (closed, unfinished, dropped, keyboard_back, sheet_ended, own) = {
+    let (closed, dropped, keyboard_back, sheet_ended, own) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return false;
@@ -2780,9 +2805,14 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         } else {
             (shared.card.clear(), false)
         };
+        // Spec 271, R-23: an answer still streaming stops with its card, closed or replaced,
+        // under this lock, so it can never stop an answer whose card shows after it (#596).
+        let closed = pill::answer_leaves(closed.as_ref(), false);
+        if unfinished || closed.is_some() {
+            crate::chats::cancel_answer();
+        }
         (
             closed,
-            unfinished,
             dropped,
             had_key && !panel_may_become_key(),
             sheet_ended,
@@ -2803,16 +2833,11 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
     }
-    // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card; an answer
-    // still streaming is cancelled (R-23).
-    if let Some(pill::AnswerLeaves::Closed { thread }) = pill::answer_leaves(closed.as_ref(), false)
-    {
-        crate::chats::cancel_answer();
+    // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card (its stream
+    // stopped above).
+    if let Some(pill::AnswerLeaves::Closed { thread }) = closed {
         let _ = with_history_mut(app, |h| h.card_closed(thread));
         crate::mail_summary::prune(app);
-    }
-    if unfinished {
-        crate::chats::cancel_answer();
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);
@@ -2924,7 +2949,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
                         Some(_) => writing_shown(shared),
                     }
             };
-            let shown = show_card_as(app, card, false, false, None, free) == CardFate::Shown;
+            let shown = show_card_as(app, card, false, false, None, free, || {}) == CardFate::Shown;
             let refused = {
                 let mut shared = lock(app);
                 let mine = shared

@@ -1299,6 +1299,12 @@ impl hyperme_core::tasks::TaskStore for NoTasks {
     ) -> Result<Option<hyperme_core::tasks::Task>, hyperme_core::tasks::TaskError> {
         Ok(None)
     }
+    async fn finished_since(
+        &self,
+        _: i64,
+    ) -> Result<Vec<hyperme_core::tasks::Task>, hyperme_core::tasks::TaskError> {
+        Ok(Vec::new())
+    }
     async fn remove(&self, _: i64) -> Result<(), hyperme_core::tasks::TaskError> {
         Ok(())
     }

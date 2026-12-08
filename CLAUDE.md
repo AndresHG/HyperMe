@@ -76,6 +76,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `specs/560-provider-layer/`: draft spec for one provider layer: every provider on its own API
   (Anthropic Messages, OpenAI Responses, Groq's compatible API), reasoning levels per model, one
   entry per provider, and a default model for tasks with per-task overrides (approved 6 December 2026)
+- `specs/671-test-rig/`: spec for the test rig: a machine runs every step before the owner does
+  (the input seam and replay microphone, the mic-start tool, nightly checks, the budget report);
+  approved by the owner in full, 8 December 2026
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
