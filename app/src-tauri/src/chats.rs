@@ -718,13 +718,20 @@ fn take_when_shown(
 }
 
 /// An update of the answer card, shown only while its answer `mine` still holds the slot,
-/// checked under the lock that shows it (#596).
+/// checked under the lock that shows it (#596). Returns whether `mine` held the slot then: a
+/// card closed or replaced cancels its answer under that lock, while "Open in Chat" takes the
+/// card away and lets the answer stream on.
 fn show_while_held(
     app: &AppHandle,
     card: crate::pill::Card,
     mine: &std::sync::Arc<tokio::sync::Notify>,
-) {
-    crate::runtime::show_answer_update(app, card, || slot().holds(mine));
+) -> bool {
+    let mut held = false;
+    crate::runtime::show_answer_update(app, card, || {
+        held = slot().holds(mine);
+        held
+    });
+    held
 }
 
 /// The answer card closed, or a dictation replaced it: an answer still streaming stops, kept
@@ -868,11 +875,11 @@ async fn stream_into_card(
             kept.set();
             // The card learns its thread at once, so ⌘O opens it rather than the newest (spec
             // 391, R-29). The thread is known before the first word.
-            show_while_held(app, card(AnswerState::Thinking), &cancel);
+            let _ = show_while_held(app, card(AnswerState::Thinking), &cancel);
         },
         |piece| {
             text.push_str(piece);
-            show_while_held(app, card(AnswerState::Streaming(text.clone())), &cancel);
+            let _ = show_while_held(app, card(AnswerState::Streaming(text.clone())), &cancel);
         },
     );
     // Closing the card, or another answer taking the slot, drops this one, which keeps the turn
@@ -902,9 +909,14 @@ async fn stream_into_card(
             return Err(message);
         }
     };
-    // Shown only while this answer holds the slot, then the slot is freed (#596).
-    show_while_held(app, card(state), &cancel);
+    // Shown only while this answer holds the slot, then the slot is freed (#596). A card closed
+    // or replaced just as the answer came has cancelled it: the answer counts as stopped, so ⌘R
+    // never swaps the thread's answer after its card was closed.
+    let held = show_while_held(app, card(state), &cancel);
     slot().done(&cancel);
+    if !held {
+        return Ok(Spoken::Cancelled);
+    }
     // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
     // thread, reads the finished turn.
     crate::home::refresh(app, &format!("chat/{}", shown.load(Ordering::Relaxed)));
@@ -1743,6 +1755,29 @@ mod tests {
                 .is_ok(),
             "the answer before it was cancelled when the card showed"
         );
+    }
+
+    /// #596: the panel's side of the test above. `show_card_as` runs `shown` (the slot's take)
+    /// before its lock is released, and every path that closes or replaces an answer card cancels
+    /// its stream under that lock: no `cancel_answer` after it.
+    #[test]
+    fn the_slot_is_taken_and_cancelled_under_the_panels_lock() {
+        let runtime = include_str!("runtime.rs");
+        let body = |head: &str| {
+            let body = &runtime[runtime.find(head).expect(head)..];
+            &body[..body.find("\n}\n").expect("end of fn")]
+        };
+        let card = body("fn show_card_as(");
+        let unlocked = card.find("\n    };\n").expect("the lock's block ends");
+        assert!(card.find("shown();").expect("shown runs") < unlocked);
+        for head in ["fn show_card_as(", "fn show_when(", "fn hide_as("] {
+            let body = body(head);
+            let unlocked = body.find("\n    };\n").expect("the lock's block ends");
+            assert!(
+                !body[unlocked..].contains("cancel_answer"),
+                "{head} cancels after its lock"
+            );
+        }
     }
 
     /// Review of PR 338: ⌘↵ pastes only into the app the question came from, never with secure
