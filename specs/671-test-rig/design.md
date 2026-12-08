@@ -17,6 +17,7 @@ crates/hyperme-platform/src/trace_store.rs
 crates/hyperme-quality/src/
   replay.rs     gains a device source (--input-delay-ms)
   budgets.rs    the budget report (subcommand `budgets`)
+  micstart.rs   real starts of a real input, numbers only (subcommand `mic-start`, AC-8)
 app/src-tauri/
   Cargo.toml    feature `rig` (off by default; never in a release)
   src/rig.rs    scenario: folders, secret store, microphone, providers, keys  cfg(feature = "rig")
@@ -29,7 +30,8 @@ rig/live-checks.txt, rig/quarantine.txt
 scripts/
   rig-ledger.sh, test-rig-ledger.sh           the ledger and the owner's steps
   budget-nightly.sh, test-budget-nightly.sh   the nightly on the owner's Mac
-  gate-lib.sh                                 what gate-391.sh and rig-live.sh share
+  sample-lib.sh                               footprint, CPU, helper processes (slice 2)
+  gate-lib.sh                                 the focus log's parsing (slice 8a)
   rig-e2e.sh, rig-live.sh, test-rig-guards.sh
 ```
 
@@ -141,7 +143,7 @@ measures it with the marks that exist (`mic start`, `mic play`, `mic started`, `
 | A lock is now held across a backend call that was outside it, or the reverse | The diff keeps each lock's scope; two reviews are told this is the costly failure |
 | The audio callback comes to take the policy lock | It must not: on a real device it would stall the audio thread. On the test clock it deadlocks at once, by design, because buffers are delivered on the test's thread |
 | The error callback's `Weak<Core>` changes and a stream outlives the microphone | A replay test: after the microphone is dropped, the backend holds no stream and no job |
-| `prepare` races a key-down differently | AC-3: a `start` during the launch-time build opens no second stream |
+| `prepare` races a key-down differently | AC-3 covers both orders of a launch-time build and a `start`. A `start` in the middle of the build is not testable on the test clock (3.2); the lock's scope in the diff and the two reviews hold it |
 | Sample conversion moves and changes level | The Pipeline tests are unchanged (AC-9); a replay test compares delivered samples with the clip |
 | The three error kinds are sorted differently from today | `only_lasting_stream_errors_force_a_rebuild` is kept and extended to the third kind |
 
@@ -248,6 +250,27 @@ seam; sees it pass. If the owner chooses a fix that does not recover audio (for 
 "listening" only once audio flows), #645's criterion changes with that choice; the rig reports
 the words heard either way.
 
+### 3.6 Measuring a real headset (AC-8)
+
+The marks that exist do not show the shape of a late start. `perf_taps` holds each press for
+100 ms, so with a start 200 to 450 ms late the stream stops before a buffer arrives; and
+`Pipeline::push` stamps `first sample` on the first callback whatever it holds, so buffers of
+zeros look like a healthy start. Holding longer in the app would open a speech session with the
+room's audio, which a measurement must not do.
+
+Slice 1 therefore adds `hyperme-quality mic-start --starts 20 --hold-ms 1500`: the capture
+policy over the `cpal` backend and nothing else. No engine, no provider, no window, no file of
+audio. For each start it prints, in milliseconds from the call to `start`: `mic play`,
+`mic started`, `first sample`, and the first frame that is not all zeros, which it finds in the
+frames it reads from the event channel, off the audio thread. Nothing in `Pipeline::push`
+changes. From those four numbers the shape follows: `play` returning late is "blocks"; `play`
+returning early and the first sample late is "silent"; the first sample early and the first
+non-zero frame late is "zeros".
+
+The tool needs the microphone permission. If macOS asks for it, that prompt is the owner's to
+answer once (it is why AC-8 is P1 and not M). It is run with the headset connected and again
+with the built-in microphone, in the coordinator's slot.
+
 ## 4. The budget report
 
 ### 4.1 Command and reader
@@ -325,12 +348,16 @@ turns red; it only cannot say why.
 1. Finds the installed app's store: `~/Library/Application Support/HyperMe/history/history.sqlite3`.
    If it is not there, writes "no store" and ends.
 2. If a process is running from `~/Applications/HyperMe.app`, takes its pid and its WebKit
-   helpers (by responsible process, from `gate-lib.sh`) and samples `footprint` once and CPU
+   helpers (by responsible process, from `sample-lib.sh`) and samples `footprint` once and CPU
    time over 60 s. It sends the process nothing.
 3. Runs `hyperme-quality budgets` from a release build of the tool kept outside any worktree
    (`~/Library/Application Support/HyperMe Dev/tools/`, replaced when the coordinator updates
    it), so no build runs at night.
 4. Writes `~/Library/Logs/HyperMe/budgets/<date>.md` and `latest.json`. Keeps 60 days.
+
+`scripts/sample-lib.sh` is the sampling `measure-idle.sh` does today (footprint per process,
+CPU time, the search for helper processes), moved into one file that `measure-idle.sh` and the
+nightly both source. `measure-idle.sh` behaves as before.
 
 It opens nothing and shows nothing. launchd runs a job that was missed while the Mac slept when
 it wakes. `budget-nightly.sh --check` is what the coordinator runs at the start of its day: red
@@ -379,10 +406,14 @@ passes a taste question to him (P3).
   sheet-below, waiting. Slice 4 adds the label shown, hover, and hands-free, each light and dark.
   `HyperRenderTests` already covers Hyper's own states at 72 and 96 pt.
 - `HYPER_RENDER_OUT` is set in CI and the folder uploaded as the run's sheet.
-- The count: all renders run inside a few XCTest methods, and XCTest reports methods, not
-  renders. The tests already print a line per suite; they print "renders compared: N". A job
-  step compares N with the number of files in `Tests/HyperReferences/`. Deleting a case without
-  deleting its references fails the step; deleting both shows in the pull request's diff.
+- Which renders ran: all renders run inside a few XCTest methods, and XCTest reports methods,
+  not renders. A count would not do either: four of Hyper's cases (`sameAs`) compare against
+  another case's file, so today 124 renders compare against 108 files, and cases could be
+  deleted while a count against the files still passed. Instead each render prints one line,
+  its own name and the reference it compared with, and a job step checks two things: every
+  file in `Tests/HyperReferences/` was compared by at least one render, and the list of render
+  names equals `Tests/HyperReferences/renders.txt`, a list kept in the repository. Deleting a
+  case then needs an edit to that list, which the pull request shows.
 - In recording mode every comparison is skipped (the tests `continue` after writing). The
   comparison job fails at once when `HYPER_RECORD` is set.
 - What off-screen renders cannot show (the window's shadow, the label panel's place, the pill
@@ -511,7 +542,8 @@ said yes.
 
 - **Guard:** the script and the helper that posts gestures stop unless on a hosted runner
   (AC-27). `gate-391.sh` is not given a scripted mode.
-- **Shared with the gate:** `scripts/gate-lib.sh` holds what `gate-391.sh` does today to find
+- **Shared with the gate:** sampling comes from `scripts/sample-lib.sh` (slice 2), which
+  `gate-391.sh` now sources too. `scripts/gate-lib.sh` holds what `gate-391.sh` does today to find
   the copy's helper processes, sample `footprint` and CPU time, and parse the focus log.
   `gate-391.sh` sources it and behaves as before; its own test of that is its report on the
   same log before and after the move.
@@ -540,30 +572,42 @@ said yes.
 ### 10.1 Tags
 
 ```
-- **AC-9** Every test of `microphone.rs` ... `[check: the existing microphone tests]`
+- **AC-9** Every test of `microphone.rs` ... `[check: microphone::*]`
+- **AC-6** ... `[check: release_build::no_rig_in_a_release]` `[job: release tree]`
+- **AC-25** ... `[record: docs/results/<date>-rig-probe.md]`
 - **AC-7** ... `[needs his Mac: M]`
 - **AC-8** ... `[needs a person: P1, the headset connected for one unattended run]`
 ```
 
-A tag may add `pins #<issue>`: the check passes today by stating a known fault.
+| Tag | Passed when |
+| --- | --- |
+| `check: a, b` | every named test passed (10.2). `a::*` means every test under that path, and at least one |
+| `check: a, pins #n` | the same, and the line reads "pins a known fault #n" instead of "passed" |
+| `job: <step>` | a step of that exact name succeeded in a CI run for the commit (`gh run view --json jobs`) |
+| `record: <file>` | a file matching the path exists under `docs/results/`; for evidence taken once |
+| `needs a person: Pn` | never by the ledger; the code must be on the closed list of `spec.md` section 6 |
+| `needs his Mac: M` | never by the ledger |
+
+A criterion may carry several tags; all must pass. A tag is a name, never a phrase.
 
 ### 10.2 Reports and matching
 
 Reports for a commit are gathered in one folder: CI jobs upload theirs as artifacts, and a local
-run writes to `target/rig-reports/`. Each report is one of:
+run writes to `target/rig-reports/`. Each report gives tests a full name:
 
-- Rust: the test list with results, from nextest's JUnit file when the build-speed work has
-  brought nextest in, and until then from `cargo test`'s own lines (`test <path> ... ok`), which
-  carry the full module path;
-- Swift: `swift test`'s lines per method, plus the "renders compared" line;
-- Playwright and WebdriverIO: their JSON reports, which carry step names and annotations;
-- the live job's check list with a result per line.
+| Report | Full name of a test |
+| --- | --- |
+| Rust unit tests (`cargo test`, or nextest's JUnit file once the build-speed work brings nextest in) | the crate, then the module path as printed, with any `tests` segment dropped: `hyperme_platform::microphone::replay::late_start_first_words` |
+| Rust integration tests | the crate, then the test file's name, taken from the "Running tests/<file>.rs" line, then the test: `hyperme_quality::budgets::numbers_match_the_table` |
+| Swift (`swift test`) | `Class::method` |
+| Playwright and WebdriverIO (their JSON reports, which also carry step names and annotations) | the suite's short name, then the test's own id given in its title: `e2e::home_opens_once` |
+| Shell test scripts | the script's path, then the case: each script prints `ok <case>` or `not ok <case>` per case. A tag that names only the script means every case |
+| The live job | `live::<name>`, from `rig/live-checks.txt`, with a result per line |
 
-Matching: a check's name matches a test when it equals the test's full path or a suffix of it
+Matching: a check's name matches a test when it equals the test's full name or a suffix of it
 that starts at a `::`. It must match exactly one test across all reports of the commit. No match
-is "not run"; two or more is "failed", with both paths shown. A check that ran on several
-runners passed only if it passed on each. A phrase such as "the existing microphone tests" is
-not a name: such tags name a module path, and every test under it must pass.
+is "not run"; two or more is "failed", with both names shown. A check that ran on several
+runners passed only if it passed on each.
 
 `scripts/rig-ledger.sh specs/<n>-<slug>` prints:
 
@@ -663,12 +707,12 @@ nothing about age.
 | --- | --- | --- |
 | 2 | `crates/hyperme-platform/src/microphone/` unit tests; `crates/hyperme-quality/tests/replay.rs` | AC-1 to AC-5, AC-9, AC-10 |
 | 1 | `app/src-tauri/tests/release_build.rs`; the tree step in CI | AC-6 |
-| his Mac | `HYPERME_PERF_TAPS` runs in the coordinator's slot | AC-7, AC-8, AC-11 |
+| his Mac | `HYPERME_PERF_TAPS` (AC-7), `hyperme-quality mic-start` (AC-8), one read of 30 days (AC-11), in the coordinator's slot | AC-7, AC-8, AC-11 |
 | 7 | `crates/hyperme-quality/tests/budgets.rs`; `scripts/test-budget-nightly.sh` (Mac job) | AC-12 to AC-17 |
 | 1 | `crates/hyperme-core/tests/trace.rs`; `tests/budgets.rs` | AC-18 |
-| gate | `scripts/test-rig-ledger.sh`, `scripts/test-rig-guards.sh` | AC-19 to AC-21, AC-27 |
+| gate | `scripts/test-rig-ledger.sh` | AC-19 to AC-21 |
 | 4 | job `pages-look`; `BubbleRenderTests`; the "approve images" job | AC-22 to AC-24 |
 | probe | the probe workflow and its results file | AC-25 |
-| 5 | `app/src-tauri` rig tests; `app/e2e/` | AC-26, AC-28 |
-| 6 | `scripts/rig-live.sh`, `rig/live-checks.txt` | AC-29 to AC-33 |
+| 5 | `app/src-tauri` rig tests; `app/e2e/`; `scripts/test-rig-guards.sh` | AC-26, AC-27, AC-28 |
+| 6 | `scripts/rig-live.sh`, `rig/live-checks.txt`; `scripts/test-rig-guards.sh` | AC-27, AC-29 to AC-33 |
 | all | the no-key CI; the `scripts` job | AC-34, AC-35 |

@@ -111,8 +111,11 @@ the probe (slice 5) to say what a runner allows. Layer 7 needs nothing new in th
   tracking issue that names checks and holds numbers only. The nightly report on the owner's Mac
   writes local files only.
 - **R-5** On the owner's Mac the rig shall open no window, play no sound, post no key or mouse
-  event and start no copy of the app. Layers 1 to 4 and 7 meet this by construction. Everything
-  that starts a rig build or posts input refuses to run unless it is on a GitHub-hosted runner.
+  event and start no copy of the app, with one stated exception: the unattended runs coded M
+  (section 6), which the coordinator starts in the slot it already manages. Such a run opens no
+  window; a run that sends the app its own key presses shows the recording pill while it lasts.
+  Layers 1 to 4 and 7 meet the rule by construction. Everything that starts a rig build or posts
+  input refuses to run unless it is on a GitHub-hosted runner.
 - **R-6** The rig shall never stop, replace or write to the owner's installed app or its data. The
   budget report opens his trace store read-only, through a reader that cannot write.
 - **R-7** A release build shall contain no rig code: the features `rig` and `replay` are off, and
@@ -344,10 +347,14 @@ Device models, with numbers from our own measurements:
 
 Which of the three shapes a real headset has is not known. #645's own second criterion asks only
 for key-down times before and after, not for the shape. This spec therefore asks for it (AC-8):
-one unattended run with a real Bluetooth headset connected, recording the marks `mic play`,
-`mic started` and `first sample`. Until that file exists, every test of a late start runs all
-three shapes. A model is only as true as the measurement behind it, which is why a real headset
-stays P1 even after the fix.
+one unattended run with a real Bluetooth headset connected. The marks that exist cannot tell
+the shapes apart by themselves: the app's own timed key presses last 100 ms, shorter than a late
+start, and `first sample` is stamped on the first buffer whatever it holds, so buffers of zeros
+look like a healthy start. The run therefore holds each start for at least 1.5 s and adds the
+time of the first buffer that is not all zeros, read from the frames outside the audio thread
+(`design.md` 3.6). Until that file exists, every test of a late start runs all three shapes. A
+model is only as true as the measurement behind it, which is why a real headset stays P1 even
+after the fix.
 
 Assertions:
 
@@ -365,8 +372,10 @@ Assertions:
   launch, `start` opens no stream and reads no device list, the lost lead is at most 55 ms (the
   device's 45 ms plus one 10 ms buffer), and the first frame is sent at most 20 ms after the
   first sample. Without a prepared stream the same start pays for the build: the lost lead is
-  the device's 95 ms to open plus 45 ms to start. A key-down that arrives while the launch-time
-  build is still running opens no second stream.
+  the device's 95 ms to open plus 45 ms to start. A launch-time build and a key-down open one
+  stream between them, whichever comes first. That a key-down arriving in the middle of the
+  build waits for it is held by the policy's lock and by the slice's two reviews: the test
+  clock runs one thing at a time and cannot show it, and no test claims to.
 
   This is a check of logic on a made-up clock, with our measured costs charged to the calls that
   have them. It fails when a change puts a build, a device list or a wait back on key-down. It
@@ -435,8 +444,10 @@ outcomes and counts only.
   artifacts; the thread commits them to its pull request.
 - **The bubble:** the harness that is already here (`OffscreenRender.swift`, `CARenderer`). New:
   renders for the label and for hover and hands-free as the bubble shows them; the renders kept
-  as one sheet; a count that fails the job when fewer renders were compared than there are
-  reference files; and a comparison job that fails if it is run in recording mode.
+  as one sheet; a step that fails the job when a reference file was compared by no render or
+  when the list of renders differs from the list kept beside the references (a plain count would
+  not do: some of Hyper's cases compare against another case's file); and a comparison job that
+  fails if it is run in recording mode.
   `swift-snapshot-testing` (MIT) was looked at and not taken: it draws a view through
   `cacheDisplay`, which would flatten Hyper's perspective as `CALayer.render` does, and its own
   tests skip their view images on GitHub's runners.
@@ -495,9 +506,11 @@ the owner's Mac by a flag.
 
 ### 7.7 The verifier and the owner's steps
 
-- **Tags.** In a spec, each criterion ends with one tag: `[check: <name>]`, naming a test, a
-  suite or a job; or `[needs a person: P<n>]`; or `[needs his Mac: M]`. Tests keep citing their
-  `AC-n`, as now.
+- **Tags.** In a spec, each criterion ends with its tags: `[check: <names>]`, tests by name;
+  `[job: <step>]`, a named step of a CI job; `[record: <file>]`, a results file that must
+  exist, for evidence taken once; `[needs a person: P<n>]`; `[needs his Mac: M]`. A tag is a
+  name the ledger can look up, never a phrase (`design.md` 10.1 and 10.2 say how names are
+  formed). Tests keep citing their `AC-n`, as now.
 - **The ledger.** `scripts/rig-ledger.sh <spec folder>` reads the tags and the test reports for
   the current commit and prints one line per criterion: passed, failed, not run, pins a known
   fault, needs a person, or needs his Mac, with the test's full name and the run. A name must
@@ -525,41 +538,45 @@ Each names its check. The names are the tests the slices will write.
 
 - **AC-1** With each `bluetooth` shape at 300 ms and `name-first`, word 1 reaches the engine for
   less than half its length; with `name-at-once`, for none of it. The ledger marks this test as
-  pinning #645. `[check: replay::late_start_first_words]`
+  pinning #645. `[check: replay::late_start_first_words, pins #645]`
 - **AC-2** With `built-in` and a prepared stream: `start` opens no stream and reads no device
   list; the lost lead is at most 55 ms; the first frame is sent at most 20 ms after the first
   sample. `[check: replay::a_prepared_start_adds_one_buffer_at_most]`
 - **AC-3** With `built-in` and no prepared stream, `start` opens exactly one stream and the lost
-  lead is 140 ms within one buffer. A `start` that arrives while the launch-time build is running
-  opens no second stream. `[check: replay::an_unprepared_start_pays_for_the_build,
-  replay::a_key_down_during_prepare_reuses_it]`
+  lead is 140 ms within one buffer. A launch-time build and a `start` open one stream between them,
+  in either order. (A `start` in the middle of the build is held by the lock and the reviews, not
+  by a test.) `[check: replay::an_unprepared_start_pays_for_the_build,
+  replay::prepare_and_start_open_one_stream]`
 - **AC-4** With `gap`, the engine gets the words before and after the gap, each once. With
   `switch`, capture goes on from the second device after at least one failed try, and no word
   that starts more than 300 ms after the first device went away is cut.
   `[check: replay::a_gap_keeps_both_sides, replay::a_lost_device_hands_over]`
-- **AC-5** The replay suite runs in under 10 s on a made-up clock, with no sleep, no thread of
-  its own, no device and no network, on Linux and macOS, and two runs deliver the same samples in
-  the same order. `[check: replay::runs_are_identical; the suite's time in the job log]`
+- **AC-5** The replay suite runs in under 10 s on a made-up clock, with no sleep, no thread of its
+  own, no device and no network, on Linux and macOS, and two runs deliver the same samples in the
+  same order. `[check: replay::runs_are_identical]` `[job: replay suite under 10 s]`
 - **AC-6** The release build's feature tree (`cargo tree -p hyperme-app -e features` with the
-  release features) names neither `replay` nor `rig`, the release scripts do not pass them, and
-  the release binary holds no symbol from the replay or rig modules.
-  `[check: release_build::no_rig_in_a_release; the tree step in CI]`
+  release features) names neither `replay` nor `rig`, the release scripts do not pass them, and the
+  release binary holds no symbol from the replay or rig modules. The symbol check first finds a
+  symbol it knows is there, so a stripped binary cannot pass it. `[check:
+  release_build::no_rig_in_a_release]` `[job: release tree]`
 - **AC-7** On the owner's Mac with the built-in microphone, key-down marks from the commit before
   slice 1 and from slice 1, taken in turns in one sitting (`HYPERME_PERF_TAPS=20`, three rounds
-  each), have medians of `first sample` within 5 ms of each other; the load average is recorded.
-  `[needs his Mac: M]`
-- **AC-8** A results file holds the marks `mic play`, `mic started` and `first sample` for at
-  least 20 key-downs with a real Bluetooth headset as the input, and says which start shape it
-  shows. The `bluetooth` model cites it. Until it exists, AC-1 and its successor run all three
-  shapes. `[needs a person: P1, the headset connected for one unattended run]`
+  each), have medians of `first sample` less `press` within 5 ms of each other; the load average is
+  recorded. `[needs his Mac: M]`
+- **AC-8** A results file holds, for at least 20 starts with a real Bluetooth headset as the input,
+  each held for at least 1.5 s: the times of `mic play`, `mic started`, `first sample` and the
+  first buffer that is not all zeros, all from the start. It says which start shape they show.
+  Nothing is sent to a provider and no audio is kept. The `bluetooth` model cites the file. Until
+  it exists, AC-1 and its successor run all three shapes. `[needs a person: P1, the headset
+  connected for one unattended run, and one microphone prompt for the tool if macOS asks]`
 - **AC-9** Every test of `microphone.rs` that passes before slice 1 passes after it, unchanged in
-  what it asserts. `[check: the existing microphone tests]`
+  what it asserts. `[check: microphone::*]`
 
 **Slice 1b, through the quality harness**
 
 - **AC-10** `hyperme-quality run --input-delay-ms 300` with stand-in providers sends the engine
-  each sample's audio less its first 300 ms, within one frame. Without the option the frames
-  sent are those sent today. `[check: quality replay::an_input_delay_cuts_the_lead]`
+  each sample's audio less its first 300 ms, within one frame. Without the option the frames sent
+  are those sent today. `[check: replay::an_input_delay_cuts_the_lead]`
 
 **Slice 2, the budget report**
 
@@ -578,8 +595,9 @@ Each names its check. The names are the tests the slices will write.
   names contains none of them. `[check: budgets::numbers_only]`
 - **AC-16** The command cannot write: on a store that holds traces older than every retention
   window and traces whose history item is gone, the main file's bytes and the row counts of both
-  tables are unchanged after a run, both while another connection holds the store open for
-  writing and when none does. `[check: budgets::reads_without_writing]`
+  tables are unchanged after a run, both while another connection holds the store open for writing
+  (and writes nothing during the run, so a checkpoint of its own cannot change the file) and when
+  none does. `[check: budgets::reads_without_writing]`
 - **AC-17** The nightly script, given a stand-in store, writes the report and `latest.json` in
   under 10 s, starts no process but the report and the samplers, and its check of `latest.json`
   is red for a red result and for one older than 36 hours. Run in the Mac job.
@@ -602,43 +620,49 @@ Each names its check. The names are the tests the slices will write.
   out, into "not ready" with a reason, every step whose test failed, did not run, or ran on
   another commit. `[check: scripts/test-rig-ledger.sh]`
 - **AC-21** A `spec.md` added to the repository after slice 3 merges fails the check when a
-  criterion has no tag. Specs added before are not checked.
-  `[check: scripts/test-rig-ledger.sh; the CI step that runs it]`
+  criterion has no tag. Specs added before are not checked. `[check: scripts/test-rig-ledger.sh]`
+  `[job: spec tags]`
 
 **Slice 4, the look on the runner**
 
-- **AC-22** A job on `macos-26` compares every approved page image and fails on a difference
-  above the threshold that is already set (0.2% of pixels). `[check: the pages-look job]`
+- **AC-22** A job on `macos-26` compares every approved page image and fails on a difference above
+  the threshold that is already set (0.2% of pixels). `[job: pages-look]`
 - **AC-23** The "approve images" job, run on a branch, produces new page and bubble images and a
   side-by-side sheet as artifacts and commits nothing. Every run of the look jobs uploads its
-  sheet. `[check: one recorded run of each, linked in the pull request]`
+  sheet. `[record: docs/results/<date>-look-on-runner.md, which links one run of each job]`
 - **AC-24** The bubble's renders cover: rest, listening, working, done, error, the sheet open to
-  two sides, the waiting mark, the label shown, hover, and hands-free. The job fails when the
-  number of renders compared is below the number of reference files, and when the comparison is
-  run with recording on. `[check: BubbleRenderTests; the count step in the job]`
+  two sides, the waiting mark, the label shown, hover, and hands-free. Each render prints its name
+  and the reference it was compared with. The job fails when a reference file was compared by no
+  render, when the list of renders differs from the list kept beside the references, and when the
+  comparison is run with recording on. `[check: BubbleRenderTests::*, HyperRenderTests::*]` `[job:
+  bubble references]`
 
 **Slice 5, the probe**
 
 - **AC-25** `docs/results/` holds the probe's answers, yes, no or partly with the evidence, for
-  each question of `design.md` section 8, from a run on `macos-26`.
-  `[check: the results file has an answer for each question]`
+  each question of `design.md` section 8, from a run on `macos-26`. `[record:
+  docs/results/<date>-rig-probe.md]`
 
 **Slices 6 to 8, the rig build, end to end, the live job**
+
+AC-27 belongs to each of the three: every slice that adds an entry point adds its case to
+`scripts/test-rig-guards.sh`.
 
 - **AC-26** A rig build started with a scenario writes only under the scenario's folders: after
   a run, `HyperMe` and `HyperMe Dev` under Application Support and `HyperMe` under Logs are
   unchanged, and the secret store in use counted no read of the keychain. A scenario whose
   folder is, or is inside, one of those is refused. `[check: rig::a_scenario_is_sealed,
   rig::a_real_folder_is_refused]`
-- **AC-27** `scripts/rig-e2e.sh`, `scripts/rig-live.sh`, the helper that posts gestures, and a
-  rig build given a scenario each stop with a message and start nothing unless
-  `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`.
-  `[check: scripts/test-rig-guards.sh; rig::a_scenario_needs_a_hosted_runner]`
+- **AC-27** `scripts/rig-e2e.sh`, `scripts/rig-live.sh`, the helper that posts gestures, and a rig
+  build given a scenario each stop with a message and start nothing unless `GITHUB_ACTIONS` is
+  `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. `[check: scripts/test-rig-guards.sh,
+  rig::a_scenario_needs_a_hosted_runner]`
 - **AC-28** The end-to-end suite opens Home, changes a setting and finds it in the scenario's
   config file, runs a scripted dictation and finds it in History, and opens and closes Home twice
-  with one window each time. `[check: the e2e suite]`
-- **AC-29** The live job's list of checks is in the repository; a run in which any did not run,
-  or with fewer than 20 scripted dictations traced, is red. `[check: the count step in the job]`
+  with one window each time. `[check: e2e::home_opens_once, e2e::a_setting_reaches_the_config,
+  e2e::a_dictation_reaches_history]`
+- **AC-29** The live job's list of checks is in the repository; a run in which any did not run, or
+  with fewer than 20 scripted dictations traced, is red. `[job: live checks counted]`
 - **AC-30** In the live job the fixture app is in front and holds its selection after each of:
   the bubble shown, a click on it, the quick sheet opened and closed, a dictation, a card shown
   and dismissed. The dictated text is in the fixture's field, the clipboard holds what it held
@@ -647,17 +671,18 @@ Each names its check. The names are the tests the slices will write.
 - **AC-31** Window captures of the bubble, the pill and one card match approved images made on
   the runner. `[check: live::native_look]`
 - **AC-32** A red nightly run opens one tracking issue or adds to the open one, with check names
-  and numbers only; the next green run closes it.
-  `[check: one recorded red run and one green run, linked in the pull request]`
-- **AC-33** The live job has no schedule until the owner's yes is written into section 12.
-  `[needs a person: the owner's yes, Q-1]`
+  and numbers only; the next green run closes it. `[record: docs/results/<date>-rig-live.md, which
+  links one red run and one green run]`
+- **AC-33** The live workflow has no schedule while section 12 of this spec records no yes from the
+  owner to Q-1. `[check: scripts/test-rig-guards.sh]`
 
 **The rules, in every slice**
 
-- **AC-34** No test added by this spec opens a network connection beyond localhost or reads a
-  key. `[check: the existing no-key CI; each slice's review]`
-- **AC-35** The repository tracks no audio file (`.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg`,
-  `.aiff`, `.caf`); it tracks none today. `[check: a step in the scripts job]`
+- **AC-34** No test added by this spec reads a key, and none opens a network connection beyond
+  localhost. The first is held by the job; the second by each slice's review, which is told to
+  look for it. `[job: tests without keys]`
+- **AC-35** The repository tracks no audio file (`.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg`, `.aiff`,
+  `.caf`); it tracks none today. `[job: no audio files]`
 
 ## 9. Costs
 
@@ -807,9 +832,9 @@ It is three months later and the rig failed. Why?
    only with the days shown.
 3. **The nightly job was red for reasons that were not the app's.** One tracking issue, not one
    per night (R-30); the quarantine rule (R-10).
-4. **A check silently stopped running and everything stayed green.** R-8: a count step in each
-   job (AC-24, AC-29), "not run" in the ledger (AC-19), "not measured" in the report (AC-14), a
-   stale report counted as red (AC-17).
+4. **A check silently stopped running and everything stayed green.** R-8: a step in each job
+   that holds what ran against a list (AC-24, AC-29), "not run" in the ledger (AC-19), "not
+   measured" in the report (AC-14), a stale report counted as red (AC-17).
 5. **The report damaged his store.** A reader that cannot write (R-18), tested on old rows
    (AC-16).
 6. **A test could not fail.** Costs are charged on the made-up clock (AC-2, AC-3); the
@@ -858,7 +883,7 @@ Their findings and what was done, in the order they gave them.
 | 10 | Where AC-13's test runs was unsaid | Accepted. AC-17: in the Mac job |
 | 11 | Requirements without criteria; AC-27 in no slice; slice 2b's criterion; `release_build.rs` | Accepted. AC-23 (sheets), AC-32 (tracking issue), AC-35 (no audio), AC-20 (count and minutes); the rules' criteria apply to every slice; section 7.1 says `app/src-tauri/src` |
 | 12 | Slice 6 depended on slice 1, which waits with #645 | Accepted. Section 7.1 and `tasks.md`: slice 1 can start on approval; slice 6 no longer needs it |
-| 13 | XCTest reports methods, not renders; a count against the cases passes when a case is deleted | Accepted. AC-24: the count is against the reference files |
+| 13 | XCTest reports methods, not renders; a count against the cases passes when a case is deleted | Accepted. AC-24, tightened again by the confirmation pass |
 | 14 | A pinned fault shows as "passed" | Accepted. The ledger's "pins a known fault" line; the test keeps its name through the fix |
 
 ### Critic pass: REVISE, eight blockers
@@ -884,8 +909,30 @@ Their findings and what was done, in the order they gave them.
 | 17 | The reason for making images on the runner was contradicted by the bubble's references | Accepted. D-5 and section 7.5: compare first, remake only if needed |
 | 18 | Smaller gaps: R-4 and the issue; the quarantine rule; the runner label | Accepted. R-4, R-10, `macos-26` pinned |
 
-Not changed: nothing was rejected. Not verified by either pass, and left to the slices: how
-closely the runner's WebKit matches the owner's Mac (slice 4), SQLite's read-only behaviour on a
-store in use (AC-16 tests it), and everything the probe asks.
+Not changed: nothing was rejected.
 
-A confirmation pass on the revised text is recorded below when it has run.
+### Confirmation pass: FIX FIRST, three blockers
+
+A third reviewer in a clean context read the revision (ed613ed) against the code. It confirmed
+the answers to B1 to B3, the description of the gate, the CI steps and the counts of images, and
+that the three files agree on criteria and cross-references. It found:
+
+| # | Finding | Answer |
+| --- | --- | --- |
+| 1 | A count of renders against reference files passes with cases deleted: four of Hyper's cases compare against another case's file (124 renders, 108 files) | Accepted. AC-24, section 7.5, `design.md` 5.3: every reference must be compared, and the list of renders is held against a list kept beside the references |
+| 2 | AC-8's marks cannot tell the shapes apart: the timed presses last 100 ms, and `first sample` is stamped on a buffer of zeros too | Accepted. AC-8, section 7.2, `design.md` 3.6: starts held 1.5 s by a tool that drives the capture code alone, and the first buffer that is not all zeros |
+| 3 | AC-27 covers scripts that slices 7 and 8 add, but only slice 6 owned it | Accepted. AC-27 is a criterion of slices 6, 7 and 8a; each adds its case to the guard test |
+| 4 | The nightly of slice 2 borrowed helpers from a file slice 8 creates | Accepted. `design.md` 4.5 and `tasks.md`: slice 2 creates `scripts/sample-lib.sh` from `measure-idle.sh`'s sampling; slice 8a's `gate-lib.sh` holds only the focus log |
+| 5 | R-5 said no copy of the app starts on his Mac, and the M runs start one | Accepted. R-5 names the exception and says the pill shows |
+| 6 | AC-1's tag did not say it pins #645 | Accepted |
+| 7 | `cargo test` prints no file name for integration tests and adds `tests::` for unit tests; shell tests had no report | Accepted. `design.md` 10.2 defines the names |
+| 8 | Several of this spec's own tags were phrases, and AC-33's reason was not on the closed list | Accepted. Tags are `check`, `job` or `record`; AC-33 is a test |
+| 9 | A key-down in the middle of the launch-time build cannot be shown on a clock that runs one thing at a time | Accepted. AC-3 and section 7.2 say so; the test covers both orders, the lock and the reviews hold the rest |
+| 10 | AC-7 compared absolute times | Accepted: `first sample` less `press` |
+| 11 | A stripped binary would pass the symbol check | Accepted. AC-6 |
+| 12 | Another connection's checkpoint can change the file's bytes | Accepted. AC-16 |
+| 13 | `tasks.md` disagreed with itself on which steps wait for Q-2 | Accepted |
+
+Not verified by any pass, and left to the slices: how closely the runner's WebKit matches the
+owner's Mac (slice 4), SQLite's read-only behaviour on a store whose `-shm` file is missing
+(AC-16 tests it), the count of the 49 rows in section 6, and everything the probe asks.

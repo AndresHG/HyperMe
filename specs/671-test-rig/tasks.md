@@ -18,8 +18,8 @@ starting with the late microphone start (#645).
 | 4 | The look on the runner: page images compared on a Mac, the "approve images" job, the bubble's missing renders and the count | M | nothing | AC-22 to AC-24 | one, and the design gate on any new image |
 | 5 | The probe of a hosted Mac runner | S | nothing | AC-25 | one |
 | 6 | The rig build: scenario, sealed folders, scripted providers and keys, the guards | M | 5 | AC-26, AC-27, AC-6 again | two (it touches `runtime::wire`) |
-| 7 | End to end with the embedded driver | M | 5, 6 | AC-28 | one |
-| 8 | The nightly live job: fixture app, scripted gestures, focus, paste, native look, idle | L, in two pull requests | 5, 6; the owner's yes to Q-1 for the schedule | AC-29 to AC-33 | two (it posts input to other apps) |
+| 7 | End to end with the embedded driver | M | 5, 6 | AC-28, AC-27 for its script | one |
+| 8 | The nightly live job: fixture app, scripted gestures, focus, paste, native look, idle | L, in two pull requests | 5, 6; the owner's yes to Q-1 for the schedule | AC-29 to AC-33, AC-27 for its scripts | two (it posts input to other apps) |
 
 ## Who may run beside whom
 
@@ -33,10 +33,12 @@ one slice edits, and how that is handled:
 | `crates/hyperme-platform/src/trace_store.rs` | 2, 2b | 2 before 2b |
 | `.github/workflows/` | 1 and 6 (the tree step), 3 (one step), 4 (two jobs), 5 (one workflow), 7, 8 | each change agreed with the build-speed thread, which owns those files; new workflows are new files |
 | `app/src-tauri/tests/release_build.rs` | 1, 6 | 1 adds the test, 6 extends it |
-| `scripts/gate-391.sh` | 8a | only to source `gate-lib.sh`; no change in what it does |
+| `scripts/gate-391.sh` | 8a | only to source `sample-lib.sh` and `gate-lib.sh`; no change in what it does |
+| `scripts/measure-idle.sh` | 2 | only to source `sample-lib.sh`; no change in what it does |
+| `scripts/test-rig-guards.sh` | 6, 7, 8a | 6 creates it; 7 and 8a each add the case for the entry point they add |
 
-Slices 1, 2, 3, 4 and 5 can start together once the spec is approved; 2's third step waits for
-Q-2.
+Slices 1, 2, 3, 4 and 5 can start together once the spec is approved; 2's third and last
+steps wait for Q-2.
 
 ## Slice 1: the replay microphone (M)
 
@@ -46,7 +48,8 @@ approved; it does not wait for #645's own design.
 **Files:** `crates/hyperme-platform/src/microphone.rs` becomes `microphone/{mod,backend,cpal,
 replay,clips}.rs`; `crates/hyperme-platform/Cargo.toml` (feature `replay`);
 `crates/hyperme-quality/src/replay.rs` and `tests/replay.rs` (a device source for the
-engine-level test); `app/src-tauri/tests/release_build.rs`; the tree step in CI.
+engine-level test), `src/micstart.rs` and one subcommand arm in `main.rs`;
+`app/src-tauri/tests/release_build.rs`; the tree step in CI.
 
 **Steps, tests first:**
 1. The replay backend, the test clock, the clips and the detector, with their own tests: the
@@ -61,10 +64,12 @@ engine-level test); `app/src-tauri/tests/release_build.rs`; the tree step in CI.
 6. In the coordinator's slot on the owner's Mac, unattended: `HYPERME_PERF_TAPS=20`, three
    rounds on the commit before and three on this one, in turns, numbers to `docs/results/`.
    AC-7. This run is also #645's "before".
-7. With a Bluetooth headset connected, the same marks for at least 20 key-downs; the results
-   file says which shape it shows and the model cites it. AC-8. This one needs the owner to
-   connect the headset; it can land after the slice's pull request, and until it does every
-   test runs all three shapes.
+7. `hyperme-quality mic-start` (`design.md` 3.6): the capture code alone, starts held 1.5 s,
+   the three marks and the first frame that is not all zeros, numbers only. With a Bluetooth
+   headset connected, at least 20 starts; the results file says which shape they show and the
+   model cites it. AC-8. This one needs the owner to connect the headset, and to answer one
+   microphone prompt if macOS asks; it can land after the slice's pull request, and until it
+   does every test runs all three shapes.
 
 **Not in this slice:** any change of behaviour with a real device; any change to the engine,
 the `Microphone` trait or `app/src-tauri/src`; the kind of input (slice 2b).
@@ -91,6 +96,7 @@ cents, his yes with the count).
 `crates/hyperme-platform/src/trace_store.rs` (the queries become functions over a connection;
 `TraceReader::open_read_only`); `scripts/measure-commands.sh`, `scripts/measure-questions.sh`,
 `scripts/measure-voice-edits.sh` (become callers where the report now holds their query);
+`scripts/sample-lib.sh` (the sampling of `measure-idle.sh`, which now sources it);
 `scripts/budget-nightly.sh`, `scripts/test-budget-nightly.sh`; a short section in
 `docs/CLEANUP.md` or a new `docs/BUDGETS.md` on how the nightly is installed.
 
@@ -123,7 +129,8 @@ kind. AC-18. Two reviews.
 assertions); `specs/README.md` (the tags and the step-block format); `CONTRIBUTING.md` (one
 paragraph). The verifier's agent file belongs to #670 and is changed there.
 
-**Steps, tests first:** a made-up spec and made-up reports from two runners (AC-19); the steps
+**Steps, tests first:** a made-up spec and made-up reports of each kind `design.md` 10.2 lists,
+from two runners (AC-19); the steps
 from a made-up Playwright report, with a failed test, a test that did not run and a test from
 another commit (AC-20); the script; the check that specs added from now on are tagged (AC-21);
 then this spec's own criteria are the first real ledger.
@@ -134,9 +141,10 @@ handed to the owner that no machine ran.
 ## Slice 4: the look on the runner (M)
 
 **Files:** `.github/workflows/` (the `pages-look` job and the "approve images" workflow);
-`crates/hyperme-platform/swift/HyperMeBubble/Tests/` (three new states, the "renders compared"
-line, references for the new states made on the runner); a small script that builds the
-side-by-side sheet. `app/ui-tests/approved/` changes only if the first comparison fails.
+`crates/hyperme-platform/swift/HyperMeBubble/Tests/` (three new states, a line per render,
+`HyperReferences/renders.txt`, references for the new states made on the runner); a small
+script that builds the side-by-side sheet. `app/ui-tests/approved/` changes only if the first
+comparison fails.
 
 **Steps:**
 1. The `pages-look` job on `macos-26`, comparing the 112 images as they are. AC-22. Its first
@@ -144,8 +152,8 @@ side-by-side sheet. `app/ui-tests/approved/` changes only if the first compariso
 2. The "approve images" job and the sheet. AC-23. If step 1 failed, this job makes the page
    images again and the design gate reads the sheet: no change a person can see, or the sheet
    goes to the owner once (P3).
-3. The bubble's three new states, the count against the reference files, the refusal to
-   compare with recording on. AC-24.
+3. The bubble's three new states, the step that holds every reference and the list of
+   renders, the refusal to compare with recording on. AC-24.
 
 ## Slice 5: the probe (S)
 
@@ -165,7 +173,8 @@ runner minutes in `spec.md` section 9 with measured ones.
 use, `app/src-tauri/tests/release_build.rs`, `scripts/test-rig-guards.sh`.
 
 **Tests first:** a scenario is sealed, and a real folder is refused (AC-26); a scenario is
-refused off a hosted runner (AC-27); the release build holds no rig feature or symbol (AC-6).
+refused off a hosted runner (AC-27, which creates `test-rig-guards.sh`); the release build
+holds no rig feature or symbol (AC-6).
 
 Does not need slice 1: until the replay backend has merged, a scenario's microphone can only be
 the system's.
@@ -181,18 +190,20 @@ config and the capability file), `app/web/vite.config.ts` (the rig-only import),
 CI job. `deny.toml` changes only with the owner's yes to a licence, and none is expected.
 
 Built only if the probe says the driver builds on our toolchain, passes the licence check and
-reaches Home. Covers what the probe found reachable. AC-28.
+reaches Home. Covers what the probe found reachable. AC-28; `rig-e2e.sh`'s case in the guard
+test, AC-27.
 
 ## Slice 8: the nightly live job (L)
 
 **8a, focus and paste:** `rig/fixture/`, `scripts/gate-lib.sh` (and `gate-391.sh` sourcing
 it), `scripts/rig-live.sh`, the gesture helper, `rig/live-checks.txt`, `rig/quarantine.txt`,
-the workflow without a schedule (started by hand). AC-29, AC-30.
+the workflow without a schedule (started by hand). AC-29, AC-30; the cases for `rig-live.sh`
+and the gesture helper in the guard test, AC-27.
 
 **8b, the native look, idle and the schedule:** window captures and their approved images, the
 idle sample, the budget report on the job's own traces with `--require key-down`, the tracking
 issue. AC-31, AC-32. The schedule line is added only after the owner's yes to Q-1 is written
-into `spec.md` section 12 (AC-33).
+into `spec.md` section 12; the guard test holds that (AC-33).
 
 **The costly failure:** a job that posts keys or clicks to the wrong window, a script that can
 do so on the owner's Mac, or a run that reports green when a check did not run.
