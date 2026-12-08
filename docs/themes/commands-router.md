@@ -41,6 +41,10 @@ Not here: the tools a command calls on a connector
   (`crates/hyperme-quality/sets/commands`); the numbers go to `docs/results/`.
 - One run of the command bench was noisy in 0.2 and needed a third, paced run, each on the
   owner's yes (`docs/results/2026-12-07-command-bench-slice2.md`). A lesson, not yet a rule.
+- The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
+  that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
+  is the panel's lock, then the slot's, never the reverse
+  ([#596](https://github.com/AndresHG/hyperme/issues/596)).
 
 ## Open questions
 
@@ -51,7 +55,7 @@ Not here: the tools a command calls on a connector
 - A saved config keeps its old keyword list, so new default keywords never reach existing users
   ([#575](https://github.com/AndresHG/hyperme/issues/575)).
 - "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
-  edits ([#364](https://github.com/AndresHG/hyperme/issues/364)); the answer slot under the show lock ([#596](https://github.com/AndresHG/hyperme/issues/596)).
+  edits ([#364](https://github.com/AndresHG/hyperme/issues/364)).
 - Quick notes, "Hyper, note that …": where they go ([#74](https://github.com/AndresHG/hyperme/issues/74), PRD Q-15).
 
 ## Budgets
