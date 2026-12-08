@@ -84,14 +84,18 @@ switch is on (R-1).
 ### Mail waiting for you
 
 - R-3. The app shall list mail waiting for you from the local mail cache, newest first by the
-  last message's date, with no model call. Threads from a no-reply sender are not waiting
-  (spec 97 R-26; owner, by button, 8 December 2026: "Yes, keep them out"; issue #653).
+  last message's date, with no model call. Threads whose first and last senders are no-reply
+  addresses are not waiting (spec 97 R-26; owner, by button, 8 December 2026: "Yes, keep them out"; issue #653).
 - R-3a. Within 30 minutes, at the next mail check, a thread archived or deleted in Gmail shall
   leave mail waiting for you, and its Reply to-do shall close: done when archived, dropped when
   deleted (MT-12). Each check resolves every open Reply to-do the inbox pull did not return, with
   one extra ids-only search of the inbox per account, back to the oldest such to-do, and one
   thread read for each to-do that search does not list, at most 20 per check; the rest wait for
-  the next check. (Owner, by button, 8 December 2026: "Yes, within 30 minutes"; issue #651.)
+  the next check. A thread still waiting whose to-do is already closed is checked the same way.
+  The search follows the next-page token up to 5 pages, with no page size of its own; when pages
+  remain after 5, when it fails, holds threads back for approval, or answers without its list,
+  that check reads no thread, since an incomplete list must never close a to-do. (Owner, by
+  button, 8 December 2026: "Yes, within 30 minutes"; issue #651.)
 - R-4. Each item shall show the sender's display name, the subject, Gmail's preview line and the
   time of the last message, as plain text, and two buttons: **Reply** and **Draft**.
 - R-5. **Reply** shall open that thread in Gmail in the default browser, in the account it came
