@@ -7,8 +7,11 @@ as an architect, a critic, a design and brand role, a general coordinator, coord
 the context of the big themes, and threads per topic. He asked for research on the state of the
 art and on what to bring in so that development is "stronger, more accurate and faster".
 
-**This note proposes. Nothing in it is adopted or built.** The decisions it needs from the owner
-are in [section 8](#8-decisions-for-the-owner).
+**Adopted by the owner on 8 December 2026.** His words on the seven decisions of
+[section 8](#8-decisions-for-the-owner): "the seven recommendations sound good to me, let's
+implement that in parallel so whenever 0.2 and 0.3 are released, we can start moving forward with
+the new schema and design". His answers are recorded there. The sections below are kept as
+written, as the proposal he read.
 
 How it was made: five research passes on 8 December 2026 (agent structures, testing a Mac app
 without a person, build and CI speed, release rhythm and decisions, and our own numbers from
@@ -392,6 +395,30 @@ version closed on its date.
 6. **Order**: whether the test rig comes before the feedback list or beside it. The late
    microphone start, first on that list, is also the first thing the rig would test.
 7. **His times**: when the two daily rounds of questions and the one sitting suit him.
+
+### 8.1 The owner's answers (8 December 2026)
+
+He took the recommendation on each, as it was put to him that day:
+
+1. **The shape**: one coordinator, with each theme's context in a file. If theme coordinators
+   are ever wanted, the three rules of section 3.2 apply.
+2. **The gates**: architect, critic, design and verifier as fresh passes at fixed points, each
+   defined in a file. The verifier joins the build path.
+3. **Default and veto**: wording, look details inside the design system, sizing and the order of
+   work go ahead on a default and are shown to him afterwards. Anything that changes what the
+   product does, leaves the app, or touches privacy, money, his running copy or his data still
+   waits for him.
+4. **The rhythm**: two weeks per version with the list frozen on day one, then a few days of
+   cool-down. What is not done is cut or moved, not extended.
+5. **Money**: start with the changes that cost nothing and measure them. The larger Mac runner
+   and the nightly job's hosted minutes are priced and brought to him before any is bought.
+6. **Order**: the test rig is built beside the feedback list, not before it, starting with the
+   late microphone start ([#645](https://github.com/AndresHG/hyperme/issues/645)).
+7. **His times**: still open; he has not yet said when the two rounds of questions and the
+   sitting suit him.
+
+The build-out runs in parallel with the 0.2.0 and 0.3.0 releases, which stay with the current
+coordinators until they are published.
 
 ## 9. What is checked and what is not
 
