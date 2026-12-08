@@ -1,0 +1,56 @@
+phase	pause_s	start	play_ms	started_ms	first_sample_ms	first_sound_ms	shape
+headset	3	1	0	168	453	972	zeros
+headset	3	2	0	66	313	954	zeros
+headset	3	3	0	63	229	954	zeros
+headset	3	4	0	36	239	960	zeros
+headset	3	5	0	48	252	876	zeros
+headset	3	6	0	47	317	845	zeros
+headset	3	7	0	25	224	765	zeros
+headset	3	8	0	37	285	826	zeros
+headset	3	9	0	92	245	806	zeros
+headset	3	10	0	39	293	787	zeros
+headset	3	11	0	44	239	960	zeros
+headset	3	12	0	28	307	787	zeros
+headset	3	13	0	52	335	1009	zeros
+headset	3	14	0	27	240	821	zeros
+headset	3	15	0	56	285	968	zeros
+headset	3	16	0	34	275	755	zeros
+headset	3	17	0	79	249	830	zeros
+headset	3	18	0	71	255	777	zeros
+headset	3	19	0	69	330	1030	zeros
+headset	3	20	0	55	273	834	zeros
+headset	30	1	0	115	318	899	zeros
+headset	30	2	0	111	310	851	zeros
+headset	30	3	0	50	292	793	zeros
+headset	30	4	0	85	265	805	zeros
+headset	30	5	0	101	150	839	zeros
+headset	30	6	0	146	395	916	zeros
+headset	30	7	0	64	264	804	zeros
+headset	30	8	0	66	279	881	zeros
+headset	30	9	0	99	156	855	zeros
+headset	30	10	0	107	297	858	zeros
+headset	90	1	0	84	320	881	zeros
+headset	90	2	0	99	298	839	zeros
+headset	90	3	0	79	255	796	zeros
+headset	90	4	0	111	336	837	zeros
+headset	90	5	0	113	289	870	zeros
+built-in	3	1	0	52	57	73	on time
+built-in	3	2	0	48	48	69	on time
+built-in	3	3	0	70	70	91	on time
+built-in	3	4	0	64	64	85	on time
+built-in	3	5	0	56	55	77	on time
+built-in	3	6	0	66	66	87	on time
+built-in	3	7	0	67	67	88	on time
+built-in	3	8	0	63	63	84	on time
+built-in	3	9	0	53	52	73	on time
+built-in	3	10	0	55	54	76	on time
+built-in	3	11	0	67	66	87	on time
+built-in	3	12	0	75	74	95	on time
+built-in	3	13	0	58	57	78	on time
+built-in	3	14	0	72	71	93	on time
+built-in	3	15	0	48	47	68	on time
+built-in	3	16	0	47	46	68	on time
+built-in	3	17	0	84	83	104	on time
+built-in	3	18	0	67	66	87	on time
+built-in	3	19	2	108	107	128	on time
+built-in	3	20	0	76	75	97	on time
