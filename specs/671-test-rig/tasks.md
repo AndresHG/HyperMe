@@ -10,10 +10,11 @@ starting with the late microphone start (#645).
 
 | # | Slice | Size | Needs | Criteria | Reviews |
 | --- | --- | --- | --- | --- | --- |
-| 1 | The replay microphone: the backend seam, the replay backend, clips, the pinned fault | M | the spec approved | AC-1 to AC-9 | two (live dictation path) |
+| 0 | Measuring a real headset: the `mic-start` tool and one run | S | the spec approved; about 15 minutes of the owner's headset | AC-8 | one (it calls the audio code and changes none of it) |
+| 1 | The replay microphone: the backend seam with the kind of input, the replay backend, clips, the pinned fault | M | the spec approved | AC-1 to AC-7, AC-9 | two (live dictation path) |
 | 1b | The replay device in the quality harness (`--input-delay-ms`) | S | 1 | AC-10 | one |
 | 2 | The budget report and the nightly on the owner's Mac | M | the owner's yes to Q-2 for its third and last steps | AC-11 to AC-17 | one |
-| 2b | The kind of input on the dictation trace, and key-down per kind in the report | S | 1, 2, and #645's fix merged | AC-18 | two (dictation path) |
+| 2b | The kind of input, which the seam has since slice 1, on the dictation trace, and key-down per kind in the report | S | 1, 2, and #645's fix merged | AC-18 | two (dictation path) |
 | 3 | The ledger, the tags and the owner's steps | M | nothing | AC-19 to AC-21 | one |
 | 4 | The look on the runner: page images compared on a Mac, the "approve images" job, the bubble's missing renders and the count | M | nothing | AC-22 to AC-24 | one, and the design gate on any new image |
 | 5 | The probe of a hosted Mac runner | S | nothing | AC-25 | one |
@@ -28,8 +29,8 @@ one slice edits, and how that is handled:
 
 | Files | Slices | Rule |
 | --- | --- | --- |
-| `crates/hyperme-platform/src/microphone*` | 1, #645's fix, 2b | one writer: the #645 thread, in that order |
-| `crates/hyperme-quality/src/main.rs`, `src/replay.rs` | 1, 1b, 2 | 1 before 1b; 2 adds its own file `budgets.rs` and one subcommand arm in `main.rs`, rebased on whichever merged first |
+| `crates/hyperme-platform/src/microphone*` | 1, #645's fix, 2b | one writer of the audio code: the 0.2 coordinator's thread, which fixes #645, in that order |
+| `crates/hyperme-quality/src/main.rs`, `src/replay.rs` | 0, 1, 1b, 2 | 0 and 2 each add their own file (`micstart.rs`, `budgets.rs`) and one subcommand arm in `main.rs`, rebased on whichever merged first; 1 before 1b |
 | `crates/hyperme-platform/src/trace_store.rs` | 2, 2b | 2 before 2b |
 | `.github/workflows/` | 1 and 6 (the tree step), 3 (one step), 4 (two jobs), 5 (one workflow), 7, 8 | each change agreed with the build-speed thread, which owns those files; new workflows are new files |
 | `app/src-tauri/tests/release_build.rs` | 1, 6 | 1 adds the test, 6 extends it |
@@ -37,26 +38,62 @@ one slice edits, and how that is handled:
 | `scripts/measure-idle.sh` | 2 | only to source `sample-lib.sh`; no change in what it does |
 | `scripts/test-rig-guards.sh` | 6, 7, 8a | 6 creates it; 7 and 8a each add the case for the entry point they add |
 
-Slices 1, 2, 3, 4 and 5 can start together once the spec is approved; 2's third and last
-steps wait for Q-2.
+Slices 0, 1, 2, 3, 4 and 5 can start once the spec is approved; 0 and 1 are one thread's, in
+that order or side by side; 2's third and last steps wait for Q-2.
+
+**The order around #645** (owner, 8 December 2026: #645 is fixed first and ships in 0.3.0; there
+is no separate 0.2.1): slice 0's measurement, then the design of the fix, which depends on the
+shape the measurement shows; slice 1 can be written while the fix is designed; then the fix,
+proved through slice 1's seam; then slice 2b.
+
+## Slice 0: measuring a real headset (S)
+
+**Who:** the 0.2 coordinator's thread, which fixes #645 and is the one writer of the audio code.
+It writes the tool and runs it in the slot the General Coordinator gives it.
+
+**Files:** `crates/hyperme-quality/src/micstart.rs` and one subcommand arm in `main.rs`;
+`docs/results/<date>-headset-start.md` (numbers only). No file of the audio code changes.
+
+**Steps:**
+1. The function that finds the first frame that is not all zeros, with its test. Then the tool
+   (`design.md` 3.6): one `CpalMicrophone` per round through the `Microphone` trait, prepared
+   once, starts held 1.5 s, the marks the capture code already writes (read from the file named
+   by `HYPERME_PERF_LOG`) and the first sound, numbers only.
+2. One run with the owner's headset and a steady sound in the room: 20 starts with 3 s from one
+   stop to the next start, 10 with 30 s, 5 with 90 s; then 20 starts on the built-in
+   microphone. A start without sound is "no sound"; the run is void and done again if any
+   built-in start, or more than one headset start in ten, has none. AC-8.
+3. The results file says which shape the late start has ("blocks", "silent" or "zeros") and
+   after how long a pause it comes back. The design of the fix for #645 starts from it.
+
+**What it needs from the owner:** about 15 minutes with his headset connected as he normally
+uses it and music or a video playing aloud in the room (from his phone or the Mac's speakers),
+in which he does not dictate or take a call. If macOS asks, it asks whether the app that starts
+the tool (the terminal or Claude Code) may use the microphone; a yes stays with that app. Sound
+he is playing through the headset drops in quality meanwhile, as in a call. Nothing is sent
+anywhere and no audio is kept.
+
+**Done when:** the results file is merged and #645's issue links it.
 
 ## Slice 1: the replay microphone (M)
 
-**Who:** the thread that fixes #645, as its first pull request. It can start when the spec is
-approved; it does not wait for #645's own design.
+**Who:** the 0.2 coordinator's thread, the one writer of the audio code, as its first pull
+request on that code. It can start when the spec is approved, beside slice 0; it does not wait
+for the design of the fix.
 
 **Files:** `crates/hyperme-platform/src/microphone.rs` becomes `microphone/{mod,backend,cpal,
 replay,clips}.rs`; `crates/hyperme-platform/Cargo.toml` (feature `replay`);
 `crates/hyperme-quality/src/replay.rs` and `tests/replay.rs` (a device source for the
-engine-level test), `src/micstart.rs` and one subcommand arm in `main.rs`;
+engine-level test);
 `app/src-tauri/tests/release_build.rs`; the tree step in CI.
 
 **Steps, tests first:**
 1. The replay backend, the test clock, the clips and the detector, with their own tests: the
    detector finds the words of a generated clip; `lost_lead` counts leading zeros as lost; two
    runs are identical. AC-5.
-2. The policy-level tests against the seam as it will be: AC-1 (three shapes, pinned), AC-2,
-   AC-3, AC-4, and the risks of `design.md` 2.4. They do not compile yet.
+2. The policy-level tests against the seam as it will be: AC-1 (three shapes, pinned), AC-2
+   and AC-3 (with the kind known at a start and no system call for it in `start`), AC-4, and the
+   risks of `design.md` 2.4. They do not compile yet.
 3. Split `microphone.rs` along the seam until they compile and pass, with the existing tests
    unchanged in what they assert. AC-9.
 4. The engine-level test through the quality harness: what the speech stand-in received. AC-1.
@@ -64,22 +101,19 @@ engine-level test), `src/micstart.rs` and one subcommand arm in `main.rs`;
 6. In the coordinator's slot on the owner's Mac, unattended: `HYPERME_PERF_TAPS=20`, three
    rounds on the commit before and three on this one, in turns, numbers to `docs/results/`.
    AC-7. This run is also #645's "before".
-7. `hyperme-quality mic-start` (`design.md` 3.6): the capture code alone, starts held 1.5 s,
-   the three marks and the first frame that is not all zeros, numbers only. With a Bluetooth
-   headset connected, at least 20 starts; the results file says which shape they show and the
-   model cites it. AC-8. This one needs the owner to connect the headset, and to answer one
-   microphone prompt if macOS asks; it can land after the slice's pull request, and until it
-   does every test runs all three shapes.
+7. The `bluetooth` model's constants are set from slice 0's results file and cite it. If that
+   file does not exist yet, every test runs all three shapes until it does.
 
 **Not in this slice:** any change of behaviour with a real device; any change to the engine,
-the `Microphone` trait or `app/src-tauri/src`; the kind of input (slice 2b).
+the `Microphone` trait or `app/src-tauri/src`; any decision by the kind of input (the fix);
+the kind on the trace (slice 2b).
 
 **The costly failure, for the reviewers:** a dictation that does not start, or starts later, on
 a real device after a refactor that was meant to change nothing; a lock held across a call
 where it was not before.
 
 **Done when:** AC-1 to AC-6 and AC-9 pass in CI on Linux and macOS; AC-7's numbers are in
-`docs/results/`; #645's thread has what `design.md` 3.5 lists.
+`docs/results/`; the fix for #645 has what `design.md` 3.5 lists.
 
 ## Slice 1b: the replay device in the quality harness (S)
 
@@ -118,8 +152,8 @@ or prints anything that is not a number.
 
 ## Slice 2b: the kind of input on the trace (S)
 
-After #645's fix has merged, by the same thread. One declared field on the dictation's trace,
-five fixed words, read from Core Audio off the key-down path. The report gains key-down per
+After #645's fix has merged, by the same thread. One declared field on the dictation's trace:
+the kind the seam gave at the start, five fixed words or "unknown". The report gains key-down per
 kind. AC-18. Two reviews.
 
 ## Slice 3: the ledger and the steps (M)

@@ -6,7 +6,7 @@ capture code, a developer tool, CI jobs and a rule for every later spec, and it 
 requests.
 **Written against:** `master` at 472fe20.
 **Traces to:** the way of building the owner adopted on 8 December 2026
-(`docs/research/2026-12-08-how-we-build.md`, sections 2.2, 4 and 8.1, in pull request 664). His
+(`docs/research/2026-12-08-how-we-build.md`, sections 2.2, 4 and 8.1, on `master`). His
 answer on order (8.1, point 6): the rig is built beside his feedback list, not before it, starting
 with the late microphone start ([#645](https://github.com/AndresHG/hyperme/issues/645)). His answer
 on money (point 5): anything with a cost is priced and brought to him before it is bought.
@@ -129,11 +129,13 @@ the probe (slice 5) to say what a runner allows. Layer 7 needs nothing new in th
   14 days out. A quarantined check still runs and is still reported; it does not turn a job red
   until its end date.
 
-### The replay microphone (slice 1)
+### The replay microphone (slices 0 and 1)
 
 - **R-11** The capture code shall reach the system's audio input, its threads and its waits only
   through one seam (section 7.1). Everything that decides which stream starts, when, and which
-  audio is kept sits above it.
+  audio is kept sits above it. The seam also tells the policy the kind of an input (built-in,
+  Bluetooth, USB, virtual, other) from a cache filled off key-down, so that a start can decide
+  by kind without asking the system.
 - **R-12** While a test runs, a replay device shall deliver the clip's air on a clock the test
   moves, in buffers of the device's own size, rate and channel count.
 - **R-13** A replay device shall be able to: take a set time to open; block for a set time when
@@ -145,8 +147,9 @@ the probe (slice 5) to say what a runner allows. Layer 7 needs nothing new in th
   order, and how many streams were opened and device lists read.
 - **R-15** Behaviour with a real device shall not change in slice 1, and a real key-down shall be
   no slower.
-- **R-16** The fix for #645 shall be made above the seam and proved through it, against every
-  start shape of R-13 until a measurement on a real headset says which one is true.
+- **R-16** The fix for #645 shall be made above the seam and proved through it. The shape of a
+  real headset's late start shall be measured before that fix is designed (slice 0, AC-8); until
+  the measurement exists, every test of a late start runs every start shape of R-13.
 
 ### The budget report (slice 2)
 
@@ -299,12 +302,12 @@ Today (`crates/hyperme-platform/src/microphone.rs`):
 A fake at the `Microphone` trait cannot prove #645. The audio is lost below it, and the engine
 cannot bring it back; a fake there would pass only if it did not lose the audio in the first place.
 
-**The seam:** a trait below the policy and above `cpal`, here called `InputBackend`. Through it
-the policy lists the inputs, asks for the default, reads an input's format, opens a stream with a
-callback for samples and one for errors, starts and pauses a stream, reads the clock, starts a
-short-lived job and waits. `Playable` is folded into it. `CpalMicrophone` becomes the policy over
-any backend; the app keeps using it with the `cpal` backend under the same name. A second
-backend, `ReplayBackend`, is compiled only for tests and for the feature `replay`.
+**The seam:** a trait below the policy and above `cpal`, here called `InputBackend`. Through it the
+policy lists the inputs, asks for the default, reads an input's format, opens a stream with a
+callback for samples and one for errors, starts and pauses a stream, reads the kind of an input,
+reads the clock, starts a short-lived job and waits. `Playable` is folded into it. `CpalMicrophone`
+becomes the policy over any backend; the app keeps using it with the `cpal` backend under the same
+name. A second backend, `ReplayBackend`, is compiled only for tests and for the feature `replay`.
 
 Threads and waits go through the seam because the policy starts two short-lived threads today
 (`prepare` at launch, `rescue` when a device goes away) and sleeps between rescue tries. On a
@@ -312,14 +315,26 @@ test's clock those must run in a fixed order, or a test of a device going away d
 machine schedules threads. `Muting` in `hyperme_core::microphones` already takes its timer this
 way, for the same reason.
 
+**The kind of input is part of the seam from slice 1.** Both realistic fixes for #645 (keeping a
+Bluetooth input ready for a short while after a dictation, or starting on the built-in microphone
+and handing over) must know at the moment of a start whether the chosen input is Bluetooth. So the
+seam answers `kind(device)` from a cache and never asks the system on the caller's thread; the
+policy has the cache filled off key-down (when the stream is prepared at launch, and after a stop
+for an input whose kind is not yet known). An input first seen at key-down has no kind yet, and the
+policy treats it as it does today. In slice 1 nothing decides by kind; the replay backend models it
+so the fix can.
+
 **What changes for it:** `microphone.rs` is split into the policy, the `cpal` backend and the
-replay backend. No behaviour changes. No change to the `Microphone` trait, to the engine, or to
+replay backend. No behaviour changes: what is new on a real device is one read of the kind per
+input, off key-down. No change to the `Microphone` trait, to the engine, or to
 `app/src-tauri/src`.
 
-**Who writes it:** this is the live dictation path, and #645 changes the same file. One writer
-holds it: the thread that fixes #645 makes slice 1 its first pull request, with two independent
-reviews. Slice 1 can start as soon as this spec is approved; the fix itself waits for the owner's
-word on his feedback list, as #645 says.
+**Who writes it:** this is the live dictation path, and #645 changes the same file. One thread
+is the only writer of the audio code: the 0.2 coordinator's thread, which fixes #645. It writes
+slice 0 (the headset measurement), then slice 1 as its first pull request on that code, with two
+independent reviews, then the fix, then slice 2b. The owner gave his word on 8 December 2026
+(relayed by the General Coordinator): #645 is fixed first and ships in 0.3.0; there is no
+separate 0.2.1. Slices 0 and 1 can start as soon as this spec is approved.
 
 ### 7.2 The clips, and what is asserted
 
@@ -345,16 +360,24 @@ Device models, with numbers from our own measurements:
 | `built-in` | opening a stream takes 95 ms; listing devices 5 ms; `play` blocks 45 ms and the first sample comes as it returns | `microphone.rs` (90 to 100 ms, #441; 2 to 8 ms), `docs/results/2026-12-04-keydown-breakdown.md` (42 to 66 ms) |
 | `bluetooth`, three shapes | as `built-in` to open; then the start is late by 200, 300 or 450 ms, as one of: `play` blocks that long; `play` returns and no buffer comes; `play` returns and buffers of zeros come | #645: 194 to 439 ms from key-down to recording |
 
-Which of the three shapes a real headset has is not known. #645's own second criterion asks only
-for key-down times before and after, not for the shape. This spec therefore asks for it (AC-8):
-one unattended run with a real Bluetooth headset connected. The marks that exist cannot tell
-the shapes apart by themselves: the app's own timed key presses last 100 ms, shorter than a late
-start, and `first sample` is stamped on the first buffer whatever it holds, so buffers of zeros
-look like a healthy start. The run therefore holds each start for at least 1.5 s and adds the
-time of the first buffer that is not all zeros, read from the frames outside the audio thread
-(`design.md` 3.6). Until that file exists, every test of a late start runs all three shapes. A
-model is only as true as the measurement behind it, which is why a real headset stays P1 even
-after the fix.
+Which of the three shapes a real headset has is not known, and the fix depends on it: audio a
+headset never captured cannot be brought back by keeping earlier audio, so "blocks", "silent" and
+"zeros" each rule different fixes in or out. #645's own second criterion asks only for key-down
+times before and after, not for the shape. This spec therefore asks for it first, as slice 0,
+before the fix is designed (AC-8): one run with the owner's headset connected (P1). It also
+measures how long the headset stays ready after a stop, by leaving 3, 30 and 90 seconds between one
+stop and the next start, because a fix that keeps the input ready needs that number.
+
+The marks that exist cannot tell the shapes apart by themselves: the app's own timed key presses
+last 100 ms, shorter than a late start, and `first sample` is stamped on the first buffer whatever
+it holds, so buffers of zeros look like a healthy start. The run therefore holds each start for at
+least 1.5 s and adds the time of the first frame that is not all zeros, read from the frames
+outside the audio thread (`design.md` 3.6). Quiet must not pass for zeros: the capture code rounds
+very quiet samples down to zero, and a microphone the system has not allowed delivers nothing but
+zeros. So a steady sound plays in the room during the run, a start with no sound in it is reported
+as "no sound" and never as a shape, and a run with too many of those is void. Until the results
+file exists, every test of a late start runs all three shapes. A model is only as true as the
+measurement behind it, which is why a real headset stays P1 even after the fix.
 
 Assertions:
 
@@ -428,7 +451,8 @@ Where the numbers land: on the owner's Mac a nightly job (launchd, as `scripts/c
 runs) writes `~/Library/Logs/HyperMe/budgets/<date>.md` and `latest.json`. The coordinator reads
 `latest.json` at the start of its day; a red result, or one older than 36 hours, is its first
 item. When red it opens or updates one issue with the numbers (Q-3), and at the end of each
-version it adds the version's table to `docs/results/` by pull request. Inside the nightly live
+version it adds the version's table to `docs/results/` by pull request, in the form the owner
+allowed in Q-2 (speeds and shares per day, never how many dictations). Inside the nightly live
 job the same command reads that job's own store for key-down only, and there "too few" counts as
 failed. Text, app names and device names never appear: the report reads span names, times,
 outcomes and counts only.
@@ -532,21 +556,39 @@ the owner's Mac by a flag.
 
 ## 8. Acceptance criteria
 
-Each names its check. The names are the tests the slices will write.
+Each names its check. The names are the tests the slices will write. Numbers are kept from
+the reviewed draft, so AC-8 stands first, out of order.
+
+**Slice 0, measuring a real headset (first, and before the fix for #645 is designed)**
+
+- **AC-8** Before the fix for #645 is designed, a results file holds, for a real Bluetooth headset
+  as the input, at least 20 starts with 3 s from one stop to the next start, 10 with 30 s and 5
+  with 90 s, each held for at least 1.5 s while a steady sound plays in the room: the times of `mic
+  play`, `mic started`, `first sample` and the first frame that is not all zeros, all from the
+  start. A start with no such frame is listed as "no sound", not as a shape; the run is void if any
+  of the 20 starts on the built-in microphone, or more than one start in ten on the headset, has no
+  sound. The file says which start shape the headset shows and after how long a pause the late
+  start comes back. Nothing is sent to a provider and no audio is kept. The `bluetooth` model cites
+  the file. `[check: micstart::the_first_sound_is_found]` `[needs a person: P1, about 15 minutes
+  with his headset connected and a sound playing in the room, and one microphone prompt if macOS
+  asks]`
 
 **Slice 1, the replay microphone**
 
 - **AC-1** With each `bluetooth` shape at 300 ms and `name-first`, word 1 reaches the engine for
   less than half its length; with `name-at-once`, for none of it. The ledger marks this test as
   pinning #645. `[check: replay::late_start_first_words, pins #645]`
-- **AC-2** With `built-in` and a prepared stream: `start` opens no stream and reads no device
-  list; the lost lead is at most 55 ms; the first frame is sent at most 20 ms after the first
-  sample. `[check: replay::a_prepared_start_adds_one_buffer_at_most]`
+- **AC-2** With `built-in` and a prepared stream: `start` opens no stream, reads no device list and
+  asks the system for no kind; the lost lead is at most 55 ms; the first frame is sent at most 20
+  ms after the first sample. The kind of a prepared input is known at `start` from the cache; an
+  input first seen at key-down has none until the next start. `[check:
+  replay::a_prepared_start_adds_one_buffer_at_most, replay::the_kind_is_read_off_key_down]`
 - **AC-3** With `built-in` and no prepared stream, `start` opens exactly one stream and the lost
-  lead is 140 ms within one buffer. A launch-time build and a `start` open one stream between them,
-  in either order. (A `start` in the middle of the build is held by the lock and the reviews, not
-  by a test.) `[check: replay::an_unprepared_start_pays_for_the_build,
-  replay::prepare_and_start_open_one_stream]`
+  lead is 140 ms within one buffer. `start` asks the system for no kind, prepared or not. A
+  launch-time build and a `start` open one stream between them, in either order. (A `start` in the
+  middle of the build is held by the lock and the reviews, not by a test.) `[check:
+  replay::an_unprepared_start_pays_for_the_build, replay::prepare_and_start_open_one_stream,
+  replay::the_kind_is_read_off_key_down]`
 - **AC-4** With `gap`, the engine gets the words before and after the gap, each once. With
   `switch`, capture goes on from the second device after at least one failed try, and no word
   that starts more than 300 ms after the first device went away is cut.
@@ -563,12 +605,6 @@ Each names its check. The names are the tests the slices will write.
   slice 1 and from slice 1, taken in turns in one sitting (`HYPERME_PERF_TAPS=20`, three rounds
   each), have medians of `first sample` less `press` within 5 ms of each other; the load average is
   recorded. `[needs his Mac: M]`
-- **AC-8** A results file holds, for at least 20 starts with a real Bluetooth headset as the input,
-  each held for at least 1.5 s: the times of `mic play`, `mic started`, `first sample` and the
-  first buffer that is not all zeros, all from the start. It says which start shape they show.
-  Nothing is sent to a provider and no audio is kept. The `bluetooth` model cites the file. Until
-  it exists, AC-1 and its successor run all three shapes. `[needs a person: P1, the headset
-  connected for one unattended run, and one microphone prompt for the tool if macOS asks]`
 - **AC-9** Every test of `microphone.rs` that passes before slice 1 passes after it, unchanged in
   what it asserts. `[check: microphone::*]`
 
@@ -580,10 +616,11 @@ Each names its check. The names are the tests the slices will write.
 
 **Slice 2, the budget report**
 
-- **AC-11** `docs/results/` holds the table of the owner's last 30 days from this command, per
-  day: count, median, 90th percentile and share over 150 ms for key-down, and the medians of the
-  other measures. The pull request that adds it sets the thresholds and lists the days that are
-  red under them. `[needs his Mac: M, after his yes to Q-2]`
+- **AC-11** `docs/results/` holds the table of the owner's last 30 days from this command, per day:
+  median, 90th percentile and share over 150 ms for key-down, the medians of the other measures,
+  and whether the day had enough dictations to count (not how many). The pull request that adds it
+  sets the thresholds and lists the days that are red under them. `[needs his Mac: M, after his yes
+  to Q-2]`
 - **AC-12** On a store built from that recorded table, each recorded day has the colour the pull
   request listed. `[check: budgets::recorded_days_keep_their_colours]`
 - **AC-13** On a made-up store, each measure's median and 90th percentile equal a table computed
@@ -605,8 +642,9 @@ Each names its check. The names are the tests the slices will write.
 
 **Slice 2b, the kind of input**
 
-- **AC-18** A dictation's trace carries the kind of input it used, one of five fixed words and
-  never a device's name, and the report gives key-down per kind.
+- **AC-18** A dictation's trace carries the kind of input it used, as the seam gave it at the
+  start: one of five fixed words, or "unknown", and never a device's name. The report gives
+  key-down per kind.
   `[check: trace::input_kind_is_a_fixed_word, budgets::key_down_per_kind]`
 
 **Slice 3, the ledger and the steps**
@@ -700,6 +738,7 @@ repositories, Mac included
 | Layer 6, per night | 25 to 35 | 0 | 1.55 to 2.17 USD; about 47 to 65 USD a month |
 | Layer 7 | none | 0 | 0 |
 | The probe, once | about 30 | 0 | about 1.90 USD |
+| Slice 0, the headset measurement, once | none | 0; about 15 minutes of the owner's headset | the same |
 | Slice 1b on his samples, per run | none | a few US cents of speech recognition on his key | the same |
 
 All runner minutes are estimates; each slice writes the measured number to `docs/results/`.
@@ -754,8 +793,8 @@ Libraries and tools looked at, each read at its source on 8 December 2026:
 | A cassette crate for WebSocket streams | none mature found (unverified beyond the research pass) | not needed: providers are scripted behind their traits | |
 | Virtual Macs on the owner's machine | Apple allows two | not taken: hosted runners do the job at no cost, and audio in a guest is only partly supported | the research note, section 2.2 |
 
-The research note is in pull request 664 and not yet on `master`; this spec does not depend on
-it for any source listed here.
+The research note is on `master` (`docs/research/2026-12-08-how-we-build.md`); this spec does
+not depend on it for any source listed here.
 
 ## 11. Non-goals
 
@@ -808,17 +847,51 @@ it for any source listed here.
 
 ### For the owner, in plain words
 
-- **Q-1** The nightly job on a clean Mac in GitHub's cloud costs nothing while the project is
-  public; it uses about 30 minutes of their machine a night. May it be switched on once it is
-  built? (Default: off until he says yes.)
-- **Q-2** May a small nightly job on his own Mac read the timing log of his own copy (times and
-  counts only, never what he said) and look at his running copy's memory and CPU for one minute,
-  without touching it? The result stays on his Mac. As a first step it would read his last 30
-  days once, to set the alarm levels, and that table of numbers would go into the public
-  repository. (Default: nothing is read until he says yes.)
-- **Q-3** When that nightly report turns red, may the coordinator open a public issue with those
-  numbers, which show how many dictations he made each day and how fast they started, without
-  asking each time, as was done for #645? (Default: it asks each time.)
+Each is one decision, with its options. The first option is the one this spec recommends. With
+no answer, the last line of each applies.
+
+**Q-1. Should the nightly check in GitHub's cloud run by itself once it is built?**
+It tries HyperMe on a clean Mac that GitHub provides: it dictates into a test app and checks
+that focus, pasting and the look are right. It costs nothing while the project is public, uses
+about 30 minutes of GitHub's machines a night, and never touches your Mac. When it finds a
+problem it opens one public issue with the names of the checks and numbers from its own
+scripted run, never from your use.
+
+- **A. Yes, every night once it is built** (recommended: it is free, and it is the only check
+  of focus and pasting that does not need you).
+- **B. Not yet.** It is built and started by hand when needed, and you are asked again once it
+  has run that way for two weeks.
+
+With no answer: B. The job gets no schedule (AC-33).
+
+**Q-2. May a small nightly job on your Mac read HyperMe's own timing log?**
+It reads only how long things took and how many dictations there were, never what you said, and
+it looks for one minute at how much memory and processor your running HyperMe uses, without
+touching it. The nightly result stays on your Mac. Two things would be published in the project:
+once, a table of your last 30 days, to set the alarm levels; and at the end of each version, the
+same table for that version. Both tables give speeds and percentages for each day, and whether
+the day had enough dictations to count, not how many you made.
+
+- **A. Yes to both** (recommended: the alarm levels are then set from your real days, and
+  anyone can check them).
+- **B. Yes to the nightly job, but keep the tables on my Mac.** What is published is the alarm
+  levels and how many days were over them.
+- **C. No.** Nothing reads the log on your Mac. Speed is then checked only by the cloud check's
+  own scripted runs, if Q-1 allows it, and by the measurements you are asked for one at a time.
+
+With no answer: C. Under B, AC-11's file holds the levels and the number of red days only, and
+AC-12 is tested on made-up days. Under C, slice 2 delivers the report without its third and
+last steps, and its starting levels stay marked "not agreed".
+
+**Q-3. When that nightly report turns red, may the coordinator open a public issue about it
+without asking you each time?** Issue 645 was opened this way, after asking you.
+
+- **A. Yes, with speeds and percentages only, never how many dictations you made** (recommended:
+  the problem is written down the same morning, and it shows no more than the tables of Q-2).
+- **B. Yes, with the daily counts too,** as issue 645 has them.
+- **C. Ask me each time.**
+
+With no answer: C. Q-3 matters only if Q-2 is A or B.
 
 ## 13. Pre-mortem
 
@@ -860,7 +933,8 @@ It is three months later and the rig failed. Why?
 
 ## 14. Design review
 
-Both passes ran in a clean context on commit ece422c, each reading the code the spec touches.
+Both passes ran in a clean context on the first draft (commit e77c77f, "the test rig (draft,
+before the design review)"), each reading the code the spec touches.
 Their findings and what was done, in the order they gave them.
 
 ### Architect pass: REVISE, blocked on B1 to B4
@@ -913,7 +987,7 @@ Not changed: nothing was rejected.
 
 ### Confirmation pass: FIX FIRST, three blockers
 
-A third reviewer in a clean context read the revision (ed613ed) against the code. It confirmed
+A third reviewer in a clean context read the revision (commit 2314541) against the code. It confirmed
 the answers to B1 to B3, the description of the gate, the CI steps and the counts of images, and
 that the three files agree on criteria and cross-references. It found:
 
@@ -936,3 +1010,26 @@ that the three files agree on criteria and cross-references. It found:
 Not verified by any pass, and left to the slices: how closely the runner's WebKit matches the
 owner's Mac (slice 4), SQLite's read-only behaviour on a store whose `-shm` file is missing
 (AC-16 tests it), the count of the 49 rows in section 6, and everything the probe asks.
+
+### After the reviews: asked by the thread that will build slices 0 and 1
+
+The 0.2 coordinator's thread, which fixes #645, read sections 7.1 and 7.2 and `design.md` 2 and
+4.4 on 8 December 2026, found the seam workable, and asked for three changes.
+
+| # | Asked | Answer |
+| --- | --- | --- |
+| a | The kind of input belongs in the seam from slice 1, cached per input and read off key-down: both realistic fixes decide by kind at the moment of a start | Accepted. R-11, section 7.1, AC-2, `design.md` 2.2 and 3.1. This reverses part of the answer to architect 2, which had moved the kind out of slice 1 as speculative; the builder of the fix has now said what needs it. Slice 2b keeps only the trace field and the report per kind (AC-18) |
+| b | The headset measurement must come before the fix is designed: keeping earlier audio cannot bring back what the headset never captured, so the fix depends on the shape | Accepted. Slice 0 in `tasks.md`; R-16, section 7.2, AC-8, `design.md` 3.6. The tool runs on today's capture code, so it needs nothing from slice 1. It also measures how long the headset stays ready after a stop |
+| c | Section 7.1 still waited for the owner's word on #645, which he gave on 8 December 2026; name the one writer of the audio code | Accepted. Section 7.1 and `tasks.md` |
+
+A fourth clean-context read of these changes against the code answered FIX FIRST with two blockers
+and eight smaller points, all accepted: a quiet room or a refused microphone permission would have
+read as "zeros", so the run now has a sound in the room, a "no sound" result and a rule for a void
+run (AC-8, `design.md` 3.6); learning the kind "after each stop for the default input" named the
+wrong input and did not say where the lock is released (`design.md` 2.2); AC-2 alone would have let
+a `learn` into an unprepared `start` (AC-3); how the tool reads the marks, what "3 s apart" means
+and whose name the microphone prompt shows were unsaid (`design.md` 3.6); and Q-2 and Q-3
+contradicted each other on the daily counts (section 12, AC-11: the published tables no longer hold
+counts). The fixes to this last read were not read again. Not verified: whether `objc2-core-audio`
+0.3.2 as enabled gives the transport type and the lookup from `cpal`'s device id; how quiet a real
+headset is in a quiet room.

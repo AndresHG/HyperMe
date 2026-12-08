@@ -78,6 +78,9 @@ pub enum StreamError {
     Gone,      // the device went away: move to the next choice
 }
 
+/// The kind of an input. Never a device's name.
+pub enum InputKind { BuiltIn, Bluetooth, Usb, Virtual, Other }
+
 /// What the capture policy needs from the system's audio input.
 pub trait InputBackend: Send + Sync + 'static {
     type Device: Clone + Send;
@@ -89,6 +92,11 @@ pub trait InputBackend: Send + Sync + 'static {
     fn same(&self, a: &Self::Device, b: &Self::Device) -> bool;
     /// Read before a stream is opened: the Pipeline is built from it.
     fn format(&self, device: &Self::Device) -> Result<Format, String>;
+    /// The kind of `device`, from the backend's cache. Never asks the system: `None` when
+    /// the kind has not been learnt yet.
+    fn kind(&self, device: &Self::Device) -> Option<InputKind>;
+    /// Asks the system for the kind of `device` and keeps it. Called off key-down only.
+    fn learn(&self, device: &Self::Device);
     /// Opens `device`, paused. `on_audio` gets interleaved f32 samples on the audio thread.
     fn open(
         &self,
@@ -125,9 +133,22 @@ pub trait InputStream: Send {
   change in slice 1. `warm_up` and `microphones` stay free functions over the `cpal` backend.
 - The `cpal` backend's `spawn` is `std::thread::Builder` with the thread names used today; its
   `sleep` is `std::thread::sleep`; its `now_ns` is `perf_marks::uptime_ns`.
-- The kind of input (built-in, Bluetooth and so on) is not part of this seam in slice 1. `cpal`
-  0.18 does not give it; it needs Core Audio calls. It comes with slice 2b, read only when a
-  dictation's trace is written, so `default_input` stays cheap.
+- **The kind of input** is part of the seam from slice 1, because the fix for #645 must decide
+  by it at the moment of a start. `cpal` 0.18 does not give it; the `cpal` backend's `learn`
+  reads Core Audio's transport type through `objc2-core-audio`, which the platform crate
+  already depends on, and keeps the answer per device. On macOS `cpal`'s device id is the
+  device's UID, so `learn` first turns it into a Core Audio device. Whether the crate's enabled
+  features give both calls is slice 1's first thing to confirm; it was not checked for this
+  spec. `kind` only looks in the cache.
+- **Where `learn` is called, and under which lock.** Never in `start`, prepared or not.
+  `prepare` calls it for the input it prepared, after it has released the state lock. `stop`
+  reads the built stream's device under the lock it already holds; only if `kind` is `None` for
+  that device does it `spawn` a job, and the job calls `learn` holding no lock. So a device is
+  asked about once, and nothing is added to key-down or to the engine's thread at key-up. The
+  backend's own cache lock is never held across the system call. The input learnt is the one
+  the stream was built on, which with a preference set is not the system's default. An input
+  first seen at key-down has no kind at that start, and the policy does with it what it does
+  today. In slice 1 nothing decides by kind.
 
 ### 2.3 Cost on the real path
 
@@ -145,6 +166,7 @@ measures it with the marks that exist (`mic start`, `mic play`, `mic started`, `
 | The error callback's `Weak<Core>` changes and a stream outlives the microphone | A replay test: after the microphone is dropped, the backend holds no stream and no job |
 | `prepare` races a key-down differently | AC-3 covers both orders of a launch-time build and a `start`. A `start` in the middle of the build is not testable on the test clock (3.2); the lock's scope in the diff and the two reviews hold it |
 | Sample conversion moves and changes level | The Pipeline tests are unchanged (AC-9); a replay test compares delivered samples with the clip |
+| Learning the kind adds a system call or a lock somewhere on the way to a start | AC-2 and AC-3: on the replay backend `learn` costs time and is counted; `start` makes none, prepared or not. The call after `stop` runs as a job that holds no lock; the reviews check the lock's scope in the diff |
 | The three error kinds are sorted differently from today | `only_lasting_stream_errors_force_a_rebuild` is kept and extended to the third kind |
 
 ## 3. The replay backend
@@ -159,6 +181,8 @@ Scenario
   list_takes: Duration           the cost of `inputs()` (5 ms)
 Device
   name, format (rate, channels), buffer (frames per callback)
+  kind: InputKind                what `learn` finds
+  learn_takes: Duration          the cost of `learn` (2 ms until slice 1 measures it)
   open_takes: Duration           the cost of `open` (95 ms)
   play_blocks: Duration          time `play` takes before it returns
   silent_after_play: Duration    after `play` returns, no callback for this long; that air is lost
@@ -171,8 +195,8 @@ Device
 A device that is playing and past its silence delivers, for each buffer period that has passed,
 the air of that period, resampled to its rate and copied to its channels. Two devices playing at
 once deliver the same air independently, so a fix that listens to a second input while the first
-one starts is exercised honestly. The backend counts calls to `open` and `inputs`, for AC-2 and
-AC-3.
+one starts is exercised honestly. The backend counts calls to `open`, `inputs` and `learn`, for
+AC-2 and AC-3.
 
 The costs come from our own measurements: opening a stream 90 to 100 ms (#441, the comment on
 `prepare`), listing devices 2 to 8 ms (`docs/results/2026-11-27-mic-choice-cost.md`), `play` on
@@ -238,17 +262,18 @@ The four named clips and the device models are in `spec.md` section 7.2.
 
 ### 3.5 What slice 1 hands to #645
 
-- The seam, with the policy unchanged.
+- The seam, with the policy unchanged, and the kind of the chosen input known at a start.
 - `replay::late_start_first_words`, which passes and states today's loss, for three shapes.
 - The helpers `heard`, `lost_lead`, `repeats`, and the counts of opens and lists.
 - A place for the measured model: the `bluetooth` model's constants, each with the results file
   it came from, and AC-8's measurement of the shape.
 
-#645 then: has the real headset's shape measured (AC-8) and corrects the model; changes that
-test, under the same name, to its first criterion and sees it fail; makes the fix above the
-seam; sees it pass. If the owner chooses a fix that does not recover audio (for example, showing
-"listening" only once audio flows), #645's criterion changes with that choice; the rig reports
-the words heard either way.
+The order for the one thread that writes the audio code: slice 0 measures the real headset's shape
+(AC-8); the fix is designed from that shape; slice 1 lands the seam and corrects the model's
+constants from the measurement; the fix changes the pinned test, under the same name, to #645's
+first criterion and sees it fail, is made above the seam, and sees it pass. If the owner chooses a
+fix that does not recover audio (for example, showing "listening" only once audio flows), #645's
+criterion changes with that choice; the rig reports the words heard either way.
 
 ### 3.6 Measuring a real headset (AC-8)
 
@@ -258,18 +283,56 @@ The marks that exist do not show the shape of a late start. `perf_taps` holds ea
 zeros look like a healthy start. Holding longer in the app would open a speech session with the
 room's audio, which a measurement must not do.
 
-Slice 1 therefore adds `hyperme-quality mic-start --starts 20 --hold-ms 1500`: the capture
-policy over the `cpal` backend and nothing else. No engine, no provider, no window, no file of
-audio. For each start it prints, in milliseconds from the call to `start`: `mic play`,
-`mic started`, `first sample`, and the first frame that is not all zeros, which it finds in the
-frames it reads from the event channel, off the audio thread. Nothing in `Pipeline::push`
-changes. From those four numbers the shape follows: `play` returning late is "blocks"; `play`
-returning early and the first sample late is "silent"; the first sample early and the first
-non-zero frame late is "zeros".
+Slice 0 therefore adds `hyperme-quality mic-start`: the capture code and nothing else. It uses
+`CpalMicrophone` through the `Microphone` trait and its event channel, as the app does, so it
+runs on today's code before slice 1 and unchanged after it. No engine, no provider, no window,
+no file of audio. macOS only: the marks are written only there.
 
-The tool needs the microphone permission. If macOS asks for it, that prompt is the owner's to
-answer once (it is why AC-8 is P1 and not M). It is run with the headset connected and again
-with the built-in microphone, in the coordinator's slot.
+```
+HYPERME_PERF_LOG=<temporary file> \
+  hyperme-quality mic-start --input <name> --starts 20 --hold-ms 1500 --pause-s 3
+```
+
+- **One microphone per round,** built once with the preference naming the input, and
+  `prepare(true)` before the first start: later starts then reuse a paused stream, which is
+  what the app does and what must be measured.
+- **The marks.** The capture code writes `mic start`, `mic play`, `mic started` and, in `stop`,
+  `first sample` to the file named by `HYPERME_PERF_LOG`, which it reads once at its first
+  mark. The variable is therefore set by whoever starts the tool, not by the tool (setting it
+  in the process would need `unsafe`, which the workspace denies). After each `stop` the tool
+  reads the new lines and takes each time from `mic start`. A missing `first sample` is
+  printed as "none". The file is deleted at the end.
+- **The first sound.** The tool reads the frames from the event channel, off the audio thread,
+  and notes with `perf_marks::uptime_ns` when the first frame that is not all zeros arrives.
+  Nothing in `Pipeline::push` changes.
+- **The pause** is from one stop to the next start, since the question is how long the headset
+  stays ready after a stop.
+- **Quiet is not zeros.** The resampler rounds samples to whole numbers, so sound below about
+  -90 dBFS arrives as exact zeros, and a headset that suppresses noise can be that quiet in a
+  quiet room. A microphone the system has not allowed delivers only zeros too. So a steady
+  sound plays in the room for the whole run, from another device or the Mac's own speakers
+  (music or a video is fine; it is not kept). A start with no non-zero frame within its hold is
+  printed as "no sound", never as a shape. The run is void, and done again, if any start on
+  the built-in microphone has no sound, or more than one start in ten on the headset.
+
+From the four numbers the shape follows: `play` returning late is "blocks"; `play` returning
+early and the first sample late is "silent"; the first sample early and the first sound late is
+"zeros".
+
+One run of AC-8 is four rounds: with the headset, 20 starts with a 3 s pause, 10 with 30 s and
+5 with 90 s (about 14 minutes), which shows after how long a pause the late start comes back;
+then 20 starts on the built-in microphone (one minute). `--input` picks the input by name
+through the preference the policy already has; the results file says "the headset" and
+"built-in", never a name.
+
+**Who runs it and what it needs.** The 0.2 coordinator's thread writes the tool and runs it, in
+the slot the General Coordinator gives it. From the owner it needs about 15 minutes with his
+headset connected as he normally uses it and something playing aloud in the room, in which he
+does not dictate or take a call. Sound he is playing through the headset drops in quality while
+a start is held, as it does in a call, and macOS shows its microphone mark. The tool is started
+from a terminal or from Claude Code, so if macOS asks, it asks whether that app may use the
+microphone, and a yes stays with that app. That prompt is his to answer, which is why AC-8 is
+P1 and not M.
 
 ## 4. The budget report
 
@@ -333,12 +396,12 @@ spread; the thresholds are set above a normal day and below the days of #645.
 ### 4.4 The kind of input (slice 2b)
 
 The trace does not say which kind of input a dictation used, so a Bluetooth day and a built-in
-day cannot be told apart. Slice 2b adds a declared field on the dictation's trace, one of
-`built_in`, `bluetooth`, `usb`, `virtual`, `other`, never a device's name. The `cpal` backend
-reads Core Audio's transport type for the device a dictation started on, through
-`objc2-core-audio`, which the platform crate already uses, off the key-down path. It lands after
-#645's fix, so two threads are never in the dictation path at once. Without it the report still
-turns red; it only cannot say why.
+day cannot be told apart. The seam knows the kind since slice 1 (2.2). Slice 2b writes it to the
+dictation's trace as a declared field, one of `built_in`, `bluetooth`, `usb`, `virtual`,
+`other`, or `unknown` when the input was first seen at that key-down, and never a device's name.
+The report gains key-down per kind. It lands after #645's fix, by the same thread, so two
+threads are never in the dictation path at once. Without it the report still turns red; it only
+cannot say why.
 
 ### 4.5 The nightly on the owner's Mac
 
@@ -576,7 +639,7 @@ said yes.
 - **AC-6** ... `[check: release_build::no_rig_in_a_release]` `[job: release tree]`
 - **AC-25** ... `[record: docs/results/<date>-rig-probe.md]`
 - **AC-7** ... `[needs his Mac: M]`
-- **AC-8** ... `[needs a person: P1, the headset connected for one unattended run]`
+- **AC-8** ... `[needs a person: P1, about 15 minutes with his headset connected]`
 ```
 
 | Tag | Passed when |
@@ -705,9 +768,9 @@ nothing about age.
 
 | Layer | Test file or job | Criteria |
 | --- | --- | --- |
-| 2 | `crates/hyperme-platform/src/microphone/` unit tests; `crates/hyperme-quality/tests/replay.rs` | AC-1 to AC-5, AC-9, AC-10 |
+| 2 | `crates/hyperme-platform/src/microphone/` unit tests; `crates/hyperme-quality/tests/replay.rs`; `src/micstart.rs` unit test | AC-1 to AC-5, AC-8 (the tool's own test), AC-9, AC-10 |
 | 1 | `app/src-tauri/tests/release_build.rs`; the tree step in CI | AC-6 |
-| his Mac | `HYPERME_PERF_TAPS` (AC-7), `hyperme-quality mic-start` (AC-8), one read of 30 days (AC-11), in the coordinator's slot | AC-7, AC-8, AC-11 |
+| his Mac | `hyperme-quality mic-start` (AC-8, slice 0, with his headset), `HYPERME_PERF_TAPS` (AC-7), one read of 30 days (AC-11), in the coordinator's slot | AC-7, AC-8, AC-11 |
 | 7 | `crates/hyperme-quality/tests/budgets.rs`; `scripts/test-budget-nightly.sh` (Mac job) | AC-12 to AC-17 |
 | 1 | `crates/hyperme-core/tests/trace.rs`; `tests/budgets.rs` | AC-18 |
 | gate | `scripts/test-rig-ledger.sh` | AC-19 to AC-21 |
