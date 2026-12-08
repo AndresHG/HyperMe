@@ -209,7 +209,7 @@ jobs:
           workspaces: ${{ matrix.crate }}
 
       # cargo-nextest (MIT OR Apache-2.0) runs each test in its own process, several at once.
-      # The version is pinned; 0.9.125 to 0.9.149 carry a security advisory.
+      # The version is pinned; nexte.st's front page warns against 0.9.125 to 0.9.149.
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
@@ -223,7 +223,7 @@ jobs:
       - name: Test
         # Tests never call a paid API: they use local fakes and test servers,
         # so CI needs no keys.
-        run: cargo nextest run --locked
+        run: cargo nextest run --locked --no-fail-fast
 
       - name: Doc tests
         # nextest does not run them. The workspace only: spikes/flowbench is a program without
@@ -237,7 +237,7 @@ jobs:
         if: matrix.crate == '.'
         run: |
           cargo clippy -p hyperme-devtrace --all-targets --features otel,trace-chrome --locked -- -D warnings
-          cargo nextest run -p hyperme-devtrace --features otel,trace-chrome --locked
+          cargo nextest run -p hyperme-devtrace --features otel,trace-chrome --locked --no-fail-fast
           if cargo tree -p hyperme-app -e normal --target all --locked | grep -E 'opentelemetry|tracing-chrome'; then
             echo "A release build must not contain the developer trace exports" >&2
             exit 1
@@ -245,13 +245,14 @@ jobs:
 
   # What only a Mac can check (issue 678): Clippy and the tests again, because the code behind
   # `cfg(target_os = "macos")` is compiled nowhere else, and the gate's measuring build. Format,
-  # the pages check, doc tests, the developer trace exports and spikes/flowbench hold nothing that
-  # differs on a Mac and run on Linux only.
+  # the pages check, the developer trace exports and the tests of spikes/flowbench hold nothing
+  # that differs on a Mac and run on Linux only; spikes/flowbench is still compiled and linted here.
   rust-macos:
     name: Rust (macOS)
     needs: plan
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -269,6 +270,10 @@ jobs:
           cache-dependency-path: app/web/package-lock.json
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            spikes/flowbench
 
       - uses: taiki-e/install-action@v2
         with:
@@ -278,12 +283,23 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo nextest run --locked
+        run: cargo nextest run --locked --no-fail-fast
+
+      - name: Doc tests
+        # None exist today. Here as well as on Linux, so that a doc test written in code behind
+        # `cfg(target_os = "macos")` runs somewhere.
+        run: cargo test --doc --locked
 
       - name: Native bubble gate build (spec 391, AC-23)
         # The owner's gate runs a measuring build (`--features gate391`, macOS only); it must
         # stay clean even though no release contains it.
         run: cargo clippy -p hyperme-app --features gate391 --all-targets --locked -- -D warnings
+
+      - name: Clippy, spikes/flowbench
+        # Its tests run on Linux only. It has its own lockfile, and its audio and TLS crates
+        # build other code on a Mac, so it is still compiled and linted here.
+        working-directory: spikes/flowbench
+        run: cargo clippy --all-targets --locked -- -D warnings
 
   # The native bubble's Swift package has its own tests and needs nothing from Cargo, so it runs
   # beside the Rust job instead of after it (issue 678).
@@ -292,6 +308,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
     runs-on: macos-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: crates/hyperme-platform/swift/HyperMeBubble
