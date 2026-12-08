@@ -63,7 +63,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 ## Open questions
 
 - The Bluetooth redirect (#645, closed by PR 720) is checked only by tests. Still to do, in the
-  owner's 0.3.0 sitting ([#716](https://github.com/AndresHG/hyperme/issues/716), steps A to D):
+  owner's 0.3.0 sitting ([#716](https://github.com/AndresHG/hyperme/issues/716), steps 1 to 4):
   - the live measurement with his headset (AC-8);
   - real dictations with AirPods as the default input ([#486](https://github.com/AndresHG/hyperme/issues/486));
   - his default-and-veto on the switch's words;
