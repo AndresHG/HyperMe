@@ -1168,3 +1168,30 @@ async fn finished_since_reads_the_tasks_closed_since_a_moment() {
         .collect();
     assert_eq!(ids, vec![done, dropped]);
 }
+
+// --- Older undated tasks (#737) ------------------------------------------------------------
+
+/// #737 AC-2: the snapshot holds an open undated task that arrived before today, so Today (and
+/// the morning card, which orders the same snapshot) shows it; once done, it leaves.
+#[tokio::test]
+async fn the_snapshot_holds_undated_tasks_from_earlier_days() {
+    let store = open("older_undated");
+    let reply = store.add(new("Reply from Wednesday")).await.unwrap();
+    store
+        .add(NewTask {
+            arrived_day: day(THU),
+            ..new("Arrived today")
+        })
+        .await
+        .unwrap();
+
+    let (lines, _) = today_titles(&store, THU).await;
+    assert_eq!(lines, vec!["Reply from Wednesday", "Arrived today"]);
+
+    store
+        .finish(reply, Finish::Done, THU_BEGAN - 1)
+        .await
+        .unwrap();
+    let (lines, _) = today_titles(&store, THU).await;
+    assert_eq!(lines, vec!["Arrived today"]);
+}

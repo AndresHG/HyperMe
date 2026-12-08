@@ -231,7 +231,8 @@ const TASK_COLUMNS: &str = "id, title, notes, status, day, due_date, due_time, s
 const WANTED: &str = "WITH today(id) AS (
         SELECT id FROM task
         WHERE (status = 'open'
-               AND (day <= ?1 OR due_date <= ?1 OR (day IS NULL AND arrived_day = ?1)))
+               AND (day <= ?1 OR due_date <= ?1 OR (day IS NULL AND (arrived_day = ?1
+                                  OR (due_date IS NULL AND arrived_day < ?1)))))
            OR (status != 'open' AND finished_at >= ?2)
     ),
     wanted(id) AS (

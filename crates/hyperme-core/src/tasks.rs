@@ -336,7 +336,8 @@ pub struct Today<'a> {
 /// in the local zone). `tasks` must hold every task Today needs and the blockers of those.
 ///
 /// Today holds the open tasks whose day or due is `today` or earlier, plus those that came in
-/// today without a day. Ready ones are ordered due (by due time, overdue first), unblocked
+/// today without a day, and those with neither a day nor a due date that came in earlier, until
+/// done or dropped (#737). Ready ones are ordered due (by due time, overdue first), unblocked
 /// today, planned for today, rolled over (fewest roll-overs first), arrived today; ties by
 /// creation time. The rest wait on their first open blocker, by creation time.
 pub fn order_today<'a>(
@@ -421,7 +422,10 @@ fn belongs_to(task: &Task, today: Date) -> bool {
     task.status == Status::Open
         && (task.day.is_some_and(|d| d <= today)
             || task.due.is_some_and(|d| d.date <= today)
-            || (task.day.is_none() && task.arrived_day == today))
+            || (task.day.is_none()
+                && (task.arrived_day == today
+                    // Undated and with no due date, it stays until done or dropped (#737).
+                    || (task.due.is_none() && task.arrived_day < today))))
 }
 
 fn group_of(task: &Task, today: Date, day_began_ms: i64, index: &Index<'_>) -> Group {

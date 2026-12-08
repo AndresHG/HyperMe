@@ -134,7 +134,8 @@ fn an_open_task_from_yesterday_rolls_over_and_keeps_its_day() {
     let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
     assert_eq!(
         titles(&today),
-        vec!["Planned for today", "Call the dentist"]
+        // "No day" came in on Wednesday and stays until done or dropped (#737).
+        vec!["Planned for today", "Call the dentist", "No day"]
     );
     let line = &today.lines[1];
     assert_eq!(line.group, Group::RolledOver);
@@ -364,14 +365,14 @@ fn rolled_over_tasks_come_fewest_first() {
 }
 
 /// "Today" in the spec's words: open tasks whose day or due is today or earlier, plus what came
-/// in today without a day. Nothing planned later, nothing finished, nothing from before.
+/// in today without a day. Nothing planned later and nothing finished. (An undated task from an
+/// earlier day stays, #737: `tasks_older_arrivals.rs`.)
 #[test]
 fn today_holds_only_what_belongs_to_today() {
     let mut later = task(1, "Planned for Friday");
     later.day = Some(day(FRI));
     let mut captured_for_later = Task::new(2, "Captured today for Friday", 20, day(THU));
     captured_for_later.day = Some(day(FRI));
-    let old_no_day = task(3, "Came in yesterday, no day");
     let mut finished = task(4, "Done today");
     finished.day = Some(day(THU));
     finished.status = Status::Done;
@@ -381,7 +382,7 @@ fn today_holds_only_what_belongs_to_today() {
         date: day(FRI),
         time: None,
     });
-    let tasks = vec![later, captured_for_later, old_no_day, finished, due_later];
+    let tasks = vec![later, captured_for_later, finished, due_later];
 
     let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
     assert!(today.lines.is_empty(), "got {:?}", titles(&today));
