@@ -131,14 +131,17 @@ fn no_rig_in_a_release() {
         .current_dir(&root)
         .args([
             "tree",
-            "--offline",
+            "--locked",
+            "--target",
+            "all",
             "-p",
             "hyperme-app",
             "-e",
             "features",
             "--features",
             "custom-protocol",
-            // Inverted: every feature of the platform crate that is on, and what turns it on.
+            // Inverted: every feature of the platform crate that is on, and what turns it on, on
+            // every target (the app depends on it only on macOS).
             "-i",
             "hyperme-platform",
             "--prefix",
@@ -151,7 +154,9 @@ fn no_rig_in_a_release() {
     // A feature known to be there is found, so an empty or failed listing cannot pass.
     assert!(
         tree.contains(r#"hyperme-app feature "custom-protocol""#),
-        "{tree}"
+        "the release feature tree of hyperme-platform does not show the app's custom-protocol \
+         feature, so it was not read; stdout: {tree:?}; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
     for line in tree.lines() {
         assert!(
