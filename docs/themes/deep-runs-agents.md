@@ -43,7 +43,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 ## Open questions
 
 - The trial's decision rule (spec 507, R-40) says whether 0.4 builds deep runs as the
-  research's slices say; it has no result yet ([#507](https://github.com/AndresHG/hyperme/issues/507)).
+  research's slices say; it has no result yet ([#507](https://github.com/AndresHG/hyperme/issues/507),
+  moved to the 0.4 milestone on 8 December 2026: there is no Later milestone).
 - Sending a run to the project the task belongs to, proposed on the start card
   ([#625](https://github.com/AndresHG/hyperme/issues/625)).
 - Deep runs that extract knowledge for the knowledge base: research ([#508](https://github.com/AndresHG/hyperme/issues/508)).
