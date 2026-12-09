@@ -192,6 +192,25 @@ const B: &str = include_str!(
 [ "$(resolve app/src-tauri/src ./x/../y.md)" = app/src-tauri/src/y.md ] \
   || { echo "FAIL: resolve does not handle . and .." >&2; failures=$((failures + 1)); }
 
+# Issue 732, AC-1: a documentation-only pull request skips the Rust jobs, where the quarantine
+# list is checked, so the plan checks it for such a pull request: an expired entry turns the
+# plan red, and the CI gate with it. The plan job's steps, from its line to the next job's:
+plan=$(awk '/^  plan:/ { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$root/.github/workflows/ci.yml")
+step=$(printf '%s\n' "$plan" | awk '/^      - / { show = /Quarantine list/ } show')
+printf '%s\n' "$step" | grep -qx "        if: steps.code.outputs.code == 'false'" \
+  || { echo "FAIL: 732: the plan has no quarantine step for documentation-only changes: $step" >&2; failures=$((failures + 1)); }
+printf '%s\n' "$step" | grep -qx "        run: sh scripts/ci-quarantine.sh check" \
+  || { echo "FAIL: 732: the plan's quarantine step does not run the check: $step" >&2; failures=$((failures + 1)); }
+# The fixture: a documentation-only change, with an expired entry in the list, gives a check that fails.
+work=$(mktemp -d)
+printf '%s\n' "all hyperme-core a::b @someone #1 2026-12-01" > "$work/list"
+if [ "$(printf '%s\n' docs/PRD.md README.md | sh "$classify")" != false ] \
+  || QUARANTINE_FILE="$work/list" QUARANTINE_TODAY=2026-12-09 sh "$root/scripts/ci-quarantine.sh" check > /dev/null 2>&1; then
+  echo "FAIL: 732: a documentation-only change with an expired entry passes" >&2
+  failures=$((failures + 1))
+fi
+rm -rf "$work"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed" >&2
   exit 1

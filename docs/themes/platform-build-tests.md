@@ -82,7 +82,9 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   builds (PR 680); the page tests run in Playwright's own image (PR 718); `cargo nextest` runs
   the Rust tests and the Mac job is split into a Rust job and a Swift job (PR 681); unreliable
   Rust tests go to `.config/quarantine.txt` with an owner and an expiry date, still run and
-  reported (PR 687).
+  reported (PR 687). A documentation-only pull request skips the Rust jobs, so the plan checks
+  the quarantine list for it and an expired entry turns it red
+  ([#732](https://github.com/AndresHG/hyperme/issues/732)).
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
