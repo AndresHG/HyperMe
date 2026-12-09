@@ -22,6 +22,3 @@
 # Example:
 #   macos hyperme-core::hints a_model_without_a_price_says_so @AndresHG #656 2026-12-20
 
-# Shown on a real run for issue 731; removed before merge.
-linux hyperme-devtrace::exports chrome::ac9_chrome_file_holds_the_spans @AndresHG #731 2026-12-16
-linux hyperme-devtrace::exports ac9_no_variable_no_export @AndresHG #731 2026-12-16

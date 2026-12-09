@@ -204,6 +204,8 @@ printf '%s' "$out" | grep -q "passed this time: binary_id(=hyperme-devtrace) & t
   || { echo "FAIL: 731: the run without features is not reported: $out" >&2; failures=$((failures + 1)); }
 printf '%s' "$out" | grep -q "::warning::Quarantined test failed (it does not block): binary_id(=hyperme-devtrace::otlp) & test(=only_with_features) with --features" \
   || { echo "FAIL: 731: a test that exists only with the features was not reported: $out" >&2; failures=$((failures + 1)); }
+printf '%s' "$out" | grep -q "Exists only with the developer trace features, so not run without them: binary_id(=hyperme-devtrace::otlp) & test(=only_with_features)" \
+  || { echo "FAIL: 731: no word on the run without features of a feature-only test: $out" >&2; failures=$((failures + 1)); }
 grep -q "^run .*-p hyperme-devtrace --features $devtrace_features .*-E binary_id(=hyperme-devtrace) & test(=export::tests::fails_with_features)\$" "$work/log.args" \
   || { echo "FAIL: 731: the with-features run: $(cat "$work/log.args")" >&2; failures=$((failures + 1)); }
 grep -q "with --features.*fails_with_features\|fails_with_features.*with --features" "$work/summary" \
