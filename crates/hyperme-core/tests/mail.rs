@@ -185,6 +185,8 @@ impl ToolCaller for FakeGmail {
                 let size = args["pageSize"].as_u64().unwrap_or(20);
                 assert!(size <= 50, "pageSize above 50: {size}");
                 let size = size as usize;
+                // More than a page: the answer says so, as Gmail's does (issue #703).
+                let more = threads.len() > size;
                 threads.truncate(size);
                 // As Gmail answers (live probe, 6 December 2026): THREAD_VIEW_MINIMAL and
                 // _SUMMARY send subject and snippet; THREAD_VIEW_METADATA_ONLY, or any other
@@ -201,7 +203,11 @@ impl ToolCaller for FakeGmail {
                         }
                     }
                 }
-                Ok(json!({ "threads": threads }))
+                let mut answer = json!({ "threads": threads });
+                if more {
+                    answer["nextPageToken"] = json!("more");
+                }
+                Ok(answer)
             }
             "get_thread" => {
                 let by_id = self.by_id.lock().unwrap();
@@ -2470,4 +2476,61 @@ async fn issue703_ac2_a_todo_closed_in_hyperme_stays_closed_when_the_mail_is_mov
             .iter()
             .all(|t| t.id != "mine")
     );
+}
+
+/// Issue #703, AC-4 (review of PR 780): a mail moved back to the inbox past the pull's one page
+/// (50 newer Primary threads) still comes back: when the pull was not the whole inbox, the inbox
+/// search also asks about the Reply to-dos closed in the last 7 days, and one it lists reopens,
+/// quietly, if the sync closed it, and shows in waiting for you. One the user closed in HyperMe
+/// stays closed and hidden.
+#[tokio::test]
+async fn issue703_ac4_a_mail_moved_back_past_the_first_page_comes_back() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let back = thread("back", "Contract", &["INBOX"], &["INBOX"]);
+    let mine = thread("mine", "Visit", &["INBOX"], &["INBOX"]);
+    gmail.set(vec![back.clone(), mine.clone()]);
+    pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+    let first = task_of(&tasks, "back").await;
+    let at = (now() - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+    tasks
+        .finish(task_of(&tasks, "mine").await.id, Finish::Done, at)
+        .await
+        .unwrap();
+
+    // Both archived: the sync closes "back".
+    gmail.set(listed_thread());
+    pull_at(&gmail, &store, &tasks, 1).await.unwrap();
+    assert_eq!(task_of(&tasks, "back").await.status, Status::Done);
+
+    // Both moved back, behind 50 newer threads: the pull's one page does not reach them.
+    let mut inbox: Vec<Value> = ids("new", 50)
+        .iter()
+        .map(|id| thread(id, "Busy", &["INBOX"], &["INBOX"]))
+        .collect();
+    inbox.extend([back, mine]);
+    gmail.set(inbox);
+    pull_at(&gmail, &store, &tasks, 2).await.unwrap();
+
+    let again = task_of(&tasks, "back").await;
+    assert_eq!(again.status, Status::Open);
+    assert_eq!(
+        (again.created_at, again.arrived_day),
+        (first.created_at, first.arrived_day),
+        "quiet"
+    );
+    assert_eq!(task_of(&tasks, "mine").await.status, Status::Done);
+    let later = now() + Duration::minutes(90);
+    let closed = sync::closed_replies(&tasks, &["gmail".to_owned()], later)
+        .await
+        .unwrap();
+    let shown: Vec<String> = sync::waiting(&store, &closed, later)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert!(shown.contains(&"back".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"mine".to_owned()), "{shown:?}");
+    assert!(gmail.reads().is_empty(), "{:?}", gmail.reads());
 }

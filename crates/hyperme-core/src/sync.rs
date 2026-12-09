@@ -1108,6 +1108,13 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
         held_back: held_back(&answer),
         ..MailReport::default()
     };
+    // Issue #703, AC-4: the pull's one page is not the whole inbox (more pages, or threads held
+    // back), so a mail moved back to the inbox may be past it.
+    let pull_partial = report.held_back > 0
+        || pull
+            .cursor
+            .as_ref()
+            .is_none_or(|cursor| more_follows(cursor, &answer) != Some(false));
     let mut threads = Vec::new();
     // Issue #653: the threads from no-reply senders.
     let mut quiet = Vec::new();
@@ -1253,10 +1260,41 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     missing.push((None, row.id.clone(), received as i64));
                 }
             }
-            if missing.is_empty() {
+            // Issue #703, AC-4 (review of PR 780): when the pull was not the whole inbox, a Reply
+            // to-do closed in the last 7 days whose thread it did not return may be back in the
+            // inbox past its page. The same search asks about it; one it lists reopens below if
+            // the sync closed it (the store decides), and nothing here closes anything.
+            let mut returned: Vec<(crate::tasks::TaskId, String, i64)> = Vec::new();
+            if pull_partial {
+                let finished = tasks
+                    .finished_since(at_ms - window_ms)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                for task in finished {
+                    if let Source::Mirror {
+                        name,
+                        account: owner,
+                        reference,
+                        ..
+                    } = task.source
+                        && name == pull.server
+                        && owner.as_deref() == Some(account)
+                        && !threads.iter().any(|t| t.id == reference)
+                        && !missing.iter().any(|m| m.1 == reference)
+                    {
+                        returned.push((task.id, reference, task.created_at - window_ms));
+                    }
+                }
+            }
+            if missing.is_empty() && returned.is_empty() {
                 break 'recheck;
             }
-            let oldest = missing.iter().map(|m| m.2).min().unwrap_or(at_ms);
+            let oldest = missing
+                .iter()
+                .map(|m| m.2)
+                .chain(returned.iter().map(|r| r.2))
+                .min()
+                .unwrap_or(at_ms);
             let days = (((at_ms - oldest).max(0) + day_ms - 1) / day_ms).max(1);
             // The pull's arguments with `over` on top and `{days}` filled in.
             let with_days =
@@ -1356,6 +1394,22 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     && threads.iter().any(|t| !in_inbox.contains(&t.id)))
                 .then_some("pull not listed")
             });
+            // Issue #703, AC-4: back in the inbox, so waiting again, quietly, if the sync closed
+            // it; a to-do the user closed stays closed (#697).
+            for (task_id, reference, _) in &returned {
+                if in_inbox.contains(reference)
+                    && tasks
+                        .reopen_source_closed(*task_id)
+                        .await
+                        .map_err(|e| e.to_string())?
+                    && let Some(row) = before.iter().find(|row| row.id == *reference)
+                {
+                    store.upsert(&[MailMeta {
+                        to_answer: true,
+                        ..row.clone()
+                    }])?;
+                }
+            }
             let looked = missing.len();
             missing.retain(|(_, reference, _)| !in_inbox.contains(reference));
             let listed = looked - missing.len();
