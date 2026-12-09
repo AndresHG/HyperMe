@@ -62,3 +62,4 @@ If a thread is not sure which class a question is, it is blocking.
 - The go to install or to stop his running copy: that is his own typed line in the
   coordinator's session, each time ([themes/platform-build-tests.md](themes/platform-build-tests.md)).
 - His own feedback list, which starts on his word.
+
