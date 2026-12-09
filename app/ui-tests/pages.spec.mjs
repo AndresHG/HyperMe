@@ -396,8 +396,9 @@ test('history-correct-audio', async ({ page }) => {
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
 });
 
-// #374, AC-1 and AC-2: with Settings (⌘,) over the details, ⌥Space, ⌥⌘← ⌥⌘→ and ⌘E never reach the
-// details' player or editor; Settings is drawn on top and Esc closes it first, then the details.
+// #374, AC-1: with Settings (⌘,) over the details, ⌥Space and ⌥⌘← ⌥⌘→ never reach the details'
+// player. Also holds the case AC-2 names (Settings drawn on top, Esc closes it first), which page
+// order already gave; `controls-sheet-order` is the case that tells the fix apart.
 test('history-details-under-settings', async ({ page }) => {
   await page.addInitScript(() => {
     const P = HTMLMediaElement.prototype;
@@ -1244,6 +1245,25 @@ test('controls-sheet-order', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Example sheet' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+// Review of PR 775 (#374, AC-2): a sheet that opens after one under the top sheet closed is still
+// drawn on top. Second (earlier in the page) opens, Example opens over it, then Second closes and
+// opens again from inside Example: it is the one on top, drawn and for Esc.
+test('controls-sheet-order-reopened', async ({ page }) => {
+  await open(page, 'gallery.html?stack&second', { width: 760, height: 720 });
+  await page.getByRole('button', { name: 'Open example' }).click();
+  await expect(page.getByRole('dialog', { name: 'Example sheet' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open second' }).click();
+  const second = page.getByRole('dialog', { name: 'Second sheet' });
+  await expect(second).toBeVisible();
+  expect(await second.evaluate((top) => {
+    const box = top.getBoundingClientRect();
+    return top.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  })).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(second).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Example sheet' })).toBeVisible();
 });
 
 // A disabled primary button looks disabled, as a Mac's default button does: the disabled default

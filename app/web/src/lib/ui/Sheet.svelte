@@ -2,7 +2,7 @@
   // The open sheets, in the order they opened: Esc closes only the one on top, and only once, so
   // a question asked over a sheet (or opened by its Esc) is not closed by the same key. Each one
   // is drawn by its place here, so the one Esc closes is the one on top (#374, AC-2).
-  const stack: { id: symbol; box: () => HTMLElement | undefined }[] = [];
+  const stack: { id: symbol; depth: number; box: () => HTMLElement | undefined }[] = [];
 
   /** Whether `node` is inside the sheet on top, or no sheet is open: a page's own keys work only
    *  then (#374, AC-1). */
@@ -45,7 +45,8 @@
   const me = Symbol();
   const onTop = () => open && stack[stack.length - 1]?.id === me;
   let box = $state<HTMLDivElement>();
-  // How many sheets were open under it when it opened: drawn over each of them.
+  // One above the sheet on top when it opened, so it is drawn over every sheet still open, even
+  // after one under them closed (review of PR 775).
   let depth = $state(0);
   // The control in this sheet that last had the focus: where focus that falls to the page goes
   // back to (#662, AC-2). The page gives each sheet its default control the focus when it opens.
@@ -96,8 +97,8 @@
 
   $effect(() => {
     if (!open) return;
-    depth = stack.length;
-    stack.push({ id: me, box: () => box });
+    depth = (stack.at(-1)?.depth ?? -1) + 1;
+    stack.push({ id: me, depth, box: () => box });
     return () => {
       const at = stack.findIndex((s) => s.id === me);
       if (at !== -1) stack.splice(at, 1);

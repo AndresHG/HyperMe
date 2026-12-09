@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Button, Card, CardRow, Field, Menu, Row, Segmented, Select, Sheet, Switch } from '../lib/ui';
 
   let on = $state(true);
@@ -14,7 +15,13 @@
   let menu = $state(params.has('menu'));
   let sheet = $state(params.has('sheet'));
   // #374, AC-2: a second sheet earlier in the page than the one it opens over (`?stack`).
-  let second = $state(false);
+  let second = $state(params.has('second'));
+  // Opens the second sheet afresh, closing it first when it is open (review of PR 775).
+  async function openSecond() {
+    second = false;
+    await tick();
+    second = true;
+  }
 </script>
 
 <main>
@@ -98,13 +105,14 @@
   <Sheet bind:open={second} label="Second sheet" size="alert">
     <h2>Second sheet</h2>
     <Button variant="primary" onclick={() => (second = false)}>Close second</Button>
+    <Button onclick={() => (sheet = true)}>Open example</Button>
   </Sheet>
 {/if}
 <Sheet bind:open={sheet} label="Example sheet">
   <div class="sheet-body">
     <h2>Sheet</h2>
     <Button variant="primary" onclick={() => (sheet = false)}>Done</Button>
-    {#if params.has('stack')}<Button onclick={() => (second = true)}>Open second</Button>{/if}
+    {#if params.has('stack')}<Button onclick={openSecond}>Open second</Button>{/if}
   </div>
 </Sheet>
 
