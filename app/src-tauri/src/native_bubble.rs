@@ -797,7 +797,7 @@ pub mod mac {
                 crate::runtime::close_sheet(app, cause);
             }
             Action::Glide(spot) => {
-                save_place(app, &screens, Some(spot));
+                save_place(app, &screens, spot);
                 place(app, action, spot, screens.main_height);
             }
             Action::Place(spot) | Action::Reaffirm(spot) => {
@@ -867,25 +867,20 @@ pub mod mac {
             .unwrap_or_default()
     }
 
-    /// Saves `spot` for the arrangement of `screens`, or forgets it with `None`. The file is
-    /// written on a blocking task, atomically (a temporary file renamed over it), and a write
-    /// older than the last one written is skipped, so saves never land out of order (review of
-    /// PR 456).
-    fn save_place(app: &AppHandle, screens: &Screens, spot: Option<Spot>) {
+    /// Saves `spot` for the arrangement of `screens` (Reset position forgets it with
+    /// `super::reset_with`, through `edit_places`).
+    fn save_place(app: &AppHandle, screens: &Screens, spot: Spot) {
         edit_places(app, |places| {
-            match spot {
-                Some(spot) => {
-                    let index = screens.areas.iter().position(|a| *a == spot.area)?;
-                    places.put(&screens.frames, index, spot.place);
-                }
-                None => places.forget(&screens.frames),
-            }
+            let index = screens.areas.iter().position(|a| *a == spot.area)?;
+            places.put(&screens.frames, index, spot.place);
             Some(())
         });
     }
 
     /// Changes the saved places with `edit` and writes them when it answers `Some`; `None`
-    /// leaves the file as it is.
+    /// leaves the file as it is. The file is written on a blocking task, atomically (a temporary
+    /// file renamed over it), and a write older than the last one written is skipped, so saves
+    /// never land out of order (review of PR 456).
     fn edit_places<T>(app: &AppHandle, edit: impl FnOnce(&mut Places) -> Option<T>) -> Option<T> {
         let (answer, text, seq) = {
             let mut places = PLACES
@@ -1902,6 +1897,11 @@ mod tests {
         places.put(&other.frames, 1, corner);
         assert_ne!(here.restored(&places), Some(start()));
         let elsewhere = other.restored(&places);
+        assert_ne!(
+            elsewhere,
+            other.start(),
+            "the other arrangement's own place"
+        );
 
         assert_eq!(reset_with(&mut places, &here, true), Action::Nothing);
         assert_ne!(
