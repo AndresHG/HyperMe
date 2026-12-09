@@ -617,9 +617,9 @@ on `macos-26` (macOS 26.7.2, image 20261130.0538.1, System Integrity Protection 
   record from the default input. The image grants them to its own shell and agent in TCC's
   databases, and a child of the job inherits them. An app bundle started with `open`
   (LaunchServices, outside the job's process tree) gets none of them: Accessibility and screen
-  capture are refused, its tap is created but stays disabled, and its microphone waits on a
-  prompt nobody answers (it hung, not yet asked). Written into TCC's databases for its bundle identifier, as the image
-  does for its own tools, the bundle gets all of them.
+  capture are refused, its tap is created but stays disabled, and its microphone hangs, not
+  yet asked, likely waiting on a permission prompt. Written into TCC's databases for its bundle
+  identifier, as the image does for its own tools, the bundle gets all of them.
 - **Microphone.** The runner has no microphone, only "Apple Virtual Sound Device" (silence).
   BlackHole installs from Homebrew in 10 to 15 seconds without a reboot; it appears after the
   audio daemon is restarted, and `switchaudio-osx` makes it the default input and output. A tone
@@ -630,16 +630,17 @@ on `macos-26` (macOS 26.7.2, image 20261130.0538.1, System Integrity Protection 
   page's own `openSettings` is called. Their capability, passed as `TAURI_CONFIG` to a plain
   `cargo build`, is enough; nothing goes into `capabilities/`.
 - **Build time** of a debug test build with the plugins: about 5 minutes cold, 2 warm.
-- **Footprint.** Two idle runs of that debug build differed by 0.36 MB in the main process. The helpers were not counted and the build is not the release one, so this alone does
-  not move a check from M.
-
+- **Footprint.** Two idle runs of that debug build differed by 0.36 MB in the main process.
+  The helpers were not counted and the build is not the release one, so this alone does not
+  move a check from M.
 - **Not answered: the system-wide focus.** Asking the system-wide Accessibility element which
   app has the focus failed (-25204) in every run, from every launcher. The field watcher asks the
   system-wide element for the focused element; slice 8 checks that call first, and if it fails
   too, the fixture's own log and `NSWorkspace` give the focus, as the Accessibility fallback says.
 
 So none of the fallbacks in the table above applies to a rig build started from the job's
-shell, except the last one, which stays until it is measured as written below. Two rules
+shell, except the last one, which stays until it is measured as written below, and possibly
+the Accessibility one for the system-wide read (above). Two rules
 follow for slices 6 to 8: the rig build is started from the job's shell (not `open`), or, when a
 bundle is needed, its grants are written into TCC's databases first by a step that runs only on
 a hosted runner; and the native bubble stays outside the driver, as section 7 says.
