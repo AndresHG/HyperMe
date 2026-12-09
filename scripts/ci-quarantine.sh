@@ -48,6 +48,7 @@ entries() {
 
 check() {
   bad=0
+  cr=$(printf '\r')
   latest=$(days_after "$today" "$max_days")
   seen=""
   while read -r line platform binary test owner issue expires extra; do
@@ -57,6 +58,18 @@ check() {
       echo "$where: $1" >&2
       bad=$((bad + 1))
     }
+    case "$line$platform$binary$test$owner$issue$expires$extra" in
+      *"$cr"*)
+        problem "the line ends in a carriage return (Windows line endings): save the list with LF endings"
+        continue
+        ;;
+    esac
+    case "$extra" in
+      \#*)
+        problem "a comment goes on a line of its own, not after an entry"
+        continue
+        ;;
+    esac
     if [ -z "$expires" ] || [ -n "$extra" ]; then
       problem "an entry is six fields: platform binary test owner issue expires"
       continue

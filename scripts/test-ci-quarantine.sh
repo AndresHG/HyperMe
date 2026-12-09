@@ -103,6 +103,15 @@ if out=$(run check 2>&1) || ! printf '%s' "$out" | grep -q 'listed twice'; then
   failures=$((failures + 1))
 fi
 
+# Clear messages for two easy mistakes (the verifier of #779): Windows line endings, and a
+# comment after an entry. Both were refused before, with a message that did not say why.
+printf '%s\r\n' "$good 2026-12-10" > "$work/list"
+if out=$(run check 2>&1) || ! printf '%s' "$out" | grep -q 'Windows line endings'; then
+  echo "FAIL: CRLF: expected the check to fail and name the line endings: $out" >&2
+  failures=$((failures + 1))
+fi
+refuses "a comment after an entry" "a comment goes on a line of its own" "$good 2026-12-10 # flaky since Monday"
+
 # The same test twice.
 printf '%s\n%s\n' "$good 2026-12-10" "$good 2026-12-11" > "$work/list"
 if out=$(run check 2>&1) || ! printf '%s' "$out" | grep -q 'listed twice'; then
