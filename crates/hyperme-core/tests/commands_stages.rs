@@ -1021,6 +1021,11 @@ mod tracker_not_ready {
             // Third review: only the command's own (first) ticket word counts.
             "create a ticket: bug in linear interpolation",
             "create a ticket for the bug in linear regression",
+            // Fourth review: with GitHub ready, the name must end where the ticket goes.
+            "file a bug in linear interpolation",
+            "create an issue in linear regression code",
+            "create a ticket on linear scale charts",
+            "create a ticket to linear easing in the slider",
         ] {
             assert_eq!(unready(words), None, "{words}");
         }
@@ -1029,6 +1034,8 @@ mod tracker_not_ready {
         for words in [
             "create a ticket to linear for the crash",
             "create a ticket for this in Linear",
+            "create a ticket in Linear",
+            "create a ticket in Linear: the upload sheet crashes",
             "crea una incidencia en Linear: falla la subida",
             "crea un ticket de esto para Linear",
             "crea un ticket para esto en Linear",
@@ -1082,6 +1089,19 @@ mod tracker_not_ready {
             LINEAR,
             &[],
             "create a ticket: bug in GitHub sync",
+            None,
+            ticket_call(json!({"title": "GitHub sync"})),
+        )
+        .await;
+        match came {
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "linear:test"),
+            other => panic!("{other:?}"),
+        }
+        // Fourth review: a ready tracker named later wins over one named first.
+        let (came, _) = run(
+            LINEAR,
+            &[],
+            "crea un ticket para GitHub en Linear",
             None,
             ticket_call(json!({"title": "GitHub import fails"})),
         )

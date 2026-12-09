@@ -396,6 +396,8 @@ const A_WORDS: [&str; 4] = ["a", "an", "un", "una"];
 const TICKET_WORDS: [&str; 4] = ["ticket", "issue", "bug", "incidencia"];
 /// The most filler words between the ticket word and "in".
 const MAX_FILLER: usize = 2;
+/// Words after a tracker's name that end where the ticket goes ("in Linear for the crash").
+const END_WORDS: [&str; 8] = ["for", "about", "that", "with", "sobre", "que", "con", "por"];
 
 /// Whether `words` send the ticket to `name` (reviews of the #748 fix): only where the
 /// command says where the ticket goes, right after its own ticket word, the first one said:
@@ -403,12 +405,23 @@ const MAX_FILLER: usize = 2;
 /// en Linear", "un ticket para Linear", or "a Linear ticket". The name said anywhere else
 /// ("crash in linear interpolation", "a ticket: bug in linear interpolation", "remind me to
 /// push the fix to GitHub") sends nothing anywhere.
-fn sent_to(words: &[&str], name: &str) -> bool {
+///
+/// `strict` (another tracker is ready, so a wrong refusal costs a ticket while a miss only
+/// leaves the preview card): the name must also end the phrase, at the end of the words, with
+/// a mark on it ("Linear:"), or before "for", "about" and the like. So "a bug in linear
+/// interpolation" is no tracker, "a ticket in Linear: …" is (fourth review).
+fn sent_to(words: &[&str], name: &str, strict: bool) -> bool {
     let target = wanted(name, false);
     if target.is_empty() {
         return false;
     }
     let is = |word: &str, list: &[&str]| list.contains(&squash(word).as_str());
+    let ends = |end: usize| {
+        !strict
+            || end == words.len()
+            || words[end - 1].ends_with([':', ',', '.', ';', '!', '?'])
+            || is(words[end], &END_WORDS)
+    };
     let named_at = |start: usize| {
         (start + 1..=words.len().min(start + MAX_NAME_WORDS))
             .find(|&end| squash(&words[start..end].join(" ")) == target)
@@ -423,19 +436,24 @@ fn sent_to(words: &[&str], name: &str) -> bool {
     let after = (at + 1..words.len().min(at + 2 + MAX_FILLER)).any(|to| {
         words[at + 1..to].iter().all(|w| is(w, &FILLER_WORDS))
             && is(words[to], &TO_WORDS)
-            && named_at(to + 1).is_some()
+            && named_at(to + 1).is_some_and(ends)
     });
     before || after
 }
 
-/// The connectors whose presets can take a ticket, that `words` send the ticket to.
-fn trackers_said<'a>(registry: &'a Registry, words: &str) -> Vec<(&'a Connector, &'a Action)> {
+/// The connectors whose presets can take a ticket, that `words` send the ticket to
+/// ([`sent_to`], `strict` as there).
+fn trackers_said<'a>(
+    registry: &'a Registry,
+    words: &str,
+    strict: bool,
+) -> Vec<(&'a Connector, &'a Action)> {
     let heard: Vec<&str> = words.split_whitespace().collect();
     registry
         .connectors()
         .iter()
         .filter_map(|c| tracker_action(c).map(|a| (c, a)))
-        .filter(|(c, _)| sent_to(&heard, &c.name) || sent_to(&heard, &c.id))
+        .filter(|(c, _)| sent_to(&heard, &c.name, strict) || sent_to(&heard, &c.id, strict))
         .collect()
 }
 
@@ -454,10 +472,12 @@ pub fn unready_tracker(
 ) -> Option<TicketError> {
     let usable = trackers(registry, ready);
     let heard: Vec<&str> = words.split_whitespace().collect();
-    let said = trackers_said(registry, words);
-    let usable_said = said
+    // A ready tracker named anywhere in the words wins: the preview card shows where the
+    // ticket goes before anything is sent (fourth review: "un ticket para GitHub en Linear").
+    let usable_said = usable
         .iter()
-        .any(|(c, _)| usable.iter().any(|t| t.connector.id == c.id));
+        .any(|t| said_in(&heard, &t.connector.name) || said_in(&heard, &t.connector.id));
+    let said = trackers_said(registry, words, !usable.is_empty());
     let place_said = usable.iter().any(|t| {
         places(*t)
             .iter()
@@ -523,7 +543,8 @@ impl ToolRegistry {
         ready: &Connectors,
         words: &str,
     ) -> ToolRegistry {
-        if !trackers(registry, ready).is_empty() || trackers_said(registry, words).is_empty() {
+        if !trackers(registry, ready).is_empty() || trackers_said(registry, words, false).is_empty()
+        {
             return self.with_tickets(registry, ready);
         }
         self.with_built_in_outside(
