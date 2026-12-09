@@ -374,3 +374,234 @@ async fn a_fallback_after_a_cleanup_error_says_why() {
     assert!(pasted.fallback);
     assert!(pasted.why.as_deref().unwrap().contains("429"), "{pasted:?}");
 }
+
+/// Spec 671 step 4 (design.md 3.4): the app's engine, fed by the capture policy over the replay
+/// microphone. Only what the speech session received is asserted, never a time: the engine runs
+/// on tokio's paused clock, which cannot move while `start` charges the made-up device's clock.
+mod mic {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use hyperme_core::dictation::{Engine, Event, Parts, Status, fixed};
+    use hyperme_core::traits::{
+        Error, FocusInfo, Inserter, LiveSession, SpeechProvider, Transcript,
+    };
+    use hyperme_platform::microphone::clips::{Clip, heard, heard_for, lost_lead, repeats};
+    use hyperme_platform::microphone::replay::{Device, Late, ReplayBackend, Scenario};
+    use hyperme_platform::microphone::{Capture, MicSettings};
+    use hyperme_quality::replay::{NoHistory, NoSounds};
+    use hyperme_quality::set::SAMPLE_RATE;
+    use tokio::sync::mpsc;
+    use tokio::time::sleep;
+
+    use super::{FakeCleanup, settings};
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Keeps every sample the session is sent. Opening takes 50 ms, so audio captured before it
+    /// waits in the engine's own buffer, which this test covers.
+    struct KeepAudio(Arc<Mutex<Vec<i16>>>);
+
+    struct KeepAudioSession(Arc<Mutex<Vec<i16>>>);
+
+    impl SpeechProvider for KeepAudio {
+        type Session = KeepAudioSession;
+
+        async fn open(&self) -> Result<KeepAudioSession, Error> {
+            sleep(Duration::from_millis(50)).await;
+            Ok(KeepAudioSession(self.0.clone()))
+        }
+    }
+
+    impl LiveSession for KeepAudioSession {
+        async fn send_audio(&mut self, pcm: &[i16]) -> Result<(), Error> {
+            self.0.lock().unwrap().extend_from_slice(pcm);
+            Ok(())
+        }
+
+        async fn finish(self) -> Result<Transcript, Error> {
+            Ok(Transcript {
+                text: "one two three four".to_owned(),
+                language: None,
+                via: None,
+            })
+        }
+    }
+
+    struct Discard;
+
+    impl Inserter for Discard {
+        async fn paste(&mut self, _text: &str) -> Result<(), Error> {
+            Ok(())
+        }
+
+        async fn copy(&mut self, _text: &str) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    struct NoFocus;
+
+    impl FocusInfo for NoFocus {
+        fn frontmost_app(&self) -> Option<String> {
+            None
+        }
+        fn secure_input(&self) -> bool {
+            false
+        }
+    }
+
+    /// One dictation of the scenario's clip, with the stream prepared at launch as in the app:
+    /// key-down, the air until key-up with both clocks moved together, key-up, then the engine's
+    /// statuses until it is idle. Returns what the speech session received.
+    async fn session_hears(scenario: Scenario) -> Vec<i16> {
+        let air = scenario.air.clone();
+        let backend = ReplayBackend::new(scenario);
+        let (events, events_rx) = mpsc::channel(1024);
+        let mic = Capture::with_backend(
+            backend.clone(),
+            events.clone(),
+            SAMPLE_RATE,
+            MicSettings::default(),
+        );
+        assert!(mic.prepare(true));
+        backend.advance(Duration::from_secs(1));
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let parts = Parts {
+            mic,
+            providers: fixed(KeepAudio(received.clone()), FakeCleanup),
+            inserter: Discard,
+            focus: NoFocus,
+            history: NoHistory,
+            sounds: NoSounds,
+        };
+        let (status, mut statuses) = mpsc::unbounded_channel();
+        let engine = Engine::new(parts, settings(), status);
+        let drive = async {
+            backend.key_down();
+            events.send(Event::KeyDown).await.unwrap();
+            while statuses.recv().await.unwrap() != Status::Recording {}
+            let key_up = Duration::from_millis(u64::from(air.key_up_ms));
+            while backend.since_key_down() < key_up {
+                // Tokio's clock first, so the engine has run up to this moment before the device
+                // delivers the next buffer.
+                tokio::time::advance(MS).await;
+                backend.advance(MS);
+            }
+            events.send(Event::KeyUp).await.unwrap();
+            let mut done = false;
+            loop {
+                match statuses.recv().await.unwrap() {
+                    Status::Done { .. } => done = true,
+                    Status::Idle if done => break,
+                    Status::Failed { message, .. } => panic!("{message}"),
+                    _ => {}
+                }
+            }
+        };
+        // The microphone holds a sender of the engine's channel, so the engine never sees it
+        // close: the dictation's end ends the run.
+        tokio::select! {
+            () = engine.run(events_rx) => panic!("the engine stopped"),
+            () = drive => {}
+        }
+        received.lock().unwrap().clone()
+    }
+
+    /// The same dictation at policy level, with no engine: every frame the microphone sends,
+    /// read straight from its channel (as `replay::Rig::dictate` in the platform crate).
+    fn policy_delivers(scenario: Scenario) -> Vec<i16> {
+        use hyperme_core::traits::Microphone;
+        let air = scenario.air.clone();
+        let backend = ReplayBackend::new(scenario);
+        let (events, mut frames) = mpsc::channel(1024);
+        let mut mic =
+            Capture::with_backend(backend.clone(), events, SAMPLE_RATE, MicSettings::default());
+        assert!(mic.prepare(true));
+        backend.advance(Duration::from_secs(1));
+        backend.key_down();
+        mic.start().unwrap();
+        let mut pcm = Vec::new();
+        let key_up = Duration::from_millis(u64::from(air.key_up_ms));
+        while backend.since_key_down() < key_up {
+            backend.advance(MS);
+            while let Ok(Event::Audio(frame)) = frames.try_recv() {
+                pcm.extend(frame);
+            }
+        }
+        mic.stop();
+        while let Ok(Event::Audio(frame)) = frames.try_recv() {
+            pcm.extend(frame);
+        }
+        pcm
+    }
+
+    fn ms(d: Duration) -> u64 {
+        d.as_millis() as u64
+    }
+
+    /// Spec 671 step 4 with #645's fix: the measured headset is the default and the Mac's own
+    /// microphone is listed. The speech session gets exactly what the policy delivers on its own,
+    /// sample for sample, the audio that came before the session opened included: the four words
+    /// of `name-at-once`, word 1 for all but the part spoken before the first sound (as at policy
+    /// level, `replay::late_start_first_words`), and no air twice or out of order.
+    #[tokio::test(start_paused = true)]
+    async fn mic_engine_hears_what_the_policy_delivers() {
+        let mut scenario = Scenario::new(
+            Clip::name_at_once(),
+            vec![Device::built_in(), Device::measured_headset()],
+        );
+        scenario.default = 1;
+        let air = scenario.air.clone();
+        let pcm = session_hears(scenario.clone()).await;
+        assert!(
+            pcm == policy_delivers(scenario),
+            "the engine changed the audio"
+        );
+        let words: Vec<usize> = heard(&pcm, SAMPLE_RATE).iter().map(|h| h.word).collect();
+        assert_eq!(words, vec![1, 2, 3, 4]);
+        let lead = lost_lead(&pcm, SAMPLE_RATE, &air).expect("placed on the air");
+        // The prepared built-in microphone's own start and at most one buffer (AC-2).
+        assert!(ms(lead) <= 55, "first sound at {lead:?}");
+        let word = air.word(1).unwrap();
+        let heard = ms(heard_for(&pcm, SAMPLE_RATE, 1));
+        let cut = ms(lead).saturating_sub(u64::from(word.start_ms));
+        assert!(
+            heard + 20 >= u64::from(word.length_ms) - cut,
+            "word 1: {heard} of {} ms",
+            word.length_ms
+        );
+        assert_eq!(repeats(&pcm, SAMPLE_RATE, &air), Duration::ZERO);
+    }
+
+    /// Spec 671 step 4, AC-1's pin as #645 kept it: with only a headset whose start is 300 ms
+    /// late, in each shape, word 1 of `name-at-once` never reaches the speech session, and the
+    /// later words do.
+    #[tokio::test(start_paused = true)]
+    async fn mic_engine_keeps_a_lone_headsets_late_start() {
+        for shape in Late::ALL {
+            let late = Device::bluetooth(shape, Duration::from_millis(300));
+            let scenario = Scenario::new(Clip::name_at_once(), vec![late]);
+            let air = scenario.air.clone();
+            let pcm = session_hears(scenario.clone()).await;
+            assert!(
+                pcm == policy_delivers(scenario),
+                "{shape:?}: the engine changed the audio"
+            );
+            assert_eq!(heard_for(&pcm, SAMPLE_RATE, 1), Duration::ZERO, "{shape:?}");
+            for word in 2..=4 {
+                let expected = u64::from(air.word(word).unwrap().length_ms);
+                let got = ms(heard_for(&pcm, SAMPLE_RATE, word));
+                assert!(
+                    got.abs_diff(expected) <= 10,
+                    "{shape:?}: word {word} {got} ms"
+                );
+            }
+            assert_eq!(
+                repeats(&pcm, SAMPLE_RATE, &air),
+                Duration::ZERO,
+                "{shape:?}"
+            );
+        }
+    }
+}
