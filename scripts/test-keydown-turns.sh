@@ -71,10 +71,13 @@ marks "$short/before-1.marks" 58 60 62
 marks "$short/after-1.marks" 59 61
 expect "not measured" "a run with fewer taps than asked for" "$short" 3
 
+# Refused before anything runs: exit status 2, the usage error, not a failed run.
 for bad in "--rounds 0" "--taps x" "--rounds -1"; do
+  status=0
   # shellcheck disable=SC2086
-  if sh "$root/scripts/keydown-turns.sh" $bad /bin/true /bin/true >/dev/null 2>&1; then
-    echo "FAIL: '$bad' was accepted" >&2; failures=$((failures + 1))
+  sh "$root/scripts/keydown-turns.sh" $bad /bin/true /bin/true >/dev/null 2>&1 || status=$?
+  if [ "$status" -ne 2 ]; then
+    echo "FAIL: '$bad' gave exit status $status, not 2" >&2; failures=$((failures + 1))
   fi
 done
 

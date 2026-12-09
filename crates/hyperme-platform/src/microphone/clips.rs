@@ -37,6 +37,14 @@ const CLEAR: f64 = 0.1;
 const NONE: f64 = 0.1;
 /// This many zeros in a row are lost air: the room is never exactly zero for so long.
 const ZEROS: usize = 8;
+/// Overlaps of this long or less are not repeats: where two stretches meet, the split may be off
+/// by a few samples.
+const TOUCH_MS: u32 = 2;
+/// Audio left between stretches is searched for pieces of air in windows of this much comb: a
+/// 10 ms piece holds 5 ms (its length less the comb's delay), less a few samples at its ends.
+const PIECE_MS: u32 = 4;
+/// The reference reaches this far before key-down and past key-up.
+const MARGIN_MS: u32 = 300;
 /// Two placements this many samples apart or less are one stretch of air.
 const SAME: i64 = 3;
 
@@ -296,32 +304,52 @@ pub fn lost_lead(pcm: &[i16], rate: u32, clip: &Clip) -> Option<Duration> {
 /// two inputs must not double a stretch or send it late. Each 10 ms block of `pcm` is placed on
 /// the air's timeline by comparing it sample by sample with the clip; placed blocks whose offset
 /// from the air stays the same make a stretch, and where one stretch gives way to the next is
-/// then found to the sample. A stretch counts for the part of it that lies at or before air
-/// already delivered. Lost air (a late start, zeros, a gap) counts nothing.
+/// then found to the sample. Audio left between stretches (one stale 10 ms buffer, a short piece
+/// out of order, air after a gap) is searched for pieces of air, 4 ms of comb at a time, each
+/// grown to the sample. The count is the air delivered beyond the longest run of new air the
+/// stretches make in the order delivered: what came twice, and the least that came out of order
+/// (of two pieces swapped, the shorter). Lost air (a late start, zeros, a gap) counts nothing;
+/// nor does an overlap of 2 ms or less.
 ///
 /// The comparison is made after a comb (`x[n] - x[n - rate / 200]`) on both sides, which cancels
 /// every word's steady tone whatever its phase or level, so the room, which never repeats,
 /// places a block even in the middle of a word, and through a resampler.
 ///
-/// Its floor. Without a resampler, a stretch is counted within 2 ms, and a shift of 3 samples
-/// or less is one stretch. Through a resampler, a block at a word's edge may not be placed, so
-/// a repeat within about 30 ms of a word's edge may be missed or undercounted by up to 30 ms;
-/// and at a device rate that is not a multiple of 200 Hz (44.1 kHz) the comb leaves the words'
-/// resampling error, so no block inside a word is placed and a repeat there is not seen. The
-/// device models run at 16 and 48 kHz.
+/// Its floor. Without a resampler, a repeat is counted within 2 ms (5 ms short when it starts at
+/// key-down, the comb's delay), and a piece shorter than 10 ms between two stretches is not
+/// seen: of two pieces swapped, the shorter must be 10 ms or more. Through a resampler, a block at a word's edge may not be placed, so a repeat within
+/// about 30 ms of a word's edge may be missed or undercounted by up to 30 ms; and at a device
+/// rate that is not a multiple of 200 Hz (44.1 kHz) the comb leaves the words' resampling
+/// error, so no block inside a word is placed and a repeat there is not seen. The device models
+/// run at 16 and 48 kHz.
 pub fn repeats(pcm: &[i16], rate: u32, clip: &Clip) -> Duration {
     let stretches = stretches(pcm, rate, clip);
-    let mut furthest: Option<i64> = None;
-    let mut late = 0i64;
-    for (start, end) in stretches {
-        if let Some(furthest) = furthest
-            && start + SAME < furthest
-        {
-            late += (furthest - start).min(end - start);
+    let touch = i64::from(rate * TOUCH_MS / 1000);
+    // For each stretch, the most new air a chain of stretches ending with it can deliver, and
+    // the furthest air that chain reaches. A stretch adds the air it brings past that furthest
+    // point; an overlap of `touch` or less is forgiven.
+    let mut chains: Vec<(i64, i64)> = Vec::new();
+    for (i, &(start, end)) in stretches.iter().enumerate() {
+        let adds = |furthest: i64| {
+            let new = end - start.max(furthest).min(end);
+            if end - start - new <= touch {
+                end - start
+            } else {
+                new
+            }
+        };
+        let mut best = (adds(i64::MIN), end);
+        for &(value, furthest) in &chains[..i] {
+            let candidate = (value + adds(furthest), furthest.max(end));
+            if candidate.0 > best.0 || (candidate.0 == best.0 && candidate.1 < best.1) {
+                best = candidate;
+            }
         }
-        furthest = Some(furthest.map_or(end, |f| f.max(end)));
+        chains.push(best);
     }
-    Duration::from_micros((late * 1_000_000 / i64::from(rate)) as u64)
+    let delivered: i64 = stretches.iter().map(|&(start, end)| end - start).sum();
+    let new = chains.iter().map(|&(value, _)| value).max().unwrap_or(0);
+    Duration::from_micros(((delivered - new) * 1_000_000 / i64::from(rate)) as u64)
 }
 
 /// `x[n] - x[n - delay]` for every `n` from `delay`.
@@ -343,11 +371,12 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
     );
     let delay = (rate / COMB_HZ) as usize;
     let block = (rate * BLOCK_MS / 1000) as usize;
-    // The air from `delay` samples before key-down, so the comb is whole from key-down, to well
-    // past key-up, where a stop's last buffer may reach.
-    let samples = (u64::from(clip.key_up_ms) + 300) * u64::from(rate) / 1000;
-    let time = |n: u64| (n as f64 - delay as f64) / f64::from(rate);
-    let rooms: Vec<f64> = (0..delay as u64 + samples).map(|n| room(time(n))).collect();
+    // The air from well before key-down (a prepared stream may deliver some), to well past
+    // key-up, where a stop's last buffer may reach.
+    let before = u64::from(rate * MARGIN_MS / 1000) + delay as u64;
+    let samples = (u64::from(clip.key_up_ms) + u64::from(MARGIN_MS)) * u64::from(rate) / 1000;
+    let time = |n: u64| (n as f64 - before as f64) / f64::from(rate);
+    let rooms: Vec<f64> = (0..before + samples).map(|n| room(time(n))).collect();
     // As `Clip::at` makes it: the room and the words added, then rounded.
     let reference: Vec<i16> = rooms
         .iter()
@@ -363,9 +392,11 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
         room_energy[i + 1] = room_energy[i] + x * x;
     }
     let per_sample = room_energy[air.len()] / air.len() as f64;
+
     // The error of `got` at `at`, as a share of what is allowed there, if it is allowed. Plain
     // loops: this runs for every place of the air in a search.
     let error = |got: &[f64], at: usize| -> Option<f64> {
+        let block = got.len();
         let allowed = MATCH * (room_energy[at + block] - room_energy[at]);
         let air = &air[at..at + block];
         // Every fourth sample first, against twice its share: most places fail within a few.
@@ -388,10 +419,11 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
         }
         Some(sum / allowed)
     };
-    let last = air.len() - block;
     // The place of `got`: near the current stretch if it fits clearly there, else the first clear
-    // fit outward from there, else the best fit anywhere.
+    // fit outward from there, else none: a fit that is not clear may be off place (a resampler's
+    // error at a word's edge), and a block left out never breaks a stretch.
     let place = |got: &[f64], near: Option<i64>| -> Option<usize> {
+        let last = air.len().checked_sub(got.len())?;
         let fit = |at: i64| {
             usize::try_from(at)
                 .ok()
@@ -409,7 +441,6 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
         {
             return Some(at);
         }
-        let mut best: Option<(f64, usize)> = None;
         for step in 0..=(2 * last as i64 + 2) {
             let at = if step % 2 == 0 {
                 centre + step / 2
@@ -420,16 +451,16 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
             if e < CLEAR {
                 return best_around(at as i64).map(|(_, at)| at);
             }
-            if best.is_none_or(|(b, _)| e < b) {
-                best = Some((e, at));
-            }
         }
-        best.map(|(_, at)| at)
+        None
     };
     let delivered = comb(pcm, delay);
     // Runs of placed blocks with one offset (air less delivered, in samples): the offset and the
-    // first and last placed block, in the delivered comb.
+    // first and last placed block, in the delivered comb. A block that is not placed ends a run,
+    // so what it holds is looked at between the two (a short piece, or two swapped, may keep
+    // the offset the same on both sides).
     let mut runs: Vec<(i64, usize, usize)> = Vec::new();
+    let mut broken = false;
     let mut start = 0;
     while start + block <= delivered.len() {
         let got = &delivered[start..start + block];
@@ -440,9 +471,12 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
         if let Some(at) = (!lost).then(|| place(got, near)).flatten() {
             let offset = at as i64 - start as i64;
             match runs.last_mut() {
-                Some((o, _, end)) if (offset - *o).abs() <= SAME => *end = start + block,
+                Some((o, _, end)) if !broken && (offset - *o).abs() <= SAME => *end = start + block,
                 _ => runs.push((offset, start, start + block)),
             }
+            broken = false;
+        } else {
+            broken = true;
         }
         start += block;
     }
@@ -465,7 +499,9 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
             run = 0;
         }
     }
-    let cost = |k: usize, offset: i64| -> f64 {
+    // A sample's cost under an offset; with none (before the first run, after the last), the cap.
+    let cost = |k: usize, offset: Option<i64>| -> f64 {
+        let Some(offset) = offset else { return cap };
         if zeros[k] || zeros[k + delay] {
             return cap;
         }
@@ -475,11 +511,28 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
             .map_or(cap, |&a| ((delivered[k] - a) * (delivered[k] - a)).min(cap))
     };
     let mut bounds: Vec<(usize, usize)> = runs.iter().map(|&(_, from, to)| (from, to)).collect();
-    for i in 1..runs.len() {
-        let (first, first_from, first_to) = runs[i - 1];
-        let (second, second_from, second_to) = runs[i];
-        let lo = first_from.max(first_to.saturating_sub(block + delay));
-        let hi = second_to.min(second_from + block + delay);
+    // Also before the first run and after the last, against nothing, so a run's outer ends are
+    // found to the sample too.
+    for i in (!runs.is_empty())
+        .then_some(0..=runs.len())
+        .into_iter()
+        .flatten()
+    {
+        // From the first run's start as its own join found it (the joins go in order).
+        let (first, lo) = match i.checked_sub(1) {
+            Some(i) => {
+                let (offset, _, to) = runs[i];
+                (
+                    Some(offset),
+                    bounds[i].0.max(to.saturating_sub(block + delay)),
+                )
+            }
+            None => (None, 0),
+        };
+        let (second, hi) = match runs.get(i) {
+            Some(&(offset, from, to)) => (Some(offset), to.min(from + block + delay)),
+            None => (None, delivered.len()),
+        };
         let n = hi - lo;
         let mut before = vec![0.0f64; n + 1];
         for m in 0..n {
@@ -501,16 +554,103 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
                 (best, split) = (total, (end.0, j));
             }
         }
-        bounds[i - 1].1 = lo + split.0;
-        bounds[i].0 = lo + split.1;
+        if i > 0 {
+            bounds[i - 1].1 = lo + split.0;
+        }
+        if i < runs.len() {
+            bounds[i].0 = lo + split.1;
+        }
     }
     // From the comb back to the air: a comb sample `k` stands on samples `k` to `k + delay`.
-    runs.iter()
-        .zip(bounds)
-        .map(|(&(offset, _, _), (from, to))| {
+    let mut stretches: Vec<(usize, i64, i64, i64)> = runs
+        .iter()
+        .zip(&bounds)
+        .map(|(&(offset, _, _), &(from, to))| {
             let to = to.max(from);
-            (from as i64 + offset - delay as i64, to as i64 + offset)
+            (
+                from,
+                offset,
+                from as i64 + offset - delay as i64,
+                to as i64 + offset,
+            )
         })
+        .collect();
+    // Audio no stretch holds, between them, before the first or after the last, may hold short
+    // pieces of air: a window of `PIECE_MS` of comb, moved 1 ms at a time, that fits clearly
+    // somewhere starts a piece, which grows while the next windows fit at the same offset.
+    let window = (rate * PIECE_MS / 1000) as usize;
+    let hop = (rate / 1000) as usize;
+    let clean = |k: usize| !zeros[k] && !zeros[k + delay];
+    let fits_at = |k: usize, offset: i64| {
+        usize::try_from(k as i64 + offset)
+            .ok()
+            .filter(|&at| at + window <= air.len())
+            .and_then(|at| error(&delivered[k..k + window], at))
+            .is_some_and(|e| e < CLEAR)
+    };
+    for i in 0..=runs.len() {
+        let from = if i == 0 { 0 } else { bounds[i - 1].1 + delay };
+        let to = if i == runs.len() {
+            pcm.len()
+        } else {
+            bounds[i].0
+        };
+        let end = to.saturating_sub(delay);
+        let mut k = from;
+        let mut taken = from;
+        while k + window <= end {
+            if !(k..k + window).all(clean) {
+                k += 1;
+                continue;
+            }
+            let near = i.checked_sub(1).map(|i| k as i64 + runs[i].0);
+            let Some(at) = place(&delivered[k..k + window], near) else {
+                k += hop;
+                continue;
+            };
+            let offset = at as i64 - k as i64;
+            let piece = k;
+            let mut last = k + window;
+            while last + hop <= end
+                && (last..last + hop).all(clean)
+                && fits_at(last + hop - window, offset)
+            {
+                last += hop;
+            }
+            // Then to the sample, at both ends.
+            while last < end && clean(last) && fits_at(last + 1 - window, offset) {
+                last += 1;
+            }
+            let mut piece = piece;
+            while piece > taken && clean(piece - 1) && fits_at(piece - 1, offset) {
+                piece -= 1;
+            }
+            let delay = delay as i64;
+            let raw_to = (last as i64 + delay).min(to as i64);
+            stretches.push((
+                piece,
+                offset,
+                piece as i64 + offset - delay,
+                raw_to + offset - delay,
+            ));
+            k = last;
+            taken = last;
+        }
+    }
+    stretches.sort_by_key(|&(delivered_at, ..)| delivered_at);
+    // Neighbours in the order delivered with one offset (within `SAME`) are one stretch: what lay
+    // between them, if anything, was their own air.
+    let mut out: Vec<(i64, i64, i64)> = Vec::new();
+    for (_, offset, start, end) in stretches {
+        match out.last_mut() {
+            Some((o, first, last)) if (offset - *o).abs() <= SAME => {
+                (*first, *last) = ((*first).min(start), (*last).max(end));
+            }
+            _ => out.push((offset, start, end)),
+        }
+    }
+    out.into_iter()
+        .map(|(_, start, end)| (start, end))
         .collect()
 }
 
@@ -609,8 +749,9 @@ mod tests {
 
     /// Review of PR 773: a sweep, so the claims hold wherever a join lands, not at chosen points.
     /// Joins every 97 ms and 7 samples from 100 ms to 30 ms before key-up; at each, air delivered
-    /// twice (7 samples, 5 ms, 50 ms) is counted within 2 ms of its length, and air lost (30 ms
-    /// skipped, 7 ms of zeros put in) counts nothing.
+    /// twice (7 samples, 5 ms, 50 ms) is counted within 2 ms of its length, as is one 10 ms piece
+    /// from earlier or from later put in between two stretches (second review of PR 773); air
+    /// lost (4 samples or 30 ms skipped, 5 samples or 7 ms of zeros put in) counts nothing.
     fn sweep(clip: &Clip) {
         let full = clip.render(24_000);
         let end = (clip.key_up_ms as usize - 30) * 24;
@@ -625,12 +766,35 @@ mod tests {
                     "join {j}, {rep} twice: {got} us"
                 );
             }
+            for from in [j.saturating_sub(5000), j + 5000] {
+                let Some(piece) = full.get(from..from + 240) else {
+                    continue;
+                };
+                let mut v = full[..j].to_vec();
+                v.extend_from_slice(piece);
+                v.extend_from_slice(&full[j..]);
+                let got = repeats(&v, 24_000, clip).as_micros() as i64;
+                assert!(
+                    (got - 10_000).abs() <= 2000,
+                    "join {j}, 10 ms from {from}: {got} us"
+                );
+            }
             let mut skipped = full[..j].to_vec();
             skipped.extend_from_slice(&full[j + 30 * 24..]);
             let mut zeros = full[..j].to_vec();
             zeros.extend(std::iter::repeat_n(0, 7 * 24));
             zeros.extend_from_slice(&full[j..]);
-            for (what, v) in [("skipped", skipped), ("zeros", zeros)] {
+            let mut nudged = full[..j].to_vec();
+            nudged.extend_from_slice(&full[j + 4..]);
+            let mut few_zeros = full[..j].to_vec();
+            few_zeros.extend([0; 5]);
+            few_zeros.extend_from_slice(&full[j..]);
+            for (what, v) in [
+                ("skipped", skipped),
+                ("zeros", zeros),
+                ("4 skipped", nudged),
+                ("5 zeros", few_zeros),
+            ] {
                 let got = repeats(&v, 24_000, clip);
                 assert_eq!(got, Duration::ZERO, "join {j}, {what}");
             }
@@ -650,6 +814,39 @@ mod tests {
     #[test]
     fn repeats_and_gaps_wherever_they_land_switch() {
         sweep(&Clip::switch());
+    }
+
+    /// Second review of PR 773: pieces too short to make a stretch are seen. A stale 10 ms buffer
+    /// before the air or after it counts for its length, and of two short pieces swapped (15 and
+    /// 20 ms), the shorter, which is enough to put the rest in order; nothing else counts.
+    #[test]
+    fn short_pieces_out_of_place_are_repeats() {
+        let clip = Clip::name_first();
+        let full = clip.render(24_000);
+        let piece = &full[12_000..12_240];
+        let ms = |v: &[i16]| repeats(v, 24_000, &clip).as_micros() as i64;
+        let stale_first = [piece, &full[..]].concat();
+        assert!(
+            (ms(&stale_first) - 10_000).abs() <= 2000,
+            "{}",
+            ms(&stale_first)
+        );
+        let stale_last = [&full[..], piece].concat();
+        assert!(
+            (ms(&stale_last) - 10_000).abs() <= 2000,
+            "{}",
+            ms(&stale_last)
+        );
+        // 15 ms and 20 ms swapped, inside word 2.
+        let swapped = [
+            &full[..14_000],
+            &full[14_360..14_840],
+            &full[14_000..14_360],
+            &full[14_840..],
+        ]
+        .concat();
+        let got = ms(&swapped);
+        assert!((got - 15_000).abs() <= 2000, "{got}");
     }
 
     /// The clip as a device at `rate` hears it, `offset` samples (at 24 kHz) late, through the

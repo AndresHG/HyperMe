@@ -55,8 +55,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   replay clip's room is now quiet made-up noise that never repeats, so `clips::repeats` places
   every 10 ms of delivered audio on the air's timeline, finds where one stretch gives way to the
   next to the sample, and sees air that arrives twice or out of order, quiet or inside a word.
-  Its floor: shifts of 3 samples or less, and through a resampler repeats shorter than about
-  20 ms at a word's edge, may be missed; a sweep over join positions holds it. The replay model
+  Its floor (in the doc of `repeats`): without a resampler, within 2 ms, and a piece under
+  10 ms between two stretches (a stale buffer, one of two swapped) is not seen; through a resampler, a
+  repeat within about 30 ms of a word's edge may be missed or undercounted by up to 30 ms, and
+  at 44.1 kHz none inside a word is seen (the device models run at 16 and 48 kHz). Sweeps over
+  join positions hold it. The replay model
   gained `listed_after_gone` (a lost device lingers in the list, as on a Mac) and `stays_ready`
   (zero for the measured headset: pauses of 3, 30 and 90 s made no difference). The engine-level
   test (`hyperme-quality` `tests/replay.rs`, module `mic`) holds that the speech session gets

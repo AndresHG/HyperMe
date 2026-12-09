@@ -248,8 +248,12 @@ buffers at wall-clock pace. Used when the whole app runs with a replay microphon
   Then, between each two stretches, every sample is given to the first, to neither (zeros, and
   the few samples where the two meet) or to the second, where the errors add up least, so a
   join is found to the sample. A stretch counts for the part of it at or before air already
-  delivered (#702). Its floor: a shift of 3 samples or less is one stretch, and through a
-  resampler a repeat shorter than about 20 ms at a word's edge may be missed.
+  delivered (#702). Its floor: without a resampler, a stretch within 2 ms (5 ms short when it
+  starts at key-down, the comb's delay), a shift of 3 samples or less is one stretch, and a
+  piece under 10 ms between two stretches is not seen (of two swapped, the shorter counts);
+  through a resampler, a repeat within about 30 ms of a word's edge may be missed or
+  undercounted by up to 30 ms, and at 44.1 kHz (not a multiple of 200 Hz) no block inside a
+  word is placed. The device models run at 16 and 48 kHz.
 
 The four named clips and the device models are in `spec.md` section 7.2.
 

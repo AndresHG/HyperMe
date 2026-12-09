@@ -29,7 +29,8 @@ now_ms() {
 cargo nextest run --locked --no-run
 
 for half in "$platform" "$engine"; do
-  n=$(cargo nextest list --locked --message-format oneline -E "$half" | grep -c . || true)
+  list=$(cargo nextest list --locked --message-format oneline -E "$half")
+  n=$(printf '%s\n' "$list" | grep -c . || true)
   [ "$n" -gt 0 ] || { echo "No replay test matches: $half" >&2; exit 1; }
 done
 

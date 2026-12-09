@@ -342,8 +342,9 @@ jobs:
       - name: Release guard, the binary (spec 671, AC-6)
         # The app binary with the release's features holds no replay symbol. The app links the
         # platform crate only on macOS, so only here. A dev-profile build: the same modules are
-        # compiled as in a release, with more symbols kept, so the check is stricter, and it
-        # reuses this job's build. The feature tree is `release_build::no_rig_in_a_release`.
+        # compiled as in a release, with more symbols kept, so the check is stricter. The test
+        # build turned `replay` on, so the platform crate and the app are built again here,
+        # without it. The feature tree is `release_build::no_rig_in_a_release`.
         run: |
           cargo build -p hyperme-app --features custom-protocol --locked
           sh scripts/release-symbols.sh target/debug/hyperme
