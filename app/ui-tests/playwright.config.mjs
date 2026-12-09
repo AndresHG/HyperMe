@@ -49,5 +49,7 @@ export default defineConfig({
     { name: 'dark', use: { colorScheme: 'dark' } },
   ],
   // The pages are built first (app/web, with the controls gallery), then served with the stand-in for Tauri's API.
-  webServer: { command: 'HYPERME_GALLERY=1 npm --prefix ../web run build && node serve.mjs', url: `http://localhost:${port}/home.html`, reuseExistingServer: !process.env.CI },
+  // Never a server already running: it may be another worktree's build, and the report would then
+  // name this checkout's commit for pages it did not build. A taken port stops the run; set PORT.
+  webServer: { command: 'HYPERME_GALLERY=1 npm --prefix ../web run build && node serve.mjs', url: `http://localhost:${port}/home.html`, reuseExistingServer: false },
 });
