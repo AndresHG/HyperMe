@@ -78,6 +78,26 @@ a page shows at once.
 Tests must not call a paid API or need a key. Use the local fakes and test servers, as
 `spikes/flowbench` does. On Linux, `cpal` needs the ALSA headers (`libasound2-dev`).
 
+### Unreliable tests (quarantine)
+
+A test that fails now and then, with no change that explains it, can go on
+`.config/quarantine.txt` while someone fixes it. A test that fails every time is broken, not
+unreliable: fix it, or remove it in its own pull request.
+
+- One test a line: where it runs, its test program, its exact name, an owner (`@name`), the issue
+  that tracks the fix (`#n`), and an expiry date at most 14 days ahead. The list's own header
+  gives the format and an example. Only exact names: no pattern, and one entry leaves out one test.
+- A quarantined Rust test is left out of the run that can turn a check red. It still runs on its own in
+  the same job, and the result shows: a failure is a warning on the run and a line in its summary.
+- An entry past its date or not well formed fails every check until the test is fixed and the
+  entry removed, or the entry is renewed on purpose (`sh scripts/ci-quarantine.sh check` says
+  why). A Rust entry that matches no test fails the job's quarantine step.
+- Rust tests of the root workspace are left out and run apart (`cargo nextest`). Page tests
+  (`pages`) and the native bubble's Swift tests (`swift`) can be listed with the same rules and
+  are checked for format, owner and date (not whether the test exists), but until
+  [#784](https://github.com/AndresHG/hyperme/issues/784) they still run with the others and can
+  still turn their check red.
+
 ## Developer settings
 
 Environment variables for checking the app by eye and for measuring it. They change nothing a user

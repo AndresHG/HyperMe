@@ -13,6 +13,9 @@
 # `report` warns when a quarantined test fails and writes a line in the run's summary. It fails
 # when an entry matches no test (renamed, deleted or misspelt) or the test could not be run.
 #
+# Page and Swift entries (pages, swift) are checked like the others but never reach the filters
+# below: until issue 784 nothing leaves them out of their job or runs them apart (issue 734).
+#
 # QUARANTINE_FILE names another list and QUARANTINE_TODAY (YYYY-MM-DD) another today, for the
 # tests in scripts/test-ci-quarantine.sh; QUARANTINE_NEXTEST names a stand-in for `cargo nextest`.
 set -eu
@@ -45,6 +48,7 @@ entries() {
 
 check() {
   bad=0
+  cr=$(printf '\r')
   latest=$(days_after "$today" "$max_days")
   seen=""
   while read -r line platform binary test owner issue expires extra; do
@@ -54,22 +58,63 @@ check() {
       echo "$where: $1" >&2
       bad=$((bad + 1))
     }
+    case "$line$platform$binary$test$owner$issue$expires$extra" in
+      *"$cr"*)
+        problem "the line ends in a carriage return (Windows line endings): save the list with LF endings"
+        continue
+        ;;
+    esac
+    case "$extra" in
+      \#*)
+        problem "a comment goes on a line of its own, not after an entry"
+        continue
+        ;;
+    esac
     if [ -z "$expires" ] || [ -n "$extra" ]; then
       problem "an entry is six fields: platform binary test owner issue expires"
       continue
     fi
+    # Exact names only: no pattern can quarantine more than the one test named.
     case "$platform" in
-      linux | macos | all) ;;
-      *) problem "platform must be linux, macos or all, not '$platform'" ;;
-    esac
-    # Exact names only: no pattern can quarantine more than the one test named. The binary is
-    # part of the name because two test programs of one crate can each hold a test of the same
-    # name (tests/github_mirrors.rs and tests/linear_mirrors.rs do).
-    case "$binary" in
-      "" | *[!A-Za-z0-9_:/-]*) problem "binary '$binary' is not a test program's name, such as hyperme-core::hints" ;;
-    esac
-    case "$test" in
-      "" | *[!A-Za-z0-9_:]*) problem "test '$test' is not a test's full path, such as store::tests::keeps_order" ;;
+      linux | macos | all)
+        # The binary is part of the name because two test programs of one crate can each hold a
+        # test of the same name (tests/github_mirrors.rs and tests/linear_mirrors.rs do).
+        case "$binary" in
+          "" | *[!A-Za-z0-9_:/-]*) problem "binary '$binary' is not a test program's name, such as hyperme-core::hints" ;;
+        esac
+        case "$test" in
+          "" | *[!A-Za-z0-9_:]*) problem "test '$test' is not a test's full path, such as store::tests::keeps_order" ;;
+        esac
+        ;;
+      pages)
+        # A spec file of app/ui-tests and one top-level test title (issue 734).
+        case "$binary" in
+          "" | *[!A-Za-z0-9_.-]* | .*) problem "no page test file '$binary' in app/ui-tests, such as pages.spec.mjs" ;;
+          *.spec.mjs) [ -f "$root/app/ui-tests/$binary" ] || problem "no page test file '$binary' in app/ui-tests, such as pages.spec.mjs" ;;
+          *) problem "no page test file '$binary' in app/ui-tests, such as pages.spec.mjs" ;;
+        esac
+        case "$test" in
+          "" | *[!A-Za-z0-9_.-]*) problem "test '$test' is not a page test's exact title, such as home-today-and-hints" ;;
+        esac
+        ;;
+      swift)
+        # A test target of the native bubble's package and one XCTest method (issue 734); Swift
+        # Testing names are not taken until someone needs them.
+        case "$binary" in
+          "" | *[!A-Za-z0-9_]*) problem "no Swift test target '$binary', such as HyperMeBubbleTests" ;;
+          *) ls "$root/crates/hyperme-platform/swift/HyperMeBubble/Tests/$binary/"*.swift > /dev/null 2>&1 \
+            || problem "no Swift test target '$binary', such as HyperMeBubbleTests" ;;
+        esac
+        case "$test" in
+          [A-Za-z_]*/test*)
+            case "${test%%/*}${test#*/}" in
+              *[!A-Za-z0-9_]*) problem "test '$test' is not a Swift test's exact name, such as BubbleTests/testDrag" ;;
+            esac
+            ;;
+          *) problem "test '$test' is not a Swift test's exact name, such as BubbleTests/testDrag" ;;
+        esac
+        ;;
+      *) problem "platform must be linux, macos, all, pages or swift, not '$platform'" ;;
     esac
     case "$owner" in
       @?*) ;;

@@ -3,22 +3,32 @@
 #
 #   platform  binary  test  owner  issue  expires
 #
-#   platform  linux, macos or all: where the test is quarantined
-#   binary    the test program, as nextest prints it before the test's name:
-#             hyperme-core for a crate's unit tests, hyperme-core::hints for tests/hints.rs
-#   test      the test's full path inside that program, exactly, such as store::tests::keeps_order
+#   platform  linux, macos or all (a Rust test; all is Linux and macOS), pages (a page test) or
+#             swift (a test of the native bubble's Swift package)
+#   binary    Rust: the test program, as nextest prints it before the test's name: hyperme-core
+#             for a crate's unit tests, hyperme-core::hints for tests/hints.rs.
+#             pages: the spec file in app/ui-tests, such as pages.spec.mjs.
+#             swift: the test target, such as HyperMeBubbleTests
+#   test      Rust: the test's full path inside that program, exactly, such as
+#             store::tests::keeps_order. pages: the test's exact title, a top-level test with no
+#             spaces or tags, such as home-today-and-hints. swift: Class/testMethod, an XCTest
+#             method, such as BubbleTests/testDrag
 #   owner     the GitHub name of whoever fixes it, with @
 #   issue     the issue that tracks the fix, with #
 #   expires   YYYY-MM-DD, at most 14 days ahead; past this day every check fails until the test
 #             is fixed and the entry removed, or the entry is renewed on purpose
 #
-# The two names are the two nextest prints on a test's FAIL line. Rust tests of the root
-# workspace only. On Linux a hyperme-devtrace test is run and reported both without and with the
+# For Rust, the two names are the two nextest prints on a test's FAIL line; the root workspace
+# only. Page and Swift entries are checked for format, owner and date, but until issue 784 they
+# are not left out of their job or run apart: a listed page or Swift test still runs with the
+# others and can still turn its check red (issue 734). On Linux a hyperme-devtrace test is run and reported both without and with the
 # developer trace features (issue 731). A test that exists only with them is listed as linux: the
 # Mac runs no features, and there it would match no test.
 # scripts/ci-quarantine.sh reads this file. Quarantine a
 # test only when it fails without a change that explains it; a test that fails every time is
 # broken, not unreliable.
 #
-# Example:
+# Examples:
 #   macos hyperme-core::hints a_model_without_a_price_says_so @AndresHG #656 2026-12-20
+#   pages pages.spec.mjs home-today-and-hints @AndresHG #648 2026-12-20
+#   swift HyperMeBubbleTests BubbleTests/testDrag @AndresHG #700 2026-12-20

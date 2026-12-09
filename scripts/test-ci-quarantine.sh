@@ -69,6 +69,49 @@ refuses "a filter inside the binary" "not a test program's name" "all x)|all( a:
 accepts "a crate's unit tests" "all hyperme-core a::b @someone #1 2026-12-10"
 accepts "a program of the crate" "all hyperme-app::bin/hyperme a::b @someone #1 2026-12-10"
 
+# Issue 734, AC-2: page and Swift entries, checked by the same rules. Until issue 784 they are not left
+# out of a job or run apart, and they never reach the Rust filters.
+accepts "734: a page test" "pages pages.spec.mjs home-today-and-hints @someone #1 2026-12-10"
+accepts "734: a Swift test" "swift HyperMeBubbleTests BubbleTests/testDragMovesThePanel @someone #1 2026-12-10"
+refuses "734: an expired page entry" "expired on 2026-12-07" "pages pages.spec.mjs home-today-and-hints @someone #1 2026-12-07"
+refuses "734: a Swift entry too far ahead" "more than 14 days ahead" "swift HyperMeBubbleTests BubbleTests/testA @someone #1 2026-12-23"
+refuses "734: a page entry without an owner" "owner must be" "pages pages.spec.mjs home-today-and-hints someone #1 2026-12-10"
+refuses "734: a page file that does not exist" "no page test file" "pages nosuch.spec.mjs home @someone #1 2026-12-10"
+refuses "734: a page file outside the page tests" "no page test file" "pages ../web/x.spec.mjs home @someone #1 2026-12-10"
+refuses "734: a page file that is not a spec" "no page test file" "pages playwright.config.mjs home @someone #1 2026-12-10"
+refuses "734: a page title with a pattern" "not a page test's exact title" "pages pages.spec.mjs home.* @someone #1 2026-12-10"
+refuses "734: a page title with a regular expression" "not a page test's exact title" "pages pages.spec.mjs ^home\$ @someone #1 2026-12-10"
+refuses "734: a Swift target that does not exist" "no Swift test target" "swift NoSuchTests BubbleTests/testA @someone #1 2026-12-10"
+refuses "734: a folder of the package that holds no Swift tests" "no Swift test target" "swift HyperReferences BubbleTests/testA @someone #1 2026-12-10"
+refuses "734: a Swift class without a test" "not a Swift test's exact name" "swift HyperMeBubbleTests BubbleTests @someone #1 2026-12-10"
+refuses "734: a Swift name with a pattern" "not a Swift test's exact name" "swift HyperMeBubbleTests BubbleTests/test.* @someone #1 2026-12-10"
+refuses "734: a Swift Testing name" "not a Swift test's exact name" "swift HyperMeBubbleTests Suite/check() @someone #1 2026-12-10"
+refuses "734: a Rust name for a page" "not a page test's exact title" "pages pages.spec.mjs a::b @someone #1 2026-12-10"
+refuses "734: a page file under linux" "not a test program's name" "linux pages.spec.mjs home @someone #1 2026-12-10"
+cat > "$work/list" <<LIST
+pages pages.spec.mjs home-today-and-hints @someone #1 2026-12-10
+swift HyperMeBubbleTests BubbleTests/testA @someone #1 2026-12-10
+all hyperme-core a::b @someone #1 2026-12-10
+LIST
+for platform in linux macos; do
+  [ "$(run entries $platform)" = "binary_id(=hyperme-core) & test(=a::b)" ] \
+    || { echo "FAIL: 734: a page or Swift entry reached the $platform filters: $(run entries $platform)" >&2; failures=$((failures + 1)); }
+done
+printf '%s\n' "pages pages.spec.mjs home-today-and-hints @someone #1 2026-12-10" "pages pages.spec.mjs home-today-and-hints @other #2 2026-12-11" > "$work/list"
+if out=$(run check 2>&1) || ! printf '%s' "$out" | grep -q 'listed twice'; then
+  echo "FAIL: 734: the same page test twice: expected the check to fail and say so: $out" >&2
+  failures=$((failures + 1))
+fi
+
+# Clear messages for two easy mistakes (the verifier of #779): Windows line endings, and a
+# comment after an entry. Both were refused before, with a message that did not say why.
+printf '%s\r\n' "$good 2026-12-10" > "$work/list"
+if out=$(run check 2>&1) || ! printf '%s' "$out" | grep -q 'Windows line endings'; then
+  echo "FAIL: CRLF: expected the check to fail and name the line endings: $out" >&2
+  failures=$((failures + 1))
+fi
+refuses "a comment after an entry" "a comment goes on a line of its own" "$good 2026-12-10 # flaky since Monday"
+
 # The same test twice.
 printf '%s\n%s\n' "$good 2026-12-10" "$good 2026-12-11" > "$work/list"
 if out=$(run check 2>&1) || ! printf '%s' "$out" | grep -q 'listed twice'; then
