@@ -89,8 +89,8 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
     closed: no HyperMe microphone indicator at launch with the headset as input, and after the
     headset went in its case and reconnected, a dictation with its first word.
   - That speech sometimes mishears the name "Hyper", so a command is pasted as text, is known.
-    No issue: it is tracked in the owner's feedback list held by the coordinator, and waits for
-    his feedback round.
+    No issue: it is tracked in the
+    [owner's feedback list](README.md#the-owners-feedback-list), and waits for his feedback round.
   - The owner's feedback of 9 December 2026: words from his personal dictionary and proper nouns
     ("Linear", "Hyper") still come out wrong. Tracked in the same feedback list; not to be built
     until he triggers it.
