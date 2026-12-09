@@ -76,6 +76,12 @@ test grab::tests::under_path_b ... ignored
 test quar::tests::shaky ... ok
 test result: ok. 5 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
+     Running tests/budgets.rs (target/debug/build/hyperme-demo/0123abcd/out/budgets-0123abcd)
+
+running 1 test
+test numbers_match_the_table ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
      Running tests/same.rs (target/debug/deps/same-89abcdef)
 
 running 1 test
@@ -248,6 +254,7 @@ cat > "$work/repo/specs/1-demo/spec.md" << 'EOF'
 - **AC-29** A test that passed on JUnit only after a retry. `[check: flaky::passed_on_retry]`
 - **AC-30** A live check skipped on the runner. `[check: live::focus_returns]`
 - **AC-31** A CI step that was skipped. `[job: never ran]`
+- **AC-32** An integration test under build/<crate>/ (newer cargo). `[check: hyperme_demo::budgets::numbers_match_the_table]`
 EOF
 
 out="$work/ledger.out"
@@ -291,7 +298,26 @@ expect "AC-19 a Swift run that did not finish is failed" "$out" AC-28 "failed"
 expect "AC-19 a test that passed after a retry is failed" "$out" AC-29 "failed"
 expect "AC-19 a skipped live check is not run" "$out" AC-30 "not run"
 expect "AC-19 a skipped CI step is not run" "$out" AC-31 "not run"
+expect "AC-19 an integration test's full name has its crate" "$out" AC-32 "passed"
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
+
+# Criteria written in the other forms specs use are read too.
+mkdir -p "$work/repo/specs/5-forms"
+cat > "$work/repo/specs/5-forms/spec.md" << 'EOF'
+- AC-1. Plain. `[needs a person: P3]`
+- AC-2 *(fake)*: With a note. `[needs his Mac: M]`
+- **AC-3.** Bold with a full stop. `[check: store::was_renamed]`
+EOF
+sh "$ledger" --root "$work/repo" --reports "$R" --commit "$C" --no-github "$work/repo/specs/5-forms" > "$work/forms.out" 2>&1 || true
+expect "AC-19 a criterion written '- AC-1.' is read" "$work/forms.out" AC-1 "needs a person P3"
+expect "AC-19 a criterion written '- AC-2 *(fake)*:' is read" "$work/forms.out" AC-2 "needs his Mac M"
+expect "AC-19 a criterion written '- **AC-3.**' is read" "$work/forms.out" AC-3 "not run"
+# A spec in which no criterion is found proves nothing and exits 1.
+mkdir -p "$work/repo/specs/6-none"
+echo "AC-1 is mentioned, never listed." > "$work/repo/specs/6-none/spec.md"
+status=0
+sh "$ledger" --root "$work/repo" --reports "$R" --commit "$C" --no-github "$work/repo/specs/6-none" > "$work/nocrit.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ]; then ok "AC-19 a spec with no criterion found exits 1"; else not_ok "AC-19 a spec with no criterion found exits 1"; echo "#   exit $status"; fi
 
 # A spec whose every line is good exits 0, so the exit code means something.
 mkdir -p "$work/repo/specs/2-good"
@@ -473,7 +499,7 @@ lacks "AC-20 for another build, no step of this one is printed" "$work/steps-old
 # ------------------------------------------------------------------ AC-21: tags on new specs
 
 T="$work/tags"
-mkdir -p "$T/specs/10-old" "$T/specs/20-new" "$T/specs/30-new-bad"
+mkdir -p "$T/specs/10-old" "$T/specs/20-new" "$T/specs/30-new-bad" "$T/specs/31-new-unread"
 cat > "$T/specs/tags-not-checked.txt" << 'EOF'
 # Specs that existed before slice 3
 10-old
@@ -498,6 +524,8 @@ cat > "$T/specs/30-new-bad/spec.md" << 'EOF'
 - **AC-4** A code off the list. `[needs a person: P8]`
 - **AC-5** A record outside the results. `[record: notes/x.md]`
 EOF
+mkdir -p "$T/specs/31-new-unread"
+echo "AC-1 written in a form that is not a bullet. [check: a::b]" > "$T/specs/31-new-unread/spec.md"
 status=0
 sh "$ledger" --root "$T" --check-tags > "$work/tags-bad.out" 2>&1 || status=$?
 if [ "$status" -eq 1 ]; then ok "AC-21 a new spec with an untagged criterion fails the check"; else not_ok "AC-21 a new spec with an untagged criterion fails the check"; echo "#   exit $status"; fi
@@ -505,6 +533,7 @@ has "AC-21 the untagged criterion is named" "$work/tags-bad.out" "specs/30-new-b
 has "AC-21 a tag of no known kind is named" "$work/tags-bad.out" "specs/30-new-bad/spec.md: AC-3 has a tag of no known kind '[checks: ...]'"
 has "AC-21 a code off the list is named" "$work/tags-bad.out" "AC-4 needs a person with 'P8'"
 has "AC-21 a record outside docs/results is named" "$work/tags-bad.out" "AC-5 records 'notes/x.md'"
+has "AC-21 a new spec whose criteria cannot be read is named" "$work/tags-bad.out" "specs/31-new-unread/spec.md: names AC-n but holds no criterion"
 lacks "AC-21 a spec added before is not checked" "$work/tags-bad.out" "10-old"
 lacks "AC-21 a well-tagged criterion is not named" "$work/tags-bad.out" "AC-1 "
 

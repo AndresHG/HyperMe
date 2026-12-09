@@ -44,7 +44,9 @@ CODES_PERSON = {"P1", "P2", "P3", "P4", "P5", "P6", "P7"}  # spec 671 section 6,
 KINDS = ("check", "job", "record", "needs a person", "needs his Mac")
 TAG_RE = re.compile(r"\[(check|job|record|needs a person|needs his Mac):\s*([^\]]*)\]")
 ANY_TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z ]*):\s")
-AC_RE = re.compile(r"^\s*[-*]\s+\*\*(AC-\d+)\*\*")
+# A criterion is a bullet that starts with its id: `- **AC-1**`, `- **AC-1.**`, `- AC-1.` and
+# `- AC-1 *(fake)*:` are all in use.
+AC_RE = re.compile(r"^\s*[-*]\s+\**(AC-\d+)\b")
 NOT_CHECKED = "specs/tags-not-checked.txt"
 
 
@@ -164,14 +166,15 @@ def read_cargo(path, runner, where, res):
 
     for line in open(path, encoding="utf-8", errors="replace"):
         line = line.rstrip("\n")
-        m = re.match(r"\s*Running (unittests )?(\S+) \((?:.*[/\\])?([A-Za-z0-9_]+)-[0-9a-f]+(?:\.exe)?\)", line)
+        m = re.match(r"\s*Running (unittests )?(\S+) \(((?:.*[/\\])?)([A-Za-z0-9_]+)-[0-9a-f]+(?:\.exe)?\)", line)
         if m:
             close(False)
-            unit, src, stem = m.group(1), m.group(2), m.group(3)
+            unit, src, folder, stem = m.group(1), m.group(2), m.group(3), m.group(4)
             if unit:
                 section = stem
             else:
-                cm = re.search(r"crates/([^/]+)/tests/", src)
+                # Newer cargo builds each test program under target/<profile>/build/<crate>/.
+                cm = re.search(r"/build/([^/]+)/[0-9a-f]+/out/$", folder) or re.search(r"crates/([^/]+)/tests/", src)
                 section = (cm.group(1).replace("-", "_") + "::" + stem) if cm else stem
             continue
         if re.match(r"\s*Doc-tests ", line):
@@ -433,7 +436,11 @@ def ledger(spec_dir, reports, commit, root, github):
     quar = quarantine()
     gh_cache = {"off": not github}
     rows, bad = [], 0
-    for ac, text in criteria(spec):
+    found_criteria = criteria(spec)
+    if not found_criteria:
+        res.notes.append("no acceptance criterion found: nothing here is proved")
+        bad += 1
+    for ac, text in found_criteria:
         found = tags(text)
         if not found:
             rows.append((ac, "not run", "no tag"))
@@ -603,7 +610,10 @@ def check_tags(root):
         if folder in listed:
             continue
         checked += 1
-        for ac, text in criteria(spec):
+        found = criteria(spec)
+        if not found and re.search(r"\bAC-\d+", open(spec, encoding="utf-8").read()):
+            problems.append(f"specs/{folder}/spec.md: names AC-n but holds no criterion as a bullet '- **AC-n** ...'")
+        for ac, text in found:
             for p in tag_problems(text):
                 problems.append(f"specs/{folder}/spec.md: {ac} {p}")
     for p in problems:
