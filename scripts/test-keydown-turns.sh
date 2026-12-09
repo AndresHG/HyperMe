@@ -102,6 +102,13 @@ for args in "--rounds" "--rounds 1 --taps 1 $installed $fake" "--rounds 1 --taps
   fi
 done
 
+# The refusal names the path that was given, not an empty one (the verifier of PR 773).
+said=$(sh "$root/scripts/keydown-turns.sh" --rounds 1 --taps 1 "$installed" "$fake" 2>&1 >/dev/null || true)
+case "$said" in
+  "$installed does not resolve"*) ;;
+  *) echo "FAIL: the refusal said '$said', not the path '$installed'" >&2; failures=$((failures + 1)) ;;
+esac
+
 # The path is resolved (symlinks and `..`) before it is judged, so a way round to the installed
 # binary is refused (PR 773's verification). `--admit` resolves and judges and launches nothing,
 # so its cases may point at a real binary outside the test places (`/bin/sh`).

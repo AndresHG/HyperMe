@@ -189,8 +189,11 @@ refuse() {
   echo "$1 does not resolve to a test copy: give a build under target/ or a temporary folder." >&2
   exit 2
 }
-before=$(admit "$before") || refuse "$before"
-after=$(admit "$after") || refuse "$after"
+# The given path is kept for the refusal; the assignment would empty it first.
+resolved_before=$(admit "$before") || refuse "$before"
+resolved_after=$(admit "$after") || refuse "$after"
+before=$resolved_before
+after=$resolved_after
 for app in "$before" "$after"; do
   [ -x "$app" ] || { echo "No app at $app: build it with 'cargo build --release -p hyperme-app --features custom-protocol'." >&2; exit 1; }
 done
