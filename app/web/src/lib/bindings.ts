@@ -74,7 +74,6 @@ export const commands = {
 	 *  #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
 	 *  decides without asking it. Synchronous, so the reports land in the order sent (#634):
 	 *  an async command could set "unchanged" after a later "changed", and Quit would not ask.
-	 *  Generic over the runtime only so a test drives it through Tauri's IPC.
 	 */
 	homeDraftChanged: (changed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_draft_changed", { changed }, options),
 	/**

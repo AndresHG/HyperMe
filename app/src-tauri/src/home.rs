@@ -433,7 +433,7 @@ mod window {
 
     type State = Mutex<HomeState>;
 
-    fn state(app: &AppHandle) -> std::sync::MutexGuard<'_, HomeState> {
+    fn state<R: tauri::Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, HomeState> {
         app.state::<State>()
             .inner()
             .lock()
@@ -613,15 +613,11 @@ mod window {
     /// #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
     /// decides without asking it. Synchronous, so the reports land in the order sent (#634):
     /// an async command could set "unchanged" after a later "changed", and Quit would not ask.
-    /// Generic over the runtime only so a test drives it through Tauri's IPC.
+    // Generic over the runtime only so a test drives it through Tauri's IPC.
     #[tauri::command]
     #[specta::specta]
     pub fn home_draft_changed<R: tauri::Runtime>(app: AppHandle<R>, changed: bool) {
-        app.state::<State>()
-            .inner()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .correction_changed = changed;
+        state(&app).correction_changed = changed;
     }
 
     /// #375, AC-3, AC-4, AC-7: History's Save (once saved) or Discard ends HyperMe as asked, by a
@@ -1249,12 +1245,7 @@ mod window {
                     },
                     Box::new(|_, _, _, _, _| {}),
                 );
-                let held = app
-                    .state::<State>()
-                    .inner()
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .correction_changed;
+                let held = state(app.handle()).correction_changed;
                 assert_eq!(held, changed, "report {n}");
             }
         }
