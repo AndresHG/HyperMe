@@ -1018,6 +1018,9 @@ mod tracker_not_ready {
             "add an issue to switch to linear easing",
             "remind me to push the fix to GitHub tomorrow",
             "add a to-do: move the roadmap to Linear",
+            // Third review: only the command's own (first) ticket word counts.
+            "create a ticket: bug in linear interpolation",
+            "create a ticket for the bug in linear regression",
         ] {
             assert_eq!(unready(words), None, "{words}");
         }
@@ -1028,6 +1031,8 @@ mod tracker_not_ready {
             "create a ticket for this in Linear",
             "crea una incidencia en Linear: falla la subida",
             "crea un ticket de esto para Linear",
+            "crea un ticket para esto en Linear",
+            "crea un ticket para Linear",
             "create a Linear ticket for the crash",
         ] {
             assert_eq!(
@@ -1058,6 +1063,7 @@ mod tracker_not_ready {
         for words in [
             "file a bug: the chart breaks on linear scale",
             "create a ticket to migrate the docs to Linear",
+            "create a ticket: bug in linear interpolation",
         ] {
             let (came, _) = run(
                 GITHUB,
@@ -1075,7 +1081,7 @@ mod tracker_not_ready {
         let (came, _) = run(
             LINEAR,
             &[],
-            "file a bug: login fails on GitHub sign-in",
+            "create a ticket: bug in GitHub sync",
             None,
             ticket_call(json!({"title": "GitHub import fails"})),
         )

@@ -386,8 +386,11 @@ pub fn signed_in(connectors: &Connectors, signed_out: &dyn Fn(&str) -> bool) -> 
 
 /// Words before a tracker's name that send the ticket there: "in Linear", "en Linear".
 const TO_WORDS: [&str; 6] = ["in", "into", "to", "on", "en", "para"];
-/// Words that may sit between the ticket word and "in": "a ticket for this in GitHub".
-const FILLER_WORDS: [&str; 8] = ["for", "about", "this", "it", "de", "esto", "sobre", "eso"];
+/// Words that may sit between the ticket word and "in": "a ticket for this in GitHub", "un
+/// ticket para esto en Linear".
+const FILLER_WORDS: [&str; 9] = [
+    "for", "about", "this", "it", "de", "esto", "sobre", "eso", "para",
+];
 /// "A Linear ticket": an article, the name, then a ticket word.
 const A_WORDS: [&str; 4] = ["a", "an", "un", "una"];
 const TICKET_WORDS: [&str; 4] = ["ticket", "issue", "bug", "incidencia"];
@@ -395,10 +398,11 @@ const TICKET_WORDS: [&str; 4] = ["ticket", "issue", "bug", "incidencia"];
 const MAX_FILLER: usize = 2;
 
 /// Whether `words` send the ticket to `name` (reviews of the #748 fix): only where the
-/// command says where the ticket goes, right after its ticket word: "a ticket in Linear", "an
-/// issue to GitHub", "a ticket for this in GitHub", "una incidencia en Linear", "un ticket para
-/// Linear", or "a Linear ticket". The name said anywhere else ("crash in linear interpolation",
-/// "remind me to push the fix to GitHub") sends nothing anywhere.
+/// command says where the ticket goes, right after its own ticket word, the first one said:
+/// "a ticket in Linear", "an issue to GitHub", "a ticket for this in GitHub", "una incidencia
+/// en Linear", "un ticket para Linear", or "a Linear ticket". The name said anywhere else
+/// ("crash in linear interpolation", "a ticket: bug in linear interpolation", "remind me to
+/// push the fix to GitHub") sends nothing anywhere.
 fn sent_to(words: &[&str], name: &str) -> bool {
     let target = wanted(name, false);
     if target.is_empty() {
@@ -409,21 +413,19 @@ fn sent_to(words: &[&str], name: &str) -> bool {
         (start + 1..=words.len().min(start + MAX_NAME_WORDS))
             .find(|&end| squash(&words[start..end].join(" ")) == target)
     };
-    (0..words.len()).any(|at| {
-        if !is(words[at], &TICKET_WORDS) {
-            // "a Linear ticket": an article, the name, then this ticket word.
-            return false;
-        }
-        let before = (1..=at.min(MAX_NAME_WORDS))
-            .any(|n| at > n && is(words[at - n - 1], &A_WORDS) && named_at(at - n) == Some(at));
-        let mut next = at + 1;
-        while next < words.len() && next <= at + MAX_FILLER && is(words[next], &FILLER_WORDS) {
-            next += 1;
-        }
-        let after =
-            next + 1 < words.len() && is(words[next], &TO_WORDS) && named_at(next + 1).is_some();
-        before || after
-    })
+    let Some(at) = words.iter().position(|w| is(w, &TICKET_WORDS)) else {
+        return false;
+    };
+    // "a Linear ticket": an article, the name, then the first ticket word.
+    let before = (1..=at.min(MAX_NAME_WORDS))
+        .any(|n| at > n && is(words[at - n - 1], &A_WORDS) && named_at(at - n) == Some(at));
+    // "ticket in Linear", with up to two filler words between: "ticket para esto en Linear".
+    let after = (at + 1..words.len().min(at + 2 + MAX_FILLER)).any(|to| {
+        words[at + 1..to].iter().all(|w| is(w, &FILLER_WORDS))
+            && is(words[to], &TO_WORDS)
+            && named_at(to + 1).is_some()
+    });
+    before || after
 }
 
 /// The connectors whose presets can take a ticket, that `words` send the ticket to.
