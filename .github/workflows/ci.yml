@@ -149,6 +149,12 @@ jobs:
           esac
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
+      # The Rust jobs check the quarantine list, but a documentation-only pull request skips them;
+      # an expired or malformed entry fails the plan instead, and the CI gate with it (issue 732).
+      - name: Quarantine list (documentation only)
+        if: steps.code.outputs.code == 'false'
+        run: sh scripts/ci-quarantine.sh check
+
       # The page job's container image is the one for this exact version.
       - id: playwright
         run: |
