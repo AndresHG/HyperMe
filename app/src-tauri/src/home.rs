@@ -594,9 +594,7 @@ mod window {
     /// hidden or minimised. Only the app's own Quit and Restart come here: the system's quit at
     /// shutdown or logout never asks (AC-9).
     pub fn end(app: &AppHandle, how: End) {
-        let window = app.get_webview_window(HOME);
-        let changed = state(app).correction_changed;
-        let (true, Some(window)) = (super::quit_asks(window.is_some(), changed), window) else {
+        let (true, Some(window)) = (must_ask(app), app.get_webview_window(HOME)) else {
             finish(app, how);
             return;
         };
@@ -605,6 +603,18 @@ mod window {
         let _ = window.unminimize();
         bring_to_front(app);
         let _ = events::HomeQuit(how).emit_to(app, HOME);
+    }
+
+    /// #375, #634 AC-3: whether Quit or Restart asks History first: only while Home is open
+    /// and its page last reported a changed correction.
+    fn must_ask<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+        let open = app.get_webview_window(HOME).is_some();
+        super::quit_asks(open, state(app).correction_changed)
+    }
+
+    /// The correction went with the page: Quit no longer asks for it.
+    fn draft_gone<R: tauri::Runtime>(app: &AppHandle<R>) {
+        state(app).correction_changed = false;
     }
 
     fn finish(app: &AppHandle, how: End) {
@@ -636,8 +646,7 @@ mod window {
     /// R-2, R-3: the window and its web view are gone; the Dock icon goes too unless another
     /// window of the app is still open.
     fn closed(app: &AppHandle) {
-        // The correction went with the page.
-        state(app).correction_changed = false;
+        draft_gone(app);
         // The Settings sheet is part of Home's page and goes with it (V0.1 redesign).
         crate::settings::sheet_gone();
         // Spec 232, R-14: the Calendar's fetched range goes with the window.
@@ -1252,6 +1261,55 @@ mod window {
                 let held = state(app.handle()).correction_changed;
                 assert_eq!(held, changed, "report {n}");
             }
+        }
+
+        /// #634, AC-3: Quit asks only while Home is open with a correction the page reported
+        /// changed; Home closed, a clean report, or the page going away lets it end at once.
+        /// Reports go through Tauri's IPC as the page sends them, and the decision is the one
+        /// `end` takes.
+        #[test]
+        fn quit_asks_for_a_reported_changed_correction_only() {
+            use tauri::ipc::{CallbackFn, InvokeBody};
+            use tauri::webview::InvokeRequest;
+
+            let app = tauri::test::mock_builder()
+                .invoke_handler(tauri::generate_handler![home_draft_changed])
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .unwrap();
+            app.manage(State::default());
+            // Home closed: a correction held as changed does not make Quit ask.
+            state(app.handle()).correction_changed = true;
+            assert!(!must_ask(app.handle()), "Home closed: Quit ends at once");
+            draft_gone(app.handle());
+            let page = WebviewWindowBuilder::new(&app, HOME, WebviewUrl::default())
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .build()
+                .unwrap();
+            let report = |changed: bool| {
+                page.clone().on_message(
+                    InvokeRequest {
+                        cmd: "home_draft_changed".into(),
+                        callback: CallbackFn(0),
+                        error: CallbackFn(1),
+                        url: "tauri://localhost".parse().unwrap(),
+                        body: InvokeBody::Json(serde_json::json!({ "changed": changed })),
+                        headers: Default::default(),
+                        invoke_key: tauri::test::INVOKE_KEY.to_owned(),
+                    },
+                    Box::new(|_, _, _, _, _| {}),
+                );
+            };
+            let app = app.handle();
+
+            assert!(!must_ask(app), "nothing reported yet");
+            report(true);
+            assert!(must_ask(app), "changed: Quit asks");
+            report(false);
+            assert!(!must_ask(app), "unchanged again: Quit ends at once");
+            report(true);
+            draft_gone(app);
+            assert!(!must_ask(app), "the page went with Home: clean again");
         }
     }
 }
