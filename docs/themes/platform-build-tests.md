@@ -147,6 +147,12 @@ a time. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only
 labels do not, is observed from the queued jobs on 8 December 2026, not checked against
 GitHub's documentation; the Intel labels test another architecture than the one we ship.
 
+**GitHub's API limit is shared by every session.** On 9 December 2026 the account's 5,000
+requests an hour ran out with five threads each polling their checks, and `gh` failed for every
+session for most of an hour. Wait on checks with `gh pr checks <n> --watch --interval 120`, never
+a shorter interval and never a loop of `gh` calls; read the limit with `gh api rate_limit` when
+a call fails with 403.
+
 **Idle memory** is the footprint of every HyperMe process, the app and its WebKit helpers,
 measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
 pid leaves the helpers out; say so if you quote one.
