@@ -1282,6 +1282,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             // still keeps the threads it did list, and every other one is read: the read decides.
             let pages = std::sync::atomic::AtomicU32::new(0);
             let stopped = Mutex::new(None);
+            let last_token: Mutex<Option<String>> = Mutex::new(None);
             let page = |answer: &Value| {
                 pages.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 Ok(if held_back(answer) > 0 {
@@ -1293,11 +1294,28 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     // Issue #749, AC-1: an answer without its list is an empty page only when
                     // nothing else in it says otherwise (architect's finding 1a).
                     let list = listed_page(answer, pull, cursor).map(<[Value]>::to_vec);
-                    if list.is_none() {
+                    let mut why = list.is_none().then_some("unknown shape");
+                    // Issue #704, AC-1: more follows, but with no usable cursor (unreadable,
+                    // empty or the one before): named, so it is not taken for another shape.
+                    let token = lookup(answer, &cursor.next)
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty());
+                    let mut last = last_token
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let bad = match more_follows(cursor, answer) {
+                        Some(true) => token.is_none() || token == last.as_deref(),
+                        Some(false) => false,
+                        None => true,
+                    };
+                    *last = token.map(str::to_owned);
+                    if why.is_none() && bad {
+                        why = Some("bad cursor");
+                    }
+                    if why.is_some() {
                         *stopped
                             .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some("unknown shape");
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = why;
                     }
                     list
                 })
@@ -1413,8 +1431,13 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             missing.truncate(MAIL_RECHECKS);
             let arg = pull.body_arg.as_deref().unwrap_or("id");
             for (task_id, reference, _) in &missing {
-                let mut args: Map<String, Value> = read
-                    .args
+                // Issue #704, AC-3: the recheck's own read arguments, else the thread read's.
+                let read_args = if read.recheck_args.is_empty() {
+                    &read.args
+                } else {
+                    &read.recheck_args
+                };
+                let mut args: Map<String, Value> = read_args
                     .iter()
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
@@ -1501,19 +1524,29 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             }
             // Issue #694, AC-4: one line when it gave up on the list, removed something or a
             // read failed; counts and kinds only, never an id or anything from the mail.
-            if gave_up.is_some() || removed > 0 || failed > 0 {
-                tracing::warn!(
-                    looked,
-                    listed,
-                    read = read_count,
-                    removed,
-                    trashed,
-                    failed,
-                    read_error = read_error.unwrap_or("no"),
-                    left,
-                    gave_up = gave_up.unwrap_or("no"),
-                    "mail recheck"
-                );
+            // Issue #704, AC-2: an inbox over the page cap gives up with "more pages" on every
+            // sync; with nothing removed or failed that is no news, so it is written at info.
+            let news = removed > 0 || failed > 0 || gave_up.is_some_and(|why| why != "more pages");
+            macro_rules! recheck_line {
+                ($level:ident) => {
+                    tracing::$level!(
+                        looked,
+                        listed,
+                        read = read_count,
+                        removed,
+                        trashed,
+                        failed,
+                        read_error = read_error.unwrap_or("no"),
+                        left,
+                        gave_up = gave_up.unwrap_or("no"),
+                        "mail recheck"
+                    )
+                };
+            }
+            if news {
+                recheck_line!(warn);
+            } else if gave_up.is_some() {
+                recheck_line!(info);
             }
         }
     }

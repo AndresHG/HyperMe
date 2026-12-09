@@ -183,7 +183,10 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     (PRs 633, 637 and 646); only AC-19's idle re-measure is left (PR 650);
   - turning drafts off for one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639));
   - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703));
-  - the recheck's small follow-ups ([#704](https://github.com/AndresHG/hyperme/issues/704));
+  - the recheck's small follow-ups ([#704](https://github.com/AndresHG/hyperme/issues/704)):
+    "bad cursor" named, "more pages" alone logged at info, the recheck's reads on their own
+    `recheck_args` (still `PLAIN_TEXT` until live check L-5), and the fake refusing a page over
+    50; testing the cap was made moot by #749;
   - the per-tool Off switch to apply to sync jobs ([#745](https://github.com/AndresHG/hyperme/issues/745)):
     decided (Decisions, 9 December 2026); built after #749, which edits the same file;
   - "create a ticket in Linear" with Linear not connected saves a to-do instead of saying so
