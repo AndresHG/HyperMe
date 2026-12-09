@@ -1,7 +1,16 @@
 <script lang="ts" module>
   // The open sheets, in the order they opened: Esc closes only the one on top, and only once, so
-  // a question asked over a sheet (or opened by its Esc) is not closed by the same key.
-  const stack: symbol[] = [];
+  // a question asked over a sheet (or opened by its Esc) is not closed by the same key. Each one
+  // is drawn by its place here, so the one Esc closes is the one on top (#374, AC-2).
+  const stack: { id: symbol; depth: number; box: () => HTMLElement | undefined }[] = [];
+
+  /** Whether `node` is inside the sheet on top, or no sheet is open: a page's own keys work only
+   *  then (#374, AC-1). */
+  export function onTopSheet(node: Node | undefined): boolean {
+    const top = stack[stack.length - 1];
+    if (!top) return true;
+    return !!node && !!top.box()?.contains(node);
+  }
 </script>
 
 <script lang="ts">
@@ -34,8 +43,11 @@
   }
 
   const me = Symbol();
-  const onTop = () => open && stack[stack.length - 1] === me;
+  const onTop = () => open && stack[stack.length - 1]?.id === me;
   let box = $state<HTMLDivElement>();
+  // One above the sheet on top when it opened, so it is drawn over every sheet still open, even
+  // after one under them closed (review of PR 775).
+  let depth = $state(0);
   // The control in this sheet that last had the focus: where focus that falls to the page goes
   // back to (#662, AC-2). The page gives each sheet its default control the focus when it opens.
   let last: HTMLElement | null = null;
@@ -85,9 +97,10 @@
 
   $effect(() => {
     if (!open) return;
-    stack.push(me);
+    depth = (stack.at(-1)?.depth ?? -1) + 1;
+    stack.push({ id: me, depth, box: () => box });
     return () => {
-      const at = stack.indexOf(me);
+      const at = stack.findIndex((s) => s.id === me);
       if (at !== -1) stack.splice(at, 1);
     };
   });
@@ -115,13 +128,14 @@
   <!-- A click on the dim moves no focus: a question it opens keeps its default button focused. -->
   <div
     class="dim"
+    style:z-index={20 + 2 * depth}
     role="presentation"
     onmousedown={(e) => {
       e.preventDefault();
       close();
     }}
   ></div>
-  <div bind:this={box} class="sheet" class:alert={size === 'alert'} class:medium={size === 'medium'} role="dialog" aria-modal="true" aria-label={label}>{@render children()}</div>
+  <div bind:this={box} class="sheet" style:z-index={21 + 2 * depth} class:alert={size === 'alert'} class:medium={size === 'medium'} role="dialog" aria-modal="true" aria-label={label}>{@render children()}</div>
 {/if}
 
 <style>

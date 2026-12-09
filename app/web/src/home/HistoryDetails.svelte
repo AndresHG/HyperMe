@@ -16,18 +16,16 @@
   import { player, seek, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { commands } from '../lib/ipc';
+  import { onTopSheet } from '../lib/ui';
 
   let {
     item,
-    quiet,
     onrun,
     onclose,
     oncancel,
     onsave,
   }: {
     item: Item;
-    /** A question is open over the sheet: it has the keys. */
-    quiet: boolean;
     onrun: (action: string) => void;
     onclose: () => void;
     /** Ends the edit: History asks first when the text changed (#370). */
@@ -88,8 +86,11 @@
   }
 
   // The player's keys work while typing: a modifier keeps them out of the text (#370, AC-2).
+  // Only while the details are the sheet on top: a question or Settings over them has the keys
+  // (#374, AC-1).
+  let root = $state<HTMLDivElement>();
   function onkeydown(e: KeyboardEvent) {
-    if (quiet || e.ctrlKey) return;
+    if (e.ctrlKey || !root || !onTopSheet(root)) return;
     if (item.has_audio && e.altKey && !e.metaKey && !e.shiftKey && e.code === 'Space') {
       e.preventDefault();
       play();
@@ -136,7 +137,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="details" id="details">
+<div class="details" id="details" bind:this={root}>
   <div class="head">
     <h2>Dictation</h2>
     <span class="meta">{meta}</span>
