@@ -22,9 +22,10 @@
 #   *.junit.xml        nextest's JUnit file
 #   *.swift.txt        output of `swift test`
 #   *.playwright.json  Playwright's JSON report; the suite's short name is the part before the
-#                      first dot, and `config.metadata.commit` overrides the folder's commit
+#                      first dot, and only its own `config.metadata.commit` counts
 #   *.tap              a shell test or the live job: `# <name>` first, then `ok <case>`,
-#                      `not ok <case>` or `ok <case> # skip`, and `# exit <code>` last
+#                      `not ok <case>` or `ok <case> # SKIP` (or `# TODO`: not run), and
+#                      `# exit <code>` last
 #
 # Exit codes: 0 when every line is passed, pins, needs a person or needs his Mac (for --steps:
 # when no step is left out); 1 otherwise; 2 for a wrong call.
@@ -45,8 +46,9 @@ KINDS = ("check", "job", "record", "needs a person", "needs his Mac")
 TAG_RE = re.compile(r"\[(check|job|record|needs a person|needs his Mac):\s*([^\]]*)\]")
 ANY_TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z ]*):\s")
 # A criterion is a bullet that starts with its id: `- **AC-1**`, `- **AC-1.**`, `- AC-1.` and
-# `- AC-1 *(fake)*:` are all in use.
-AC_RE = re.compile(r"^\s*[-*]\s+\**(AC-\d+)\b")
+# `- AC-1 *(fake)*:` are all in use, and lettered ids such as `AC-3a`.
+AC_RE = re.compile(r"^\s*[-*]\s+\**(AC-\d+[a-z]?)\b")
+LOOKS_LIKE_AC_RE = re.compile(r"^\s*[-*]\s+\**AC-")
 NOT_CHECKED = "specs/tags-not-checked.txt"
 
 
@@ -97,11 +99,15 @@ def tag_problems(text):
             problems.append(f"needs a person with '{first}', not a code P1 to P7")
         if kind == "needs his Mac" and first.split(" ")[0] != "M":
             problems.append(f"needs his Mac with '{first}', not M")
-        if kind == "record" and not first.startswith("docs/results/"):
+        if kind == "record" and not under_results(first):
             problems.append(f"records '{first}', which is not under docs/results/")
         if kind == "job" and not value:
             problems.append("has a job tag that names no step")
     return problems
+
+
+def under_results(path):
+    return os.path.normpath(path).startswith("docs/results" + os.sep) and ".." not in path.split("/")
 
 
 def check_names(value):
@@ -133,6 +139,15 @@ def same_commit(a, b):
     return n >= 7 and a[:n] == b[:n]
 
 
+def binary_prefix(binary):
+    """The start of a full test name from nextest's binary id: `hyperme-core::hints` becomes
+    `hyperme_core::hints`, and a binary target's `hyperme-quality::bin/x` becomes
+    `hyperme_quality::x`, the name cargo test prints for it."""
+    parts = binary.split("::", 1)
+    rest = parts[1].split("/")[-1] if len(parts) > 1 else ""
+    return parts[0].replace("-", "_") + ("::" + rest if rest else "")
+
+
 def drop_tests(path):
     return "::".join(p for p in path.split("::") if p != "tests")
 
@@ -144,6 +159,7 @@ class Results:
     def __init__(self):
         self.tests = {}
         self.steps = {}
+        self.step_errors = set()
         self.notes = []
 
     def add(self, name, runner, status, where, steps=None, texts=None):
@@ -198,9 +214,7 @@ def read_junit(path, runner, where, res):
         res.notes.append(f"{path}: not read, it is not whole XML ({e})")
         return
     for suite in tree.iter("testsuite"):
-        binary = suite.get("name", "")
-        parts = binary.split("::", 1)
-        prefix = parts[0].replace("-", "_") + ("::" + parts[1] if len(parts) > 1 else "")
+        prefix = binary_prefix(suite.get("name", ""))
         for case in suite.iter("testcase"):
             tags_ = {child.tag for child in case}
             if tags_ & {"failure", "error"}:
@@ -233,17 +247,28 @@ def read_playwright(path, runner, where, res, folder_commit, want):
     except (ValueError, OSError) as e:
         res.notes.append(f"{path}: not read, it is not whole JSON ({e})")
         return
-    commit = str(((data.get("config") or {}).get("metadata") or {}).get("commit") or folder_commit or "")
+    # Only the report's own commit counts: a report with none (written by a run that could not
+    # ask git, or before the config recorded it) is never taken for the folder's commit.
+    commit = str(((data.get("config") or {}).get("metadata") or {}).get("commit") or "")
     if not same_commit(commit, want):
         res.notes.append(f"{path}: not read, it ran on {short(commit) or 'no known commit'}, not {short(want)}")
         return
     suite_name = os.path.basename(path).split(".")[0]
     where = f"{where}, {short(commit)}"
 
+    def failed_step(steps):
+        return any(st.get("error") or failed_step(st.get("steps", [])) for st in steps)
+
+    seen = {}
+
     def walk(suite, titles):
         for spec in suite.get("specs", []):
             name = "::".join([suite_name] + titles + [spec["title"]])
             for t in spec.get("tests", []):
+                key = (name, t.get("projectName"))
+                seen[key] = seen.get(key, 0) + 1
+                if seen[key] == 2:  # two tests share a name: which one a tag means is unknown
+                    res.add(name, runner, "failed", f"{where}, two tests in {os.path.basename(path)} share this name")
                 st, expected = t.get("status"), t.get("expectedStatus", "passed")
                 if st == "skipped":
                     status = "skipped"
@@ -256,6 +281,9 @@ def read_playwright(path, runner, where, res, folder_commit, want):
                 results = t.get("results") or [{}]
                 last = results[-1]
                 steps = [s.get("title", "") for s in last.get("steps", [])]
+                if failed_step(last.get("steps", [])):
+                    steps = None  # a step that failed inside the test is never handed to the owner
+                    res.step_errors.add(name)
                 notes = last.get("annotations") or t.get("annotations") or []
                 texts = [a.get("description", "") for a in notes if a.get("type") == "see"]
                 res.add(name, runner, status, f"{where}, {t.get('projectName') or 'default'}", steps, texts)
@@ -275,15 +303,17 @@ def read_tap(path, runner, where, res):
     exits = [l for l in lines if re.fullmatch(r"# exit -?\d+", l.strip())]
     code = exits[-1].split()[-1] if exits else None
     for line in lines[1:]:
-        m = re.match(r"(not ok|ok) (.+?)( # skip.*)?$", line)
+        # TAP's `# SKIP` and `# TODO` (any case) mean the case did not prove anything: not run.
+        m = re.match(r"(not ok|ok)\s+(.+?)(\s+#\s*(skip|todo)\b.*)?$", line, re.I)
         if not m:
             continue
+        case = m.group(2).strip()
         status = "skipped" if m.group(3) else ("passed" if m.group(1) == "ok" else "failed")
         if code != "0" and status == "passed":
-            res.add(prefix + "::" + m.group(2), runner, "failed",
+            res.add(prefix + "::" + case, runner, "failed",
                     f"{where}, the script ended with {'no exit line' if code is None else 'exit ' + code}")
         else:
-            res.add(prefix + "::" + m.group(2), runner, status, where)
+            res.add(prefix + "::" + case, runner, status, where)
 
 
 def gather(reports, want):
@@ -334,9 +364,7 @@ def quarantine():
         if not f or f[0].startswith("#") or len(f) < 5:
             continue
         platform, binary, test, issue = f[0], f[1], f[2], f[4]
-        parts = binary.split("::", 1)
-        prefix = parts[0].replace("-", "_") + ("::" + parts[1] if len(parts) > 1 else "")
-        out.append((platform, prefix + "::" + drop_tests(test), issue))
+        out.append((platform, binary_prefix(binary) + "::" + drop_tests(test), issue))
     return out
 
 
@@ -420,7 +448,7 @@ def job_line(step, commit, gh_cache):
 def record_line(value, root):
     path = value.split(",")[0].strip()
     pattern = re.sub(r"<[^>]*>", "*", path)
-    if not path.startswith("docs/results/"):
+    if not under_results(path):
         return "failed", f"record '{path}' is not under docs/results/"
     hits = sorted(glob.glob(os.path.join(root, pattern)))
     if hits:
@@ -562,6 +590,9 @@ def steps(spec_dir, reports, build):
         if status != "passed":
             not_ready.append(f"{ac}: its test '{found[0]}' {status} on {short(build)} ({ev})")
             continue
+        if found[0] in res.step_errors:
+            not_ready.append(f"{ac}: its test '{found[0]}' passed but one of its steps recorded an error")
+            continue
         acts, texts = res.steps.get(found[0], ([], []))
         if not acts:
             not_ready.append(f"{ac}: its test '{found[0]}' passed but names no step (test.step)")
@@ -613,6 +644,9 @@ def check_tags(root):
         found = criteria(spec)
         if not found and re.search(r"\bAC-\d+", open(spec, encoding="utf-8").read()):
             problems.append(f"specs/{folder}/spec.md: names AC-n but holds no criterion as a bullet '- **AC-n** ...'")
+        for number, line in enumerate(open(spec, encoding="utf-8"), 1):
+            if LOOKS_LIKE_AC_RE.match(line) and not AC_RE.match(line):
+                problems.append(f"specs/{folder}/spec.md:{number}: a bullet that starts like a criterion but is not read as one")
         for ac, text in found:
             for p in tag_problems(text):
                 problems.append(f"specs/{folder}/spec.md: {ac} {p}")
@@ -630,6 +664,9 @@ def record_shell(script, reports, runner, root):
     if subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
         commit += "-dirty"  # never read as the commit: what ran is not what was committed
     commit_file = os.path.join(reports, runner, "commit")
+    others = [n for n in os.listdir(os.path.join(reports, runner)) if n not in ("commit", "run")]
+    if others and not os.path.isfile(commit_file):
+        die(f"{os.path.join(reports, runner)} holds reports of no known commit; use a fresh reports folder")
     if os.path.isfile(commit_file) and not same_commit(open(commit_file).read(), commit):
         die(f"{commit_file} names another commit; use a fresh reports folder for {short(commit)}")
     with open(commit_file, "w") as f:

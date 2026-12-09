@@ -184,6 +184,41 @@ ok focus_returns # skip no TextEdit on this runner
 # exit 0
 EOF
 
+# TAP's own SKIP and TODO, in capitals, and a case printed with leading spaces.
+cat > "$R/linux/scripts__test-tap.sh.tap" << 'EOF'
+# scripts/test-tap.sh
+ok   spaced case
+ok other # SKIP not on linux
+EOF
+cat > "$R/linux/scripts__test-todo.sh.tap" << 'EOF'
+# scripts/test-todo.sh
+ok unfinished # TODO not written yet
+# exit 0
+EOF
+printf '# exit 0\n' >> "$R/linux/scripts__test-tap.sh.tap"
+# A Playwright report with no commit of its own, in a folder whose commit is the one asked for.
+cat > "$R/linux/nocommit.playwright.json" << 'EOF'
+{"config": {"metadata": {"commit": ""}},
+ "suites": [{"title": "n.spec.mjs", "specs": [
+  {"title": "no commit of its own", "tests": [
+    {"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
+EOF
+# Two page tests of one name in one report (two files, same title).
+cat > "$R/linux/twice.playwright.json" << EOF
+{"config": {"metadata": {"commit": "$C"}},
+ "suites": [
+  {"title": "a.spec.mjs", "specs": [{"title": "opens", "tests": [{"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]},
+  {"title": "b.spec.mjs", "specs": [{"title": "opens", "tests": [{"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
+EOF
+# A binary target's unit tests: cargo prints the binary's name, nextest `crate::bin/name`.
+cat > "$R/linux/bin.cargo.txt" << 'EOF'
+     Running unittests src/bin/tool.rs (target/debug/deps/tool-0123abcd)
+
+running 1 test
+test cli::tests::parses ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EOF
+
 # Reports from another commit, and with no commit at all: nothing in them may count.
 cat > "$R/old/core.cargo.txt" << 'EOF'
      Running unittests src/lib.rs (target/debug/deps/hyperme_demo-0123abcd)
@@ -199,6 +234,7 @@ cat > "$work/quarantine.txt" << 'EOF'
 # platform binary test owner issue expires
 all hyperme-demo quar::tests::shaky @someone #900 2026-12-20
 macos hyperme-other mac_only::tests::shaky_on_mac @someone #901 2026-12-20
+all hyperme-demo::bin/tool cli::tests::parses @someone #902 2026-12-20
 EOF
 
 # A stand-in for gh: one run of the commit, with two steps.
@@ -254,6 +290,13 @@ cat > "$work/repo/specs/1-demo/spec.md" << 'EOF'
 - **AC-29** A test that passed on JUnit only after a retry. `[check: flaky::passed_on_retry]`
 - **AC-30** A live check skipped on the runner. `[check: live::focus_returns]`
 - **AC-31** A CI step that was skipped. `[job: never ran]`
+- **AC-3a** A lettered criterion. `[check: store::was_renamed]`
+- **AC-33** A TAP case marked SKIP in capitals. `[check: scripts/test-tap.sh]`
+- **AC-34** A TAP case marked TODO. `[check: scripts/test-todo.sh]`
+- **AC-35** A page report with no commit of its own. `[check: nocommit::no commit of its own]`
+- **AC-36** Two page tests of one name. `[check: twice::opens]`
+- **AC-37** A quarantined test of a binary target, in cargo output. `[check: tool::cli::parses]`
+- **AC-38** A record that climbs out of docs/results. `[record: docs/results/../../etc/<x>]`
 - **AC-32** An integration test under build/<crate>/ (newer cargo). `[check: hyperme_demo::budgets::numbers_match_the_table]`
 EOF
 
@@ -299,6 +342,14 @@ expect "AC-19 a test that passed after a retry is failed" "$out" AC-29 "failed"
 expect "AC-19 a skipped live check is not run" "$out" AC-30 "not run"
 expect "AC-19 a skipped CI step is not run" "$out" AC-31 "not run"
 expect "AC-19 an integration test's full name has its crate" "$out" AC-32 "passed"
+expect "AC-19 a lettered criterion is read" "$out" AC-3a "not run"
+expect "AC-19 a TAP case marked SKIP is not passed" "$out" AC-33 "not run"
+has "AC-19 a TAP case printed with leading spaces keeps its name" "$out" "scripts/test-tap.sh::other"
+expect "AC-19 a TAP case marked TODO is not passed" "$out" AC-34 "not run"
+expect "AC-19 a page report with no commit of its own is not read" "$out" AC-35 "not run"
+expect "AC-19 two page tests of one name are failed" "$out" AC-36 "failed"
+expect "AC-19 a quarantined binary-target test in cargo output is not run" "$out" AC-37 "not run"
+expect "AC-19 a record outside docs/results is failed" "$out" AC-38 "failed"
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
 
 # Criteria written in the other forms specs use are read too.
@@ -367,6 +418,13 @@ if [ "$status" -eq 3 ]; then ok "AC-19 --record-shell passes the script's exit c
 sh "$ledger" --root "$work/repo" --reports "$work/rec" --commit "$head" --no-github "$work/repo/specs/4-rec" > "$work/rec.out" 2>&1 || true
 expect "AC-19 a recorded script that exited 3 is failed" "$work/rec.out" AC-1 "failed"
 
+# --record-shell never stamps a commit on reports already in a folder that had none.
+mkdir -p "$work/adopt/linux"
+cp "$R/old/core.cargo.txt" "$work/adopt/linux/old.cargo.txt"
+status=0
+sh "$ledger" --root "$work/repo" --reports "$work/adopt" --runner linux --record-shell "$work/repo/scripts/test-exit.sh" > /dev/null 2>&1 || status=$?
+if [ "$status" -eq 2 ] && [ ! -f "$work/adopt/linux/commit" ]; then ok "AC-19 --record-shell refuses reports of no known commit"; else not_ok "AC-19 --record-shell refuses reports of no known commit"; echo "#   exit $status"; fi
+
 # A shell test run with changes that are not committed is not counted for the commit.
 printf '#!/bin/sh\necho "ok all good"\n' > "$work/repo/scripts/test-exit.sh"
 sh "$ledger" --root "$work/repo" --reports "$work/dirty" --runner linux --record-shell "$work/repo/scripts/test-exit.sh" > /dev/null 2>&1 || true
@@ -406,6 +464,12 @@ see_json() { # <text>...
   pw_test "no text seen" expected passed passed '[{"title": "STEP WITHOUT A TEXT"}]' '[]'
   printf ', '
   pw_test "split across runners" expected passed passed '[{"title": "STEP OF A SPLIT TEST"}]' "$(see_json "TEXT OF A SPLIT TEST")"
+  printf ', '
+  pw_test "an error caught inside" expected passed passed '[{"title": "STEP THAT ERRED", "steps": [{"title": "inner", "error": {"message": "x"}}]}]' "$(see_json "TEXT AFTER AN ERROR")"
+  printf ', '
+  pw_test "twice named" expected passed passed '[{"title": "STEP OF A TWIN"}]' "$(see_json "TEXT OF A TWIN")"
+  printf ', '
+  pw_test "twice named" expected passed passed '[{"title": "STEP OF THE OTHER TWIN"}]' "$(see_json "TEXT OF THE OTHER TWIN")"
   printf ']}]}\n'
 } > "$P/linux/pages.playwright.json"
 {
@@ -461,6 +525,14 @@ machine: split across runners
 ### AC-9
 reason: P99
 machine: the draft opens beside Hyper
+
+### AC-10
+reason: P3
+machine: an error caught inside
+
+### AC-11
+reason: P3
+machine: twice named
 EOF
 
 sout="$work/steps.out"
@@ -487,7 +559,11 @@ has "AC-20 a test with no step is not ready" "$sout" "- AC-6: its test 'pages::n
 has "AC-20 a test with no text is not ready" "$sout" "- AC-7: its test 'pages::no text seen' passed but records no text"
 has "AC-20 a test failed on one runner is not ready" "$sout" "- AC-8: its test 'pages::split across runners' failed"
 has "AC-20 a reason off the closed list is not ready" "$sout" "- AC-9: reason 'P99' is not a code"
-has "AC-20 the not-ready count" "$sout" "Not ready, for the coordinator: 8"
+has "AC-20 a test with a step that erred is not ready" "$sout" "- AC-10: its test 'pages::an error caught inside' passed but one of its steps recorded an error"
+lacks "AC-20 nothing from a step that erred" "$sout" "STEP THAT ERRED"
+has "AC-20 two tests of one name are not ready" "$sout" "- AC-11: its test 'pages::twice named' failed"
+lacks "AC-20 nothing from either twin" "$sout" "TWIN"
+has "AC-20 the not-ready count" "$sout" "Not ready, for the coordinator: 10"
 if [ "$status" -eq 1 ]; then ok "AC-20 exits 1 when a step is not ready"; else not_ok "AC-20 exits 1 when a step is not ready"; echo "#   exit $status"; fi
 
 # The same steps for the old build: only the step whose test ran on that build is printed.
@@ -523,6 +599,9 @@ cat > "$T/specs/30-new-bad/spec.md" << 'EOF'
 - **AC-3** A tag of no known kind. `[checks: a::b]`
 - **AC-4** A code off the list. `[needs a person: P8]`
 - **AC-5** A record outside the results. `[record: notes/x.md]`
+- **AC-6a** A lettered criterion with no tag.
+- AC-7 a bullet read as a criterion: none is lost.
+- **AC-x** A bullet that starts like a criterion and is not one.
 EOF
 mkdir -p "$T/specs/31-new-unread"
 echo "AC-1 written in a form that is not a bullet. [check: a::b]" > "$T/specs/31-new-unread/spec.md"
@@ -533,6 +612,8 @@ has "AC-21 the untagged criterion is named" "$work/tags-bad.out" "specs/30-new-b
 has "AC-21 a tag of no known kind is named" "$work/tags-bad.out" "specs/30-new-bad/spec.md: AC-3 has a tag of no known kind '[checks: ...]'"
 has "AC-21 a code off the list is named" "$work/tags-bad.out" "AC-4 needs a person with 'P8'"
 has "AC-21 a record outside docs/results is named" "$work/tags-bad.out" "AC-5 records 'notes/x.md'"
+has "AC-21 a lettered criterion with no tag is named" "$work/tags-bad.out" "specs/30-new-bad/spec.md: AC-6a has no tag"
+has "AC-21 a bullet that looks like a criterion and is not read is named" "$work/tags-bad.out" "specs/30-new-bad/spec.md:8: a bullet that starts like a criterion"
 has "AC-21 a new spec whose criteria cannot be read is named" "$work/tags-bad.out" "specs/31-new-unread/spec.md: names AC-n but holds no criterion"
 lacks "AC-21 a spec added before is not checked" "$work/tags-bad.out" "10-old"
 lacks "AC-21 a well-tagged criterion is not named" "$work/tags-bad.out" "AC-1 "
@@ -543,6 +624,13 @@ rm -rf "$T/specs/30-new-bad"
 status=0
 sh "$ledger" --root "$T" --check-tags > "$work/tags-gone.out" 2>&1 || status=$?
 if [ "$status" -eq 1 ] && grep -q "'40-gone' is no spec folder" "$work/tags-gone.out"; then ok "AC-21 the list of older specs names only specs that exist"; else not_ok "AC-21 the list of older specs names only specs that exist"; sed 's/^/#   /' "$work/tags-gone.out"; fi
+
+# The list of specs that predate the tags is frozen: the 24 that were there when slice 3 merged.
+frozen="151-voice-edits 166-gmail-approvals 182-trace-store 200-diagnostics 232-calendar 235-insights 25-dictation-core 257-ui-framework 267-ground-truth-samples 27-voice-commands 271-chat 381-mail-triage 382-linear 391-dot-quick-sheet 507-deep-runs-trial 560-provider-layer 567-choices 577-draft-in-sheet 92-daily-tasks 93-personal-dictionary 96-provider-settings 97-google-connectors 98-home-window research-focus"
+listed=$(grep -v '^#' "$root/specs/tags-not-checked.txt" | grep . | sort | tr '\n' ' ' | sed 's/ $//')
+# shellcheck disable=SC2086 # split on purpose: one name a word
+want=$(printf '%s\n' $frozen | sort | tr '\n' ' ' | sed 's/ $//')
+if [ "$listed" = "$want" ]; then ok "AC-21 the list of older specs never grows"; else not_ok "AC-21 the list of older specs never grows"; echo "#   specs/tags-not-checked.txt differs from the 24 frozen names"; fi
 
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed" >&2

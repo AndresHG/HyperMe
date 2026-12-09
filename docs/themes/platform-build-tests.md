@@ -176,8 +176,11 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   there ([how we build](../research/2026-12-08-how-we-build.md), section 4).
 - The ledger reads only reports someone put in `target/rig-reports/`: CI does not yet upload
   its test reports (nextest JUnit, the Playwright JSON, the shell scripts' output), so on CI
-  results it has nothing to read until it does. The pages job runs on the pull request's merge
-  commit, which must be reported as the head commit (`RIG_COMMIT`).
+  results it has nothing to read until it does. CI tests a pull request's merge commit, so its
+  reports name that commit, not the head. Also left: a P1 or P2 script's own `--steps`
+  (design 10.3), Swift runs judged per test bundle, and marking a page report run with
+  `--ignore-snapshots`, whose image comparisons did not run though the test passed
+  ([#764](https://github.com/AndresHG/hyperme/issues/764)).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).

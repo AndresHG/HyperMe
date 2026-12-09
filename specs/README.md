@@ -80,7 +80,10 @@ Playwright's `test.step` and checks what should be seen with `see(page, testInfo
 --steps specs/<n>-<slug> --build <commit>` prints the maintainer's list from those step names and
 texts only, for tests that passed on that commit; `differs` is printed once, marked as the one
 line a person wrote, and `minutes` defaults to one. Every other block is listed as "not ready",
-with the reason.
+with the reason: its test failed, did not run on that commit, shares its name with another, names
+no step, records no text, or has a step that recorded an error. Do not use `test.step.skip` in a
+machine half: Playwright's JSON report does not say a step was skipped. A page test that only
+compares images proves nothing in CI's Linux run, which passes `--ignore-snapshots`.
 
 ## Rules
 
