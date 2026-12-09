@@ -376,6 +376,10 @@ pub fn retry_update(status: &Status) -> Option<RetryUpdate> {
 
 /// #375 (owner, 7 December 2026): Quit asks first only while Home is open with a changed
 /// ground-truth correction; otherwise it ends at once, with no round trip to the page (AC-1).
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "used by the macOS app only")
+)]
 pub fn quit_asks(home_open: bool, correction_changed: bool) -> bool {
     home_open && correction_changed
 }
