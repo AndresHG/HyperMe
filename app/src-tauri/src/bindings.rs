@@ -32,7 +32,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::home::home_fix_word,
         crate::home::home_undo_edit,
         crate::home::home_save_audio,
-        crate::home::home_draft_changed,
+        crate::home::home_draft_changed::<tauri::Wry>,
         crate::home::home_quit,
         crate::samples::home_correct,
         crate::samples::home_delete_sample,
@@ -303,6 +303,8 @@ mod tests {
             "dictionary_is_common",
             "home_attention",
             "home_blocks",
+            // Sets one field under a mutex; synchronous so its reports land in order (#634).
+            "home_draft_changed",
             "home_refresh",
             "home_sections",
             "onboarding_can_continue",
@@ -349,7 +351,7 @@ mod tests {
                     continue;
                 }
                 let name = signature.split("fn ").nth(1).expect("name");
-                on_main.push(name[..name.find('(').expect("(")].to_string());
+                on_main.push(name[..name.find(['(', '<']).expect("(")].to_string());
             }
         }
         on_main.sort();

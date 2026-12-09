@@ -51,12 +51,17 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   top (`Sheet`'s stack). A page's own keys under a sheet check `onTopSheet` before acting; a
   question meant to sit over another sheet opens only once that sheet shows
   ([#374](https://github.com/AndresHG/hyperme/issues/374)).
+- Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
+  are synchronous commands, so they land in the order sent; an async one can land late
+  ([#634](https://github.com/AndresHG/hyperme/issues/634)).
 
 ## Open questions
 
 - State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
   milestone; #490, #228 and #349 have no milestone.
-- History details: quit asks ([#634](https://github.com/AndresHG/hyperme/issues/634)).
+- Quit during a slow ⌘↵ save shows nothing until the save lands (PR 632's choice); whether to
+  show that the quit waits is the owner's call, asked through the coordinator
+  ([#634](https://github.com/AndresHG/hyperme/issues/634), item 2).
 - GitHub mirrors: a renamed or transferred repository brings a second task ([#490](https://github.com/AndresHG/hyperme/issues/490)).
 - Report a problem: record outbound calls with a fake opener ([#228](https://github.com/AndresHG/hyperme/issues/228)).
 - Later: people and names ([#349](https://github.com/AndresHG/hyperme/issues/349)); memory and the graph come after 1.0
