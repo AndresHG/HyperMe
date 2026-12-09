@@ -13,7 +13,7 @@ starting with the late microphone start (#645).
 | 0 | Measuring a real headset: the `mic-start` tool and one run | S | the spec approved; about 15 minutes of the owner's headset | AC-8 | one (it calls the audio code and changes none of it) |
 | 1 | The replay microphone: the backend seam with the kind of input, the replay backend, clips, the pinned fault | M | the spec approved | AC-1 to AC-7, AC-9 | two (live dictation path) |
 | 1b | The replay device in the quality harness (`--input-delay-ms`) | S | 1 | AC-10 | one |
-| 2 | The budget report and the nightly on the owner's Mac | M | the owner's yes to Q-2 for its third and last steps | AC-11 to AC-17 | one |
+| 2 | The budget report and the nightly on the owner's Mac | M | Q-2, answered "A" on 8 December 2026 | AC-11 to AC-17 | one |
 | 2b | The kind of input, which the seam has since slice 1, on the dictation trace, and key-down per kind in the report | S | 1, 2, and #645's fix merged | AC-18 | two (dictation path) |
 | 3 | The ledger, the tags and the owner's steps | M | nothing | AC-19 to AC-21 | one |
 | 4 | The look on the runner: page images compared on a Mac, the "approve images" job, the bubble's missing renders and the count | M | nothing | AC-22 to AC-24 | one, and the design gate on any new image |
@@ -21,6 +21,25 @@ starting with the late microphone start (#645).
 | 6 | The rig build: scenario, sealed folders, scripted providers and keys, the guards | M | 5 | AC-26, AC-27, AC-6 again | two (it touches `runtime::wire`) |
 | 7 | End to end with the embedded driver | M | 5, 6 | AC-28, AC-27 for its script | one |
 | 8 | The nightly live job: fixture app, scripted gestures, focus, paste, native look, idle | L, in two pull requests | 5, 6; the owner's yes to Q-1 for the schedule | AC-29 to AC-33, AC-27 for its scripts | two (it posts input to other apps) |
+
+## Status (9 December 2026)
+
+From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
+([spec section 12](spec.md)), so nothing here waits for an owner answer.
+
+| # | Status |
+| --- | --- |
+| 0 | Built: the tool in PR 695 and PR 710, the headset run's results in PR 713 (`docs/results/2026-12-08-headset-start.md`), all merged 8 December 2026 |
+| 1 | Built: PR 700, merged 8 December 2026. AC-7's run, step 4, the binary symbol check and AC-5's CI job were deferred to [#702](https://github.com/AndresHG/hyperme/issues/702) (0.3.1) |
+| 1b | Not started: no `--input-delay-ms` on `master` |
+| 2 | Not started: no `budgets.rs` on `master` |
+| 2b | Not started. #645's fix merged (PR 720), so it waits on slice 2 only |
+| 3 | Not started: no `scripts/rig-ledger.sh` on `master` |
+| 4 | Not started: no `pages-look` job on `master` |
+| 5 | Not started: no `rig/probe/` on `master` |
+| 6 | Not started: no `rig` feature on `master` |
+| 7 | Not started: no `app/e2e/` on `master` |
+| 8 | Not started: no `rig/fixture/` on `master` |
 
 ## Who may run beside whom
 
@@ -39,7 +58,7 @@ one slice edits, and how that is handled:
 | `scripts/test-rig-guards.sh` | 6, 7, 8a | 6 creates it; 7 and 8a each add the case for the entry point they add |
 
 Slices 0, 1, 2, 3, 4 and 5 can start once the spec is approved; 0 and 1 are one thread's, in
-that order or side by side; 2's third and last steps wait for Q-2.
+that order or side by side.
 
 **The order around #645** (owner, 8 December 2026: #645 is fixed first and ships in 0.3.0; there
 is no separate 0.2.1): slice 0's measurement, then the design of the fix, which depends on the

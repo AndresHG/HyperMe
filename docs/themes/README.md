@@ -42,5 +42,12 @@ Every theme file has these six sections, with these headings, in this order
 - **No private text**: no real mail, transcript, name or employer, here as anywhere in the
   repository. Examples are invented.
 
+## The owner's feedback list
+
+The owner's feedback list is kept in the coordinator's private notes (the memory note named
+`owner-feedback-notepad`), outside this repository on purpose: it holds his own words, and the
+repository is public. Nothing on it is built until he says "trigger the feedback". A theme file
+may name an item on it, never copy it. A thread that needs an item asks the coordinator.
+
 The gates that read these files are defined in [`.claude/agents/`](../../.claude/agents):
 architect, critic, design and verifier.

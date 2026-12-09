@@ -42,7 +42,7 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
 6. PR 743 dated the changelog, closed the 0.3 row in RELEASES.md and updated "Current phase".
    #381, #28 and #382 are closed.
 
-Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:04 one had not run yet: the app was reopened at about 17:38), the card counts 26, the same 26 open mail to-dos of the last 7 days that Today shows, plus 1 older to-do from 28 November that the card leaves out by design (spec 381 R-26). Today still has 27 mail to-dos although his inbox is empty. The 17:34 sync read 20 and removed 19 (`left=62`), all threads whose to-dos were already closed; the rest leave over the next syncs ([#749](https://github.com/AndresHG/hyperme/issues/749)).
+Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:04 one had not run yet: the app was reopened at about 17:38), the card counts 26, the same 26 open mail to-dos of the last 7 days that Today shows, plus 1 older to-do from 28 November that the card leaves out by design (spec 381 R-26). So Today still lists 26 mail to-dos within the card's 7 days (27 with the older one), although his inbox is empty. The 17:34 sync read 20 and removed 19 (`left=62`), all threads whose to-dos were already closed; the rest leave over the next syncs ([#749](https://github.com/AndresHG/hyperme/issues/749)).
 
 ## Decisions
 
@@ -143,14 +143,14 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
 - **Still unverified after 0.3.0:**
   - the microphone with the lid closed. It belongs to the 0.2 side's
     [#486](https://github.com/AndresHG/hyperme/issues/486) or its follow-up; no new issue;
-  - the misheard name at the start of commands, tracked in the owner's feedback list held by
-    the coordinator.
+  - the misheard name at the start of commands, tracked in the
+    [owner's feedback list](README.md#the-owners-feedback-list).
 - Milestone 0.3: [#381](https://github.com/AndresHG/hyperme/issues/381),
   [#28](https://github.com/AndresHG/hyperme/issues/28) and
   [#382](https://github.com/AndresHG/hyperme/issues/382) closed at release, 9 December 2026.
   [#486](https://github.com/AndresHG/hyperme/issues/486) is the 0.2 coordinator's; both of its
   AirPods checks passed in the re-check. [#716](https://github.com/AndresHG/hyperme/issues/716)
-  closes after the hand-over read-back.
+  is closed (9 December 2026).
 - Open, 0.3.1:
   - [#577](https://github.com/AndresHG/hyperme/issues/577): the Draft panel ships in 0.3.0
     (PRs 633, 637 and 646); only AC-19's idle re-measure is left (PR 650);
@@ -160,7 +160,8 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   - the recheck's small follow-ups ([#704](https://github.com/AndresHG/hyperme/issues/704));
   - the per-tool Off switch to apply to sync jobs ([#745](https://github.com/AndresHG/hyperme/issues/745));
     owner, 9 December 2026: "Es importante, tenemos que resolverlo, pero no me preocupa que sea
-    la primera";
+    la primera". Earlier the same day he had chosen "first in 0.3.1" by button; his later words
+    win. The fix still needs his wording for what Settings shows, to be asked as a decision card;
   - "create a ticket in Linear" with Linear not connected saves a to-do instead of saying so
     ([#748](https://github.com/AndresHG/hyperme/issues/748));
   - the recheck clears archived mail at 20 threads per sync with nothing on screen

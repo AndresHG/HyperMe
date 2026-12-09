@@ -35,8 +35,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
 - The owner's worry of 9 December 2026: too much is tested on him instead of automatically. It is
-  tracked in his feedback list held by the coordinator, not built until he triggers it; the test
-  rig (spec 671, below) is the existing answer to it.
+  tracked in the [owner's feedback list](README.md#the-owners-feedback-list), not built until
+  he triggers it; the test rig (spec 671, below) is the existing answer to it.
 - The 0.2.1 list was closed on 8 December 2026 and its leftovers moved to the 0.3.1 milestone
   (owner: "we can move them to 0.3.1, right?").
 - The 0.2.0 release page and its `latest.json` stay as published. Its keychain line understates
@@ -85,7 +85,10 @@ key as his app, so it records and pastes beside it
 and macOS then shows a keychain password prompt (a new build's signature is new to the
 keychain). So a fresh build is never started as a test copy unless he is at the Mac and has
 been told first; he clicks Allow, not Always Allow, and no session clicks it (owner's 0.3.0
-sitting, 8 December 2026).
+sitting, 8 December 2026). A test copy that updates itself and restarts can close his installed
+copy, because both share one bundle id: see the trap of
+[#750](https://github.com/AndresHG/hyperme/issues/750) in
+[mail-calendar-connectors.md](mail-calendar-connectors.md).
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
@@ -143,9 +146,11 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
-- Faster checks, left for 0.3.1: run the Swift tests only when needed ([#708](https://github.com/AndresHG/hyperme/issues/708)); gaps in the
+- Faster checks, in milestone 0.3.1 (set 9 December 2026): run the Swift tests only when needed ([#708](https://github.com/AndresHG/hyperme/issues/708)); gaps in the
   documentation-only guard ([#711](https://github.com/AndresHG/hyperme/issues/711)); what runs on `master` after a merge, where most runs
   cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
+- After an update that changes the signer, say which permission is missing instead of a
+  silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
 
