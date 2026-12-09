@@ -13,14 +13,14 @@
 #                  every version keeps one signature and permission grants survive updates.
 #   --skip-checks  Skip cargo fmt, clippy and the tests (they must have passed on this commit).
 #   --checks-only  Run only the checks, then stop: nothing is built, signed or uploaded.
-#
-# The tests are CI's own command (issue 733): `cargo nextest run` without the quarantined tests
-# of .config/quarantine.txt, which then run on their own; a quarantined test that fails is
-# printed as a warning and does not stop the release. It needs cargo-nextest.
 #   --notes FILE   Release notes for latest.json and the GitHub release (default: a link to the
 #                  changelog).
 #   --publish      Upload to a draft GitHub release v<version> with gh. The owner reviews the draft
 #                  and publishes it; only a published release reaches the updater.
+#
+# The tests are CI's own commands (issue 733): `cargo nextest run` without the quarantined tests
+# of .config/quarantine.txt, which then run on their own (a quarantined test that fails is
+# printed as a warning and does not stop the release), and the doc tests. It needs cargo-nextest.
 #
 # Settings, from the environment (none of them is a secret):
 #   HYPERME_SIGN_IDENTITY   Developer ID Application identity (default: the only one in the
@@ -57,9 +57,10 @@ need cargo "https://rustup.rs"
 run_checks() {
   say "Checks: fmt, clippy, tests"
   cargo fmt --check
-  cargo clippy --all-targets -- -D warnings
+  cargo clippy --all-targets --locked -- -D warnings
   sh scripts/ci-quarantine.sh run macos
   sh scripts/ci-quarantine.sh report macos
+  cargo test --doc --locked
 }
 if [ "$checks" = 1 ] || [ "$checks_only" = 1 ]; then
   cargo nextest --version >/dev/null 2>&1 \

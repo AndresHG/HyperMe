@@ -282,9 +282,13 @@ status=0
 blocking linux 100 > /dev/null 2>&1 || status=$?
 [ "$status" = 100 ] || { echo "FAIL: 733: a failed test gave exit code $status, not nextest's 100" >&2; failures=$((failures + 1)); }
 : > "$work/list"
+: > "$work/blocking.log"
 blocking linux || { echo "FAIL: 733: run with an empty list failed" >&2; failures=$((failures + 1)); }
 [ "$(cat "$work/blocking.log")" = "run --locked --no-fail-fast" ] \
   || { echo "FAIL: 733: an empty list ran: $(cat "$work/blocking.log")" >&2; failures=$((failures + 1)); }
+status=0
+blocking linux 100 > /dev/null 2>&1 || status=$?
+[ "$status" = 100 ] || { echo "FAIL: 733: with an empty list a failed test gave exit code $status, not 100" >&2; failures=$((failures + 1)); }
 printf '%s\n' "all hyperme-core a::b @someone #1 2026-12-01" > "$work/list"
 : > "$work/blocking.log"
 if blocking linux > /dev/null 2>&1 || [ -s "$work/blocking.log" ]; then
@@ -303,11 +307,18 @@ cat > "$work/bin/cargo" <<'STUB'
 echo "cargo $*" >> "$CARGO_LOG"
 case "$1 ${2:-}" in
   "nextest --version") [ -n "${HAS_NEXTEST:-}" ] || exit 101 ;;
-  "nextest run") case "$*" in *--profile\ quarantine*) exit 100 ;; esac ;;
+  "nextest run") case "$*" in *--profile\ quarantine*) exit 100 ;; *) exit "${BLOCKING_EXIT:-0}" ;; esac ;;
 esac
 exit 0
 STUB
 chmod +x "$work/bin/cargo"
+# What comes after the checks (signing settings, the keychain, the build) must never run in a
+# test: each of these records the call and fails.
+for tool in security codesign hdiutil xcrun; do
+  # shellcheck disable=SC2016  # $* and $CARGO_LOG are for the stand-in to expand
+  printf '#!/bin/sh\necho "%s $*" >> "$CARGO_LOG"\nexit 1\n' "$tool" > "$work/bin/$tool"
+  chmod +x "$work/bin/$tool"
+done
 mkdir -p "$work/repo/scripts" "$work/repo/.config"
 cp "$root/scripts/release-macos.sh" "$root/scripts/ci-quarantine.sh" "$work/repo/scripts/"
 printf '%s\n' "macos hyperme-core a::b @someone #1 $(date -u +%Y-%m-%d)" > "$work/repo/.config/quarantine.txt"
@@ -315,6 +326,7 @@ printf '%s\n' "macos hyperme-core a::b @someone #1 $(date -u +%Y-%m-%d)" > "$wor
 release() {
   : > "$work/cargo.log"
   env -u QUARANTINE_NEXTEST -u QUARANTINE_FILE -u QUARANTINE_TODAY -u STUB_EXIT "$@" CARGO_LOG="$work/cargo.log" \
+    GITHUB_STEP_SUMMARY="$work/release-summary" \
     PATH="$work/bin:/usr/bin:/bin" sh "$work/repo/scripts/release-macos.sh" --checks-only
 }
 if out=$(release 2>&1); then
@@ -335,8 +347,23 @@ grep -qx 'cargo nextest run --locked --no-fail-fast -E not ((binary_id(=hyperme-
   || { echo "FAIL: 733: the release's blocking run: $(cat "$work/cargo.log")" >&2; failures=$((failures + 1)); }
 printf '%s' "$out" | grep -q '::warning::Quarantined test failed (it does not block): binary_id(=hyperme-core) & test(=a::b)' \
   || { echo "FAIL: 733: the release does not print the quarantined test that failed: $out" >&2; failures=$((failures + 1)); }
-if grep -q '^cargo test\( \|$\)' "$work/cargo.log"; then
+if grep -qx 'cargo test' "$work/cargo.log"; then
   echo "FAIL: 733: the release still runs plain cargo test" >&2
+  failures=$((failures + 1))
+fi
+grep -qx 'cargo test --doc --locked' "$work/cargo.log" \
+  || { echo "FAIL: 733: the release does not run the doc tests as CI does: $(cat "$work/cargo.log")" >&2; failures=$((failures + 1)); }
+if grep -q '^\(security\|codesign\|hdiutil\|xcrun\) ' "$work/cargo.log"; then
+  echo "FAIL: 733: --checks-only went past the checks: $(cat "$work/cargo.log")" >&2
+  failures=$((failures + 1))
+fi
+# The costly case: a failed test stops the release, before the quarantined tests' report.
+if out=$(release HAS_NEXTEST=1 BLOCKING_EXIT=100 2>&1); then
+  echo "FAIL: 733: a failed test did not stop the release's checks: $out" >&2
+  failures=$((failures + 1))
+fi
+if grep -q -- '--profile quarantine' "$work/cargo.log"; then
+  echo "FAIL: 733: the release went on after a failed test: $(cat "$work/cargo.log")" >&2
   failures=$((failures + 1))
 fi
 
