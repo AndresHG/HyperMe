@@ -24,7 +24,7 @@ Numbers and issue links only, as everything in `docs/results/`.
 | Version | Found by the owner | Caught before him |
 | --- | --- | --- |
 | 0.3.0 (baseline) | 2 | not counted |
-| 0.3.1 | 0 | 0 |
+| 0.3.1 | 0 | 1 |
 
 ## Found by the owner
 
@@ -41,3 +41,4 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 
 | Pull request | Gate | What |
 | --- | --- | --- |
+| 757 (the 0.3.1 plan, documentation) | review | The plan's criteria for issue 745 left out the case of the check tool alone set to Off, against the decision on the issue; a thread working from the plan would have built it wrong |
