@@ -155,50 +155,8 @@ run_probe() { # launcher file args...
   esac
 }
 
-# The fallback for an app bundle: SIP is off on the image, which grants its own tools by writing
-# TCC's databases; grant the two probe bundles the same way and ask again as "bundle-granted".
-grant() { # bundle-identifier
-  local now
-  now=$(date +%s)
-  for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
-    for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent kTCCServiceScreenCapture kTCCServiceMicrophone; do
-      sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$1', 0, 2, 4, 1, 'UNUSED', 0, $now);" 2>&1
-    done
-  done
-}
-launchers="shell bundle"
-[ "$signed" = yes ] && launchers="shell signed bundle"
-launchers="$launchers bundle-granted"
-
-for launcher in $launchers; do
-  if [ "$launcher" = bundle-granted ]; then
-    echo "== grant the probe bundles in TCC.db"
-    grant org.hyperme.rig.probe
-    grant org.hyperme.rig.mic
-    sudo killall tccd 2> /dev/null
-    sleep 2
-    sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access where client like 'org.hyperme.rig.%';" | tee "$out/tcc-granted.txt"
-  fi
-  echo "== probes as: $launcher"
-  dir="$out/$launcher"
-  mkdir -p "$dir"
-  run_probe "$launcher" "$dir/trust.jsonl" trust
-  keep "$launcher" "$dir/trust.jsonl"
-
-  fixture "$dir/fixture.log"
-  run_probe "$launcher" "$dir/post.jsonl" post "$dir/fixture.log"
-  keep "$launcher" "$dir/post.jsonl"
-  sleep 1
-  run_probe "$launcher" "$dir/ax.jsonl" ax "$dir/fixture.log"
-  keep "$launcher" "$dir/ax.jsonl"
-  run_probe "$launcher" "$dir/tap.jsonl" tap
-  keep "$launcher" "$dir/tap.jsonl"
-  run_probe "$launcher" "$dir/capture.jsonl" capture "$dir/fixture.log" "$dir"
-  keep "$launcher" "$dir/capture.jsonl"
-  cp "$dir/fixture.log" "$dir/fixture-final.log"
-done
-[ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
-
+# Every plain probe runs before anything is granted below: a probe that ran after the grant
+# would answer for the granted bundle, not the plain one.
 echo "== the microphone before any virtual device"
 limit 30 "$bin/mic" --out "$out/mic-before.json"
 keep shell "$out/mic-before.json"
@@ -225,13 +183,61 @@ if [ "$signed" = yes ]; then
   limit 30 "$bin/mic-signed" --tone --out "$out/mic-signed.json"
   keep signed "$out/mic-signed.json"
 fi
-limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
-  "$bin/Mic.app" --args --tone --out "$out/mic-bundle.json"
-keep bundle "$out/mic-bundle.json"
-# The grant was written before the microphone runs, with the other probes'.
-limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
-  "$bin/Mic.app" --args --tone --out "$out/mic-bundle-granted.json"
-keep bundle-granted "$out/mic-bundle-granted.json"
+# The fallback for an app bundle: SIP is off on the image, which grants its own tools by writing
+# TCC's databases; grant the two probe bundles the same way and ask again as "bundle-granted".
+grant() { # bundle-identifier
+  local now
+  now=$(date +%s)
+  for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+    for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent kTCCServiceScreenCapture kTCCServiceMicrophone; do
+      sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$1', 0, 2, 4, 1, 'UNUSED', 0, $now);" 2>&1
+    done
+  done
+}
+launchers="shell bundle"
+[ "$signed" = yes ] && launchers="shell signed bundle"
+launchers="$launchers bundle-granted"
+
+for launcher in $launchers; do
+  if [ "$launcher" = bundle-granted ]; then
+    # The plain bundle's microphone, last before the grant: in the first run it waited on a
+    # permission prompt nobody answers, so it goes after the other plain probes, and whatever it
+    # left (the process, the prompt) is closed before the granted pass.
+    limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
+      "$bin/Mic.app" --args --tone --out "$out/mic-bundle.json"
+    keep bundle "$out/mic-bundle.json"
+    pgrep -fl "Mic.app/Contents/MacOS/Mic" | tee "$out/mic-bundle-left.txt"
+    pkill -f "Mic.app/Contents/MacOS/Mic"
+    sudo killall UserNotificationCenter 2> /dev/null
+    echo "== grant the probe bundles in TCC.db"
+    grant org.hyperme.rig.probe
+    grant org.hyperme.rig.mic
+    sudo killall tccd 2> /dev/null
+    sleep 2
+    sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access where client like 'org.hyperme.rig.%';" | tee "$out/tcc-granted.txt"
+    limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
+      "$bin/Mic.app" --args --tone --out "$out/mic-bundle-granted.json"
+    keep bundle-granted "$out/mic-bundle-granted.json"
+  fi
+  echo "== probes as: $launcher"
+  dir="$out/$launcher"
+  mkdir -p "$dir"
+  run_probe "$launcher" "$dir/trust.jsonl" trust
+  keep "$launcher" "$dir/trust.jsonl"
+
+  fixture "$dir/fixture.log"
+  run_probe "$launcher" "$dir/post.jsonl" post "$dir/fixture.log"
+  keep "$launcher" "$dir/post.jsonl"
+  sleep 1
+  run_probe "$launcher" "$dir/ax.jsonl" ax "$dir/fixture.log"
+  keep "$launcher" "$dir/ax.jsonl"
+  run_probe "$launcher" "$dir/tap.jsonl" tap
+  keep "$launcher" "$dir/tap.jsonl"
+  run_probe "$launcher" "$dir/capture.jsonl" capture "$dir/fixture.log" "$dir"
+  keep "$launcher" "$dir/capture.jsonl"
+  cp "$dir/fixture.log" "$dir/fixture-final.log"
+done
+[ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
 
 echo "== answers"
 pick() { jq -c --arg l "$1" --arg c "$2" 'select(.launcher == $l and .command == $c)' "$results" | tail -n 1; }

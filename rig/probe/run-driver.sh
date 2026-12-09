@@ -8,7 +8,7 @@
 #   rig/probe/run-driver.sh APP_BINARY OUT
 #
 # Talks to the embedded WebDriver server (tauri-plugin-wdio-webdriver) with curl, as any W3C
-# client would; no Node. Then starts the same binary twice, idle, and reads `footprint` after
+# client would; no Node. Then starts the same binary three times, idle, and reads `footprint` after
 # 60 s each time.
 set -uo pipefail
 
@@ -93,26 +93,25 @@ answer "The driver reaches the pill panel (window \`pill\`)" "$a" "pill \`$(cat 
 wd DELETE "/session/$session" > /dev/null
 stop
 
-echo "== footprint of two identical idle runs"
-for run in 1 2; do
+echo "== footprint of three identical idle runs"
+sizes=()
+for run in 1 2 3; do
   "$app" > "$out/app-idle-$run.log" 2>&1 &
   pid=$!
   sleep 60
   sudo footprint -f bytes "$pid" 2>&1 | tee "$out/footprint-$run.txt" > /dev/null
   stop
+  sizes+=("$(grep -m1 -o 'Footprint: [0-9]* B' "$out/footprint-$run.txt" | grep -o '[0-9]*')")
 done
-f1="$(grep -m1 -o 'Footprint: [0-9]* B' "$out/footprint-1.txt" | grep -o '[0-9]*')"
-f2="$(grep -m1 -o 'Footprint: [0-9]* B' "$out/footprint-2.txt" | grep -o '[0-9]*')"
-if [ -n "$f1" ] && [ -n "$f2" ]; then
-  diff=$(( f1 > f2 ? f1 - f2 : f2 - f1 ))
-  if [ "$diff" -le 1048576 ]; then a="under 1 MB"; else a="over 1 MB"; fi
-  answer "Footprint of the main process, two identical idle runs, 60 s" "$a" "$f1 B and $f2 B, difference $diff B"
+if [ "${#sizes[@]}" -eq 3 ] && [ -n "${sizes[0]}" ] && [ -n "${sizes[1]}" ] && [ -n "${sizes[2]}" ]; then
+  max=$(printf '%s\n' "${sizes[@]}" | sort -n | tail -n 1)
+  min=$(printf '%s\n' "${sizes[@]}" | sort -n | head -n 1)
+  spread=$(( max - min ))
+  if [ "$spread" -le 1048576 ]; then a="under 1 MB"; else a="over 1 MB"; fi
+  answer "Footprint of the main process, three identical idle runs, 60 s each" "$a" "${sizes[*]} B, largest minus smallest $spread B"
 else
-  answer "Footprint of the main process, two identical idle runs, 60 s" "not measured" "see footprint-1.txt, footprint-2.txt"
+  answer "Footprint of the main process, three identical idle runs, 60 s each" "not measured" "see footprint-*.txt"
 fi
-
-# The app's own logs on the runner, permissions.log among them (walkthrough.rs).
-cp -R "$HOME/Library/Logs/HyperMe" "$out/app-logs" 2> /dev/null
 
 cat "$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >> "$GITHUB_STEP_SUMMARY"
