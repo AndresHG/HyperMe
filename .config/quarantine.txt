@@ -19,3 +19,4 @@
 #
 # Example:
 #   macos hyperme-core::hints a_model_without_a_price_says_so @AndresHG #656 2026-12-20
+all hyperme-core demo::expired_entry_for_issue_732 @AndresHG #732 2026-12-01
