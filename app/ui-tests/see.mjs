@@ -22,5 +22,5 @@ export async function step(testInfo, title, body) {
 export async function see(page, testInfo, text) {
   await expect(page.getByText(text, { exact: true }).first()).toBeVisible();
   // Recorded only after the assertion passed: a text the page did not show is never written down.
-  testInfo.annotations.push({ type: 'see', description: text });
+  testInfo.annotations.push({ type: 'see', description: String(text) });
 }

@@ -311,7 +311,7 @@ def read_tap(path, runner, where, res):
     code = exits[-1].split()[-1] if exits else None
     for line in lines[1:]:
         # TAP's `# SKIP` and `# TODO` (any case) mean the case did not prove anything: not run.
-        m = re.match(r"(not ok|ok)\s+(.+?)(\s+#\s*(skip|todo)\b.*)?$", line, re.I)
+        m = re.match(r"(not ok|ok)\s+(.+?)(\s+#\s*(skip|todo)\w*\b.*)?$", line, re.I)
         if not m:
             continue
         case = m.group(2).strip()
