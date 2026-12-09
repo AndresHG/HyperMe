@@ -260,13 +260,11 @@ pub mod mac {
         fn read(&mut self) -> Reading {
             let preflight = checks::input_monitoring();
             // Only while Input Monitoring is missing: a listen-only tap that notes the first key
-            // that reaches HyperMe, then ends. The dictation key's own tap is untouched. One that
-            // could not be created (the permission truly off) is tried again at the next reading,
-            // so a grant made now is seen without a reopen when macOS allows it (review of PR 762).
-            let stale = self.probe.as_ref().is_none_or(|p| {
-                !p.running.load(Ordering::Relaxed) && !p.seen.load(Ordering::Relaxed)
-            });
-            if !preflight && stale {
+            // that reaches HyperMe, then ends. The dictation key's own tap is untouched. Started
+            // once: creating a tap may bring up macOS's prompt where it never asked, so one that
+            // could not be created is not tried again (review of PR 762); the card then waits for
+            // the reopen it asks for.
+            if !preflight && self.probe.is_none() {
                 self.probe = Some(hyperme_platform::hotkey::macos::watch_for_a_key());
             }
             let key_seen = self
