@@ -184,6 +184,9 @@ into = "mail"
 # account sent (SENT), for the recipients the app sets (R-17). Nothing is kept.
 [pull.thread]
 args = { messageFormat = "PLAIN_TEXT" }
+# Issue #704: the recheck's reads only need labels, ids and dates; a lighter format waits for
+# live check L-5 (issue #749, AC-9), which changes this line and no code.
+recheck_args = { messageFormat = "PLAIN_TEXT" }
 list = "messages"
 fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody", labels = "labelIds" }
 

@@ -180,8 +180,11 @@ impl ToolCaller for FakeGmail {
             }
             "search_threads" => {
                 let mut threads = self.threads.lock().unwrap().clone();
-                // One page: pageSize threads, 20 when unset and 50 at most, as Google documents.
-                let size = args["pageSize"].as_u64().map_or(20, |n| n.min(50)) as usize;
+                // One page: pageSize threads, 20 when unset and 50 at most, as Google documents;
+                // a preset asking for more fails the test (issue #704, AC-4).
+                let size = args["pageSize"].as_u64().unwrap_or(20);
+                assert!(size <= 50, "pageSize above 50: {size}");
+                let size = size as usize;
                 threads.truncate(size);
                 // As Gmail answers (live probe, 6 December 2026): THREAD_VIEW_MINIMAL and
                 // _SUMMARY send subject and snippet; THREAD_VIEW_METADATA_ONLY, or any other
@@ -2295,4 +2298,130 @@ async fn issue749_ac1_only_the_documented_empty_answers_are_proof() {
             );
         }
     }
+}
+
+/// The warning lines one `check` writes (as in `the_recheck_line_has_counts_only`).
+async fn warnings_of(
+    gmail: &FakeGmail,
+    store: &MemoryMail,
+    tasks: &MemoryTaskStore,
+) -> Vec<String> {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let warnings = Warnings::default();
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(warnings.clone()));
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    tracing::callsite::rebuild_interest_cache();
+    check(gmail, store, tasks).with_subscriber(dispatch).await;
+    warnings.0.lock().unwrap().clone()
+}
+
+/// Issue #704, AC-1: a recheck page under the page cap that says more follows with a repeated
+/// or unreadable cursor gives up as "bad cursor", not "unknown shape", and the missing thread is
+/// still read.
+#[tokio::test]
+async fn issue704_ac1_a_bad_cursor_is_named() {
+    for answer in [
+        json!({ "threads": [{ "id": "listed" }], "nextPageToken": "same" }),
+        json!({ "threads": [{ "id": "listed" }], "nextPageToken": 7 }),
+    ] {
+        let gmail = FakeGmail::default();
+        let store = MemoryMail::default();
+        let tasks = MemoryTaskStore::default();
+        gmail.set(listed_thread());
+        mirrored(&tasks, "t1", "Reply: t1").await;
+        gmail.answer("t1", Ok(thread("t1", "Still here", &["INBOX"], &["INBOX"])));
+        *gmail.inbox_answer.lock().unwrap() = Some(Ok(answer.clone()));
+
+        let lines = warnings_of(&gmail, &store, &tasks).await;
+
+        assert_eq!(gmail.reads(), ["t1"], "{answer}");
+        assert_eq!(lines.len(), 1, "{answer}: {lines:?}");
+        assert!(
+            lines[0].contains("gave_up=\"bad cursor\""),
+            "{answer}: {}",
+            lines[0]
+        );
+    }
+}
+
+/// Issue #704, AC-2: an inbox over the page cap, where the reads remove and fail nothing, does
+/// not warn every sync ("more pages" is written at info); the same sync that removes a thread
+/// still warns.
+#[tokio::test]
+async fn issue704_ac2_more_pages_alone_does_not_warn() {
+    let pages: Vec<Vec<String>> = (0..6).map(|p| ids(&format!("p{p}-"), 50)).collect();
+    let mut first: Vec<&str> = vec!["listed"];
+    first.extend(pages[0].iter().map(String::as_str));
+    let rest: Vec<Vec<&str>> = pages[1..]
+        .iter()
+        .map(|page| page.iter().map(String::as_str).collect())
+        .collect();
+    let mut all: Vec<&[&str]> = vec![&first];
+    all.extend(rest.iter().map(Vec::as_slice));
+    for removes in [false, true] {
+        let gmail = FakeGmail::default();
+        let store = MemoryMail::default();
+        let tasks = MemoryTaskStore::default();
+        gmail.set(listed_thread());
+        mirrored(&tasks, "t1", "Reply: t1").await;
+        let last = if removes { &["IMPORTANT"][..] } else { &["INBOX"][..] };
+        gmail.answer("t1", Ok(thread("t1", "Busy", last, last)));
+        gmail.set_inbox_pages(&all);
+
+        let lines = warnings_of(&gmail, &store, &tasks).await;
+
+        assert_eq!(gmail.reads(), ["t1"]);
+        if removes {
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(lines[0].contains("gave_up=\"more pages\""), "{}", lines[0]);
+        } else {
+            assert!(lines.is_empty(), "{lines:?}");
+        }
+    }
+}
+
+/// Issue #704, AC-3: the recheck's reads use the thread read's own `recheck_args`, apart from the
+/// arguments summaries and drafts use; unset, they use `args` as before. The Google preset keeps
+/// plain text for both until live check L-5.
+#[tokio::test]
+async fn issue704_ac3_the_recheck_reads_with_its_own_arguments() {
+    let preset = mail_pull().thread.unwrap();
+    assert_eq!(preset.args["messageFormat"], "PLAIN_TEXT");
+    assert_eq!(preset.recheck_args["messageFormat"], "PLAIN_TEXT");
+    for (recheck, expected) in [(Some("MINIMAL"), "MINIMAL"), (None, "FULL")] {
+        let mut pull = mail_pull();
+        let thread_read = pull.thread.as_mut().unwrap();
+        thread_read.args = [("messageFormat".to_owned(), json!("FULL"))].into();
+        thread_read.recheck_args = recheck
+            .map(|format| [("messageFormat".to_owned(), json!(format))].into())
+            .unwrap_or_default();
+        let gmail = FakeGmail::default();
+        gmail.incomplete();
+        let store = MemoryMail::default();
+        let tasks = MemoryTaskStore::default();
+        gmail.set(listed_thread());
+        mirrored(&tasks, "t1", "Reply: t1").await;
+        gmail.answer("t1", Ok(thread("t1", "Busy", &["INBOX"], &["INBOX"])));
+
+        pull_with(&gmail, &store, &tasks, &pull, 0).await.unwrap();
+
+        let calls = gmail.calls.lock().unwrap().clone();
+        let read = calls.iter().find(|(tool, _)| tool == "get_thread").unwrap();
+        assert_eq!(read.1["messageFormat"], expected, "{recheck:?}");
+    }
+}
+
+/// Issue #704, AC-4: a search that asks for more than 50 threads a page fails the test, as the
+/// live server documents 50 as the most, instead of the fake quietly sending 50.
+#[tokio::test]
+#[should_panic(expected = "pageSize above 50")]
+async fn issue704_ac4_the_fake_refuses_a_page_over_fifty() {
+    let mut pull = mail_pull();
+    pull.page_size = [("pageSize".to_owned(), 51)].into();
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
+    let _ = pull_with(&gmail, &store, &tasks, &pull, 0).await;
 }

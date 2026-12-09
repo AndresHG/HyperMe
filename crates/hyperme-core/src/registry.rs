@@ -249,6 +249,10 @@ pub struct Pull {
 pub struct ThreadRead {
     #[serde(default)]
     pub args: BTreeMap<String, Value>,
+    /// The arguments of the mail recheck's reads, apart from those of summaries and drafts
+    /// (issue #704); unset, the recheck uses `args`.
+    #[serde(default)]
+    pub recheck_args: BTreeMap<String, Value>,
     pub list: String,
     pub fields: BTreeMap<String, String>,
 }
