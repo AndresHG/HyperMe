@@ -150,7 +150,7 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   documentation-only guard ([#711](https://github.com/AndresHG/hyperme/issues/711)); what runs on `master` after a merge, where most runs
   cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
 - After an update that changes the signer, say which permission is missing instead of a
-  silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1).
+  silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1; built, see [dictation-speech.md](dictation-speech.md)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
 

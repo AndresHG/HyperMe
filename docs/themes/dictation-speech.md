@@ -72,6 +72,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   only when both say MERGE.
 - Clips and transcripts of real speech never enter the repository; the harness's sets are
   synthetic or stay on the owner's Mac.
+- A permission the dictation key needs is read once at launch and never on the key-down path
+  ([#692](https://github.com/AndresHG/hyperme/issues/692), `app/src-tauri/src/permission_notice.rs`).
+  Input Monitoring at launch is macOS's own preflight answer, not "a tap can be created": with a
+  stale entry from an old signer a tap is created and no key ever arrives. While something is
+  missing, one card on Hyper names it, Setup check shows the same truth, and the reading repeats
+  every 2 s until it is back; a key seen by a probe tap (started only then) also counts as back.
+  The walkthrough keeps its looser check, which must turn green after a grant made while it runs.
 - A paid run on the owner's key needs his yes
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
 
@@ -102,6 +109,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   including key-down timing before and after on his Mac:
   [#702](https://github.com/AndresHG/hyperme/issues/702) (0.3.1).
   **Unverified:** that Wispr Flow offers the same redirect. Never state it as fact.
+- How Hyper says a permission is off after an update, and in what words: default and veto card
+  [#760](https://github.com/AndresHG/hyperme/issues/760) (a card at launch, Fix opens Setup check).
+  **Unverified:** the real state after a signer change and a real grant; they wait for the
+  owner's sitting at the end of 0.3.1. Also unverified: whether a probe tap sees keys after a
+  grant made while HyperMe runs, or only after a reopen (the card says to reopen).
 - Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)); the slowest tenth of dictations misses
   800 ms ([#631](https://github.com/AndresHG/hyperme/issues/631)).
 - Cleaning text in pieces while the user speaks ([#220](https://github.com/AndresHG/hyperme/issues/220),

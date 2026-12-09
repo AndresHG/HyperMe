@@ -2076,6 +2076,29 @@ test('pill-edited-card-keys', async ({ page }) => {
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
 });
 
+// Issue 692: a missing permission is named on Hyper's card, one card for several, and its Fix
+// opens Setup check. The words are permission_notice.rs `card` (its tests pin the same text).
+for (const [name, title, detail] of [
+  ['input-monitoring', "Hyper can't hear the dictation key", 'Input Monitoring is off for HyperMe.'],
+  ['accessibility', "Hyper can't paste your words", 'Accessibility is off for HyperMe.'],
+  ['microphone', "Hyper can't hear you", 'Microphone access is off for HyperMe.'],
+  ['several', 'HyperMe needs 3 permissions', 'Input Monitoring, Accessibility, Microphone'],
+]) {
+  test(`pill-permission-card-${name}`, async ({ page }) => {
+    // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size` for an alert).
+    await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+    await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'alert', title, detail, action: 'Fix', link: 'hyperme://settings/setup', copy: null });
+    await expect(page.locator('#card')).toContainText(title);
+    await expect(page.locator('#card')).toContainText(detail);
+    await expect(page.locator('#card .keys button.main')).toHaveText('Fix');
+    await expect(page.locator('#card .keys button').nth(1)).toBeVisible();
+    expect(await layoutProblems(page)).toEqual([]);
+    await expect(page).toHaveScreenshot(`pill-permission-card-${name}.png`);
+    await page.locator('#card .keys button.main').click();
+    expect(await page.evaluate(() => window.__mockCalls)).toContain('card_action');
+  });
+}
+
 // --- The quick sheet (spec 391, slice 3) --------------------------------------------------------
 // Rust opens it with the pill's `sheet` view when the native bubble is clicked; here a check
 // sends that view itself. Sheet keys come from Rust's card-keys tap as `sheet-key` events.
@@ -3091,6 +3114,50 @@ test('setup-no-config-warnings', async ({ page }) => {
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('setup'));
   await expect(page.locator('#setup .row[data-words^="config settings file"]')).toHaveCount(0);
+});
+
+// Issue 692: Setup check tells what the card tells. A missing Input Monitoring is "Not allowed",
+// a blocked microphone says so, and the walkthrough's hint with Reopen HyperMe shows; with every
+// permission granted neither shows.
+for (const [name, setup] of [
+  ['input-monitoring', { accessibility: true, input_monitoring: false, microphone_blocked: false, host_app: null }],
+  ['microphone', { accessibility: true, input_monitoring: true, microphone_blocked: true, host_app: null }],
+  ['several', { accessibility: false, input_monitoring: false, microphone_blocked: true, host_app: null }],
+]) {
+  test(`setup-permission-missing-${name}`, async ({ page }) => {
+    await page.addInitScript((setup) => { window.__mockSettingsPatch = { setup }; }, setup);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('setup'));
+    const im = page.locator('#setup .row[data-words^="input monitoring"]');
+    const ax = page.locator('#setup .row[data-words^="accessibility"]');
+    const mic = page.locator('#setup .row[data-words^="microphone"]');
+    await expect(im).toContainText(setup.input_monitoring ? 'Allowed' : 'Not allowed');
+    await expect(ax).toContainText(setup.accessibility ? 'Allowed' : 'Not allowed');
+    if (setup.microphone_blocked) await expect(mic).toContainText('Not allowed');
+    const hint = page.locator('#setup #reopen-row');
+    await expect(hint).toContainText('remove it with −');
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+    await expect(page).toHaveScreenshot(`setup-permission-missing-${name}.png`);
+    await hint.getByRole('button', { name: 'Reopen HyperMe' }).click();
+    expect(await page.evaluate(() => window.__mockCalls)).toContain('app_restart');
+  });
+}
+
+test('setup-permissions-all-granted', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  await expect(page.locator('#setup .row[data-words^="input monitoring"]')).toContainText('Allowed');
+  await expect(page.locator('#setup .row[data-words^="microphone"]')).not.toContainText('Not allowed');
+  await expect(page.locator('#setup #reopen-row')).toHaveCount(0);
+});
+
+// A run from a terminal has its own note about the terminal; the hint for HyperMe.app stays away.
+test('setup-permission-missing-from-a-terminal', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockSettingsPatch = { setup: { accessibility: false, input_monitoring: false, microphone_blocked: false, host_app: 'Terminal' } }; });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  await expect(page.locator('#setup #host-note')).toContainText('Terminal');
+  await expect(page.locator('#setup #reopen-row')).toHaveCount(0);
 });
 
 // #327 (review of PR 333): Home says when config.toml holds settings this version ignores, and

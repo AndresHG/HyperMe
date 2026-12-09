@@ -47,6 +47,8 @@ mod lifecycle;
 #[cfg(any(target_os = "macos", test))]
 mod onboarding;
 #[cfg(any(target_os = "macos", test))]
+mod permission_notice;
+#[cfg(any(target_os = "macos", test))]
 mod pill;
 #[cfg(target_os = "macos")]
 mod report;
@@ -263,7 +265,11 @@ fn main() {
             #[cfg(target_os = "macos")]
             command_page::start_undo_expiry(app.handle());
             #[cfg(target_os = "macos")]
-            walkthrough::open_if_needed(app.handle());
+            {
+                let opened = walkthrough::open_if_needed(app.handle());
+                // Issue 692: a missing permission is named on Hyper instead of a silent key.
+                permission_notice::mac::start(app.handle(), opened);
+            }
             // For measuring and checking Home by eye during development (spec 98, AC-2):
             // `HYPERME_OPEN_HOME=history` opens Home at that target on launch.
             #[cfg(target_os = "macos")]

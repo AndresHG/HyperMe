@@ -809,6 +809,10 @@ async fn after_paste(
     mut pasted: mpsc::UnboundedReceiver<hyperme_core::dictation::Pasted>,
 ) {
     while let Some(dictation) = pasted.recv().await {
+        // Issue 692, AC-6: without Accessibility macOS dropped the paste silently; say why.
+        if let Some(card) = crate::permission_notice::after_dictation() {
+            crate::permission_notice::mac::rise(&app, card);
+        }
         count_usage(&app, &dictation);
         if !crate::dictionary::on_pasted(&app, &dictation) {
             continue;
@@ -1369,6 +1373,38 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
     if show_card_as(app, card, false, false, Some(own), |_| true, || {}) != CardFate::Shown {
         own_left(app, Some(&mark));
     }
+}
+
+/// Issue 692: the card that rose on its own under `key` (`pill::OwnCard::alert`) leaves the
+/// screen if it is still there, and is dropped if it is held behind the sheet.
+pub fn withdraw_own_card(app: &AppHandle, key: &str) {
+    let key = format!("card:{key}");
+    lock(app).held.retain(|(_, own)| own.key != key);
+    let _ = dismiss_card_when(app, None, |shared| {
+        shared.own.as_ref().is_some_and(|own| own.key == key)
+    });
+}
+
+/// Issue 692: the card that rose on its own under `key` is replaced by `card` while it is on
+/// screen or held; otherwise nothing shows.
+pub fn replace_own_card(app: &AppHandle, key: &str, card: pill::Card) {
+    let key = format!("card:{key}");
+    {
+        let mut shared = lock(app);
+        if let Some(held) = shared.held.iter_mut().find(|(_, own)| own.key == key) {
+            held.0 = card;
+            return;
+        }
+    }
+    show_card_as(
+        app,
+        card,
+        true,
+        false,
+        None,
+        |shared| shared.own.as_ref().is_some_and(|own| own.key == key),
+        || {},
+    );
 }
 
 /// What became of a card.
