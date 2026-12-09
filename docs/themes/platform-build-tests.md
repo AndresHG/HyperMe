@@ -178,7 +178,7 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   a virtual microphone); a bundle started with `open` gets none unless they are written into
   TCC's databases first; the end-to-end driver reaches Home, Settings and the pill panel. Still
   open: whether idle memory on a runner is steady enough to hold a before-and-after check
-  (one debug measurement, main process only, said under 1 MB), and whether the system-wide
+  (two debug measurements, main process only: 0.36 and 0.67 MB), and whether the system-wide
   Accessibility element answers there (asking it for the focused app failed).
 - The ledger reads only reports someone put in `target/rig-reports/`: CI does not yet upload
   its test reports (nextest JUnit, the Playwright JSON, the shell scripts' output), so on CI
