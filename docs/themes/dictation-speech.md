@@ -44,9 +44,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
     audio to call quality.";
   - the fallback is said in Settings only, with no pop-up: the Microphone row of
     Settings → General shows "Last dictation used …".
-- Who runs the microphone work: until 0.3.0 is published, the 0.2 coordinator's session runs the
-  measuring tool (#716 step 1) and is the one writer of the audio code. After that, the one
-  coordinator starts a thread for it.
+- Who runs the microphone work: 0.3.0 was published on 9 December 2026 from 1ad7d11, and the 0.2
+  coordinator's session, which ran the measuring tool (#716 step 1) and wrote the audio code until
+  then, is closed. From now on the one coordinator starts a thread for it.
 - A test rig runs every step before the owner does: spec 671 approved in full, 8 December
   2026 (Q-1 to Q-3 all "A", his words in [section 12](../../specs/671-test-rig/spec.md)). Slice 0
   (the `mic-start` tool) and slice 1 (the input seam and the replay microphone) are merged; the
@@ -83,12 +83,17 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
     headset; median first sound 78, 93 and 99 ms after pauses of 3, 30 and 90 s
     ([results](../results/2026-12-08-headset-start-after-fix.md)).
   - Step 2, on the installed 0.3.0: the first word was there in 3 of 3 dictations, the reminder
-    command ran, and the music did not dip. Still open in
-    [#486](https://github.com/AndresHG/hyperme/issues/486): the launch-time look at the microphone
-    indicator, and one dictation after the headset goes in its case and reconnects.
+    command ran, and the music did not dip.
+  - The re-check of the final build (1ad7d11, 9 December 2026, run by the 0.3 coordinator with the
+    owner) passed both checks left in [#486](https://github.com/AndresHG/hyperme/issues/486), now
+    closed: no HyperMe microphone indicator at launch with the headset as input, and after the
+    headset went in its case and reconnected, a dictation with its first word.
   - That speech sometimes mishears the name "Hyper", so a command is pasted as text, is known.
     No issue: it is tracked in the owner's feedback list held by the coordinator, and waits for
     his feedback round.
+  - The owner's feedback of 9 December 2026: words from his personal dictionary and proper nouns
+    ("Linear", "Hyper") still come out wrong. Tracked in the same feedback list; not to be built
+    until he triggers it.
   **Unverified:** the lid read has never run with the lid really closed, and whether a closed
   lid's microphone still lists is unknown. If he never works lid-closed, both stay unverified;
   both are listed in [#723](https://github.com/AndresHG/hyperme/issues/723) (0.3.1).

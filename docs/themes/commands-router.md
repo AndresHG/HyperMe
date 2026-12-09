@@ -57,6 +57,10 @@ Not here: the tools a command calls on a connector
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known
   (owner's 0.3.0 sitting, 9 December 2026). No issue: it is tracked in the owner's feedback list
   held by the coordinator, and waits for his feedback round.
+- The owner's feedback of 9 December 2026, tracked in the same list and not to be built until he
+  triggers it: "create a ticket in Linear" with Linear not connected saved a to-do instead (the 0.3
+  coordinator opens the issue); proper nouns such as "Linear" and "Hyper" are still misheard
+  ([dictation-speech.md](dictation-speech.md)).
 - Routing through the provider's own choice feature waits for an owner answer and his feedback
   list ([#567](https://github.com/AndresHG/hyperme/issues/567)).
 - A saved config keeps its old keyword list, so new default keywords never reach existing users
@@ -65,7 +69,7 @@ Not here: the tools a command calls on a connector
   edits ([#364](https://github.com/AndresHG/hyperme/issues/364)).
 - The ask box's new placeholder, "Ask a question, or “Hyper, …” for a command", was
   shown to the owner by the General Coordinator on 8 December 2026 as default-and-veto; he has raised no objection so far. Follow-ups from its review are in
-  [#722](https://github.com/AndresHG/hyperme/issues/722) (0.3.1), with his two answers given (his
+  [#722](https://github.com/AndresHG/hyperme/issues/722), moved to 0.3.1 when 0.3.0 was published on 9 December 2026, with his two answers given (his
   own button answers, 8 December 2026, in the General Coordinator session): "Yes, fall back to
   Chat" (typed text after the name that is a question goes to Chat when no command matches) and
   "Yes, both names" ("HyperMe, …" starts a command like "Hyper, …", typed or spoken).
