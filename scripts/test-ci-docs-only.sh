@@ -197,15 +197,24 @@ const B: &str = include_str!(
 # plan red, and the CI gate with it. The plan job's steps, from its line to the next job's:
 plan=$(awk '/^  plan:/ { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$root/.github/workflows/ci.yml")
 step=$(printf '%s\n' "$plan" | awk '/^      - / { show = /Quarantine list/ } show')
-printf '%s\n' "$step" | grep -qx "        if: steps.code.outputs.code == 'false'" \
-  || { echo "FAIL: 732: the plan has no quarantine step for documentation-only changes: $step" >&2; failures=$((failures + 1)); }
-printf '%s\n' "$step" | grep -qx "        run: sh scripts/ci-quarantine.sh check" \
-  || { echo "FAIL: 732: the plan's quarantine step does not run the check: $step" >&2; failures=$((failures + 1)); }
+want_step="      - name: Quarantine list (documentation only)
+        if: steps.code.outputs.code == 'false'
+        run: sh scripts/ci-quarantine.sh check"
+[ "$(printf '%s\n' "$step" | grep -v '^ *#' | sed '/^ *$/d')" = "$want_step" ] \
+  || { echo "FAIL: 732: the plan's quarantine step is not exactly '$want_step': $step" >&2; failures=$((failures + 1)); }
+# It must come after the step that answers `code`, and nothing may let a failure pass.
+printf '%s\n' "$plan" | awk '/- id: code/ { code = NR } /name: Quarantine list/ { q = NR } END { exit !(code && q > code) }' \
+  || { echo "FAIL: 732: the quarantine step does not come after the code step" >&2; failures=$((failures + 1)); }
+if printf '%s\n' "$plan" | grep -q 'continue-on-error'; then
+  echo "FAIL: 732: the plan lets a failed step pass (continue-on-error)" >&2
+  failures=$((failures + 1))
+fi
 # The fixture: a documentation-only change, with an expired entry in the list, gives a check that fails.
 work=$(mktemp -d)
 printf '%s\n' "all hyperme-core a::b @someone #1 2026-12-01" > "$work/list"
 if [ "$(printf '%s\n' docs/PRD.md README.md | sh "$classify")" != false ] \
-  || QUARANTINE_FILE="$work/list" QUARANTINE_TODAY=2026-12-09 sh "$root/scripts/ci-quarantine.sh" check > /dev/null 2>&1; then
+  || out=$(QUARANTINE_FILE="$work/list" QUARANTINE_TODAY=2026-12-09 sh "$root/scripts/ci-quarantine.sh" check 2>&1) \
+  || ! printf '%s' "$out" | grep -q 'expired on 2026-12-01'; then
   echo "FAIL: 732: a documentation-only change with an expired entry passes" >&2
   failures=$((failures + 1))
 fi
