@@ -131,7 +131,12 @@ one, and they never move an old per-key item into the shared one (issue 522).
    scripts/release-macos.sh --unsigned --notes notes.md --publish
    ```
 
-   It runs fmt, clippy and the tests; builds HyperMe.app and signs it with the local identity;
+   It runs fmt, clippy and the tests; the tests are CI's own command
+   (`sh scripts/ci-quarantine.sh run macos`, then `report macos`), so the tests on
+   `.config/quarantine.txt` are left out of the run that can stop the release, run on their own,
+   and a quarantined test that fails is printed as a warning. It needs cargo-nextest
+   (`cargo install cargo-nextest --locked` or `brew install cargo-nextest`);
+   `scripts/release-macos.sh --checks-only` runs the checks alone. It then builds HyperMe.app and signs it with the local identity;
    makes the DMG; signs the update; checks the app with `codesign`; and uploads a **draft**
    release `v<version>` with `gh`. The draft's notes add how to open an app that is not
    notarised (the same steps as the README).

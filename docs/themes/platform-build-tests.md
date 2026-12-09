@@ -88,6 +88,9 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   A documentation-only pull request skips the Rust jobs, so the plan checks
   the quarantine list for it and an expired entry turns it red
   ([#732](https://github.com/AndresHG/hyperme/issues/732)).
+  A release runs CI's test command, quarantine included, and prints a
+  quarantined test that fails ([#733](https://github.com/AndresHG/hyperme/issues/733); the
+  coordinator's default of 9 December 2026).
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass

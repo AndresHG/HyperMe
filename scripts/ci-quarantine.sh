@@ -8,6 +8,7 @@
 #   sh scripts/ci-quarantine.sh entries linux    # one nextest filter a line, for linux or macos
 #   sh scripts/ci-quarantine.sh exclude linux    # one filter for all of them, or nothing
 #   sh scripts/ci-quarantine.sh report linux     # run each one; warn on a failure, never fail
+#   sh scripts/ci-quarantine.sh run macos        # the blocking test run: all tests but those
 #
 # `report` warns when a quarantined test fails and writes a line in the run's summary. It fails
 # when an entry matches no test (renamed, deleted or misspelt) or the test could not be run.
@@ -109,7 +110,7 @@ filters() {
   wanted=$1
   case "$wanted" in
     linux | macos) ;;
-    *) echo "usage: ci-quarantine.sh entries|exclude linux|macos" >&2; exit 2 ;;
+    *) echo "usage: ci-quarantine.sh entries|exclude|report|run linux|macos" >&2; exit 2 ;;
   esac
   while read -r line platform binary test rest; do
     [ -n "$line" ] || continue
@@ -193,12 +194,30 @@ LIST
   [ "$broken" -eq 0 ]
 }
 
+# One filter for all the entries of a platform, or nothing.
+exclusion() {
+  filters "$1" | awk '{ printf "%s(%s)", (NR > 1 ? " | " : ""), $0 } END { if (NR) print "" }'
+}
+
+# The blocking test run, the one command CI's test steps and scripts/release-macos.sh run (issue
+# 733): every test but the quarantined ones of a platform. It ends with nextest's own exit code,
+# so a failed test fails it.
+blocking() {
+  exclude=$(exclusion "$1")
+  if [ -n "$exclude" ]; then
+    # shellcheck disable=SC2086  # the stand-in may be a command with arguments
+    exec ${QUARANTINE_NEXTEST:-cargo nextest} run --locked --no-fail-fast -E "not ($exclude)"
+  fi
+  # shellcheck disable=SC2086
+  exec ${QUARANTINE_NEXTEST:-cargo nextest} run --locked --no-fail-fast
+}
+
 # A missing list is an error, not an empty quarantine.
 [ -f "$list" ] || { echo "No quarantine list at $list" >&2; exit 1; }
 
 # The platform is checked here: inside filters() the error would be lost in a substitution.
 case "${1:-}" in
-  entries | exclude | report)
+  entries | exclude | report | run)
     case "${2:-}" in
       linux | macos) ;;
       *) echo "usage: ci-quarantine.sh ${1} linux|macos" >&2; exit 2 ;;
@@ -216,14 +235,18 @@ case "${1:-}" in
     ;;
   exclude)
     check
-    filters "${2:-}" | awk '{ printf "%s(%s)", (NR > 1 ? " | " : ""), $0 } END { if (NR) print "" }'
+    exclusion "${2:-}"
     ;;
   report)
     check
     report "${2:-}"
     ;;
+  run)
+    check
+    blocking "${2:-}"
+    ;;
   *)
-    echo "usage: ci-quarantine.sh check | entries|exclude|report <linux|macos>" >&2
+    echo "usage: ci-quarantine.sh check | entries|exclude|report|run <linux|macos>" >&2
     exit 2
     ;;
 esac

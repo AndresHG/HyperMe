@@ -247,10 +247,14 @@ jobs:
 
       - name: Test
         # Tests never call a paid API: they use local fakes and test servers,
-        # so CI needs no keys.
-        env:
-          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
-        run: cargo nextest run --locked --no-fail-fast ${EXCLUDE:+-E "not ($EXCLUDE)"}
+        # so CI needs no keys. scripts/release-macos.sh runs the same command (issue 733).
+        if: matrix.crate == '.'
+        run: sh scripts/ci-quarantine.sh run linux
+
+      - name: Test
+        # spikes/flowbench has its own lockfile, and the quarantine list does not cover it.
+        if: matrix.crate != '.'
+        run: cargo nextest run --locked --no-fail-fast
 
       - name: Quarantined tests (report only)
         # A failed test here is a warning on the run, never a red check. An entry that matches
@@ -327,9 +331,7 @@ jobs:
           echo "exclude=$(sh scripts/ci-quarantine.sh exclude macos)" | tee -a "$GITHUB_OUTPUT"
 
       - name: Test
-        env:
-          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
-        run: cargo nextest run --locked --no-fail-fast ${EXCLUDE:+-E "not ($EXCLUDE)"}
+        run: sh scripts/ci-quarantine.sh run macos
 
       - name: Quarantined tests (report only)
         if: steps.quarantine.outputs.exclude != ''
