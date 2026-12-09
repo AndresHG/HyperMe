@@ -2026,6 +2026,35 @@ test('pill-command-cards', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
 });
 
+// #748 AC-1, AC-2, AC-7: a ticket for a tracker that cannot take it says so on a notice card,
+// the problem as the title and where to fix it as the line, each whole (a card's lines are never
+// wrapped, so neither may be cut), with no button that creates or saves anything.
+test('pill-ticket-not-connected', async ({ page }) => {
+  // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const notice = (title, line) => ({
+    kind: 'command', serial: 7, step: 'notice', title, lines: [line], options: [], main: null, second: null,
+    attention: null, similar: [], note: null,
+  });
+  const whole = () => page.evaluate(() => [...document.querySelectorAll('#card h1, #card .line')]
+    .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+  const cards = [
+    ['Linear is not connected', 'Connect it in Settings → Connectors → Linear', 'pill-ticket-not-connected.png'],
+    ['GitHub is not connected', 'Connect it in Settings → Connectors → GitHub', null],
+    ['Linear needs you to sign in again', 'Sign in again in Settings → Connectors → Linear', 'pill-ticket-sign-in.png'],
+    ['Tickets are off for Linear', 'Sign in again in Settings → Connectors → Linear', null],
+  ];
+  for (const [title, line, shot] of cards) {
+    await page.evaluate((c) => window.__mockEmit('card', c), notice(title, line));
+    await expect(page.locator('#card h1')).toHaveText(title);
+    await expect(page.locator('#card .line')).toHaveText(line);
+    await expect(page.locator('#card .keys button.main')).toHaveCount(0);
+    expect(await whole()).toEqual([]);
+    expect(await layoutProblems(page)).toEqual([]);
+    if (shot) await expect(page).toHaveScreenshot(shot);
+  }
+});
+
 test('pill', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 300 });
   await page.evaluate(() => window.__mockEmit('card', {

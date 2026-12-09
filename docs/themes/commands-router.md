@@ -47,6 +47,13 @@ Not here: the tools a command calls on a connector
   owner's yes (`docs/results/2026-12-07-command-bench-slice2.md`). A lesson, not yet a rule.
 - One name check: typed text and dictation both decide "is this a command?" with
   `hyperme_core::commands::route::route`; never a second parser (#617).
+- A ticket whose words name a tracker that cannot take it ("in Linear" with Linear not connected,
+  signed out or with tickets off) says so on a card and saves nothing; it never falls through to
+  a to-do or to another tracker. For that the router is offered `create_ticket` whenever the words
+  name a tracker, connected or not, and the plan refuses before anything else
+  (`ticket::plan_said`). An account the mirror sync marked "sign in again" takes no ticket at all;
+  the command path reads that mark from the account status store, never the Keychain
+  ([#748](https://github.com/AndresHG/hyperme/issues/748)).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse
@@ -59,7 +66,9 @@ Not here: the tools a command calls on a connector
   [owner's feedback list](README.md#the-owners-feedback-list), and waits for his feedback round.
 - "Create a ticket in Linear" with Linear not connected saved a to-do instead of saying so
   ([#748](https://github.com/AndresHG/hyperme/issues/748)): a bug, on the frozen 0.3.1 list
-  (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, by button: "Aprobar la lista (Recomendado)") and among the first to be built.
+  (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, by button: "Aprobar la lista (Recomendado)"). Fixed in
+  [#763](https://github.com/AndresHG/hyperme/pull/763); the card's wording is default and veto
+  ([#759](https://github.com/AndresHG/hyperme/issues/759)).
 - Proper nouns such as "Linear" and "Hyper" are still misheard
   ([dictation-speech.md](dictation-speech.md)): on the owner's feedback list, not to be built
   until he triggers it.

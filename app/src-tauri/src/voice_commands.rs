@@ -769,19 +769,21 @@ async fn work_out_in(
         .ok_or("Commands need the speech and cleanup keys; add them in Settings".to_owned())?;
     // The dictionary store and the presets are read off the engine's task.
     let cap = config.dictation.dictionary_prompt_cap as usize;
-    let (dictionary, connectors) = {
+    let (dictionary, connectors, ready) = {
         let app = app.clone();
+        let config = config.clone();
         tokio::task::spawn_blocking(move || {
             (
                 crate::dictionary::current(&app).prompt_line(cap),
                 crate::tasks::connector_registry(&app),
+                ready_connectors(&app, &config),
             )
         })
         .await
         .map_err(|e| e.to_string())?
     };
     let connectors = connectors?;
-    let registry = command_tools(&connectors, &config, in_mail);
+    let registry = command_tools(&connectors, &config, &ready, in_mail, &command.text);
     let registry = if mail_only {
         crate::mail_summary::mail_only(registry)
     } else {
@@ -880,7 +882,7 @@ async fn work_out_in(
                 CREATE_TICKET => {
                     // Spec 382 R-16b: the last tracker used, read only with two trackers
                     // connected, so with GitHub alone the history is never read (R-16a).
-                    let last = if ticket::routes_by_last_used(&connectors, &config.connectors) {
+                    let last = if ticket::routes_by_last_used(&connectors, &ready) {
                         let app = app.clone();
                         tokio::task::spawn_blocking(move || {
                             crate::runtime::with_history(&app, |h| {
@@ -895,20 +897,24 @@ async fn work_out_in(
                     } else {
                         None
                     };
-                    match ticket::plan_with(
+                    // #748: a tracker named in the words that cannot take the ticket is said
+                    // on the card, never planned; a tracker or team counts as named only when
+                    // the words hold it.
+                    match ticket::plan_said(
                         &call.arguments,
                         &connectors,
                         &config.connectors,
+                        &ready,
                         last.as_deref(),
-                        // A tracker or team counts as named only when the words hold it.
-                        Some(&said.text),
+                        &said.text,
                     ) {
                         Ok(plan) => {
                             let card = ticket_card(&plan, &said);
                             Ok(Some((Step::Ticket { plan, said }, Some(card))))
                         }
                         Err(why) => {
-                            let (step, card) = notice_for(Some(&said), "Ticket", &why.to_string());
+                            let (title, line) = why.card();
+                            let (step, card) = notice_for(Some(&said), &title, &line);
                             Ok(Some((step, Some(card))))
                         }
                     }
@@ -982,17 +988,36 @@ async fn work_out_in(
     }
 }
 
-/// The tools offered to the router (R-27, spec 232 R-24): tickets, the mail tools (spec 381;
-/// a reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
+/// The connector accounts a command may use (#748): those whose sign-in the mirror sync found
+/// gone ("Sign in again" in Settings) take no ticket. Read from the account status store, never
+/// the Keychain; with daily tasks off nothing is marked, as before.
+fn ready_connectors(
+    app: &AppHandle,
+    config: &hyperme_core::config::Config,
+) -> hyperme_core::config::Connectors {
+    use hyperme_core::health::AccountStatusStore;
+    match crate::tasks::task_store(app) {
+        Ok(store) => ticket::signed_in(&config.connectors, &|account| {
+            store.sign_in_needed(account).unwrap_or(false)
+        }),
+        Err(_) => config.connectors.clone(),
+    }
+}
+
+/// The tools offered to the router (R-27, spec 232 R-24): tickets on the accounts in `ready`
+/// (and, for #748, when `words` name a tracker none of them is), the mail tools (spec 381; a
+/// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
 /// events; those switched off in Settings never.
 fn command_tools(
     connectors: &hyperme_core::registry::Registry,
     config: &hyperme_core::config::Config,
+    ready: &hyperme_core::config::Connectors,
     in_mail: Option<&crate::mail_summary::InMail>,
+    words: &str,
 ) -> ToolRegistry {
     crate::mail_summary::with_tools(
         ToolRegistry::built_in()
-            .with_tickets(connectors, &config.connectors)
+            .with_tickets_said(connectors, &config.connectors, ready, words)
             .with_events(connectors, &config.connectors),
         in_mail,
     )
@@ -3080,7 +3105,7 @@ mod tests {
                 .unwrap();
         let registry =
             hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
-        let tools = command_tools(&registry, &config, None);
+        let tools = command_tools(&registry, &config, &config.connectors, None, "");
         let names: Vec<String> = tools.tools().iter().map(|t| t.name.clone()).collect();
         assert!(names.iter().any(|n| n == CREATE_EVENT), "{names:?}");
         assert!(!names.iter().any(|n| n == "google__create_event"));
