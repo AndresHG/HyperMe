@@ -41,6 +41,13 @@ Those passes (architect, critic, design, verifier) are defined in `.claude/agent
 decided and known about each area is in [docs/themes/](docs/themes/README.md), and a question for
 the maintainer is a card in the [decision queue](docs/DECISION_QUEUE.md).
 
+A machine checks before a person does. Each acceptance criterion in a new spec ends with a tag
+naming the test, CI step or results file that proves it, or why it needs a person
+(`specs/README.md`, "Tags"); CI fails a new spec with an untagged criterion. `sh
+scripts/rig-ledger.sh specs/<n>-<slug>` then prints what passed on the current commit, and a
+hands-on step reaches the maintainer only as `--steps` prints it: in the words of a page test
+that passed on the build he will use.
+
 ## Checks
 
 Run these in each crate you changed. CI runs the same, plus a secret scan and a licence and

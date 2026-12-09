@@ -31,12 +31,62 @@ specs/<issue>-<slug>/
   HyperMe shall ...". One behaviour per line.
 - **Acceptance criteria** `AC-1`, `AC-2`, ...: each one observable, with numbers where a budget
   applies ("key release to cleaned text under 800 ms at the median").
+- **Tags.** Every criterion ends with the checks that prove it, as tags a machine can look up
+  (below). A spec added from now on fails CI when a criterion has none.
 - **Prior art and reuse:** what already exists in this repository that does the job or comes
   close, which libraries were looked at, and what was chosen and why.
 - **Non-goals:** what this change will not do.
 - **Pre-mortem:** "It is three months later and this failed. Why?" Each answer becomes a
   requirement, a test or a non-goal.
 - **Decisions:** what was chosen, what was rejected and why, and who decided.
+
+## Tags on acceptance criteria
+
+Spec 671 (the test rig) added them. Each `AC-n` ends with one or more tags; all must pass:
+
+| Tag | Passed when |
+| --- | --- |
+| `[check: a::b, c::*]` | each named test passed, on every runner where it ran. A name matches a test's full name or its end from a `::`, and must match exactly one test; `c::*` is every test under `c`, at least one; a shell test script's path is every case it prints |
+| `[check: a::b, pins #645]` | the same, and the line reads "pins #645": the test holds a known fault until the fix |
+| `[job: <step>]` | a CI step of exactly that name succeeded for the commit |
+| `[record: docs/results/<date>-x.md]` | a results file matching the path exists; for evidence taken once |
+| `[needs a person: P<n>, ...]` | never by a machine; the code is on the closed list of spec 671, section 6 |
+| `[needs his Mac: M, ...]` | never by a machine: an unattended run on the maintainer's Mac |
+
+A tag is a name, never a phrase. `sh scripts/rig-ledger.sh specs/<n>-<slug>` prints the ledger:
+one line per criterion, passed, failed, not run, pins, needs a person or needs his Mac, from the
+test reports in `target/rig-reports/<runner>/` of the current commit. A skipped, ignored,
+quarantined or retried test, and any report from another commit or from a checkout with changes
+not committed, is never "passed". The report kinds and the folder layout are in the script's
+header. `sh scripts/rig-ledger.sh --check-tags` is the CI step `spec tags`; the specs that
+existed before it are listed in `tags-not-checked.txt`, which never grows.
+
+## live-check.md: hands-on steps from tests
+
+A spec whose criteria need a person keeps one block per hands-on step in `live-check.md`, with no
+step text of its own:
+
+```
+### AC-18
+reason: P3
+machine: pages::the draft opens beside Hyper
+differs: on your own mail account, with a real thread
+minutes: 2
+```
+
+`machine` names the test that is the step's machine half. That test names each action with
+`step(testInfo, title, body)` and checks what should be seen with `see(page, testInfo, text)`
+(`app/ui-tests/see.mjs`); each records itself only after it ran and passed. `sh
+scripts/rig-ledger.sh --steps specs/<n>-<slug> --build <commit>` prints the maintainer's list
+from those actions and texts only, for tests that passed on that commit; `differs` is printed
+once, marked as the one line a person wrote, and `minutes` defaults to one. Every other block is
+listed as "not ready", with the reason: its test failed, did not run on that commit, shares its
+name with another, records no action or no text, or has a step that recorded an error; a
+heading that is not one criterion's id is listed too. Use `step`, not a bare `test.step`, whose
+skips Playwright's report does not show, and do not catch an error inside a step: the report
+cannot tell a caught failure from a success. A page test that only compares images proves
+nothing in CI's Linux run, which passes `--ignore-snapshots` (#764), and a report written while
+updating images (`npm run update`) is not read.
 
 ## Rules
 

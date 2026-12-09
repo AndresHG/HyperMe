@@ -1,0 +1,29 @@
+# Specs that were in the repository before slice 3 of spec 671 (the ledger) merged. Their
+# acceptance criteria predate the tags and are not checked by `scripts/rig-ledger.sh --check-tags`.
+# Every spec added after it is checked: each AC-n carries a tag (specs/README.md, "Tags").
+# This list is frozen: a new spec is never added to it. It is a file, not a reading of git
+# history, because CI checks out one commit with no history.
+151-voice-edits
+166-gmail-approvals
+182-trace-store
+200-diagnostics
+232-calendar
+235-insights
+25-dictation-core
+257-ui-framework
+267-ground-truth-samples
+27-voice-commands
+271-chat
+381-mail-triage
+382-linear
+391-dot-quick-sheet
+507-deep-runs-trial
+560-provider-layer
+567-choices
+577-draft-in-sheet
+92-daily-tasks
+93-personal-dictionary
+96-provider-settings
+97-google-connectors
+98-home-window
+research-focus
