@@ -71,15 +71,31 @@ marks "$short/before-1.marks" 58 60 62
 marks "$short/after-1.marks" 59 61
 expect "not measured" "a run with fewer taps than asked for" "$short" 3
 
-# Refused before anything runs: exit status 2, the usage error, not a failed run.
+# Refused before anything runs: exit status 2, the usage error, not a failed run. The apps are a
+# stand-in in a temporary folder, a test copy by its path, that does nothing.
+fake=$(mktemp -d)/hyperme
+printf '#!/bin/sh\n' >"$fake"
+chmod +x "$fake"
 for bad in "--rounds 0" "--taps x" "--rounds -1"; do
   status=0
   # shellcheck disable=SC2086
-  sh "$root/scripts/keydown-turns.sh" $bad /bin/true /bin/true >/dev/null 2>&1 || status=$?
+  sh "$root/scripts/keydown-turns.sh" $bad "$fake" "$fake" >/dev/null 2>&1 || status=$?
   if [ "$status" -ne 2 ]; then
     echo "FAIL: '$bad' gave exit status $status, not 2" >&2; failures=$((failures + 1))
   fi
 done
+# A flag with no value, and an app that is not a test copy (a made-up installed path, so a
+# missing check fails on "no app" and launches nothing).
+installed=/Applications/NotHere.app/Contents/MacOS/hyperme
+for args in "--rounds" "--rounds 1 --taps 1 $installed $fake" "--rounds 1 --taps 1 $fake $installed"; do
+  status=0
+  # shellcheck disable=SC2086
+  sh "$root/scripts/keydown-turns.sh" $args >/dev/null 2>&1 || status=$?
+  if [ "$status" -ne 2 ]; then
+    echo "FAIL: '$args' gave exit status $status, not 2" >&2; failures=$((failures + 1))
+  fi
+done
+rm -rf "$(dirname "$fake")"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures keydown-turns checks failed" >&2

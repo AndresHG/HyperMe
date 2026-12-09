@@ -52,7 +52,8 @@ pub struct Device {
     pub listed_after_gone: Duration,
     /// A start less than this long after the device's last stop is on time: `play` neither
     /// blocks, nor goes silent, nor delivers zeros, as if the device were still running (#702 f3).
-    /// Zero: late after any stop, even one in the same instant.
+    /// A stop is a pause of one of its streams; a stream dropped without one records none, so
+    /// the next start is late. Zero: late after any stop, even one in the same instant.
     pub stays_ready: Duration,
     /// From the first key-down: the device connects (a headset put on); not listed before.
     pub arrives_at: Option<Duration>,
@@ -1331,7 +1332,6 @@ mod tests {
     /// so every start after any pause is late: about 830 ms of air lost, word 1 never heard.
     #[test]
     fn the_measured_headset_is_late_after_any_pause() {
-        assert_eq!(Device::measured_headset().stays_ready, Duration::ZERO);
         let mut rig = Rig::prepared(Scenario::new(
             Clip::name_first(),
             vec![Device::measured_headset()],

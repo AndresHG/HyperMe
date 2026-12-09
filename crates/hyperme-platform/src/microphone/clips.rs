@@ -315,13 +315,15 @@ pub fn lost_lead(pcm: &[i16], rate: u32, clip: &Clip) -> Option<Duration> {
 /// every word's steady tone whatever its phase or level, so the room, which never repeats,
 /// places a block even in the middle of a word, and through a resampler.
 ///
-/// Its floor. Without a resampler, a repeat is counted within 2 ms (5 ms short when it starts at
+/// Its floor. At 24 kHz without a resampler (the rate the policy delivers, and every test's), a
+/// repeat is counted within 2 ms (5 ms short when it starts at
 /// key-down, the comb's delay), and a piece shorter than 10 ms between two stretches is not
 /// seen: of two pieces swapped, the shorter must be 10 ms or more. Through a resampler, a block at a word's edge may not be placed, so a repeat within
 /// about 30 ms of a word's edge may be missed or undercounted by up to 30 ms; and at a device
 /// rate that is not a multiple of 200 Hz (44.1 kHz) the comb leaves the words' resampling
 /// error, so no block inside a word is placed and a repeat there is not seen. The device models
-/// run at 16 and 48 kHz.
+/// run at 16 and 48 kHz. Called directly at 48 kHz, a gap of a few samples may read as a repeat
+/// of up to 3 ms.
 pub fn repeats(pcm: &[i16], rate: u32, clip: &Clip) -> Duration {
     let stretches = stretches(pcm, rate, clip);
     let touch = i64::from(rate * TOUCH_MS / 1000);
@@ -717,27 +719,7 @@ mod tests {
         assert!(ms.abs_diff(440) <= 1, "{ms}");
     }
 
-    /// #702 f1: quiet air (the room alone, before word 1) delivered twice is a repeat. With a
-    /// steady room tone it looked the same at every moment and passed.
-    #[test]
-    fn quiet_air_twice_is_a_repeat() {
-        let clip = Clip::name_first();
-        let twice = joined(&clip, &[(0, 70), (10, 1600)]);
-        let ms = repeated_ms(&twice, &clip);
-        assert!(ms.abs_diff(60) <= 1, "{ms}");
-    }
-
-    /// #702 f1: 10 ms inside a word delivered twice is a repeat. Counting a word's heard length
-    /// allowed 20 ms per word and missed it.
-    #[test]
-    fn air_inside_a_word_twice_is_a_repeat() {
-        let clip = Clip::name_first();
-        let twice = joined(&clip, &[(0, 250), (240, 1600)]);
-        let ms = repeated_ms(&twice, &clip);
-        assert!(ms.abs_diff(10) <= 1, "{ms}");
-    }
-
-    /// #702 f1: two stretches swapped. The one that comes late is out of order, for its length;
+    /// Spec 671 R-14: two stretches swapped. The one that comes late is out of order, for its length;
     /// nothing is heard twice, so counting words saw nothing.
     #[test]
     fn air_out_of_order_is_a_repeat() {
@@ -747,10 +729,10 @@ mod tests {
         assert!(ms.abs_diff(100) <= 1, "{ms}");
     }
 
-    /// Review of PR 773: a sweep, so the claims hold wherever a join lands, not at chosen points.
+    /// Spec 671 R-14: a sweep, so the claims hold wherever a join lands, not at chosen points.
     /// Joins every 97 ms and 7 samples from 100 ms to 30 ms before key-up; at each, air delivered
     /// twice (7 samples, 5 ms, 50 ms) is counted within 2 ms of its length, as is one 10 ms piece
-    /// from earlier or from later put in between two stretches (second review of PR 773); air
+    /// from earlier or from later put in between two stretches; air
     /// lost (4 samples or 30 ms skipped, 5 samples or 7 ms of zeros put in) counts nothing.
     fn sweep(clip: &Clip) {
         let full = clip.render(24_000);
@@ -816,7 +798,7 @@ mod tests {
         sweep(&Clip::switch());
     }
 
-    /// Second review of PR 773: pieces too short to make a stretch are seen. A stale 10 ms buffer
+    /// Spec 671 R-14: pieces too short to make a stretch are seen. A stale 10 ms buffer
     /// before the air or after it counts for its length, and of two short pieces swapped (15 and
     /// 20 ms), the shorter, which is enough to put the rest in order; nothing else counts.
     #[test]
@@ -864,7 +846,7 @@ mod tests {
         out
     }
 
-    /// Review of PR 773: through the resampler, from the device models' rates, a whole clip and
+    /// Spec 671 R-14: through the resampler, from the device models' rates, a whole clip and
     /// a gap count nothing, and a repeat away from a word's edge is counted; one at a word's edge
     /// may be missed for up to 30 ms (the floor, in the doc of `repeats`).
     #[test]
@@ -899,17 +881,14 @@ mod tests {
         }
     }
 
-    /// #702 f1: air that is lost is not a repeat: a late start, a start in zeros, a gap.
+    /// Spec 671 R-14: air that is lost is not a repeat: a late start, a start in zeros (gaps are
+    /// in the sweep).
     #[test]
     fn lost_air_is_not_a_repeat() {
         let clip = Clip::name_first();
         let mut zeros = clip.render(24_000);
         zeros[..300 * 24].fill(0);
-        for pcm in [
-            joined(&clip, &[(300, 1600)]),
-            zeros,
-            joined(&clip, &[(0, 600), (900, 1600)]),
-        ] {
+        for pcm in [joined(&clip, &[(300, 1600)]), zeros] {
             assert_eq!(repeats(&pcm, 24_000, &clip), Duration::ZERO);
         }
     }

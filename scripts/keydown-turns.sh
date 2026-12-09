@@ -24,6 +24,10 @@ out=""
 report_only=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --rounds | --taps | --out | --report)
+      [ $# -ge 2 ] || { echo "$1 needs a value." >&2; exit 2; } ;;
+  esac
+  case "$1" in
     --rounds) rounds="$2"; shift 2 ;;
     --taps) taps="$2"; taps_given=1; shift 2 ;;
     --out) out="$2"; shift 2 ;;
@@ -99,6 +103,13 @@ fi
 before=$1
 after=$2
 for app in "$before" "$after"; do
+  # Only a test copy, as the app itself decides (`install::is_test_copy`): never the installed app,
+  # which would run on the owner's own data beside his running copy.
+  case "$app" in
+    */AppTranslocation/*) echo "$app is not a test copy." >&2; exit 2 ;;
+    */target/* | /tmp/* | /private/tmp/* | /var/folders/* | /private/var/folders/*) ;;
+    *) echo "$app is not a test copy: give a build under target/ or a temporary folder." >&2; exit 2 ;;
+  esac
   [ -x "$app" ] || { echo "No app at $app: build it with 'cargo build --release -p hyperme-app --features custom-protocol'." >&2; exit 1; }
 done
 
