@@ -1,0 +1,16 @@
+# Paths and whether a HyperMe at that path is a test copy. Read by scripts/test-keydown-turns.sh
+# (the key-down script's rule) and app/src-tauri/src/test_copy_rule_tests.rs (the app's own
+# `install::is_test_copy`), so the two rules stay in step. Every path is inside an .app bundle,
+# where the two agree; the script also refuses a bare binary elsewhere, which the app counts.
+/Applications/HyperMe.app/Contents/MacOS/hyperme installed
+/Users/me/Applications/HyperMe.app/Contents/MacOS/hyperme installed
+/private/var/folders/ab/cd/T/AppTranslocation/X1/d/HyperMe.app/Contents/MacOS/hyperme installed
+/var/folders/ab/cd/T/AppTranslocation/X1/d/HyperMe.app/Contents/MacOS/hyperme installed
+/var/folders/ab/cd/C/HyperMe.app/Contents/MacOS/hyperme installed
+/private/var/folders/ab/cd/C/HyperMe.app/Contents/MacOS/hyperme installed
+/Users/me/Code/hyperme/target/release/bundle/macos/HyperMe.app/Contents/MacOS/hyperme test-copy
+/tmp/x/HyperMe.app/Contents/MacOS/hyperme test-copy
+/private/tmp/x/HyperMe.app/Contents/MacOS/hyperme test-copy
+/var/folders/ab/cd/T/tmp.Xy/HyperMe.app/Contents/MacOS/hyperme test-copy
+/private/var/folders/ab/cd/T/tmp.Xy/HyperMe.app/Contents/MacOS/hyperme test-copy
+/var/folders/ab/cd/T/tmp.Xy/AppTranslocation/HyperMe.app/Contents/MacOS/hyperme test-copy

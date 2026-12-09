@@ -1,0 +1,57 @@
+#!/bin/sh
+# shellcheck disable=SC2016
+# Tests scripts/release-symbols.sh (spec 671 AC-6, issue 702) on made-up symbol lists. The costly
+# mistake is a check that passes a binary holding replay code, or a stripped binary it cannot see.
+#
+#   sh scripts/test-release-symbols.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+failures=0
+
+# expect <pass|fail> <name> <symbol lines...>
+expect() {
+  want=$1 name=$2
+  shift 2
+  if printf '%s\n' "$@" | sh "$root/scripts/release-symbols.sh" - > /dev/null 2>&1; then
+    got=pass
+  else
+    got=fail
+  fi
+  if [ "$got" != "$want" ]; then
+    echo "FAIL: $name: expected $want, got $got" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+# Symbols are made-up nm lines; `$LT$` is Rust's own spelling of `<`, kept literal (SC2016).
+cpal='0000000100abc000 t __ZN16hyperme_platform10microphone4cpal10CpalBackend6inputs17h0123456789abcdefE'
+generic='0000000100abc100 t __ZN16hyperme_platform10microphone7Capture$LT$hyperme_platform..microphone..cpal..CpalBackend$GT$5start17h0123456789abcdefE'
+v0='0000000100abc200 t __RNvNtNtCs1a2b3c_16hyperme_platform10microphone4cpal6inputs'
+other='0000000100abc300 t __ZN4core3ptr13drop_in_place17h0123456789abcdefE'
+
+expect pass "the microphone's own symbols" "$cpal" "$generic" "$other"
+expect pass "v0 names" "$v0" "$other"
+expect fail "stripped: no known symbol" "$other"
+expect fail "empty listing" ""
+expect fail "a replay function" "$cpal" \
+  '0000000100abd000 t __ZN16hyperme_platform10microphone6replay13ReplayBackend7advance17h0123456789abcdefE'
+expect fail "the clips module" "$cpal" \
+  '0000000100abd100 t __ZN16hyperme_platform10microphone5clips5heard17h0123456789abcdefE'
+expect fail "replay inside a generic type" "$cpal" \
+  '0000000100abd200 t __ZN16hyperme_platform10microphone7Capture$LT$hyperme_platform..microphone..replay..ReplayBackend$GT$5start17h0123456789abcdefE'
+expect fail "a v0 replay name" "$v0" \
+  '0000000100abd300 t __RNvNtNtCs1a2b3c_16hyperme_platform10microphone6replay7advance'
+expect fail "a v0 replay type after a back-reference" "$v0" \
+  '0000000100abd310 t __RINvNtCs1a2b3c_16hyperme_platform10microphone7CaptureNtNtB2_6replay13ReplayBackendE'
+# A module whose name only starts like one of them is not one.
+expect pass "replayed is not replay" "$cpal" \
+  '0000000100abd400 t __ZN16hyperme_platform10microphone8replayed3foo17h0123456789abcdefE'
+expect pass "replayed is not replay, inside a generic type" "$cpal" \
+  '0000000100abd500 t __ZN4core3ptr13drop_in_place$LT$hyperme_platform..microphone..replayed..Foo$GT$17h0123456789abcdefE'
+
+if [ "$failures" -ne 0 ]; then
+  echo "$failures release-symbols checks failed" >&2
+  exit 1
+fi
+echo "release-symbols: all checks passed"

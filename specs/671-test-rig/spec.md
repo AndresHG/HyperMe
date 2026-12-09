@@ -347,8 +347,9 @@ recorded, and nothing in them is speech, so nothing in them can be personal.
 
 A clip is a list of "words" on the air's timeline. Each word is a tone of its own pitch, 300 ms
 long with soft edges, so a test can tell which words are in a stretch of audio and for how long.
-Under the words runs a quiet steady tone, so that quiet air is never the same as a buffer of
-zeros.
+Under the words runs a quiet room, so that quiet air is never the same as a buffer of zeros;
+since #702 it never sounds the same twice, so a test can also tell air that arrives twice or out
+of order (`design.md` 3.3).
 
 | Clip | Air, from key-down | Used for |
 | --- | --- | --- |

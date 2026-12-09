@@ -215,7 +215,9 @@ impl FocusInfo for SampleFocus {
 }
 
 /// Nothing written: replayed audio is already saved, and the app's history stays untouched.
-struct NoHistory;
+/// Public for the engine-level replay test (spec 671, design.md 3.4).
+#[derive(Debug)]
+pub struct NoHistory;
 
 impl History for NoHistory {
     fn begin(&mut self, _app: Option<&str>) -> Result<DictationId, Error> {
@@ -262,7 +264,9 @@ fn no_history() -> Error {
     }
 }
 
-struct NoSounds;
+/// No start or stop sound. Public for the engine-level replay test.
+#[derive(Debug)]
+pub struct NoSounds;
 
 impl Sounds for NoSounds {
     fn play(&self, _sound: Sound) {}

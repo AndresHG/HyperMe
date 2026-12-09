@@ -229,15 +229,31 @@ buffers at wall-clock pace. Used when the whole app runs with a replay microphon
 
 - `Clip::words(&[(word, start_ms, length_ms)])`: each word is a sine of its own pitch (eight
   pitches between 400 and 1800 Hz, far enough apart to tell at 24 kHz), amplitude 0.5, with 10 ms
-  raised-cosine edges. Under everything a steady tone at 150 Hz and amplitude 0.01: the room.
-  Quiet air is then never a run of zeros.
+  raised-cosine edges. Under everything the room: quiet noise, at most 0.01, made from hashed
+  values at 4000 a second joined by a smooth curve, so every run hears the same room. Quiet air
+  is then never a run of zeros, and no stretch of air sounds like another at any shift of a
+  millisecond or more (#702; this replaced a steady 150 Hz tone, which looked the same at every
+  moment, and then quiet tones near odd multiples of 100 Hz, which nearly repeated every 10 ms).
 - `heard(pcm, rate) -> Vec<Heard { word, from_ms, to_ms }>`: energy at each word's pitch per
   20 ms frame (Goertzel), a word counted where its pitch holds most of the frame's energy.
 - `lost_lead(pcm, rate, clip) -> Duration`: how much air from key-down is missing at the start
   of what was delivered. Leading buffers of zeros count as missing. The delivered audio is placed
   on the air's timeline by its first word edge.
-- `repeats(pcm, rate, clip)`: stretches of air that arrive twice (a fix that joins two inputs
-  must not double a word).
+- `repeats(pcm, rate, clip)`: air that arrives twice or out of order (a fix that joins two
+  inputs must not double a stretch or send it late). Each 10 ms block of delivered audio is
+  placed on the air's timeline by comparing it sample by sample with the clip, after a 5 ms comb
+  (`x[n] - x[n - rate / 200]`) on both sides that cancels every word's pitch (all multiples of
+  200 Hz), so the room places a block even inside a word. A block fits where its error is under
+  a share of the room's energy there, not the air's, so a word's edge cannot loosen the match.
+  Then, between each two stretches, every sample is given to the first, to neither (zeros, and
+  the few samples where the two meet) or to the second, where the errors add up least, so a
+  join is found to the sample. A stretch counts for the part of it at or before air already
+  delivered (#702). Its floor: without a resampler, a stretch within 2 ms (5 ms short when it
+  starts at key-down, the comb's delay), a shift of 3 samples or less is one stretch, and a
+  piece under 10 ms between two stretches is not seen (of two swapped, the shorter counts);
+  through a resampler, a repeat within about 30 ms of a word's edge may be missed or
+  undercounted by up to 30 ms, and at 44.1 kHz (not a multiple of 200 Hz) no block inside a
+  word is placed. The device models run at 16 and 48 kHz.
 
 The four named clips and the device models are in `spec.md` section 7.2.
 

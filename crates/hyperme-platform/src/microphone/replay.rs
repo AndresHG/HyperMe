@@ -46,6 +46,15 @@ pub struct Device {
     pub gaps: Vec<(Duration, Duration)>,
     /// From the first key-down: the device goes away, its streams get `Gone` and deliver no more.
     pub gone_at: Option<Duration>,
+    /// After it went away, the device stays in the device list for this long, as on a Mac, where
+    /// it lingers for a moment (#702 f2); opening or starting it fails meanwhile. Not measured:
+    /// tests set it.
+    pub listed_after_gone: Duration,
+    /// A start less than this long after the device's last stop is on time: `play` neither
+    /// blocks, nor goes silent, nor delivers zeros, as if the device were still running (#702 f3).
+    /// A stop is a pause of one of its streams; a stream dropped without one records none, so
+    /// the next start is late. Zero: late after any stop, even one in the same instant.
+    pub stays_ready: Duration,
     /// From the first key-down: the device connects (a headset put on); not listed before.
     pub arrives_at: Option<Duration>,
 }
@@ -88,17 +97,21 @@ impl Device {
             open_fails: 0,
             gaps: Vec::new(),
             gone_at: None,
+            listed_after_gone: Duration::ZERO,
+            stays_ready: Duration::ZERO,
             arrives_at: None,
         }
     }
 
     /// The headset as measured on 8 December 2026 (docs/results/2026-12-08-headset-start.md,
     /// #645): `play` returns at once, the first buffer comes at about 280 ms, then about 550 ms
-    /// of buffers of zeros before real sound, the "zeros" shape on every start.
+    /// of buffers of zeros before real sound, the "zeros" shape on every start. It does not stay
+    /// ready after a stop: pauses of 3, 30 and 90 s gave the same late start (the same file).
     pub fn measured_headset() -> Device {
         Device {
             silent_after_play: Duration::from_millis(280),
             zeros_after_play: Duration::from_millis(280 + 550),
+            stays_ready: Duration::ZERO,
             ..Device::bluetooth(Late::Zeros, Duration::ZERO)
         }
     }
@@ -196,6 +209,8 @@ struct World {
     epoch: AtomicU64,
     gone: Mutex<Vec<bool>>,
     arrived: Mutex<Vec<bool>>,
+    /// When each device was last stopped (a stream of it paused), for `stays_ready`.
+    stopped: Mutex<Vec<Option<u64>>>,
     play_fails: Mutex<Vec<u32>>,
     open_fails: Mutex<Vec<u32>>,
     kinds: Mutex<HashMap<usize, InputKind>>,
@@ -292,6 +307,22 @@ impl World {
             })
     }
 
+    /// Whether the device is in the list now: connected, and not gone, or gone so recently that
+    /// it lingers.
+    fn listed(&self, device: usize) -> bool {
+        if !lock(&self.arrived)[device] {
+            return false;
+        }
+        if !lock(&self.gone)[device] {
+            return true;
+        }
+        let input = &self.scenario.inputs[device];
+        match (self.epoch(), input.gone_at) {
+            (Some(epoch), Some(at)) => self.now() < epoch + ns(at) + ns(input.listed_after_gone),
+            _ => false,
+        }
+    }
+
     fn live(&self) -> Vec<Arc<Slot>> {
         let mut streams = lock(&self.streams);
         streams.retain(|s| s.strong_count() > 0);
@@ -329,6 +360,7 @@ impl ReplayBackend {
                 epoch: AtomicU64::new(u64::MAX),
                 gone: Mutex::new(vec![false; count]),
                 arrived: Mutex::new(arrived),
+                stopped: Mutex::new(vec![None; count]),
                 play_fails: Mutex::new(play_fails),
                 open_fails: Mutex::new(open_fails),
                 kinds: Mutex::default(),
@@ -561,13 +593,12 @@ impl InputBackend for ReplayBackend {
         let world = &self.world;
         world.lists.fetch_add(1, Ordering::SeqCst);
         world.spend(world.scenario.list_takes);
-        let gone = lock(&world.gone);
         world
             .scenario
             .inputs
             .iter()
             .enumerate()
-            .filter(|&(i, _)| !gone[i] && lock(&world.arrived)[i])
+            .filter(|&(i, _)| world.listed(i))
             .map(|(i, d)| Input {
                 name: d.name.clone(),
                 device: ReplayDevice(i),
@@ -678,17 +709,23 @@ impl InputStream for ReplayStream {
                 return Err("the device did not start".into());
             }
         }
-        world.spend(input.play_blocks);
+        let ready = lock(&world.stopped)[self.slot.device]
+            .is_some_and(|stopped| world.now() - stopped < ns(input.stays_ready));
+        let late = |d: Duration| if ready { 0 } else { ns(d) };
+        world.spend(Duration::from_nanos(late(input.play_blocks)));
         let returned = world.now();
         *lock(&self.slot.play) = Play::Playing {
-            next_ns: returned + ns(input.silent_after_play),
-            zeros_until_ns: returned + ns(input.zeros_after_play),
+            next_ns: returned + late(input.silent_after_play),
+            zeros_until_ns: returned + late(input.zeros_after_play),
         };
         Ok(())
     }
 
     fn pause(&self) -> Result<(), String> {
         let mut play = lock(&self.slot.play);
+        if matches!(*play, Play::Playing { .. }) {
+            lock(&self.world.stopped)[self.slot.device] = Some(self.world.now());
+        }
         if !matches!(*play, Play::Dead) {
             *play = Play::Paused;
         }
@@ -825,6 +862,7 @@ mod tests {
                 "the headset was opened"
             );
             assert_eq!(rig.backend.opens(), 1, "the headset was opened");
+            assert_eq!(repeats(&dictation.pcm, RATE, &rig.air), Duration::ZERO);
         }
     }
 
@@ -890,6 +928,7 @@ mod tests {
             .max()
             .unwrap();
         assert!((16_000..=16_800).contains(&peak), "level changed: {peak}");
+        assert_eq!(repeats(&dictation.pcm, RATE, &rig.air), Duration::ZERO);
     }
 
     /// AC-2 and AC-3: the kind of a prepared input is learnt at launch, off key-down, and known
@@ -969,41 +1008,84 @@ mod tests {
     /// AC-4: the first input goes away at 700 ms and the built-in becomes the default 120 ms
     /// later; capture goes on from it after at least one failed try, and no word that starts
     /// more than 300 ms after the first input went away is cut.
+    /// #702 f2: the first input stays listed for a moment after it went away, as on a Mac, or
+    /// leaves the list at once; the hand-over is the same either way.
     #[test]
     fn a_lost_device_hands_over() {
+        for lingers in [Duration::ZERO, Duration::from_millis(500)] {
+            let desk = Device {
+                name: "desk".into(),
+                kind: InputKind::Usb,
+                gone_at: Some(Duration::from_millis(700)),
+                listed_after_gone: lingers,
+                ..Device::built_in()
+            };
+            let built_in = Device {
+                play_fails: 1,
+                ..Device::built_in()
+            };
+            let mut scenario = Scenario::new(Clip::switch(), vec![desk, built_in]);
+            scenario.default_changes = vec![(Duration::from_millis(820), 1)];
+            let mut rig = Rig::prepared(scenario);
+            let dictation = rig.dictate();
+            // The prepared stream, the failed try and the one that took over.
+            assert_eq!(rig.backend.opens(), 3, "lingers {lingers:?}");
+            assert!(rig.backend.deliveries().iter().any(|d| d.device == 1));
+            let word = rig.air.word(4).unwrap();
+            assert!(word.start_ms > 700 + 300);
+            let got = ms(heard_for(&dictation.pcm, RATE, 4));
+            assert!(
+                got.abs_diff(u64::from(word.length_ms)) <= 10,
+                "word 4: {got} ms, lingers {lingers:?}"
+            );
+            assert_eq!(repeats(&dictation.pcm, RATE, &rig.air), Duration::ZERO);
+        }
+    }
+
+    /// #702 f2: the lost input is first in the user's order, still listed and still the default
+    /// (the path a Mac takes for a moment after a device goes away). Capture moves to the other
+    /// input, the lost one is not opened again, and the later words arrive whole, once.
+    #[test]
+    fn a_lost_device_that_lingers_is_not_chosen_again() {
         let desk = Device {
             name: "desk".into(),
             kind: InputKind::Usb,
             gone_at: Some(Duration::from_millis(700)),
+            listed_after_gone: Duration::from_secs(5),
             ..Device::built_in()
         };
-        let built_in = Device {
-            play_fails: 1,
-            ..Device::built_in()
-        };
-        let mut scenario = Scenario::new(Clip::switch(), vec![desk, built_in]);
-        scenario.default_changes = vec![(Duration::from_millis(820), 1)];
-        let mut rig = Rig::prepared(scenario);
+        let scenario = Scenario::new(Clip::switch(), vec![desk, Device::built_in()]);
+        let mut rig = Rig::with_preference(scenario, vec!["desk".into()]);
+        assert!(rig.mic.prepare(true));
+        rig.backend.advance(Duration::from_secs(1));
         let dictation = rig.dictate();
-        // The prepared stream, the failed try and the one that took over.
-        assert_eq!(rig.backend.opens(), 3);
-        assert!(rig.backend.deliveries().iter().any(|d| d.device == 1));
+        assert!(
+            rig.backend
+                .inputs()
+                .iter()
+                .any(|input| input.name == "desk"),
+            "the lost input left the list"
+        );
+        // The prepared stream on the desk input, then the built-in one; the desk is not reopened.
+        assert_eq!(rig.backend.opens(), 2);
+        assert_eq!(rig.backend.deliveries().last().unwrap().device, 1);
         let word = rig.air.word(4).unwrap();
-        assert!(word.start_ms > 700 + 300);
         let got = ms(heard_for(&dictation.pcm, RATE, 4));
         assert!(
             got.abs_diff(u64::from(word.length_ms)) <= 10,
             "word 4: {got} ms"
         );
+        assert_eq!(repeats(&dictation.pcm, RATE, &rig.air), Duration::ZERO);
     }
 
     /// AC-5: two runs of one scenario deliver the same samples in the same order, on a made-up
     /// clock with no thread of its own.
     #[test]
     fn runs_are_identical() {
-        let run = || {
+        let run = |lingers: Duration| {
             let desk = Device {
                 gone_at: Some(Duration::from_millis(700)),
+                listed_after_gone: lingers,
                 ..Device::bluetooth(Late::Silent, Duration::from_millis(300))
             };
             let mut scenario = Scenario::new(Clip::switch(), vec![desk, Device::built_in()]);
@@ -1011,9 +1093,11 @@ mod tests {
             let mut rig = Rig::prepared(scenario);
             (rig.dictate().pcm, rig.backend.deliveries())
         };
-        let (first, second) = (run(), run());
-        assert!(!first.0.is_empty());
-        assert_eq!(first, second);
+        for lingers in [Duration::ZERO, Duration::from_millis(500)] {
+            let (first, second) = (run(lingers), run(lingers));
+            assert!(!first.0.is_empty());
+            assert_eq!(first, second, "lingers {lingers:?}");
+        }
     }
 
     /// Design.md 2.4: once the microphone is dropped the backend holds no stream and no job, so
@@ -1241,5 +1325,58 @@ mod tests {
         let words: Vec<usize> = heard(&dictation.pcm, RATE).iter().map(|h| h.word).collect();
         assert_eq!(words, vec![1, 2, 3, 4]);
         assert_eq!(recorded_from(&mut rig).1, vec![1]);
+    }
+
+    /// #702 f3: the measured headset does not stay ready after a stop
+    /// (docs/results/2026-12-08-headset-start.md: pauses of 3, 30 and 90 s made no difference),
+    /// so every start after any pause is late, a quick re-press too (none and 100 ms): about
+    /// 830 ms of air lost, word 1 never heard.
+    #[test]
+    fn the_measured_headset_is_late_after_any_pause() {
+        let mut rig = Rig::prepared(Scenario::new(
+            Clip::name_first(),
+            vec![Device::measured_headset()],
+        ));
+        for pause in [0, 100, 3_000, 30_000, 90_000] {
+            rig.backend.advance(Duration::from_millis(pause));
+            let dictation = rig.dictate();
+            let lead = ms(lost_lead(&dictation.pcm, RATE, &rig.air).expect("placed on the air"));
+            assert!(
+                (830..=850).contains(&lead),
+                "after {pause} ms: lost lead {lead} ms"
+            );
+            assert_eq!(heard_for(&dictation.pcm, RATE, 1), Duration::ZERO);
+        }
+    }
+
+    /// #702 f3, the model: a device that stays ready for 10 s starts on time when the next
+    /// start comes within 10 s of the last stop, and late after that. The first start is late.
+    #[test]
+    fn a_device_that_stays_ready_starts_on_time() {
+        for shape in Late::ALL {
+            let device = Device {
+                stays_ready: Duration::from_secs(10),
+                ..Device::bluetooth(shape, Duration::from_millis(300))
+            };
+            let mut rig = Rig::prepared(Scenario::new(Clip::name_first(), vec![device]));
+            let lead = |rig: &mut Rig| {
+                let dictation = rig.dictate();
+                ms(lost_lead(&dictation.pcm, RATE, &rig.air).expect("placed on the air"))
+            };
+            let first = lead(&mut rig);
+            assert!(
+                (300..=310).contains(&first),
+                "{shape:?}: first start {first} ms"
+            );
+            rig.backend.advance(Duration::from_secs(3));
+            let ready = lead(&mut rig);
+            assert!(ready <= 10, "{shape:?}: within 10 s, lost lead {ready} ms");
+            rig.backend.advance(Duration::from_secs(30));
+            let late = lead(&mut rig);
+            assert!(
+                (300..=310).contains(&late),
+                "{shape:?}: after 30 s {late} ms"
+            );
+        }
     }
 }

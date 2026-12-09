@@ -59,6 +59,14 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
   2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
+- Spec 671's CI guards ([#702](https://github.com/AndresHG/hyperme/issues/702)): both Rust
+  jobs time the replay suite after the build (`scripts/replay-suite.sh`, under 10 s, AC-5); the
+  macOS job builds the app with the release's features and checks its symbols
+  (`scripts/release-symbols.sh`, AC-6): a symbol of `hyperme_platform::microphone` must be found
+  first, then none of the replay microphone's. The app is built with v0 symbol names, where a
+  module may follow a back-reference, so the check looks for the replay modules after one too.
+  Neither half sees a replay feature that is on but unused (the linker drops it); the feature
+  tree test does.
 - The ledger (spec 671, slice 3, [#755](https://github.com/AndresHG/hyperme/issues/755)):
   `scripts/rig-ledger.sh` prints, per criterion of a spec, what a machine proved on one commit,
   and writes the owner's hands-on steps only from page tests that passed on the build he will
@@ -134,7 +142,11 @@ been told first; he clicks Allow, not Always Allow, and no session clicks it (ow
 sitting, 8 December 2026). A test copy that updates itself and restarts can close his installed
 copy, because both share one bundle id: see the trap of
 [#750](https://github.com/AndresHG/hyperme/issues/750) in
-[mail-calendar-connectors.md](mail-calendar-connectors.md).
+[mail-calendar-connectors.md](mail-calendar-connectors.md). Whether a copy is a test copy is judged from its path
+(`install::is_test_copy`). On macOS that is the path as launched, so a symlink or a `..` path can
+change the verdict ([#788](https://github.com/AndresHG/hyperme/issues/788)). A script that starts
+copies resolves the path first and launches the resolved one, as `scripts/keydown-turns.sh` does;
+`scripts/test-copy-paths.txt` holds the table both rules are tested on.
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
