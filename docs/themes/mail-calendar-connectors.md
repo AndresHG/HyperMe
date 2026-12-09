@@ -23,7 +23,7 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
    numbered list in #716). Step 0 (the test copy), the install and steps 1, 3, 5, 6, 7, 8a, 10
    and 11 passed. Step 4 (lid closed) was skipped: he does not work that way. The rest:
    - Step 2 passed on what #486 checks: the first word was there in 3 of 3 dictations, a
-     command ran, and the music did not dip. One command was heard as "Bert, …" instead of
+     command ran, and the music did not dip. One command was heard as another word instead of
      "Hyper, …" and pasted as text; two retries worked. He said "don't worry for now". It is a
      strong review item for the feedback round and a known issue in the 0.3.0 notes.
    - Step 8b passed as written: PR 701 keeps every closed Reply to-do off the card. But the
@@ -34,12 +34,29 @@ from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
    - Step 9 failed: a mail archived in Gmail stayed waiting after a sync that ended ok. Cause:
      `scheduler::seed` kept the saved job row's tool allowlist, so a Gmail sync row saved
      before #608 lacked `get_thread`, and the recheck's reads were refused locally, with no
-     sign. His button answer: **"Yes, same build if small"**. The fix is PR 739 (#694
-     follow-up).
+     sign. His button answer: **"Yes, same build if small"**. Fixed by PR 739 (#694
+     follow-up), merged as fab1f1d.
    - Step 12 (the Linear test ticket) moved to the morning at his request.
-3. The morning: step 9 again and step 12 on the new build. Then his word on the gate, the
-   release notes in #716, and publishing on his yes; then a docs PR dates the 0.3.0 changelog
-   heading and closes the 0.3 row in RELEASES.md.
+3. The morning re-check, on the new build, in this order:
+   1. step 0 again (a test copy, Allow);
+   2. the install on his typed line (Always Allow);
+   3. AirPods at launch (#486): no microphone indicator from HyperMe at start, with the AirPods
+      as input and music on;
+   4. Today shows the older undated to-dos (#737): about 15 from mail and 3 of his own appear,
+      at the bottom, oldest first; ticking one removes it; Later shows nothing that is also in
+      Today;
+   5. the card's count matches Today;
+   6. AirPods back from the case, then one dictation with its first word (#486);
+   7. one command;
+   8. step 9 again: archive one mail, the next sync removes its to-do, read the `mail recheck`
+      line;
+   9. step 12 (the Linear test ticket);
+   10. then his word on the gate and his yes to publish.
+
+   If step 9 fails again, its line in the release notes moves from Fixed to Known issues before
+   publishing. After publishing, PR 743 (already open, merged only after publishing) dates the
+   0.3.0 changelog heading, updates "Current phase" in CLAUDE.md and closes the 0.3 row in
+   RELEASES.md. Nobody opens a second one.
 
 The 0.3 coordinator's session stays open until 0.3.0 is published and does that install. If
 it is closed first, the one coordinator takes the install and the sitting.
@@ -98,8 +115,9 @@ it is closed first, the one coordinator takes the install and the sitting.
   text, never appear in an issue, a pull request, a test, a fixture or a log. The harness's
   threads are invented and sit on `example.test` (`crates/hyperme-quality/sets/mail`).
 - **A live check never revokes the owner's Google grant.** A revoke ends the whole grant of his
-  client, his installed copy included. Never Disconnect Google on his copy. A check removes
-  only its own local test entry (`docs/results/2026-12-03-mail-draft-summary.md`).
+  client, his installed copy included (observed on 3 December 2026 with our own OAuth client;
+  not checked against Google's documentation). Never Disconnect Google on his copy. A check
+  removes only its own local test entry (`docs/results/2026-12-03-mail-draft-summary.md`).
 - **No paid API call without his yes**: every test or run on his key, the quality run
   included, needs his yes to the count and the cost first. A change to a reply or summary
   prompt merges only after such a quality run, with the numbers in `docs/results/`.
@@ -135,30 +153,35 @@ it is closed first, the one coordinator takes the install and the sitting.
 ## Open questions
 
 - **Still unverified after the sitting of 8 to 9 December 2026** ([#716](https://github.com/AndresHG/hyperme/issues/716)):
-  - step 9 live, mail archived in Gmail leaving "waiting for you" (#694, PR 739), until the
-    morning re-check. With it, that the live Gmail server accepts `pageSize = 50` and the
-    ids-only thread view (`THREAD_VIEW_IDS_ONLY`) the recheck uses
+  - step 9 live, mail archived in Gmail leaving "waiting for you" (#694, PR 739, merged as
+    fab1f1d), until the morning re-check. With it, that the live Gmail server accepts
+    `pageSize = 50` and the ids-only thread view (`THREAD_VIEW_IDS_ONLY`) the recheck uses
     ([#704](https://github.com/AndresHG/hyperme/issues/704)). The `mail recheck` line in
     `warnings.log` shows it;
   - the Linear write ([#382](https://github.com/AndresHG/hyperme/issues/382)), until step 12;
-  - the microphone with the lid closed (step 4, skipped);
+  - the microphone with the lid closed (step 4, skipped). It belongs to the 0.2 side's
+    [#486](https://github.com/AndresHG/hyperme/issues/486) or its follow-up; no new issue;
   - the per-tool Off switch in Settings does not apply to background sync jobs. This is a
-    product question for the owner, not changed.
+    product question for the owner, not changed; 0.3.1,
+    [#745](https://github.com/AndresHG/hyperme/issues/745);
+  - the misheard name at the start of commands (step 2) is tracked in the owner's feedback
+    list held by the coordinator.
 - Open, milestone 0.3:
   - [#381](https://github.com/AndresHG/hyperme/issues/381) and
     [#28](https://github.com/AndresHG/hyperme/issues/28) close at release;
   - [#382](https://github.com/AndresHG/hyperme/issues/382) closes after his Linear check,
     otherwise moves to 0.3.1;
-  - [#577](https://github.com/AndresHG/hyperme/issues/577), the Draft panel, is built and ships
-    (PRs 633, 637 and 646). Only AC-19's idle measurement is left (PR 650); it moves to 0.3.1;
   - [#486](https://github.com/AndresHG/hyperme/issues/486) is the 0.2 coordinator's;
   - [#716](https://github.com/AndresHG/hyperme/issues/716) closes after publishing and the
     hand-over read-back.
 - Open, 0.3.1:
+  - [#577](https://github.com/AndresHG/hyperme/issues/577): the Draft panel ships in 0.3.0
+    (PRs 633, 637 and 646); only AC-19's idle re-measure is left (PR 650);
   - a newsletter Draft sometimes fails the format check ([#665](https://github.com/AndresHG/hyperme/issues/665));
   - turning drafts off for one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639));
   - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703));
   - the recheck's small follow-ups ([#704](https://github.com/AndresHG/hyperme/issues/704));
+  - the per-tool Off switch to apply to sync jobs ([#745](https://github.com/AndresHG/hyperme/issues/745));
   - Google token life, on watch ([#119](https://github.com/AndresHG/hyperme/issues/119));
   - the OAuth refresh lock ([#121](https://github.com/AndresHG/hyperme/issues/121)).
 - Open, 0.4: the deep-runs trial ([#507](https://github.com/AndresHG/hyperme/issues/507)).
@@ -196,5 +219,6 @@ The `reply_v4` run cost 10.47 US cents for the judge and 0.29 US cents for 24 dr
 - Plan: [0.3](../plans/2026-12-01-v0-3.md). Research:
   [email drafts](../research/2026-11-28-email-drafts-through-claude.md).
 - 0.3.0 pull requests: 663, 669, 685, 696, 699, 701, 727 (Privacy), 728 (version) and 738
-  (Today), merged; 739 (sync jobs take this version's tools), the fix for step 9. Release
-  checklist and notes: [#716](https://github.com/AndresHG/hyperme/issues/716).
+  (Today), merged; 739 (sync jobs take this version's tools, the fix for step 9), merged as
+  fab1f1d. Release-day docs: PR 743, merged only after publishing. Release checklist and
+  notes: [#716](https://github.com/AndresHG/hyperme/issues/716).

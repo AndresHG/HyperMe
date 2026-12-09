@@ -54,6 +54,10 @@ GitHub. Mail and calendar content goes only to your own model provider, and only
 - Sheets keep the keyboard focus inside the topmost sheet (#662).
 - A question asked right after another, or closed at once, no longer leaves an old answer on
   the new card (#596).
+- Open to-dos with no date that arrived on an earlier day now show in Today, at the bottom,
+  oldest first (#737).
+- For Google accounts set up before 6 December 2026, mail archived in Gmail now leaves "waiting
+  for you": the background sync takes this version's list of what it may read (#694).
 
 ### Updating from 0.2
 
