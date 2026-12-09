@@ -307,25 +307,37 @@ def read_tap(path, runner, where, res):
         res.notes.append(f"{path}: not read, its first line does not name the script")
         return
     prefix = lines[0][2:].strip()
-    exits = [l for l in lines if re.fullmatch(r"# exit -?\d+", l.strip())]
-    code = exits[-1].split()[-1] if exits else None
+    # Exactly one `# exit <code>`, as the last line that is not blank: anything else (none, two,
+    # or cases after it, as when two runs are written into one file) proves nothing.
+    body = [l for l in lines[1:] if l.strip()]
+    exits = [l for l in body if re.fullmatch(r"#\s*exit\s+-?\d+", l.strip())]
+    code = None
+    if len(exits) == 1 and body and body[-1] is exits[0]:
+        code = exits[0].split()[-1]
+    if code != "0":
+        why = (f"the script ended with exit {code}" if code is not None
+               else "its exit line is missing, repeated or not last")
+        # One entry for the whole script, so a tag on the script fails even with no case printed.
+        res.add(prefix + "::(script)", runner, "failed", f"{where}, {why}")
     seen = set()
-    for line in lines[1:]:
-        # TAP's `# SKIP` and `# TODO` (any case) mean the case did not prove anything: not run.
-        m = re.match(r"(not ok|ok)\s+(.+?)(\s+#\s*(skip|todo)\w*\b.*)?$", line, re.I)
+    for line in body:
+        # TAP's `# SKIP` and `# TODO` (any case, a space before `#` or not) mean the case did
+        # not prove anything: not run.
+        m = re.match(r"(not ok|ok)\b\s*(.*?)(\s*#\s*(skip|todo)\w*\b.*)?$", line.strip(), re.I)
         if not m:
             continue
         case = m.group(2).strip()
-        status = "skipped" if m.group(3) else ("passed" if m.group(1) == "ok" else "failed")
-        if case.startswith("#") and status == "passed":
-            status = "skipped"  # `ok # SKIP`: a case with no name, only a directive, proves nothing
+        ok = m.group(1).lower() == "ok"
+        status = "skipped" if m.group(3) else ("passed" if ok else "failed")
+        if status == "passed" and (not case or case.startswith("#")):
+            status = "skipped"  # `ok`, `ok # SKIP`: a case with no name proves nothing
+        case = case or "(no name)"
         if case in seen:  # a name printed twice: which line a tag means is unknown
             res.add(prefix + "::" + case, runner, "failed", f"{where}, the case is printed twice in this report")
             continue
         seen.add(case)
         if code != "0" and status == "passed":
-            res.add(prefix + "::" + case, runner, "failed",
-                    f"{where}, the script ended with {'no exit line' if code is None else 'exit ' + code}")
+            res.add(prefix + "::" + case, runner, "failed", f"{where}, the script did not end with exit 0")
         else:
             res.add(prefix + "::" + case, runner, status, where)
 

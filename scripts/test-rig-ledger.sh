@@ -193,6 +193,28 @@ ok third # skipped: no tool here
 ok fourth # Skipping on Linux
 ok # SKIP
 EOF
+# Two runs written into one file; a script whose run printed no case and failed (on macos,
+# while linux passed); a directive with no space before `#`.
+cat > "$R/linux/scripts__test-tworuns.sh.tap" << 'EOF'
+# scripts/test-tworuns.sh
+# exit 1
+ok b
+# exit 0
+EOF
+cat > "$R/linux/scripts__test-silent.sh.tap" << 'EOF'
+# scripts/test-silent.sh
+ok a
+# exit 0
+EOF
+cat > "$R/macos/scripts__test-silent.sh.tap" << 'EOF'
+# scripts/test-silent.sh
+# exit 1
+EOF
+cat > "$R/linux/scripts__test-nospace.sh.tap" << 'EOF'
+# scripts/test-nospace.sh
+ok a#SKIP
+# exit 0
+EOF
 cat > "$R/linux/scripts__test-twice.sh.tap" << 'EOF'
 # scripts/test-twice.sh
 ok same case
@@ -314,6 +336,9 @@ cat > "$work/repo/specs/1-demo/spec.md" << 'EOF'
 - **AC-37** A quarantined test of a binary target, in cargo output. `[check: tool::cli::parses]`
 - **AC-38** A record that climbs out of docs/results. `[record: docs/results/../../etc/<x>]`
 - **AC-40** A TAP case printed twice, once skipped. `[check: scripts/test-twice.sh]`
+- **AC-41** Two runs written into one TAP file. `[check: scripts/test-tworuns.sh]`
+- **AC-42** A script that failed on one runner without printing a case. `[check: scripts/test-silent.sh]`
+- **AC-43** A TAP directive with no space before it. `[check: scripts/test-nospace.sh]`
 - **AC-39** A page report written with --update-snapshots. `[check: updated::looks right]`
 - **AC-3.1** A sub-numbered bullet is not read as AC-3. `[needs a person: P3]`
 - **AC-32** An integration test under build/<crate>/ (newer cargo). `[check: hyperme_demo::budgets::numbers_match_the_table]`
@@ -366,7 +391,7 @@ expect "AC-19 a TAP case marked SKIP is not passed" "$out" AC-33 "not run"
 has "AC-19 a TAP case printed with leading spaces keeps its name" "$out" "scripts/test-tap.sh::other"
 has "AC-19 a TAP case marked skipped is not passed" "$out" "scripts/test-tap.sh::third: not run"
 has "AC-19 a TAP case marked Skipping is not passed" "$out" "scripts/test-tap.sh::fourth: not run"
-has "AC-19 a TAP case with only a directive is not passed" "$out" "scripts/test-tap.sh::# SKIP: not run"
+has "AC-19 a TAP case with only a directive is not passed" "$out" "scripts/test-tap.sh::(no name): not run"
 expect "AC-19 a TAP case marked TODO is not passed" "$out" AC-34 "not run"
 expect "AC-19 a page report with no commit of its own is not read" "$out" AC-35 "not run"
 expect "AC-19 two page tests of one name are failed" "$out" AC-36 "failed"
@@ -374,6 +399,9 @@ expect "AC-19 a quarantined binary-target test in cargo output is not run" "$out
 expect "AC-19 a record outside docs/results is failed" "$out" AC-38 "failed"
 expect "AC-19 a page report written while updating images is not read" "$out" AC-39 "not run"
 expect "AC-19 a TAP case printed twice is failed" "$out" AC-40 "failed"
+expect "AC-19 two runs written into one TAP file are failed" "$out" AC-41 "failed"
+expect "AC-19 a script that failed on one runner without a case is failed" "$out" AC-42 "failed"
+expect "AC-19 a TAP directive with no space before it is not passed" "$out" AC-43 "not run"
 if [ "$(grep -c '^AC-3 ' "$out")" -eq 1 ]; then ok "AC-19 AC-3.1 is not read as AC-3"; else not_ok "AC-19 AC-3.1 is not read as AC-3"; fi
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
 
