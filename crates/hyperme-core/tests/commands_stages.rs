@@ -706,3 +706,292 @@ async fn typed_text_routes_as_if_said_after_the_name() {
     );
     assert!(classifier.asked().is_empty(), "the keyword decides");
 }
+
+// #748: "create a ticket in Linear" with Linear not ready. Each test runs the router (stage 1,
+// the classifier stand-in, stage 3 with a fake model) on the tools the app offers for the
+// words, then the plan the app makes of a `create_ticket` call, as `voice_commands` does.
+// Criteria are on the issue (AC-1 to AC-7).
+
+mod tracker_not_ready {
+    use super::*;
+    use hyperme_core::commands::ticket::{self, TicketError, TicketPlan};
+
+    const GITHUB: &str = "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                          default_repo = \"octo-org/rocket\"\n";
+    const LINEAR: &str = "\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
+                          features = [\"linear\", \"linear.write\"]\ndefault_destination = \"MOB\"\n\
+                          destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
+
+    /// What a command came to: the tool the router chose, and the plan when it was a ticket.
+    #[derive(Debug)]
+    enum Came {
+        Ticket(Box<Result<TicketPlan, TicketError>>),
+        Other(String),
+        Nothing(#[allow(dead_code)] String),
+    }
+
+    /// Runs `words` (the name stripped) with the accounts in `extra`, those in `signed_out` with
+    /// their sign-in gone, a classifier answering `classified` and a model answering `answer`.
+    async fn run(
+        extra: &str,
+        signed_out: &[&str],
+        words: &str,
+        classified: Option<&str>,
+        answer: Result<ModelAnswer, Error>,
+    ) -> (Came, Vec<Asked>) {
+        let text = hyperme_core::config::DEFAULT_CONFIG.to_owned() + extra;
+        let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+        let registry =
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+        let out = |id: &str| signed_out.contains(&id);
+        let ready = ticket::signed_in(&config.connectors, &out);
+        let world = World {
+            registry: ToolRegistry::built_in().with_tickets_said(&registry, &ready, words),
+            table: KeywordTable::new(&config.commands.keywords),
+        };
+        let classifier = classified.map_or_else(Fake::default, Fake::classifying);
+        let fields = Fake::answering(vec![answer]);
+        let understood = stages(&world, &classifier, &fields)
+            .understand(words, &context())
+            .await;
+        let mut asked = classifier.asked();
+        asked.extend(fields.asked());
+        let came = match understood {
+            Understood::Call { call, .. } if call.tool.name == ticket::CREATE_TICKET => {
+                Came::Ticket(Box::new(ticket::plan_said(
+                    &call.arguments,
+                    &registry,
+                    &config.connectors,
+                    &ready,
+                    None,
+                    words,
+                )))
+            }
+            Understood::Call { call, .. } => Came::Other(call.tool.name.clone()),
+            other => Came::Nothing(format!("{other:?}")),
+        };
+        (came, asked)
+    }
+
+    fn refused(came: Came) -> String {
+        match came {
+            Came::Ticket(r) if r.is_err() => r.unwrap_err().to_string(),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    /// The card's title and line, as the app shows a refused ticket.
+    fn card(came: Came) -> (String, String) {
+        match came {
+            Came::Ticket(r) if r.is_err() => r.unwrap_err().card(),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    const IN_LINEAR: &str = "create a ticket in Linear: the upload sheet crashes";
+
+    fn ticket_call(arguments: Value) -> Result<ModelAnswer, Error> {
+        call("create_ticket", arguments)
+    }
+
+    /// AC-1 (the owner's repro): with no tracker connected, "create a ticket in Linear" reaches
+    /// the ticket tool by its keyword (no classifier, so never the to-do tool) and its card says
+    /// Linear is not connected and where to connect it. No plan, so nothing can be sent.
+    #[tokio::test]
+    async fn a_named_tracker_never_connected_is_said_not_connected() {
+        let (came, asked) = run(
+            "",
+            &[],
+            IN_LINEAR,
+            None,
+            ticket_call(json!({"title": "Upload sheet crashes"})),
+        )
+        .await;
+        assert_eq!(
+            asked.len(),
+            1,
+            "keyword hit: only the fields model: {asked:?}"
+        );
+        assert!(!asked[0].tools.contains(&"add_tasks".to_owned()));
+        assert_eq!(
+            card(came),
+            (
+                "Linear is not connected".to_owned(),
+                "Connect it in Settings → Connectors → Linear".to_owned()
+            )
+        );
+
+        // The same for GitHub, with only Linear connected (AC-1, AC-5).
+        let (came, _) = run(
+            LINEAR,
+            &[],
+            "create a ticket in GitHub: the upload sheet crashes",
+            None,
+            ticket_call(json!({"title": "Upload sheet crashes"})),
+        )
+        .await;
+        assert_eq!(
+            refused(came),
+            "GitHub is not connected: connect it in Settings → Connectors → GitHub"
+        );
+    }
+
+    /// AC-5: with only GitHub connected, "in Linear" never becomes a GitHub ticket, whether the
+    /// model drops the name or puts it where a repository goes.
+    #[tokio::test]
+    async fn another_tracker_connected_never_takes_the_ticket() {
+        for args in [
+            json!({"title": "Upload sheet crashes"}),
+            json!({"title": "Upload sheet crashes", "repo": "Linear"}),
+        ] {
+            let (came, _) = run(GITHUB, &[], IN_LINEAR, None, ticket_call(args.clone())).await;
+            assert_eq!(
+                refused(came),
+                "Linear is not connected: connect it in Settings → Connectors → Linear",
+                "{args}"
+            );
+        }
+    }
+
+    /// AC-2: a Linear account whose sign-in is gone takes no ticket: named, the card asks to
+    /// sign in again; unnamed beside GitHub, the ticket goes to GitHub, never to Linear.
+    #[tokio::test]
+    async fn a_named_tracker_signed_out_asks_to_sign_in_again() {
+        let (came, _) = run(
+            LINEAR,
+            &["linear:test"],
+            IN_LINEAR,
+            None,
+            ticket_call(json!({"title": "Upload sheet crashes"})),
+        )
+        .await;
+        assert_eq!(
+            card(came),
+            (
+                "Linear needs you to sign in again".to_owned(),
+                "Sign in again in Settings → Connectors → Linear".to_owned()
+            )
+        );
+
+        let both = format!("{GITHUB}{LINEAR}");
+        let (came, _) = run(
+            &both,
+            &["linear:test"],
+            "create a ticket for the upload crash",
+            None,
+            ticket_call(json!({"title": "Upload crash"})),
+        )
+        .await;
+        match came {
+            Came::Ticket(r) if r.is_ok() => {
+                let plan = r.unwrap();
+                assert_eq!(plan.account, "github:work");
+                assert_eq!(plan.flag, None, "one tracker ready: nothing to flag");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// AC-7: Linear connected with its tickets switched off says so, and names the switch.
+    #[tokio::test]
+    async fn a_named_tracker_with_tickets_off_says_so() {
+        let read_only = LINEAR.replace("\"linear\", \"linear.write\"", "\"linear\"");
+        let (came, _) = run(
+            &read_only,
+            &[],
+            IN_LINEAR,
+            None,
+            ticket_call(json!({"title": "Upload sheet crashes"})),
+        )
+        .await;
+        assert_eq!(
+            card(came),
+            (
+                "Tickets are off for Linear".to_owned(),
+                "Switch them on in Settings → Connectors → Linear".to_owned()
+            )
+        );
+    }
+
+    /// AC-3: Linear connected and signed in: the preview card, as before, to Linear's default
+    /// team; with GitHub connected too, "in GitHub" still goes to GitHub.
+    #[tokio::test]
+    async fn a_named_tracker_ready_shows_its_preview() {
+        let (came, _) = run(
+            LINEAR,
+            &[],
+            IN_LINEAR,
+            None,
+            ticket_call(json!({"title": "Upload sheet crashes"})),
+        )
+        .await;
+        match came {
+            Came::Ticket(r) if r.is_ok() => {
+                let plan = r.unwrap();
+                assert_eq!(plan.account, "linear:test");
+                assert_eq!(plan.tool, "save_issue");
+                assert_eq!(plan.place, "Linear · Mobile");
+                assert_eq!(plan.preview.enter, "Create issue");
+            }
+            other => panic!("{other:?}"),
+        }
+        let (came, _) = run(
+            GITHUB,
+            &[],
+            "create a ticket in GitHub: the upload sheet crashes",
+            None,
+            ticket_call(json!({"title": "Upload sheet crashes"})),
+        )
+        .await;
+        match came {
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "github:work"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// AC-4: no tracker named and none connected: the ticket tool is not offered, as before,
+    /// so the router decides among the other rows exactly as it did.
+    #[tokio::test]
+    async fn no_tracker_named_routes_as_before() {
+        let (came, asked) = run(
+            "",
+            &[],
+            "create a ticket for the upload crash",
+            Some("tasks"),
+            call("add_tasks", json!({"tasks": [{"title": "Upload crash"}]})),
+        )
+        .await;
+        assert!(
+            matches!(came, Came::Other(ref tool) if tool == "add_tasks"),
+            "{came:?}"
+        );
+        assert!(
+            asked
+                .iter()
+                .all(|a| !a.tools.contains(&"create_ticket".to_owned())),
+            "{asked:?}"
+        );
+    }
+
+    /// The words decide whether a tracker is named, as whole words: a team of a ready tracker
+    /// named beside "linear" counts as that tracker's, and a word that only contains the name
+    /// names nothing.
+    #[test]
+    fn only_a_tracker_named_alone_is_refused() {
+        let text = hyperme_core::config::DEFAULT_CONFIG.to_owned() + GITHUB;
+        let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+        let registry =
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+        let unready = |words: &str| {
+            ticket::unready_tracker(&registry, &config.connectors, &config.connectors, words)
+        };
+        assert_eq!(
+            unready("ticket in Linear"),
+            Some(TicketError::NotConnected("Linear".to_owned()))
+        );
+        assert_eq!(unready("ticket in the rocket repo about Linear sync"), None);
+        assert_eq!(unready("ticket in GitHub about the Linear import"), None);
+        assert_eq!(unready("ticket about the nonlinear scale"), None);
+        assert_eq!(unready("ticket for the crash"), None);
+    }
+}

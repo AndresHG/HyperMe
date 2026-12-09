@@ -53,6 +53,13 @@ pub enum TicketError {
     Fits(String, Vec<String>),
     /// The tracker said is not connected, or cannot take tickets.
     NoSuchTracker(String),
+    /// The tracker named in the words has no account on (#748): its name, as "Linear".
+    NotConnected(String),
+    /// The tracker named in the words has accounts, but their sign-in is gone (#748).
+    SignInAgain(String),
+    /// The tracker named in the words is connected with its tickets switched off (#748, spec
+    /// 382 R-9): its name.
+    TicketsOff(String),
 }
 
 impl fmt::Display for TicketError {
@@ -95,6 +102,42 @@ impl fmt::Display for TicketError {
                 f,
                 "{said} is not connected for tickets: connect it in Settings → Connectors"
             ),
+            TicketError::NotConnected(name) => write!(
+                f,
+                "{name} is not connected: connect it in Settings → Connectors → {name}"
+            ),
+            TicketError::SignInAgain(name) => write!(
+                f,
+                "{name} needs you to sign in again: Settings → Connectors → {name}"
+            ),
+            TicketError::TicketsOff(name) => write!(
+                f,
+                "Tickets are off for {name}: switch them on in Settings → Connectors → {name}"
+            ),
+        }
+    }
+}
+
+impl TicketError {
+    /// The card's title and its one line. A card's lines are never wrapped, so a tracker that
+    /// cannot take the ticket (#748) is the title and the way to fix it the line; every other
+    /// refusal keeps the title "Ticket" and its sentence, as before.
+    pub fn card(&self) -> (String, String) {
+        let place = |name: &str| format!("Settings → Connectors → {name}");
+        match self {
+            TicketError::NotConnected(name) => (
+                format!("{name} is not connected"),
+                format!("Connect it in {}", place(name)),
+            ),
+            TicketError::SignInAgain(name) => (
+                format!("{name} needs you to sign in again"),
+                format!("Sign in again in {}", place(name)),
+            ),
+            TicketError::TicketsOff(name) => (
+                format!("Tickets are off for {name}"),
+                format!("Switch them on in {}", place(name)),
+            ),
+            other => ("Ticket".to_owned(), other.to_string()),
         }
     }
 }
@@ -326,7 +369,118 @@ pub fn routes_by_last_used(registry: &Registry, connectors: &Connectors) -> bool
     routes(&trackers(registry, connectors))
 }
 
+/// The accounts a command may use (#748, spec 382 AC-3a): `connectors` with every account whose
+/// sign-in is gone (`signed_out`, by account id) switched off, so it takes no ticket.
+pub fn signed_in(connectors: &Connectors, signed_out: &dyn Fn(&str) -> bool) -> Connectors {
+    let mut ready = connectors.clone();
+    for account in &mut ready.accounts {
+        if signed_out(&account.id()) {
+            account.enabled = false;
+        }
+    }
+    ready
+}
+
+/// The connectors whose presets can take a ticket, named in `words` as whole words.
+fn trackers_said<'a>(registry: &'a Registry, words: &str) -> Vec<(&'a Connector, &'a Action)> {
+    let heard: Vec<&str> = words.split_whitespace().collect();
+    registry
+        .connectors()
+        .iter()
+        .filter_map(|c| tracker_action(c).map(|a| (c, a)))
+        .filter(|(c, _)| said_in(&heard, &c.name) || said_in(&heard, &c.id))
+        .collect()
+}
+
+/// Why a ticket said in `words` cannot go where the words send it (#748): they name a tracker
+/// (as "in Linear") that takes no ticket from the accounts in `ready`, and name no tracker or
+/// destination that does. `all` is the config's accounts, `ready` those [`signed_in`] keeps:
+/// an account of that tracker that is on and switched on for tickets but not in `ready` needs
+/// its sign-in, one that is on but switched off for tickets has them off, otherwise the
+/// tracker is not connected. `None` when the words name no such tracker; the plan then goes
+/// on as before.
+pub fn unready_tracker(
+    registry: &Registry,
+    all: &Connectors,
+    ready: &Connectors,
+    words: &str,
+) -> Option<TicketError> {
+    let usable = trackers(registry, ready);
+    let heard: Vec<&str> = words.split_whitespace().collect();
+    let said = trackers_said(registry, words);
+    let usable_said = said
+        .iter()
+        .any(|(c, _)| usable.iter().any(|t| t.connector.id == c.id));
+    let place_said = usable.iter().any(|t| {
+        places(*t)
+            .iter()
+            .flat_map(|p| p.exact.iter().chain(&p.loose))
+            .any(|name| said_in(&heard, name))
+    });
+    if usable_said || place_said {
+        return None;
+    }
+    let (connector, action) = said.into_iter().next()?;
+    let on: Vec<&AccountEntry> = all
+        .accounts
+        .iter()
+        .filter(|a| a.enabled && a.connector == connector.id)
+        .collect();
+    let switched = |a: &&AccountEntry| {
+        action
+            .needs
+            .as_ref()
+            .is_none_or(|needs| features_on(connector, a).contains(needs))
+    };
+    let name = connector.name.clone();
+    if on.iter().any(switched) {
+        return Some(TicketError::SignInAgain(name));
+    }
+    if on.is_empty() {
+        Some(TicketError::NotConnected(name))
+    } else {
+        Some(TicketError::TicketsOff(name))
+    }
+}
+
+/// The plan for a `create_ticket` call made from `words` (#748): refused first when the words
+/// name a tracker that cannot take it ([`unready_tracker`]), otherwise [`plan_with`] on the
+/// accounts in `ready`. Nothing is sent.
+pub fn plan_said(
+    args: &Value,
+    registry: &Registry,
+    all: &Connectors,
+    ready: &Connectors,
+    last_used: Option<&str>,
+    words: &str,
+) -> Result<TicketPlan, TicketError> {
+    if let Some(why) = unready_tracker(registry, all, ready, words) {
+        return Err(why);
+    }
+    plan_with(args, registry, ready, last_used, Some(words))
+}
+
 impl ToolRegistry {
+    /// [`ToolRegistry::with_tickets`] for a command said as `words` (#748): with no tracker
+    /// account ready but a tracker named in the words, `create_ticket` is offered anyway, so the
+    /// router can read the words as a ticket and its plan says why none can be made, rather
+    /// than the words ending as a to-do. Never sends anything: [`plan_said`] refuses it.
+    pub fn with_tickets_said(
+        self,
+        registry: &Registry,
+        ready: &Connectors,
+        words: &str,
+    ) -> ToolRegistry {
+        if !trackers(registry, ready).is_empty() || trackers_said(registry, words).is_empty() {
+            return self.with_tickets(registry, ready);
+        }
+        self.with_built_in_outside(
+            CREATE_TICKET,
+            "Create a ticket (an issue) in the user's tracker.",
+            repository_schema(),
+        )
+    }
+
     /// Adds `create_ticket` when a tracker account is connected and on (R-13: an outside tool).
     pub fn with_tickets(self, registry: &Registry, connectors: &Connectors) -> ToolRegistry {
         let all = trackers(registry, connectors);
