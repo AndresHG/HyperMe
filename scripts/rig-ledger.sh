@@ -332,6 +332,9 @@ def read_tap(path, runner, where, res):
         if status == "passed" and (not case or case.startswith("#")):
             status = "skipped"  # `ok`, `ok # SKIP`: a case with no name proves nothing
         case = case or "(no name)"
+        if "::" in case:  # `::` separates a name's parts: in a case it could pose as another test
+            res.add(prefix + "::(script)", runner, "failed", f"{where}, a case name holds '::'")
+            continue
         if case in seen:  # a name printed twice: which line a tag means is unknown
             res.add(prefix + "::" + case, runner, "failed", f"{where}, the case is printed twice in this report")
             continue
@@ -416,8 +419,10 @@ def verdict(name, res, quar):
 
 
 def matches(name, res):
-    if name.endswith("::*") or name.endswith(".sh"):
-        stem = name[:-3] if name.endswith("::*") else name
+    if name.endswith(".sh"):  # a shell test script: its own cases only, named from its path
+        return [t for t in res.tests if t.startswith(name + "::")], True
+    if name.endswith("::*"):
+        stem = name[:-3]
         return [t for t in res.tests if ("::" + t).find("::" + stem + "::") >= 0], True
     return [t for t in res.tests if t == name or t.endswith("::" + name)], False
 
@@ -431,6 +436,12 @@ def check_line(name, res, quar):
     worst, ev = "passed", []
     for t in sorted(found):
         st, e = verdict(t, res, quar)
+        if st == "passed" and ".sh::" in t:
+            # A shell script that failed on a runner, even before printing this case, did not
+            # pass it there: its `(script)` entry counts against each of its cases.
+            script = t[:t.index(".sh::") + 3] + "::(script)"
+            if script != t and any(r[1] == "failed" for r in res.tests.get(script, [])):
+                st, e = "failed", verdict(script, res, quar)[1]
         if st != "passed":
             ev.append(f"{t}: {st} ({e})")
             worst = "failed" if st == "failed" or worst == "failed" else "not run"

@@ -215,6 +215,12 @@ cat > "$R/linux/scripts__test-nospace.sh.tap" << 'EOF'
 ok a#SKIP
 # exit 0
 EOF
+# A case of another script whose name poses as a case of a script that never ran.
+cat > "$R/linux/scripts__test-other.sh.tap" << 'EOF'
+# scripts/test-other.sh
+ok x::scripts/test-never.sh::y
+# exit 0
+EOF
 cat > "$R/linux/scripts__test-twice.sh.tap" << 'EOF'
 # scripts/test-twice.sh
 ok same case
@@ -339,6 +345,9 @@ cat > "$work/repo/specs/1-demo/spec.md" << 'EOF'
 - **AC-41** Two runs written into one TAP file. `[check: scripts/test-tworuns.sh]`
 - **AC-42** A script that failed on one runner without printing a case. `[check: scripts/test-silent.sh]`
 - **AC-43** A TAP directive with no space before it. `[check: scripts/test-nospace.sh]`
+- **AC-44** A script that never ran, posed for by another's case. `[check: scripts/test-never.sh]`
+- **AC-45** One case of it. `[check: scripts/test-never.sh::y]`
+- **AC-46** A case that passed on linux, of a script that failed on macos before printing it. `[check: scripts/test-silent.sh::a]`
 - **AC-39** A page report written with --update-snapshots. `[check: updated::looks right]`
 - **AC-3.1** A sub-numbered bullet is not read as AC-3. `[needs a person: P3]`
 - **AC-32** An integration test under build/<crate>/ (newer cargo). `[check: hyperme_demo::budgets::numbers_match_the_table]`
@@ -402,6 +411,9 @@ expect "AC-19 a TAP case printed twice is failed" "$out" AC-40 "failed"
 expect "AC-19 two runs written into one TAP file are failed" "$out" AC-41 "failed"
 expect "AC-19 a script that failed on one runner without a case is failed" "$out" AC-42 "failed"
 expect "AC-19 a TAP directive with no space before it is not passed" "$out" AC-43 "not run"
+expect "AC-19 another script's case never stands in for a script" "$out" AC-44 "not run"
+expect "AC-19 another script's case never stands in for one case" "$out" AC-45 "not run"
+expect "AC-19 a case of a script that failed on another runner is failed" "$out" AC-46 "failed"
 if [ "$(grep -c '^AC-3 ' "$out")" -eq 1 ]; then ok "AC-19 AC-3.1 is not read as AC-3"; else not_ok "AC-19 AC-3.1 is not read as AC-3"; fi
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
 
