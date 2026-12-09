@@ -426,7 +426,7 @@ expect "AC-19 another script's case never stands in for a script" "$out" AC-44 "
 expect "AC-19 another script's case never stands in for one case" "$out" AC-45 "not run"
 expect "AC-19 a case of a script that failed on another runner is failed" "$out" AC-46 "failed"
 expect "AC-19 a live check that passed on one runner, where the job crashed on another, is failed" "$out" AC-17 "failed"
-expect "AC-19 a report header holding '::' is not read" "$out" AC-47 "not run"
+expect "AC-19 a report header holding a double colon is not read" "$out" AC-47 "not run"
 if [ "$(grep -c '^AC-3 ' "$out")" -eq 1 ]; then ok "AC-19 AC-3.1 is not read as AC-3"; else not_ok "AC-19 AC-3.1 is not read as AC-3"; fi
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
 
