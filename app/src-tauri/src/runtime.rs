@@ -978,6 +978,21 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 if let Some((step, card)) = pending {
                     begin_command(&app, step, card);
                 }
+                // Issue 692, AC-6: as the notice below, after the closing pill has been read,
+                // and never over the sheet, a card or the next dictation (review of PR 762).
+                if let Some(card) = crate::permission_notice::take_due() {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1600)).await;
+                        let waits = {
+                            let shared = lock(&app);
+                            pill::notice_waits(shared.busy, shared.view.as_ref().map(|v| v.kind))
+                        };
+                        if !waits {
+                            crate::permission_notice::mac::rise(&app, card);
+                        }
+                    });
+                }
                 // R-28: the notice waits until the "Pasted · via" pill has been read.
                 if let Some(card) = lock(&app).fallback_notice.take() {
                     let app = app.clone();
@@ -1008,6 +1023,9 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             let _ = shared.menu.retry.set_enabled(*retry);
         }
         if matches!(status, Status::Done { .. } | Status::Copied { .. }) {
+            // Issue 692, AC-6: without Accessibility macOS dropped the paste silently; the card
+            // says why once the panel is free (below, at Idle).
+            crate::permission_notice::dictation_ended();
             set_status(&app, "Ready");
             let _ = lock(&app).menu.retry.set_enabled(false);
         }
@@ -1369,6 +1387,40 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
     if show_card_as(app, card, false, false, Some(own), |_| true, || {}) != CardFate::Shown {
         own_left(app, Some(&mark));
     }
+}
+
+/// Issue 692: the card that rose on its own under `key` (`pill::OwnCard::alert`) leaves the
+/// screen if it is still there, and is dropped if it is held behind the sheet.
+pub fn withdraw_own_card(app: &AppHandle, key: &str) {
+    let key = format!("card:{key}");
+    lock(app).held.retain(|(_, own)| own.key != key);
+    // One lock decides and empties the panel, so it can never close a card that took its place
+    // (review of PR 762).
+    let _ = hide_when(app, |shared| {
+        shared.own.as_ref().is_some_and(|own| own.key == key)
+    });
+}
+
+/// Issue 692: the card that rose on its own under `key` is replaced by `card` while it is on
+/// screen or held; otherwise nothing shows.
+pub fn replace_own_card(app: &AppHandle, key: &str, card: pill::Card) {
+    let key = format!("card:{key}");
+    {
+        let mut shared = lock(app);
+        if let Some(held) = shared.held.iter_mut().find(|(_, own)| own.key == key) {
+            held.0 = card;
+            return;
+        }
+    }
+    show_card_as(
+        app,
+        card,
+        true,
+        false,
+        None,
+        |shared| shared.own.as_ref().is_some_and(|own| own.key == key),
+        || {},
+    );
 }
 
 /// What became of a card.

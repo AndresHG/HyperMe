@@ -201,6 +201,8 @@ struct KeysView {
 struct SetupView {
     accessibility: bool,
     input_monitoring: bool,
+    /// macOS said denied or restricted (issue 692); never asked is not blocked.
+    microphone_blocked: bool,
     /// The terminal that holds the permissions while HyperMe runs as a bare binary.
     host_app: Option<String>,
 }
@@ -374,7 +376,14 @@ pub fn settings_view(app: AppHandle) -> View {
         config_path: path.display().to_string(),
         setup: SetupView {
             accessibility: permissions::accessibility(),
-            input_monitoring: crate::walkthrough::input_monitoring(),
+            // Issue 692: no "Allowed" while the launch check found the key cannot reach HyperMe.
+            input_monitoring: crate::walkthrough::input_monitoring()
+                && !crate::permission_notice::missing_now()
+                    .has(crate::permission_notice::Permission::InputMonitoring),
+            microphone_blocked: matches!(
+                permissions::microphone(),
+                permissions::MicrophoneAccess::Denied | permissions::MicrophoneAccess::Restricted
+            ),
             host_app: permissions::host_app(),
         },
         version: env!("CARGO_PKG_VERSION"),

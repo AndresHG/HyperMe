@@ -10,6 +10,8 @@
   const s = useSettings();
   const v = $derived(s.view);
   const host = $derived(v?.setup.host_app);
+  // Issue 692: a permission dictation needs is off, for HyperMe.app (a terminal has its own note).
+  const off = $derived(v && !host ? [!v.setup.accessibility, !v.setup.input_monitoring, v.setup.microphone_blocked].filter(Boolean).length : 0);
 </script>
 
 <section id="setup" class:on>
@@ -18,6 +20,18 @@
   <p class="lead" id="host-note">
     {host ? `HyperMe is running from ${host}, so macOS lists ${host} instead of HyperMe: turn ${host} on, then quit it (⌘Q) and open it again.` : ''}
   </p>
+  {#if off}
+    <!-- The walkthrough's own hint (onboarding/Permissions.svelte): after an update that changed
+         the signer, the old entry holds the switch. -->
+    <div class="ui-callout callout" id="reopen-row">
+      <span>
+        <b>Switched {off > 1 ? 'them' : 'it'} on already?</b> macOS sometimes passes a permission on only after a restart.
+        Still not allowed after that? An older copy of HyperMe holds the switch: in System Settings, select HyperMe in
+        the list, remove it with −, then reopen HyperMe and turn it on again.
+      </span>
+      <button id="reopen" onclick={() => commands.appRestart()}>Reopen HyperMe</button>
+    </div>
+  {/if}
   <div class="row" data-words="accessibility paste permission">
     <div class="what">Accessibility<small>Needed to paste at the cursor.</small></div>
     <span><StateMark mark={v && mark(v.setup.accessibility, 'Allowed', 'Not allowed')} /> <button onclick={() => commands.settingsOpen('request-accessibility')}>Allow</button> <button onclick={() => commands.settingsOpen('accessibility')}>Open</button></span>
@@ -27,8 +41,8 @@
     <span><StateMark mark={v && mark(v.setup.input_monitoring, 'Allowed', 'Not allowed')} /> <button onclick={() => commands.settingsOpen('request-input-monitoring')}>Allow</button> <button onclick={() => commands.settingsOpen('input-monitoring')}>Open</button></span>
   </div>
   <div class="row" data-words="microphone permission">
-    <div class="what">Microphone<small>macOS asks the first time you dictate.</small></div>
-    <button onclick={() => commands.settingsOpen('microphone')}>Open</button>
+    <div class="what">Microphone<small>{v?.setup.microphone_blocked ? 'Turned off for HyperMe in System Settings.' : 'macOS asks the first time you dictate.'}</small></div>
+    <span>{#if v?.setup.microphone_blocked}<StateMark mark={mark(false, 'Allowed', 'Not allowed')} />{/if} <button onclick={() => commands.settingsOpen('microphone')}>Open</button></span>
   </div>
   <div class="row" data-words="speech key speechmatics">
     <div class="what">Speech key<small>{v?.config?.speech_provider ?? ''}</small></div>
@@ -61,3 +75,7 @@
     <ConnectorRows rows={s.connectors?.setup ?? []} words="connector account setup" onpick={(r) => commands.connectorsOpenLink(r.link).catch(s.fail)} />
   </div>
 </section>
+
+<style>
+  .callout { margin: 0 0 var(--space-4); }
+</style>

@@ -2873,6 +2873,8 @@ export type SetupView = SetupView_Serialize | SetupView_Deserialize;
 export type SetupView_Deserialize = {
 	accessibility: boolean,
 	input_monitoring: boolean,
+	/**  macOS said denied or restricted (issue 692); never asked is not blocked. */
+	microphone_blocked: boolean,
 	/**  The terminal that holds the permissions while HyperMe runs as a bare binary. */
 	host_app?: string | null,
 };
@@ -2880,6 +2882,8 @@ export type SetupView_Deserialize = {
 export type SetupView_Serialize = {
 	accessibility: boolean,
 	input_monitoring: boolean,
+	/**  macOS said denied or restricted (issue 692); never asked is not blocked. */
+	microphone_blocked: boolean,
 	/**  The terminal that holds the permissions while HyperMe runs as a bare binary. */
 	host_app: string | null,
 };

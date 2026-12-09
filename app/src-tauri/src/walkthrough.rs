@@ -46,11 +46,12 @@ fn at_launch(app: &AppHandle) -> AtLaunch {
 
 /// Opens the walkthrough at launch when something it sets up is missing, or on the screen it
 /// was on when HyperMe quit before Done. A test copy opens it only with `HYPERME_WALKTHROUGH`.
-pub fn open_if_needed(app: &AppHandle) {
+/// Returns whether it opened.
+pub fn open_if_needed(app: &AppHandle) -> bool {
     app.manage(MicTest::default());
     // scripts/measure-idle.sh sets this so a baseline measures the idle app, not the walkthrough.
     if std::env::var_os("HYPERME_NO_WALKTHROUGH").is_some() {
-        return;
+        return false;
     }
     let step = onboarding::launch_step(
         resume_step(app),
@@ -61,6 +62,7 @@ pub fn open_if_needed(app: &AppHandle) {
     if let Some(step) = step {
         open(app, step);
     }
+    step.is_some()
 }
 
 /// The app was opened again while running: the walkthrough while setup is unfinished, on the
