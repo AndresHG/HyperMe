@@ -219,7 +219,10 @@ A closed list. A criterion with none of these codes is a machine's job.
 his Mac to hold a budget of 100 MB or a difference of 1 MB. Such a run is a script on a test copy
 that opens no window (`scripts/measure-idle.sh`), in a slot the coordinator already manages. The
 probe measures how much two identical runs differ on a runner; if that is under 1 MB, the
-before-and-after checks move from M to layer 6.
+before-and-after checks move from M to layer 6. The probe measured 0.36 MB between idle runs of
+a debug build's main process only (`docs/results/2026-12-09-rig-probe.md`); that is not yet the
+measure this rule asks for, so the checks stay M until slice 8 measures the release rig build
+with WebKit's helpers.
 
 ### Past acceptance criteria that needed a person
 
@@ -729,20 +732,26 @@ The repository is public. GitHub's standard hosted runners are free and unlimite
 repositories, Mac included
 ([billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions),
 [prices](https://docs.github.com/en/billing/reference/actions-runner-pricing), read 8 December
-2026). Larger Mac runners are never free; the rig does not use one.
+2026 and again on 9 December 2026 by the probe, whose runs GitHub's timing report shows with 0
+billable minutes). Larger Mac runners (labels ending in `-large` or `-xlarge`) are never free;
+the rig does not use one.
 
 | Item | Runner minutes | Cost now (public) | If the repository were private (0.062 USD per minute) |
 | --- | --- | --- | --- |
 | Layers 1 to 3 | inside today's jobs | 0 | 0 extra |
 | Layer 4 on the Mac, per pull request that touches pages or the bubble | 6 to 10 | 0 | 0.37 to 0.62 USD |
-| Layer 5, per pull request that touches the app or pages | 12 to 20 cold, 5 to 8 warm | 0 | 0.31 to 1.24 USD |
+| Layer 5, per pull request that touches the app or pages | about 10 cold, 5 warm (measured by the probe: the debug build with the driver's plugins took 5.2 minutes cold and 2.0 warm, the whole job 9.9 and 5.2) | 0 | 0.31 to 0.62 USD |
 | Layer 6, per night | 25 to 35 | 0 | 1.55 to 2.17 USD; about 47 to 65 USD a month |
 | Layer 7 | none | 0 | 0 |
-| The probe, once | about 30 | 0 | about 1.90 USD |
+| The probe, once | measured: 7.4 to 12.2 per run (two Mac jobs), 3 runs and one job re-run | 0 | 0.46 to 0.76 USD a run |
 | Slice 0, the headset measurement, once | none | 0; about 15 minutes of the owner's headset | the same |
 | Slice 1b on his samples, per run | none | a few US cents of speech recognition on his key | the same |
 
-All runner minutes are estimates; each slice writes the measured number to `docs/results/`.
+Runner minutes are estimates except where marked measured; each slice writes the measured
+number to `docs/results/` (the probe's are in `docs/results/2026-12-09-rig-probe.md`). Queue time
+is extra and not ours to bound: the probe's Mac jobs waited 2.5 to 10 minutes, and one was
+cancelled by GitHub after 20 minutes in the queue under a notice of capacity limits on macOS
+arm64.
 Nothing is bought. Free minutes are not free time: Mac jobs queue when several run at once, so
 layers 4 and 5 run beside the existing Mac job, not after it, and only on pull requests that
 touch what they check. The live job still waits for the owner's yes (R-29): it is a nightly job

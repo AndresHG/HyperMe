@@ -171,9 +171,13 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   ([how we build](../research/2026-12-08-how-we-build.md), section 8.1, answer 7).
 - Whether a session offers the four gates by name is untried: the sessions that reviewed
   pull request 676 did not, and read the gate's file instead.
-- Unverified, to settle by trying: whether an end-to-end driver handles several windows and the
-  panel, whether a test build inherits a hosted runner's permissions, whether hotkeys work
-  there ([how we build](../research/2026-12-08-how-we-build.md), section 4).
+- Settled by the probe of a hosted Mac runner (spec 671 slice 5, [#756](https://github.com/AndresHG/hyperme/issues/756);
+  [results](../results/2026-12-09-rig-probe.md)): a test build started from the job's shell
+  inherits the runner's grants (posted input, Accessibility, the hotkey's tap, window capture,
+  a virtual microphone); a bundle started with `open` gets none unless they are written into
+  TCC's databases first; the end-to-end driver reaches Home, Settings and the pill panel. Still
+  open: whether idle memory on a runner is steady enough to hold a before-and-after check
+  (one debug measurement, main process only, said under 1 MB).
 - The ledger reads only reports someone put in `target/rig-reports/`: CI does not yet upload
   its test reports (nextest JUnit, the Playwright JSON, the shell scripts' output), so on CI
   results it has nothing to read until it does. CI tests a pull request's merge commit, so its

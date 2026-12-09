@@ -9,11 +9,6 @@ name: Rig probe
 
 on:
   workflow_dispatch:
-  # TEMPORARY, for the evidence before merge (a workflow not yet on master cannot be started by
-  # hand). Removed before the pull request's last commit.
-  push:
-    branches: [rig/756-runner-probe]
-    paths: [.github/workflows/rig-probe.yml, "rig/probe/**"]
 
 permissions:
   contents: read
