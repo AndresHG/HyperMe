@@ -99,7 +99,49 @@ for args in "--rounds" "--rounds 1 --taps 1 $installed $fake" "--rounds 1 --taps
     echo "FAIL: '$args' gave exit status $status, not 2" >&2; failures=$((failures + 1))
   fi
 done
-rm -rf "$(dirname "$fake")"
+
+# The path is resolved (symlinks and `..`) before it is judged, so a way round to the installed
+# binary is refused (PR 773's verification). `--admit` resolves and judges and launches nothing,
+# so its cases may point at a real binary outside the test places (`/bin/sh`).
+tdir=$(dirname "$fake")
+ln -s /bin/sh "$tdir/shell"
+admitted() {
+  out=$(sh "$root/scripts/keydown-turns.sh" --admit "$1" 2>/dev/null) || out="(failed)"
+  if [ "$out" != "$2" ]; then
+    echo "FAIL: --admit $1 gave '$out', not '$2'" >&2; failures=$((failures + 1))
+  fi
+}
+admitted "$tdir/shell" refused
+admitted "$tdir/../../../../../../../../bin/sh" refused
+admitted /private/tmp/../../bin/sh refused
+admitted /tmp/../bin/sh refused
+admitted target/../../../../../../../../bin/sh refused
+admitted "$tdir/not-there" refused
+admitted "$fake" "$(cd -P "$tdir" && pwd)/hyperme"
+# The same ways round through a whole run. Their targets do not exist, so even with the check
+# gone the run stops at "no app" (exit 1) before any launch, and the test fails.
+ln -s /Applications/NotHere.app/Contents/MacOS/hyperme "$tdir/installed"
+for app in "$tdir/installed" "/private/tmp/../../Applications/NotHere.app/Contents/MacOS/hyperme" \
+  "$tdir/../../../../../../../../Applications/NotHere.app/Contents/MacOS/hyperme" \
+  "target/../../../../../../../../Applications/NotHere.app/Contents/MacOS/hyperme"; do
+  status=0
+  sh "$root/scripts/keydown-turns.sh" --rounds 1 --taps 1 "$app" "$fake" >/dev/null 2>&1 || status=$?
+  if [ "$status" -ne 2 ]; then
+    echo "FAIL: '$app' gave exit status $status, not 2" >&2; failures=$((failures + 1))
+  fi
+done
+
+# The path rule alone (`--judge`, no resolving, nothing launched), as the app's
+# `install::is_test_copy` judges it; app/src-tauri/src/test_copy_rule_tests.rs runs the same table
+# through both.
+while read -r path verdict; do
+  case "$path" in "" | "#"*) continue ;; esac
+  got=$(sh "$root/scripts/keydown-turns.sh" --judge "$path")
+  if [ "$got" != "$verdict" ]; then
+    echo "FAIL: --judge $path gave '$got', not '$verdict'" >&2; failures=$((failures + 1))
+  fi
+done <"$root/scripts/test-copy-paths.txt"
+rm -rf "$tdir"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures keydown-turns checks failed" >&2

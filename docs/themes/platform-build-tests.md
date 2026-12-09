@@ -120,7 +120,11 @@ been told first; he clicks Allow, not Always Allow, and no session clicks it (ow
 sitting, 8 December 2026). A test copy that updates itself and restarts can close his installed
 copy, because both share one bundle id: see the trap of
 [#750](https://github.com/AndresHG/hyperme/issues/750) in
-[mail-calendar-connectors.md](mail-calendar-connectors.md).
+[mail-calendar-connectors.md](mail-calendar-connectors.md). Whether a copy is a test copy is judged from its path
+(`install::is_test_copy`). On macOS that is the path as launched, so a symlink or a `..` path can
+change the verdict ([#788](https://github.com/AndresHG/hyperme/issues/788)). A script that starts
+copies resolves the path first and launches the resolved one, as `scripts/keydown-turns.sh` does;
+`scripts/test-copy-paths.txt` holds the table both rules are tested on.
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.

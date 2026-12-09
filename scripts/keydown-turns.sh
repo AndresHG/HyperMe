@@ -17,11 +17,58 @@
 # and opens no window. The owner's installed HyperMe keeps running; it is never quit by name.
 set -eu
 
+# Whether the app at this path counts itself a test copy, by the same places as the app's own
+# `install::is_test_copy` (app/src-tauri/src/install.rs): a Cargo `target` folder, `/tmp`, or
+# the per-user temporary folder `/var/folders/<x>/<y>/T/<child>` unless `<child>` is
+# `AppTranslocation` (an installed app Gatekeeper moved). A shell script cannot call the Rust
+# function, so the rule is written here again, stricter in one way: a bare binary elsewhere,
+# which the app also counts, is refused. scripts/test-copy-paths.txt holds the table both are
+# tested on (app/src-tauri/src/test_copy_rule_tests.rs), so the two stay in step.
+test_copy() {
+  case "$1" in
+    */target/* | target/* | /tmp/* | /private/tmp/*) return 0 ;;
+  esac
+  rest=${1#/private}
+  case "$rest" in
+    /var/folders/*) rest=${rest#/var/folders/} ;;
+    *) return 1 ;;
+  esac
+  saved=$IFS
+  IFS=/
+  set -f
+  # shellcheck disable=SC2086
+  set -- $rest
+  set +f
+  IFS=$saved
+  [ $# -ge 4 ] && [ "$3" = T ] && [ "$4" != AppTranslocation ]
+}
+# The fully resolved path of a test copy (symlinks and `..` followed, so no way round leads to
+# the installed binary), or a failure: not resolvable, not there, or not a test copy. The run
+# launches the resolved path, so the app judges itself by the path judged here.
+admit() {
+  command -v realpath >/dev/null 2>&1 || return 1
+  resolved=$(realpath "$1" 2>/dev/null) || return 1
+  [ -e "$resolved" ] && test_copy "$resolved" || return 1
+  printf '%s\n' "$resolved"
+}
+
 rounds=3
 taps=20
 taps_given=""
 out=""
 report_only=""
+# Two modes that launch nothing, for tests: the path rule alone, and the whole admission.
+case "${1:-}" in
+  --judge | --admit)
+    [ $# -eq 2 ] || { echo "$1 takes one path." >&2; exit 2; }
+    if [ "$1" = --judge ]; then
+      if test_copy "$2"; then echo test-copy; else echo installed; fi
+    else
+      admit "$2" || echo refused
+    fi
+    exit 0
+    ;;
+esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --rounds | --taps | --out | --report)
@@ -102,33 +149,14 @@ fi
 [ $# -eq 2 ] || { echo "usage: scripts/keydown-turns.sh [--rounds N] [--taps N] [--out FILE] BEFORE_APP AFTER_APP" >&2; exit 2; }
 before=$1
 after=$2
-# Whether the app at this path counts itself a test copy, by the same places as the app's own
-# `install::is_test_copy` (app/src-tauri/src/install.rs): a Cargo `target` folder, `/tmp`, or
-# the per-user temporary folder `/var/folders/<x>/<y>/T/<child>` unless `<child>` is
-# `AppTranslocation` (an installed app Gatekeeper moved). A shell script cannot call the Rust
-# function, so the rule is written here again, stricter in one way: a bare binary elsewhere,
-# which the app also counts, is refused.
-test_copy() {
-  case "$1" in
-    */target/* | target/* | /tmp/* | /private/tmp/*) return 0 ;;
-  esac
-  rest=${1#/private}
-  case "$rest" in
-    /var/folders/*) rest=${rest#/var/folders/} ;;
-    *) return 1 ;;
-  esac
-  saved=$IFS
-  IFS=/
-  set -f
-  # shellcheck disable=SC2086
-  set -- $rest
-  set +f
-  IFS=$saved
-  [ $# -ge 4 ] && [ "$3" = T ] && [ "$4" != AppTranslocation ]
+# Never the installed app, which would run on the owner's own data beside his running copy.
+refuse() {
+  echo "$1 does not resolve to a test copy: give a build under target/ or a temporary folder." >&2
+  exit 2
 }
+before=$(admit "$before") || refuse "$before"
+after=$(admit "$after") || refuse "$after"
 for app in "$before" "$after"; do
-  # Never the installed app, which would run on the owner's own data beside his running copy.
-  test_copy "$app" || { echo "$app is not a test copy: give a build under target/ or a temporary folder." >&2; exit 2; }
   [ -x "$app" ] || { echo "No app at $app: build it with 'cargo build --release -p hyperme-app --features custom-protocol'." >&2; exit 1; }
 done
 
