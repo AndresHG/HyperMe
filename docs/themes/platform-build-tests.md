@@ -168,6 +168,12 @@ session for most of an hour. Wait on checks with `gh pr checks <n> --watch --int
 a shorter interval and never a loop of `gh` calls; read the limit with `gh api rate_limit` when
 a call fails with 403.
 
+**Merging a pull request that adds or changes a workflow file needs the `workflow` scope** on
+the `gh` token. Without it the merge is refused, first as "the base branch policy prohibits
+the merge" and then, plainly, as a missing `workflow` scope (PR 767, 9 December 2026). The
+owner added the scope that day (`gh auth refresh -h github.com -s workflow`, his own step). A
+refused merge is read, never forced: no `--admin`.
+
 **Idle memory** is the footprint of every HyperMe process, the app and its WebKit helpers,
 measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
 pid leaves the helpers out; say so if you quote one.
