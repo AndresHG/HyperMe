@@ -376,6 +376,10 @@ pub fn retry_update(status: &Status) -> Option<RetryUpdate> {
 
 /// #375 (owner, 7 December 2026): Quit asks first only while Home is open with a changed
 /// ground-truth correction; otherwise it ends at once, with no round trip to the page (AC-1).
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "used by the macOS app only")
+)]
 pub fn quit_asks(home_open: bool, correction_changed: bool) -> bool {
     home_open && correction_changed
 }
@@ -433,7 +437,7 @@ mod window {
 
     type State = Mutex<HomeState>;
 
-    fn state(app: &AppHandle) -> std::sync::MutexGuard<'_, HomeState> {
+    fn state<R: tauri::Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, HomeState> {
         app.state::<State>()
             .inner()
             .lock()
@@ -590,9 +594,7 @@ mod window {
     /// hidden or minimised. Only the app's own Quit and Restart come here: the system's quit at
     /// shutdown or logout never asks (AC-9).
     pub fn end(app: &AppHandle, how: End) {
-        let window = app.get_webview_window(HOME);
-        let changed = state(app).correction_changed;
-        let (true, Some(window)) = (super::quit_asks(window.is_some(), changed), window) else {
+        let (true, Some(window)) = (must_ask(app), app.get_webview_window(HOME)) else {
             finish(app, how);
             return;
         };
@@ -603,6 +605,18 @@ mod window {
         let _ = events::HomeQuit(how).emit_to(app, HOME);
     }
 
+    /// #375, #634 AC-3: whether Quit or Restart asks History first: only while Home is open
+    /// and its page last reported a changed correction.
+    fn must_ask<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+        let open = app.get_webview_window(HOME).is_some();
+        super::quit_asks(open, state(app).correction_changed)
+    }
+
+    /// The correction went with the page: Quit no longer asks for it.
+    fn draft_gone<R: tauri::Runtime>(app: &AppHandle<R>) {
+        state(app).correction_changed = false;
+    }
+
     fn finish(app: &AppHandle, how: End) {
         match how {
             End::Quit => app.exit(0),
@@ -611,10 +625,12 @@ mod window {
     }
 
     /// #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
-    /// decides without asking it.
-    #[tauri::command(async)]
+    /// decides without asking it. Synchronous, so the reports land in the order sent (#634):
+    /// an async command could set "unchanged" after a later "changed", and Quit would not ask.
+    // Generic over the runtime only so a test drives it through Tauri's IPC.
+    #[tauri::command]
     #[specta::specta]
-    pub fn home_draft_changed(app: AppHandle, changed: bool) {
+    pub fn home_draft_changed<R: tauri::Runtime>(app: AppHandle<R>, changed: bool) {
         state(&app).correction_changed = changed;
     }
 
@@ -630,8 +646,7 @@ mod window {
     /// R-2, R-3: the window and its web view are gone; the Dock icon goes too unless another
     /// window of the app is still open.
     fn closed(app: &AppHandle) {
-        // The correction went with the page.
-        state(app).correction_changed = false;
+        draft_gone(app);
         // The Settings sheet is part of Home's page and goes with it (V0.1 redesign).
         crate::settings::sheet_gone();
         // Spec 232, R-14: the Calendar's fetched range goes with the window.
@@ -1204,22 +1219,104 @@ mod window {
                 None
             );
         }
+
+        /// #634, AC-1 (review of PR 632): the page's changed and unchanged reports reach Rust in
+        /// the order it sent them, through Tauri's own IPC, so menu Quit never holds a stale
+        /// "unchanged" while the page holds a changed correction. Each report is sent without
+        /// waiting for its answer, as the page does, and has landed before the next is sent.
+        #[test]
+        fn draft_reports_land_in_the_order_sent() {
+            use tauri::ipc::{CallbackFn, InvokeBody};
+            use tauri::webview::InvokeRequest;
+
+            let app = tauri::test::mock_builder()
+                .invoke_handler(tauri::generate_handler![home_draft_changed])
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .unwrap();
+            app.manage(State::default());
+            // With the chrome every window keeps (tests/window_rules.rs reads every builder).
+            let page = WebviewWindowBuilder::new(&app, HOME, WebviewUrl::default())
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .build()
+                .unwrap();
+            for (n, changed) in [true, false, true, false, true]
+                .into_iter()
+                .cycle()
+                .take(40)
+                .enumerate()
+            {
+                page.clone().on_message(
+                    InvokeRequest {
+                        cmd: "home_draft_changed".into(),
+                        callback: CallbackFn(0),
+                        error: CallbackFn(1),
+                        url: "tauri://localhost".parse().unwrap(),
+                        body: InvokeBody::Json(serde_json::json!({ "changed": changed })),
+                        headers: Default::default(),
+                        invoke_key: tauri::test::INVOKE_KEY.to_owned(),
+                    },
+                    Box::new(|_, _, _, _, _| {}),
+                );
+                let held = state(app.handle()).correction_changed;
+                assert_eq!(held, changed, "report {n}");
+            }
+        }
+
+        /// #634, AC-3: Quit asks only while Home is open with a correction the page reported
+        /// changed; Home closed, a clean report, or the page going away lets it end at once.
+        /// Reports go through Tauri's IPC as the page sends them, and the decision is the one
+        /// `end` takes.
+        #[test]
+        fn quit_asks_for_a_reported_changed_correction_only() {
+            use tauri::ipc::{CallbackFn, InvokeBody};
+            use tauri::webview::InvokeRequest;
+
+            let app = tauri::test::mock_builder()
+                .invoke_handler(tauri::generate_handler![home_draft_changed])
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .unwrap();
+            app.manage(State::default());
+            // Home closed: a correction held as changed does not make Quit ask.
+            state(app.handle()).correction_changed = true;
+            assert!(!must_ask(app.handle()), "Home closed: Quit ends at once");
+            draft_gone(app.handle());
+            let page = WebviewWindowBuilder::new(&app, HOME, WebviewUrl::default())
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .build()
+                .unwrap();
+            let report = |changed: bool| {
+                page.clone().on_message(
+                    InvokeRequest {
+                        cmd: "home_draft_changed".into(),
+                        callback: CallbackFn(0),
+                        error: CallbackFn(1),
+                        url: "tauri://localhost".parse().unwrap(),
+                        body: InvokeBody::Json(serde_json::json!({ "changed": changed })),
+                        headers: Default::default(),
+                        invoke_key: tauri::test::INVOKE_KEY.to_owned(),
+                    },
+                    Box::new(|_, _, _, _, _| {}),
+                );
+            };
+            let app = app.handle();
+
+            assert!(!must_ask(app), "nothing reported yet");
+            report(true);
+            assert!(must_ask(app), "changed: Quit asks");
+            report(false);
+            assert!(!must_ask(app), "unchanged again: Quit ends at once");
+            report(true);
+            draft_gone(app);
+            assert!(!must_ask(app), "the page went with Home: clean again");
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// #375, AC-1, AC-2: Quit asks only while Home is open with a changed correction; with none,
-    /// or with Home closed (the correction goes with the page), it ends at once.
-    #[test]
-    fn quit_asks_only_for_a_changed_correction_in_an_open_home() {
-        assert!(quit_asks(true, true));
-        assert!(!quit_asks(true, false));
-        assert!(!quit_asks(false, false));
-        assert!(!quit_asks(false, true));
-    }
 
     /// AC-4 (R-5, R-21): Home, Chat, History, Commands, Dictionary once a dictionary exists,
     /// Insights and Calendar, in order, with their keys; every view is a sidebar item (spec 271,

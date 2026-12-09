@@ -72,7 +72,8 @@ export const commands = {
 	homeSaveAudio: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_save_audio", { id }, options),
 	/**
 	 *  #375, AC-1: the page says whenever its correction becomes changed or unchanged, so Quit
-	 *  decides without asking it.
+	 *  decides without asking it. Synchronous, so the reports land in the order sent (#634):
+	 *  an async command could set "unchanged" after a later "changed", and Quit would not ask.
 	 */
 	homeDraftChanged: (changed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_draft_changed", { changed }, options),
 	/**

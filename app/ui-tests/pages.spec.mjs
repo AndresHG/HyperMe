@@ -850,6 +850,9 @@ test('history-correct-quit-save-pending', async ({ page }) => {
   await editor.fill('Send the weekly update to the team.');
   await editor.press('Meta+Enter');
   await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  // #634, AC-2: the question waits for the save's answer, and asks only once it failed.
+  await page.waitForTimeout(200);
+  await expect(ask).toHaveCount(0);
   await page.evaluate(() => window.__saveFails());
   await expect(ask).toBeVisible();
   expect(await quits()).toBe(1);
