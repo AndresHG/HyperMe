@@ -1,0 +1,43 @@
+# The sittings ledger: bugs the owner found against bugs caught before him
+
+A measure promised to the owner from 0.3.1 on, brought to him at the end of each version: how
+many bugs he found in a sitting, against how many were caught before reaching him. A sitting
+where he finds a bug is a failure of the process, not a normal step: each one is counted here,
+with why no check caught it and the check that was added.
+
+Numbers and issue links only, as everything in `docs/results/`.
+
+## How it is counted
+
+- **Found by the owner**: a fault he met in a sitting (a hands-on check he was asked to do) or
+  in his daily use of a published version, that is a bug in what was built. One line each.
+- **Caught before him**: a fault found after a thread called its change done and before it
+  reached him: a FIX FIRST from the clean-context review or the design pass, a "failed" from the
+  verifier on the built app, or a red run of the rig. Counted per pull request from its review
+  and verifier records. A test that fails while a thread is still writing is not counted.
+- The count starts with 0.3.1. The 0.3.0 line is the baseline, from the record of its sitting
+  ([#716](https://github.com/AndresHG/hyperme/issues/716)); what was caught before him in 0.3.0
+  was not counted.
+
+## Totals
+
+| Version | Found by the owner | Caught before him |
+| --- | --- | --- |
+| 0.3.0 (baseline) | 2 | not counted |
+| 0.3.1 | 0 | 0 |
+
+## Found by the owner
+
+| Version | What | Issue | Why no check caught it | The check added |
+| --- | --- | --- | --- | --- |
+| 0.3.0 | Today hid open undated to-dos from earlier days | [#737](https://github.com/AndresHG/hyperme/issues/737) | no test held Today against to-dos made on earlier days | the tests of PR 738 |
+| 0.3.0 | Archived mail never left: a saved sync job kept an old tool list | PR 739 | the test fake did not apply the job's tool list, so the tests passed while the live app failed | the fake applies the list; saved jobs are rebuilt from code (PR 739) |
+
+Also from that sitting, not bugs in the build but faults of the process: a step that named the
+wrong screen, and a tool that stopped in its first second on its first real run (PR 710). Both
+are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme](../themes/mail-calendar-connectors.md)).
+
+## Caught before him, 0.3.1
+
+| Pull request | Gate | What |
+| --- | --- | --- |

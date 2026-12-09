@@ -27,6 +27,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/plans/2026-11-26-phases-1-2.md`: phases 1 and 2 cut into chunks for parallel threads
 - `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
   4 December 2026: 0.2 is the default), waves of sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
+- `docs/plans/2026-12-09-v0-3-1.md`: the frozen list of 0.3.1: each item with its criteria and
+  the automatic check for each, what needs a person, and the order of work (owner, 9 December 2026)
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
   spec, the 0.3 preview switch (removed on 8 December 2026: 0.3 is the default), the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
@@ -241,7 +243,11 @@ their own coordinators; this shape applies from 0.3.1 on.
 - **Questions for the owner** are cards in one queue (`docs/DECISION_QUEUE.md`): blocking, or
   default and veto. Where the build path says to ask the owner, a thread opens a card and goes
   on with the rest; the coordinator asks him.
-- **A version** is two weeks with its list frozen on day one; what is not done is cut or moved.
+- **A version** has its list frozen on day one; what is not done is cut or moved. No dates on
+  a version or its items (owner, 9 December 2026; this replaces "two weeks").
+- **What reaches the owner is already tested** (owner, 9 December 2026): nothing is given to
+  him to try unless a machine ran that same step first and it passed. Each bug he finds in a
+  sitting is counted in `docs/results/sittings-ledger.md` and gets a check.
 
 ## The build path
 

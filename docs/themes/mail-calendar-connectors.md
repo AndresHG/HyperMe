@@ -86,7 +86,27 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   20 a run in turns, instead of giving up silently. Mail archived or deleted in Gmail then
   drops out within one sync, even on a busy inbox. The inbox pull asks for 50 threads a page.
 - **0.3.1** is the leftovers list, built under the one-coordinator structure with a frozen list,
-  before the owner's feedback list. His feedback comes after, only when he says so.
+  before the owner's feedback list. His feedback comes after, only when he says so. The list,
+  with each item's criteria and checks, is [the 0.3.1 plan](../plans/2026-12-09-v0-3-1.md).
+- 9 December 2026. Each of these is the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, quoted:
+  - **"Aprobar la lista (Recomendado)"**: the 0.3.1 list is frozen. From this theme: #745, #749,
+    #748, #703, #639, #704, #740, #577 (only AC-19's idle re-measure) and #119 (watch only).
+    #665 and #121 are out, to no milestone.
+  - **"Los 20 correos (#749)"**: asked which problem his words "Es importante, tenemos que
+    resolverlo, pero no me preocupa que sea la primera" were about. So #749 is the important
+    one, among the first. An earlier record gave those words to #745; that was a mistake in
+    relaying.
+  - On #749, typed: "No lo sé. Este es un tema que no termino de entender. Me gustaría que
+    hicieras una investigación o comprobaras. Para mí no tiene sentido que vayamos hilo a hilo
+    comprobando. Considera tú cómo habría que hacer esto y decide." So #749 starts with a short
+    investigation of why mail is confirmed thread by thread and what Gmail offers instead; then
+    the coordinator decides.
+  - On #745, typed: "No, creo que me refería a que era importante otra cosa. Para esto, haz lo
+    que consideres." The coordinator's decision, same day: a tool set to Off also stops the
+    background sync that uses it; the connector's page in Settings says the sync is off because
+    that tool is Off; the morning card and the day answer say mail is not updating. The wording
+    is default and veto after the design pass (the decision in full is on
+    [#745](https://github.com/AndresHG/hyperme/issues/745)).
 
 ## Rules
 
@@ -154,26 +174,25 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
 - Open, 0.3.1:
   - [#577](https://github.com/AndresHG/hyperme/issues/577): the Draft panel ships in 0.3.0
     (PRs 633, 637 and 646); only AC-19's idle re-measure is left (PR 650);
-  - a newsletter Draft sometimes fails the format check ([#665](https://github.com/AndresHG/hyperme/issues/665));
   - turning drafts off for one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639));
   - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703));
   - the recheck's small follow-ups ([#704](https://github.com/AndresHG/hyperme/issues/704));
-  - the per-tool Off switch to apply to sync jobs ([#745](https://github.com/AndresHG/hyperme/issues/745));
-    owner, 9 December 2026: "Es importante, tenemos que resolverlo, pero no me preocupa que sea
-    la primera". Earlier the same day he had chosen "first in 0.3.1" by button; his later words
-    win. The fix still needs his wording for what Settings shows, to be asked as a decision card;
+  - the per-tool Off switch to apply to sync jobs ([#745](https://github.com/AndresHG/hyperme/issues/745)):
+    decided (Decisions, 9 December 2026); built after #749, which edits the same file;
   - "create a ticket in Linear" with Linear not connected saves a to-do instead of saying so
     ([#748](https://github.com/AndresHG/hyperme/issues/748));
   - the recheck clears archived mail at 20 threads per sync with nothing on screen
-    ([#749](https://github.com/AndresHG/hyperme/issues/749)); the owner chooses later between
-    showing "checking N more", raising the cap, or checking all at once. A known issue in 0.3.0;
+    ([#749](https://github.com/AndresHG/hyperme/issues/749)): the one the owner called
+    important; an investigation first, then the coordinator decides (Decisions, 9 December
+    2026). A known issue in 0.3.0;
   - a test copy's update restart closed the installed copy
     ([#750](https://github.com/AndresHG/hyperme/issues/750));
   - two rare Today gaps left after #737 ([#740](https://github.com/AndresHG/hyperme/issues/740));
-  - Google token life, on watch ([#119](https://github.com/AndresHG/hyperme/issues/119));
-  - the OAuth refresh lock ([#121](https://github.com/AndresHG/hyperme/issues/121)).
+  - Google token life, on watch ([#119](https://github.com/AndresHG/hyperme/issues/119)).
 - Open, 0.4: the deep-runs trial ([#507](https://github.com/AndresHG/hyperme/issues/507)).
 - No milestone:
+  - a newsletter Draft sometimes fails the format check, on watch ([#665](https://github.com/AndresHG/hyperme/issues/665));
+  - the OAuth refresh lock ([#121](https://github.com/AndresHG/hyperme/issues/121));
   - custom MCP servers connect when added ([#571](https://github.com/AndresHG/hyperme/issues/571));
   - typed calendar errors ([#556](https://github.com/AndresHG/hyperme/issues/556));
   - email style from Settings ([#477](https://github.com/AndresHG/hyperme/issues/477)).

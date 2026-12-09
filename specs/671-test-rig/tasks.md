@@ -5,8 +5,10 @@ green. Sizes are S, M or L as in `CONTRIBUTING.md`. No slice starts before the s
 AC-34 and AC-35 (no network or key in a test, no audio file in the repository) hold in every
 slice.
 
-Order follows the owner's answer of 8 December 2026: the rig is built beside his feedback list,
-starting with the late microphone start (#645).
+Order: the rig started with the late microphone start (#645; the owner, 8 December 2026).
+Slices 1b, 2, 3 and 5 are in 0.3.1, each with its own issue (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, by button: "Sí, las 4
+piezas (Recomendado)"). Slices 2b, 4 and 6 to 8 are not in 0.3.1; he was told that driving the
+app end to end without him comes in the version after.
 
 | # | Slice | Size | Needs | Criteria | Reviews |
 | --- | --- | --- | --- | --- | --- |
@@ -31,12 +33,12 @@ From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
 | --- | --- |
 | 0 | Built: the tool in PR 695 and PR 710, the headset run's results in PR 713 (`docs/results/2026-12-08-headset-start.md`), all merged 8 December 2026 |
 | 1 | Built: PR 700, merged 8 December 2026. AC-7's run, step 4, the binary symbol check and AC-5's CI job were deferred to [#702](https://github.com/AndresHG/hyperme/issues/702) (0.3.1) |
-| 1b | Not started: no `--input-delay-ms` on `master` |
-| 2 | Not started: no `budgets.rs` on `master` |
+| 1b | Not started: no `--input-delay-ms` on `master`. In 0.3.1: [#753](https://github.com/AndresHG/hyperme/issues/753), after #702 |
+| 2 | Not started: no `budgets.rs` on `master`. In 0.3.1: [#754](https://github.com/AndresHG/hyperme/issues/754) |
 | 2b | Not started. #645's fix merged (PR 720), so it waits on slice 2 only |
-| 3 | Not started: no `scripts/rig-ledger.sh` on `master` |
+| 3 | Not started: no `scripts/rig-ledger.sh` on `master`. In 0.3.1: [#755](https://github.com/AndresHG/hyperme/issues/755) |
 | 4 | Not started: no `pages-look` job on `master` |
-| 5 | Not started: no `rig/probe/` on `master` |
+| 5 | Not started: no `rig/probe/` on `master`. In 0.3.1: [#756](https://github.com/AndresHG/hyperme/issues/756) |
 | 6 | Not started: no `rig` feature on `master` |
 | 7 | Not started: no `app/e2e/` on `master` |
 | 8 | Not started: no `rig/fixture/` on `master` |

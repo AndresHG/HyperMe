@@ -24,19 +24,37 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   to me" ([how we build](../research/2026-12-08-how-we-build.md), section 8.1).
 - Money: free changes first, measured; a larger Mac runner and a nightly job's minutes are
   priced and brought to him before any is bought (same section).
-- The test rig is built beside his feedback list, starting with the late microphone start
-  ([#645](https://github.com/AndresHG/hyperme/issues/645)).
+- The test rig started with the late microphone start
+  ([#645](https://github.com/AndresHG/hyperme/issues/645)). Four more slices are in 0.3.1
+  (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, by button: "Sí, las 4 piezas (Recomendado)"): 1b
+  ([#753](https://github.com/AndresHG/hyperme/issues/753)), 2
+  ([#754](https://github.com/AndresHG/hyperme/issues/754)), 3
+  ([#755](https://github.com/AndresHG/hyperme/issues/755)) and 5
+  ([#756](https://github.com/AndresHG/hyperme/issues/756)). He was told that driving the app
+  end to end without him (slices 6 to 8) comes in the version after.
+- The 0.3.1 list is frozen (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, by button: "Aprobar la lista (Recomendado)"): 29 issues and
+  the four rig slices, in [the 0.3.1 plan](../plans/2026-12-09-v0-3-1.md). Nothing joins unless
+  it unblocks an item on the list; what is not done is cut or moved.
+- No dates on a version or its items (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, typed): "No te preocupes por las fechas. Lo
+  importante es empezar a trabajar y empezar a sacar las cosas [...] generalmente las fechas
+  las estimas mal. [...] no pongas que algo tiene que ser en tal día." The frozen list stays;
+  the calendar goes. This amends "versions of two weeks" above.
+- What reaches the owner is already tested (owner, 9 December 2026: "estas cosas tienen que
+  venir ya probadas"; "que pida todos los permisos que hagan falta"). Nothing is given to him to
+  try unless a machine ran that same step first and it passed; a permission the testing needs
+  is asked of him, once and plainly, instead of skipping the test. Each bug he finds in a
+  sitting is counted in [the sittings ledger](../results/sittings-ledger.md) and gets a check.
 - Spec 671, the test rig, approved in full by the owner on 8 December 2026, with Q-1 to Q-3 all
   "A": a nightly cloud check every night once built; a nightly job on his Mac reading the timing
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
-  words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b
-  onward waits for the one-coordinator structure, in the order in `tasks.md`.
+  words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
+  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
-- The owner's worry of 9 December 2026: too much is tested on him instead of automatically. It is
-  tracked in the [owner's feedback list](README.md#the-owners-feedback-list), not built until
-  he triggers it; the test rig (spec 671, below) is the existing answer to it.
+- The owner's worry of 9 December 2026: too much is tested on him instead of automatically. The
+  answers are the rule above ("already tested"), the four rig slices in 0.3.1 and the
+  sittings ledger.
 - The 0.2.1 list was closed on 8 December 2026 and its leftovers moved to the 0.3.1 milestone
   (owner: "we can move them to 0.3.1, right?").
 - The 0.2.0 release page and its `latest.json` stay as published. Its keychain line understates
