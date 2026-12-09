@@ -221,6 +221,17 @@ cat > "$R/linux/scripts__test-other.sh.tap" << 'EOF'
 ok x::scripts/test-never.sh::y
 # exit 0
 EOF
+# The live job passed a check on macos and crashed on linux before printing it; a report whose
+# header poses as a path below another script.
+cat > "$R/linux/live.tap" << 'EOF'
+# live
+# exit 1
+EOF
+cat > "$R/linux/scripts__pose.tap" << 'EOF'
+# scripts/test-posed.sh::d/z.sh
+ok y
+# exit 0
+EOF
 cat > "$R/linux/scripts__test-twice.sh.tap" << 'EOF'
 # scripts/test-twice.sh
 ok same case
@@ -347,6 +358,7 @@ cat > "$work/repo/specs/1-demo/spec.md" << 'EOF'
 - **AC-43** A TAP directive with no space before it. `[check: scripts/test-nospace.sh]`
 - **AC-44** A script that never ran, posed for by another's case. `[check: scripts/test-never.sh]`
 - **AC-45** One case of it. `[check: scripts/test-never.sh::y]`
+- **AC-47** A script whose name another report's header poses under. `[check: scripts/test-posed.sh]`
 - **AC-46** A case that passed on linux, of a script that failed on macos before printing it. `[check: scripts/test-silent.sh::a]`
 - **AC-39** A page report written with --update-snapshots. `[check: updated::looks right]`
 - **AC-3.1** A sub-numbered bullet is not read as AC-3. `[needs a person: P3]`
@@ -379,7 +391,6 @@ expect "AC-19 a Playwright test in two projects" "$out" AC-13 "passed"
 expect "AC-19 a flaky Playwright test is failed" "$out" AC-14 "failed"
 expect "AC-19 a shell test script's every case" "$out" AC-15 "passed"
 expect "AC-19 a shell script that exited 1 is failed" "$out" AC-16 "failed"
-expect "AC-19 the live job" "$out" AC-17 "passed"
 expect "AC-19 a record that exists" "$out" AC-18 "passed"
 expect "AC-19 a record that does not exist is not run" "$out" AC-19 "not run"
 expect "AC-19 a CI step that succeeded" "$out" AC-20 "passed"
@@ -414,6 +425,8 @@ expect "AC-19 a TAP directive with no space before it is not passed" "$out" AC-4
 expect "AC-19 another script's case never stands in for a script" "$out" AC-44 "not run"
 expect "AC-19 another script's case never stands in for one case" "$out" AC-45 "not run"
 expect "AC-19 a case of a script that failed on another runner is failed" "$out" AC-46 "failed"
+expect "AC-19 a live check that passed on one runner, where the job crashed on another, is failed" "$out" AC-17 "failed"
+expect "AC-19 a report header holding '::' is not read" "$out" AC-47 "not run"
 if [ "$(grep -c '^AC-3 ' "$out")" -eq 1 ]; then ok "AC-19 AC-3.1 is not read as AC-3"; else not_ok "AC-19 AC-3.1 is not read as AC-3"; fi
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
 

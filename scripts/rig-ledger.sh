@@ -160,6 +160,7 @@ class Results:
         self.tests = {}
         self.steps = {}
         self.step_errors = set()
+        self.tap_script = {}  # full name of a TAP case -> the script (or `live`) that printed it
         self.notes = []
 
     def add(self, name, runner, status, where, steps=None, texts=None):
@@ -307,6 +308,9 @@ def read_tap(path, runner, where, res):
         res.notes.append(f"{path}: not read, its first line does not name the script")
         return
     prefix = lines[0][2:].strip()
+    if "::" in prefix or not prefix:  # a script's path or `live`, never a name with `::` in it
+        res.notes.append(f"{path}: not read, its first line names '{prefix}', which holds '::' or nothing")
+        return
     # Exactly one `# exit <code>`, as the last line that is not blank: anything else (none, two,
     # or cases after it, as when two runs are written into one file) proves nothing.
     body = [l for l in lines[1:] if l.strip()]
@@ -339,6 +343,7 @@ def read_tap(path, runner, where, res):
             res.add(prefix + "::" + case, runner, "failed", f"{where}, the case is printed twice in this report")
             continue
         seen.add(case)
+        res.tap_script[prefix + "::" + case] = prefix
         if code != "0" and status == "passed":
             res.add(prefix + "::" + case, runner, "failed", f"{where}, the script did not end with exit 0")
         else:
@@ -436,10 +441,11 @@ def check_line(name, res, quar):
     worst, ev = "passed", []
     for t in sorted(found):
         st, e = verdict(t, res, quar)
-        if st == "passed" and ".sh::" in t:
-            # A shell script that failed on a runner, even before printing this case, did not
-            # pass it there: its `(script)` entry counts against each of its cases.
-            script = t[:t.index(".sh::") + 3] + "::(script)"
+        if st == "passed" and t in res.tap_script:
+            # A TAP report (a shell script, the live job) that failed on a runner, even before
+            # printing this case, did not pass it there: its `(script)` entry counts against each
+            # of its cases.
+            script = res.tap_script[t] + "::(script)"
             if script != t and any(r[1] == "failed" for r in res.tests.get(script, [])):
                 st, e = "failed", verdict(script, res, quar)[1]
         if st != "passed":
