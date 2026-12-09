@@ -1,0 +1,687 @@
+#!/bin/sh
+# The ledger of the test rig (spec 671, slice 3; design.md section 10). For one spec it prints,
+# per acceptance criterion, what a machine proved on one commit: passed, failed, not run, pins a
+# known fault, needs a person or needs his Mac, with the test's full name and the run. It also
+# writes the owner's hands-on steps from the tests that are their machine half, and only from
+# tests that passed on the build he will use.
+#
+#   sh scripts/rig-ledger.sh specs/<n>-<slug>                     # the ledger for HEAD
+#   sh scripts/rig-ledger.sh --commit <sha> specs/<n>-<slug>      # for another commit
+#   sh scripts/rig-ledger.sh --steps specs/<n>-<slug> --build <sha>   # the owner's list
+#   sh scripts/rig-ledger.sh --check-tags                         # every new spec's AC-n is tagged
+#   sh scripts/rig-ledger.sh --record-shell scripts/test-x.sh     # run a shell test, keep its report
+#
+# Options: --reports <dir> (default target/rig-reports), --root <dir> (default this repository),
+# --no-github (do not ask GitHub about `job:` tags; they are then "not run"), --runner <name>
+# (for --record-shell, default local).
+#
+# Reports sit in <reports>/<runner>/, one folder per machine that ran tests, each with a file
+# `commit` holding the commit they ran on and optionally a file `run` naming the run. A report is
+# read only when its commit is the one asked for. Kinds, by file name (design.md 10.2):
+#   *.cargo.txt        output of `cargo test`
+#   *.junit.xml        nextest's JUnit file
+#   *.swift.txt        output of `swift test`
+#   *.playwright.json  Playwright's JSON report; the suite's short name is the part before the
+#                      first dot, and `config.metadata.commit` overrides the folder's commit
+#   *.tap              a shell test or the live job: `# <name>` first, then `ok <case>`,
+#                      `not ok <case>` or `ok <case> # skip`, and `# exit <code>` last
+#
+# Exit codes: 0 when every line is passed, pins, needs a person or needs his Mac (for --steps:
+# when no step is left out); 1 otherwise; 2 for a wrong call.
+#
+# RIG_LEDGER_GH names a stand-in for `gh`, and RIG_LEDGER_QUARANTINE another quarantine list,
+# for the tests in scripts/test-rig-ledger.sh.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+exec python3 - "$root" "$@" <<'PY'
+import glob, json, os, re, shlex, subprocess, sys
+import xml.etree.ElementTree as ET
+
+REPO = sys.argv[1]
+ARGS = sys.argv[2:]
+CODES_PERSON = {"P1", "P2", "P3", "P4", "P5", "P6", "P7"}  # spec 671 section 6, a closed list
+KINDS = ("check", "job", "record", "needs a person", "needs his Mac")
+TAG_RE = re.compile(r"\[(check|job|record|needs a person|needs his Mac):\s*([^\]]*)\]")
+ANY_TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z ]*):\s")
+AC_RE = re.compile(r"^\s*[-*]\s+\*\*(AC-\d+)\*\*")
+NOT_CHECKED = "specs/tags-not-checked.txt"
+
+
+def die(msg):
+    print(f"rig-ledger: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+# ---------------------------------------------------------------- the spec and its tags
+
+def criteria(path):
+    """[(AC id, text of the whole bullet on one line)] in the spec's order."""
+    out, cur = [], None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            m = AC_RE.match(line)
+            if m:
+                cur = [m.group(1), line.strip()]
+                out.append(cur)
+            elif cur is not None:
+                s = line.strip()
+                if not s or s.startswith("#") or re.match(r"^[-*]\s", s) or s.startswith("|"):
+                    cur = None
+                else:
+                    cur[1] += " " + s
+    return [(a, t) for a, t in out]
+
+
+def tags(text):
+    """[(kind, value)] for every tag of one criterion."""
+    return [(k, re.sub(r"\s+", " ", v).strip()) for k, v in TAG_RE.findall(text)]
+
+
+def tag_problems(text):
+    """What is wrong with a criterion's tags, for --check-tags; empty when it is well tagged."""
+    found = tags(text)
+    problems = []
+    if not found:
+        problems.append("has no tag")
+    for kind in ANY_TAG_RE.findall(text):
+        if kind not in KINDS:
+            problems.append(f"has a tag of no known kind '[{kind}: ...]'")
+    for kind, value in found:
+        first = value.split(",")[0].strip()
+        if kind == "check" and not check_names(value)[0]:
+            problems.append("has a check tag that names no test")
+        if kind == "needs a person" and first.split(" ")[0] not in CODES_PERSON:
+            problems.append(f"needs a person with '{first}', not a code P1 to P7")
+        if kind == "needs his Mac" and first.split(" ")[0] != "M":
+            problems.append(f"needs his Mac with '{first}', not M")
+        if kind == "record" and not first.startswith("docs/results/"):
+            problems.append(f"records '{first}', which is not under docs/results/")
+        if kind == "job" and not value:
+            problems.append("has a job tag that names no step")
+    return problems
+
+
+def check_names(value):
+    """(names, pinned issue or None) from the value of a check tag."""
+    names, pins = [], None
+    for part in value.split(","):
+        part = part.strip()
+        m = re.fullmatch(r"pins\s+#(\d+)", part)
+        if m:
+            pins = m.group(1)
+        elif part:
+            names.append(part)
+    return names, pins
+
+
+# ---------------------------------------------------------------- reports
+
+def short(sha):
+    return sha[:7]
+
+
+def same_commit(a, b):
+    """True when two commit names are the same commit. A name that is not plain hexadecimal, such
+    as `<sha>-dirty` from a checkout with changes not committed, is never the same as any."""
+    a, b = a.strip().lower(), b.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]+", a) or not re.fullmatch(r"[0-9a-f]+", b):
+        return False
+    n = min(len(a), len(b))
+    return n >= 7 and a[:n] == b[:n]
+
+
+def drop_tests(path):
+    return "::".join(p for p in path.split("::") if p != "tests")
+
+
+class Results:
+    """Every result of every report read: full test name -> [(runner, status, where)].
+    Status is passed, failed, skipped or flaky. Steps and texts are kept for page tests."""
+
+    def __init__(self):
+        self.tests = {}
+        self.steps = {}
+        self.notes = []
+
+    def add(self, name, runner, status, where, steps=None, texts=None):
+        self.tests.setdefault(name, []).append((runner, status, where))
+        if status == "passed" and steps is not None and name not in self.steps:
+            self.steps[name] = (steps, texts or [])
+
+
+def read_cargo(path, runner, where, res):
+    # `Running unittests src/lib.rs (target/debug/deps/hyperme_core-0123)` names the crate;
+    # `Running tests/hints.rs (target/debug/deps/hints-0123)` names a test file, whose crate the
+    # output does not say: the path is then given from the crate's folder when it holds one.
+    section, pending = None, []
+
+    def close(finished):
+        for name, status in pending:
+            res.add(name, runner, status if finished else "failed",
+                    where if finished else f"{where}, the test program did not finish")
+        pending.clear()
+
+    for line in open(path, encoding="utf-8", errors="replace"):
+        line = line.rstrip("\n")
+        m = re.match(r"\s*Running (unittests )?(\S+) \((?:.*[/\\])?([A-Za-z0-9_]+)-[0-9a-f]+(?:\.exe)?\)", line)
+        if m:
+            close(False)
+            unit, src, stem = m.group(1), m.group(2), m.group(3)
+            if unit:
+                section = stem
+            else:
+                cm = re.search(r"crates/([^/]+)/tests/", src)
+                section = (cm.group(1).replace("-", "_") + "::" + stem) if cm else stem
+            continue
+        if re.match(r"\s*Doc-tests ", line):
+            close(False)
+            section = None
+            continue
+        m = re.match(r"test (\S+) \.\.\. (ok|FAILED|ignored)", line)
+        if m and section:
+            status = {"ok": "passed", "FAILED": "failed", "ignored": "skipped"}[m.group(2)]
+            pending.append((section + "::" + drop_tests(m.group(1)), status))
+            continue
+        if line.startswith("test result:") and section is not None:
+            close(True)
+    close(False)
+
+
+def read_junit(path, runner, where, res):
+    try:
+        tree = ET.parse(path)
+    except ET.ParseError as e:
+        res.notes.append(f"{path}: not read, it is not whole XML ({e})")
+        return
+    for suite in tree.iter("testsuite"):
+        binary = suite.get("name", "")
+        parts = binary.split("::", 1)
+        prefix = parts[0].replace("-", "_") + ("::" + parts[1] if len(parts) > 1 else "")
+        for case in suite.iter("testcase"):
+            tags_ = {child.tag for child in case}
+            if tags_ & {"failure", "error"}:
+                status = "failed"
+            elif "skipped" in tags_:
+                status = "skipped"
+            elif tags_ & {"flakyFailure", "flakyError", "rerunFailure", "rerunError"}:
+                status = "flaky"
+            else:
+                status = "passed"
+            res.add(prefix + "::" + drop_tests(case.get("name", "")), runner, status, where)
+
+
+def read_swift(path, runner, where, res):
+    pending, finished = [], False
+    for line in open(path, encoding="utf-8", errors="replace"):
+        m = re.search(r"Test Case '(?:-\[)?(?:[\w]+\.)?(\w+)[ ./](\w+)\]?' (passed|failed|skipped)", line)
+        if m:
+            pending.append((m.group(1) + "::" + m.group(2), m.group(3)))
+        if re.search(r"Test Suite '(All tests|Selected tests|[^']+\.xctest)' (passed|failed)", line):
+            finished = True
+    for name, status in pending:
+        res.add(name, runner, status if finished else "failed",
+                where if finished else f"{where}, the run did not finish")
+
+
+def read_playwright(path, runner, where, res, folder_commit, want):
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (ValueError, OSError) as e:
+        res.notes.append(f"{path}: not read, it is not whole JSON ({e})")
+        return
+    commit = str(((data.get("config") or {}).get("metadata") or {}).get("commit") or folder_commit or "")
+    if not same_commit(commit, want):
+        res.notes.append(f"{path}: not read, it ran on {short(commit) or 'no known commit'}, not {short(want)}")
+        return
+    suite_name = os.path.basename(path).split(".")[0]
+    where = f"{where}, {short(commit)}"
+
+    def walk(suite, titles):
+        for spec in suite.get("specs", []):
+            name = "::".join([suite_name] + titles + [spec["title"]])
+            for t in spec.get("tests", []):
+                st, expected = t.get("status"), t.get("expectedStatus", "passed")
+                if st == "skipped":
+                    status = "skipped"
+                elif st == "flaky":
+                    status = "flaky"
+                elif st == "expected" and expected == "passed":
+                    status = "passed"
+                else:
+                    status = "failed"  # unexpected, or a test marked to fail: never a pass
+                results = t.get("results") or [{}]
+                last = results[-1]
+                steps = [s.get("title", "") for s in last.get("steps", [])]
+                notes = last.get("annotations") or t.get("annotations") or []
+                texts = [a.get("description", "") for a in notes if a.get("type") == "see"]
+                res.add(name, runner, status, f"{where}, {t.get('projectName') or 'default'}", steps, texts)
+        for child in suite.get("suites", []):
+            walk(child, titles + [child.get("title", "")])
+
+    for top in data.get("suites", []):
+        walk(top, [])
+
+
+def read_tap(path, runner, where, res):
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    if not lines or not lines[0].startswith("# "):
+        res.notes.append(f"{path}: not read, its first line does not name the script")
+        return
+    prefix = lines[0][2:].strip()
+    exits = [l for l in lines if re.fullmatch(r"# exit -?\d+", l.strip())]
+    code = exits[-1].split()[-1] if exits else None
+    for line in lines[1:]:
+        m = re.match(r"(not ok|ok) (.+?)( # skip.*)?$", line)
+        if not m:
+            continue
+        status = "skipped" if m.group(3) else ("passed" if m.group(1) == "ok" else "failed")
+        if code != "0" and status == "passed":
+            res.add(prefix + "::" + m.group(2), runner, "failed",
+                    f"{where}, the script ended with {'no exit line' if code is None else 'exit ' + code}")
+        else:
+            res.add(prefix + "::" + m.group(2), runner, status, where)
+
+
+def gather(reports, want):
+    res = Results()
+    if not os.path.isdir(reports):
+        res.notes.append(f"no reports at {reports}")
+        return res
+    for runner in sorted(os.listdir(reports)):
+        folder = os.path.join(reports, runner)
+        if not os.path.isdir(folder):
+            continue
+        commit_file = os.path.join(folder, "commit")
+        commit = open(commit_file).read().strip() if os.path.isfile(commit_file) else ""
+        run_file = os.path.join(folder, "run")
+        run = open(run_file).read().strip() if os.path.isfile(run_file) else ""
+        where = f"{runner}{', ' + run if run else ''}, {short(commit) or 'no commit'}"
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if name in ("commit", "run") or not os.path.isfile(path):
+                continue
+            if name.endswith(".playwright.json"):
+                read_playwright(path, runner, f"{runner}{', ' + run if run else ''}", res, commit, want)
+                continue
+            if not same_commit(commit, want):
+                res.notes.append(f"{runner}/{name}: not read, it ran on {short(commit) or 'no known commit'}, not {short(want)}")
+                continue
+            if name.endswith(".cargo.txt"):
+                read_cargo(path, runner, where, res)
+            elif name.endswith(".junit.xml"):
+                read_junit(path, runner, where, res)
+            elif name.endswith(".swift.txt"):
+                read_swift(path, runner, where, res)
+            elif name.endswith(".tap"):
+                read_tap(path, runner, where, res)
+            else:
+                res.notes.append(f"{runner}/{name}: not read, no known kind of report")
+    return res
+
+
+def quarantine():
+    """[(platform, full test name, issue)] from .config/quarantine.txt (scripts/ci-quarantine.sh)."""
+    path = os.environ.get("RIG_LEDGER_QUARANTINE") or os.path.join(REPO, ".config/quarantine.txt")
+    out = []
+    if not os.path.isfile(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        f = line.split()
+        if not f or f[0].startswith("#") or len(f) < 5:
+            continue
+        platform, binary, test, issue = f[0], f[1], f[2], f[4]
+        parts = binary.split("::", 1)
+        prefix = parts[0].replace("-", "_") + ("::" + parts[1] if len(parts) > 1 else "")
+        out.append((platform, prefix + "::" + drop_tests(test), issue))
+    return out
+
+
+def verdict(name, res, quar):
+    """(status, evidence) of one test across runners: passed only if it passed on every runner
+    where it ran and was not quarantined there."""
+    kept, why = [], []
+    for runner, status, where in res.tests.get(name, []):
+        q = [i for p, qn, i in quar
+             if (qn == name or qn.endswith("::" + name)) and (p == "all" or p == runner or runner not in ("linux", "macos"))]
+        if q:
+            why.append(f"quarantined on {runner} ({q[0]})")
+            continue
+        kept.append((runner, status, where))
+    bad = [k for k in kept if k[1] in ("failed", "flaky")]
+    if bad:
+        return "failed", "; ".join(f"{s} on {w}" for _, s, w in bad)
+    ran = [k for k in kept if k[1] == "passed"]
+    if ran:
+        return "passed", "; ".join(w for _, _, w in ran)
+    skipped = [f"skipped on {w}" for _, s, w in kept if s == "skipped"]
+    return "not run", "; ".join(why + skipped) or "no report holds it"
+
+
+def matches(name, res):
+    if name.endswith("::*") or name.endswith(".sh"):
+        stem = name[:-3] if name.endswith("::*") else name
+        return [t for t in res.tests if ("::" + t).find("::" + stem + "::") >= 0], True
+    return [t for t in res.tests if t == name or t.endswith("::" + name)], False
+
+
+def check_line(name, res, quar):
+    found, wild = matches(name, res)
+    if not found:
+        return "not run", f"{name}: no test of that name ran"
+    if len(found) > 1 and not wild:
+        return "failed", f"{name} matches {len(found)} tests: " + ", ".join(sorted(found))
+    worst, ev = "passed", []
+    for t in sorted(found):
+        st, e = verdict(t, res, quar)
+        if st != "passed":
+            ev.append(f"{t}: {st} ({e})")
+            worst = "failed" if st == "failed" or worst == "failed" else "not run"
+    if worst == "passed":
+        if wild:
+            return "passed", f"{name}: {len(found)} tests, " + verdict(sorted(found)[0], res, quar)[1]
+        return "passed", f"{found[0]}  {verdict(found[0], res, quar)[1]}"
+    return worst, "; ".join(ev)
+
+
+def job_line(step, commit, gh_cache):
+    if gh_cache.get("off"):
+        return "not run", f"job '{step}': GitHub was not asked (--no-github)"
+    if "steps" not in gh_cache:
+        gh = shlex.split(os.environ.get("RIG_LEDGER_GH") or "gh")
+        try:
+            runs = json.loads(subprocess.run(gh + ["run", "list", "--commit", commit, "--json", "databaseId", "--limit", "50"],
+                                             capture_output=True, text=True, check=True).stdout or "[]")
+            steps = []
+            for r in runs:
+                view = json.loads(subprocess.run(gh + ["run", "view", str(r["databaseId"]), "--json", "jobs"],
+                                                 capture_output=True, text=True, check=True).stdout or "{}")
+                for job in view.get("jobs", []):
+                    for s in job.get("steps", []):
+                        steps.append((s.get("name"), s.get("conclusion"), r["databaseId"], job.get("name")))
+            gh_cache["steps"] = steps
+        except (OSError, subprocess.CalledProcessError, ValueError) as e:
+            gh_cache["steps"] = None
+            gh_cache["error"] = str(e).splitlines()[0] if str(e) else type(e).__name__
+    if gh_cache["steps"] is None:
+        return "not run", f"job '{step}': could not ask GitHub ({gh_cache['error']})"
+    seen = [s for s in gh_cache["steps"] if s[0] == step and s[1] not in ("skipped", None, "")]
+    if not seen:
+        return "not run", f"job '{step}': no run of {short(commit)} has that step"
+    bad = [s for s in seen if s[1] != "success"]
+    if bad:
+        return "failed", f"job '{step}': {bad[0][1]} in run {bad[0][2]} ({bad[0][3]})"
+    return "passed", f"job '{step}': run {seen[0][2]} ({seen[0][3]}), {short(commit)}"
+
+
+def record_line(value, root):
+    path = value.split(",")[0].strip()
+    pattern = re.sub(r"<[^>]*>", "*", path)
+    if not path.startswith("docs/results/"):
+        return "failed", f"record '{path}' is not under docs/results/"
+    hits = sorted(glob.glob(os.path.join(root, pattern)))
+    if hits:
+        return "passed", "record " + os.path.relpath(hits[0], root)
+    return "not run", f"record '{path}': no such file"
+
+
+def ledger(spec_dir, reports, commit, root, github):
+    spec = os.path.join(spec_dir, "spec.md")
+    if not os.path.isfile(spec):
+        die(f"no spec.md in {spec_dir}")
+    res = gather(reports, commit)
+    quar = quarantine()
+    gh_cache = {"off": not github}
+    rows, bad = [], 0
+    for ac, text in criteria(spec):
+        found = tags(text)
+        if not found:
+            rows.append((ac, "not run", "no tag"))
+            bad += 1
+            continue
+        machine, person, mac, pins = [], None, None, None
+        for kind, value in found:
+            first = value.split(",")[0].strip()
+            if kind == "check":
+                names, p = check_names(value)
+                pins = pins or p
+                machine += [check_line(n, res, quar) for n in names] or [("failed", "a check tag that names no test")]
+            elif kind == "job":
+                machine.append(job_line(value, commit, gh_cache))
+            elif kind == "record":
+                machine.append(record_line(value, root))
+            elif kind == "needs a person":
+                code = first.split(" ")[0]
+                if code in CODES_PERSON:
+                    person = code
+                else:
+                    machine.append(("failed", f"needs a person with '{first}', not a code P1 to P7"))
+            elif kind == "needs his Mac":
+                if first.split(" ")[0] == "M":
+                    mac = "M"
+                else:
+                    machine.append(("failed", f"needs his Mac with '{first}', not M"))
+        states = [s for s, _ in machine]
+        evidence = "; ".join(e for _, e in machine)
+        if "failed" in states:
+            status = "failed"
+            evidence = "; ".join(e for s, e in machine if s == "failed")
+        elif "not run" in states:
+            status = "not run"
+            evidence = "; ".join(e for s, e in machine if s == "not run")
+        elif mac:
+            status = "needs his Mac"
+            evidence = "M" + (f"; {evidence}" if evidence else "")
+        elif person:
+            status = "needs a person"
+            evidence = person + (f"; {evidence}" if evidence else "")
+        elif pins:
+            status = f"pins #{pins}"
+        else:
+            status = "passed"
+        if status in ("failed", "not run"):
+            bad += 1
+        rows.append((ac, status, evidence))
+    print(f"Ledger of {os.path.relpath(spec_dir, root) if spec_dir.startswith(root) else spec_dir} on {short(commit)} ({commit})")
+    for ac, status, ev in rows:
+        print(f"{ac:<6} {status:<15} {ev}")
+    counts = {}
+    for _, s, _ in rows:
+        key = "pins" if s.startswith("pins") else s
+        counts[key] = counts.get(key, 0) + 1
+    print("Total: " + ", ".join(f"{n} {k}" for k, n in counts.items()))
+    for n in res.notes:
+        print(f"note: {n}")
+    return 1 if bad else 0
+
+
+# ---------------------------------------------------------------- the owner's steps
+
+def blocks(path):
+    out, cur = [], None
+    for line in open(path, encoding="utf-8"):
+        m = re.match(r"^###\s+(AC-\d+)\s*$", line)
+        if m:
+            cur = {"ac": m.group(1)}
+            out.append(cur)
+            continue
+        if line.startswith("#"):
+            cur = None
+            continue
+        m = re.match(r"^(reason|machine|differs|minutes):\s*(.*?)\s*$", line)
+        if m and cur is not None:
+            cur[m.group(1)] = m.group(2)
+    return out
+
+
+def steps(spec_dir, reports, build):
+    path = os.path.join(spec_dir, "live-check.md")
+    if not os.path.isfile(path):
+        die(f"no live-check.md in {spec_dir}")
+    res = gather(reports, build)
+    other = None  # the same reports, read for any commit, to say where a missing test did run
+    quar = quarantine()
+    ready, not_ready = [], []
+    for b in blocks(path):
+        ac, reason, machine = b["ac"], b.get("reason", ""), b.get("machine", "")
+        if reason.split(" ")[0] not in CODES_PERSON | {"M"}:
+            not_ready.append(f"{ac}: reason '{reason}' is not a code of spec 671 section 6")
+            continue
+        if not machine:
+            not_ready.append(f"{ac}: names no test as its machine half")
+            continue
+        found, _ = matches(machine, res)
+        if len(found) > 1:
+            not_ready.append(f"{ac}: '{machine}' matches {len(found)} tests on {short(build)}")
+            continue
+        if not found:
+            if other is None:
+                other = {}
+                for runner in sorted(os.listdir(reports)) if os.path.isdir(reports) else []:
+                    for p in glob.glob(os.path.join(reports, runner, "*.playwright.json")):
+                        try:
+                            c = str(json.load(open(p))["config"]["metadata"]["commit"])
+                        except (ValueError, KeyError, TypeError, OSError):
+                            continue
+                        other.setdefault(c, []).append(p)
+                    cf = os.path.join(reports, runner, "commit")
+                    if os.path.isfile(cf):
+                        other.setdefault(open(cf).read().strip(), []).append(runner)
+            elsewhere = sorted({short(c) for c in other if not same_commit(c, build)})
+            more = f" (reports exist for {', '.join(elsewhere)})" if elsewhere else ""
+            not_ready.append(f"{ac}: its test '{machine}' did not run on {short(build)}{more}")
+            continue
+        status, ev = verdict(found[0], res, quar)
+        if status != "passed":
+            not_ready.append(f"{ac}: its test '{found[0]}' {status} on {short(build)} ({ev})")
+            continue
+        acts, texts = res.steps.get(found[0], ([], []))
+        if not acts:
+            not_ready.append(f"{ac}: its test '{found[0]}' passed but names no step (test.step)")
+            continue
+        if not texts:
+            not_ready.append(f"{ac}: its test '{found[0]}' passed but records no text it saw (see)")
+            continue
+        try:
+            minutes = max(1, int(b.get("minutes") or 1))
+        except ValueError:
+            minutes = 1
+        ready.append((ac, reason, found[0], acts, texts, b.get("differs", ""), minutes))
+    total = sum(r[6] for r in ready)
+    n = len(ready)
+    print(f"Build {build}: {n} step{'s' if n != 1 else ''}, about {total} minute{'s' if total != 1 else ''}")
+    for i, (ac, reason, test, acts, texts, differs, minutes) in enumerate(ready, 1):
+        print()
+        print(f"{i}. {ac} ({reason}), about {minutes} minute{'s' if minutes != 1 else ''}")
+        for a in acts:
+            print(f"   - {a}")
+        print("   You should see: " + ", ".join(f'"{t}"' for t in texts))
+        if differs:
+            print(f"   How the real thing differs (the one line a person wrote): {differs}")
+        print(f"   Machine half: {test}, passed on {short(build)}")
+    print()
+    print(f"Not ready, for the coordinator: {len(not_ready)}")
+    for line in not_ready:
+        print(f"- {line}")
+    return 1 if not_ready else 0
+
+
+# ---------------------------------------------------------------- the tag check (AC-21)
+
+def check_tags(root):
+    listed_path = os.path.join(root, NOT_CHECKED)
+    if not os.path.isfile(listed_path):
+        die(f"no {NOT_CHECKED}")
+    listed = [l.strip() for l in open(listed_path, encoding="utf-8") if l.strip() and not l.startswith("#")]
+    problems = []
+    for name in listed:
+        if not os.path.isfile(os.path.join(root, "specs", name, "spec.md")):
+            problems.append(f"{NOT_CHECKED}: '{name}' is no spec folder with a spec.md")
+    checked = 0
+    for spec in sorted(glob.glob(os.path.join(root, "specs", "*", "spec.md"))):
+        folder = os.path.basename(os.path.dirname(spec))
+        if folder in listed:
+            continue
+        checked += 1
+        for ac, text in criteria(spec):
+            for p in tag_problems(text):
+                problems.append(f"specs/{folder}/spec.md: {ac} {p}")
+    for p in problems:
+        print(p)
+    print(f"{checked} spec(s) checked, {len(listed)} older one(s) not checked, {len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+# ---------------------------------------------------------------- recording a shell test
+
+def record_shell(script, reports, runner, root):
+    os.makedirs(os.path.join(reports, runner), exist_ok=True)
+    commit = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
+        commit += "-dirty"  # never read as the commit: what ran is not what was committed
+    commit_file = os.path.join(reports, runner, "commit")
+    if os.path.isfile(commit_file) and not same_commit(open(commit_file).read(), commit):
+        die(f"{commit_file} names another commit; use a fresh reports folder for {short(commit)}")
+    with open(commit_file, "w") as f:
+        f.write(commit + "\n")
+    proc = subprocess.run(["sh", script], capture_output=True, text=True)
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(proc.stderr)
+    name = os.path.relpath(os.path.abspath(script), root)
+    out = os.path.join(reports, runner, name.replace("/", "__") + ".tap")
+    with open(out, "w") as f:
+        f.write(f"# {name}\n{proc.stdout}")
+        if not proc.stdout.endswith("\n") and proc.stdout:
+            f.write("\n")
+        f.write(f"# exit {proc.returncode}\n")
+    return proc.returncode
+
+
+# ---------------------------------------------------------------- the call
+
+def main():
+    opts = {"reports": None, "root": REPO, "commit": None, "build": None, "runner": "local", "github": True}
+    mode, target = "ledger", None
+    it = iter(ARGS)
+    for a in it:
+        if a in ("--reports", "--root", "--commit", "--build", "--runner"):
+            try:
+                opts[a[2:]] = next(it)
+            except StopIteration:
+                die(f"{a} needs a value")
+        elif a == "--no-github":
+            opts["github"] = False
+        elif a in ("--steps", "--record-shell"):
+            mode = a[2:]
+            try:
+                target = next(it)
+            except StopIteration:
+                die(f"{a} needs a path")
+        elif a == "--check-tags":
+            mode = "check-tags"
+        elif a.startswith("-"):
+            die(f"unknown option {a}")
+        else:
+            target = a
+    root = os.path.abspath(opts["root"])
+    reports = os.path.abspath(opts["reports"] or os.path.join(root, "target", "rig-reports"))
+    if mode == "check-tags":
+        return check_tags(root)
+    if mode == "record-shell":
+        return record_shell(target, reports, opts["runner"], root)
+    if not target:
+        die("name a spec folder, such as specs/671-test-rig")
+    spec_dir = os.path.abspath(target)
+    if mode == "steps":
+        if not opts["build"]:
+            die("--steps needs --build <commit>: the commit of the build the owner will use")
+        return steps(spec_dir, reports, opts["build"])
+    commit = opts["commit"] or subprocess.run(["git", "-C", root, "rev-parse", "HEAD"],
+                                              capture_output=True, text=True).stdout.strip()
+    if not commit:
+        die("no commit: pass --commit <sha>")
+    return ledger(spec_dir, reports, commit, root, opts["github"])
+
+
+sys.exit(main())
+PY

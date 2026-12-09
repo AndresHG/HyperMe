@@ -31,6 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: raven-actions/actionlint@v2
+      # The test rig's ledger (spec 671, slice 3): its own tests, and every criterion of a spec
+      # added from now on carries a tag (specs/README.md, "Tags"). Here and not in the scripts
+      # job, because that job is skipped for documentation-only pull requests, which is what a
+      # pull request that adds a spec usually is.
+      - name: spec tags
+        run: |
+          shellcheck scripts/rig-ledger.sh scripts/test-rig-ledger.sh
+          sh scripts/test-rig-ledger.sh
+          sh scripts/rig-ledger.sh --check-tags
 
   # scripts/clean-builds.sh deletes folders on the owner's Mac, so its rules are
   # tested on every pull request (docs/CLEANUP.md).

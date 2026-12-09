@@ -49,6 +49,12 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
   2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
+- The ledger (spec 671, slice 3, [#755](https://github.com/AndresHG/hyperme/issues/755)):
+  `scripts/rig-ledger.sh` prints, per criterion of a spec, what a machine proved on one commit,
+  and writes the owner's hands-on steps only from page tests that passed on the build he will
+  use (`--steps`). New specs tag every criterion; the CI step `spec tags` holds that. The specs
+  that predate it are listed in `specs/tags-not-checked.txt`, a file and not a reading of git
+  history, because CI checks out one commit.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -149,6 +155,13 @@ pid leaves the helpers out; say so if you quote one.
 are read for counts, classes and timings only, never text or mail content, only with his yes
 each time, and opened read-only (`sqlite3 "file:…?mode=ro"`).
 
+**A step for the owner is printed, not written.** `sh scripts/rig-ledger.sh --steps
+specs/<n>-<slug> --build <commit>`, with the commit his copy reports (`HyperMeGitCommit`), gives
+the only list he gets; a block it leaves out is "not ready" and goes back to its thread. A line
+of the ledger that is not "passed" is never reported as passed: skipped, ignored, quarantined and
+retried tests, and reports from another commit or from a checkout with changes not committed, do
+not count.
+
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
 
@@ -161,6 +174,10 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - Unverified, to settle by trying: whether an end-to-end driver handles several windows and the
   panel, whether a test build inherits a hosted runner's permissions, whether hotkeys work
   there ([how we build](../research/2026-12-08-how-we-build.md), section 4).
+- The ledger reads only reports someone put in `target/rig-reports/`: CI does not yet upload
+  its test reports (nextest JUnit, the Playwright JSON, the shell scripts' output), so on CI
+  results it has nothing to read until it does. The pages job runs on the pull request's merge
+  commit, which must be reported as the head commit (`RIG_COMMIT`).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).

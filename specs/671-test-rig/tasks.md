@@ -36,7 +36,7 @@ From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
 | 1b | Not started: no `--input-delay-ms` on `master`. In 0.3.1: [#753](https://github.com/AndresHG/hyperme/issues/753), after #702 |
 | 2 | Not started: no `budgets.rs` on `master`. In 0.3.1: [#754](https://github.com/AndresHG/hyperme/issues/754) |
 | 2b | Not started. #645's fix merged (PR 720), so it waits on slice 2 only |
-| 3 | Not started: no `scripts/rig-ledger.sh` on `master`. In 0.3.1: [#755](https://github.com/AndresHG/hyperme/issues/755) |
+| 3 | Built in [#755](https://github.com/AndresHG/hyperme/issues/755): `scripts/rig-ledger.sh`, its test, the CI step `spec tags`, `see` and the JSON report in `app/ui-tests/`. CI does not yet upload its reports for the ledger to read; until it does, the ledger reads local runs |
 | 4 | Not started: no `pages-look` job on `master` |
 | 5 | Not started: no `rig/probe/` on `master`. In 0.3.1: [#756](https://github.com/AndresHG/hyperme/issues/756) |
 | 6 | Not started: no `rig` feature on `master` |
