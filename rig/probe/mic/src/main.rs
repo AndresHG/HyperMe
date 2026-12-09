@@ -28,11 +28,24 @@ struct Counts {
     peak_bits: AtomicU64,
 }
 
+/// Two independent checks (rig/probe/guard.sh): the variables, and the machine. The login user
+/// comes from `id -un`, the system's answer, so exporting variables on a person's Mac does not pass.
+fn hosted_runner() -> bool {
+    let var = |k: &str| std::env::var(k).unwrap_or_default();
+    let user = std::process::Command::new("/usr/bin/id")
+        .arg("-un")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    var("GITHUB_ACTIONS") == "true"
+        && var("RUNNER_ENVIRONMENT") == "github-hosted"
+        && user == "runner"
+        && var("ImageOS").starts_with("macos")
+}
+
 fn main() {
-    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
-        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
-    {
-        eprintln!("rig-probe-mic runs only on a GitHub-hosted runner");
+    if !hosted_runner() {
+        eprintln!("REFUSED: rig-probe-mic runs only on a GitHub-hosted macOS runner");
         std::process::exit(2);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();

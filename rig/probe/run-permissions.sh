@@ -1,8 +1,9 @@
 #!/bin/bash
 # Spec 671, slice 5: the permission questions of the probe (design.md section 8), run by
 # .github/workflows/rig-probe.yml on a GitHub-hosted Mac runner. Never on a person's Mac: it
-# posts clicks and key presses, installs an audio driver and restarts the audio daemon, so it
-# stops unless GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted.
+# posts clicks and key presses, installs an audio driver and restarts the audio daemon, writes
+# TCC.db and changes the keychain search list, so it stops unless rig/probe/guard.sh finds a
+# GitHub-hosted macOS runner (the two variables, and the user `runner` with ImageOS macos*).
 #
 #   rig/probe/run-permissions.sh OUT
 #
@@ -11,10 +12,9 @@
 # fixture logged or the image showed, never from what the probe says it sent.
 set -uo pipefail
 
-if [ "${GITHUB_ACTIONS:-}" != "true" ] || [ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]; then
-  echo "run-permissions.sh runs only on a GitHub-hosted runner" >&2
-  exit 2
-fi
+# shellcheck source=rig/probe/guard.sh
+. "$(dirname "$0")/guard.sh"
+rig_hosted_guard run-permissions.sh
 
 out="${1:?usage: run-permissions.sh OUT}"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -149,7 +149,7 @@ run_probe() { # launcher file args...
     shell) limit 30 "$bin/probe" "$@" --out "$file" > /dev/null ;;
     signed) limit 30 "$bin/probe-signed" "$@" --out "$file" > /dev/null ;;
     bundle | bundle-granted)
-      limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
+      limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted --env "ImageOS=$ImageOS" \
         "$bin/Probe.app" --args "$@" --out "$file"
       ;;
   esac
@@ -203,7 +203,7 @@ for launcher in $launchers; do
     # The plain bundle's microphone, last before the grant: in the first run it waited on a
     # permission prompt nobody answers, so it goes after the other plain probes, and whatever it
     # left (the process, the prompt) is closed before the granted pass.
-    limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
+    limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted --env "ImageOS=$ImageOS" \
       "$bin/Mic.app" --args --tone --out "$out/mic-bundle.json"
     keep bundle "$out/mic-bundle.json"
     pgrep -fl "Mic.app/Contents/MacOS/Mic" | tee "$out/mic-bundle-left.txt"
@@ -215,7 +215,7 @@ for launcher in $launchers; do
     sudo killall tccd 2> /dev/null
     sleep 2
     sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access where client like 'org.hyperme.rig.%';" | tee "$out/tcc-granted.txt"
-    limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
+    limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted --env "ImageOS=$ImageOS" \
       "$bin/Mic.app" --args --tone --out "$out/mic-bundle-granted.json"
     keep bundle-granted "$out/mic-bundle-granted.json"
   fi

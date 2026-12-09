@@ -2,7 +2,7 @@
 # Spec 671, slice 5: the driver and footprint questions of the probe (design.md section 8), run
 # by .github/workflows/rig-probe.yml on a GitHub-hosted Mac runner against a test build of the
 # app with the end-to-end driver's two plugins (the unmerged branch rig/756-wdio-plugins).
-# Stops unless GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted: it starts the app and
+# Stops unless rig/probe/guard.sh finds a GitHub-hosted macOS runner: it starts the app and
 # opens its windows.
 #
 #   rig/probe/run-driver.sh APP_BINARY OUT
@@ -12,10 +12,9 @@
 # 60 s each time.
 set -uo pipefail
 
-if [ "${GITHUB_ACTIONS:-}" != "true" ] || [ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]; then
-  echo "run-driver.sh runs only on a GitHub-hosted runner" >&2
-  exit 2
-fi
+# shellcheck source=rig/probe/guard.sh
+. "$(dirname "$0")/guard.sh"
+rig_hosted_guard run-driver.sh
 
 app="${1:?usage: run-driver.sh APP_BINARY OUT}"
 out="${2:?usage: run-driver.sh APP_BINARY OUT}"

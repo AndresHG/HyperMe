@@ -172,11 +172,12 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - Whether a session offers the four gates by name is untried: the sessions that reviewed
   pull request 676 did not, and read the gate's file instead.
 - Settled by the probe of a hosted Mac runner (spec 671 slice 5, [#756](https://github.com/AndresHG/hyperme/issues/756);
-  [results](../results/2026-12-09-rig-probe.md)): a test build started from the job's shell
-  inherits the runner's grants (posted input, reading another app's field through Accessibility,
-  the hotkey's tap, window capture,
-  a virtual microphone); a bundle started with `open` gets none unless they are written into
-  TCC's databases first; the end-to-end driver reaches Home, Settings and the pill panel. Still
+  [results](../results/2026-12-09-rig-probe.md)): a binary started from the job's shell, ad hoc
+  or self-signed as a test build is, inherits the runner's grants (posted input, reading another
+  app's field through Accessibility, the hotkey's tap, window capture, a virtual microphone); the
+  probe ran small probe binaries for this, not the app itself. A bundle started with `open` gets
+  none unless they are written into TCC's databases first. The end-to-end driver reaches Home,
+  Settings and the pill panel of a test build, but exercised no permission. Still
   open: whether idle memory on a runner is steady enough to hold a before-and-after check
   (two debug measurements, main process only: 0.36 and 0.67 MB), and whether the system-wide
   Accessibility element answers there (asking it for the focused app failed).

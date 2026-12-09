@@ -10,13 +10,16 @@
 //
 //   swiftc -O rig/probe/Fixture.swift -o fixture && ./fixture LOG
 //
-// Runs only on a GitHub-hosted runner (GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted).
+// Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh).
 
 import AppKit
 
 let env = ProcessInfo.processInfo.environment
-guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted" else {
-    FileHandle.standardError.write("fixture runs only on a GitHub-hosted runner\n".data(using: .utf8)!)
+// Two independent checks (rig/probe/guard.sh): the variables, and the machine. NSUserName reads
+// the login user from the system, so exporting variables on a person's Mac does not pass.
+guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+      NSUserName() == "runner", env["ImageOS"]?.hasPrefix("macos") == true else {
+    FileHandle.standardError.write("REFUSED: fixture runs only on a GitHub-hosted macOS runner\n".data(using: .utf8)!)
     exit(2)
 }
 guard CommandLine.arguments.count == 2 else {

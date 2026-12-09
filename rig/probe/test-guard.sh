@@ -1,0 +1,53 @@
+#!/bin/sh
+# Tests rig/probe/guard.sh (spec 671, slice 5). The costly mistake: the probe's scripts running
+# on a person's Mac, where they would write TCC.db, restart the audio daemon and change the
+# keychain search list. Only the guard's check is run here, never a probe script's body.
+#
+#   sh rig/probe/test-guard.sh
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd -P)
+failures=0
+
+# expect <case> <want: pass|refuse> <user> [VAR=value ...]: runs the check in a clean environment.
+expect() {
+  name="$1" want="$2" user="$3"
+  shift 3
+  if env -i "$@" sh -c '. "$1"; rig_hosted_check "$2"' check "$here/guard.sh" "$user"; then
+    got=pass
+  else
+    got=refuse
+  fi
+  if [ "$got" = "$want" ]; then
+    echo "ok $name"
+  else
+    echo "not ok $name (wanted $want, got $got)"
+    failures=$((failures + 1))
+  fi
+}
+
+hosted="GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted"
+# shellcheck disable=SC2086
+{
+  expect "both variables and the wrong user are refused" refuse owner $hosted ImageOS=macos26
+  expect "both variables without ImageOS are refused" refuse runner $hosted
+  expect "a Linux runner image is refused" refuse runner $hosted ImageOS=ubuntu24
+  expect "no variables are refused" refuse runner ImageOS=macos26
+  expect "a self-hosted runner is refused" refuse runner GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted ImageOS=macos26
+  expect "a GitHub-hosted macOS runner passes" pass runner $hosted ImageOS=macos26
+}
+
+# The guard reads the user with `id -un`, not from the environment: with the variables set and
+# `id` answering a user that is not `runner` (as on the owner's Mac), it exits 2 and says REFUSED.
+if out=$(env -i GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26 USER=runner PATH="$PATH" \
+  sh -c 'id() { echo owner; }; . "$1"; rig_hosted_guard probe; echo passed' guard "$here/guard.sh" 2>&1); then
+  echo "not ok the guard refuses a user that is not runner, even with USER=runner (it passed: $out)"
+  failures=$((failures + 1))
+else
+  case "$out" in
+    REFUSED:*) echo "ok the guard refuses a user that is not runner, even with USER=runner" ;;
+    *) echo "not ok the guard refuses a user that is not runner (said: $out)"; failures=$((failures + 1)) ;;
+  esac
+fi
+
+[ "$failures" -eq 0 ]

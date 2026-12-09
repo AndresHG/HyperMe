@@ -4,8 +4,9 @@ name: Rig probe
 # questions of specs/671-test-rig/design.md section 8. Started by hand only: never on a schedule,
 # never on pull requests. Standard runners only (`macos-26`, `ubuntu-latest`), free and unlimited
 # for a public repository; a larger runner (`-large`, `-xlarge`) is billed and is not used. The
-# probe scripts stop unless they run on a GitHub-hosted runner, so none of this can run on a
-# person's Mac. Answers go to docs/results/<date>-rig-probe.md.
+# probe scripts and programs stop unless they find a GitHub-hosted macOS runner, by the variables
+# and by the machine (user `runner`, ImageOS macos*; rig/probe/guard.sh), so none of this can run
+# on a person's Mac. Answers go to docs/results/<date>-rig-probe.md.
 
 on:
   workflow_dispatch:

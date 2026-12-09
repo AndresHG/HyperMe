@@ -9,7 +9,7 @@
 //   probe capture FIXTURE_LOG DIR   capture the fixture's window as check-corners.swift does
 //
 // `post` only says what it sent; whether it landed is read from the fixture's own log by
-// run-permissions.sh. Runs only on a GitHub-hosted runner.
+// run-permissions.sh. Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh).
 
 import AppKit
 import ApplicationServices
@@ -18,8 +18,11 @@ import CoreGraphics
 import Metal
 
 let env = ProcessInfo.processInfo.environment
-guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted" else {
-    FileHandle.standardError.write("probe runs only on a GitHub-hosted runner\n".data(using: .utf8)!)
+// Two independent checks (rig/probe/guard.sh): the variables, and the machine. NSUserName reads
+// the login user from the system, so exporting variables on a person's Mac does not pass.
+guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+      NSUserName() == "runner", env["ImageOS"]?.hasPrefix("macos") == true else {
+    FileHandle.standardError.write("REFUSED: probe runs only on a GitHub-hosted macOS runner\n".data(using: .utf8)!)
     exit(2)
 }
 
