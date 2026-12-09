@@ -14,11 +14,11 @@
 #
 # The two names are the two nextest prints on a test's FAIL line. Rust tests of the root
 # workspace only. On Linux a hyperme-devtrace test is run and reported both without and with the
-# developer trace features, so a test that exists only with them can be listed too (issue 731).
+# developer trace features (issue 731). A test that exists only with them is listed as linux: the
+# Mac runs no features, and there it would match no test.
 # scripts/ci-quarantine.sh reads this file. Quarantine a
 # test only when it fails without a change that explains it; a test that fails every time is
 # broken, not unreliable.
 #
 # Example:
 #   macos hyperme-core::hints a_model_without_a_price_says_so @AndresHG #656 2026-12-20
-

@@ -178,7 +178,7 @@ report() {
         featured=$status
         if [ "$plain" != 4 ] || [ "$featured" = 4 ]; then
           outcome "$plain" "$filter"
-        else
+        elif [ "$featured" = 0 ] || [ "$featured" = 100 ]; then
           echo "Exists only with the developer trace features, so not run without them: $filter"
         fi
         [ "$featured" = 4 ] || outcome "$featured" "$filter with --features $devtrace_features"

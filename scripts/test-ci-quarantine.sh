@@ -128,6 +128,8 @@ esac
 case "$features:$last" in
   no:*only_with_features*) exit 4 ;;
   yes:*only_with_features* | yes:*fails_with_features*) exit 100 ;;
+  no:*broken_with_features*) exit 4 ;;
+  yes:*broken_with_features*) exit 101 ;;
   no:*fails_with_features*) exit 0 ;;
 esac
 case "$last" in
@@ -191,7 +193,7 @@ fi
 devtrace_features=$(sed -n 's/^devtrace_features=//p' "$root/scripts/ci-quarantine.sh")
 cat > "$work/list" <<LIST
 all hyperme-devtrace export::tests::fails_with_features @someone #1 2026-12-10
-all hyperme-devtrace::otlp only_with_features @someone #1 2026-12-10
+linux hyperme-devtrace::otlp only_with_features @someone #1 2026-12-10
 LIST
 : > "$work/summary"
 if ! out=$(report linux 2>&1); then
@@ -210,10 +212,26 @@ grep -q "^run .*-p hyperme-devtrace --features $devtrace_features .*-E binary_id
   || { echo "FAIL: 731: the with-features run: $(cat "$work/log.args")" >&2; failures=$((failures + 1)); }
 grep -q "with --features.*fails_with_features\|fails_with_features.*with --features" "$work/summary" \
   || { echo "FAIL: 731: the summary lacks the with-features line: $(cat "$work/summary")" >&2; failures=$((failures + 1)); }
-# On the Mac the features are not tested, so a devtrace test runs once, without them.
-report macos > /dev/null 2>&1 || true
-if grep -q -- '--features' "$work/log.args"; then
+# On the Mac the features are not tested, so a devtrace test runs once, without them; the
+# feature-only test is linux and is not run there.
+if ! out=$(report macos 2>&1); then
+  echo "FAIL: 731: the macOS report failed: $out" >&2
+  failures=$((failures + 1))
+fi
+if grep -q -- '--features' "$work/log.args" || grep -q only_with_features "$work/log"; then
   echo "FAIL: 731: the macOS report ran the features: $(cat "$work/log.args")" >&2
+  failures=$((failures + 1))
+fi
+# A feature-only test whose build with the features fails is an error, not a pass.
+printf '%s\n' "linux hyperme-devtrace a::broken_with_features @someone #1 2026-12-10" > "$work/list"
+if out=$(report linux 2>&1); then
+  echo "FAIL: 731: a with-features build that fails passed the report" >&2
+  failures=$((failures + 1))
+fi
+printf '%s' "$out" | grep -q "::error::Could not run the quarantined test (nextest exit code 101): binary_id(=hyperme-devtrace) & test(=a::broken_with_features) with --features" \
+  || { echo "FAIL: 731: no error for the with-features build that fails: $out" >&2; failures=$((failures + 1)); }
+if printf '%s' "$out" | grep -q "Exists only with"; then
+  echo "FAIL: 731: a test whose build fails is said to exist with the features: $out" >&2
   failures=$((failures + 1))
 fi
 # A devtrace entry that matches no test in either run is still an error, said once.
