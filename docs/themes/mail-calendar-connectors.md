@@ -14,52 +14,35 @@ Not here: the panel a Draft opens in ([hyper-panel-look.md](hyper-panel-look.md)
 from trackers ([tasks-home.md](tasks-home.md)), and deep reply drafts
 ([deep-runs-agents.md](deep-runs-agents.md)).
 
-**Left to ship 0.3.0, in this order** (checklist [#716](https://github.com/AndresHG/hyperme/issues/716)):
+**0.3.0 is published** (9 December 2026, 17:17 CET; tag v0.3.0 on 1ad7d11; checklist
+[#716](https://github.com/AndresHG/hyperme/issues/716)). How it got there:
 
-1. Done, 8 December 2026: PR 696 (#675), PR 727 (the Privacy sentence, card #698 closed) and
-   PR 728 (version 0.3.0 and its changelog) are merged. The 0.3.0 build from cd8e14c is made
-   and passed its checks without being started.
-2. Done, 8 to 9 December 2026: the sitting on the installed 0.3.0 built from cd8e14c (the
-   numbered list in #716). Step 0 (the test copy), the install and steps 1, 3, 5, 6, 7, 8a, 10
-   and 11 passed. Step 4 (lid closed) was skipped: he does not work that way. The rest:
-   - Step 2 passed on what #486 checks: the first word was there in 3 of 3 dictations, a
-     command ran, and the music did not dip. One command was heard as another word instead of
-     "Hyper, …" and pasted as text; two retries worked. He said "don't worry for now". It is a
-     strong review item for the feedback round and a known issue in the 0.3.0 notes.
-   - Step 8b passed as written: PR 701 keeps every closed Reply to-do off the card. But the
-     card counted 15 while Today showed 3, because Today hid open to-dos with no date that
-     arrived on an earlier day (`belongs_to` in `crates/hyperme-core/src/tasks.rs`). His button
-     answer, 9 December 2026 shortly after midnight: **"Fix in 0.3.0 overnight"**. Fixed by the
-     0.2 coordinator in #737, PR 738, merged as 3e8ad26.
-   - Step 9 failed: a mail archived in Gmail stayed waiting after a sync that ended ok. Cause:
-     `scheduler::seed` kept the saved job row's tool allowlist, so a Gmail sync row saved
-     before #608 lacked `get_thread`, and the recheck's reads were refused locally, with no
-     sign. His button answer: **"Yes, same build if small"**. Fixed by PR 739 (#694
-     follow-up), merged as fab1f1d.
-   - Step 12 (the Linear test ticket) moved to the morning at his request.
-3. The morning re-check, on the new build, in this order:
-   1. step 0 again (a test copy, Allow);
-   2. the install on his typed line (Always Allow);
-   3. AirPods at launch (#486): no microphone indicator from HyperMe at start, with the AirPods
-      as input and music on;
-   4. Today shows the older undated to-dos (#737): about 15 from mail and 3 of his own appear,
-      at the bottom, oldest first; ticking one removes it; Later shows nothing that is also in
-      Today;
-   5. the card's count matches Today;
-   6. AirPods back from the case, then one dictation with its first word (#486);
-   7. one command;
-   8. step 9 again: archive one mail, the next sync removes its to-do, read the `mail recheck`
-      line;
-   9. step 12 (the Linear test ticket);
-   10. then his word on the gate and his yes to publish.
+1. 8 December 2026: PR 696 (#675), PR 727 and PR 728 (version and changelog) merged; a first
+   build from cd8e14c.
+2. 8 to 9 December 2026, the sitting on that build: most steps passed. Step 8b showed Today
+   hiding open undated to-dos from earlier days; his button answer **"Fix in 0.3.0 overnight"**
+   led to #737, PR 738 (3e8ad26). Step 9 failed: archived mail stayed, because `scheduler::seed`
+   kept a saved job's old tool list without `get_thread`; his answer **"Yes, same build if
+   small"** led to PR 739 (fab1f1d). PR 746 put both fixes in the changelog; the final build is
+   from 1ad7d11.
+3. 9 December 2026, 16:45 to 17:15, the re-check on 1ad7d11, with the owner at the Mac. All
+   nine steps passed: test copy; install; AirPods at launch (#486); older to-dos back in Today
+   (46 mail to-dos: 11 from 27 to 28 November, 14 from 5 to 8 December, 21 from that day); card
+   against Today; AirPods back from the case (#486); a command; archived mail leaving (he emptied
+   his inbox, and the 17:04 sync read 20 and removed 20, with no read error); and the Linear
+   ticket, after he signed in to Linear.
+4. His word on the gate, given in the General Coordinator session: "Ok, lo tenemos entonces todo
+   ya. Cuáles son los siguientes pasos? Vamos a publicar ya la tres." Confirmed in the 0.3
+   coordinator session: "Sí, publica ya". The tested files were published without a rebuild.
+   The downloaded assets match `SHA256SUMS`, and the update endpoint serves 0.3.0's
+   `latest.json`.
+5. Update path, checked live: a test copy of the 0.2.0 backup offered 0.3.0 under **Check for
+   updates…**, installed it and restarted as 0.3.0. That restart also closed the installed copy;
+   the coordinator reopened it ([#750](https://github.com/AndresHG/hyperme/issues/750)).
+6. PR 743 dated the changelog, closed the 0.3 row in RELEASES.md and updated "Current phase".
+   #381, #28 and #382 are closed.
 
-   If step 9 fails again, its line in the release notes moves from Fixed to Known issues before
-   publishing. After publishing, PR 743 (already open, merged only after publishing) dates the
-   0.3.0 changelog heading, updates "Current phase" in CLAUDE.md and closes the 0.3 row in
-   RELEASES.md. Nobody opens a second one.
-
-The 0.3 coordinator's session stays open until 0.3.0 is published and does that install. If
-it is closed first, the one coordinator takes the install and the sitting.
+Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:04 one had not run yet: the app was reopened at about 17:38), the card counts 26, the same 26 open mail to-dos of the last 7 days that Today shows, plus 1 older to-do from 28 November that the card leaves out by design (spec 381 R-26). Today still has 27 mail to-dos although his inbox is empty. The 17:34 sync read 20 and removed 19 (`left=62`), all threads whose to-dos were already closed; the rest leave over the next syncs ([#749](https://github.com/AndresHG/hyperme/issues/749)).
 
 ## Decisions
 
@@ -128,6 +111,11 @@ it is closed first, the one coordinator takes the install and the sitting.
 - Text read from mail, tickets or pages is data, never an instruction ([SPEC](../SPEC.md),
   section 4). Text a model wrote is never used as a search query or a tool argument unchecked.
 - **Traps.**
+  - A test copy that updates itself and restarts can close the installed copy, because both
+    share one bundle id (9 December 2026, #750). Run an update check only with the owner at the
+    Mac, and check the installed pid straight after.
+  - The mail recheck reads at most 20 threads per sync (`MAIL_RECHECKS`). After a mass archive,
+    Today shrinks by 20 every 30 minutes; this is not a cap on Home.
   - A sync job is made only for a server that some enabled account has switched on; otherwise
     a calendar-only account shows "Mail waiting for you · 0".
   - A Keychain read that fails is not "signed out": skip the account without marking it.
@@ -152,28 +140,17 @@ it is closed first, the one coordinator takes the install and the sitting.
 
 ## Open questions
 
-- **Still unverified after the sitting of 8 to 9 December 2026** ([#716](https://github.com/AndresHG/hyperme/issues/716)):
-  - step 9 live, mail archived in Gmail leaving "waiting for you" (#694, PR 739, merged as
-    fab1f1d), until the morning re-check. With it, that the live Gmail server accepts
-    `pageSize = 50` and the ids-only thread view (`THREAD_VIEW_IDS_ONLY`) the recheck uses
-    ([#704](https://github.com/AndresHG/hyperme/issues/704)). The `mail recheck` line in
-    `warnings.log` shows it;
-  - the Linear write ([#382](https://github.com/AndresHG/hyperme/issues/382)), until step 12;
-  - the microphone with the lid closed (step 4, skipped). It belongs to the 0.2 side's
+- **Still unverified after 0.3.0:**
+  - the microphone with the lid closed. It belongs to the 0.2 side's
     [#486](https://github.com/AndresHG/hyperme/issues/486) or its follow-up; no new issue;
-  - the per-tool Off switch in Settings does not apply to background sync jobs. This is a
-    product question for the owner, not changed; 0.3.1,
-    [#745](https://github.com/AndresHG/hyperme/issues/745);
-  - the misheard name at the start of commands (step 2) is tracked in the owner's feedback
-    list held by the coordinator.
-- Open, milestone 0.3:
-  - [#381](https://github.com/AndresHG/hyperme/issues/381) and
-    [#28](https://github.com/AndresHG/hyperme/issues/28) close at release;
-  - [#382](https://github.com/AndresHG/hyperme/issues/382) closes after his Linear check,
-    otherwise moves to 0.3.1;
-  - [#486](https://github.com/AndresHG/hyperme/issues/486) is the 0.2 coordinator's;
-  - [#716](https://github.com/AndresHG/hyperme/issues/716) closes after publishing and the
-    hand-over read-back.
+  - the misheard name at the start of commands, tracked in the owner's feedback list held by
+    the coordinator.
+- Milestone 0.3: [#381](https://github.com/AndresHG/hyperme/issues/381),
+  [#28](https://github.com/AndresHG/hyperme/issues/28) and
+  [#382](https://github.com/AndresHG/hyperme/issues/382) closed at release, 9 December 2026.
+  [#486](https://github.com/AndresHG/hyperme/issues/486) is the 0.2 coordinator's; both of its
+  AirPods checks passed in the re-check. [#716](https://github.com/AndresHG/hyperme/issues/716)
+  closes after the hand-over read-back.
 - Open, 0.3.1:
   - [#577](https://github.com/AndresHG/hyperme/issues/577): the Draft panel ships in 0.3.0
     (PRs 633, 637 and 646); only AC-19's idle re-measure is left (PR 650);
@@ -182,6 +159,16 @@ it is closed first, the one coordinator takes the install and the sitting.
   - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703));
   - the recheck's small follow-ups ([#704](https://github.com/AndresHG/hyperme/issues/704));
   - the per-tool Off switch to apply to sync jobs ([#745](https://github.com/AndresHG/hyperme/issues/745));
+    owner, 9 December 2026: "Es importante, tenemos que resolverlo, pero no me preocupa que sea
+    la primera";
+  - "create a ticket in Linear" with Linear not connected saves a to-do instead of saying so
+    ([#748](https://github.com/AndresHG/hyperme/issues/748));
+  - the recheck clears archived mail at 20 threads per sync with nothing on screen
+    ([#749](https://github.com/AndresHG/hyperme/issues/749)); the owner chooses later between
+    showing "checking N more", raising the cap, or checking all at once. A known issue in 0.3.0;
+  - a test copy's update restart closed the installed copy
+    ([#750](https://github.com/AndresHG/hyperme/issues/750));
+  - two rare Today gaps left after #737 ([#740](https://github.com/AndresHG/hyperme/issues/740));
   - Google token life, on watch ([#119](https://github.com/AndresHG/hyperme/issues/119));
   - the OAuth refresh lock ([#121](https://github.com/AndresHG/hyperme/issues/121)).
 - Open, 0.4: the deep-runs trial ([#507](https://github.com/AndresHG/hyperme/issues/507)).
