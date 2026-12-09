@@ -89,7 +89,7 @@ check() {
         # Testing names are not taken until someone needs them.
         case "$binary" in
           "" | *[!A-Za-z0-9_]*) problem "no Swift test target '$binary', such as HyperMeBubbleTests" ;;
-          *) [ -d "$root/crates/hyperme-platform/swift/HyperMeBubble/Tests/$binary" ] \
+          *) ls "$root/crates/hyperme-platform/swift/HyperMeBubble/Tests/$binary/"*.swift > /dev/null 2>&1 \
             || problem "no Swift test target '$binary', such as HyperMeBubbleTests" ;;
         esac
         case "$test" in

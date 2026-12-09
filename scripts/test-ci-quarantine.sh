@@ -69,7 +69,7 @@ refuses "a filter inside the binary" "not a test program's name" "all x)|all( a:
 accepts "a crate's unit tests" "all hyperme-core a::b @someone #1 2026-12-10"
 accepts "a program of the crate" "all hyperme-app::bin/hyperme a::b @someone #1 2026-12-10"
 
-# Issue 734: page and Swift entries, checked by the same rules. Until issue 784 they are not left
+# Issue 734, AC-2: page and Swift entries, checked by the same rules. Until issue 784 they are not left
 # out of a job or run apart, and they never reach the Rust filters.
 accepts "734: a page test" "pages pages.spec.mjs home-today-and-hints @someone #1 2026-12-10"
 accepts "734: a Swift test" "swift HyperMeBubbleTests BubbleTests/testDragMovesThePanel @someone #1 2026-12-10"
@@ -82,6 +82,7 @@ refuses "734: a page file that is not a spec" "no page test file" "pages playwri
 refuses "734: a page title with a pattern" "not a page test's exact title" "pages pages.spec.mjs home.* @someone #1 2026-12-10"
 refuses "734: a page title with a regular expression" "not a page test's exact title" "pages pages.spec.mjs ^home\$ @someone #1 2026-12-10"
 refuses "734: a Swift target that does not exist" "no Swift test target" "swift NoSuchTests BubbleTests/testA @someone #1 2026-12-10"
+refuses "734: a folder of the package that holds no Swift tests" "no Swift test target" "swift HyperReferences BubbleTests/testA @someone #1 2026-12-10"
 refuses "734: a Swift class without a test" "not a Swift test's exact name" "swift HyperMeBubbleTests BubbleTests @someone #1 2026-12-10"
 refuses "734: a Swift name with a pattern" "not a Swift test's exact name" "swift HyperMeBubbleTests BubbleTests/test.* @someone #1 2026-12-10"
 refuses "734: a Swift Testing name" "not a Swift test's exact name" "swift HyperMeBubbleTests Suite/check() @someone #1 2026-12-10"
