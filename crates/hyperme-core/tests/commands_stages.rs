@@ -746,7 +746,12 @@ mod tracker_not_ready {
         let out = |id: &str| signed_out.contains(&id);
         let ready = ticket::signed_in(&config.connectors, &out);
         let world = World {
-            registry: ToolRegistry::built_in().with_tickets_said(&registry, &ready, words),
+            registry: ToolRegistry::built_in().with_tickets_said(
+                &registry,
+                &config.connectors,
+                &ready,
+                words,
+            ),
             table: KeywordTable::new(&config.commands.keywords),
         };
         let classifier = classified.map_or_else(Fake::default, Fake::classifying);
@@ -821,6 +826,17 @@ mod tracker_not_ready {
             )
         );
 
+        // "A Linear ticket", with no tracker ready (AC-1).
+        let (came, _) = run(
+            "",
+            &[],
+            "create a Linear ticket for the crash",
+            None,
+            ticket_call(json!({"title": "Crash"})),
+        )
+        .await;
+        assert_eq!(card(came).0, "Linear is not connected");
+
         // The same for GitHub, with only Linear connected (AC-1, AC-5).
         let (came, _) = run(
             LINEAR,
@@ -865,6 +881,28 @@ mod tracker_not_ready {
             ticket_call(json!({"title": "Upload sheet crashes"})),
         )
         .await;
+        assert_eq!(
+            card(came),
+            (
+                "Linear needs you to sign in again".to_owned(),
+                "Sign in again in Settings → Connectors → Linear".to_owned()
+            )
+        );
+
+        // Fifth review: Linear the only tracker, signed out, no tracker named: the ticket tool
+        // is still offered (as before) and its card asks to sign in, never a to-do.
+        let (came, asked) = run(
+            LINEAR,
+            &["linear:test"],
+            "create a ticket for the upload crash",
+            None,
+            ticket_call(json!({"title": "Upload crash"})),
+        )
+        .await;
+        assert!(
+            asked[0].tools.contains(&"create_ticket".to_owned()),
+            "{asked:?}"
+        );
         assert_eq!(
             card(came),
             (
@@ -1026,6 +1064,8 @@ mod tracker_not_ready {
             "create an issue in linear regression code",
             "create a ticket on linear scale charts",
             "create a ticket to linear easing in the slider",
+            // Fifth review: with a tracker ready, "a linear issue" is a kind of issue.
+            "create a linear issue for the scaling bug",
         ] {
             assert_eq!(unready(words), None, "{words}");
         }
@@ -1040,7 +1080,6 @@ mod tracker_not_ready {
             "crea un ticket de esto para Linear",
             "crea un ticket para esto en Linear",
             "crea un ticket para Linear",
-            "create a Linear ticket for the crash",
         ] {
             assert_eq!(
                 unready(words),

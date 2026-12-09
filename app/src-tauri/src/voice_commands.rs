@@ -1017,7 +1017,7 @@ fn command_tools(
 ) -> ToolRegistry {
     crate::mail_summary::with_tools(
         ToolRegistry::built_in()
-            .with_tickets_said(connectors, ready, words)
+            .with_tickets_said(connectors, &config.connectors, ready, words)
             .with_events(connectors, &config.connectors),
         in_mail,
     )

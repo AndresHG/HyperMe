@@ -429,9 +429,11 @@ fn sent_to(words: &[&str], name: &str, strict: bool) -> bool {
     let Some(at) = words.iter().position(|w| is(w, &TICKET_WORDS)) else {
         return false;
     };
-    // "a Linear ticket": an article, the name, then the first ticket word.
-    let before = (1..=at.min(MAX_NAME_WORDS))
-        .any(|n| at > n && is(words[at - n - 1], &A_WORDS) && named_at(at - n) == Some(at));
+    // "a Linear ticket": an article, the name, then the first ticket word. Never `strict`:
+    // "a linear issue for the scaling bug" may be a kind of issue (fifth review).
+    let before = !strict
+        && (1..=at.min(MAX_NAME_WORDS))
+            .any(|n| at > n && is(words[at - n - 1], &A_WORDS) && named_at(at - n) == Some(at));
     // "ticket in Linear", with up to two filler words between: "ticket para esto en Linear".
     let after = (at + 1..words.len().min(at + 2 + MAX_FILLER)).any(|to| {
         words[at + 1..to].iter().all(|w| is(w, &FILLER_WORDS))
@@ -529,23 +531,37 @@ pub fn plan_said(
     if let Some(why) = unready_tracker(registry, all, ready, words) {
         return Err(why);
     }
+    // No tracker named and none ready, but one set up whose sign-in is gone: say so, as the
+    // preview card's ↵ would have failed before (fifth review).
+    if trackers(registry, ready).is_empty()
+        && let Some(gone) = trackers(registry, all).first()
+    {
+        return Err(TicketError::SignInAgain(gone.connector.name.clone()));
+    }
     plan_with(args, registry, ready, last_used, Some(words))
 }
 
 impl ToolRegistry {
     /// [`ToolRegistry::with_tickets`] for a command said as `words` (#748): with no tracker
-    /// account ready but a tracker named in the words, `create_ticket` is offered anyway, so the
-    /// router can read the words as a ticket and its plan says why none can be made, rather
-    /// than the words ending as a to-do. Never sends anything: [`plan_said`] refuses it.
+    /// account ready, `create_ticket` is offered anyway when a tracker is named in the words or
+    /// set up in `all` with its sign-in gone, so the router reads the words as a ticket and its
+    /// plan says why none can be made, rather than the words ending as a to-do. Never sends
+    /// anything: [`plan_said`] refuses it.
     pub fn with_tickets_said(
         self,
         registry: &Registry,
+        all: &Connectors,
         ready: &Connectors,
         words: &str,
     ) -> ToolRegistry {
-        if !trackers(registry, ready).is_empty() || trackers_said(registry, words, false).is_empty()
-        {
+        if !trackers(registry, ready).is_empty() {
             return self.with_tickets(registry, ready);
+        }
+        if !trackers(registry, all).is_empty() {
+            return self.with_tickets(registry, all);
+        }
+        if trackers_said(registry, words, false).is_empty() {
+            return self;
         }
         self.with_built_in_outside(
             CREATE_TICKET,
