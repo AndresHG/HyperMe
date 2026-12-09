@@ -24,7 +24,7 @@ Numbers and issue links only, as everything in `docs/results/`.
 | Version | Found by the owner | Caught before him |
 | --- | --- | --- |
 | 0.3.0 (baseline) | 2 | not counted |
-| 0.3.1 | 0 | 32 |
+| 0.3.1 | 0 | 41 |
 
 ## Found by the owner
 
@@ -45,3 +45,4 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 | 761 (rig slice 3, the ledger tool) | review, nine rounds (22), and the ledger's own first real run (1) | 23: ways a check that did not run could read "passed" (skipped, quarantined or repeated cases, reports from another commit, a reused server) |
 | 762 (issue 692, the missing permission) | two reviews and the design pass | 7 |
 | 765 (issue 749, the mail recheck), before its merge | verifier | 1: a to-do closed because the user replied came back when he started a draft in that thread; the tests and the review had passed it |
+| 763 (issue 748, a ticket for a tracker that is not connected) | review, six rounds, and the design pass | 9: eight from the reviews, mostly phrasings that were refused or accepted wrongly, and one wording from the design pass |
