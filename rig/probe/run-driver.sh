@@ -72,7 +72,7 @@ page() { # label -> title, href, readyState of that window's page
 
 for label in $handles; do page "$label" > "$out/page-$label.json"; done
 
-if [ -s "$out/page-home.json" ] && jq -e '.ready == "complete"' "$out/page-home.json" > /dev/null; then a=yes; else a=no; fi
+if [ -s "$out/page-home.json" ] && jq -e '.ready == "complete" and (.href | test("home.html"))' "$out/page-home.json" > /dev/null; then a=yes; else a=no; fi
 answer "The driver reaches Home (window \`home\`)" "$a" "handles \`$handles\`; home \`$(cat "$out/page-home.json" 2> /dev/null)\`"
 
 # Settings is a sheet inside Home: open it as the app does (settings::open), then find it.
@@ -81,7 +81,7 @@ if [ -n "$session" ]; then
   wd POST "/session/$session/window" '{"handle":"home"}' > /dev/null
   wd POST "/session/$session/execute/sync" '{"script":"window.openSettings(\"general\"); return true","args":[]}' > "$out/open-settings.json"
   for _ in $(seq 1 20); do
-    found="$(wd POST "/session/$session/elements" '{"using":"css selector","value":".settings"}' | jq '.value | length')"
+    found="$(wd POST "/session/$session/elements" '{"using":"css selector","value":".settings"}' | jq '.value | if type == "array" then length else 0 end')"
     if [ "${found:-0}" -gt 0 ]; then settings=yes; break; fi
     sleep 0.5
   done
@@ -107,7 +107,7 @@ if [ "${#sizes[@]}" -eq 3 ] && [ -n "${sizes[0]}" ] && [ -n "${sizes[1]}" ] && [
   max=$(printf '%s\n' "${sizes[@]}" | sort -n | tail -n 1)
   min=$(printf '%s\n' "${sizes[@]}" | sort -n | head -n 1)
   spread=$(( max - min ))
-  if [ "$spread" -le 1048576 ]; then a="under 1 MB"; else a="over 1 MB"; fi
+  if [ "$spread" -le 1048576 ]; then a="under 1 MB (main process, this build only)"; else a="over 1 MB"; fi
   answer "Footprint of the main process, three identical idle runs, 60 s each" "$a" "${sizes[*]} B, largest minus smallest $spread B"
 else
   answer "Footprint of the main process, three identical idle runs, 60 s each" "not measured" "see footprint-*.txt"

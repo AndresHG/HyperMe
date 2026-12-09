@@ -236,6 +236,9 @@ holds no rig feature or symbol (AC-6).
 Does not need slice 1: until the replay backend has merged, a scenario's microphone can only be
 the system's.
 
+The probe's branch `rig/756-wdio-plugins` registers the driver's plugins under `rig` with no
+guard; when `rig` comes to `master` here, the AC-27 guard comes with it.
+
 **The costly failure:** rig code that can run in a build the owner or a user installs, or a rig
 build that opens a window on the owner's Mac, reads his keychain or writes into his folders.
 

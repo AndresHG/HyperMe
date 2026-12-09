@@ -282,7 +282,7 @@ for launcher in $launchers; do
   if [ -z "$m" ]; then
     answer "Records the tone from the default input (cpal)" "no" "no output within 60 s (\`$(jq -c --arg l "$launcher" 'select(.launcher == $l and (.error // "" | test("mic")))' "$results" | tail -n 1)\`)"
   else
-    if [ "$(echo "$m" | jq -r '.callbacks > 0 and .loud_samples > 0')" = "true" ]; then a=yes
+    if [ "$(echo "$m" | jq -r '.callbacks > 0 and .loud_samples > 0 and .peak > 0.2 and .peak < 0.4')" = "true" ]; then a=yes
     elif [ "$(echo "$m" | jq -r '.callbacks > 0')" = "true" ]; then a="no (silence)"
     else a=no; fi
     answer "Records the tone from the default input (cpal)" "$a" "\`$(echo "$m" | jq -c '{default_input, callbacks, samples, loud_samples, peak, error}')\`"
