@@ -48,7 +48,10 @@ test_copy() {
 # A path with a newline is refused, in the argument or anywhere it resolves to: command
 # substitution drops trailing newlines, so the path judged could be a different file from the one
 # resolved. realpath's output is kept whole with a sentinel, and the result must be a regular
-# file that is not a symlink and resolves to itself.
+# file that is not a symlink and resolves to itself, with no `=` (which `env` would read as a
+# setting). Known and accepted: a hard link to the installed binary placed in a test place, and a
+# swap between this check and the launch; either way the app judges itself a test copy by the path
+# it was launched by.
 admit() {
   nl='
 '
@@ -57,10 +60,16 @@ admit() {
   resolved=$(realpath -- "$1" 2>/dev/null && printf x) || return 1
   resolved=${resolved%x}
   resolved=${resolved%"$nl"}
-  case "$resolved" in *"$nl"* | "") return 1 ;; esac
+  case "$resolved" in *"$nl"* | *=* | "") return 1 ;; esac
   [ -f "$resolved" ] && [ ! -L "$resolved" ] || return 1
   again=$(realpath -- "$resolved" 2>/dev/null && printf x) || return 1
   [ "${again%x}" = "$resolved$nl" ] || return 1
+  # A program file (Mach-O, thin or universal, or ELF), not a script: a script in a test place
+  # could exec the installed binary by its own path, which then judges itself installed.
+  case "$(od -An -tx1 -N4 "$resolved" 2>/dev/null | tr -d ' \n')" in
+    cffaedfe | cefaedfe | cafebabe | 7f454c46) ;;
+    *) return 1 ;;
+  esac
   test_copy "$resolved" || return 1
   printf '%s\n' "$resolved"
 }

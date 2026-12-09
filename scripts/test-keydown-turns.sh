@@ -72,10 +72,11 @@ marks "$short/after-1.marks" 59 61
 expect "not measured" "a run with fewer taps than asked for" "$short" 3
 
 # Refused before anything runs: exit status 2, the usage error, not a failed run. The apps are a
-# stand-in in a temporary folder, a test copy by its path, that does nothing.
+# stand-in in a temporary folder, a test copy by its path: a copy of `true`, a real program that
+# does nothing.
 fake=$(mktemp -d)/hyperme
 trap 'rm -rf "$work" "$(dirname "$fake")"' EXIT
-printf '#!/bin/sh\n' >"$fake"
+cp "$(command -v true 2>/dev/null | grep / || echo /usr/bin/true)" "$fake"
 chmod +x "$fake"
 for bad in "--rounds 0" "--taps x" "--rounds -1"; do
   status=0
@@ -131,6 +132,15 @@ admitted "$tdir/twin$nl" refused
 # The same with the newline in a symlink's target rather than in the argument (seventh review).
 ln -s "twin$nl" "$tdir/link"
 admitted "$tdir/link" refused
+# Only a program file: a script in a test place could exec the installed binary by its own
+# path, which would then judge itself installed (eighth review). And no `=`, which `env` would
+# take as a setting rather than the program.
+printf '#!/bin/sh\nexec /bin/echo nothing\n' >"$tdir/wrapper"
+chmod +x "$tdir/wrapper"
+admitted "$tdir/wrapper" refused
+mkdir "$tdir/a=b"
+cp "$fake" "$tdir/a=b/hyperme"
+admitted "$tdir/a=b/hyperme" refused
 admitted "$fake" "$(cd -P "$tdir" && pwd)/hyperme"
 # The same ways round through a whole run. Their targets do not exist, so even with the check
 # gone the run stops at "no app" (exit 1) before any launch, and the test fails.
