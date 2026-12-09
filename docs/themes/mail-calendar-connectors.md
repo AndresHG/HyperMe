@@ -184,7 +184,11 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   - the recheck clears archived mail at 20 threads per sync with nothing on screen
     ([#749](https://github.com/AndresHG/hyperme/issues/749)): the one the owner called
     important; an investigation first, then the coordinator decides (Decisions, 9 December
-    2026). A known issue in 0.3.0;
+    2026). A known issue in 0.3.0. The [research](../research/2026-12-09-mail-recheck.md)
+    recommends closing every missing to-do at once when the inbox list is complete (one more
+    ids-only trash search tells deleted from archived), reading only when it is not, and
+    reopening a to-do the sync closed if its thread comes back. Gmail MCP: 5,000 requests a day
+    per project, a search 10, a thread read 1;
   - a test copy's update restart closed the installed copy
     ([#750](https://github.com/AndresHG/hyperme/issues/750));
   - two rare Today gaps left after #737 ([#740](https://github.com/AndresHG/hyperme/issues/740));
@@ -224,7 +228,8 @@ The `reply_v4` run cost 10.47 US cents for the judge and 0.29 US cents for 24 dr
   [382 Linear](../../specs/382-linear/spec.md),
   [577 draft in the sheet](../../specs/577-draft-in-sheet/spec.md).
 - Plan: [0.3](../plans/2026-12-01-v0-3.md). Research:
-  [email drafts](../research/2026-11-28-email-drafts-through-claude.md).
+  [email drafts](../research/2026-11-28-email-drafts-through-claude.md),
+  [mail recheck](../research/2026-12-09-mail-recheck.md).
 - 0.3.0 pull requests: 663, 669, 685, 696, 699, 701, 727 (Privacy), 728 (version) and 738
   (Today), merged; 739 (sync jobs take this version's tools, the fix for step 9), merged as
   fab1f1d. Release-day docs: PR 743, merged only after publishing. Release checklist and
