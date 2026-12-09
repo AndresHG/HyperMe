@@ -19,7 +19,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - An open task with neither a day nor a due date stays in Today after the day it arrived, until
   done or dropped, in the last group, oldest first, with no roll-over count (owner, 9 December
   2026, "Fix in 0.3.0 overnight"; [#737](https://github.com/AndresHG/hyperme/issues/737), spec 92
-  R-21 amended). The order is shown to him in the 0.3.0 re-check as default-and-veto. Two rare
+  R-21 amended). Shipped in 0.3.0, published 9 December 2026 from 1ad7d11; the order was shown to
+  him in the re-check as default-and-veto. Two rare
   gaps that existed before it wait in [#740](https://github.com/AndresHG/hyperme/issues/740)
   (0.3.1). Today's rule lives twice, in `belongs_to` and in the store's `WANTED` query:
   change both together.
@@ -46,8 +47,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 
 ## Open questions
 
-- State on 8 December 2026: #400, #374 and #634 are in the 0.3.1 milestone; #490, #228 and
-  #349 have no milestone.
+- State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
+  milestone; #490, #228 and #349 have no milestone.
 - Chat: open a thread by id that is not among the newest 200 ([#400](https://github.com/AndresHG/hyperme/issues/400)).
 - History details: player keys and sheet order under another sheet ([#374](https://github.com/AndresHG/hyperme/issues/374)); quit
   asks ([#634](https://github.com/AndresHG/hyperme/issues/634)).

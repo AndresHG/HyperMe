@@ -31,6 +31,12 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b
   onward waits for the one-coordinator structure, in the order in `tasks.md`.
+- 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
+  passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
+  (#731 to #734).
+- The owner's worry of 9 December 2026: too much is tested on him instead of automatically. It is
+  tracked in his feedback list held by the coordinator, not built until he triggers it; the test
+  rig (spec 671, below) is the existing answer to it.
 - The 0.2.1 list was closed on 8 December 2026 and its leftovers moved to the 0.3.1 milestone
   (owner: "we can move them to 0.3.1, right?").
 - The 0.2.0 release page and its `latest.json` stay as published. Its keychain line understates
