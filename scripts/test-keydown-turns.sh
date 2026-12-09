@@ -117,6 +117,16 @@ admitted /private/tmp/../../bin/sh refused
 admitted /tmp/../bin/sh refused
 admitted target/../../../../../../../../bin/sh refused
 admitted "$tdir/not-there" refused
+admitted "$tdir" refused
+admitted -q refused
+# A name that ends in a newline: command substitution drops it, so without a check the path
+# judged would be a different file, here a symlink to /bin/sh (PR 773's sixth review).
+nl='
+'
+ln -s /bin/sh "$tdir/twin"
+printf '#!/bin/sh\n' >"$tdir/twin$nl"
+chmod +x "$tdir/twin$nl"
+admitted "$tdir/twin$nl" refused
 admitted "$fake" "$(cd -P "$tdir" && pwd)/hyperme"
 # The same ways round through a whole run. Their targets do not exist, so even with the check
 # gone the run stops at "no app" (exit 1) before any launch, and the test fails.

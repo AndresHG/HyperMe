@@ -45,10 +45,16 @@ test_copy() {
 # The fully resolved path of a test copy (symlinks and `..` followed, so no way round leads to
 # the installed binary), or a failure: not resolvable, not there, or not a test copy. The run
 # launches the resolved path, so the app judges itself by the path judged here.
+# A path with a newline is refused, before and after resolving: command substitution drops a
+# trailing one, so the path judged could be a different file from the one resolved.
 admit() {
+  nl='
+'
+  case "$1" in *"$nl"*) return 1 ;; esac
   command -v realpath >/dev/null 2>&1 || return 1
-  resolved=$(realpath "$1" 2>/dev/null) || return 1
-  [ -e "$resolved" ] && test_copy "$resolved" || return 1
+  resolved=$(realpath -- "$1" 2>/dev/null) || return 1
+  case "$resolved" in *"$nl"* | "") return 1 ;; esac
+  [ -f "$resolved" ] && test_copy "$resolved" || return 1
   printf '%s\n' "$resolved"
 }
 
