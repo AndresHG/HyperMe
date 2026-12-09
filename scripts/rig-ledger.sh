@@ -47,7 +47,7 @@ TAG_RE = re.compile(r"\[(check|job|record|needs a person|needs his Mac):\s*([^\]
 ANY_TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z ]*):\s")
 # A criterion is a bullet that starts with its id: `- **AC-1**`, `- **AC-1.**`, `- AC-1.` and
 # `- AC-1 *(fake)*:` are all in use, and lettered ids such as `AC-3a`.
-AC_RE = re.compile(r"^\s*[-*]\s+\**(AC-\d+[a-z]?)\b")
+AC_RE = re.compile(r"^\s*[-*]\s+\**(AC-\d+[a-z]?)\b(?!\.\d)")
 LOOKS_LIKE_AC_RE = re.compile(r"^\s*[-*]\s+\**AC-")
 NOT_CHECKED = "specs/tags-not-checked.txt"
 
@@ -253,6 +253,10 @@ def read_playwright(path, runner, where, res, folder_commit, want):
     if not same_commit(commit, want):
         res.notes.append(f"{path}: not read, it ran on {short(commit) or 'no known commit'}, not {short(want)}")
         return
+    update = str((data.get("config") or {}).get("updateSnapshots") or "")
+    if update in ("all", "changed"):
+        res.notes.append(f"{path}: not read, it ran with --update-snapshots ({update}): its image checks compared nothing")
+        return
     suite_name = os.path.basename(path).split(".")[0]
     where = f"{where}, {short(commit)}"
 
@@ -280,11 +284,14 @@ def read_playwright(path, runner, where, res, folder_commit, want):
                     status = "failed"  # unexpected, or a test marked to fail: never a pass
                 results = t.get("results") or [{}]
                 last = results[-1]
-                steps = [s.get("title", "") for s in last.get("steps", [])]
+                notes = last.get("annotations") or t.get("annotations") or []
+                # The owner's actions come only from `step` annotations: step() in
+                # app/ui-tests/see.mjs records one after its body ran. A skipped test.step looks
+                # like one that ran in the report's own step list, so that list is not used.
+                steps = [a.get("description", "") for a in notes if a.get("type") == "step"]
                 if failed_step(last.get("steps", [])):
                     steps = None  # a step that failed inside the test is never handed to the owner
                     res.step_errors.add(name)
-                notes = last.get("annotations") or t.get("annotations") or []
                 texts = [a.get("description", "") for a in notes if a.get("type") == "see"]
                 res.add(name, runner, status, f"{where}, {t.get('projectName') or 'default'}", steps, texts)
         for child in suite.get("suites", []):
@@ -535,9 +542,11 @@ def ledger(spec_dir, reports, commit, root, github):
 def blocks(path):
     out, cur = [], None
     for line in open(path, encoding="utf-8"):
-        m = re.match(r"^###\s+(AC-\d+)\s*$", line)
+        m = re.match(r"^###\s+(.*?)\s*$", line)
         if m:
             cur = {"ac": m.group(1)}
+            if not re.fullmatch(r"AC-\d+[a-z]?", m.group(1)):
+                cur["bad"] = True  # printed under "not ready", never dropped
             out.append(cur)
             continue
         if line.startswith("#"):
@@ -559,6 +568,9 @@ def steps(spec_dir, reports, build):
     ready, not_ready = [], []
     for b in blocks(path):
         ac, reason, machine = b["ac"], b.get("reason", ""), b.get("machine", "")
+        if b.get("bad"):
+            not_ready.append(f"'### {ac}': a block's heading must be one criterion's id, such as AC-3 or AC-3a")
+            continue
         if reason.split(" ")[0] not in CODES_PERSON | {"M"}:
             not_ready.append(f"{ac}: reason '{reason}' is not a code of spec 671 section 6")
             continue
@@ -595,7 +607,7 @@ def steps(spec_dir, reports, build):
             continue
         acts, texts = res.steps.get(found[0], ([], []))
         if not acts:
-            not_ready.append(f"{ac}: its test '{found[0]}' passed but names no step (test.step)")
+            not_ready.append(f"{ac}: its test '{found[0]}' passed but records no step (step() in see.mjs)")
             continue
         if not texts:
             not_ready.append(f"{ac}: its test '{found[0]}' passed but records no text it saw (see)")
@@ -664,7 +676,8 @@ def record_shell(script, reports, runner, root):
     if subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
         commit += "-dirty"  # never read as the commit: what ran is not what was committed
     commit_file = os.path.join(reports, runner, "commit")
-    others = [n for n in os.listdir(os.path.join(reports, runner)) if n not in ("commit", "run")]
+    others = [n for n in os.listdir(os.path.join(reports, runner))
+              if n not in ("commit", "run") and not n.endswith(".playwright.json")]
     if others and not os.path.isfile(commit_file):
         die(f"{os.path.join(reports, runner)} holds reports of no known commit; use a fresh reports folder")
     if os.path.isfile(commit_file) and not same_commit(open(commit_file).read(), commit):

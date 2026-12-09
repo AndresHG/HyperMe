@@ -75,15 +75,18 @@ minutes: 2
 ```
 
 `machine` names the test that is the step's machine half. That test names each action with
-Playwright's `test.step` and checks what should be seen with `see(page, testInfo, text)`
-(`app/ui-tests/see.mjs`), which asserts the text and records it. `sh scripts/rig-ledger.sh
---steps specs/<n>-<slug> --build <commit>` prints the maintainer's list from those step names and
-texts only, for tests that passed on that commit; `differs` is printed once, marked as the one
-line a person wrote, and `minutes` defaults to one. Every other block is listed as "not ready",
-with the reason: its test failed, did not run on that commit, shares its name with another, names
-no step, records no text, or has a step that recorded an error. Do not use `test.step.skip` in a
-machine half: Playwright's JSON report does not say a step was skipped. A page test that only
-compares images proves nothing in CI's Linux run, which passes `--ignore-snapshots`.
+`step(testInfo, title, body)` and checks what should be seen with `see(page, testInfo, text)`
+(`app/ui-tests/see.mjs`); each records itself only after it ran and passed. `sh
+scripts/rig-ledger.sh --steps specs/<n>-<slug> --build <commit>` prints the maintainer's list
+from those actions and texts only, for tests that passed on that commit; `differs` is printed
+once, marked as the one line a person wrote, and `minutes` defaults to one. Every other block is
+listed as "not ready", with the reason: its test failed, did not run on that commit, shares its
+name with another, records no action or no text, or has a step that recorded an error; a
+heading that is not one criterion's id is listed too. Use `step`, not a bare `test.step`, whose
+skips Playwright's report does not show, and do not catch an error inside a step: the report
+cannot tell a caught failure from a success. A page test that only compares images proves
+nothing in CI's Linux run, which passes `--ignore-snapshots` (#764), and a report written while
+updating images (`npm run update`) is not read.
 
 ## Rules
 

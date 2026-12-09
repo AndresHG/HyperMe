@@ -203,6 +203,13 @@ cat > "$R/linux/nocommit.playwright.json" << 'EOF'
   {"title": "no commit of its own", "tests": [
     {"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
 EOF
+# A page report written while images were being updated (`npm run update`).
+cat > "$R/linux/updated.playwright.json" << EOF
+{"config": {"metadata": {"commit": "$C"}, "updateSnapshots": "all"},
+ "suites": [{"title": "u.spec.mjs", "specs": [
+  {"title": "looks right", "tests": [
+    {"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
+EOF
 # Two page tests of one name in one report (two files, same title).
 cat > "$R/linux/twice.playwright.json" << EOF
 {"config": {"metadata": {"commit": "$C"}},
@@ -297,6 +304,8 @@ cat > "$work/repo/specs/1-demo/spec.md" << 'EOF'
 - **AC-36** Two page tests of one name. `[check: twice::opens]`
 - **AC-37** A quarantined test of a binary target, in cargo output. `[check: tool::cli::parses]`
 - **AC-38** A record that climbs out of docs/results. `[record: docs/results/../../etc/<x>]`
+- **AC-39** A page report written with --update-snapshots. `[check: updated::looks right]`
+- **AC-3.1** A sub-numbered bullet is not read as AC-3. `[needs a person: P3]`
 - **AC-32** An integration test under build/<crate>/ (newer cargo). `[check: hyperme_demo::budgets::numbers_match_the_table]`
 EOF
 
@@ -350,6 +359,8 @@ expect "AC-19 a page report with no commit of its own is not read" "$out" AC-35 
 expect "AC-19 two page tests of one name are failed" "$out" AC-36 "failed"
 expect "AC-19 a quarantined binary-target test in cargo output is not run" "$out" AC-37 "not run"
 expect "AC-19 a record outside docs/results is failed" "$out" AC-38 "failed"
+expect "AC-19 a page report written while updating images is not read" "$out" AC-39 "not run"
+if [ "$(grep -c '^AC-3 ' "$out")" -eq 1 ]; then ok "AC-19 AC-3.1 is not read as AC-3"; else not_ok "AC-19 AC-3.1 is not read as AC-3"; fi
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
 
 # Criteria written in the other forms specs use are read too.
@@ -443,33 +454,42 @@ echo "$D" > "$P/old/commit"
 pw_test() { # <title> <status> <expectedStatus> <result status> <steps json> <texts json>
   printf '{"title": "%s", "tests": [{"projectName": "light", "status": "%s", "expectedStatus": "%s", "annotations": [], "results": [{"status": "%s", "steps": %s, "annotations": %s}]}]}' "$@"
 }
-see_json() { # <text>...
+# see_json <text>...: annotations as step() and see() record them; `step:<title>` is an action.
+see_json() {
   sep=""
   printf '['
-  for t in "$@"; do printf '%s{"type": "see", "description": "%s"}' "$sep" "$t"; sep=", "; done
+  for t in "$@"; do
+    case "$t" in
+      step:*) printf '%s{"type": "step", "description": "%s"}' "$sep" "${t#step:}" ;;
+      *) printf '%s{"type": "see", "description": "%s"}' "$sep" "$t" ;;
+    esac
+    sep=", "
+  done
   printf ']'
 }
 {
   printf '{"config": {"metadata": {"commit": "%s"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$C"
   pw_test "the draft opens beside Hyper" expected passed passed \
     '[{"title": "With a mail thread open in Waiting, click Draft", "steps": [{"title": "inner detail"}]}, {"title": "Press Enter"}]' \
-    "$(see_json "Reply to" "Save draft")"
+    "$(see_json "step:With a mail thread open in Waiting, click Draft" "Reply to" "Save draft" "step:Press Enter")"
   printf ', '
-  pw_test "a failing draft" unexpected passed failed '[{"title": "STEP OF A FAILED TEST"}]' "$(see_json "TEXT OF A FAILED TEST")"
+  pw_test "a failing draft" unexpected passed failed '[{"title": "STEP OF A FAILED TEST"}]' "$(see_json "step:STEP OF A FAILED TEST" "TEXT OF A FAILED TEST")"
   printf ', '
   pw_test "a skipped draft" skipped skipped skipped '[]' '[]'
   printf ', '
   pw_test "no step named" expected passed passed '[]' "$(see_json "Something")"
   printf ', '
-  pw_test "no text seen" expected passed passed '[{"title": "STEP WITHOUT A TEXT"}]' '[]'
+  pw_test "no text seen" expected passed passed '[{"title": "STEP WITHOUT A TEXT"}]' "$(see_json "step:STEP WITHOUT A TEXT")"
   printf ', '
-  pw_test "split across runners" expected passed passed '[{"title": "STEP OF A SPLIT TEST"}]' "$(see_json "TEXT OF A SPLIT TEST")"
+  pw_test "split across runners" expected passed passed '[{"title": "STEP OF A SPLIT TEST"}]' "$(see_json "step:STEP OF A SPLIT TEST" "TEXT OF A SPLIT TEST")"
   printf ', '
-  pw_test "an error caught inside" expected passed passed '[{"title": "STEP THAT ERRED", "steps": [{"title": "inner", "error": {"message": "x"}}]}]' "$(see_json "TEXT AFTER AN ERROR")"
+  pw_test "an error caught inside" expected passed passed '[{"title": "STEP THAT ERRED", "steps": [{"title": "inner", "error": {"message": "x"}}]}]' "$(see_json "step:STEP THAT ERRED" "TEXT AFTER AN ERROR")"
   printf ', '
-  pw_test "twice named" expected passed passed '[{"title": "STEP OF A TWIN"}]' "$(see_json "TEXT OF A TWIN")"
+  pw_test "twice named" expected passed passed '[{"title": "STEP OF A TWIN"}]' "$(see_json "step:STEP OF A TWIN" "TEXT OF A TWIN")"
   printf ', '
-  pw_test "twice named" expected passed passed '[{"title": "STEP OF THE OTHER TWIN"}]' "$(see_json "TEXT OF THE OTHER TWIN")"
+  pw_test "twice named" expected passed passed '[{"title": "STEP OF THE OTHER TWIN"}]' "$(see_json "step:STEP OF THE OTHER TWIN" "TEXT OF THE OTHER TWIN")"
+  printf ', '
+  pw_test "a skipped step" expected passed passed '[{"title": "STEP THAT WAS SKIPPED"}]' "$(see_json "TEXT BESIDE A SKIPPED STEP")"
   printf ']}]}\n'
 } > "$P/linux/pages.playwright.json"
 {
@@ -479,7 +499,7 @@ see_json() { # <text>...
 } > "$P/macos/pages.playwright.json"
 {
   printf '{"config": {"metadata": {"commit": "%s"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$D"
-  pw_test "only on the old build" expected passed passed '[{"title": "STEP FROM ANOTHER COMMIT"}]' "$(see_json "TEXT FROM ANOTHER COMMIT")"
+  pw_test "only on the old build" expected passed passed '[{"title": "STEP FROM ANOTHER COMMIT"}]' "$(see_json "step:STEP FROM ANOTHER COMMIT" "TEXT FROM ANOTHER COMMIT")"
   printf ']}]}\n'
 } > "$P/old/pages.playwright.json"
 
@@ -533,6 +553,14 @@ machine: an error caught inside
 ### AC-11
 reason: P3
 machine: twice named
+
+### AC-12
+reason: P3
+machine: a skipped step
+
+### AC-13 (headset)
+reason: P1
+machine: the draft opens beside Hyper
 EOF
 
 sout="$work/steps.out"
@@ -555,7 +583,10 @@ has "AC-20 a failed test is not ready" "$sout" "- AC-2: its test 'pages::a faili
 has "AC-20 a skipped test is not ready" "$sout" "- AC-3: its test 'pages::a skipped draft' not run"
 has "AC-20 a test that did not run is not ready" "$sout" "- AC-4: its test 'renamed and gone' did not run on 1111111"
 has "AC-20 a test that ran only on another commit is not ready" "$sout" "- AC-5: its test 'only on the old build' did not run on 1111111 (reports exist for 2222222)"
-has "AC-20 a test with no step is not ready" "$sout" "- AC-6: its test 'pages::no step named' passed but names no step"
+has "AC-20 a test with no step is not ready" "$sout" "- AC-6: its test 'pages::no step named' passed but records no step"
+has "AC-20 a step in the report that step() did not record is not ready" "$sout" "- AC-12: its test 'pages::a skipped step' passed but records no step"
+lacks "AC-20 nothing from a step that was skipped" "$sout" "STEP THAT WAS SKIPPED"
+has "AC-20 a block whose heading is not an id is not ready, not dropped" "$sout" "- '### AC-13 (headset)': a block's heading must be one criterion's id"
 has "AC-20 a test with no text is not ready" "$sout" "- AC-7: its test 'pages::no text seen' passed but records no text"
 has "AC-20 a test failed on one runner is not ready" "$sout" "- AC-8: its test 'pages::split across runners' failed"
 has "AC-20 a reason off the closed list is not ready" "$sout" "- AC-9: reason 'P99' is not a code"
@@ -563,7 +594,7 @@ has "AC-20 a test with a step that erred is not ready" "$sout" "- AC-10: its tes
 lacks "AC-20 nothing from a step that erred" "$sout" "STEP THAT ERRED"
 has "AC-20 two tests of one name are not ready" "$sout" "- AC-11: its test 'pages::twice named' failed"
 lacks "AC-20 nothing from either twin" "$sout" "TWIN"
-has "AC-20 the not-ready count" "$sout" "Not ready, for the coordinator: 10"
+has "AC-20 the not-ready count" "$sout" "Not ready, for the coordinator: 12"
 if [ "$status" -eq 1 ]; then ok "AC-20 exits 1 when a step is not ready"; else not_ok "AC-20 exits 1 when a step is not ready"; echo "#   exit $status"; fi
 
 # The same steps for the old build: only the step whose test ran on that build is printed.
