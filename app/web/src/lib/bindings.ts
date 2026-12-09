@@ -96,6 +96,11 @@ export const commands = {
 	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_threads", { before, limit }, options),
 	/**  Threads whose questions or answers hold every word of `query` (R-13). */
 	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_search", { query, before, limit }, options),
+	/**
+	 *  One thread's row by its id, however old; `None` once deleted. Chat asks for it when an
+	 *  answer card names a thread past its page of the newest 200 (issue 400).
+	 */
+	chatThread: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize | null>("chat_thread", { thread }, options),
 	/**  The turns of one thread, oldest first. */
 	chatTurns: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize[]>("chat_turns", { thread }, options),
 	/**  Deletes a thread with its turns and audio (R-12, R-21). */

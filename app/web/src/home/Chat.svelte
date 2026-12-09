@@ -23,6 +23,9 @@
   let threads = $state<ChatThread[]>([]);
   // The newest chats with no search, for New question: a search in the list never filters them.
   let recent = $state<ChatThread[]>([]);
+  // The thread an answer card opened from past the newest 200 (issue 400): kept at the list's
+  // end while it is open, the list itself never longer than one page.
+  let older: ChatThread | null = null;
   let query = $state('');
   let open = $state<number | null>(null);
   let turns = $state<ChatTurn[]>([]);
@@ -77,7 +80,10 @@
       const found = words ? await commands.chatSearch(query, null, 200) : await commands.chatThreads(null, 200);
       if (mine === loads) {
         threads = found;
-        if (!words) recent = found;
+        if (!words) {
+          recent = found;
+          withOlder(found);
+        }
       }
       error = '';
     } catch (e) {
@@ -85,9 +91,29 @@
     }
   }
 
+  /** Adds the older thread an answer card opened to a list of the newest, once, while open. */
+  function withOlder(found: ChatThread[]) {
+    const row = older;
+    if (row && !found.some((t) => t.id === row.id)) {
+      threads = [...found, row];
+      recent = [...recent.filter((t) => t.id !== row.id), row];
+    }
+  }
+
+  /** Opens the thread an answer card names, the list kept at its newest 200 (issue 400). */
+  async function openFirst(id: number | null) {
+    if (id !== null && !threads.some((t) => t.id === id)) {
+      older = await commands.chatThread(id).catch(() => null);
+      if (older) withOlder(threads);
+    }
+    await show(threads.some((t) => t.id === id) ? id : (threads[0]?.id ?? null));
+  }
+
   async function show(id: number | null) {
     // Letting go of a thread: with Keep chats off it goes (R-20).
     if (open !== null && open !== id) await commands.chatClose(open).catch(() => {});
+    // The older thread stays listed only while it is the one open.
+    if (older && older.id !== id) older = null;
     open = id;
     confirmDelete = false;
     turns = id === null ? [] : await commands.chatTurns(id).catch(() => []);
@@ -250,6 +276,7 @@
     if (open === null) return;
     await commands.chatCancel().catch(() => {});
     await commands.chatDelete(open).catch((e) => (error = String(e)));
+    older = null;
     open = null;
     confirmDelete = false;
     await load();
@@ -296,9 +323,10 @@
 
   onMount(() => {
     commands.chatInfo().then((i) => (info = i)).catch(() => {});
-    // An answer card's thread (spec 391, R-29); one no longer listed (deleted, or past the
-    // newest 200) opens the newest, as before.
-    load().then(() => show(threads.some((t) => t.id === thread) ? thread : (threads[0]?.id ?? null)));
+    // An answer card's thread (spec 391, R-29), read by its id when it is past the newest 200
+    // (issue 400) and added to the list's end, so it shows selected there; one already deleted
+    // opens the newest, as before.
+    load().then(() => openFirst(thread));
     // An answer opened here from its card while it streamed has finished: read it again.
     const offDone = on('home://refresh', (target) => {
       if (open !== null && target === `chat/${open}` && !asking) {

@@ -1693,6 +1693,55 @@ test('home-chat-thread', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// Issue 400, AC-1 and AC-2: ⌘O on an answer card naming a thread outside the newest 200 opens
+// that thread, selected in the list, fetched by its id; the list still asks for 200 rows, never
+// more. A thread already deleted opens the newest, as before.
+test('home-chat-thread-past-200', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    // 250 threads, newest first: id 250 is the newest, id 1 the oldest.
+    const all = Array.from({ length: 250 }, (_, i) => {
+      const id = 250 - i;
+      return { id, started_ms: now - (i + 1) * 60000, updated_ms: now - (i + 1) * 60000, question: `Question ${id}`, turns: 1 };
+    });
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_threads: ({ limit }) => all.slice(0, Math.min(limit, 200)),
+      chat_thread: ({ thread }) => all.find((t) => t.id === thread) ?? null,
+      chat_turns: ({ thread }) => all.some((t) => t.id === thread)
+        ? [{ id: thread * 10, asked_ms: now, question: `Question ${thread}`, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }]
+        : [],
+    };
+  });
+  const list = page.locator('#chat [role="listbox"]');
+  const showList = () => page.locator('#chat-list-button').click();
+  // AC-1: thread 7 is the 244th newest, past the page of 200.
+  await open(page, 'home.html#chat/7');
+  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 7');
+  await showList();
+  await expect(list.locator('.thread.on')).toHaveCount(1);
+  await expect(list.locator('.thread.on')).toContainText('Question 7');
+  const limits = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_threads').map((c) => c.args.limit));
+  expect(limits.length).toBeGreaterThan(0);
+  expect(limits.every((n) => n === 200)).toBe(true);
+  // A search closed reloads the newest 200: the open thread stays listed, selected.
+  await page.locator('#chat-search input').fill('Question 3');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_threads').length)).toBeGreaterThan(limits.length);
+  await showList();
+  await expect(list.locator('.thread.on')).toContainText('Question 7');
+  await page.keyboard.press('Escape');
+  // AC-2: a thread already deleted opens the newest.
+  await page.evaluate(() => window.openAt('chat/9999'));
+  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await showList();
+  await expect(list.locator('.thread.on')).toContainText('Question 250');
+  await expect(list.locator('.thread', { hasText: /^Question 7\b/ })).toHaveCount(0);
+});
+
 // Layout amendment of spec 271 (L-2, L-4, L-5; review of PR 511): with more than five chats New
 // question offers All chats…; the list is a combobox over a listbox; Tab or a click outside closes
 // it, ↑ wraps, ↵ right after typing opens a row of what was typed, ⌘N closes it; the field grows to

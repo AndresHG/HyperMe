@@ -168,6 +168,19 @@ const THREAD_SELECT: &str = "SELECT t.id, t.started_ms, t.updated_ms,
         t.title, t.mail_thread IS NOT NULL
      FROM chat_threads t";
 
+/// A row of [`THREAD_SELECT`] as a [`Thread`].
+fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
+    Ok(Thread {
+        id: r.get(0)?,
+        started_ms: r.get(1)?,
+        updated_ms: r.get(2)?,
+        question: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+        turns: r.get::<_, i64>(4)? as usize,
+        title: r.get(5)?,
+        mail: r.get(6)?,
+    })
+}
+
 impl SqliteHistory {
     fn turn_audio_path(&self, turn: TurnId) -> PathBuf {
         self.dir.join("audio").join(format!("q-{turn}.wav"))
@@ -471,6 +484,17 @@ impl SqliteHistory {
         })
     }
 
+    /// One thread by its id, as the list shows it, however old; `None` once deleted (issue 400:
+    /// Chat opens an answer card's thread even when it is past the page of 200).
+    pub fn thread(&self, thread: ThreadId) -> Result<Option<Thread>, Error> {
+        let mut query = Self::sql(self.db.prepare(&format!("{THREAD_SELECT} WHERE t.id = ?1")))?;
+        let mut rows = Self::sql(query.query(params![thread]))?;
+        match Self::sql(rows.next())? {
+            Some(r) => Ok(Some(Self::sql(thread_row(r))?)),
+            None => Ok(None),
+        }
+    }
+
     fn scan_threads(
         &self,
         before: Option<(i64, ThreadId)>,
@@ -488,17 +512,7 @@ impl SqliteHistory {
             let Some(r) = Self::sql(rows.next())? else {
                 break;
             };
-            let thread = Self::sql((|| {
-                Ok(Thread {
-                    id: r.get(0)?,
-                    started_ms: r.get(1)?,
-                    updated_ms: r.get(2)?,
-                    question: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    turns: r.get::<_, i64>(4)? as usize,
-                    title: r.get(5)?,
-                    mail: r.get(6)?,
-                })
-            })())?;
+            let thread = Self::sql(thread_row(r))?;
             if keep(&thread)? {
                 threads.push(thread);
             }
