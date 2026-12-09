@@ -94,7 +94,10 @@
   /** Adds the older thread an answer card opened to a list of the newest, once, while open. */
   function withOlder(found: ChatThread[]) {
     const row = older;
-    if (row && !found.some((t) => t.id === row.id)) {
+    if (!row) return;
+    // A follow-up made it one of the newest: an ordinary row from now on.
+    if (found.some((t) => t.id === row.id)) older = null;
+    else {
       threads = [...found, row];
       recent = [...recent.filter((t) => t.id !== row.id), row];
     }
@@ -112,8 +115,14 @@
   async function show(id: number | null) {
     // Letting go of a thread: with Keep chats off it goes (R-20).
     if (open !== null && open !== id) await commands.chatClose(open).catch(() => {});
-    // The older thread stays listed only while it is the one open.
-    if (older && older.id !== id) older = null;
+    // The older thread stays listed only while it is the one open: going to another drops its
+    // row at once, so the list is the newest 200 again (review of PR 771).
+    if (older && older.id !== id) {
+      const gone = older.id;
+      older = null;
+      threads = threads.filter((t) => t.id !== gone);
+      recent = recent.filter((t) => t.id !== gone);
+    }
     open = id;
     confirmDelete = false;
     turns = id === null ? [] : await commands.chatTurns(id).catch(() => []);
