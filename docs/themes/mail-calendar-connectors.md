@@ -80,7 +80,8 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     Settings → Privacy, the only place with that sentence; the Google sign-in sheet has no copy.
 - **Card #703**, on its default (not a click): shown to the owner on 8 December 2026 with no
   objection. A mail moved back to the inbox shows again in "waiting for you"; a Reply closed in
-  HyperMe stays closed. To be built in 0.3.1.
+  HyperMe stays closed. Built by the net of PR 765 (#749), with its own tests in the pull
+  request for #703.
 - **The Gmail recheck** (#694, PR 699, a fix after his report, with no behaviour choice): when
   the inbox list is not whole, each 30-minute sync reads the missing threads one by one, up to
   20 a run in turns, instead of giving up silently. Mail archived or deleted in Gmail then
@@ -182,7 +183,9 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   - [#577](https://github.com/AndresHG/hyperme/issues/577): the Draft panel ships in 0.3.0
     (PRs 633, 637 and 646); only AC-19's idle re-measure is left (PR 650);
   - turning drafts off for one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639));
-  - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703));
+  - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703)): met by
+    #749's net, since "waiting for you" never reaches past the pull's Primary tab and 7 days;
+    its pull request is tests and these lines;
   - the recheck's small follow-ups ([#704](https://github.com/AndresHG/hyperme/issues/704)):
     "bad cursor" named, "more pages" alone logged at info, the recheck's reads on their own
     `recheck_args` (still `PLAIN_TEXT` until live check L-5), and the fake refusing a page over

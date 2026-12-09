@@ -1828,10 +1828,11 @@ async fn issue749_ac4_an_incomplete_list_reads_fifty_a_sync() {
     );
 }
 
-/// Issue #749, AC-5 (the net) and issue #703 (default A): a Reply to-do the sync closed comes
-/// back when a later inbox pull lists its thread as waiting again, with no new message. The net
-/// and the close do not fight: a sync whose pull still lists it, or where only the inbox search
-/// lists it, keeps it open.
+/// Issue #749, AC-5 (the net) and issue #703, AC-1: a Reply to-do the sync closed comes back,
+/// quietly (its day and arrival unchanged), and its mail shows in waiting for you, when a later
+/// inbox pull lists its thread as waiting again, with no new message. The net and the close do
+/// not fight: a sync whose pull still lists it, or where only the inbox search lists it, keeps
+/// it open.
 #[tokio::test]
 async fn issue749_ac5_a_todo_the_sync_closed_comes_back_with_its_thread() {
     let gmail = FakeGmail::default();
@@ -1840,7 +1841,8 @@ async fn issue749_ac5_a_todo_the_sync_closed_comes_back_with_its_thread() {
     let back = thread("back", "Contract", &["INBOX"], &["INBOX"]);
     gmail.set(vec![back.clone()]);
     pull_at(&gmail, &store, &tasks, 0).await.unwrap();
-    assert_eq!(task_of(&tasks, "back").await.status, Status::Open);
+    let first = task_of(&tasks, "back").await;
+    assert_eq!(first.status, Status::Open);
 
     // Archived: the whole list does not hold it, so the sync closes it.
     gmail.set(listed_thread());
@@ -1850,7 +1852,13 @@ async fn issue749_ac5_a_todo_the_sync_closed_comes_back_with_its_thread() {
     // Moved back to the inbox, nobody wrote since: the pull lists it waiting, and it reopens.
     gmail.set(vec![back.clone()]);
     pull_at(&gmail, &store, &tasks, 2).await.unwrap();
-    assert_eq!(task_of(&tasks, "back").await.status, Status::Open);
+    let again = task_of(&tasks, "back").await;
+    assert_eq!(again.status, Status::Open);
+    assert_eq!(
+        (again.created_at, again.arrived_day, again.day),
+        (first.created_at, first.arrived_day, first.day),
+        "quiet"
+    );
     let later = now() + Duration::minutes(60);
     let closed = sync::closed_replies(&tasks, &["gmail".to_owned()], later)
         .await
@@ -2167,9 +2175,9 @@ fn replied(id: &str, draft: bool) -> Value {
     answered
 }
 
-/// Issue #749, AC-5 (verifier, PR 765): a to-do closed because the user replied in Gmail is the
-/// user's own close: a draft he starts in the thread afterwards, over two pulls, never opens it
-/// again; a real new message from someone else still does (#621, #697).
+/// Issue #749, AC-5 (verifier, PR 765), and issue #703, AC-3: a to-do closed because the user
+/// replied in Gmail is the user's own close: a draft he starts in the thread afterwards, over
+/// two pulls, never opens it again; a real new message from someone else still does (#621, #697).
 #[tokio::test]
 async fn issue749_ac5_a_reply_then_a_draft_stays_done() {
     let gmail = FakeGmail::default();
@@ -2428,4 +2436,38 @@ async fn issue704_ac4_the_fake_refuses_a_page_over_fifty() {
     let tasks = MemoryTaskStore::default();
     gmail.set(listed_thread());
     let _ = pull_with(&gmail, &store, &tasks, &pull, 0).await;
+}
+
+/// Issue #703, AC-2 (#697): a Reply to-do the user closed in HyperMe stays closed when its mail
+/// is archived in Gmail and later moved back to the inbox with no new message, and the mail stays
+/// out of waiting for you; only someone writing brings it back.
+#[tokio::test]
+async fn issue703_ac2_a_todo_closed_in_hyperme_stays_closed_when_the_mail_is_moved_back() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let mine = thread("mine", "Visit", &["INBOX"], &["INBOX"]);
+    gmail.set(vec![mine.clone()]);
+    pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+    let id = task_of(&tasks, "mine").await.id;
+    let at = (now() - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+    tasks.finish(id, Finish::Done, at).await.unwrap();
+
+    // Archived, then moved back, nobody wrote.
+    gmail.set(listed_thread());
+    pull_at(&gmail, &store, &tasks, 1).await.unwrap();
+    gmail.set(vec![mine]);
+    pull_at(&gmail, &store, &tasks, 2).await.unwrap();
+
+    assert_eq!(task_of(&tasks, "mine").await.status, Status::Done);
+    let later = now() + Duration::minutes(60);
+    let closed = sync::closed_replies(&tasks, &["gmail".to_owned()], later)
+        .await
+        .unwrap();
+    assert!(
+        sync::waiting(&store, &closed, later)
+            .unwrap()
+            .iter()
+            .all(|t| t.id != "mine")
+    );
 }

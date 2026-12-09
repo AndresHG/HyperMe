@@ -119,7 +119,9 @@ switch is on (R-1).
   "Considera tú cómo habría que hacer esto y decide", from
   `docs/research/2026-12-09-mail-recheck.md`):* a whole list closes with no read, the cap is 50,
   and a check's close is undone when the thread is back; that last part is also issue #703,
-  default A.)
+  default A. *Amended 9 December 2026, issue #703:* nothing more to build. "Waiting for you"
+  only shows what the inbox pull lists (Primary, last 7 days), so the net's reach is the whole
+  of option A; the tab and age gaps above never show a mail, closed or not.)
 - R-4. Each item shall show the sender's display name, the subject, Gmail's preview line and the
   time of the last message, as plain text, and two buttons: **Reply** and **Draft**.
 - R-5. **Reply** shall open that thread in Gmail in the default browser, in the account it came
