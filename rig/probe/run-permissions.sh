@@ -115,9 +115,14 @@ CNF
   security set-key-partition-list -S apple-tool:,apple: -s -k rig "$work/rig.keychain" > /dev/null
   sudo security add-trusted-cert -d -r trustRoot -p codeSign \
     -k /Library/Keychains/System.keychain "$work/cert.pem" || echo "trusting the certificate failed"
+  # codesign finds an identity only in a keychain on the search list; sign by the certificate's
+  # hash, which does not need it to be trusted.
+  security list-keychains -d user -s "$work/rig.keychain" login.keychain
+  hash="$(/usr/bin/openssl x509 -in "$work/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)"
+  security find-identity -p codesigning "$work/rig.keychain"
   for name in probe mic; do
     cp "$bin/$name" "$bin/$name-signed"
-    codesign --force --keychain "$work/rig.keychain" --sign "Rig Probe Signing" "$bin/$name-signed"
+    codesign --force --keychain "$work/rig.keychain" --sign "$hash" "$bin/$name-signed"
   done
 ) 2>&1 | tee "$out/signing.txt"
 if grep -q "Authority=Rig Probe Signing" <<< "$(codesign -dvv "$bin/probe-signed" 2>&1)"; then signed=yes; fi
@@ -143,17 +148,37 @@ run_probe() { # launcher file args...
   case "$launcher" in
     shell) limit 30 "$bin/probe" "$@" --out "$file" > /dev/null ;;
     signed) limit 30 "$bin/probe-signed" "$@" --out "$file" > /dev/null ;;
-    bundle)
+    bundle | bundle-granted)
       limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
         "$bin/Probe.app" --args "$@" --out "$file"
       ;;
   esac
 }
 
+# The fallback for an app bundle: SIP is off on the image, which grants its own tools by writing
+# TCC's databases; grant the two probe bundles the same way and ask again as "bundle-granted".
+grant() { # bundle-identifier
+  local now
+  now=$(date +%s)
+  for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+    for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent kTCCServiceScreenCapture kTCCServiceMicrophone; do
+      sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$1', 0, 2, 4, 1, 'UNUSED', 0, $now);" 2>&1
+    done
+  done
+}
 launchers="shell bundle"
 [ "$signed" = yes ] && launchers="shell signed bundle"
+launchers="$launchers bundle-granted"
 
 for launcher in $launchers; do
+  if [ "$launcher" = bundle-granted ]; then
+    echo "== grant the probe bundles in TCC.db"
+    grant org.hyperme.rig.probe
+    grant org.hyperme.rig.mic
+    sudo killall tccd 2> /dev/null
+    sleep 2
+    sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access where client like 'org.hyperme.rig.%';" | tee "$out/tcc-granted.txt"
+  fi
   echo "== probes as: $launcher"
   dir="$out/$launcher"
   mkdir -p "$dir"
@@ -203,6 +228,10 @@ fi
 limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
   "$bin/Mic.app" --args --tone --out "$out/mic-bundle.json"
 keep bundle "$out/mic-bundle.json"
+# The grant was written before the microphone runs, with the other probes'.
+limit 60 open -n -W --env GITHUB_ACTIONS=true --env RUNNER_ENVIRONMENT=github-hosted \
+  "$bin/Mic.app" --args --tone --out "$out/mic-bundle-granted.json"
+keep bundle-granted "$out/mic-bundle-granted.json"
 
 echo "== answers"
 pick() { jq -c --arg l "$1" --arg c "$2" 'select(.launcher == $l and .command == $c)' "$results" | tail -n 1; }
@@ -244,7 +273,9 @@ for launcher in $launchers; do
   answer "Captures another process's window (screencapture -l)" "$a" "\`$(echo "$cap" | jq -c '{window_listed, window_name_visible, window_pixel, full_pixel, full_red}')\`"
 
   m="$(mic "$launcher")"
-  if [ -n "$m" ]; then
+  if [ -z "$m" ]; then
+    answer "Records the tone from the default input (cpal)" "no" "no output within 60 s (\`$(jq -c --arg l "$launcher" 'select(.launcher == $l and (.error // "" | test("mic")))' "$results" | tail -n 1)\`)"
+  else
     if [ "$(echo "$m" | jq -r '.callbacks > 0 and .loud_samples > 0')" = "true" ]; then a=yes
     elif [ "$(echo "$m" | jq -r '.callbacks > 0')" = "true" ]; then a="no (silence)"
     else a=no; fi

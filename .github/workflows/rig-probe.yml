@@ -82,7 +82,7 @@ jobs:
           cargo build -p hyperme-app --features custom-protocol,rig --locked
           echo "build_seconds=$(( $(date +%s) - start ))" | tee -a "$RUNNER_TEMP/driver/build.txt" "$GITHUB_STEP_SUMMARY"
       - name: Driver reaches Home, Settings and the pill; footprint of two idle runs
-        run: bash rig/probe/run-driver.sh wdio/target/debug/hyperme-app "$RUNNER_TEMP/driver"
+        run: bash rig/probe/run-driver.sh wdio/target/debug/hyperme "$RUNNER_TEMP/driver"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -33,6 +33,11 @@ wd() { # method path [json]
 stop() { [ -n "$pid" ] && kill "$pid" 2> /dev/null; sleep 2; pid=""; }
 trap stop EXIT
 
+if [ ! -x "$app" ]; then
+  echo "no app binary at $app" >&2
+  exit 1
+fi
+
 {
   echo "# Rig probe, driver and footprint"
   echo
@@ -105,6 +110,9 @@ if [ -n "$f1" ] && [ -n "$f2" ]; then
 else
   answer "Footprint of the main process, two identical idle runs, 60 s" "not measured" "see footprint-1.txt, footprint-2.txt"
 fi
+
+# The app's own logs on the runner, permissions.log among them (walkthrough.rs).
+cp -R "$HOME/Library/Logs/HyperMe" "$out/app-logs" 2> /dev/null
 
 cat "$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >> "$GITHUB_STEP_SUMMARY"
