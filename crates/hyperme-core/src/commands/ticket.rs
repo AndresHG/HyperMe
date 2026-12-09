@@ -385,27 +385,44 @@ pub fn signed_in(connectors: &Connectors, signed_out: &dyn Fn(&str) -> bool) -> 
 }
 
 /// Words before a tracker's name that send the ticket there: "in Linear", "en Linear".
-const TO_WORDS: [&str; 5] = ["in", "into", "to", "on", "en"];
-/// "A Linear ticket": an article, the name, then one of these.
+const TO_WORDS: [&str; 6] = ["in", "into", "to", "on", "en", "para"];
+/// Words that may sit between the ticket word and "in": "a ticket for this in GitHub".
+const FILLER_WORDS: [&str; 8] = ["for", "about", "this", "it", "de", "esto", "sobre", "eso"];
+/// "A Linear ticket": an article, the name, then a ticket word.
 const A_WORDS: [&str; 4] = ["a", "an", "un", "una"];
 const TICKET_WORDS: [&str; 4] = ["ticket", "issue", "bug", "incidencia"];
+/// The most filler words between the ticket word and "in".
+const MAX_FILLER: usize = 2;
 
-/// Whether `words` send the ticket to `name` (review of the #748 fix): "in Linear", "to
-/// GitHub", "en Linear", or "a Linear ticket". A name said elsewhere, as in "the linear
-/// progress bar jumps" or "the GitHub import fails", sends nothing anywhere.
+/// Whether `words` send the ticket to `name` (reviews of the #748 fix): only where the
+/// command says where the ticket goes, right after its ticket word: "a ticket in Linear", "an
+/// issue to GitHub", "a ticket for this in GitHub", "una incidencia en Linear", "un ticket para
+/// Linear", or "a Linear ticket". The name said anywhere else ("crash in linear interpolation",
+/// "remind me to push the fix to GitHub") sends nothing anywhere.
 fn sent_to(words: &[&str], name: &str) -> bool {
     let target = wanted(name, false);
     if target.is_empty() {
         return false;
     }
     let is = |word: &str, list: &[&str]| list.contains(&squash(word).as_str());
-    (1..words.len()).any(|start| {
-        (start + 1..=words.len().min(start + MAX_NAME_WORDS)).any(|end| {
-            squash(&words[start..end].join(" ")) == target
-                && (is(words[start - 1], &TO_WORDS)
-                    || (is(words[start - 1], &A_WORDS)
-                        && words.get(end).is_some_and(|w| is(w, &TICKET_WORDS))))
-        })
+    let named_at = |start: usize| {
+        (start + 1..=words.len().min(start + MAX_NAME_WORDS))
+            .find(|&end| squash(&words[start..end].join(" ")) == target)
+    };
+    (0..words.len()).any(|at| {
+        if !is(words[at], &TICKET_WORDS) {
+            // "a Linear ticket": an article, the name, then this ticket word.
+            return false;
+        }
+        let before = (1..=at.min(MAX_NAME_WORDS))
+            .any(|n| at > n && is(words[at - n - 1], &A_WORDS) && named_at(at - n) == Some(at));
+        let mut next = at + 1;
+        while next < words.len() && next <= at + MAX_FILLER && is(words[next], &FILLER_WORDS) {
+            next += 1;
+        }
+        let after =
+            next + 1 < words.len() && is(words[next], &TO_WORDS) && named_at(next + 1).is_some();
+        before || after
     })
 }
 

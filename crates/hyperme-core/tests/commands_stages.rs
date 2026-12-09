@@ -1009,10 +1009,25 @@ mod tracker_not_ready {
             None
         );
         assert_eq!(unready("ticket about the Linear import"), None);
-        // Where the words do send it: "to", "en", "a Linear ticket", any case.
+        // Second review: "in", "to" or "on" before the name inside the ticket's own words
+        // sends it nowhere, and neither do to-dos with no ticket word.
+        for words in [
+            "create a ticket: crash in linear interpolation",
+            "file a bug: the chart breaks on linear scale",
+            "create a ticket to migrate the docs to Linear",
+            "add an issue to switch to linear easing",
+            "remind me to push the fix to GitHub tomorrow",
+            "add a to-do: move the roadmap to Linear",
+        ] {
+            assert_eq!(unready(words), None, "{words}");
+        }
+        // Where the words do send it, right after the ticket word: "in", "to", "en", "para",
+        // with "for this" between, or "a Linear ticket"; any case.
         for words in [
             "create a ticket to linear for the crash",
+            "create a ticket for this in Linear",
             "crea una incidencia en Linear: falla la subida",
+            "crea un ticket de esto para Linear",
             "create a Linear ticket for the crash",
         ] {
             assert_eq!(
@@ -1040,10 +1055,27 @@ mod tracker_not_ready {
             Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "github:work"),
             other => panic!("{other:?}"),
         }
+        for words in [
+            "file a bug: the chart breaks on linear scale",
+            "create a ticket to migrate the docs to Linear",
+        ] {
+            let (came, _) = run(
+                GITHUB,
+                &[],
+                words,
+                None,
+                ticket_call(json!({"title": "Chart"})),
+            )
+            .await;
+            match came {
+                Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "github:work"),
+                other => panic!("{words}: {other:?}"),
+            }
+        }
         let (came, _) = run(
             LINEAR,
             &[],
-            "create a ticket: the GitHub import fails",
+            "file a bug: login fails on GitHub sign-in",
             None,
             ticket_call(json!({"title": "GitHub import fails"})),
         )
@@ -1051,6 +1083,29 @@ mod tracker_not_ready {
         match came {
             Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "linear:test"),
             other => panic!("{other:?}"),
+        }
+        for words in [
+            "remind me to push the fix to GitHub tomorrow",
+            "add a to-do: move the roadmap to Linear",
+        ] {
+            let (came, asked) = run(
+                "",
+                &[],
+                words,
+                Some("tasks"),
+                call("add_tasks", json!({"tasks": [{"title": "Push the fix"}]})),
+            )
+            .await;
+            assert!(
+                matches!(came, Came::Other(ref tool) if tool == "add_tasks"),
+                "{came:?}"
+            );
+            assert!(
+                asked
+                    .iter()
+                    .all(|a| !a.tools.contains(&"create_ticket".to_owned())),
+                "{words}: {asked:?}"
+            );
         }
         let (came, asked) = run(
             "",
