@@ -15,6 +15,13 @@
 # and the built-in microphone as the input (no headset connected: a build before #645's fix
 # would record from it). A copy run from a build folder is a test copy: it keeps "HyperMe Dev"
 # and opens no window. The owner's installed HyperMe keeps running; it is never quit by name.
+#
+# What the path check guards against: an accident, such as a slipped or mistyped argument, a
+# symlink, a `..` path or a stale variable, that makes this script start the owner's installed
+# app. Every path is resolved fully and must be a well-formed program in a test place.
+# What it does not guard against: a wrapper program someone builds on purpose to run the installed
+# binary. No check here can tell that apart, and anyone who can build one can run the binary
+# directly; only the app could refuse it (#788).
 set -eu
 
 # Whether the app at this path counts itself a test copy, by the same places as the app's own
