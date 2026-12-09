@@ -200,6 +200,10 @@ const MIGRATIONS: &[&str] = &[
              AND ((twin.status = 'open') > (task.status = 'open')
                   OR ((twin.status = 'open') = (task.status = 'open') AND twin.id > task.id))
        );",
+    // 14: who closed a task (issues #749, #703): 1 when its source did (the mail left the
+    // inbox, the issue closed), so it may open again when the source item comes back; 0 when
+    // the user did, or it is open. Tasks closed before this read as the user's: never reopened.
+    "ALTER TABLE task ADD COLUMN closed_by_source INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -625,7 +629,8 @@ impl SqliteTaskStore {
             Finish::Dropped => Status::Dropped,
         };
         let changed = sql(self.db().execute(
-            "UPDATE task SET status = ?2, finished_at = ?3 WHERE id = ?1 AND status = 'open'",
+            "UPDATE task SET status = ?2, finished_at = ?3, closed_by_source = 0
+             WHERE id = ?1 AND status = 'open'",
             params![id, status_text(status), at_ms],
         ))?;
         Ok(changed > 0)
@@ -810,7 +815,8 @@ impl SqliteTaskStore {
                 }
                 RevertStep::Reopen { id, .. } => {
                     if sql(tx.execute(
-                        "UPDATE task SET status = 'open', finished_at = NULL WHERE id = ?1",
+                        "UPDATE task SET status = 'open', finished_at = NULL, closed_by_source = 0
+                         WHERE id = ?1",
                         [id],
                     ))? == 0
                     {
@@ -829,7 +835,7 @@ impl SqliteTaskStore {
             Finish::Dropped => Status::Dropped,
         };
         let changed = sql(self.db().execute(
-            "UPDATE task SET status = ?2, finished_at = ?3 WHERE id = ?1",
+            "UPDATE task SET status = ?2, finished_at = ?3, closed_by_source = 0 WHERE id = ?1",
             params![id, status_text(status), at_ms],
         ))?;
         if changed == 0 {
@@ -838,9 +844,36 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    fn finish_from_source_now(&self, id: TaskId, how: Finish, at_ms: i64) -> Result<(), TaskError> {
+        let status = match how {
+            Finish::Done => Status::Done,
+            Finish::Dropped => Status::Dropped,
+        };
+        let db = self.db();
+        let changed = sql(db.execute(
+            "UPDATE task SET status = ?2, finished_at = ?3, closed_by_source = 1
+             WHERE id = ?1 AND status = 'open'",
+            params![id, status_text(status), at_ms],
+        ))?;
+        if changed == 0 && read_task(&db, id)?.is_none() {
+            return Err(TaskError::NotFound(id));
+        }
+        Ok(())
+    }
+
+    fn reopen_source_closed_now(&self, id: TaskId) -> Result<bool, TaskError> {
+        let changed = sql(self.db().execute(
+            "UPDATE task SET status = 'open', finished_at = NULL, closed_by_source = 0
+             WHERE id = ?1 AND status != 'open' AND closed_by_source = 1",
+            [id],
+        ))?;
+        Ok(changed > 0)
+    }
+
     fn reopen_now(&self, id: TaskId) -> Result<(), TaskError> {
         let changed = sql(self.db().execute(
-            "UPDATE task SET status = 'open', finished_at = NULL WHERE id = ?1",
+            "UPDATE task SET status = 'open', finished_at = NULL, closed_by_source = 0
+             WHERE id = ?1",
             [id],
         ))?;
         if changed == 0 {
@@ -858,7 +891,7 @@ impl SqliteTaskStore {
     ) -> Result<bool, TaskError> {
         let changed = sql(self.db().execute(
             "UPDATE task SET status = 'open', finished_at = NULL, created_at = ?3,
-                             arrived_day = ?4
+                             arrived_day = ?4, closed_by_source = 0
              WHERE id = ?1 AND status != 'open'
                AND (finished_at IS NULL OR finished_at < ?2)",
             params![id, changed_at, at_ms, date_text(day)],
@@ -960,7 +993,7 @@ impl SqliteTaskStore {
         };
         if let Some(at) = closed_at {
             sql(tx.execute(
-                "UPDATE task SET status = 'done', finished_at = ?2
+                "UPDATE task SET status = 'done', finished_at = ?2, closed_by_source = 1
                  WHERE id = ?1 AND status = 'open'",
                 params![id, at],
             ))?;
@@ -1079,6 +1112,19 @@ impl TaskStore for SqliteTaskStore {
         day: Date,
     ) -> Result<bool, TaskError> {
         self.reopen_arrived_now(id, changed_at, at_ms, day)
+    }
+
+    async fn finish_from_source(
+        &self,
+        id: TaskId,
+        how: Finish,
+        at_ms: i64,
+    ) -> Result<(), TaskError> {
+        self.finish_from_source_now(id, how, at_ms)
+    }
+
+    async fn reopen_source_closed(&self, id: TaskId) -> Result<bool, TaskError> {
+        self.reopen_source_closed_now(id)
     }
 
     async fn open(&self) -> Result<Vec<Task>, TaskError> {

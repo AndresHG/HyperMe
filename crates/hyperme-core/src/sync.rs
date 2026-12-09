@@ -474,6 +474,41 @@ fn items<'a>(answer: &'a Value, pull: &Pull) -> Result<&'a [Value], String> {
     }
 }
 
+/// The items of one page of a listing that must be whole to prove anything (issue #749,
+/// architect's finding 1a): like [`items`], but an answer object without its list is an empty
+/// page only when every other value in it is empty or zero (Google leaves empty lists out and
+/// may send a count of 0). Any other answer is `None`: its shape is not known.
+fn listed_page<'a>(answer: &'a Value, pull: &Pull) -> Option<&'a [Value]> {
+    if !pull.list.is_empty() && lookup(answer, &pull.list).is_none() {
+        let nothing = |value: &Value| match value {
+            Value::Null | Value::Bool(false) => true,
+            Value::Number(n) => n.as_f64() == Some(0.0),
+            Value::String(text) => text.is_empty() || text == "0",
+            Value::Array(list) => list.is_empty(),
+            Value::Object(map) => map.is_empty(),
+            Value::Bool(true) => false,
+        };
+        return answer
+            .as_object()
+            .filter(|map| map.values().all(nothing))
+            .map(|_| &[][..]);
+    }
+    items(answer, pull).ok()
+}
+
+/// The thread ids of the one page of the trash a mail pull reads (issue #749, AC-3), or none
+/// when that page is not whole: more pages, threads held back, or an answer in another shape.
+fn trash_page(answer: &Value, pull: &Pull, cursor: &crate::registry::Cursor) -> Vec<String> {
+    if held_back(answer) > 0 || more_follows(cursor, answer) != Some(false) {
+        return Vec::new();
+    }
+    listed_page(answer, pull)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| text_at(item, &pull.fields, "id"))
+        .collect()
+}
+
 /// What one pull did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullReport {
@@ -1119,7 +1154,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                 });
                 if let Some(task) = task {
                     tasks
-                        .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
+                        .finish_from_source(task.id, crate::tasks::Finish::Dropped, at_ms)
                         .await
                         .map_err(|e| e.to_string())?;
                 }
@@ -1145,13 +1180,24 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     .await
                     .map_err(|e| e.to_string())?;
             }
+            // Issue #749, AC-5 (the net; issue #703, default A): waiting again with no new
+            // message, a to-do the sync closed opens again, quietly; one the user closed stays
+            // (#697). After the arrival above, so a new message still counts as new.
+            if thread.to_answer {
+                tasks
+                    .reopen_source_closed(id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
         }
 
         // Issue #651: every open task whose thread the search did not return, and every row
         // still waiting that it did not return, is resolved at each pull: an ids-only search of
-        // the inbox back to the oldest of them keeps those still there; each of the others, at
-        // most MAIL_RECHECKS, is read (issue #608). A labelled block, so each way out of it
-        // still reaches what follows.
+        // the inbox back to the oldest of them keeps those still there. Issue #749: when that
+        // list is whole, the others are out of the inbox and close with no read, dropped when an
+        // ids-only search of the trash lists them; when it is not, each of them, at most
+        // MAIL_RECHECKS, is read (issue #608). A labelled block, so each way out of it still
+        // reaches what follows.
         'recheck: {
             let (Some(inbox), Some(tool), Some(read), Some(cursor)) = (
                 &pull.inbox_label,
@@ -1202,20 +1248,24 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             }
             let oldest = missing.iter().map(|m| m.2).min().unwrap_or(at_ms);
             let days = (((at_ms - oldest).max(0) + day_ms - 1) / day_ms).max(1);
-            let args: Map<String, Value> = pull
-                .args
-                .iter()
-                .chain(&pull.recheck)
-                .map(|(key, value)| {
-                    let value = match value {
-                        Value::String(text) => {
-                            Value::String(text.replace("{days}", &days.to_string()))
-                        }
-                        other => other.clone(),
-                    };
-                    (key.clone(), value)
-                })
-                .collect();
+            // The pull's arguments with `over` on top and `{days}` filled in.
+            let with_days =
+                |over: &std::collections::BTreeMap<String, Value>| -> Map<String, Value> {
+                    pull.args
+                        .iter()
+                        .chain(over)
+                        .map(|(key, value)| {
+                            let value = match value {
+                                Value::String(text) => {
+                                    Value::String(text.replace("{days}", &days.to_string()))
+                                }
+                                other => other.clone(),
+                            };
+                            (key.clone(), value)
+                        })
+                        .collect()
+                };
+            let args = with_days(&pull.recheck);
             // Every page, up to MAIL_RECHECK_PAGES. An answer object without its list is an empty
             // inbox, as Google leaves empty lists out. Issue #694, AC-1: a list that is not whole
             // (more pages, held back threads, or an answer in another shape) or a failed search
@@ -1230,7 +1280,9 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some("held back");
                     None
                 } else {
-                    let list = items(answer, pull).ok().map(<[Value]>::to_vec);
+                    // Issue #749, AC-1: an answer without its list is an empty page only when
+                    // nothing else in it says otherwise (architect's finding 1a).
+                    let list = listed_page(answer, pull).map(<[Value]>::to_vec);
                     if list.is_none() {
                         *stopped
                             .lock()
@@ -1269,13 +1321,73 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                 .iter()
                 .filter_map(|item| text_at(item, &pull.fields, "id"))
                 .collect();
+            // Issue #749 (architect's finding 1b): a list over at least the pull's 7 days that
+            // misses a thread the pull just returned is not proof of anything.
+            let gave_up = gave_up.or_else(|| {
+                (days >= ANSWER_WINDOW.whole_days()
+                    && threads.iter().any(|t| !in_inbox.contains(&t.id)))
+                .then_some("pull not listed")
+            });
             let looked = missing.len();
             missing.retain(|(_, reference, _)| !in_inbox.contains(reference));
             let listed = looked - missing.len();
-            let (mut read_count, mut removed) = (0_usize, 0_usize);
+            let (mut read_count, mut removed, mut trashed) = (0_usize, 0_usize, 0_usize);
             // A read that failed (refused, network, server): counted with its kind, so a read
             // that can never run is not silent (issue #694 follow-up).
             let (mut failed, mut read_error) = (0_usize, None);
+            let cached = store.all(Some(account))?;
+            // Out of the inbox, so no longer waiting for you (issue #651, AC-1), and its to-do
+            // closed as its source's close, so the net can bring it back (issue #749).
+            let close = async |task_id: &Option<crate::tasks::TaskId>,
+                               reference: &str,
+                               finish: crate::tasks::Finish|
+                   -> Result<(), SyncError> {
+                if let Some(row) = cached.iter().find(|t| t.id == reference && t.to_answer) {
+                    store.upsert(&[MailMeta {
+                        to_answer: false,
+                        ..row.clone()
+                    }])?;
+                }
+                if let Some(task_id) = task_id {
+                    tasks
+                        .finish_from_source(*task_id, finish, at_ms)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            };
+            // Issue #749, AC-1 to AC-3: a whole list is proof; every thread it left out closes
+            // now, with no read: dropped when the one page of the trash lists it, else done.
+            if gave_up.is_none() && !missing.is_empty() {
+                let trash = if pull.trash.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut args = with_days(&pull.trash);
+                    for (name, size) in &pull.page_size {
+                        args.insert(name.clone(), Value::from(*size));
+                    }
+                    match caller
+                        .call(&pull.server, &pull.tool, Value::Object(args))
+                        .await
+                    {
+                        Ok(answer) => trash_page(&answer, pull, cursor),
+                        Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
+                        // AC-3: a trash search that fails leaves them all done.
+                        Err(_) => Vec::new(),
+                    }
+                };
+                for (task_id, reference, _) in &missing {
+                    let finish = if trash.contains(reference) {
+                        trashed += 1;
+                        crate::tasks::Finish::Dropped
+                    } else {
+                        crate::tasks::Finish::Done
+                    };
+                    close(task_id, reference, finish).await?;
+                    removed += 1;
+                }
+                missing.clear();
+            }
             let mut left = missing.len().saturating_sub(MAIL_RECHECKS);
             // More than the cap: each pull starts further along, so none waits for good.
             missing.sort_by(|a, b| a.1.cmp(&b.1));
@@ -1284,7 +1396,6 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             let start = usize::try_from(start).unwrap_or(0);
             missing.rotate_left(start);
             missing.truncate(MAIL_RECHECKS);
-            let cached = store.all(Some(account))?;
             let arg = pull.body_arg.as_deref().unwrap_or("id");
             for (task_id, reference, _) in &missing {
                 let mut args: Map<String, Value> = read
@@ -1343,7 +1454,11 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                                 let Some(task_id) = task_id else { continue };
                                 if quiet {
                                     tasks
-                                        .finish(*task_id, crate::tasks::Finish::Dropped, at_ms)
+                                        .finish_from_source(
+                                            *task_id,
+                                            crate::tasks::Finish::Dropped,
+                                            at_ms,
+                                        )
                                         .await
                                         .map_err(|e| e.to_string())?;
                                     removed += 1;
@@ -1371,19 +1486,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     }
                 };
                 removed += 1;
-                // Issue #651, AC-1: out of the inbox, so no longer waiting for you.
-                if let Some(row) = cached.iter().find(|t| t.id == *reference && t.to_answer) {
-                    store.upsert(&[MailMeta {
-                        to_answer: false,
-                        ..row.clone()
-                    }])?;
-                }
-                if let Some(task_id) = task_id {
-                    tasks
-                        .finish(*task_id, finish, at_ms)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                }
+                close(task_id, reference, finish).await?;
             }
             // Issue #694, AC-4: one line when it gave up on the list, removed something or a
             // read failed; counts and kinds only, never an id or anything from the mail.
@@ -1393,6 +1496,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     listed,
                     read = read_count,
                     removed,
+                    trashed,
                     failed,
                     read_error = read_error.unwrap_or("no"),
                     left,
@@ -1405,9 +1509,10 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     Ok(report)
 }
 
-/// The most threads one mail pull reads that its search and the inbox search did not return
-/// (issue #651, AC-3): a mass archive is read over several pulls.
-pub const MAIL_RECHECKS: usize = 20;
+/// The most threads one mail pull reads that its search and the inbox search did not return,
+/// when that inbox search is not whole (issue #651, AC-3; issue #749, AC-4: 50, one request
+/// each against the Gmail MCP server's 5,000 a day): a large clean-up is read over a few pulls.
+pub const MAIL_RECHECKS: usize = 50;
 
 /// The most pages the inbox search of one mail pull reads (issue #651); with more left, the
 /// list is not whole and each thread it did not list is read (issue #694).
@@ -2212,14 +2317,14 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         match verdict {
             Verdict::Done => {
                 tasks
-                    .finish(task.id, crate::tasks::Finish::Done, at_ms)
+                    .finish_from_source(task.id, crate::tasks::Finish::Done, at_ms)
                     .await
                     .map_err(store)?;
                 report.closed += 1;
             }
             Verdict::Dropped => {
                 tasks
-                    .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
+                    .finish_from_source(task.id, crate::tasks::Finish::Dropped, at_ms)
                     .await
                     .map_err(store)?;
                 report.dropped += 1;

@@ -106,8 +106,8 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
-    // keyed by their link (#475).
-    assert_eq!(version, 13);
+    // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703).
+    assert_eq!(version, 14);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -798,7 +798,7 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "UPDATE task SET source_untrusted = 0;
-         ALTER TABLE task DROP COLUMN source_untrusted;
+         ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
          PRAGMA user_version = 10;",
     )
     .unwrap();
@@ -962,6 +962,9 @@ async fn link_key_upgrade(from: u32) {
     if from == 11 {
         db.execute_batch("DROP INDEX task_day_due").unwrap();
     }
+    // Neither had who closed a task yet (#749).
+    db.execute_batch("ALTER TABLE task DROP COLUMN closed_by_source")
+        .unwrap();
     db.execute_batch(&format!("PRAGMA user_version = {from}"))
         .unwrap();
     let count = |db: &rusqlite::Connection| -> i64 {
@@ -1053,8 +1056,11 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
             == 1
     };
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP INDEX task_day_due; PRAGMA user_version = 11;")
-        .unwrap();
+    db.execute_batch(
+        "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN closed_by_source;
+         PRAGMA user_version = 11;",
+    )
+    .unwrap();
     assert!(!has_index(&db));
     let before = rows(&db);
     assert_eq!(before.len(), 3);
@@ -1066,9 +1072,17 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        13
+        14
     );
-    assert_eq!(rows(&db), before);
+    // Migration 14 (#749) adds `closed_by_source`, last, as 0: every other value is unchanged.
+    let after: Vec<_> = rows(&db)
+        .into_iter()
+        .map(|mut row| {
+            assert_eq!(row.pop(), Some(rusqlite::types::Value::Integer(0)));
+            row
+        })
+        .collect();
+    assert_eq!(after, before);
 }
 
 /// #474: a task column that cannot be read as text (here a blob) says which column, as
@@ -1194,4 +1208,69 @@ async fn the_snapshot_holds_undated_tasks_from_earlier_days() {
         .unwrap();
     let (lines, _) = today_titles(&store, THU).await;
     assert_eq!(lines, vec!["Arrived today"]);
+}
+
+/// Issue #749, AC-5 (architect's finding 3): a task closed by its source opens again through
+/// `reopen_source_closed`; one the user closed does not, even when its source closes it later
+/// (`upsert_mirror` with `closed_at` never relabels a closed task); and every other status write
+/// clears the mark: the user's finish, Home's Done, ⌘Z's reopen, an arrival and the undo.
+#[tokio::test]
+async fn only_a_close_by_the_source_opens_again_by_the_source() {
+    let store = open("closed-by-source");
+    // Closed at its source while open: the source's close.
+    let a = store.upsert_mirror(issue("1", "A"), None).await.unwrap();
+    store
+        .upsert_mirror(issue("1", "A"), Some(THU_BEGAN))
+        .await
+        .unwrap();
+    assert!(store.reopen_source_closed(a).await.unwrap());
+    assert_eq!(store.task(a).await.unwrap().unwrap().status, Status::Open);
+    assert!(
+        !store.reopen_source_closed(a).await.unwrap(),
+        "already open"
+    );
+
+    // Closed by the user, then by the source: still the user's.
+    let b = store.upsert_mirror(issue("2", "B"), None).await.unwrap();
+    store.finish(b, Finish::Done, THU_BEGAN).await.unwrap();
+    store
+        .upsert_mirror(issue("2", "B"), Some(THU_BEGAN + 1))
+        .await
+        .unwrap();
+    assert!(!store.reopen_source_closed(b).await.unwrap());
+    assert_eq!(store.task(b).await.unwrap().unwrap().status, Status::Done);
+
+    // `finish_from_source` only closes an open task, and marks it.
+    store
+        .finish_from_source(b, Finish::Dropped, THU_BEGAN + 2)
+        .await
+        .unwrap();
+    assert_eq!(store.task(b).await.unwrap().unwrap().status, Status::Done);
+    let c = store.upsert_mirror(issue("3", "C"), None).await.unwrap();
+    store
+        .finish_from_source(c, Finish::Dropped, THU_BEGAN)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.task(c).await.unwrap().unwrap().status,
+        Status::Dropped
+    );
+
+    // Each other write clears the mark: reopened, then closed by the user, it stays closed.
+    store.reopen(c).await.unwrap();
+    assert!(store.finish_open(c, Finish::Done, THU_BEGAN + 3).unwrap());
+    assert!(!store.reopen_source_closed(c).await.unwrap());
+    store.upsert_mirror(issue("4", "D"), None).await.unwrap();
+    let d = store
+        .upsert_mirror(issue("4", "D"), Some(THU_BEGAN))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .reopen_arrived(d, THU_BEGAN + 5, THU_BEGAN + 6, day(3))
+            .await
+            .unwrap()
+    );
+    store.finish(d, Finish::Done, THU_BEGAN + 7).await.unwrap();
+    assert!(!store.reopen_source_closed(d).await.unwrap());
 }

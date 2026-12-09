@@ -1281,6 +1281,17 @@ impl hyperme_core::tasks::TaskStore for NoTasks {
     async fn reopen(&self, _: i64) -> Result<(), hyperme_core::tasks::TaskError> {
         Ok(())
     }
+    async fn finish_from_source(
+        &self,
+        _: i64,
+        _: hyperme_core::tasks::Finish,
+        _: i64,
+    ) -> Result<(), hyperme_core::tasks::TaskError> {
+        Ok(())
+    }
+    async fn reopen_source_closed(&self, _: i64) -> Result<bool, hyperme_core::tasks::TaskError> {
+        Ok(false)
+    }
     async fn reopen_arrived(
         &self,
         _: i64,

@@ -134,7 +134,7 @@ fn an_old_sender_column_migrates_into_address_and_name() {
     drop(SqliteTaskStore::open(&path).unwrap());
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "ALTER TABLE task DROP COLUMN source_untrusted;
+        "ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
          DROP TABLE event_people;
          DROP TABLE mail_meta;
          CREATE TABLE mail_meta (

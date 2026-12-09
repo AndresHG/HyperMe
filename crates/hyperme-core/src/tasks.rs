@@ -672,6 +672,28 @@ pub trait TaskStore {
         day: Date,
     ) -> impl Future<Output = Result<bool, TaskError>> + Send;
 
+    /// Finishes an open mirrored task because its source says so (the mail left the inbox, the
+    /// issue closed), and remembers that its source closed it, not the user, so
+    /// [`TaskStore::reopen_source_closed`] may open it again (issues #749, #703). A task already
+    /// finished is left as it is, with whoever closed it. Every other status write
+    /// ([`TaskStore::finish`], [`TaskStore::reopen`], [`TaskStore::reopen_arrived`], the undo)
+    /// is the user's or a new message's and clears that mark; so does nothing else.
+    fn finish_from_source(
+        &self,
+        id: TaskId,
+        how: Finish,
+        at_ms: i64,
+    ) -> impl Future<Output = Result<(), TaskError>> + Send;
+
+    /// Opens a finished task again only when its source closed it ([`TaskStore::finish_from_source`],
+    /// or [`TaskStore::upsert_mirror`] with `closed_at` while it was open): its mail is back in
+    /// the inbox (issues #749, #703). Quietly: its day and arrival stay as they were. Returns
+    /// whether it reopened.
+    fn reopen_source_closed(
+        &self,
+        id: TaskId,
+    ) -> impl Future<Output = Result<bool, TaskError>> + Send;
+
     /// Every open task with its blockers, for matching a task named by voice ("the report",
     /// specs/92-daily-tasks, R-9; specs/27-voice-commands, R-24).
     fn open(&self) -> impl Future<Output = Result<Vec<Task>, TaskError>> + Send;

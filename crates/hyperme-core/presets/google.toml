@@ -138,20 +138,30 @@ search = { query = "in:inbox newer_than:14d {words}" }
 # Issues #608 and #651 (owner, by button, 8 December 2026: "Yes, within 30 minutes"): when open
 # Reply tasks have threads this search did not return, each pull runs search_threads once more
 # with these arguments over the ones above: every inbox tab, back to the oldest such task plus
-# the 7 days ({days}), ids only. A thread it lists is still in the inbox and its task stays. Each
-# of the others, at most 20 a pull, is read with get_thread and the thread read below. Drafts
-# are left out. Any message in the inbox: it takes the real subject and stays open; every
-# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Either
-# way it leaves "waiting for you". Anything unclear or failed leaves it for a later pull.
+# the 7 days ({days}), ids only. A thread it lists is still in the inbox and its task stays.
+# Issue #749 (decided 9 December 2026 on the owner's words): when that list is whole, every other
+# thread is out of the inbox and closes with no read, by the trash search below. Only when it is
+# not whole is each of the others, at most 50 a pull, read with get_thread and the thread read
+# below. Drafts are left out. Any message in the inbox: it takes the real subject and stays open;
+# every message in the trash, or not found: it is dropped; otherwise (archived) it is done.
+# Either way it leaves "waiting for you". Anything unclear or failed leaves it for a later pull.
 # Issue #694: the view is THREAD_VIEW_IDS_ONLY, which sends "only id on each Thread" (Google's
 # Gmail MCP search_threads reference, read 8 December 2026); a server that refuses it fails the
 # search, and the path below still reads.
 recheck = { query = "in:inbox newer_than:{days}d", view = "THREAD_VIEW_IDS_ONLY" }
+# Issue #749: the one page of the trash over the same days, ids only, that tells which threads a
+# whole list closes are dropped (deleted) and which are done (archived). includeTrash: the
+# search leaves the trash out by default ("excluding spam and trash by default", Google's Gmail
+# MCP search_threads reference, read 9 December 2026). A page with more to follow, held back,
+# in another shape or failed: all are done.
+trash = { query = "in:trash newer_than:{days}d", includeTrash = true, view = "THREAD_VIEW_IDS_ONLY" }
 # That search reads every page nextPageToken leads to, up to 5; an answer without its list and
 # nothing held back is an empty inbox. Issue #694: with more pages left, threads held back for
 # approval (omittedContent), an answer in another shape, or a failed search, the threads it did
-# list still stay, every other one is read as above (at most 20 a pull), and the read decides; a
-# line with counts only goes to warnings.log.
+# list still stay, every other one is read as above (at most 50 a pull), and the read decides; a
+# line with counts only goes to warnings.log. Issue #749: an answer without its list counts as
+# empty only with no other keys than Google documents and no count above 0; and a list that
+# misses a thread the inbox pull above just returned is not whole.
 cursor = { arg = "pageToken", next = "nextPageToken" }
 # Issue #694: pageSize is 20 by default and 50 at most (Google's Gmail MCP search_threads
 # reference, read 8 December 2026). The inbox pull above stays one call of one page, now of up to
