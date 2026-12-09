@@ -9,7 +9,7 @@
 //! seconds until it is back, then the card leaves and the watch ends. The checks only read
 //! (`hyperme_platform::permissions`); macOS's prompts are never shown from here.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::pill::AlertView;
 
@@ -18,9 +18,11 @@ use crate::pill::AlertView;
 pub const SETUP_LINK: &str = "hyperme://settings/setup";
 
 /// The key of the card when it rises on its own (`pill::OwnCard::alert`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const CARD_KEY: &str = "permissions";
 
 /// How often the permissions are read again while one is missing.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A permission dictation needs, in the order the card names them: without Input Monitoring the
@@ -143,12 +145,19 @@ pub fn card(missing: Missing) -> Option<AlertView> {
 /// found something at launch, so a Mac with every permission pays one atomic read.
 static MISSING: AtomicU8 = AtomicU8::new(0);
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn missing_now() -> Missing {
     Missing(MISSING.load(Ordering::Relaxed))
 }
 
 fn set_missing(missing: Missing) {
     MISSING.store(missing.0, Ordering::Relaxed);
+}
+
+/// Whether the watch runs at launch: not when the walkthrough opened (it shows the same
+/// permissions), nor in a test copy, whose card would rise on the owner's screen (AC-8).
+pub fn should_watch(walkthrough_opened: bool, test_copy: bool) -> bool {
+    !walkthrough_opened && !test_copy
 }
 
 /// Where the readings come from: the real checks, or a fake in the tests.
@@ -193,10 +202,28 @@ pub fn watch(permissions: &mut impl Permissions, notice: &mut impl Notice, mut w
     }
 }
 
-/// After a dictation (AC-6): the card again when Accessibility is known to be missing, since the
-/// paste could not happen. Never on the key-down path.
-pub fn after_dictation() -> Option<AlertView> {
-    again_after_dictation(missing_now())
+/// Set when a dictation ended while Accessibility was known missing; taken at Idle.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static DUE: AtomicBool = AtomicBool::new(false);
+
+/// A dictation ended (pasted or copied): one atomic read, after the dictation, never on the
+/// key-down path.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn dictation_ended() {
+    if missing_now().has(Permission::Accessibility) {
+        DUE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// At Idle after that dictation (AC-6): the card again when Accessibility is still missing,
+/// since the paste could not happen. Once per dictation.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn take_due() -> Option<AlertView> {
+    if DUE.swap(false, Ordering::Relaxed) {
+        again_after_dictation(missing_now())
+    } else {
+        None
+    }
 }
 
 fn again_after_dictation(missing: Missing) -> Option<AlertView> {
@@ -211,9 +238,9 @@ fn again_after_dictation(missing: Missing) -> Option<AlertView> {
 pub mod mac {
     //! The real checks and the card on Hyper.
 
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
 
+    use hyperme_platform::hotkey::macos::KeyProbe;
     use hyperme_platform::permissions as checks;
     use tauri::AppHandle;
 
@@ -226,21 +253,26 @@ pub mod mac {
     /// grant until HyperMe restarts.
     #[derive(Default)]
     struct Real {
-        key_seen: Option<Arc<AtomicBool>>,
+        probe: Option<KeyProbe>,
     }
 
     impl Permissions for Real {
         fn read(&mut self) -> Reading {
             let preflight = checks::input_monitoring();
-            if !preflight && self.key_seen.is_none() {
-                // Only while Input Monitoring is missing: a listen-only tap that notes the first
-                // key that reaches HyperMe, then ends. The dictation key's own tap is untouched.
-                self.key_seen = Some(hyperme_platform::hotkey::macos::watch_for_a_key());
+            // Only while Input Monitoring is missing: a listen-only tap that notes the first key
+            // that reaches HyperMe, then ends. The dictation key's own tap is untouched. One that
+            // could not be created (the permission truly off) is tried again at the next reading,
+            // so a grant made now is seen without a reopen when macOS allows it (review of PR 762).
+            let stale = self.probe.as_ref().is_none_or(|p| {
+                !p.running.load(Ordering::Relaxed) && !p.seen.load(Ordering::Relaxed)
+            });
+            if !preflight && stale {
+                self.probe = Some(hyperme_platform::hotkey::macos::watch_for_a_key());
             }
             let key_seen = self
-                .key_seen
+                .probe
                 .as_ref()
-                .is_some_and(|seen| seen.load(Ordering::Relaxed));
+                .is_some_and(|p| p.seen.load(Ordering::Relaxed));
             Reading {
                 accessibility: checks::accessibility(),
                 input_monitoring: preflight || key_seen,
@@ -276,7 +308,7 @@ pub mod mac {
     /// At launch, after the walkthrough decided: nothing when it opened (it shows the same
     /// permissions, and a test copy never opens it unless asked) or in a test copy (AC-8).
     pub fn start(app: &AppHandle, walkthrough_opened: bool) {
-        if walkthrough_opened || crate::install::running_test_copy() {
+        if !super::should_watch(walkthrough_opened, crate::install::running_test_copy()) {
             return;
         }
         let app = app.clone();
@@ -407,13 +439,26 @@ mod tests {
         .unwrap();
         assert_eq!(two.title, "HyperMe needs 2 permissions");
         assert_eq!(two.detail, "Input Monitoring, Accessibility");
+    }
+
+    /// AC-2: the watch shows one card for several missing, not one per permission.
+    #[test]
+    fn the_watch_shows_one_card_for_several() {
         let none = Reading {
             accessibility: false,
             input_monitoring: false,
             microphone_blocked: true,
         };
         let (_, shown) = run(vec![none, granted()], 1);
-        assert_eq!(shown.shows.len(), 1, "one card, not one per permission");
+        assert_eq!(shown.shows.len(), 1);
+    }
+
+    /// AC-8: no watch, so no card, in a test copy or when the walkthrough opened.
+    #[test]
+    fn no_watch_in_a_test_copy_or_with_the_walkthrough() {
+        assert!(should_watch(false, false));
+        assert!(!should_watch(false, true));
+        assert!(!should_watch(true, false));
     }
 
     /// Every card fits the alert's one line of detail and its title line (about 46 characters

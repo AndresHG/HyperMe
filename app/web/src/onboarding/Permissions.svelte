@@ -94,7 +94,7 @@
     {/each}
   </div>
   {#if relaunch}
-    <div class="callout" id="relaunch-row">
+    <div class="ui-callout callout" id="relaunch-row">
       <span>
         <b>Switched them on already?</b> macOS sometimes passes a permission on only after a restart. Still red after
         that? An older copy of HyperMe holds the switch: select HyperMe in the list, remove it with −, then relaunch
@@ -115,10 +115,5 @@
   .what { flex: 1; min-width: 0; }
   .what b { display: block; font-weight: 600; }
   .what small { color: var(--color-label-secondary); font-size: var(--text-callout); }
-  .callout {
-    margin-top: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--color-fill);
-    color: var(--color-label-secondary); font-size: var(--text-callout); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
-  }
-  .callout b { color: var(--color-label); font-weight: 600; }
-  .callout button { white-space: nowrap; }
+  .callout { margin-top: var(--space-4); }
 </style>

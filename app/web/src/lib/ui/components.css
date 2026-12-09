@@ -120,3 +120,12 @@ textarea.ui-field, :where(.ui-native) textarea { height: auto; padding: var(--sp
 
 /* A real checkbox, where a switch is wrong (a list of choices). */
 .ui-checkbox { margin: 0; accent-color: var(--color-accent); }
+
+/* A grey note with an action at its end: the walkthrough's and Setup check's hint about a
+   permission that has not come through (issue 692). The button keeps its own colour. */
+.ui-callout {
+  padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--color-fill);
+  color: var(--color-label-secondary); font-size: var(--text-callout); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+}
+.ui-callout b { color: var(--color-label); font-weight: var(--weight-semibold); }
+.ui-callout button { white-space: nowrap; color: var(--color-label); }

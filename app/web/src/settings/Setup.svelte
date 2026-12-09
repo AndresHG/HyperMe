@@ -11,7 +11,7 @@
   const v = $derived(s.view);
   const host = $derived(v?.setup.host_app);
   // Issue 692: a permission dictation needs is off, for HyperMe.app (a terminal has its own note).
-  const missing = $derived(!!v && !host && (!v.setup.accessibility || !v.setup.input_monitoring || v.setup.microphone_blocked));
+  const off = $derived(v && !host ? [!v.setup.accessibility, !v.setup.input_monitoring, v.setup.microphone_blocked].filter(Boolean).length : 0);
 </script>
 
 <section id="setup" class:on>
@@ -20,14 +20,14 @@
   <p class="lead" id="host-note">
     {host ? `HyperMe is running from ${host}, so macOS lists ${host} instead of HyperMe: turn ${host} on, then quit it (⌘Q) and open it again.` : ''}
   </p>
-  {#if missing}
+  {#if off}
     <!-- The walkthrough's own hint (onboarding/Permissions.svelte): after an update that changed
          the signer, the old entry holds the switch. -->
-    <div class="callout" id="reopen-row">
+    <div class="ui-callout callout" id="reopen-row">
       <span>
-        <b>Switched it on already?</b> macOS sometimes passes a permission on only after a restart. Still not allowed
-        after that? An older copy of HyperMe holds the switch: select HyperMe in the list, remove it with −, then
-        reopen HyperMe and click Allow again.
+        <b>Switched {off > 1 ? 'them' : 'it'} on already?</b> macOS sometimes passes a permission on only after a restart.
+        Still not allowed after that? An older copy of HyperMe holds the switch: in System Settings, select HyperMe in
+        the list, remove it with −, then reopen HyperMe and turn it on again.
       </span>
       <button id="reopen" onclick={() => commands.appRestart()}>Reopen HyperMe</button>
     </div>
@@ -77,10 +77,5 @@
 </section>
 
 <style>
-  .callout {
-    margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--color-fill);
-    color: var(--color-label-secondary); font-size: var(--text-callout); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
-  }
-  .callout b { color: var(--color-label); font-weight: 600; }
-  .callout button { white-space: nowrap; }
+  .callout { margin: 0 0 var(--space-4); }
 </style>

@@ -35,18 +35,32 @@ pub fn can_listen() -> bool {
     .is_ok()
 }
 
-/// Issue 692: a listen-only tap on its own thread that sets the flag at the first key that
-/// reaches HyperMe, then ends. With Input Monitoring missing a tap may still be created while no
-/// key ever arrives, so a key seen here is the proof that it works. Only started while the
-/// preflight says no; the hotkey's own tap is not touched. A tap that cannot be created leaves the
-/// flag down and the thread ends at once.
-pub fn watch_for_a_key() -> Arc<AtomicBool> {
-    let seen = Arc::new(AtomicBool::new(false));
-    let flag = seen.clone();
-    let _ = std::thread::Builder::new()
+/// Issue 692: what [`watch_for_a_key`] reports.
+#[derive(Debug, Clone)]
+pub struct KeyProbe {
+    /// A key reached HyperMe: Input Monitoring works.
+    pub seen: Arc<AtomicBool>,
+    /// True from the start; false once the tap ended or could not be created.
+    pub running: Arc<AtomicBool>,
+}
+
+/// Issue 692: a listen-only tap on its own thread that sets `seen` at the first key that reaches
+/// HyperMe, then ends. With Input Monitoring missing a tap may still be created while no key ever
+/// arrives, so a key seen here is the proof that it works. Only started while the preflight says
+/// no; the hotkey's own tap is not touched. A tap that cannot be created leaves `running` down and
+/// the thread ends at once; one macOS disables is turned back on.
+pub fn watch_for_a_key() -> KeyProbe {
+    let probe = KeyProbe {
+        seen: Arc::new(AtomicBool::new(false)),
+        running: Arc::new(AtomicBool::new(true)),
+    };
+    let (seen, running) = (probe.seen.clone(), probe.running.clone());
+    let spawned = std::thread::Builder::new()
         .name("hyperme-key-probe".to_owned())
         .spawn(move || {
-            let noted = flag.clone();
+            let noted = seen.clone();
+            let disabled = Arc::new(AtomicBool::new(false));
+            let off = disabled.clone();
             let Ok(tap) = CGEventTap::new(
                 CGEventTapLocation::Session,
                 CGEventTapPlacement::TailAppendEventTap,
@@ -57,18 +71,23 @@ pub fn watch_for_a_key() -> Arc<AtomicBool> {
                     CGEventType::KeyUp,
                 ],
                 move |_proxy, event_type, _event| {
-                    if matches!(
-                        event_type,
-                        CGEventType::FlagsChanged | CGEventType::KeyDown | CGEventType::KeyUp
-                    ) {
-                        noted.store(true, Ordering::Relaxed);
+                    match event_type {
+                        CGEventType::FlagsChanged | CGEventType::KeyDown | CGEventType::KeyUp => {
+                            noted.store(true, Ordering::Relaxed);
+                        }
+                        CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
+                            off.store(true, Ordering::Relaxed);
+                        }
+                        _ => {}
                     }
                     CallbackResult::Keep
                 },
             ) else {
+                running.store(false, Ordering::Relaxed);
                 return;
             };
             let Ok(source) = tap.mach_port().create_runloop_source(0) else {
+                running.store(false, Ordering::Relaxed);
                 return;
             };
             // SAFETY: reading Core Foundation's run-loop mode constant, an immutable static.
@@ -76,12 +95,19 @@ pub fn watch_for_a_key() -> Arc<AtomicBool> {
             let default = unsafe { kCFRunLoopDefaultMode };
             CFRunLoop::get_current().add_source(&source, default);
             tap.enable();
-            while !flag.load(Ordering::Relaxed) {
+            while !seen.load(Ordering::Relaxed) {
                 CFRunLoop::run_in_mode(default, Duration::from_secs(1), false);
+                if disabled.swap(false, Ordering::Relaxed) {
+                    tap.enable();
+                }
             }
+            running.store(false, Ordering::Relaxed);
             // The tap and its source are dropped here, which removes them.
         });
-    seen
+    if spawned.is_err() {
+        probe.running.store(false, Ordering::Relaxed);
+    }
+    probe
 }
 
 /// Owns the listener thread, which runs for the life of the app.
