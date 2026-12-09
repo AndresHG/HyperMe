@@ -87,9 +87,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
     [#486](https://github.com/AndresHG/hyperme/issues/486): the launch-time look at the microphone
     indicator, and one dictation after the headset goes in its case and reconnects.
   - That speech sometimes mishears the name "Hyper", so a command is pasted as text, is known.
-    It waits for the owner's feedback round.
+    No issue: it is tracked in the owner's feedback list held by the coordinator, and waits for
+    his feedback round.
   **Unverified:** the lid read has never run with the lid really closed, and whether a closed
-  lid's microphone still lists is unknown. If he never works lid-closed, both stay unverified.
+  lid's microphone still lists is unknown. If he never works lid-closed, both stay unverified;
+  both are listed in [#723](https://github.com/AndresHG/hyperme/issues/723) (0.3.1).
   A Mac with only a headset still loses about 0.85 s at the start. Follow-ups:
   [#723](https://github.com/AndresHG/hyperme/issues/723) (0.3.1); slice 1's deferred pieces,
   including key-down timing before and after on his Mac:
