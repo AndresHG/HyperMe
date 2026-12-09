@@ -2365,7 +2365,11 @@ async fn issue704_ac2_more_pages_alone_does_not_warn() {
         let tasks = MemoryTaskStore::default();
         gmail.set(listed_thread());
         mirrored(&tasks, "t1", "Reply: t1").await;
-        let last = if removes { &["IMPORTANT"][..] } else { &["INBOX"][..] };
+        let last = if removes {
+            &["IMPORTANT"][..]
+        } else {
+            &["INBOX"][..]
+        };
         gmail.answer("t1", Ok(thread("t1", "Busy", last, last)));
         gmail.set_inbox_pages(&all);
 
