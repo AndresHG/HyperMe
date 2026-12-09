@@ -2042,7 +2042,7 @@ test('pill-ticket-not-connected', async ({ page }) => {
     ['Linear is not connected', 'Connect it in Settings → Connectors → Linear', 'pill-ticket-not-connected.png'],
     ['GitHub is not connected', 'Connect it in Settings → Connectors → GitHub', null],
     ['Linear needs you to sign in again', 'Sign in again in Settings → Connectors → Linear', 'pill-ticket-sign-in.png'],
-    ['Tickets are off for Linear', 'Switch them on in Settings → Connectors → Linear', null],
+    ['Tickets are off for Linear', 'Sign in again in Settings → Connectors → Linear', null],
   ];
   for (const [title, line, shot] of cards) {
     await page.evaluate((c) => window.__mockEmit('card', c), notice(title, line));

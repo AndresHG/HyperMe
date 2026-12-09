@@ -58,8 +58,8 @@ pub enum TicketError {
     /// The tracker named in the words has accounts, but their sign-in is gone (#748).
     SignInAgain(String),
     /// The tracker named in the words is connected with its tickets switched off (#748, spec
-    /// 382 R-9): its name.
-    TicketsOff(String),
+    /// 382 R-9): its name, and the switch's label in the sign-in sheet, the only place it is.
+    TicketsOff(String, String),
 }
 
 impl fmt::Display for TicketError {
@@ -110,9 +110,10 @@ impl fmt::Display for TicketError {
                 f,
                 "{name} needs you to sign in again: Settings → Connectors → {name}"
             ),
-            TicketError::TicketsOff(name) => write!(
+            TicketError::TicketsOff(name, switch) => write!(
                 f,
-                "Tickets are off for {name}: switch them on in Settings → Connectors → {name}"
+                "Tickets are off for {name}: sign in again in Settings → Connectors → {name} \
+                 and switch on \"{switch}\""
             ),
         }
     }
@@ -133,9 +134,11 @@ impl TicketError {
                 format!("{name} needs you to sign in again"),
                 format!("Sign in again in {}", place(name)),
             ),
-            TicketError::TicketsOff(name) => (
+            // The switch is in the sign-in sheet, reached by Sign in again; its label is too
+            // long for the line (design pass).
+            TicketError::TicketsOff(name, _) => (
                 format!("Tickets are off for {name}"),
-                format!("Switch them on in {}", place(name)),
+                format!("Sign in again in {}", place(name)),
             ),
             other => ("Ticket".to_owned(), other.to_string()),
         }
@@ -381,20 +384,45 @@ pub fn signed_in(connectors: &Connectors, signed_out: &dyn Fn(&str) -> bool) -> 
     ready
 }
 
-/// The connectors whose presets can take a ticket, named in `words` as whole words.
+/// Words before a tracker's name that send the ticket there: "in Linear", "en Linear".
+const TO_WORDS: [&str; 5] = ["in", "into", "to", "on", "en"];
+/// "A Linear ticket": an article, the name, then one of these.
+const A_WORDS: [&str; 4] = ["a", "an", "un", "una"];
+const TICKET_WORDS: [&str; 4] = ["ticket", "issue", "bug", "incidencia"];
+
+/// Whether `words` send the ticket to `name` (review of the #748 fix): "in Linear", "to
+/// GitHub", "en Linear", or "a Linear ticket". A name said elsewhere, as in "the linear
+/// progress bar jumps" or "the GitHub import fails", sends nothing anywhere.
+fn sent_to(words: &[&str], name: &str) -> bool {
+    let target = wanted(name, false);
+    if target.is_empty() {
+        return false;
+    }
+    let is = |word: &str, list: &[&str]| list.contains(&squash(word).as_str());
+    (1..words.len()).any(|start| {
+        (start + 1..=words.len().min(start + MAX_NAME_WORDS)).any(|end| {
+            squash(&words[start..end].join(" ")) == target
+                && (is(words[start - 1], &TO_WORDS)
+                    || (is(words[start - 1], &A_WORDS)
+                        && words.get(end).is_some_and(|w| is(w, &TICKET_WORDS))))
+        })
+    })
+}
+
+/// The connectors whose presets can take a ticket, that `words` send the ticket to.
 fn trackers_said<'a>(registry: &'a Registry, words: &str) -> Vec<(&'a Connector, &'a Action)> {
     let heard: Vec<&str> = words.split_whitespace().collect();
     registry
         .connectors()
         .iter()
         .filter_map(|c| tracker_action(c).map(|a| (c, a)))
-        .filter(|(c, _)| said_in(&heard, &c.name) || said_in(&heard, &c.id))
+        .filter(|(c, _)| sent_to(&heard, &c.name) || sent_to(&heard, &c.id))
         .collect()
 }
 
-/// Why a ticket said in `words` cannot go where the words send it (#748): they name a tracker
-/// (as "in Linear") that takes no ticket from the accounts in `ready`, and name no tracker or
-/// destination that does. `all` is the config's accounts, `ready` those [`signed_in`] keeps:
+/// Why a ticket said in `words` cannot go where the words send it (#748): they send it to a
+/// tracker ([`sent_to`]: "in Linear") that takes no ticket from the accounts in `ready`, and
+/// name no tracker or destination that does. `all` is the config's accounts, `ready` those [`signed_in`] keeps:
 /// an account of that tracker that is on and switched on for tickets but not in `ready` needs
 /// its sign-in, one that is on but switched off for tickets has them off, otherwise the
 /// tracker is not connected. `None` when the words name no such tracker; the plan then goes
@@ -436,10 +464,15 @@ pub fn unready_tracker(
     if on.iter().any(switched) {
         return Some(TicketError::SignInAgain(name));
     }
-    if on.is_empty() {
-        Some(TicketError::NotConnected(name))
-    } else {
-        Some(TicketError::TicketsOff(name))
+    match (on.is_empty(), &action.needs) {
+        (false, Some(needs)) => {
+            let switch = crate::connector_setup::features(connector)
+                .into_iter()
+                .find(|f| f.id == *needs)
+                .map_or_else(|| needs.clone(), |f| f.label);
+            Some(TicketError::TicketsOff(name, switch))
+        }
+        _ => Some(TicketError::NotConnected(name)),
     }
 }
 

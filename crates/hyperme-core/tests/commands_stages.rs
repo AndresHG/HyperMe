@@ -904,12 +904,22 @@ mod tracker_not_ready {
             ticket_call(json!({"title": "Upload sheet crashes"})),
         )
         .await;
+        let Came::Ticket(result) = came else {
+            panic!("{came:?}")
+        };
+        let why = result.unwrap_err();
         assert_eq!(
-            card(came),
+            why.card(),
             (
                 "Tickets are off for Linear".to_owned(),
-                "Switch them on in Settings → Connectors → Linear".to_owned()
+                "Sign in again in Settings → Connectors → Linear".to_owned()
             )
+        );
+        // The full sentence names the switch by its own label in the sign-in sheet.
+        assert_eq!(
+            why.to_string(),
+            "Tickets are off for Linear: sign in again in Settings → Connectors → Linear and \
+             switch on \"Create issues, and close them when you tick them done\""
         );
     }
 
@@ -993,5 +1003,96 @@ mod tracker_not_ready {
         assert_eq!(unready("ticket in GitHub about the Linear import"), None);
         assert_eq!(unready("ticket about the nonlinear scale"), None);
         assert_eq!(unready("ticket for the crash"), None);
+        // Review of the fix: a tracker's name in the ticket's own words sends it nowhere.
+        assert_eq!(
+            unready("create a ticket: the linear progress bar jumps"),
+            None
+        );
+        assert_eq!(unready("ticket about the Linear import"), None);
+        // Where the words do send it: "to", "en", "a Linear ticket", any case.
+        for words in [
+            "create a ticket to linear for the crash",
+            "crea una incidencia en Linear: falla la subida",
+            "create a Linear ticket for the crash",
+        ] {
+            assert_eq!(
+                unready(words),
+                Some(TicketError::NotConnected("Linear".to_owned())),
+                "{words}"
+            );
+        }
+    }
+
+    /// Review of the fix (AC-3, AC-4): with the tracker connected, its ticket is made even when
+    /// the other tracker's name is in the words; with none connected, a reminder that mentions
+    /// a tracker is still a reminder (the ticket tool is not offered).
+    #[tokio::test]
+    async fn another_trackers_name_in_the_words_changes_nothing() {
+        let (came, _) = run(
+            GITHUB,
+            &[],
+            "create a ticket: the linear progress bar jumps",
+            None,
+            ticket_call(json!({"title": "Linear progress bar jumps"})),
+        )
+        .await;
+        match came {
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "github:work"),
+            other => panic!("{other:?}"),
+        }
+        let (came, _) = run(
+            LINEAR,
+            &[],
+            "create a ticket: the GitHub import fails",
+            None,
+            ticket_call(json!({"title": "GitHub import fails"})),
+        )
+        .await;
+        match came {
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "linear:test"),
+            other => panic!("{other:?}"),
+        }
+        let (came, asked) = run(
+            "",
+            &[],
+            "remind me to triage the Linear issues tomorrow",
+            None,
+            call(
+                "add_tasks",
+                json!({"tasks": [{"title": "Triage the Linear issues"}]}),
+            ),
+        )
+        .await;
+        assert!(
+            matches!(came, Came::Other(ref tool) if tool == "add_tasks"),
+            "{came:?}"
+        );
+        assert!(
+            asked
+                .iter()
+                .all(|a| !a.tools.contains(&"create_ticket".to_owned())),
+            "{asked:?}"
+        );
+        // A reminder about a ticket in Linear names two rows: the classifier decides, as with
+        // Linear connected, and a reminder stays a reminder.
+        let (came, asked) = run(
+            "",
+            &[],
+            "remind me to create a ticket in Linear tomorrow",
+            Some("tasks"),
+            call(
+                "add_tasks",
+                json!({"tasks": [{"title": "Create a ticket in Linear"}]}),
+            ),
+        )
+        .await;
+        assert!(
+            matches!(came, Came::Other(ref tool) if tool == "add_tasks"),
+            "{came:?}"
+        );
+        assert!(
+            asked[0].tools.is_empty(),
+            "the classifier was asked: {asked:?}"
+        );
     }
 }
