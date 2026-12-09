@@ -119,7 +119,17 @@ cat > "$work/nextest" <<'STUB'
 #!/bin/sh
 for arg in "$@"; do last=$arg; done
 echo "$last" >> "$STUB_LOG"
+echo "$*" >> "$STUB_LOG.args"
 cat > /dev/null  # a program that reads its input must not swallow the rest of the list
+case "$*" in
+  *--features*) features=yes ;;
+  *) features=no ;;
+esac
+case "$features:$last" in
+  no:*only_with_features*) exit 4 ;;
+  yes:*only_with_features* | yes:*fails_with_features*) exit 100 ;;
+  no:*fails_with_features*) exit 0 ;;
+esac
 case "$last" in
   *passes*) exit 0 ;;
   *fails*) exit 100 ;;
@@ -130,6 +140,7 @@ STUB
 chmod +x "$work/nextest"
 report() {
   : > "$work/log"
+  : > "$work/log.args"
   STUB_LOG="$work/log" QUARANTINE_NEXTEST="$work/nextest" GITHUB_STEP_SUMMARY="$work/summary" run report "$1"
 }
 cat > "$work/list" <<LIST
@@ -171,6 +182,54 @@ printf '%s' "$out" | grep -q '::error::Could not run the quarantined test (nexte
 printf '%s\n' "all hyperme-core a::passes @someone #1 2026-12-01" > "$work/list"
 if report linux > /dev/null 2>&1 || [ -s "$work/log" ]; then
   echo "FAIL: an expired list was run" >&2
+  failures=$((failures + 1))
+fi
+
+# Issue 731, AC-1: a quarantined hyperme-devtrace test is also run with the developer trace
+# features on Linux, where CI tests them, and that result is reported. A test that exists only
+# with the features is run there and is not "matches no test".
+devtrace_features=$(sed -n 's/^devtrace_features=//p' "$root/scripts/ci-quarantine.sh")
+cat > "$work/list" <<LIST
+all hyperme-devtrace export::tests::fails_with_features @someone #1 2026-12-10
+all hyperme-devtrace::otlp only_with_features @someone #1 2026-12-10
+LIST
+: > "$work/summary"
+if ! out=$(report linux 2>&1); then
+  echo "FAIL: 731: a quarantined devtrace test failed the report: $out" >&2
+  failures=$((failures + 1))
+fi
+printf '%s' "$out" | grep -q "::warning::Quarantined test failed (it does not block): binary_id(=hyperme-devtrace) & test(=export::tests::fails_with_features) with --features $devtrace_features" \
+  || { echo "FAIL: 731: no warning for the with-features failure: $out" >&2; failures=$((failures + 1)); }
+printf '%s' "$out" | grep -q "passed this time: binary_id(=hyperme-devtrace) & test(=export::tests::fails_with_features)\$" \
+  || { echo "FAIL: 731: the run without features is not reported: $out" >&2; failures=$((failures + 1)); }
+printf '%s' "$out" | grep -q "::warning::Quarantined test failed (it does not block): binary_id(=hyperme-devtrace::otlp) & test(=only_with_features) with --features" \
+  || { echo "FAIL: 731: a test that exists only with the features was not reported: $out" >&2; failures=$((failures + 1)); }
+grep -q "^run .*-p hyperme-devtrace --features $devtrace_features .*-E binary_id(=hyperme-devtrace) & test(=export::tests::fails_with_features)\$" "$work/log.args" \
+  || { echo "FAIL: 731: the with-features run: $(cat "$work/log.args")" >&2; failures=$((failures + 1)); }
+grep -q "with --features.*fails_with_features\|fails_with_features.*with --features" "$work/summary" \
+  || { echo "FAIL: 731: the summary lacks the with-features line: $(cat "$work/summary")" >&2; failures=$((failures + 1)); }
+# On the Mac the features are not tested, so a devtrace test runs once, without them.
+report macos > /dev/null 2>&1 || true
+if grep -q -- '--features' "$work/log.args"; then
+  echo "FAIL: 731: the macOS report ran the features: $(cat "$work/log.args")" >&2
+  failures=$((failures + 1))
+fi
+# A devtrace entry that matches no test in either run is still an error, said once.
+printf '%s\n' "all hyperme-devtrace a::renamed_away @someone #1 2026-12-10" > "$work/list"
+if out=$(report linux 2>&1); then
+  echo "FAIL: 731: a devtrace entry matching no test passed the report" >&2
+  failures=$((failures + 1))
+fi
+[ "$(printf '%s\n' "$out" | grep -c '::error::Quarantine entry matches no test')" = 1 ] \
+  || { echo "FAIL: 731: expected one 'matches no test' error: $out" >&2; failures=$((failures + 1)); }
+# The features the report uses are the ones CI's developer trace step tests.
+grep -q "cargo nextest run -p hyperme-devtrace --features $devtrace_features " "$root/.github/workflows/ci.yml" \
+  || { echo "FAIL: 731: ci.yml's devtrace step does not use the report's features '$devtrace_features'" >&2; failures=$((failures + 1)); }
+# A quarantined test that is not of hyperme-devtrace runs once, without features.
+printf '%s\n' "all hyperme-devtrace-extra a::passes @someone #1 2026-12-10" > "$work/list"
+report linux > /dev/null 2>&1 || true
+if grep -q -- '--features' "$work/log.args"; then
+  echo "FAIL: 731: another crate's test ran with the features: $(cat "$work/log.args")" >&2
   failures=$((failures + 1))
 fi
 

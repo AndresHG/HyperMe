@@ -13,9 +13,15 @@
 #             is fixed and the entry removed, or the entry is renewed on purpose
 #
 # The two names are the two nextest prints on a test's FAIL line. Rust tests of the root
-# workspace only, and not the three that exist only with the developer trace features. scripts/ci-quarantine.sh reads this file. Quarantine a
+# workspace only. On Linux a hyperme-devtrace test is run and reported both without and with the
+# developer trace features, so a test that exists only with them can be listed too (issue 731).
+# scripts/ci-quarantine.sh reads this file. Quarantine a
 # test only when it fails without a change that explains it; a test that fails every time is
 # broken, not unreliable.
 #
 # Example:
 #   macos hyperme-core::hints a_model_without_a_price_says_so @AndresHG #656 2026-12-20
+
+# Shown on a real run for issue 731; removed before merge.
+linux hyperme-devtrace::exports chrome::ac9_chrome_file_holds_the_spans @AndresHG #731 2026-12-16
+linux hyperme-devtrace::exports ac9_no_variable_no_export @AndresHG #731 2026-12-16

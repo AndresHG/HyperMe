@@ -247,7 +247,8 @@ jobs:
 
       - name: Quarantined tests (report only)
         # A failed test here is a warning on the run, never a red check. An entry that matches
-        # no test, or a test that cannot be run, is an error.
+        # no test, or a test that cannot be run, is an error. A hyperme-devtrace test is also run
+        # with the features of the developer trace step below, which leaves it out (issue 731).
         if: steps.quarantine.outputs.exclude != ''
         run: sh scripts/ci-quarantine.sh report linux
 
@@ -259,7 +260,9 @@ jobs:
 
       - name: Developer trace exports (spec 182, AC-9)
         # The exports are tested with their features on, against a local OTLP receiver; the
-        # app as released must contain neither feature's crates.
+        # app as released must contain neither feature's crates. Quarantined tests are left out
+        # here and run with these features by the report above; scripts/ci-quarantine.sh names
+        # the same features (devtrace_features).
         if: matrix.crate == '.'
         env:
           EXCLUDE: ${{ steps.quarantine.outputs.exclude }}

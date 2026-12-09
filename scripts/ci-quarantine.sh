@@ -121,36 +121,68 @@ $(entries)
 LIST
 }
 
-# Runs each quarantined test of a platform on its own and reports. Only a failed test (nextest's
-# exit code 100, which a test stopped by the quarantine profile's time limit also gives) is a
-# warning. No such test (4) and anything else (a build that fails, a filter
-# nextest cannot read) fail the step.
+# The features CI's "Developer trace exports" step tests hyperme-devtrace with, on Linux only
+# (issue 731). scripts/test-ci-quarantine.sh holds the two to the same list.
+devtrace_features=otel,trace-chrome
+
+# run_one <filter> [nextest arguments...]: runs one quarantined test; sets status to nextest's
+# exit code.
+run_one() {
+  filter=$1
+  shift
+  status=0
+  # shellcheck disable=SC2086  # the stand-in may be a command with arguments
+  ${QUARANTINE_NEXTEST:-cargo nextest} run --profile quarantine --locked --no-fail-fast --no-tests=fail "$@" -E "$filter" < /dev/null || status=$?
+}
+
+# outcome <status> <what>: reports one run. Only a failed test (nextest's exit code 100, which a
+# test stopped by the quarantine profile's time limit also gives) is a warning. No such test (4)
+# and anything else (a build that fails, a filter nextest cannot read) fail the step.
+outcome() {
+  case "$1" in
+    0)
+      echo "Quarantined test passed this time: $2"
+      echo "- passed this time: \`$2\`" >> "$summary"
+      ;;
+    100)
+      echo "::warning::Quarantined test failed (it does not block): $2"
+      echo "- **failed** (does not block): \`$2\`" >> "$summary"
+      ;;
+    4)
+      echo "::error::Quarantine entry matches no test: $2. Fix the name or remove the entry (.config/quarantine.txt)."
+      echo "- **matches no test**: \`$2\`" >> "$summary"
+      broken=$((broken + 1))
+      ;;
+    *)
+      echo "::error::Could not run the quarantined test (nextest exit code $1): $2"
+      echo "- **could not run** (exit code $1): \`$2\`" >> "$summary"
+      broken=$((broken + 1))
+      ;;
+  esac
+}
+
+# Runs each quarantined test of a platform on its own and reports. On Linux a test of
+# hyperme-devtrace is run a second time with the developer trace features, as CI's blocking step
+# would have run it (issue 731); a test that exists only with the features matches no test
+# without them, and only an entry that matches no test in either run is an error.
 report() {
   broken=0
   summary=${GITHUB_STEP_SUMMARY:-/dev/null}
   while IFS= read -r filter; do
     [ -n "$filter" ] || continue
-    status=0
-    # shellcheck disable=SC2086  # the stand-in may be a command with arguments
-    ${QUARANTINE_NEXTEST:-cargo nextest} run --profile quarantine --locked --no-fail-fast --no-tests=fail -E "$filter" < /dev/null || status=$?
-    case "$status" in
-      0)
-        echo "Quarantined test passed this time: $filter"
-        echo "- passed this time: \`$filter\`" >> "$summary"
-        ;;
-      100)
-        echo "::warning::Quarantined test failed (it does not block): $filter"
-        echo "- **failed** (does not block): \`$filter\`" >> "$summary"
-        ;;
-      4)
-        echo "::error::Quarantine entry matches no test: $filter. Fix the name or remove the entry (.config/quarantine.txt)."
-        echo "- **matches no test**: \`$filter\`" >> "$summary"
-        broken=$((broken + 1))
+    run_one "$filter"
+    plain=$status
+    case "$1:$filter" in
+      "linux:binary_id(=hyperme-devtrace) "* | "linux:binary_id(=hyperme-devtrace::"*)
+        run_one "$filter" -p hyperme-devtrace --features "$devtrace_features"
+        featured=$status
+        if [ "$plain" != 4 ] || [ "$featured" = 4 ]; then
+          outcome "$plain" "$filter"
+        fi
+        [ "$featured" = 4 ] || outcome "$featured" "$filter with --features $devtrace_features"
         ;;
       *)
-        echo "::error::Could not run the quarantined test (nextest exit code $status): $filter"
-        echo "- **could not run** (exit code $status): \`$filter\`" >> "$summary"
-        broken=$((broken + 1))
+        outcome "$plain" "$filter"
         ;;
     esac
   done <<LIST
