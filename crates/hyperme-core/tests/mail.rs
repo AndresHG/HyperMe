@@ -153,6 +153,11 @@ impl ToolCaller for FakeGmail {
                     return answer;
                 }
                 assert_eq!(args["includeTrash"], true, "{args}");
+                // Every search keeps Google's most of 50 a page (issue #704, AC-4).
+                assert!(
+                    args["pageSize"].as_u64().unwrap_or(20) <= 50,
+                    "pageSize above 50"
+                );
                 let threads: Vec<Value> = self
                     .trash
                     .lock()
@@ -169,6 +174,10 @@ impl ToolCaller for FakeGmail {
             // THREAD_VIEW_IDS_ONLY: only `id` on each thread (Google's search_threads reference,
             // read 8 December 2026).
             "search_threads" if args["view"] == "THREAD_VIEW_IDS_ONLY" => {
+                assert!(
+                    args["pageSize"].as_u64().unwrap_or(20) <= 50,
+                    "pageSize above 50"
+                );
                 let answer = self.inbox_list(&args);
                 if !*self.incomplete.lock().unwrap() {
                     return answer;
