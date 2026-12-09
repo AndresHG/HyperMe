@@ -13,6 +13,7 @@ failures=0
 expect() {
   name="$1" want="$2" user="$3"
   shift 3
+  # shellcheck disable=SC2016 # the inner shell expands $1 and $2, not this one
   if env -i "$@" sh -c '. "$1"; rig_hosted_check "$2"' check "$here/guard.sh" "$user"; then
     got=pass
   else
@@ -39,6 +40,7 @@ hosted="GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted"
 
 # The guard reads the user with `id -un`, not from the environment: with the variables set and
 # `id` answering a user that is not `runner` (as on the owner's Mac), it exits 2 and says REFUSED.
+# shellcheck disable=SC2016 # the inner shell expands $1, not this one
 if out=$(env -i GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26 USER=runner PATH="$PATH" \
   sh -c 'id() { echo owner; }; . "$1"; rig_hosted_guard probe; echo passed' guard "$here/guard.sh" 2>&1); then
   echo "not ok the guard refuses a user that is not runner, even with USER=runner (it passed: $out)"
