@@ -193,6 +193,12 @@ ok third # skipped: no tool here
 ok fourth # Skipping on Linux
 ok # SKIP
 EOF
+cat > "$R/linux/scripts__test-twice.sh.tap" << 'EOF'
+# scripts/test-twice.sh
+ok same case
+ok same case # SKIP not here
+# exit 0
+EOF
 cat > "$R/linux/scripts__test-todo.sh.tap" << 'EOF'
 # scripts/test-todo.sh
 ok unfinished # TODO not written yet
@@ -307,6 +313,7 @@ cat > "$work/repo/specs/1-demo/spec.md" << 'EOF'
 - **AC-36** Two page tests of one name. `[check: twice::opens]`
 - **AC-37** A quarantined test of a binary target, in cargo output. `[check: tool::cli::parses]`
 - **AC-38** A record that climbs out of docs/results. `[record: docs/results/../../etc/<x>]`
+- **AC-40** A TAP case printed twice, once skipped. `[check: scripts/test-twice.sh]`
 - **AC-39** A page report written with --update-snapshots. `[check: updated::looks right]`
 - **AC-3.1** A sub-numbered bullet is not read as AC-3. `[needs a person: P3]`
 - **AC-32** An integration test under build/<crate>/ (newer cargo). `[check: hyperme_demo::budgets::numbers_match_the_table]`
@@ -366,6 +373,7 @@ expect "AC-19 two page tests of one name are failed" "$out" AC-36 "failed"
 expect "AC-19 a quarantined binary-target test in cargo output is not run" "$out" AC-37 "not run"
 expect "AC-19 a record outside docs/results is failed" "$out" AC-38 "failed"
 expect "AC-19 a page report written while updating images is not read" "$out" AC-39 "not run"
+expect "AC-19 a TAP case printed twice is failed" "$out" AC-40 "failed"
 if [ "$(grep -c '^AC-3 ' "$out")" -eq 1 ]; then ok "AC-19 AC-3.1 is not read as AC-3"; else not_ok "AC-19 AC-3.1 is not read as AC-3"; fi
 if [ "$status" -eq 1 ]; then ok "AC-19 exits 1 when a line is failed or not run"; else not_ok "AC-19 exits 1 when a line is failed or not run"; echo "#   exit $status"; fi
 

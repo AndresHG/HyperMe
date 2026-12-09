@@ -309,6 +309,7 @@ def read_tap(path, runner, where, res):
     prefix = lines[0][2:].strip()
     exits = [l for l in lines if re.fullmatch(r"# exit -?\d+", l.strip())]
     code = exits[-1].split()[-1] if exits else None
+    seen = set()
     for line in lines[1:]:
         # TAP's `# SKIP` and `# TODO` (any case) mean the case did not prove anything: not run.
         m = re.match(r"(not ok|ok)\s+(.+?)(\s+#\s*(skip|todo)\w*\b.*)?$", line, re.I)
@@ -318,6 +319,10 @@ def read_tap(path, runner, where, res):
         status = "skipped" if m.group(3) else ("passed" if m.group(1) == "ok" else "failed")
         if case.startswith("#") and status == "passed":
             status = "skipped"  # `ok # SKIP`: a case with no name, only a directive, proves nothing
+        if case in seen:  # a name printed twice: which line a tag means is unknown
+            res.add(prefix + "::" + case, runner, "failed", f"{where}, the case is printed twice in this report")
+            continue
+        seen.add(case)
         if code != "0" and status == "passed":
             res.add(prefix + "::" + case, runner, "failed",
                     f"{where}, the script ended with {'no exit line' if code is None else 'exit ' + code}")
