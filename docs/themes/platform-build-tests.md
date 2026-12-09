@@ -85,6 +85,9 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   reported (PR 687). On Linux a quarantined `hyperme-devtrace` test is also run and reported
   with the developer trace features, which the blocking step leaves it out of
   ([#731](https://github.com/AndresHG/hyperme/issues/731)).
+  A documentation-only pull request skips the Rust jobs, so the plan checks
+  the quarantine list for it and an expired entry turns it red
+  ([#732](https://github.com/AndresHG/hyperme/issues/732)).
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
