@@ -191,6 +191,7 @@ ok   spaced case
 ok other # SKIP not on linux
 ok third # skipped: no tool here
 ok fourth # Skipping on Linux
+ok # SKIP
 EOF
 cat > "$R/linux/scripts__test-todo.sh.tap" << 'EOF'
 # scripts/test-todo.sh
@@ -358,6 +359,7 @@ expect "AC-19 a TAP case marked SKIP is not passed" "$out" AC-33 "not run"
 has "AC-19 a TAP case printed with leading spaces keeps its name" "$out" "scripts/test-tap.sh::other"
 has "AC-19 a TAP case marked skipped is not passed" "$out" "scripts/test-tap.sh::third: not run"
 has "AC-19 a TAP case marked Skipping is not passed" "$out" "scripts/test-tap.sh::fourth: not run"
+has "AC-19 a TAP case with only a directive is not passed" "$out" "scripts/test-tap.sh::# SKIP: not run"
 expect "AC-19 a TAP case marked TODO is not passed" "$out" AC-34 "not run"
 expect "AC-19 a page report with no commit of its own is not read" "$out" AC-35 "not run"
 expect "AC-19 two page tests of one name are failed" "$out" AC-36 "failed"

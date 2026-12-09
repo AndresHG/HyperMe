@@ -316,6 +316,8 @@ def read_tap(path, runner, where, res):
             continue
         case = m.group(2).strip()
         status = "skipped" if m.group(3) else ("passed" if m.group(1) == "ok" else "failed")
+        if case.startswith("#") and status == "passed":
+            status = "skipped"  # `ok # SKIP`: a case with no name, only a directive, proves nothing
         if code != "0" and status == "passed":
             res.add(prefix + "::" + case, runner, "failed",
                     f"{where}, the script ended with {'no exit line' if code is None else 'exit ' + code}")
