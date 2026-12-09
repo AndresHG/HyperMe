@@ -74,6 +74,7 @@ expect "not measured" "a run with fewer taps than asked for" "$short" 3
 # Refused before anything runs: exit status 2, the usage error, not a failed run. The apps are a
 # stand-in in a temporary folder, a test copy by its path, that does nothing.
 fake=$(mktemp -d)/hyperme
+trap 'rm -rf "$work" "$(dirname "$fake")"' EXIT
 printf '#!/bin/sh\n' >"$fake"
 chmod +x "$fake"
 for bad in "--rounds 0" "--taps x" "--rounds -1"; do
@@ -127,6 +128,9 @@ ln -s /bin/sh "$tdir/twin"
 printf '#!/bin/sh\n' >"$tdir/twin$nl"
 chmod +x "$tdir/twin$nl"
 admitted "$tdir/twin$nl" refused
+# The same with the newline in a symlink's target rather than in the argument (seventh review).
+ln -s "twin$nl" "$tdir/link"
+admitted "$tdir/link" refused
 admitted "$fake" "$(cd -P "$tdir" && pwd)/hyperme"
 # The same ways round through a whole run. Their targets do not exist, so even with the check
 # gone the run stops at "no app" (exit 1) before any launch, and the test fails.
