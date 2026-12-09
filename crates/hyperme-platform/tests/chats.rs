@@ -288,6 +288,40 @@ fn threads_page_newest_first_and_search_folds_accents() {
     assert_eq!(found[0].id, dentist);
 }
 
+/// Issue 400, AC-1 and AC-2: one thread is read by its id, however old, as the list shows it;
+/// a deleted or unknown id reads as none.
+#[test]
+fn one_thread_is_read_by_id_outside_the_newest_page() {
+    let dir = temp_dir("by-id");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let mut ids = Vec::new();
+    for n in 0..5 {
+        clock.fetch_add(1000, Ordering::SeqCst);
+        let (thread, turn) = store.ask(None, &format!("Question {n}"), None).unwrap();
+        store.answered(turn, "Nothing", None).unwrap();
+        ids.push(thread);
+    }
+    let oldest = ids[0];
+    assert!(
+        store
+            .threads(None, 2)
+            .unwrap()
+            .iter()
+            .all(|t| t.id != oldest)
+    );
+
+    let listed = store.threads(None, 50).unwrap().pop().unwrap();
+    assert_eq!(store.thread(oldest).unwrap(), Some(listed));
+
+    store.delete_thread(oldest).unwrap();
+    assert_eq!(store.thread(oldest).unwrap(), None);
+    assert_eq!(store.thread(9_999).unwrap(), None);
+}
+
 /// R-9 (review of PR 323): `ask` is all or nothing. When the audio cannot move, no thread is
 /// left behind and the dictation keeps its row and its audio.
 #[test]

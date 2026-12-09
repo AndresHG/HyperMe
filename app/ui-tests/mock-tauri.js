@@ -160,6 +160,7 @@
     chat_threads: [],
     chat_search: [],
     chat_turns: [],
+    chat_thread: null,
     chat_ask: 1,
     chat_regenerate: 1,
     chat_delete: null,

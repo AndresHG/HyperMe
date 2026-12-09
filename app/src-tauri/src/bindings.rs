@@ -41,6 +41,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::samples::samples_reveal,
         crate::chats::chat_threads,
         crate::chats::chat_search,
+        crate::chats::chat_thread,
         crate::chats::chat_turns,
         crate::chats::chat_delete,
         crate::chats::chat_clear,

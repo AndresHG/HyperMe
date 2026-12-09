@@ -2182,6 +2182,14 @@ pub fn chat_search(
     .map(|threads| threads.into_iter().map(ThreadView::from).collect())
 }
 
+/// One thread's row by its id, however old; `None` once deleted. Chat asks for it when an
+/// answer card names a thread past its page of the newest 200 (issue 400).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn chat_thread(app: AppHandle, thread: i64) -> Result<Option<ThreadView>, String> {
+    crate::runtime::with_history(&app, |h| h.thread(thread)).map(|t| t.map(ThreadView::from))
+}
+
 /// The turns of one thread, oldest first.
 #[tauri::command(async)]
 #[specta::specta]
