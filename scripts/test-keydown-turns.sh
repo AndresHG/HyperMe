@@ -138,6 +138,13 @@ admitted "$tdir/link" refused
 printf '#!/bin/sh\nexec /bin/echo nothing\n' >"$tdir/wrapper"
 chmod +x "$tdir/wrapper"
 admitted "$tdir/wrapper" refused
+# A script behind a program's first bytes: exec gives ENOEXEC and env runs it with /bin/sh
+# (ninth review), so the whole header must be a program's, not four bytes.
+printf '\177ELF\nexec /bin/echo nothing\n' >"$tdir/elf"
+printf '\317\372\355\376\nexec /bin/echo nothing\n' >"$tdir/macho"
+chmod +x "$tdir/elf" "$tdir/macho"
+admitted "$tdir/elf" refused
+admitted "$tdir/macho" refused
 mkdir "$tdir/a=b"
 cp "$fake" "$tdir/a=b/hyperme"
 admitted "$tdir/a=b/hyperme" refused

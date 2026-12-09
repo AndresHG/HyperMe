@@ -64,10 +64,16 @@ admit() {
   [ -f "$resolved" ] && [ ! -L "$resolved" ] || return 1
   again=$(realpath -- "$resolved" 2>/dev/null && printf x) || return 1
   [ "${again%x}" = "$resolved$nl" ] || return 1
-  # A program file (Mach-O, thin or universal, or ELF), not a script: a script in a test place
-  # could exec the installed binary by its own path, which then judges itself installed.
-  case "$(od -An -tx1 -N4 "$resolved" 2>/dev/null | tr -d ' \n')" in
-    cffaedfe | cefaedfe | cafebabe | 7f454c46) ;;
+  # A well-formed program of this system (`file` reads the whole header), not a script: a script
+  # in a test place could exec the installed binary by its own path, which then judges itself
+  # installed; and one behind a program's first bytes still runs, as exec gives ENOEXEC and env
+  # hands it to /bin/sh. A compiled launcher that execs the installed binary cannot be told apart
+  # by any check here: only the app can refuse it (#788).
+  command -v file >/dev/null 2>&1 || return 1
+  kind=$(file -b -- "$resolved" 2>/dev/null) || return 1
+  case "$(uname -s):$kind" in
+    "Darwin:Mach-O 64-bit executable "* | "Darwin:Mach-O universal binary "*) ;;
+    "Linux:ELF "*" executable"* | "Linux:ELF "*" shared object"*) ;;
     *) return 1 ;;
   esac
   test_copy "$resolved" || return 1
