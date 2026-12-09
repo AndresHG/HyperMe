@@ -630,7 +630,8 @@ on `macos-26` (macOS 26.7.2, image 20261130.0538.1, System Integrity Protection 
   page's own `openSettings` is called. Their capability, passed as `TAURI_CONFIG` to a plain
   `cargo build`, is enough; nothing goes into `capabilities/`.
 - **Build time** of a debug test build with the plugins: about 5 minutes cold, 2 warm.
-- **Footprint.** Two idle runs of that debug build differed by 0.36 MB in the main process.
+- **Footprint.** Idle runs of that debug build differed by 0.36 MB (two runs) and 0.67 MB
+  (three runs) in the main process.
   The helpers were not counted and the build is not the release one, so this alone does not
   move a check from M.
 - **Not answered: the system-wide focus.** Asking the system-wide Accessibility element which

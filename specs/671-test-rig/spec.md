@@ -219,8 +219,8 @@ A closed list. A criterion with none of these codes is a machine's job.
 his Mac to hold a budget of 100 MB or a difference of 1 MB. Such a run is a script on a test copy
 that opens no window (`scripts/measure-idle.sh`), in a slot the coordinator already manages. The
 probe measures how much two identical runs differ on a runner; if that is under 1 MB, the
-before-and-after checks move from M to layer 6. The probe measured 0.36 MB between idle runs of
-a debug build's main process only (`docs/results/2026-12-09-rig-probe.md`); that is not yet the
+before-and-after checks move from M to layer 6. The probe measured 0.36 and 0.67 MB between idle
+runs of a debug build's main process only (`docs/results/2026-12-09-rig-probe.md`); that is not yet the
 measure this rule asks for, so the checks stay M until slice 8 measures the release rig build
 with WebKit's helpers.
 
@@ -740,10 +740,10 @@ the rig does not use one.
 | --- | --- | --- | --- |
 | Layers 1 to 3 | inside today's jobs | 0 | 0 extra |
 | Layer 4 on the Mac, per pull request that touches pages or the bubble | 6 to 10 | 0 | 0.37 to 0.62 USD |
-| Layer 5, per pull request that touches the app or pages | about 10 cold, 5 warm (measured by the probe: the debug build with the driver's plugins took 5.2 minutes cold and 2.0 warm, the whole job 9.9 and 5.2) | 0 | 0.31 to 0.62 USD |
+| Layer 5, per pull request that touches the app or pages | about 10 cold, 5 warm (measured by the probe: the debug build with the driver's plugins took 5.2 minutes cold and 2.0 to 2.3 warm, the whole job 9.9 cold and 5.2 to 6.4 warm) | 0 | 0.31 to 0.62 USD |
 | Layer 6, per night | 25 to 35 | 0 | 1.55 to 2.17 USD; about 47 to 65 USD a month |
 | Layer 7 | none | 0 | 0 |
-| The probe, once | measured: 7.4 to 12.2 per run (two Mac jobs), 3 runs and one job re-run | 0 | 0.46 to 0.76 USD a run |
+| The probe, once | measured: 7.4 to 12.2 per run (two Mac jobs), 3 runs and one job re-run, 29 Mac minutes in all | 0 | 0.46 to 0.76 USD a run |
 | Slice 0, the headset measurement, once | none | 0; about 15 minutes of the owner's headset | the same |
 | Slice 1b on his samples, per run | none | a few US cents of speech recognition on his key | the same |
 
