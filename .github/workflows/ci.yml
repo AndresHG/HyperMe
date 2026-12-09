@@ -56,6 +56,12 @@ jobs:
       - run: sh scripts/test-ci-gate.sh
       - run: sh scripts/test-ci-quarantine.sh
       - run: bash scripts/test-clean-builds.sh
+      - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
+        run: |
+          shellcheck scripts/replay-suite.sh scripts/release-symbols.sh scripts/test-release-symbols.sh \
+            scripts/keydown-turns.sh scripts/test-keydown-turns.sh
+          sh scripts/test-release-symbols.sh
+          sh scripts/test-keydown-turns.sh
 
   # The page behaviour tests (app/ui-tests, Playwright in WebKit) against the built pages and the
   # stand-in for Tauri's API. Linux runs every check except the image comparisons, which are
@@ -251,6 +257,11 @@ jobs:
         if: steps.quarantine.outputs.exclude != ''
         run: sh scripts/ci-quarantine.sh report linux
 
+      - name: Replay suite under 10 s (spec 671, AC-5)
+        # The replay microphone's tests run on a made-up clock; timed after the build.
+        if: matrix.crate == '.'
+        run: sh scripts/replay-suite.sh
+
       - name: Doc tests
         # nextest does not run them. The workspace only: spikes/flowbench is a program without
         # a library, which has no doc tests and makes `cargo test --doc` fail.
@@ -324,6 +335,18 @@ jobs:
       - name: Quarantined tests (report only)
         if: steps.quarantine.outputs.exclude != ''
         run: sh scripts/ci-quarantine.sh report macos
+
+      - name: Replay suite under 10 s (spec 671, AC-5)
+        run: sh scripts/replay-suite.sh
+
+      - name: Release guard, the binary (spec 671, AC-6)
+        # The app binary with the release's features holds no replay symbol. The app links the
+        # platform crate only on macOS, so only here. A dev-profile build: the same modules are
+        # compiled as in a release, with more symbols kept, so the check is stricter, and it
+        # reuses this job's build. The feature tree is `release_build::no_rig_in_a_release`.
+        run: |
+          cargo build -p hyperme-app --features custom-protocol --locked
+          sh scripts/release-symbols.sh target/debug/hyperme
 
       - name: Doc tests
         # None exist today. Here as well as on Linux, so that a doc test written in code behind

@@ -49,6 +49,14 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
   2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
+- Spec 671's CI guards ([#702](https://github.com/AndresHG/hyperme/issues/702)): both Rust
+  jobs time the replay suite after the build (`scripts/replay-suite.sh`, under 10 s, AC-5); the
+  macOS job builds the app with the release's features and checks its symbols
+  (`scripts/release-symbols.sh`, AC-6): a symbol of `hyperme_platform::microphone` must be found
+  first, then none of the replay microphone's. The app is built with v0 symbol names, where a
+  module may follow a back-reference, so the check looks for the replay modules after one too.
+  Neither half sees a replay feature that is on but unused (the linker drops it); the feature
+  tree test does.
 - The ledger (spec 671, slice 3, [#755](https://github.com/AndresHG/hyperme/issues/755)):
   `scripts/rig-ledger.sh` prints, per criterion of a spec, what a machine proved on one commit,
   and writes the owner's hands-on steps only from page tests that passed on the build he will

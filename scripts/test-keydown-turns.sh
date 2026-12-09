@@ -1,0 +1,72 @@
+#!/bin/sh
+# Tests the report of scripts/keydown-turns.sh (spec 671 AC-7, issue 702) on made-up marks. The
+# costly mistake is a verdict of "passed" for a slower build, or for a run that measured nothing.
+#
+#   sh scripts/test-keydown-turns.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+tab=$(printf '\t')
+
+# marks <file> <ms from press to first sample>...: one tap per value, 1.6 s apart, with the other
+# marks of a tap in between and the first sample written after it, as the app writes them.
+marks() {
+  f=$1
+  shift
+  t=1000000000
+  for ms in "$@"; do
+    {
+      printf 'press%s%d\n' "$tab" "$t"
+      printf 'mic start%s%d\n' "$tab" $((t + 500000))
+      printf 'first sample%s%d\n' "$tab" $((t + ms * 1000000))
+    } >> "$f"
+    t=$((t + 1600000000))
+  done
+}
+
+# expect <passed|failed|not measured> <name> <folder>
+expect() {
+  want=$1 name=$2 dir=$3
+  got=$(sh "$root/scripts/keydown-turns.sh" --report "$dir" 2>&1 || true)
+  case "$got" in
+    *"AC-7 (within 5 ms): $want"* | *"AC-7: $want"*) ;;
+    *) echo "FAIL: $name: expected $want, got: $got" >&2; failures=$((failures + 1)) ;;
+  esac
+}
+
+same="$work/same"; mkdir "$same"
+for r in 1 2 3; do
+  marks "$same/before-$r.marks" 58 60 62
+  marks "$same/after-$r.marks" 59 61 63
+  echo 4.20 > "$same/before-$r.load"; echo 4.10 > "$same/after-$r.load"
+done
+expect passed "1 ms slower" "$same"
+out=$(sh "$root/scripts/keydown-turns.sh" --report "$same")
+case "$out" in *"Before: 60.0 ms. After: 61.0 ms."*) ;; *) echo "FAIL: medians: $out" >&2; failures=$((failures + 1)) ;; esac
+case "$out" in *"| 1 | 60.0 ms, 3 | 61.0 ms, 3 | 4.20 / 4.10 |"*) ;; *) echo "FAIL: round row: $out" >&2; failures=$((failures + 1)) ;; esac
+
+slower="$work/slower"; mkdir "$slower"
+for r in 1 2 3; do
+  marks "$slower/before-$r.marks" 58 60 62
+  marks "$slower/after-$r.marks" 64 66 68
+done
+expect failed "6 ms slower" "$slower"
+
+faster="$work/faster"; mkdir "$faster"
+marks "$faster/before-1.marks" 66
+marks "$faster/after-1.marks" 58
+expect failed "8 ms faster is a change too" "$faster"
+
+none="$work/none"; mkdir "$none"
+printf 'press%s1000\n' "$tab" > "$none/before-1.marks"
+marks "$none/after-1.marks" 60
+expect "not measured" "no first sample on one side" "$none"
+
+if [ "$failures" -ne 0 ]; then
+  echo "$failures keydown-turns checks failed" >&2
+  exit 1
+fi
+echo "keydown-turns: all checks passed"

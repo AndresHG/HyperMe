@@ -51,6 +51,15 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   2026 (Q-1 to Q-3 all "A", his words in [section 12](../../specs/671-test-rig/spec.md)). Slice 0
   (the `mic-start` tool) and slice 1 (the input seam and the replay microphone) are merged; the
   rest waits for the one-coordinator structure ([platform-build-tests.md](platform-build-tests.md)).
+- Slice 1's deferred pieces ([#702](https://github.com/AndresHG/hyperme/issues/702)): the
+  replay clip's room is now several quiet tones between the words' pitches that never line up,
+  so `clips::repeats` places every 10 ms of delivered audio on the air's timeline and sees air
+  that arrives twice or out of order, quiet or inside a word, to the sample. The replay model
+  gained `listed_after_gone` (a lost device lingers in the list, as on a Mac) and `stays_ready`
+  (zero for the measured headset: pauses of 3, 30 and 90 s made no difference). The engine-level
+  test (`hyperme-quality` `tests/replay.rs`, module `mic`) holds that the speech session gets
+  exactly the samples the policy delivers. Key-down before and after slice 1 on his Mac (AC-7)
+  is `scripts/keydown-turns.sh`, run by the coordinator in the sitting.
 
 ## Rules
 
