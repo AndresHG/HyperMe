@@ -84,10 +84,14 @@ for bad in "--rounds 0" "--taps x" "--rounds -1"; do
     echo "FAIL: '$bad' gave exit status $status, not 2" >&2; failures=$((failures + 1))
   fi
 done
-# A flag with no value, and an app that is not a test copy (a made-up installed path, so a
-# missing check fails on "no app" and launches nothing).
+# A flag with no value, and apps that are not test copies by the app's own rule: an installed
+# path, the per-user folder's caches (`C`, not `T`) and App Translocation. The paths are made up,
+# so a missing check fails on "no app" and launches nothing.
 installed=/Applications/NotHere.app/Contents/MacOS/hyperme
-for args in "--rounds" "--rounds 1 --taps 1 $installed $fake" "--rounds 1 --taps 1 $fake $installed"; do
+caches=/var/folders/zz/notreal/C/NotHere.app/Contents/MacOS/hyperme
+moved=/private/var/folders/zz/notreal/T/AppTranslocation/x/NotHere.app/Contents/MacOS/hyperme
+for args in "--rounds" "--rounds 1 --taps 1 $installed $fake" "--rounds 1 --taps 1 $fake $installed" \
+  "--rounds 1 --taps 1 $caches $fake" "--rounds 1 --taps 1 $moved $fake"; do
   status=0
   # shellcheck disable=SC2086
   sh "$root/scripts/keydown-turns.sh" $args >/dev/null 2>&1 || status=$?

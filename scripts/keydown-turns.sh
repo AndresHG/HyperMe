@@ -102,26 +102,54 @@ fi
 [ $# -eq 2 ] || { echo "usage: scripts/keydown-turns.sh [--rounds N] [--taps N] [--out FILE] BEFORE_APP AFTER_APP" >&2; exit 2; }
 before=$1
 after=$2
-for app in "$before" "$after"; do
-  # Only a test copy, as the app itself decides (`install::is_test_copy`): never the installed app,
-  # which would run on the owner's own data beside his running copy.
-  case "$app" in
-    */AppTranslocation/*) echo "$app is not a test copy." >&2; exit 2 ;;
-    */target/* | /tmp/* | /private/tmp/* | /var/folders/* | /private/var/folders/*) ;;
-    *) echo "$app is not a test copy: give a build under target/ or a temporary folder." >&2; exit 2 ;;
+# Whether the app at this path counts itself a test copy, by the same places as the app's own
+# `install::is_test_copy` (app/src-tauri/src/install.rs): a Cargo `target` folder, `/tmp`, or
+# the per-user temporary folder `/var/folders/<x>/<y>/T/<child>` unless `<child>` is
+# `AppTranslocation` (an installed app Gatekeeper moved). A shell script cannot call the Rust
+# function, so the rule is written here again, stricter in one way: a bare binary elsewhere,
+# which the app also counts, is refused.
+test_copy() {
+  case "$1" in
+    */target/* | target/* | /tmp/* | /private/tmp/*) return 0 ;;
   esac
+  rest=${1#/private}
+  case "$rest" in
+    /var/folders/*) rest=${rest#/var/folders/} ;;
+    *) return 1 ;;
+  esac
+  saved=$IFS
+  IFS=/
+  set -f
+  # shellcheck disable=SC2086
+  set -- $rest
+  set +f
+  IFS=$saved
+  [ $# -ge 4 ] && [ "$3" = T ] && [ "$4" != AppTranslocation ]
+}
+for app in "$before" "$after"; do
+  # Never the installed app, which would run on the owner's own data beside his running copy.
+  test_copy "$app" || { echo "$app is not a test copy: give a build under target/ or a temporary folder." >&2; exit 2; }
   [ -x "$app" ] || { echo "No app at $app: build it with 'cargo build --release -p hyperme-app --features custom-protocol'." >&2; exit 1; }
 done
 
 work=$(mktemp -d)
 app_pid=""
 # The copy runs in the background, where Ctrl-C does not reach it: stop it on any way out.
-trap '[ -n "$app_pid" ] && kill -9 "$app_pid" 2>/dev/null; rm -rf "$work"' EXIT
+sleeper=""
+trap '[ -n "$app_pid" ] && kill -9 "$app_pid" 2>/dev/null; [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null; rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM HUP
 taps_given=1
 
 # The taps start 10 s after launch and come every 1.6 s; then a few seconds for the last stop.
 hold=$((10 + (taps * 16 + 9) / 10 + 5))
+
+# A wait that a TERM or HUP ends at once (a plain `sleep` holds the trap until it ends).
+pause() {
+  sleep "$1" &
+  sleeper=$!
+  wait "$sleeper" || true
+  sleeper=""
+}
 
 # One run of one build: writes $work/<side>-<round>.marks and .load.
 run() {
@@ -131,9 +159,9 @@ run() {
     HYPERME_PERF_TAPS="$taps" "$app" >/dev/null 2>&1 &
   app_pid=$!
   echo "round $round, $side: pid $app_pid, $hold s" >&2
-  sleep 5
+  pause 5
   kill -0 "$app_pid" 2>/dev/null || { echo "$side: the copy stopped at launch." >&2; app_pid=""; exit 1; }
-  sleep $((hold - 5))
+  pause $((hold - 5))
   kill "$app_pid" 2>/dev/null || true
   # Up to 10 s to quit, then it is stopped hard; only this pid, never by name.
   n=0

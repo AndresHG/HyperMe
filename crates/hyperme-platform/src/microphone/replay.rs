@@ -1329,20 +1329,21 @@ mod tests {
 
     /// #702 f3: the measured headset does not stay ready after a stop
     /// (docs/results/2026-12-08-headset-start.md: pauses of 3, 30 and 90 s made no difference),
-    /// so every start after any pause is late: about 830 ms of air lost, word 1 never heard.
+    /// so every start after any pause is late, a quick re-press too (none and 100 ms): about
+    /// 830 ms of air lost, word 1 never heard.
     #[test]
     fn the_measured_headset_is_late_after_any_pause() {
         let mut rig = Rig::prepared(Scenario::new(
             Clip::name_first(),
             vec![Device::measured_headset()],
         ));
-        for pause in [3, 30, 90] {
-            rig.backend.advance(Duration::from_secs(pause));
+        for pause in [0, 100, 3_000, 30_000, 90_000] {
+            rig.backend.advance(Duration::from_millis(pause));
             let dictation = rig.dictate();
             let lead = ms(lost_lead(&dictation.pcm, RATE, &rig.air).expect("placed on the air"));
             assert!(
                 (830..=850).contains(&lead),
-                "after {pause} s: lost lead {lead} ms"
+                "after {pause} ms: lost lead {lead} ms"
             );
             assert_eq!(heard_for(&dictation.pcm, RATE, 1), Duration::ZERO);
         }

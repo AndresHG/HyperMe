@@ -719,6 +719,17 @@ mod tests {
         assert!(ms.abs_diff(440) <= 1, "{ms}");
     }
 
+    /// Spec 671 R-14: quiet air at the start (the room alone, before word 1, where the sweep does
+    /// not reach) delivered twice is a repeat. With a steady room tone it looked the same at every
+    /// moment and passed.
+    #[test]
+    fn quiet_air_twice_is_a_repeat() {
+        let clip = Clip::name_first();
+        let twice = joined(&clip, &[(0, 70), (10, 1600)]);
+        let ms = repeated_ms(&twice, &clip);
+        assert!(ms.abs_diff(60) <= 1, "{ms}");
+    }
+
     /// Spec 671 R-14: two stretches swapped. The one that comes late is out of order, for its length;
     /// nothing is heard twice, so counting words saw nothing.
     #[test]
@@ -881,14 +892,18 @@ mod tests {
         }
     }
 
-    /// Spec 671 R-14: air that is lost is not a repeat: a late start, a start in zeros (gaps are
-    /// in the sweep).
+    /// Spec 671 R-14: air that is lost is not a repeat: a late start, a start in zeros, a gap of
+    /// 300 ms across a word's edge (the sweep skips 30 ms).
     #[test]
     fn lost_air_is_not_a_repeat() {
         let clip = Clip::name_first();
         let mut zeros = clip.render(24_000);
         zeros[..300 * 24].fill(0);
-        for pcm in [joined(&clip, &[(300, 1600)]), zeros] {
+        for pcm in [
+            joined(&clip, &[(300, 1600)]),
+            zeros,
+            joined(&clip, &[(0, 600), (900, 1600)]),
+        ] {
             assert_eq!(repeats(&pcm, 24_000, &clip), Duration::ZERO);
         }
     }
