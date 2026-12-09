@@ -95,7 +95,8 @@ switch is on (R-1).
   inbox per account, back to the oldest such to-do plus 7 days, following the next-page token up
   to 5 pages of 50. A thread that search lists stays. When the list is whole (no pages left,
   nothing held back for approval, the expected shape; an answer with no thread list and nothing
-  else in it but empty values or a count of 0 is an empty inbox) and, over at least 7 days, holds
+  else in it but empty values or a count of 0 is an empty inbox; an empty list beside a count
+  above 0 is not) and, over at least 7 days, holds
   every thread the inbox pull just returned, every other thread is out of the inbox and closes in
   that check with no thread read: one ids-only page of the trash over the same days says which
   are dropped, and the rest are done; when that page is not whole or the search fails, all of
@@ -109,7 +110,9 @@ switch is on (R-1).
   to-do. Known gaps: a mail moved back to the inbox into another tab, or with no message in the
   last 7 days, is not listed by the inbox pull and stays closed; to-dos closed before this record
   existed count as closed by the user; a mail archived message by message can leave an older
-  inbox message outside the search's days. (Owner, by button, 8 December 2026: "Yes, within 30 minutes"; issue #651.
+  inbox message outside the search's days, and if the newer message is deleted, the trash page
+  lists the thread and its to-do is dropped with no read and does not come back (review of
+  PR 765; issue #766). (Owner, by button, 8 December 2026: "Yes, within 30 minutes"; issue #651.
   *Amended 8 December 2026, issue #694:* an incomplete list reads instead of stopping.
   *Amended 9 December 2026, issue #749 (decided by the coordinator on the owner's words
   "Considera tú cómo habría que hacer esto y decide", from

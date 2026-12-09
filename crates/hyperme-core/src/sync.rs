@@ -475,11 +475,13 @@ fn items<'a>(answer: &'a Value, pull: &Pull) -> Result<&'a [Value], String> {
 }
 
 /// The items of one page of a listing that must be whole to prove anything (issue #749,
-/// architect's finding 1a): like [`items`], but an answer object without its list is an empty
-/// page only when every other value in it is empty or zero (Google leaves empty lists out and
-/// may send a count of 0). Any other answer is `None`: its shape is not known.
+/// architect's finding 1a): like [`items`], but an empty page (its list missing or empty) counts
+/// only when every other value in the answer is empty or zero too (Google leaves empty lists out
+/// and may send a count of 0), so `{"threads": [], "resultCountEstimate": 12}` is not an empty
+/// inbox. Any other answer is `None`: its shape is not known.
 fn listed_page<'a>(answer: &'a Value, pull: &Pull) -> Option<&'a [Value]> {
-    if !pull.list.is_empty() && lookup(answer, &pull.list).is_none() {
+    let list = lookup(answer, &pull.list);
+    if !pull.list.is_empty() && list.is_none_or(|list| list.as_array().is_some_and(Vec::is_empty)) {
         let nothing = |value: &Value| match value {
             Value::Null | Value::Bool(false) => true,
             Value::Number(n) => n.as_f64() == Some(0.0),
@@ -1372,8 +1374,13 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     {
                         Ok(answer) => trash_page(&answer, pull, cursor),
                         Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
-                        // AC-3: a trash search that fails leaves them all done.
-                        Err(_) => Vec::new(),
+                        // AC-3: a trash search that fails leaves them all done; AC-7: counted
+                        // with its kind, never silent.
+                        Err(error) => {
+                            failed += 1;
+                            read_error.get_or_insert(error_kind(&error));
+                            Vec::new()
+                        }
                     }
                 };
                 for (task_id, reference, _) in &missing {

@@ -1213,7 +1213,8 @@ async fn the_snapshot_holds_undated_tasks_from_earlier_days() {
 /// Issue #749, AC-5 (architect's finding 3): a task closed by its source opens again through
 /// `reopen_source_closed`; one the user closed does not, even when its source closes it later
 /// (`upsert_mirror` with `closed_at` never relabels a closed task); and every other status write
-/// clears the mark: the user's finish, Home's Done, ⌘Z's reopen, an arrival and the undo.
+/// clears the mark: the user's finish, Home's Done (even on a task its source closed first),
+/// a reopen and an arrival.
 #[tokio::test]
 async fn only_a_close_by_the_source_opens_again_by_the_source() {
     let store = open("closed-by-source");
@@ -1273,4 +1274,13 @@ async fn only_a_close_by_the_source_opens_again_by_the_source() {
     );
     store.finish(d, Finish::Done, THU_BEGAN + 7).await.unwrap();
     assert!(!store.reopen_source_closed(d).await.unwrap());
+
+    // Closed by its source a moment before the user's Done: the close becomes the user's.
+    let e = store.upsert_mirror(issue("5", "E"), None).await.unwrap();
+    store
+        .finish_from_source(e, Finish::Done, THU_BEGAN)
+        .await
+        .unwrap();
+    assert!(!store.finish_open(e, Finish::Done, THU_BEGAN + 1).unwrap());
+    assert!(!store.reopen_source_closed(e).await.unwrap());
 }

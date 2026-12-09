@@ -2095,3 +2095,56 @@ async fn issue749_ac5_a_new_message_after_a_reply_still_arrives_as_new() {
     assert_eq!(task.status, Status::Open);
     assert!(task.created_at > made, "it arrived as new");
 }
+
+/// Issue #749, AC-1 (review of PR 765, finding 2): an empty list next to a count above 0 is not
+/// an empty inbox, even when the pull listed nothing to cross-check it against: an older to-do
+/// is read, not closed.
+#[tokio::test]
+async fn issue749_ac1_an_empty_list_with_a_count_is_not_an_empty_inbox() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(Vec::new());
+    mirrored(&tasks, "older", "Reply: older").await;
+    gmail.answer("older", Ok(thread("older", "Still here", &[], &["INBOX"])));
+    *gmail.inbox_answer.lock().unwrap() =
+        Some(Ok(json!({ "threads": [], "resultCountEstimate": 12 })));
+
+    check(&gmail, &store, &tasks).await;
+
+    assert_eq!(gmail.reads(), ["older"]);
+    assert!(gmail.trash_searches().is_empty());
+    assert_eq!(task_of(&tasks, "older").await.status, Status::Open);
+}
+
+/// Issue #749, AC-7 (review of PR 765, finding 3): a trash search that fails still closes every
+/// thread as done, and the recheck line counts it as failed, with its kind, never silently.
+#[tokio::test]
+async fn issue749_ac7_a_failed_trash_search_is_counted() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let warnings = Warnings::default();
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(warnings.clone()));
+    // As in `the_recheck_line_has_counts_only`.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    tracing::callsite::rebuild_interest_cache();
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
+    mirrored(&tasks, "archived", "Reply: archived").await;
+    *gmail.trash_answer.lock().unwrap() =
+        Some(Err(SyncError::Failed("connection reset".to_owned())));
+
+    check(&gmail, &store, &tasks)
+        .with_subscriber(dispatch)
+        .await;
+
+    assert_eq!(task_of(&tasks, "archived").await.status, Status::Done);
+    let lines = warnings.0.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for field in ["removed=1", "trashed=0", "failed=1"] {
+        assert!(lines[0].contains(field), "{field}: {}", lines[0]);
+    }
+    assert!(!lines[0].contains("read_error=\"no\""), "{}", lines[0]);
+}

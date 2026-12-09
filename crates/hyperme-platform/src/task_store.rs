@@ -633,6 +633,14 @@ impl SqliteTaskStore {
              WHERE id = ?1 AND status = 'open'",
             params![id, status_text(status), at_ms],
         ))?;
+        if changed == 0 {
+            // Closed by its source a moment before the user's Done: the close is now the
+            // user's, so the net never opens it again (issue #749, review of PR 765).
+            sql(self.db().execute(
+                "UPDATE task SET closed_by_source = 0 WHERE id = ?1",
+                params![id],
+            ))?;
+        }
         Ok(changed > 0)
     }
 
