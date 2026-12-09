@@ -475,27 +475,33 @@ fn items<'a>(answer: &'a Value, pull: &Pull) -> Result<&'a [Value], String> {
 }
 
 /// The items of one page of a listing that must be whole to prove anything (issue #749,
-/// architect's finding 1a): like [`items`], but an empty page (its list missing or empty) counts
-/// only when every other value in the answer is empty or zero too (Google leaves empty lists out
-/// and may send a count of 0), so `{"threads": [], "resultCountEstimate": 12}` is not an empty
-/// inbox. Any other answer is `None`: its shape is not known.
-fn listed_page<'a>(answer: &'a Value, pull: &Pull) -> Option<&'a [Value]> {
-    let list = lookup(answer, &pull.list);
-    if !pull.list.is_empty() && list.is_none_or(|list| list.as_array().is_some_and(Vec::is_empty)) {
-        let nothing = |value: &Value| match value {
-            Value::Null | Value::Bool(false) => true,
-            Value::Number(n) => n.as_f64() == Some(0.0),
-            Value::String(text) => text.is_empty() || text == "0",
-            Value::Array(list) => list.is_empty(),
-            Value::Object(map) => map.is_empty(),
-            Value::Bool(true) => false,
-        };
-        return answer
-            .as_object()
-            .filter(|map| map.values().all(nothing))
-            .map(|_| &[][..]);
+/// architect's finding 1a and the verifier of PR 765): like [`items`], but an empty page proves
+/// an empty inbox only in the documented shapes: an object whose keys are the list (an empty
+/// array), the cursor's next token (empty), held-back items (empty) and a result count estimate
+/// (0), each optional, so `{}` and `{"threads": []}` count. Any other answer with no items, such
+/// as `{"items": []}`, `{"threads": null}` or an estimate above 0, is `None`: its shape is not
+/// known.
+fn listed_page<'a>(
+    answer: &'a Value,
+    pull: &Pull,
+    cursor: &crate::registry::Cursor,
+) -> Option<&'a [Value]> {
+    if let Some(Value::Array(found)) = lookup(answer, &pull.list)
+        && !found.is_empty()
+    {
+        return Some(found);
     }
-    items(answer, pull).ok()
+    let empty = |key: &str, value: &Value| match value {
+        Value::Array(list) if key == pull.list || key == "omittedContent" => list.is_empty(),
+        Value::String(token) if key == cursor.next => token.is_empty(),
+        Value::Number(n) if key == "resultCountEstimate" => n.as_u64() == Some(0),
+        Value::String(n) if key == "resultCountEstimate" => n == "0",
+        _ => false,
+    };
+    answer
+        .as_object()
+        .filter(|map| map.iter().all(|(key, value)| empty(key, value)))
+        .map(|_| &[][..])
 }
 
 /// The thread ids of the one page of the trash a mail pull reads (issue #749, AC-3), or none
@@ -504,7 +510,7 @@ fn trash_page(answer: &Value, pull: &Pull, cursor: &crate::registry::Cursor) -> 
     if held_back(answer) > 0 || more_follows(cursor, answer) != Some(false) {
         return Vec::new();
     }
-    listed_page(answer, pull)
+    listed_page(answer, pull, cursor)
         .unwrap_or_default()
         .iter()
         .filter_map(|item| text_at(item, &pull.fields, "id"))
@@ -1156,7 +1162,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                 });
                 if let Some(task) = task {
                     tasks
-                        .finish_from_source(task.id, crate::tasks::Finish::Dropped, at_ms)
+                        .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
                         .await
                         .map_err(|e| e.to_string())?;
                 }
@@ -1183,9 +1189,11 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     .map_err(|e| e.to_string())?;
             }
             // Issue #749, AC-5 (the net; issue #703, default A): waiting again with no new
-            // message, a to-do the sync closed opens again, quietly; one the user closed stays
-            // (#697). After the arrival above, so a new message still counts as new.
-            if thread.to_answer {
+            // message, a to-do closed because its thread left the inbox opens again, quietly;
+            // one the user closed, here or by replying in Gmail, stays (#697). After the arrival
+            // above, so a new message still counts as new; and, as there, his own draft is not
+            // the thread coming back (verifier of PR 765).
+            if thread.to_answer && !draft {
                 tasks
                     .reopen_source_closed(id)
                     .await
@@ -1284,7 +1292,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                 } else {
                     // Issue #749, AC-1: an answer without its list is an empty page only when
                     // nothing else in it says otherwise (architect's finding 1a).
-                    let list = listed_page(answer, pull).map(<[Value]>::to_vec);
+                    let list = listed_page(answer, pull, cursor).map(<[Value]>::to_vec);
                     if list.is_none() {
                         *stopped
                             .lock()
@@ -1339,7 +1347,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             let (mut failed, mut read_error) = (0_usize, None);
             let cached = store.all(Some(account))?;
             // Out of the inbox, so no longer waiting for you (issue #651, AC-1), and its to-do
-            // closed as its source's close, so the net can bring it back (issue #749).
+            // closed as having left the inbox, so the net can bring it back (issue #749).
             let close = async |task_id: &Option<crate::tasks::TaskId>,
                                reference: &str,
                                finish: crate::tasks::Finish|
@@ -1461,11 +1469,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                                 let Some(task_id) = task_id else { continue };
                                 if quiet {
                                     tasks
-                                        .finish_from_source(
-                                            *task_id,
-                                            crate::tasks::Finish::Dropped,
-                                            at_ms,
-                                        )
+                                        .finish(*task_id, crate::tasks::Finish::Dropped, at_ms)
                                         .await
                                         .map_err(|e| e.to_string())?;
                                     removed += 1;
@@ -2324,14 +2328,14 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         match verdict {
             Verdict::Done => {
                 tasks
-                    .finish_from_source(task.id, crate::tasks::Finish::Done, at_ms)
+                    .finish(task.id, crate::tasks::Finish::Done, at_ms)
                     .await
                     .map_err(store)?;
                 report.closed += 1;
             }
             Verdict::Dropped => {
                 tasks
-                    .finish_from_source(task.id, crate::tasks::Finish::Dropped, at_ms)
+                    .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
                     .await
                     .map_err(store)?;
                 report.dropped += 1;

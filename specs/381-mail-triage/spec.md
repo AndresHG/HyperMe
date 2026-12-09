@@ -104,10 +104,11 @@ switch is on (R-1).
   When the inbox list is not whole or the search fails, each thread it did not list is read, at
   most 50 per check and in turn, and the read decides as before (any message in the inbox: it
   stays; every message in the trash, or not found: dropped; otherwise done; unclear or failed:
-  left for a later check). A Reply to-do that a check closed opens again when a later inbox pull
-  lists its thread as waiting, quietly (its day and arrival unchanged); one the user closed opens
-  again only when someone writes in the thread (#697). The task store records who closed each
-  to-do. Known gaps: a mail moved back to the inbox into another tab, or with no message in the
+  left for a later check). A Reply to-do that a check closed because its thread left the inbox
+  opens again when a later inbox pull lists its thread as waiting, quietly (its day and arrival
+  unchanged), unless the thread's last message is the user's own draft; one the user closed, in
+  HyperMe or by replying in Gmail, opens again only when someone writes in the thread (#697).
+  The task store records which to-dos closed because their thread left the inbox. Known gaps: a mail moved back to the inbox into another tab, or with no message in the
   last 7 days, is not listed by the inbox pull and stays closed; to-dos closed before this record
   existed count as closed by the user; a mail archived message by message can leave an older
   inbox message outside the search's days, and if the newer message is deleted, the trash page

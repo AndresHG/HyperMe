@@ -200,9 +200,10 @@ const MIGRATIONS: &[&str] = &[
              AND ((twin.status = 'open') > (task.status = 'open')
                   OR ((twin.status = 'open') = (task.status = 'open') AND twin.id > task.id))
        );",
-    // 14: who closed a task (issues #749, #703): 1 when its source did (the mail left the
-    // inbox, the issue closed), so it may open again when the source item comes back; 0 when
-    // the user did, or it is open. Tasks closed before this read as the user's: never reopened.
+    // 14: why a task closed (issues #749, #703): 1 when its item left the source's list (the
+    // mail left the inbox), so it may open again when the item comes back; 0 when the user
+    // closed it, here or at the source (a reply), or it is open. Tasks closed before this read
+    // as 0: never reopened.
     "ALTER TABLE task ADD COLUMN closed_by_source INTEGER NOT NULL DEFAULT 0;",
 ];
 
@@ -1001,8 +1002,7 @@ impl SqliteTaskStore {
         };
         if let Some(at) = closed_at {
             sql(tx.execute(
-                "UPDATE task SET status = 'done', finished_at = ?2, closed_by_source = 1
-                 WHERE id = ?1 AND status = 'open'",
+                "UPDATE task SET status = 'done', finished_at = ?2 WHERE id = ?1 AND status = 'open'",
                 params![id, at],
             ))?;
         }

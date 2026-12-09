@@ -264,19 +264,14 @@ impl TaskStore for MemoryTaskStore {
             None => self.add(new).await?,
         };
         if let Some(at) = closed_at {
-            // Only an open task is closed, and marked as its source's close (#749).
-            let closed = self.with(|tasks| {
+            self.with(|tasks| {
                 let task = find(tasks, id)?;
-                if task.status != Status::Open {
-                    return Ok::<_, TaskError>(false);
+                if task.status == Status::Open {
+                    task.status = Status::Done;
+                    task.finished_at = Some(at);
                 }
-                task.status = Status::Done;
-                task.finished_at = Some(at);
-                Ok(true)
+                Ok::<_, TaskError>(())
             })?;
-            if closed {
-                self.mark(id, true);
-            }
         }
         Ok(id)
     }

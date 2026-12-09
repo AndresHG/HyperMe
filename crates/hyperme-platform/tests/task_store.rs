@@ -1210,18 +1210,27 @@ async fn the_snapshot_holds_undated_tasks_from_earlier_days() {
     assert_eq!(lines, vec!["Arrived today"]);
 }
 
-/// Issue #749, AC-5 (architect's finding 3): a task closed by its source opens again through
-/// `reopen_source_closed`; one the user closed does not, even when its source closes it later
-/// (`upsert_mirror` with `closed_at` never relabels a closed task); and every other status write
-/// clears the mark: the user's finish, Home's Done (even on a task its source closed first),
-/// a reopen and an arrival.
+/// Issue #749, AC-5 (architect's finding 3, verifier of PR 765): a task closed because its item
+/// left the source's list (`finish_from_source`) opens again through `reopen_source_closed`; one
+/// closed by the user's act at the source (`upsert_mirror` with `closed_at`: a reply) or here
+/// does not; and every other status write clears the mark: the user's finish, Home's Done (even
+/// on a task the sync closed first), a reopen and an arrival.
 #[tokio::test]
 async fn only_a_close_by_the_source_opens_again_by_the_source() {
     let store = open("closed-by-source");
-    // Closed at its source while open: the source's close.
+    // Closed by the user's act at the source (he replied): never reopened by the net.
+    let r = store.upsert_mirror(issue("0", "R"), None).await.unwrap();
+    store
+        .upsert_mirror(issue("0", "R"), Some(THU_BEGAN))
+        .await
+        .unwrap();
+    assert_eq!(store.task(r).await.unwrap().unwrap().status, Status::Done);
+    assert!(!store.reopen_source_closed(r).await.unwrap());
+
+    // Closed because it left the source's list: the net may open it again.
     let a = store.upsert_mirror(issue("1", "A"), None).await.unwrap();
     store
-        .upsert_mirror(issue("1", "A"), Some(THU_BEGAN))
+        .finish_from_source(a, Finish::Done, THU_BEGAN)
         .await
         .unwrap();
     assert!(store.reopen_source_closed(a).await.unwrap());
@@ -1261,9 +1270,9 @@ async fn only_a_close_by_the_source_opens_again_by_the_source() {
     store.reopen(c).await.unwrap();
     assert!(store.finish_open(c, Finish::Done, THU_BEGAN + 3).unwrap());
     assert!(!store.reopen_source_closed(c).await.unwrap());
-    store.upsert_mirror(issue("4", "D"), None).await.unwrap();
-    let d = store
-        .upsert_mirror(issue("4", "D"), Some(THU_BEGAN))
+    let d = store.upsert_mirror(issue("4", "D"), None).await.unwrap();
+    store
+        .finish_from_source(d, Finish::Done, THU_BEGAN)
         .await
         .unwrap();
     assert!(

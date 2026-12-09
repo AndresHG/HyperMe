@@ -12,8 +12,8 @@ All notable changes to HyperMe are recorded here. The format follows
   at once, instead of 20 every half hour. HyperMe reads mail one by one only when your inbox
   list could not be fully checked (#749).
 - A mail whose to-do HyperMe closed because it left the inbox comes back when you move it back
-  to the inbox. A to-do you closed yourself still comes back only when someone writes again
-  (#703, #749).
+  to the inbox. A to-do you closed yourself, in HyperMe or by replying in Gmail, still comes back
+  only when someone writes again, and a draft you start is not someone writing (#703, #749).
 
 ## [0.3.0] - 2026-12-09
 

@@ -138,9 +138,11 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     250 threads in the window, threads held back, an unknown answer, or a list missing a thread
     the pull just returned), at most 50 per sync (`MAIL_RECHECKS`). A whole list closes every
     missing to-do in one sync with no read (#749); do not reintroduce reads as proof.
-  - A to-do the sync closed carries the store's `closed_by_source` mark and comes back when its
-    thread is listed waiting again (#749, #703). Every status write the user makes must clear
-    that mark, and only an open task may get it; a source close uses `finish_from_source`.
+  - Only a to-do closed because its thread left the inbox carries the store's
+    `closed_by_source` mark (`finish_from_source`), and it comes back when its thread is listed
+    waiting again, unless the last message is his own draft (#749, #703). A close by his reply
+    (`upsert_mirror` with `closed_at`) is his own and never gets the mark; every status write
+    he makes clears it, and only an open task may get it.
   - A sync job is made only for a server that some enabled account has switched on; otherwise
     a calendar-only account shows "Mail waiting for you · 0".
   - A Keychain read that fails is not "signed out": skip the account without marking it.

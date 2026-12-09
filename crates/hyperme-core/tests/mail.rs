@@ -2148,3 +2148,151 @@ async fn issue749_ac7_a_failed_trash_search_is_counted() {
     }
     assert!(!lines[0].contains("read_error=\"no\""), "{}", lines[0]);
 }
+
+/// A thread the account answered: the other side wrote, then the account's reply (SENT), and,
+/// when `draft`, a draft started after it.
+fn replied(id: &str, draft: bool) -> Value {
+    let mut answered = thread(id, "Offer", &["INBOX"], &["SENT"]);
+    answered["messages"][1]["sender"] = json!("Me <me@example.test>");
+    if draft {
+        answered["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": format!("{id}-c"), "subject": "Re: Offer",
+                          "internalDate": "1795716500000", "labelIds": ["DRAFT"] }));
+    }
+    answered
+}
+
+/// Issue #749, AC-5 (verifier, PR 765): a to-do closed because the user replied in Gmail is the
+/// user's own close: a draft he starts in the thread afterwards, over two pulls, never opens it
+/// again; a real new message from someone else still does (#621, #697).
+#[tokio::test]
+async fn issue749_ac5_a_reply_then_a_draft_stays_done() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(vec![thread("offer", "Offer", &["INBOX"], &["INBOX"])]);
+    pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+    assert_eq!(task_of(&tasks, "offer").await.status, Status::Open);
+
+    gmail.set(vec![replied("offer", false)]);
+    pull_at(&gmail, &store, &tasks, 1).await.unwrap();
+    assert_eq!(task_of(&tasks, "offer").await.status, Status::Done);
+
+    gmail.set(vec![replied("offer", true)]);
+    for k in [2, 3] {
+        pull_at(&gmail, &store, &tasks, k).await.unwrap();
+        assert_eq!(
+            task_of(&tasks, "offer").await.status,
+            Status::Done,
+            "pull {k}"
+        );
+    }
+
+    let mut again = thread("offer", "Offer", &["INBOX"], &["INBOX"]);
+    let later = now() + Duration::minutes(120);
+    again["messages"][1]["internalDate"] =
+        json!(((later - UtcDateTime::UNIX_EPOCH).whole_milliseconds() - 60_000).to_string());
+    gmail.set(vec![again]);
+    pull_at(&gmail, &store, &tasks, 4).await.unwrap();
+    assert_eq!(task_of(&tasks, "offer").await.status, Status::Open);
+}
+
+/// Issue #749, AC-5 (verifier, PR 765): only a close because the thread left the inbox is the
+/// net's to undo. A to-do closed because the user replied stays closed when its thread is listed
+/// waiting again with no newer message (here: his reply was deleted).
+#[tokio::test]
+async fn issue749_ac5_the_net_never_undoes_a_reply() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let waiting = thread("offer", "Offer", &["INBOX"], &["INBOX"]);
+    gmail.set(vec![waiting.clone()]);
+    pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+    gmail.set(vec![replied("offer", false)]);
+    pull_at(&gmail, &store, &tasks, 1).await.unwrap();
+    assert_eq!(task_of(&tasks, "offer").await.status, Status::Done);
+
+    gmail.set(vec![waiting]);
+    pull_at(&gmail, &store, &tasks, 2).await.unwrap();
+    assert_eq!(task_of(&tasks, "offer").await.status, Status::Done);
+}
+
+/// Issue #749, AC-5 (verifier, PR 765): the net follows the arrival's draft rule. A to-do closed
+/// because its thread left the inbox stays closed if the thread comes back with the user's own
+/// draft as its last message: nobody wrote.
+#[tokio::test]
+async fn issue749_ac5_a_draft_does_not_bring_back_an_archived_todo() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let waiting = thread("back", "Contract", &["INBOX"], &["INBOX"]);
+    gmail.set(vec![waiting.clone()]);
+    pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+    gmail.set(listed_thread());
+    pull_at(&gmail, &store, &tasks, 1).await.unwrap();
+    assert_eq!(task_of(&tasks, "back").await.status, Status::Done);
+
+    let mut drafted = waiting;
+    drafted["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "back-c", "subject": "Re: Contract",
+                      "internalDate": "1795716500000", "labelIds": ["DRAFT"] }));
+    gmail.set(vec![drafted]);
+    pull_at(&gmail, &store, &tasks, 2).await.unwrap();
+    assert_eq!(task_of(&tasks, "back").await.status, Status::Done);
+}
+
+/// Issue #749, AC-1 (verifier, PR 765): only the documented empty answers prove an empty inbox:
+/// `{}` and an empty thread list, with no estimate above 0. Any other shape is not whole, and the
+/// missing to-do is read.
+#[tokio::test]
+async fn issue749_ac1_only_the_documented_empty_answers_are_proof() {
+    let proof = [
+        json!({}),
+        json!({ "threads": [] }),
+        json!({ "threads": [], "resultCountEstimate": 0 }),
+        json!({ "resultCountEstimate": 0 }),
+    ];
+    let not_proof = [
+        json!({ "items": [] }),
+        json!({ "threads": null }),
+        json!({ "threads": {} }),
+        json!({ "threads": [], "resultCountEstimate": 3 }),
+        json!({ "threads": [], "notice": "" }),
+        json!([]),
+    ];
+    for (answer, whole) in proof
+        .iter()
+        .map(|a| (a, true))
+        .chain(not_proof.iter().map(|a| (a, false)))
+    {
+        let gmail = FakeGmail::default();
+        let store = MemoryMail::default();
+        let tasks = MemoryTaskStore::default();
+        gmail.set(Vec::new());
+        mirrored(&tasks, "older", "Reply: older").await;
+        gmail.answer("older", Ok(thread("older", "Still here", &[], &["INBOX"])));
+        *gmail.inbox_answer.lock().unwrap() = Some(Ok(answer.clone()));
+
+        check(&gmail, &store, &tasks).await;
+
+        if whole {
+            assert!(gmail.reads().is_empty(), "{answer}");
+            assert_eq!(
+                task_of(&tasks, "older").await.status,
+                Status::Done,
+                "{answer}"
+            );
+        } else {
+            assert_eq!(gmail.reads(), ["older"], "{answer}");
+            assert_eq!(
+                task_of(&tasks, "older").await.status,
+                Status::Open,
+                "{answer}"
+            );
+        }
+    }
+}
