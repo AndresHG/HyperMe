@@ -2534,3 +2534,23 @@ async fn issue703_ac4_a_mail_moved_back_past_the_first_page_comes_back() {
     assert!(!shown.contains(&"mine".to_owned()), "{shown:?}");
     assert!(gmail.reads().is_empty(), "{:?}", gmail.reads());
 }
+
+/// Issue #703, AC-4 (second review of PR 780): when the pull's page is the whole inbox, a to-do
+/// the sync closed adds no search: only the pull runs.
+#[tokio::test]
+async fn issue703_ac4_a_whole_pull_asks_nothing_more() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(vec![thread("back", "Contract", &["INBOX"], &["INBOX"])]);
+    pull_at(&gmail, &store, &tasks, 0).await.unwrap();
+    gmail.set(listed_thread());
+    pull_at(&gmail, &store, &tasks, 1).await.unwrap();
+    assert_eq!(task_of(&tasks, "back").await.status, Status::Done);
+    gmail.calls.lock().unwrap().clear();
+
+    pull_at(&gmail, &store, &tasks, 2).await.unwrap();
+
+    assert_eq!(gmail.searches().len(), 1, "{:?}", gmail.searches());
+    assert_eq!(task_of(&tasks, "back").await.status, Status::Done);
+}

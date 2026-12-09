@@ -1281,8 +1281,14 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                         && owner.as_deref() == Some(account)
                         && !threads.iter().any(|t| t.id == reference)
                         && !missing.iter().any(|m| m.1 == reference)
+                        // Only one whose mail can still show: its cached row inside the window,
+                        // which also bounds the search's days (review of PR 780).
+                        && let Some(row) = before.iter().find(|row| {
+                            row.id == reference && row.received_at >= now - ANSWER_WINDOW
+                        })
                     {
-                        returned.push((task.id, reference, task.created_at - window_ms));
+                        let last = (row.received_at - UtcDateTime::UNIX_EPOCH).whole_milliseconds();
+                        returned.push((task.id, reference, last as i64));
                     }
                 }
             }
