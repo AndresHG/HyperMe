@@ -320,6 +320,17 @@ pub fn reset(screens: &Screens, busy: bool) -> Action {
     }
 }
 
+/// R-11 with the saved places (#587): a glide home forgets the place saved for this screen
+/// arrangement, so the bottom centre is where the bubble comes back; other arrangements keep
+/// theirs. During a dictation nothing moves and nothing is forgotten.
+pub fn reset_with(places: &mut Places, screens: &Screens, busy: bool) -> Action {
+    let action = reset(screens, busy);
+    if matches!(action, Action::Glide(_)) {
+        places.forget(&screens.frames);
+    }
+    action
+}
+
 /// Where building Hyper stands (#602). With no screen at launch (every display asleep) it waits
 /// for one; a panel that cannot be made leaves the pill's bead for good (R-45).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -835,9 +846,11 @@ pub mod mac {
                 return;
             };
             let busy = crate::runtime::bubble_now(&app).busy;
-            let action = super::reset(&screens, busy);
-            if let Action::Glide(start) = action {
-                save_place(&app, &screens, None);
+            let action = edit_places(&app, |places| {
+                let action = super::reset_with(places, &screens, busy);
+                (action != Action::Nothing).then_some(action)
+            });
+            if let Some(action @ Action::Glide(start)) = action {
                 crate::bubble::mac::dismiss(&app);
                 place(&app, action, start, screens.main_height);
             }
@@ -859,20 +872,31 @@ pub mod mac {
     /// older than the last one written is skipped, so saves never land out of order (review of
     /// PR 456).
     fn save_place(app: &AppHandle, screens: &Screens, spot: Option<Spot>) {
-        let (text, seq) = {
-            let mut places = PLACES
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        edit_places(app, |places| {
             match spot {
                 Some(spot) => {
-                    let Some(index) = screens.areas.iter().position(|a| *a == spot.area) else {
-                        return;
-                    };
+                    let index = screens.areas.iter().position(|a| *a == spot.area)?;
                     places.put(&screens.frames, index, spot.place);
                 }
                 None => places.forget(&screens.frames),
             }
-            (places.to_json(), SAVES.fetch_add(1, Ordering::SeqCst) + 1)
+            Some(())
+        });
+    }
+
+    /// Changes the saved places with `edit` and writes them when it answers `Some`; `None`
+    /// leaves the file as it is.
+    fn edit_places<T>(app: &AppHandle, edit: impl FnOnce(&mut Places) -> Option<T>) -> Option<T> {
+        let (answer, text, seq) = {
+            let mut places = PLACES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let answer = edit(&mut places)?;
+            (
+                answer,
+                places.to_json(),
+                SAVES.fetch_add(1, Ordering::SeqCst) + 1,
+            )
         };
         let path = places_path(app);
         tauri::async_runtime::spawn_blocking(move || {
@@ -887,6 +911,7 @@ pub mod mac {
                 Err(error) => tracing::warn!("could not save the bubble's place: {error}"),
             }
         });
+        Some(answer)
     }
 
     /// The main screen's full height in logical points (AppKit's coordinates flip on it).
@@ -1852,6 +1877,45 @@ mod tests {
         assert_eq!(*fake.0.borrow(), vec!["place 708 56 180".to_owned()]);
         assert_eq!(reset(&screens(), true), Action::Nothing);
         assert_eq!(reset(&Screens::default(), false), Action::Nothing);
+    }
+
+    /// #587 (spec 391, R-11, #454): Reset position forgets the place saved for this screen
+    /// arrangement, so the bubble comes back at the bottom centre next time, and keeps the places
+    /// of other arrangements; during a dictation it forgets nothing.
+    #[test]
+    fn reset_position_forgets_only_this_arrangements_place() {
+        let here = screens();
+        let mut other = screens();
+        other.frames.push(Rect {
+            x: 1512.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        });
+        other.areas.push(other.frames[1]);
+        let corner = Place {
+            edge: Edge::Bottom,
+            origin: Point { x: 100.0, y: 830.0 },
+        };
+        let mut places = Places::default();
+        places.put(&here.frames, 0, corner);
+        places.put(&other.frames, 1, corner);
+        assert_ne!(here.restored(&places), Some(start()));
+        let elsewhere = other.restored(&places);
+
+        assert_eq!(reset_with(&mut places, &here, true), Action::Nothing);
+        assert_ne!(
+            here.restored(&places),
+            Some(start()),
+            "kept during a dictation"
+        );
+
+        assert_eq!(
+            reset_with(&mut places, &here, false),
+            Action::Glide(start())
+        );
+        assert_eq!(here.restored(&places), Some(start()));
+        assert_eq!(other.restored(&places), elsewhere);
     }
 
     /// Review of PR 456: what moves the bubble (Reset position, a screen change, a drop) closes

@@ -64,6 +64,9 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   is open (an older gap, noted in PR 705).
 - The native bubble has no off-screen snapshot test, so its look needs the owner's screen. The
   test rig is to add one ([#671](https://github.com/AndresHG/hyperme/issues/671)).
+  Its choices are pure functions tested on fakes instead: Reset position's glide and what it
+  forgets (only the place saved for this screen arrangement) are `native_bubble::reset_with`
+  ([#587](https://github.com/AndresHG/hyperme/issues/587)).
 - The look of Hyper's dictation pill is the owner's pick and holds the first listening frame
   step ([#573](https://github.com/AndresHG/hyperme/issues/573)).
 - On the [owner's feedback list](README.md#the-owners-feedback-list), which starts on his word and so has no issues yet: tags
@@ -71,7 +74,7 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   the amber mark's defaults.
 - Open work: placement ([#600](https://github.com/AndresHG/hyperme/issues/600)), the
   resize grip ([#410](https://github.com/AndresHG/hyperme/issues/410)), card keys on other layouts ([#403](https://github.com/AndresHG/hyperme/issues/403), [#344](https://github.com/AndresHG/hyperme/issues/344)),
-  spec 391 leftovers ([#587](https://github.com/AndresHG/hyperme/issues/587), [#465](https://github.com/AndresHG/hyperme/issues/465), [#406](https://github.com/AndresHG/hyperme/issues/406), [#503](https://github.com/AndresHG/hyperme/issues/503),
+  spec 391 leftovers ([#465](https://github.com/AndresHG/hyperme/issues/465), [#406](https://github.com/AndresHG/hyperme/issues/406), [#503](https://github.com/AndresHG/hyperme/issues/503),
   [#530](https://github.com/AndresHG/hyperme/issues/530)).
 
 ## Budgets
