@@ -24,7 +24,7 @@ Numbers and issue links only, as everything in `docs/results/`.
 | Version | Found by the owner | Caught before him |
 | --- | --- | --- |
 | 0.3.0 (baseline) | 2 | not counted |
-| 0.3.1 | 0 | 49 |
+| 0.3.1 | 0 | 67 |
 
 ## Found by the owner
 
@@ -51,6 +51,11 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 | 770 (issue 731, quarantined tests with their features) | review | 2 |
 | 775 (issue 374, History details under another sheet) | review | 1 |
 | 771, 776, 779, 783 (issues 400, 587, 732, 704) | review and verifier | 0: no FIX FIRST and no failed criterion |
+| 773 (issue 702, the replay microphone and the key-down script) | reviews, ten rounds (11), and the verifier (1) | 12: the verifier's was the costly one, the key-down script took the installed app for a test copy through a symlink or a `..` path, after two reviews had passed it |
+| 777 (issue 634, Quit asks for an unsaved correction) | verifier | 1: the only test of the Quit decision had been removed, so a Quit that never asks passed every test |
+| 780 (issue 703, a mail moved back to the inbox) | review | 1 |
+| 782 (issue 733, the release runs CI's test command) | review | 4 |
+| 781, 785, 792 (the Chat row, issue 734, a refusal message) | review and verifier | 0 |
 
 What a verifier noted on a change it passed is not counted here; each such note went back to
 its thread or into an issue ([#764](https://github.com/AndresHG/hyperme/issues/764),
