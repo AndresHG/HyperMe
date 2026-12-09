@@ -24,7 +24,7 @@ Numbers and issue links only, as everything in `docs/results/`.
 | Version | Found by the owner | Caught before him |
 | --- | --- | --- |
 | 0.3.0 (baseline) | 2 | not counted |
-| 0.3.1 | 0 | 41 |
+| 0.3.1 | 0 | 49 |
 
 ## Found by the owner
 
@@ -46,3 +46,13 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 | 762 (issue 692, the missing permission) | two reviews and the design pass | 7 |
 | 765 (issue 749, the mail recheck), before its merge | verifier | 1: a to-do closed because the user replied came back when he started a draft in that thread; the tests and the review had passed it |
 | 763 (issue 748, a ticket for a tracker that is not connected) | review, six rounds, and the design pass | 9: eight from the reviews, mostly phrasings that were refused or accepted wrongly, and one wording from the design pass |
+| 765 (issue 749), the same verifier pass | verifier | 1 more: an answer of an unknown shape was read as an empty inbox, which would have closed every mail to-do |
+| 767 (rig slice 5, the probe on a hosted Mac) | review | 4 |
+| 770 (issue 731, quarantined tests with their features) | review | 2 |
+| 775 (issue 374, History details under another sheet) | review | 1 |
+| 771, 776, 779, 783 (issues 400, 587, 732, 704) | review and verifier | 0: no FIX FIRST and no failed criterion |
+
+What a verifier noted on a change it passed is not counted here; each such note went back to
+its thread or into an issue ([#764](https://github.com/AndresHG/hyperme/issues/764),
+[#766](https://github.com/AndresHG/hyperme/issues/766), [#784](https://github.com/AndresHG/hyperme/issues/784),
+[#786](https://github.com/AndresHG/hyperme/issues/786)).
