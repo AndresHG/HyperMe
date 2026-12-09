@@ -50,8 +50,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
       - run: sh scripts/test-signing.sh
+      - run: sh rig/probe/test-guard.sh
       - run: sh scripts/test-ci-docs-only.sh
       - run: sh scripts/test-ci-gate.sh
       - run: sh scripts/test-ci-quarantine.sh

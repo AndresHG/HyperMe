@@ -518,7 +518,9 @@ hold_ms = 1600
 - **Providers:** scripted speech and cleanup implementing the provider traits in-process, a few
   dozen lines each in `rig.rs`. No server and no key.
 - **Keys:** `perf_taps` generalised: it already sends key events on the event tap's channel on a
-  timer. The scenario gives the times.
+  timer. The scenario gives the times. On a hosted runner a key posted at the HID level also
+  reaches a session event tap like the hotkey's (the probe, section 8.1), so the live job may
+  post real key events instead and pass through the tap itself.
 - **The focus log:** `gate391.rs` logs `hm_bubble_focus` after each bubble event. Under the
   feature `gate391` it also sends hotkey presses to a dead channel and makes clicks do nothing,
   so the owner's own copy keeps working beside the gate. The live job needs the log without
@@ -560,8 +562,13 @@ hold_ms = 1600
   pointer or mouse events), and keys are emulated. Hover, drag and anything native are not
   tested here.
 - The plugin's repository states a newer Rust than this workspace's minimum on its main branch;
-  the 1.5 line is what the probe builds. If it does not build on our toolchain, layer 5 waits
-  and nothing else does: layers 1 to 4, 6 and 7 do not depend on it.
+  the 1.5 line is what the probe builds. 1.5.1 built on the stable toolchain and states Rust
+  1.77, under the workspace's 1.90; `tauri-plugin-wdio-webdriver` 2.0.0-next.1 states 1.92, over
+  it, so the 2.0 line waits until the workspace's minimum moves (section 8.1).
+- The probe drove the embedded server with curl through the W3C endpoints, without Node; slice 7
+  may keep WebdriverIO for its runner and reports, or do the same.
+- Settings is a sheet inside Home's page, not a window: the driver reaches it in `home`, as
+  the probe did with `.settings`.
 - Versions are pinned exactly, as `swift-rs` is.
 
 ## 8. The probe (slice 5)
@@ -598,6 +605,47 @@ For each "no", the fallback is fixed in advance:
 | The pill panel in the driver | layer 5 covers Home and Settings; the pill stays with layers 4 and 6 |
 | Footprint differs by more than 1 MB between identical runs | before-and-after memory checks stay M |
 
+### 8.1 What the probe found (slice 5)
+
+The answers, with run ids and evidence, are in `docs/results/2026-12-09-rig-probe.md`. In short,
+on `macos-26` (macOS 26.7.2, image 20261130.0538.1, System Integrity Protection off):
+
+- **Who gets the grants.** A binary started from the job's shell, unsigned (ad hoc) or signed
+  with a self-signed identity, may post events, read another app's focused field through
+  Accessibility (asking that app's own element),
+  create the hotkey's event tap and see posted keys in it, capture another process's window, and
+  record from the default input. The image grants them to its own shell and agent in TCC's
+  databases, and a child of the job inherits them. An app bundle started with `open`
+  (LaunchServices, outside the job's process tree) gets none of them: Accessibility and screen
+  capture are refused, its tap is created but stays disabled, and its microphone hangs, not
+  yet asked, likely waiting on a permission prompt. Written into TCC's databases for its bundle
+  identifier, as the image does for its own tools, the bundle gets all of them.
+- **Microphone.** The runner has no microphone, only "Apple Virtual Sound Device" (silence).
+  BlackHole installs from Homebrew in 10 to 15 seconds without a reboot; it appears after the
+  audio daemon is restarted, and `switchaudio-osx` makes it the default input and output. A tone
+  played into it comes back through cpal from the shell, a signed copy and a granted bundle.
+- **Driver.** The two plugins at 1.5.1 build on the stable toolchain and pass `cargo deny`
+  with every feature on. Driven with curl through the W3C endpoints, the embedded server lists
+  the web windows by label (`home`, `pill`), reaches both pages, and finds Settings after the
+  page's own `openSettings` is called. Their capability, passed as `TAURI_CONFIG` to a plain
+  `cargo build`, is enough; nothing goes into `capabilities/`.
+- **Build time** of a debug test build with the plugins: about 5 minutes cold, 2 warm.
+- **Footprint.** Idle runs of that debug build differed by 0.36 MB (two runs) and 0.67 MB
+  (three runs) in the main process.
+  The helpers were not counted and the build is not the release one, so this alone does not
+  move a check from M.
+- **Not answered: the system-wide focus.** Asking the system-wide Accessibility element which
+  app has the focus failed (-25204) in every run, from every launcher. The field watcher asks the
+  system-wide element for the focused element; slice 8 checks that call first, and if it fails
+  too, the fixture's own log and `NSWorkspace` give the focus, as the Accessibility fallback says.
+
+So none of the fallbacks in the table above applies to a rig build started from the job's
+shell, except the last one, which stays until it is measured as written below, and possibly
+the Accessibility one for the system-wide read (above). Two rules
+follow for slices 6 to 8: the rig build is started from the job's shell (not `open`), or, when a
+bundle is needed, its grants are written into TCC's databases first by a step that runs only on
+a hosted runner; and the native bubble stays outside the driver, as section 7 says.
+
 ## 9. The live job (slice 8)
 
 `scripts/rig-live.sh`, run by a workflow: by hand at first, on a schedule once the owner has
@@ -605,6 +653,11 @@ said yes.
 
 - **Guard:** the script and the helper that posts gestures stop unless on a hosted runner
   (AC-27). `gate-391.sh` is not given a scripted mode.
+- **Grants:** the job starts the rig build from its own shell, which passes on the runner's
+  grants; a bundle started with `open` has none unless a hosted-only step writes them into
+  TCC's databases first (section 8.1).
+- **The virtual input:** BlackHole installs in 10 to 15 seconds and needs the audio daemon
+  restarted, not the Mac (section 8.1).
 - **Shared with the gate:** sampling comes from `scripts/sample-lib.sh` (slice 2), which
   `gate-391.sh` now sources too. `scripts/gate-lib.sh` holds what `gate-391.sh` does today to find
   the copy's helper processes, sample `footprint` and CPU time, and parse the focus log.

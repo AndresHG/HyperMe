@@ -1,0 +1,100 @@
+name: Rig probe
+
+# Spec 671, slice 5 (issue 756): what a GitHub-hosted Mac runner lets a test build do, for the
+# questions of specs/671-test-rig/design.md section 8. Started by hand only: never on a schedule,
+# never on pull requests. Standard runners only (`macos-26`, `ubuntu-latest`), free and unlimited
+# for a public repository; a larger runner (`-large`, `-xlarge`) is billed and is not used. The
+# probe scripts and programs stop unless they find a GitHub-hosted macOS runner, by the variables
+# and by the machine (user `runner`, ImageOS macos*; rig/probe/guard.sh), so none of this can run
+# on a person's Mac. Answers go to docs/results/<date>-rig-probe.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One probe at a time: Mac jobs share five places for the whole repository.
+concurrency:
+  group: rig-probe
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # The unmerged branch with the end-to-end driver's two plugins behind `rig`.
+  DRIVER_BRANCH: rig/756-wdio-plugins
+
+jobs:
+  permissions:
+    name: Probe permissions (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Microphone, posted input, Accessibility, event tap, window capture, virtual input
+        run: bash rig/probe/run-permissions.sh "$RUNNER_TEMP/probe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-permissions
+          path: |
+            ${{ runner.temp }}/probe
+            !${{ runner.temp }}/probe/bin
+          retention-days: 7
+
+  driver:
+    name: Probe driver and footprint (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DRIVER_BRANCH }}
+          path: wdio
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: wdio/app/web/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wdio
+          shared-key: rig-probe
+      - name: Build the test build with the driver's plugins (timed)
+        working-directory: wdio
+        run: |
+          mkdir -p "$RUNNER_TEMP/driver"
+          rustc --version | tee "$RUNNER_TEMP/driver/toolchain.txt"
+          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)"
+          export TAURI_CONFIG
+          start=$(date +%s)
+          cargo build -p hyperme-app --features custom-protocol,rig --locked
+          echo "build_seconds=$(( $(date +%s) - start ))" | tee -a "$RUNNER_TEMP/driver/build.txt" "$GITHUB_STEP_SUMMARY"
+      - name: Driver reaches Home, Settings and the pill; footprint of two idle runs
+        run: bash rig/probe/run-driver.sh wdio/target/debug/hyperme "$RUNNER_TEMP/driver"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-driver
+          path: ${{ runner.temp }}/driver
+          retention-days: 7
+
+  licences:
+    name: Driver's plugins under cargo deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DRIVER_BRANCH }}
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses advisories bans sources
+          arguments: --config deny.toml

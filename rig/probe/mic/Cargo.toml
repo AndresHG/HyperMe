@@ -1,0 +1,18 @@
+# Spec 671, slice 5: the microphone question of the probe (design.md section 8). Opens the
+# default input with cpal, as the app does (crates/hyperme-platform/src/microphone/cpal.rs), and
+# counts callbacks and non-silent samples. With `--tone` it also plays a sine wave on the
+# default output, so with a virtual loopback device as both defaults the input carries a known
+# signal. Runs only on a GitHub-hosted runner, never in a product build. Its own lockfile, out of
+# the workspace, as spikes/flowbench.
+[package]
+name = "rig-probe-mic"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+# The version the workspace pins (Cargo.toml), Apache-2.0.
+cpal = "=0.18.2"
+
+[workspace]

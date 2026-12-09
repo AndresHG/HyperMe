@@ -38,7 +38,7 @@ From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
 | 2b | Not started. #645's fix merged (PR 720), so it waits on slice 2 only |
 | 3 | Built in [#755](https://github.com/AndresHG/hyperme/issues/755): `scripts/rig-ledger.sh`, its test, the CI step `spec tags`, `see` and the JSON report in `app/ui-tests/`. CI does not yet upload its reports for the ledger to read ([#764](https://github.com/AndresHG/hyperme/issues/764)); until it does, the ledger reads local runs |
 | 4 | Not started: no `pages-look` job on `master` |
-| 5 | Not started: no `rig/probe/` on `master`. In 0.3.1: [#756](https://github.com/AndresHG/hyperme/issues/756) |
+| 5 | Done in its pull request for [#756](https://github.com/AndresHG/hyperme/issues/756) (0.3.1), waiting for the verifier and merge: `rig/probe/`, the workflow `rig-probe.yml`, the answers in `docs/results/2026-12-09-rig-probe.md` and `design.md` section 8.1. The driver's plugins stay on the unmerged branch `rig/756-wdio-plugins` |
 | 6 | Not started: no `rig` feature on `master` |
 | 7 | Not started: no `app/e2e/` on `master` |
 | 8 | Not started: no `rig/fixture/` on `master` |
@@ -235,6 +235,9 @@ holds no rig feature or symbol (AC-6).
 
 Does not need slice 1: until the replay backend has merged, a scenario's microphone can only be
 the system's.
+
+The probe's branch `rig/756-wdio-plugins` registers the driver's plugins under `rig` with no
+guard; when `rig` comes to `master` here, the AC-27 guard comes with it.
 
 **The costly failure:** rig code that can run in a build the owner or a user installs, or a rig
 build that opens a window on the owner's Mac, reads his keychain or writes into his folders.
