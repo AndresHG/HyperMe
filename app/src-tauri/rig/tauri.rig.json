@@ -1,0 +1,16 @@
+{
+  "app": {
+    "security": {
+      "capabilities": [
+        "default",
+        "home-close",
+        {
+          "identifier": "rig-driver",
+          "description": "Spec 671, slice 5 (the probe): the end-to-end driver's two plugins, in a rig test build only. Passed as TAURI_CONFIG, never in capabilities/.",
+          "windows": ["pill", "walkthrough", "home"],
+          "permissions": ["wdio:default", "wdio-webdriver:default"]
+        }
+      ]
+    }
+  }
+}

@@ -181,6 +181,11 @@ fn main() {
             });
         })
         .invoke_handler(specta.invoke_handler());
+    // Spec 671, slice 5 (the probe): the end-to-end driver, in a `rig` test build only.
+    #[cfg(all(target_os = "macos", feature = "rig"))]
+    let builder = builder
+        .plugin(tauri_plugin_wdio::init())
+        .plugin(tauri_plugin_wdio_webdriver::init());
     let app = builder
         .setup(move |app| {
             #[cfg(target_os = "macos")]

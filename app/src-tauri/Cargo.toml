@@ -25,6 +25,9 @@ otel = ["hyperme-devtrace/otel"]
 # by HYPERME_GATE_391=<log file>. A measuring build only, never a release. It also builds the
 # Hyper spike into the native bubble (hyperme-platform's gate391).
 gate391 = ["hyperme-platform/gate391"]
+# Spec 671, slice 5 (the probe), on an unmerged branch only: the end-to-end driver's two plugins
+# (WebdriverIO's embedded driver), compiled into a test build and never into a release.
+rig = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", default-features = false }
@@ -65,6 +68,10 @@ tauri-plugin-dialog = "2.8.4"
 # event callback (spec 391, issue 410). objc2's libdispatch bindings, Zlib OR Apache-2.0 OR MIT,
 # already in the tree through objc2; the default features add no crate.
 dispatch2 = "0.3.1"
+# Spec 671, slice 5 (the probe): the end-to-end driver's plugins behind `rig`, pinned exactly.
+# tauri-plugin-wdio is MIT OR Apache-2.0, tauri-plugin-wdio-webdriver MIT.
+tauri-plugin-wdio = { version = "=1.5.1", optional = true }
+tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 
 [dev-dependencies]
 # The pure modules (pill, onboarding, geometry) are tested on every platform.
