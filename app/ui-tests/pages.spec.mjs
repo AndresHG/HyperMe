@@ -1817,6 +1817,14 @@ test('home-chat-thread-past-200', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_threads').length)).toBeGreaterThan(limits.length);
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Question 7');
+  // Review of PR 771 by the verifier: picking another thread drops the older row at once, so
+  // the list is the newest 200 again, without waiting for a reload.
+  await list.locator('.thread', { hasText: /^Question 250\b/ }).click();
+  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await showList();
+  await expect(list.locator('.thread.on')).toContainText('Question 250');
+  await expect(list.locator('.thread', { hasText: /^Question 7\b/ })).toHaveCount(0);
+  await expect(list.locator('.thread')).toHaveCount(200);
   await page.keyboard.press('Escape');
   // AC-2: a thread already deleted opens the newest.
   await page.evaluate(() => window.openAt('chat/9999'));
@@ -1824,6 +1832,50 @@ test('home-chat-thread-past-200', async ({ page }) => {
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Question 250');
   await expect(list.locator('.thread', { hasText: /^Question 7\b/ })).toHaveCount(0);
+});
+
+// Review of PR 771 by the verifier: an older thread that a follow-up made one of the newest is an
+// ordinary row from then on, so going to another thread keeps it listed, first.
+test('home-chat-thread-past-200-follow-up', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const all = Array.from({ length: 250 }, (_, i) => {
+      const id = 250 - i;
+      return { id, started_ms: now - (i + 1) * 60000, updated_ms: now - (i + 1) * 60000, question: `Question ${id}`, turns: 1 };
+    });
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_threads: ({ limit }) => all.slice(0, Math.min(limit, 200)),
+      chat_thread: ({ thread }) => all.find((t) => t.id === thread) ?? null,
+      chat_turns: ({ thread }) => all.some((t) => t.id === thread)
+        ? [{ id: thread * 10, asked_ms: now, question: `Question ${thread}`, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }]
+        : [],
+      // A follow-up makes its thread the newest.
+      chat_ask: ({ thread }) => {
+        const at = all.findIndex((t) => t.id === thread);
+        const [row] = all.splice(at, 1);
+        all.unshift({ ...row, updated_ms: now, turns: row.turns + 1 });
+        return thread;
+      },
+    };
+  });
+  const list = page.locator('#chat [role="listbox"]');
+  const showList = () => page.locator('#chat-list-button').click();
+  await open(page, 'home.html#chat/7');
+  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 7');
+  const field = page.getByPlaceholder('Ask a follow-up');
+  await field.fill('And then?');
+  await field.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_threads').length)).toBe(2);
+  await showList();
+  await list.locator('.thread', { hasText: /^Question 250\b/ }).click();
+  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await showList();
+  await expect(list.locator('.thread').first()).toContainText('Question 7');
+  await expect(list.locator('.thread')).toHaveCount(200);
 });
 
 // Layout amendment of spec 271 (L-2, L-4, L-5; review of PR 511): with more than five chats New
