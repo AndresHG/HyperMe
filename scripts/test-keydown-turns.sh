@@ -27,10 +27,10 @@ marks() {
   done
 }
 
-# expect <passed|failed|not measured> <name> <folder>
+# expect <passed|failed|not measured> <name> <folder> [taps per run]
 expect() {
   want=$1 name=$2 dir=$3
-  got=$(sh "$root/scripts/keydown-turns.sh" --report "$dir" 2>&1 || true)
+  got=$(sh "$root/scripts/keydown-turns.sh" ${4:+--taps "$4"} --report "$dir" 2>&1 || true)
   case "$got" in
     *"AC-7 (within 5 ms): $want"* | *"AC-7: $want"*) ;;
     *) echo "FAIL: $name: expected $want, got: $got" >&2; failures=$((failures + 1)) ;;
@@ -64,6 +64,19 @@ none="$work/none"; mkdir "$none"
 printf 'press%s1000\n' "$tab" > "$none/before-1.marks"
 marks "$none/after-1.marks" 60
 expect "not measured" "no first sample on one side" "$none"
+
+expect passed "every run has the taps asked for" "$same" 3
+short="$work/short"; mkdir "$short"
+marks "$short/before-1.marks" 58 60 62
+marks "$short/after-1.marks" 59 61
+expect "not measured" "a run with fewer taps than asked for" "$short" 3
+
+for bad in "--rounds 0" "--taps x" "--rounds -1"; do
+  # shellcheck disable=SC2086
+  if sh "$root/scripts/keydown-turns.sh" $bad /bin/true /bin/true >/dev/null 2>&1; then
+    echo "FAIL: '$bad' was accepted" >&2; failures=$((failures + 1))
+  fi
+done
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures keydown-turns checks failed" >&2

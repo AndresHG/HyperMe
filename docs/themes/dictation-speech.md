@@ -52,9 +52,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   (the `mic-start` tool) and slice 1 (the input seam and the replay microphone) are merged; the
   rest waits for the one-coordinator structure ([platform-build-tests.md](platform-build-tests.md)).
 - Slice 1's deferred pieces ([#702](https://github.com/AndresHG/hyperme/issues/702)): the
-  replay clip's room is now several quiet tones between the words' pitches that never line up,
-  so `clips::repeats` places every 10 ms of delivered audio on the air's timeline and sees air
-  that arrives twice or out of order, quiet or inside a word, to the sample. The replay model
+  replay clip's room is now quiet made-up noise that never repeats, so `clips::repeats` places
+  every 10 ms of delivered audio on the air's timeline, finds where one stretch gives way to the
+  next to the sample, and sees air that arrives twice or out of order, quiet or inside a word.
+  Its floor: shifts of 3 samples or less, and through a resampler repeats shorter than about
+  20 ms at a word's edge, may be missed; a sweep over join positions holds it. The replay model
   gained `listed_after_gone` (a lost device lingers in the list, as on a Mac) and `stays_ready`
   (zero for the measured headset: pauses of 3, 30 and 90 s made no difference). The engine-level
   test (`hyperme-quality` `tests/replay.rs`, module `mic`) holds that the speech session gets

@@ -50,8 +50,9 @@ pub struct Device {
     /// it lingers for a moment (#702 f2); opening or starting it fails meanwhile. Not measured:
     /// tests set it.
     pub listed_after_gone: Duration,
-    /// A start within this long after the device's last stop is on time: `play` neither blocks,
-    /// nor goes silent, nor delivers zeros, as if the device were still running (#702 f3).
+    /// A start less than this long after the device's last stop is on time: `play` neither
+    /// blocks, nor goes silent, nor delivers zeros, as if the device were still running (#702 f3).
+    /// Zero: late after any stop, even one in the same instant.
     pub stays_ready: Duration,
     /// From the first key-down: the device connects (a headset put on); not listed before.
     pub arrives_at: Option<Duration>,
@@ -708,7 +709,7 @@ impl InputStream for ReplayStream {
             }
         }
         let ready = lock(&world.stopped)[self.slot.device]
-            .is_some_and(|stopped| world.now() - stopped <= ns(input.stays_ready));
+            .is_some_and(|stopped| world.now() - stopped < ns(input.stays_ready));
         let late = |d: Duration| if ready { 0 } else { ns(d) };
         world.spend(Duration::from_nanos(late(input.play_blocks)));
         let returned = world.now();

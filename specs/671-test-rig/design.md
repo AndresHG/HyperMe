@@ -229,10 +229,11 @@ buffers at wall-clock pace. Used when the whole app runs with a replay microphon
 
 - `Clip::words(&[(word, start_ms, length_ms)])`: each word is a sine of its own pitch (eight
   pitches between 400 and 1800 Hz, far enough apart to tell at 24 kHz), amplitude 0.5, with 10 ms
-  raised-cosine edges. Under everything the room: nine quiet tones between the words' pitches
-  (near odd multiples of 100 Hz, at frequencies that never line up), together at most 0.01.
-  Quiet air is then never a run of zeros, and no two stretches of air sound alike (#702; this
-  replaced a steady 150 Hz tone, which looked the same at every moment).
+  raised-cosine edges. Under everything the room: quiet noise, at most 0.01, made from hashed
+  values at 4000 a second joined by a smooth curve, so every run hears the same room. Quiet air
+  is then never a run of zeros, and no stretch of air sounds like another at any shift of a
+  millisecond or more (#702; this replaced a steady 150 Hz tone, which looked the same at every
+  moment, and then quiet tones near odd multiples of 100 Hz, which nearly repeated every 10 ms).
 - `heard(pcm, rate) -> Vec<Heard { word, from_ms, to_ms }>`: energy at each word's pitch per
   20 ms frame (Goertzel), a word counted where its pitch holds most of the frame's energy.
 - `lost_lead(pcm, rate, clip) -> Duration`: how much air from key-down is missing at the start
@@ -242,8 +243,13 @@ buffers at wall-clock pace. Used when the whole app runs with a replay microphon
   inputs must not double a stretch or send it late). Each 10 ms block of delivered audio is
   placed on the air's timeline by comparing it sample by sample with the clip, after a 5 ms comb
   (`x[n] - x[n - rate / 200]`) on both sides that cancels every word's pitch (all multiples of
-  200 Hz), so the room places a block even inside a word; a stretch counts for the part of it at
-  or before air already delivered (#702).
+  200 Hz), so the room places a block even inside a word. A block fits where its error is under
+  a share of the room's energy there, not the air's, so a word's edge cannot loosen the match.
+  Then, between each two stretches, every sample is given to the first, to neither (zeros, and
+  the few samples where the two meet) or to the second, where the errors add up least, so a
+  join is found to the sample. A stretch counts for the part of it at or before air already
+  delivered (#702). Its floor: a shift of 3 samples or less is one stretch, and through a
+  resampler a repeat shorter than about 20 ms at a word's edge may be missed.
 
 The four named clips and the device models are in `spec.md` section 7.2.
 

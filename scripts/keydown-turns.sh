@@ -5,9 +5,11 @@
 # sent) and `HYPERME_PERF_LOG`, then stops it by its own pid. The measure is `first sample` less
 # `press` per tap; the report gives each round's median, each build's median over all its taps,
 # the difference, whether it is within 5 ms, and the load average before each run. Numbers only.
+# Rounds alternate which build goes first; a run with fewer or more taps than asked for makes the
+# result "not measured".
 #
 #   scripts/keydown-turns.sh [--rounds 3] [--taps 20] [--out FILE] BEFORE_APP AFTER_APP
-#   scripts/keydown-turns.sh --report DIR     # the report alone, from a folder of marks (tests)
+#   scripts/keydown-turns.sh [--taps N] --report DIR   # the report alone, from marks (tests)
 #
 # Local only, never in CI: macOS, a display, the Microphone permission for the app that runs it,
 # and the built-in microphone as the input (no headset connected: a build before #645's fix
@@ -17,17 +19,22 @@ set -eu
 
 rounds=3
 taps=20
+taps_given=""
 out=""
 report_only=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --rounds) rounds="$2"; shift 2 ;;
-    --taps) taps="$2"; shift 2 ;;
+    --taps) taps="$2"; taps_given=1; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     --report) report_only="$2"; shift 2 ;;
     *) break ;;
   esac
 done
+case "$rounds$taps" in
+  *[!0-9]* | "") echo "--rounds and --taps take whole numbers." >&2; exit 2 ;;
+esac
+[ "$rounds" -ge 1 ] && [ "$taps" -ge 1 ] || { echo "--rounds and --taps must be 1 or more." >&2; exit 2; }
 
 # `first sample` less `press`, in ms, one line per tap, from one marks file.
 taps_ms() {
@@ -43,9 +50,11 @@ median() {
     if (NR%2) printf "%.1f\n", a[(NR+1)/2]; else printf "%.1f\n", (a[NR/2]+a[NR/2+1])/2 }'
 }
 
-# The report from DIR, which holds <side>-<round>.marks and <side>-<round>.load.
+# The report from DIR, which holds <side>-<round>.marks and <side>-<round>.load. With `--taps`,
+# every run must hold that many taps.
 report() {
   dir=$1
+  short=""
   echo "| Round | Before: median, taps | After: median, taps | Load before (before / after) |"
   echo "| --- | --- | --- | --- |"
   r=1
@@ -54,7 +63,9 @@ report() {
     for side in before after; do
       f="$dir/$side-$r.marks"
       if [ -f "$f" ]; then
-        row="$row | $(taps_ms "$f" | median) ms, $(taps_ms "$f" | wc -l | tr -d ' ')"
+        n=$(taps_ms "$f" | wc -l | tr -d ' ')
+        row="$row | $(taps_ms "$f" | median) ms, $n"
+        [ -n "$taps_given" ] && [ "$n" -ne "$taps" ] && short="$short $side-$r ($n of $taps)"
       else
         row="$row | -"
       fi
@@ -68,6 +79,10 @@ report() {
   echo "Before: $b ms. After: $a ms."
   if [ "$b" = "-" ] || [ "$a" = "-" ]; then
     echo "AC-7: not measured (no tap with a first sample on one side)."
+    return 1
+  fi
+  if [ -n "$short" ]; then
+    echo "AC-7: not measured (runs with a different number of taps:$short)."
     return 1
   fi
   awk -v b="$b" -v a="$a" 'BEGIN { d=a-b; s=(d<0)?-d:d
@@ -89,7 +104,10 @@ done
 
 work=$(mktemp -d)
 app_pid=""
-trap '[ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null; rm -rf "$work"' EXIT
+# The copy runs in the background, where Ctrl-C does not reach it: stop it on any way out.
+trap '[ -n "$app_pid" ] && kill -9 "$app_pid" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM HUP
+taps_given=1
 
 # The taps start 10 s after launch and come every 1.6 s; then a few seconds for the last stop.
 hold=$((10 + (taps * 16 + 9) / 10 + 5))
@@ -106,6 +124,10 @@ run() {
   kill -0 "$app_pid" 2>/dev/null || { echo "$side: the copy stopped at launch." >&2; app_pid=""; exit 1; }
   sleep $((hold - 5))
   kill "$app_pid" 2>/dev/null || true
+  # Up to 10 s to quit, then it is stopped hard; only this pid, never by name.
+  n=0
+  while kill -0 "$app_pid" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)); done
+  kill -9 "$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
   app_pid=""
   sleep 2
@@ -113,13 +135,18 @@ run() {
 
 r=1
 while [ "$r" -le "$rounds" ]; do
-  run before "$r" "$before"
-  run after "$r" "$after"
+  if [ $((r % 2)) -eq 1 ]; then
+    run before "$r" "$before"
+    run after "$r" "$after"
+  else
+    run after "$r" "$after"
+    run before "$r" "$before"
+  fi
   r=$((r + 1))
 done
 
 {
-  echo "Key-down on the built-in microphone, \`first sample\` less \`press\`, $taps taps per run, $rounds rounds in turns."
+  echo "Key-down on the built-in microphone, \`first sample\` less \`press\`, $taps taps per run, $rounds rounds in turns (odd rounds before first, even rounds after first)."
   echo "Machine: $(sysctl -n hw.model), macOS $(sw_vers -productVersion). Load: the one-minute average."
   echo
   report "$work" || true
