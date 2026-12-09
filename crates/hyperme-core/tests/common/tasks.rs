@@ -12,11 +12,23 @@ use time::Date;
 #[derive(Debug, Default)]
 pub struct MemoryTaskStore {
     tasks: Mutex<Vec<Task>>,
+    /// The tasks their source closed (issues #749, #703), as the SQLite store's mark.
+    by_source: Mutex<std::collections::HashSet<TaskId>>,
 }
 
 impl MemoryTaskStore {
     fn with<R>(&self, f: impl FnOnce(&mut Vec<Task>) -> R) -> R {
         f(&mut self.tasks.lock().unwrap())
+    }
+
+    /// Records who closed `id`: its source (`true`) or the user or nobody (`false`).
+    fn mark(&self, id: TaskId, by_source: bool) {
+        let mut set = self.by_source.lock().unwrap();
+        if by_source {
+            set.insert(id);
+        } else {
+            set.remove(&id);
+        }
     }
 }
 
@@ -90,8 +102,10 @@ impl TaskStore for MemoryTaskStore {
                 Finish::Dropped => Status::Dropped,
             };
             task.finished_at = Some(at_ms);
-            Ok(())
-        })
+            Ok::<(), TaskError>(())
+        })?;
+        self.mark(id, false);
+        Ok(())
     }
 
     async fn reopen(&self, id: TaskId) -> Result<(), TaskError> {
@@ -99,8 +113,53 @@ impl TaskStore for MemoryTaskStore {
             let task = find(tasks, id)?;
             task.status = Status::Open;
             task.finished_at = None;
-            Ok(())
-        })
+            Ok::<(), TaskError>(())
+        })?;
+        self.mark(id, false);
+        Ok(())
+    }
+
+    async fn finish_from_source(
+        &self,
+        id: TaskId,
+        how: Finish,
+        at_ms: i64,
+    ) -> Result<(), TaskError> {
+        let closed = self.with(|tasks| {
+            let task = find(tasks, id)?;
+            if task.status != Status::Open {
+                return Ok::<bool, TaskError>(false);
+            }
+            task.status = match how {
+                Finish::Done => Status::Done,
+                Finish::Dropped => Status::Dropped,
+            };
+            task.finished_at = Some(at_ms);
+            Ok(true)
+        })?;
+        if closed {
+            self.mark(id, true);
+        }
+        Ok(())
+    }
+
+    async fn reopen_source_closed(&self, id: TaskId) -> Result<bool, TaskError> {
+        if !self.by_source.lock().unwrap().contains(&id) {
+            return Ok(false);
+        }
+        let opened = self.with(|tasks| {
+            let Ok(task) = find(tasks, id) else {
+                return false;
+            };
+            if task.status == Status::Open {
+                return false;
+            }
+            task.status = Status::Open;
+            task.finished_at = None;
+            true
+        });
+        self.mark(id, false);
+        Ok(opened)
     }
 
     async fn reopen_arrived(
@@ -123,6 +182,11 @@ impl TaskStore for MemoryTaskStore {
             task.created_at = at_ms;
             task.arrived_day = day;
             Ok(true)
+        })
+        .inspect(|&opened| {
+            if opened {
+                self.mark(id, false);
+            }
         })
     }
 

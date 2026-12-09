@@ -188,6 +188,12 @@ pub struct Pull {
     /// a cursor: missing tasks are left alone.
     #[serde(default)]
     pub recheck: BTreeMap<String, Value>,
+    /// Mail: the one ids-only search of the trash a pull runs when its `recheck` list is whole
+    /// and leaves threads out (issue #749): the pull's own tool, with these arguments over
+    /// `args` and `{days}` as in `recheck`, one page. The threads it lists are dropped, the
+    /// others done; a page that is not whole, or an empty table, leaves them all done.
+    #[serde(default)]
+    pub trash: BTreeMap<String, Value>,
     /// Mail: the sender local parts that never wait for an answer (issue #653), compared with
     /// the whole local part of the last message's sender, `+tag` dropped, case and the
     /// separators `-`, `_` and `.` folded.

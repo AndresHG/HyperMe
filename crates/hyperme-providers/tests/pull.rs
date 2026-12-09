@@ -66,6 +66,12 @@ impl TaskStore for NoTasks {
     ) -> Result<bool, TaskError> {
         unreachable!()
     }
+    async fn finish_from_source(&self, _: TaskId, _: Finish, _: i64) -> Result<(), TaskError> {
+        unreachable!()
+    }
+    async fn reopen_source_closed(&self, _: TaskId) -> Result<bool, TaskError> {
+        unreachable!()
+    }
     async fn open(&self) -> Result<Vec<Task>, TaskError> {
         unreachable!()
     }
@@ -188,6 +194,7 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         gone_labels: Vec::new(),
         skip_labels: Vec::new(),
         recheck: Default::default(),
+        trash: Default::default(),
         no_reply: Vec::new(),
         close_tool: None,
         check_tool: None,

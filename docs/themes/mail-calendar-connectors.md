@@ -134,8 +134,15 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   - A test copy that updates itself and restarts can close the installed copy, because both
     share one bundle id (9 December 2026, #750). Run an update check only with the owner at the
     Mac, and check the installed pid straight after.
-  - The mail recheck reads at most 20 threads per sync (`MAIL_RECHECKS`). After a mass archive,
-    Today shrinks by 20 every 30 minutes; this is not a cap on Home.
+  - The mail recheck reads threads one by one only when its inbox list is not whole (more than
+    250 threads in the window, threads held back, an unknown answer, or a list missing a thread
+    the pull just returned), at most 50 per sync (`MAIL_RECHECKS`). A whole list closes every
+    missing to-do in one sync with no read (#749); do not reintroduce reads as proof.
+  - Only a to-do closed because its thread left the inbox carries the store's
+    `closed_by_source` mark (`finish_from_source`), and it comes back when its thread is listed
+    waiting again, unless the last message is his own draft (#749, #703). A close by his reply
+    (`upsert_mirror` with `closed_at`) is his own and never gets the mark; every status write
+    he makes clears it, and only an open task may get it.
   - A sync job is made only for a server that some enabled account has switched on; otherwise
     a calendar-only account shows "Mail waiting for you · 0".
   - A Keychain read that fails is not "signed out": skip the account without marking it.
@@ -183,12 +190,12 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     ([#748](https://github.com/AndresHG/hyperme/issues/748));
   - the recheck clears archived mail at 20 threads per sync with nothing on screen
     ([#749](https://github.com/AndresHG/hyperme/issues/749)): the one the owner called
-    important; an investigation first, then the coordinator decides (Decisions, 9 December
-    2026). A known issue in 0.3.0. The [research](../research/2026-12-09-mail-recheck.md)
-    recommends closing every missing to-do at once when the inbox list is complete (one more
-    ids-only trash search tells deleted from archived), reading only when it is not, and
-    reopening a to-do the sync closed if its thread comes back. Gmail MCP: 5,000 requests a day
-    per project, a search 10, a thread read 1;
+    important. The coordinator chose option (a) of the
+    [research](../research/2026-12-09-mail-recheck.md) on his words: a whole inbox list closes
+    every missing to-do in one sync (a trash search tells deleted from archived), reads only
+    when it is not whole (50 a sync), and a to-do the sync closed comes back with its thread
+    (also #703). Built on `fix/749-mail-recheck`. Gmail MCP: 5,000 requests a day per project, a
+    search 10, a thread read 1;
   - a test copy's update restart closed the installed copy
     ([#750](https://github.com/AndresHG/hyperme/issues/750));
   - two rare Today gaps left after #737 ([#740](https://github.com/AndresHG/hyperme/issues/740));
@@ -207,7 +214,7 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
 | --- | --- | --- |
 | The morning card from local data | within 150 ms | spec 381, R-8; spec 92, R-18 |
 | Time to a draft | spec 381, R-36 | the mail set of the quality harness |
-| Gmail reads per sync when the list is not whole | at most 5 pages and 20 rechecks | `MAIL_RECHECKS` in `sync.rs` |
+| Gmail requests per sync, mail pull and recheck | at most 110: the pull (10), 5 inbox pages (50), then either one trash page (10) or 50 reads (1 each), within 5,000 a day | `MAIL_RECHECKS` in `sync.rs`; `issue749_ac6_what_a_sync_costs` |
 
 Quality, 8 December 2026, on the owner's key with his yes, Opus 5.5 judge
 (`docs/results/2026-12-06-mail-quality.md`):

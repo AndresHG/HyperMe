@@ -92,7 +92,7 @@ fn a_version_7_file_gains_the_table() {
     let path = temp_db("upgrade");
     drop(SqliteTaskStore::open(&path).unwrap());
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP TABLE connector_server_status; ALTER TABLE task DROP COLUMN source_untrusted; ALTER TABLE task DROP COLUMN check_date; DROP TABLE event_people; DROP TABLE mail_meta; CREATE TABLE mail_meta (account TEXT NOT NULL, id TEXT NOT NULL, subject TEXT NOT NULL, sender TEXT NOT NULL, snippet TEXT NOT NULL, received_at INTEGER NOT NULL, labels TEXT NOT NULL, to_answer INTEGER NOT NULL, PRIMARY KEY (account, id)) WITHOUT ROWID; PRAGMA user_version = 7;")
+    db.execute_batch("DROP TABLE connector_server_status; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted; ALTER TABLE task DROP COLUMN check_date; DROP TABLE event_people; DROP TABLE mail_meta; CREATE TABLE mail_meta (account TEXT NOT NULL, id TEXT NOT NULL, subject TEXT NOT NULL, sender TEXT NOT NULL, snippet TEXT NOT NULL, received_at INTEGER NOT NULL, labels TEXT NOT NULL, to_answer INTEGER NOT NULL, PRIMARY KEY (account, id)) WITHOUT ROWID; PRAGMA user_version = 7;")
         .unwrap();
     drop(db);
     let store = SqliteTaskStore::open(&path).unwrap();
