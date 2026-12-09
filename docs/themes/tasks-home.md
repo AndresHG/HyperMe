@@ -47,13 +47,16 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - Chat's list is one page of the newest 200 threads, never more. A thread opened from past that
   page (an answer card's ⌘O) is read by its id with `chat_thread` and kept at the list's end only
   while it is open ([#400](https://github.com/AndresHG/hyperme/issues/400)).
+- Sheets: the order they opened decides both which one Esc closes and which one is drawn on
+  top (`Sheet`'s stack). A page's own keys under a sheet check `onTopSheet` before acting; a
+  question meant to sit over another sheet opens only once that sheet shows
+  ([#374](https://github.com/AndresHG/hyperme/issues/374)).
 
 ## Open questions
 
 - State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
   milestone; #490, #228 and #349 have no milestone.
-- History details: player keys and sheet order under another sheet ([#374](https://github.com/AndresHG/hyperme/issues/374)); quit
-  asks ([#634](https://github.com/AndresHG/hyperme/issues/634)).
+- History details: quit asks ([#634](https://github.com/AndresHG/hyperme/issues/634)).
 - GitHub mirrors: a renamed or transferred repository brings a second task ([#490](https://github.com/AndresHG/hyperme/issues/490)).
 - Report a problem: record outbound calls with a fake opener ([#228](https://github.com/AndresHG/hyperme/issues/228)).
 - Later: people and names ([#349](https://github.com/AndresHG/hyperme/issues/349)); memory and the graph come after 1.0

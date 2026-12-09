@@ -13,6 +13,8 @@
   const params = new URLSearchParams(location.search);
   let menu = $state(params.has('menu'));
   let sheet = $state(params.has('sheet'));
+  // #374, AC-2: a second sheet earlier in the page than the one it opens over (`?stack`).
+  let second = $state(false);
 </script>
 
 <main>
@@ -92,10 +94,17 @@
   ]}
   onpick={(id) => (picked = id)}
 />
+{#if params.has('stack')}
+  <Sheet bind:open={second} label="Second sheet" size="alert">
+    <h2>Second sheet</h2>
+    <Button variant="primary" onclick={() => (second = false)}>Close second</Button>
+  </Sheet>
+{/if}
 <Sheet bind:open={sheet} label="Example sheet">
   <div class="sheet-body">
     <h2>Sheet</h2>
     <Button variant="primary" onclick={() => (sheet = false)}>Done</Button>
+    {#if params.has('stack')}<Button onclick={() => (second = true)}>Open second</Button>{/if}
   </div>
 </Sheet>
 

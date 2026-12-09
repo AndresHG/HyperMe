@@ -8,5 +8,5 @@ export { default as Menu, type MenuItem } from './Menu.svelte';
 export { default as Row } from './Row.svelte';
 export { default as Segmented } from './Segmented.svelte';
 export { default as Select } from './Select.svelte';
-export { default as Sheet } from './Sheet.svelte';
+export { default as Sheet, onTopSheet } from './Sheet.svelte';
 export { default as Switch } from './Switch.svelte';

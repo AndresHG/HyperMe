@@ -396,6 +396,47 @@ test('history-correct-audio', async ({ page }) => {
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
 });
 
+// #374, AC-1 and AC-2: with Settings (⌘,) over the details, ⌥Space, ⌥⌘← ⌥⌘→ and ⌘E never reach the
+// details' player or editor; Settings is drawn on top and Esc closes it first, then the details.
+test('history-details-under-settings', async ({ page }) => {
+  await page.addInitScript(() => {
+    const P = HTMLMediaElement.prototype;
+    Object.defineProperty(P, 'src', { get() { return this.__src ?? ''; }, set(v) { this.__src = v; } });
+    P.load = function () {};
+    Object.defineProperty(P, 'paused', { get() { return !this.__on; } });
+    P.play = function () { this.__on = true; this.dispatchEvent(new Event('play')); return Promise.resolve(); };
+    P.pause = function () { this.__on = false; this.dispatchEvent(new Event('pause')); };
+  });
+  await open(page, 'home.html#history');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  const sheet = page.locator('#details');
+  const play = sheet.locator('.player button');
+  const clock = sheet.locator('.clock');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await page.keyboard.press('Meta+,');
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(page.locator('.settings')).toBeVisible();
+  // AC-1: the player's keys stay with Settings.
+  await page.keyboard.press('Alt+Space');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await expect(clock).toHaveText('0:00 / 0:12');
+  // AC-2: Settings is drawn on top, and Esc closes it, not the details under it.
+  expect(await settings.evaluate((top) => {
+    const box = top.getBoundingClientRect();
+    return top.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  })).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.settings')).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  // With Settings gone the keys reach the player again.
+  await page.keyboard.press('Alt+Space');
+  await expect(play).toHaveAttribute('aria-label', 'Pause');
+});
+
 // #370, AC-4: a changed correction is only ever dropped by Discard or replaced by a save. Every
 // way out asks first (Keep editing is the default, Esc); unchanged, it goes at once.
 async function startCorrect(page, text = 'Send the weekly update to everyone.') {
@@ -1181,6 +1222,29 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
     if (!query) expect(await layoutProblems(page)).toEqual([]);
   });
 }
+
+// #374, AC-2: the sheet Esc closes is the one drawn on top, whatever their order in the page: a
+// sheet opened over another is drawn over it even when it comes earlier in the page.
+test('controls-sheet-order', async ({ page }) => {
+  await open(page, 'gallery.html?sheet&stack', { width: 760, height: 720 });
+  await page.getByRole('button', { name: 'Open second' }).click();
+  const second = page.getByRole('dialog', { name: 'Second sheet' });
+  await expect(second).toBeVisible();
+  // Drawn on top: the point at its centre is inside it, not the sheet under it.
+  const onTop = () => page.evaluate(() => {
+    const top = document.querySelector('[role="dialog"][aria-label="Second sheet"]');
+    const box = top.getBoundingClientRect();
+    return top.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  expect(await onTop()).toBe(true);
+  await page.getByRole('button', { name: 'Close second' }).click();
+  await page.getByRole('button', { name: 'Open second' }).click();
+  await page.keyboard.press('Escape');
+  await expect(second).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Example sheet' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
 
 // A disabled primary button looks disabled, as a Mac's default button does: the disabled default
 // button's fill, border and text, never the accent; pressing it changes nothing.

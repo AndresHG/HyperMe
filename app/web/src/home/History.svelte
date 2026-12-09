@@ -413,9 +413,11 @@
 
   // The window asked to close with a changed correction (draft.svelte.ts): ask here, on top. The
   // one-time agreement steps aside (nothing written, as Not now) and Settings closes, so the
-  // question is the only one showing.
+  // question is the only one showing. From another section it waits for the details to show, so
+  // it opens, and is drawn, over them (#374, AC-2).
   $effect(() => {
     if (!draft.closing || details === null || asking !== null) return;
+    if (detailsItem === undefined && !(readFailed && draft.id === opening)) return;
     agreeFor = null;
     noTextFor = null;
     closeSettings();
@@ -593,7 +595,6 @@
     <HistoryDetails
       bind:this={detailsView}
       item={detailsItem}
-      quiet={agreeFor !== null || asking !== null || noTextFor !== null}
       onrun={(action) => details !== null && run(details, action)}
       onclose={() => leave('sheet')}
       oncancel={() => leave('edit')}
