@@ -260,6 +260,113 @@ grep -q -- '--profile quarantine' "$root/scripts/ci-quarantine.sh" \
 sed -n '/^\[profile\.quarantine\]/,/^\[/p' "$root/.config/nextest.toml" | grep -q '^slow-timeout = .*terminate-after' \
   || { echo "FAIL: .config/nextest.toml has no time limit in [profile.quarantine]" >&2; failures=$((failures + 1)); }
 
+# Issue 733: `run` is the blocking test command, shared by CI and scripts/release-macos.sh. It
+# leaves the quarantined tests out and passes nextest's exit code on, so a red test stays red.
+cat > "$work/blocking" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" > "$STUB_LOG"
+exit "${STUB_EXIT:-0}"
+STUB
+chmod +x "$work/blocking"
+# blocking <platform> [stub exit code]. `env`, because `VAR=value function` keeps VAR set
+# after the function in a POSIX shell.
+blocking() {
+  env STUB_LOG="$work/blocking.log" STUB_EXIT="${2:-0}" QUARANTINE_NEXTEST="$work/blocking" \
+    QUARANTINE_FILE="$work/list" QUARANTINE_TODAY="$today" sh "$root/scripts/ci-quarantine.sh" run "$1"
+}
+printf '%s\n' "macos hyperme-core a::b @someone #1 2026-12-10" "linux hyperme-app c::d @someone #2 2026-12-10" > "$work/list"
+blocking macos || { echo "FAIL: 733: run macos failed on a pass" >&2; failures=$((failures + 1)); }
+[ "$(cat "$work/blocking.log")" = "run --locked --no-fail-fast -E not ((binary_id(=hyperme-core) & test(=a::b)))" ] \
+  || { echo "FAIL: 733: run macos ran: $(cat "$work/blocking.log")" >&2; failures=$((failures + 1)); }
+status=0
+blocking linux 100 > /dev/null 2>&1 || status=$?
+[ "$status" = 100 ] || { echo "FAIL: 733: a failed test gave exit code $status, not nextest's 100" >&2; failures=$((failures + 1)); }
+: > "$work/list"
+: > "$work/blocking.log"
+blocking linux || { echo "FAIL: 733: run with an empty list failed" >&2; failures=$((failures + 1)); }
+[ "$(cat "$work/blocking.log")" = "run --locked --no-fail-fast" ] \
+  || { echo "FAIL: 733: an empty list ran: $(cat "$work/blocking.log")" >&2; failures=$((failures + 1)); }
+status=0
+blocking linux 100 > /dev/null 2>&1 || status=$?
+[ "$status" = 100 ] || { echo "FAIL: 733: with an empty list a failed test gave exit code $status, not 100" >&2; failures=$((failures + 1)); }
+printf '%s\n' "all hyperme-core a::b @someone #1 2026-12-01" > "$work/list"
+: > "$work/blocking.log"
+if blocking linux > /dev/null 2>&1 || [ -s "$work/blocking.log" ]; then
+  echo "FAIL: 733: run went on with an expired list" >&2
+  failures=$((failures + 1))
+fi
+# AC-1: CI's two test steps and the release run this one command.
+for platform in linux macos; do
+  grep -q "run: sh scripts/ci-quarantine.sh run $platform\$" "$root/.github/workflows/ci.yml" \
+    || { echo "FAIL: 733: ci.yml's $platform test step does not run 'ci-quarantine.sh run $platform'" >&2; failures=$((failures + 1)); }
+done
+# AC-1, AC-2: the release's checks, in its --checks-only mode, with a stand-in cargo on the path.
+mkdir -p "$work/bin"
+cat > "$work/bin/cargo" <<'STUB'
+#!/bin/sh
+echo "cargo $*" >> "$CARGO_LOG"
+case "$1 ${2:-}" in
+  "nextest --version") [ -n "${HAS_NEXTEST:-}" ] || exit 101 ;;
+  "nextest run") case "$*" in *--profile\ quarantine*) exit 100 ;; *) exit "${BLOCKING_EXIT:-0}" ;; esac ;;
+esac
+exit 0
+STUB
+chmod +x "$work/bin/cargo"
+# What comes after the checks (signing settings, the keychain, the build) must never run in a
+# test: each of these records the call and fails.
+for tool in security codesign hdiutil xcrun; do
+  # shellcheck disable=SC2016  # $* and $CARGO_LOG are for the stand-in to expand
+  printf '#!/bin/sh\necho "%s $*" >> "$CARGO_LOG"\nexit 1\n' "$tool" > "$work/bin/$tool"
+  chmod +x "$work/bin/$tool"
+done
+mkdir -p "$work/repo/scripts" "$work/repo/.config"
+cp "$root/scripts/release-macos.sh" "$root/scripts/ci-quarantine.sh" "$work/repo/scripts/"
+printf '%s\n' "macos hyperme-core a::b @someone #1 $(date -u +%Y-%m-%d)" > "$work/repo/.config/quarantine.txt"
+# release [HAS_NEXTEST=1]: the release's checks only, with none of the stand-ins above.
+release() {
+  : > "$work/cargo.log"
+  env -u QUARANTINE_NEXTEST -u QUARANTINE_FILE -u QUARANTINE_TODAY -u STUB_EXIT "$@" CARGO_LOG="$work/cargo.log" \
+    GITHUB_STEP_SUMMARY="$work/release-summary" \
+    PATH="$work/bin:/usr/bin:/bin" sh "$work/repo/scripts/release-macos.sh" --checks-only
+}
+if out=$(release 2>&1); then
+  echo "FAIL: 733: the release's checks ran without nextest" >&2
+  failures=$((failures + 1))
+fi
+printf '%s' "$out" | grep -q 'cargo install cargo-nextest' \
+  || { echo "FAIL: 733: no install hint without nextest: $out" >&2; failures=$((failures + 1)); }
+if grep -q '^cargo fmt' "$work/cargo.log"; then
+  echo "FAIL: 733: the checks started before nextest was found" >&2
+  failures=$((failures + 1))
+fi
+if ! out=$(release HAS_NEXTEST=1 2>&1); then
+  echo "FAIL: 733: the release's checks failed: $out" >&2
+  failures=$((failures + 1))
+fi
+grep -qx 'cargo nextest run --locked --no-fail-fast -E not ((binary_id(=hyperme-core) & test(=a::b)))' "$work/cargo.log" \
+  || { echo "FAIL: 733: the release's blocking run: $(cat "$work/cargo.log")" >&2; failures=$((failures + 1)); }
+printf '%s' "$out" | grep -q '::warning::Quarantined test failed (it does not block): binary_id(=hyperme-core) & test(=a::b)' \
+  || { echo "FAIL: 733: the release does not print the quarantined test that failed: $out" >&2; failures=$((failures + 1)); }
+if grep -qx 'cargo test' "$work/cargo.log"; then
+  echo "FAIL: 733: the release still runs plain cargo test" >&2
+  failures=$((failures + 1))
+fi
+grep -qx 'cargo test --doc --locked' "$work/cargo.log" \
+  || { echo "FAIL: 733: the release does not run the doc tests as CI does: $(cat "$work/cargo.log")" >&2; failures=$((failures + 1)); }
+if grep -q '^\(security\|codesign\|hdiutil\|xcrun\) ' "$work/cargo.log"; then
+  echo "FAIL: 733: --checks-only went past the checks: $(cat "$work/cargo.log")" >&2
+  failures=$((failures + 1))
+fi
+# The costly case: a failed test stops the release, before the quarantined tests' report.
+if out=$(release HAS_NEXTEST=1 BLOCKING_EXIT=100 2>&1); then
+  echo "FAIL: 733: a failed test did not stop the release's checks: $out" >&2
+  failures=$((failures + 1))
+fi
+if grep -q -- '--profile quarantine' "$work/cargo.log"; then
+  echo "FAIL: 733: the release went on after a failed test: $(cat "$work/cargo.log")" >&2
+  failures=$((failures + 1))
+fi
+
 # Without a platform nothing is listed, excluded or run, and that is an error.
 printf '%s\n' "all hyperme-core a::passes @someone #1 2026-12-10" > "$work/list"
 for command in entries exclude report; do

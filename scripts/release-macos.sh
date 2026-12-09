@@ -4,17 +4,23 @@
 # are made here (docs/RELEASING.md has the one-time setup and the whole procedure).
 #
 #   scripts/release-macos.sh [--unsigned] [--skip-checks] [--notes FILE] [--publish]
+#   scripts/release-macos.sh --checks-only
 #
 #   --unsigned     No Apple Developer ID (the owner's choice for now, 27 November 2026): signs
 #                  with "HyperMe Local Signing" (or ad hoc for a trial), skips notarisation, and
 #                  still makes the DMG and the signed update. Gatekeeper warns on first open; the
 #                  README says how to open it. With --publish it needs the local identity, so
 #                  every version keeps one signature and permission grants survive updates.
-#   --skip-checks  Skip cargo fmt, clippy and test (they must have passed on this commit).
+#   --skip-checks  Skip cargo fmt, clippy and the tests (they must have passed on this commit).
+#   --checks-only  Run only the checks, then stop: nothing is built, signed or uploaded.
 #   --notes FILE   Release notes for latest.json and the GitHub release (default: a link to the
 #                  changelog).
 #   --publish      Upload to a draft GitHub release v<version> with gh. The owner reviews the draft
 #                  and publishes it; only a published release reaches the updater.
+#
+# The tests are CI's own commands (issue 733): `cargo nextest run` without the quarantined tests
+# of .config/quarantine.txt, which then run on their own (a quarantined test that fails is
+# printed as a warning and does not stop the release), and the doc tests. It needs cargo-nextest.
 #
 # Settings, from the environment (none of them is a secret):
 #   HYPERME_SIGN_IDENTITY   Developer ID Application identity (default: the only one in the
@@ -26,12 +32,14 @@ set -eu
 
 unsigned=0
 checks=1
+checks_only=0
 notes_file=""
 publish=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --unsigned) unsigned=1; shift ;;
     --skip-checks) checks=0; shift ;;
+    --checks-only) checks_only=1; shift ;;
     --notes) notes_file="$2"; shift 2 ;;
     --publish) publish=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -44,6 +52,25 @@ say() { printf '\n==> %s\n' "$*"; }
 need() { command -v "$1" >/dev/null || { echo "missing: $1 ($2)" >&2; exit 1; }; }
 
 need cargo "https://rustup.rs"
+
+# fmt, Clippy, and the tests as CI runs them, quarantine included (scripts/ci-quarantine.sh).
+run_checks() {
+  say "Checks: fmt, clippy, tests"
+  cargo fmt --check
+  cargo clippy --all-targets --locked -- -D warnings
+  sh scripts/ci-quarantine.sh run macos
+  sh scripts/ci-quarantine.sh report macos
+  cargo test --doc --locked
+}
+if [ "$checks" = 1 ] || [ "$checks_only" = 1 ]; then
+  cargo nextest --version >/dev/null 2>&1 \
+    || { echo "missing: cargo nextest (cargo install cargo-nextest --locked, or brew install cargo-nextest)" >&2; exit 1; }
+fi
+if [ "$checks_only" = 1 ]; then
+  run_checks
+  exit 0
+fi
+
 need codesign "Xcode command line tools"
 need hdiutil "macOS"
 cargo tauri --version >/dev/null 2>&1 \
@@ -93,10 +120,7 @@ elif [ "$publish" = 1 ]; then
 fi
 
 if [ "$checks" = 1 ]; then
-  say "Checks: fmt, clippy, tests"
-  cargo fmt --check
-  cargo clippy --all-targets -- -D warnings
-  cargo test
+  run_checks
 fi
 
 say "HyperMe.app $version ($arch)"
