@@ -57,13 +57,15 @@ Not here: the tools a command calls on a connector
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known
   (owner's 0.3.0 sitting, 9 December 2026). No issue: it is tracked in the
   [owner's feedback list](README.md#the-owners-feedback-list), and waits for his feedback round.
-- The owner's feedback of 9 December 2026, tracked in the same list and not to be built until he
-  triggers it: "create a ticket in Linear" with Linear not connected saved a to-do instead
-  ([#748](https://github.com/AndresHG/hyperme/issues/748)); proper nouns such as "Linear" and
-  "Hyper" are still misheard ([dictation-speech.md](dictation-speech.md)).
+- "Create a ticket in Linear" with Linear not connected saved a to-do instead of saying so
+  ([#748](https://github.com/AndresHG/hyperme/issues/748)): a bug, on the frozen 0.3.1 list
+  (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, by button: "Aprobar la lista (Recomendado)") and among the first to be built.
+- Proper nouns such as "Linear" and "Hyper" are still misheard
+  ([dictation-speech.md](dictation-speech.md)): on the owner's feedback list, not to be built
+  until he triggers it.
 - Routing through the provider's own choice feature waits for an owner answer and his feedback
-  list ([#567](https://github.com/AndresHG/hyperme/issues/567)). It sits in milestone 0.3.1 but
-  is not buildable until that answer, so it must not go on a frozen list before it.
+  list ([#567](https://github.com/AndresHG/hyperme/issues/567)). It is off the 0.3.1 list, with
+  no milestone (9 December 2026).
 - A saved config keeps its old keyword list, so new default keywords never reach existing users
   ([#575](https://github.com/AndresHG/hyperme/issues/575)).
 - "This" in apps that do not report the selection ([#359](https://github.com/AndresHG/hyperme/issues/359)); a Commands page row for
