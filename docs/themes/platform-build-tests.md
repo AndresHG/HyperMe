@@ -39,6 +39,16 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   importante es empezar a trabajar y empezar a sacar las cosas [...] generalmente las fechas
   las estimas mal. [...] no pongas que algo tiene que ser en tal día." The frozen list stays;
   the calendar goes. This amends "versions of two weeks" above.
+- The gaps in the test system are closed after 0.3.1 and before the owner's feedback list (the
+  owner's own answer, 9 December 2026, by button in the HyperMe Coordinator session: "Sí, antes
+  del feedback"). His words the same evening: "antes de lanzarlo me gustaría tener claro que está
+  robustecido el sistema de desarrollo y pruebas. Es decir, que no me vuelvan a llegar tantos:
+  'Oye, tengo que probar esto' y que luego falle todo, que no se vean bien, que no conecte
+  nada." The three gaps he was shown: driving the built app end to end (spec 671 slices 6 to
+  8), the look of the native app (slice 4), and a read-only check of each connector and
+  provider against the real service, since tests use fakes. Its list is frozen when it starts.
+  At the end of 0.3.1 he also gets an independent audit of how we build against his list:
+  behaviour tests, the right APIs, good practice, well-kept libraries, modular code, reuse.
 - What reaches the owner is already tested (owner, 9 December 2026: "estas cosas tienen que
   venir ya probadas"; "que pida todos los permisos que hagan falta"). Nothing is given to him to
   try unless a machine ran that same step first and it passed; a permission the testing needs
