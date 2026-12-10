@@ -433,6 +433,18 @@ fixtures the seeder puts there (`examples/test_account.rs`, T-3 PR 1, #856; the 
 unknown route. The hand-run tools in `examples/` share one Keychain helper,
 `examples/support/keychain.rs`, each under a service of its own.
 
+**A hands-on pass is recorded, not remembered** (test-system plan T-4, issue 857). The
+version's steps file tags every step (`[run]`, `[mac]`, `[m]`, `[person: P<n>]`;
+[specs/README.md](../../specs/README.md)); the coordinator's own session drives "HyperMe Dev"
+and records every verdict with `scripts/hands-on.sh`, following `.claude/agents/hands-on.md`.
+The script starts and stops only the pid it recorded, refuses any bundle but
+`org.hyperme.HyperMe.dev` and any dirty build, refuses the dictation keys while the installed
+app runs, and refuses paid steps without the owner's yes for the estimate. Its `report`
+refuses a run of another app, commit, bundle or steps file, and a step with no record, no
+screenshot (a private page: no passing check) or a failed precondition is "not run". Its
+`reset` deletes a fixed list under `HyperMe Dev` only. Screenshots stay in the run folder on
+the Mac; records hold ids, verdicts, reason codes, counts and paths only.
+
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
 
@@ -459,6 +471,14 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default
   the 1.0 s / 1.5 s line, red until met. Key-down per kind of input waits on spec 671 slice 2b
   (AC-18), which puts the kind on the trace ([#860](https://github.com/AndresHG/hyperme/issues/860)).
+- `scripts/test-hands-on.sh` is not yet run by CI: `ci.yml` has one writer in the test-system
+  version (T-2), asked to add `shellcheck scripts/hands-on.sh scripts/test-hands-on.sh` and
+  `sh scripts/test-hands-on.sh` beside the ledger's step. What only the real Mac shows (the
+  `ps` listing, `open --env`, the window list by pid, `screencapture -l`) is unproved until
+  the first pass (T-4 AC-8). A run folder is not deleted after 30 days by anything yet.
+- A Chat question asked on the dev app before its first mail sync answered that it had no
+  access to mail, with the account connected (first pass, 10 December 2026): a product
+  question, not designed around.
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
