@@ -414,8 +414,13 @@ jobs:
           NEXTEST_PROFILE: ci
         run: |
           cargo clippy -p hyperme-quality --all-targets --features input-delay --locked -- -D warnings
+          # The quality run's test (tests/run.rs, T-13 AC-2's late half) runs here too once it
+          # exists: nextest refuses a filter naming a binary that is not there (exit 94), and a
+          # filter that runs nothing fails the step (exit 4).
+          filter='kind(bin) | test(/^replay::tests::/)'
+          if [ -f crates/hyperme-quality/tests/run.rs ]; then filter="$filter | binary(run)"; fi
           status=0
-          cargo nextest run -p hyperme-quality --features input-delay --locked --no-fail-fast -E 'kind(bin) | test(/^replay::tests::/)' || status=$?
+          cargo nextest run -p hyperme-quality --features input-delay --locked --no-fail-fast -E "$filter" || status=$?
           cp target/nextest/ci/junit.xml target/rig-reports/linux/harness-input-delay.junit.xml
           exit "$status"
 
