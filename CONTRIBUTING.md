@@ -169,6 +169,10 @@ rustup component add llvm-tools
 ```
 
 Its own tests run with `swift test` in that folder. Linux and Windows builds never need Swift.
+CI runs them only when a change can affect the package (`scripts/ci-swift.sh`: the package, the
+workflows, the CI scripts, `.gitattributes`), and on a copy of its folder outside the checkout, so
+the package must read nothing outside its folder. If it ever has to, list that path in
+`scripts/ci-swift.sh` and its test in the same pull request.
 
 ## Licence
 

@@ -103,6 +103,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   ([#734](https://github.com/AndresHG/hyperme/issues/734), card
   [#774](https://github.com/AndresHG/hyperme/issues/774)); running them apart is
   [#784](https://github.com/AndresHG/hyperme/issues/784), after 0.3.1.
+  The Swift job runs only when a change can affect the Swift package (`scripts/ci-swift.sh`:
+  the package, `.github/`, the CI scripts, `.gitattributes`; always on `master` and manual runs),
+  and it tests a copy of the package outside the checkout, so a read from elsewhere in the
+  repository fails on the pull request that adds it; the gate expects the job from the plan's
+  `swift` answer ([#708](https://github.com/AndresHG/hyperme/issues/708)).
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
@@ -237,7 +242,7 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
-- Faster checks, in milestone 0.3.1 (set 9 December 2026): run the Swift tests only when needed ([#708](https://github.com/AndresHG/hyperme/issues/708)); gaps in the
+- Faster checks, in milestone 0.3.1 (set 9 December 2026): gaps in the
   documentation-only guard ([#711](https://github.com/AndresHG/hyperme/issues/711)); what runs on `master` after a merge, where most runs
   cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
 - After an update that changes the signer, say which permission is missing instead of a
