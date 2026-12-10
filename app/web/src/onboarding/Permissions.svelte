@@ -5,6 +5,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { commands, type Permissions, type Step } from '../lib/ipc';
+  import { thisCopy } from '../lib/this-copy';
   import Status from './Status.svelte';
 
   let { step, checked }: { step: Step; checked: (p: Permissions) => void } = $props();
@@ -21,6 +22,9 @@
   // System Settings since.
   const prompted = new SvelteSet<What>();
   let visitedSettings = $state(false);
+  // The name to find in System Settings: "HyperMe Dev" in the dev app (#849).
+  let name = $state('');
+  thisCopy().then((c) => (name = c.name), () => {});
 
   const allowed = (what: What) => (what === 'accessibility' ? perms?.accessibility : perms?.input_monitoring) ?? false;
   const relaunch = $derived(visitedSettings && !!perms && !(perms.accessibility && perms.input_monitoring));
@@ -75,8 +79,8 @@
            must be quit and reopened before they take effect. -->
       HyperMe is running from <b>{perms.host_app}</b>, so macOS lists <b>{perms.host_app}</b>, not HyperMe. Click Allow,
       switch <b>{perms.host_app}</b> on, then quit <b>{perms.host_app}</b> (⌘Q), open it again and start HyperMe again.
-    {:else}
-      Click Allow on each row, then switch <b>HyperMe</b> on in the list that opens. Each row turns green by itself.
+    {:else if name}
+      Click Allow on each row, then switch <b>{name}</b> on in the list that opens. Each row turns green by itself.
     {/if}
   </p>
   <div class="card">
@@ -93,14 +97,14 @@
       </div>
     {/each}
   </div>
-  {#if relaunch}
+  {#if relaunch && name}
     <div class="ui-callout callout" id="relaunch-row">
       <span>
         <b>Switched them on already?</b> macOS sometimes passes a permission on only after a restart. Still red after
-        that? An older copy of HyperMe holds the switch: select HyperMe in the list, remove it with −, then relaunch
+        that? An older copy of {name} holds the switch: select {name} in the list, remove it with −, then relaunch
         and click Allow again.
       </span>
-      <button id="relaunch" onclick={relaunchApp}>Relaunch HyperMe</button>
+      <button id="relaunch" onclick={relaunchApp}>Relaunch {name}</button>
     </div>
   {/if}
 </section>

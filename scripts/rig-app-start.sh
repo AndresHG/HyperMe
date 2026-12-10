@@ -193,13 +193,14 @@ echo "The app's windows (number, pid, owner, layer, on screen, x, y, width, heig
 cat "$ev/windows-app.tsv"
 screencapture -x "$ev/screen.png" || true
 
-# The walkthrough: one window, on screen, 640 by 620 points (walkthrough.rs).
-walks=$(awk -F'\t' '$10 == "Welcome to HyperMe"' "$ev/windows-app.tsv" | grep -c . || true)
-walk=$(awk -F'\t' '$5 == 1 && $10 == "Welcome to HyperMe" && $8 >= 600 && $8 <= 680 && $9 >= 580 && $9 <= 680 { print $1 }' "$ev/windows-app.tsv" | head -1)
+# The walkthrough: one window, on screen, 640 by 620 points, titled with the dev app's own name
+# (walkthrough.rs, #849).
+walks=$(awk -F'\t' '$10 == "Welcome to HyperMe Dev"' "$ev/windows-app.tsv" | grep -c . || true)
+walk=$(awk -F'\t' '$5 == 1 && $10 == "Welcome to HyperMe Dev" && $8 >= 600 && $8 <= 680 && $9 >= 580 && $9 <= 680 { print $1 }' "$ev/windows-app.tsv" | head -1)
 if [ -n "$walk" ] && [ "$walks" = 1 ]; then
-  pass walkthrough-window "window $walk, \"Welcome to HyperMe\", on screen, the only one"
+  pass walkthrough-window "window $walk, \"Welcome to HyperMe Dev\", on screen, the only one"
 else
-  fail walkthrough-window "wanted one on-screen window \"Welcome to HyperMe\" of about 640 by 620 points; found $walks such windows, none or more than one on screen at that size"
+  fail walkthrough-window "wanted one on-screen window \"Welcome to HyperMe Dev\" of about 640 by 620 points; found $walks such windows, none or more than one on screen at that size"
   walk=""
 fi
 

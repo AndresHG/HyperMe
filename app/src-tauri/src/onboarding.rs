@@ -52,6 +52,14 @@ pub fn can_continue(step: Step, checks: &Checks) -> bool {
     }
 }
 
+/// [`can_continue`] for a copy that listens to the dictation key or not. A copy that does not
+/// (the dev app without `HYPERME_DEV_KEYS=1`, #842) can never paste a dictation in the Try it
+/// box, so Done is ready there without one; its page says why (#849 AC-1, card #850). Every
+/// other screen, and every copy that listens, is exactly [`can_continue`].
+pub fn can_continue_for(step: Step, checks: &Checks, listens_to_keys: bool) -> bool {
+    can_continue(step, checks) || (step == Step::Try && !listens_to_keys)
+}
+
 /// The screen after `step`, if any.
 #[cfg(test)]
 fn next(step: Step) -> Option<Step> {
@@ -260,5 +268,28 @@ mod tests {
             cleanup_key_saved: false,
             ..ready
         }));
+    }
+
+    /// #849 AC-1: a copy that does not listen to the dictation key finishes Try it without a
+    /// dictation; every other screen still waits for its own test. A copy that listens is
+    /// exactly as before: Done only after a paste.
+    #[test]
+    fn a_copy_that_hears_no_key_finishes_try_it_without_a_dictation() {
+        let none = Checks::default();
+        assert!(can_continue_for(Step::Try, &none, false));
+        assert!(!can_continue_for(Step::Try, &none, true));
+        let tried = Checks {
+            tried: true,
+            ..Checks::default()
+        };
+        assert!(can_continue_for(Step::Try, &tried, true));
+        for step in [Step::Microphone, Step::Permissions, Step::Keys] {
+            assert!(!can_continue_for(step, &none, false), "{step:?}");
+            assert_eq!(
+                can_continue_for(step, &all(), false),
+                can_continue(step, &all()),
+                "{step:?}"
+            );
+        }
     }
 }

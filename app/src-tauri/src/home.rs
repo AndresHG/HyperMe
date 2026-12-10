@@ -517,6 +517,12 @@ mod window {
         open_at(app, resolved);
     }
 
+    /// Home's window title: this copy's name as macOS shows it, so a person and a tool tell the
+    /// dev app's Home ("HyperMe Dev") from the installed app's ("HyperMe", as before) (#849 AC-3).
+    fn window_title() -> &'static str {
+        crate::install::running_app_name()
+    }
+
     /// Opens Home at a resolved hash, or brings it to the front there.
     fn open_at(app: &AppHandle, resolved: String) {
         if let Some(window) = app.get_webview_window(HOME) {
@@ -537,7 +543,7 @@ mod window {
             .and_then(|text| Geometry::parse(&text));
         let url = format!("home.html#{resolved}");
         let mut builder = WebviewWindowBuilder::new(app, HOME, WebviewUrl::App(url.into()))
-            .title("HyperMe")
+            .title(window_title())
             // Native chrome with the traffic lights over the page (docs/DESIGN.md, "Windows").
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
@@ -1200,11 +1206,31 @@ mod window {
             {
                 let _forced = crate::install::forced::test_copy(true);
                 assert_eq!(ended(End::Restart), ["quit"]);
+            }
+            // #849 AC-6: the dev app's Reopen only quits it too.
+            {
+                let _forced = crate::install::forced::kind(crate::install::Kind::DevApp);
+                assert_eq!(ended(End::Restart), ["quit"]);
                 assert_eq!(ended(End::Quit), ["quit"]);
             }
             let _forced = crate::install::forced::test_copy(false);
             assert_eq!(ended(End::Restart), ["restart"]);
             assert_eq!(ended(End::Quit), ["quit"]);
+        }
+
+        /// #849 AC-3: Home's title names the dev app "HyperMe Dev"; the installed app and a test
+        /// copy by its place keep "HyperMe".
+        #[test]
+        fn homes_title_names_this_copy() {
+            use crate::install::{Kind, forced};
+            {
+                let _forced = forced::kind(Kind::DevApp);
+                assert_eq!(window_title(), "HyperMe Dev");
+            }
+            for kind in [Kind::Installed, Kind::TestCopy] {
+                let _forced = forced::kind(kind);
+                assert_eq!(window_title(), "HyperMe", "{kind:?}");
+            }
         }
 
         /// AC-14 (R-24): an item sent to the page holds no audio path, size or key.

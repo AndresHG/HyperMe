@@ -3,6 +3,7 @@
   // from Rust (`onboarding-level`) while this screen is open.
   import { onDestroy, onMount } from 'svelte';
   import { commands, on } from '../lib/ipc';
+  import { thisCopy } from '../lib/this-copy';
   import Status, { type Tone } from './Status.svelte';
 
   let { heard }: { heard: () => void } = $props();
@@ -14,6 +15,9 @@
   let tone = $state<Tone>('busy');
   let text = $state('Listening…');
   let working = false;
+  // The name macOS's dialog shows: "HyperMe Dev" in the dev app (#849).
+  let name = $state('');
+  thisCopy().then((c) => (name = c.name), () => {});
 
   const stop = on('onboarding-level', ([raw, voice]) => {
     const level = raw ?? 0;
@@ -41,7 +45,7 @@
 
 <section class="screen" data-step="microphone">
   <h1>Check your microphone</h1>
-  <p class="lead">Say a few words. If macOS asks whether HyperMe can use the microphone, allow it.</p>
+  <p class="lead">{name ? `Say a few words. If macOS asks whether ${name} can use the microphone, allow it.` : 'Say a few words.'}</p>
   <div class="card meter-card">
     <div class="bars" class:live aria-hidden="true">{#each heights as h, i (i)}<i style:height="{h}px"></i>{/each}</div>
     <Status id="mic-state" {tone} {text} />

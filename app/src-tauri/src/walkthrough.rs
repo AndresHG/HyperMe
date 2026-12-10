@@ -101,7 +101,7 @@ pub fn open(app: &AppHandle, step: onboarding::Step) {
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let url = format!("onboarding.html#{}", step.name());
     let built = WebviewWindowBuilder::new(app, WALKTHROUGH, WebviewUrl::App(url.into()))
-        .title("Welcome to HyperMe")
+        .title(window_title())
         // Native chrome with the traffic lights over the page (docs/DESIGN.md, "Windows").
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
@@ -130,6 +130,12 @@ pub fn open(app: &AppHandle, step: onboarding::Step) {
     } else {
         crate::lifecycle::update_dock_icon(app, WALKTHROUGH);
     }
+}
+
+/// The walkthrough window's title, naming this copy as macOS does (#849 AC-3), so a person and a
+/// tool tell the dev app's window from the installed app's.
+fn window_title() -> String {
+    format!("Welcome to {}", crate::install::running_app_name())
 }
 
 /// Set while ⌘Q closes the walkthrough, so the close keeps the screen it was on.
@@ -242,10 +248,87 @@ fn log_permissions() {
     }
 }
 
-/// Input Monitoring as the walkthrough sees it: the preflight check, or a tap that can be
-/// created, since the preflight can lag behind a fresh grant.
+/// Input Monitoring as the walkthrough, the check at launch and Setup check see it: the
+/// preflight check, or a tap that can be created, since the preflight can lag behind a fresh
+/// grant.
 pub fn input_monitoring() -> bool {
-    permissions::input_monitoring() || hyperme_platform::hotkey::macos::can_listen()
+    let (preflight, tap) = macos_readings();
+    input_monitoring_with(preflight, tap)
+}
+
+/// The preflight check and the tap check, in that order.
+type Readings = (fn() -> bool, fn() -> bool);
+
+/// macOS's two readings of Input Monitoring: the preflight check and a tap that can be created.
+/// Tests give their own through [`forced_readings`], so the path the launch check, the
+/// walkthrough and Setup check take is held with a false preflight and no real tap (#849 AC-4).
+fn macos_readings() -> Readings {
+    #[cfg(test)]
+    if let Some(readings) = forced_readings::get() {
+        return readings;
+    }
+    (
+        permissions::input_monitoring,
+        hyperme_platform::hotkey::macos::can_listen,
+    )
+}
+
+/// Tests force this thread's readings of Input Monitoring (#849 AC-4).
+#[cfg(test)]
+mod forced_readings {
+    use super::Readings;
+    use std::cell::Cell;
+
+    thread_local! {
+        static FORCED: Cell<Option<Readings>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn get() -> Option<Readings> {
+        FORCED.with(Cell::get)
+    }
+
+    /// Until the guard drops, [`super::input_monitoring`] on this thread reads `preflight` and
+    /// `tap` in place of macOS.
+    #[must_use]
+    pub(super) fn readings(preflight: fn() -> bool, tap: fn() -> bool) -> Guard {
+        FORCED.with(|f| f.set(Some((preflight, tap))));
+        Guard
+    }
+
+    pub(super) struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            FORCED.with(|f| f.set(None));
+        }
+    }
+}
+
+/// [`input_monitoring`] with its two readings given. The dev app reads macOS's own answer only
+/// and makes no tap (#849 AC-4): a tap can be created with Accessibility alone and while no key
+/// ever arrives (#692), so it showed "Allowed" on an identifier that had no Input Monitoring row,
+/// and its Allow button, the one that asks macOS, never showed. The installed app and a test copy
+/// by its place keep both readings.
+fn input_monitoring_with(preflight: impl FnOnce() -> bool, tap: impl FnOnce() -> bool) -> bool {
+    preflight() || (crate::install::running_kind() != crate::install::Kind::DevApp && tap())
+}
+
+/// What the pages need to know about this copy: its name as macOS shows it, for every text that
+/// tells the person which app to pick (#849 AC-3), and whether it listens to the dictation key,
+/// for the Try it step (#849 AC-1). Asked by the walkthrough and by Settings → Setup check.
+#[derive(Debug, Serialize, specta::Type)]
+pub struct ThisCopy {
+    name: String,
+    listens_to_keys: bool,
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn this_copy() -> ThisCopy {
+    ThisCopy {
+        name: crate::install::running_app_name().to_owned(),
+        listens_to_keys: crate::runtime::listens_to_global_keys_now(),
+    }
 }
 
 /// Asks macOS for a permission. The first click (`prompt`) shows macOS's own dialog, which adds
@@ -442,7 +525,7 @@ pub fn onboarding_other_providers(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn onboarding_can_continue(step: onboarding::Step, checks: onboarding::Checks) -> bool {
-    onboarding::can_continue(step, &checks)
+    onboarding::can_continue_for(step, &checks, crate::runtime::listens_to_global_keys_now())
 }
 
 #[tauri::command]
@@ -483,6 +566,11 @@ mod tests {
             let _forced = crate::install::forced::test_copy(true);
             assert_eq!(ended(), ["quit"]);
         }
+        // #849 AC-6: the dev app's Relaunch only quits it too.
+        {
+            let _forced = crate::install::forced::kind(crate::install::Kind::DevApp);
+            assert_eq!(ended(), ["quit"]);
+        }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(ended(), ["relaunch"]);
     }
@@ -502,6 +590,129 @@ mod tests {
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(
             launch_step_at_start(None, true, false),
+            Some(onboarding::Step::Welcome)
+        );
+    }
+
+    /// #849 AC-1: Done on Try it follows whether this copy listens to the dictation key: the
+    /// dev app without `HYPERME_DEV_KEYS=1` (the test's environment has none) finishes without a
+    /// dictation; the installed app and a test copy by its place wait for one, as before.
+    #[test]
+    fn try_it_waits_for_a_dictation_only_where_the_key_is_heard() {
+        use crate::install::{Kind, forced};
+        assert!(std::env::var_os("HYPERME_DEV_KEYS").is_none());
+        let none = onboarding::Checks::default();
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            assert!(onboarding_can_continue(onboarding::Step::Try, none));
+            assert!(!onboarding_can_continue(onboarding::Step::Keys, none));
+            assert!(!this_copy().listens_to_keys);
+        }
+        for kind in [Kind::Installed, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            assert!(
+                !onboarding_can_continue(onboarding::Step::Try, none),
+                "{kind:?}"
+            );
+            assert!(this_copy().listens_to_keys, "{kind:?}");
+        }
+    }
+
+    /// #849 AC-3: the pages and the window title name the dev app "HyperMe Dev" and every other
+    /// copy "HyperMe", the installed app's title exactly as before.
+    #[test]
+    fn the_pages_and_the_title_name_this_copy() {
+        use crate::install::{Kind, forced};
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            assert_eq!(this_copy().name, "HyperMe Dev");
+            assert_eq!(window_title(), "Welcome to HyperMe Dev");
+        }
+        for kind in [Kind::Installed, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            assert_eq!(this_copy().name, "HyperMe", "{kind:?}");
+            assert_eq!(window_title(), "Welcome to HyperMe", "{kind:?}");
+        }
+    }
+
+    /// #849 AC-4: the dev app reads Input Monitoring from macOS's answer only and makes no tap;
+    /// the installed app and a test copy by its place still count a tap that can be created.
+    #[test]
+    fn the_dev_app_counts_no_tap_as_input_monitoring() {
+        use crate::install::{Kind, forced};
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            assert!(!input_monitoring_with(
+                || false,
+                || panic!("the dev app made a tap")
+            ));
+            assert!(input_monitoring_with(
+                || true,
+                || panic!("the dev app made a tap")
+            ));
+        }
+        for kind in [Kind::Installed, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            assert!(input_monitoring_with(|| false, || true), "{kind:?}");
+            assert!(!input_monitoring_with(|| false, || false), "{kind:?}");
+            assert!(input_monitoring_with(|| true, || false), "{kind:?}");
+        }
+    }
+
+    /// #849 AC-4: the reading the launch check, the walkthrough and Setup check take follows
+    /// macOS's preflight: never "Allowed" in the dev app while the preflight says no, and no tap
+    /// made; the installed app still counts a tap that can be created.
+    #[test]
+    fn input_monitoring_follows_the_preflight_it_is_given() {
+        use crate::install::{Kind, forced};
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            let _no = forced_readings::readings(|| false, || panic!("the dev app made a tap"));
+            assert!(!input_monitoring());
+        }
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            let _yes = forced_readings::readings(|| true, || panic!("the dev app made a tap"));
+            assert!(input_monitoring());
+        }
+        {
+            let _forced = forced::kind(Kind::Installed);
+            let _tap = forced_readings::readings(|| false, || true);
+            assert!(input_monitoring());
+        }
+        {
+            let _forced = forced::kind(Kind::Installed);
+            let _none = forced_readings::readings(|| false, || false);
+            assert!(!input_monitoring());
+        }
+    }
+
+    /// #849 AC-4: outside the tests, the readings are macOS's own preflight and the tap check.
+    #[test]
+    fn input_monitoring_reads_macos_outside_the_tests() {
+        let (preflight, tap) = macos_readings();
+        assert!(std::ptr::fn_addr_eq(
+            preflight,
+            permissions::input_monitoring as fn() -> bool
+        ));
+        assert!(std::ptr::fn_addr_eq(
+            tap,
+            hyperme_platform::hotkey::macos::can_listen as fn() -> bool
+        ));
+    }
+
+    /// #849 AC-2: the dev app, like a test copy by its place, opens no walkthrough at launch
+    /// unless asked with `HYPERME_WALKTHROUGH`, even with setup unfinished or a screen to resume.
+    #[test]
+    fn the_dev_app_opens_no_walkthrough_at_launch_unless_asked() {
+        let _forced = crate::install::forced::kind(crate::install::Kind::DevApp);
+        assert_eq!(launch_step_at_start(None, true, false), None);
+        assert_eq!(
+            launch_step_at_start(Some(onboarding::Step::Try), true, false),
+            None
+        );
+        assert_eq!(
+            launch_step_at_start(None, true, true),
             Some(onboarding::Step::Welcome)
         );
     }

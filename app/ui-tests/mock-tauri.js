@@ -241,6 +241,8 @@
     ], last_used: 'MacBook Pro Microphone' },
     onboarding_checks: { accessibility: true, input_monitoring: false, host_app: null, bundled: true, speech_provider: 'groq', cleanup_provider: 'groq' },
     onboarding_can_continue: true,
+    // The installed app (#849); a check of the dev app overrides it.
+    this_copy: { name: 'HyperMe', listens_to_keys: true },
     onboarding_keys_screen: { speech: 'Groq', cleanup: 'Groq', free_credit: 'Groq has a free tier.', other_keys: [], choices: [
       { label: 'Light', minutes_per_day: 10, detail: '10 minutes a day, about', shown_as: 'About $0.40 a month', speech_usd: 0.3, cleanup_usd: 0.1 },
       { label: 'Daily', minutes_per_day: 30, detail: '30 minutes a day, about', shown_as: 'About $1.20 a month', speech_usd: 0.9, cleanup_usd: 0.3 },
