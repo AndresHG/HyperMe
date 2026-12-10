@@ -119,3 +119,30 @@ fn roll_over_does_not_count_undated_tasks() {
     assert!(roll_over(&mut tasks, day(THU)).is_empty());
     assert_eq!(tasks[0].rolled, 0);
 }
+
+/// Issue 740 AC-1: an undated task with no due date whose arrival day is after today (the Mac's
+/// zone moved west after it came in) is in Today's last group and not in Later; an undated task
+/// due on a later day that also arrived "tomorrow" stays in Later only. No task is in both.
+#[test]
+fn issue740_ac1_a_task_that_arrived_after_today_is_in_one_list() {
+    let from_friday = arrived(1, "Arrived Friday", FRI);
+    let mut due_friday = arrived(2, "Due Friday, arrived Friday", FRI);
+    due_friday.due = Some(Due {
+        date: day(FRI),
+        time: None,
+    });
+    let tasks = vec![from_friday, due_friday];
+
+    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let got: Vec<(&str, Group)> = today
+        .lines
+        .iter()
+        .map(|l| (l.task.title.as_str(), l.group))
+        .collect();
+    assert_eq!(got, vec![("Arrived Friday", Group::Arrived)]);
+    let later: Vec<&str> = order_later(&tasks, day(THU))
+        .iter()
+        .map(|l| l.task.title.as_str())
+        .collect();
+    assert_eq!(later, vec!["Due Friday, arrived Friday"]);
+}

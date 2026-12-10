@@ -20,9 +20,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   done or dropped, in the last group, oldest first, with no roll-over count (owner, 9 December
   2026, "Fix in 0.3.0 overnight"; [#737](https://github.com/AndresHG/hyperme/issues/737), spec 92
   R-21 amended). Shipped in 0.3.0, published 9 December 2026 from 1ad7d11; the order was shown to
-  him in the re-check as default-and-veto. Two rare
-  gaps that existed before it wait in [#740](https://github.com/AndresHG/hyperme/issues/740)
-  (0.3.1). Today's rule lives twice, in `belongs_to` and in the store's `WANTED` query:
+  him in the re-check as default-and-veto. Of the two rare gaps found then
+  ([#740](https://github.com/AndresHG/hyperme/issues/740), 0.3.1), one is fixed in review: such a
+  task whose arrival day is after today (the Mac's zone moved west) shows in Today instead of no
+  list. The other already held since #621: a Reply to-do reopened as new takes the sync's time
+  and day, so it sorts among today's arrivals. Today's rule lives twice, in `belongs_to` and in the store's `WANTED` query:
   change both together.
 - This project's own tickets live in GitHub Projects; task mirrors start with GitHub, then
   Linear.

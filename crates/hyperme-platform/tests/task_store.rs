@@ -1210,6 +1210,93 @@ async fn the_snapshot_holds_undated_tasks_from_earlier_days() {
     assert_eq!(lines, vec!["Arrived today"]);
 }
 
+/// Issue 740 AC-1: the snapshot holds an open undated task with no due date whose arrival day
+/// is after today (the zone moved west), so Today shows it; one with a later due date stays out.
+#[tokio::test]
+async fn issue740_ac1_the_snapshot_holds_a_task_that_arrived_after_today() {
+    let store = open("arrived_after_today");
+    store
+        .add(NewTask {
+            arrived_day: day(FRI),
+            ..new("Arrived Friday")
+        })
+        .await
+        .unwrap();
+    store
+        .add(NewTask {
+            arrived_day: day(FRI),
+            due: Some(Due {
+                date: day(FRI),
+                time: None,
+            }),
+            ..new("Due Friday")
+        })
+        .await
+        .unwrap();
+    let (lines, _) = today_titles(&store, THU).await;
+    assert_eq!(lines, vec!["Arrived Friday"]);
+}
+
+/// Issue 740 AC-2 (#621): a Reply to-do reopened as new takes the sync's time and day, so in
+/// Today's last group it sorts after an earlier day's undated to-do and after today's earlier
+/// arrival, not by the day it first came in.
+#[tokio::test]
+async fn issue740_ac2_a_reply_reopened_as_new_sorts_among_todays_arrivals() {
+    let store = open("reopened_as_new");
+    let reply = store
+        .upsert_mirror(
+            NewTask {
+                created_at: 5,
+                arrived_day: day(WED) - time::Duration::days(2),
+                ..issue("9", "Reply: Lunch")
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    store
+        .add(NewTask {
+            created_at: 10,
+            ..new("Reply from Wednesday")
+        })
+        .await
+        .unwrap();
+    store
+        .add(NewTask {
+            created_at: THU_BEGAN + 20,
+            arrived_day: day(THU),
+            ..new("Arrived this morning")
+        })
+        .await
+        .unwrap();
+    store.finish(reply, Finish::Done, 50).await.unwrap();
+    let (lines, _) = today_titles(&store, THU).await;
+    assert!(!lines.contains(&"Reply: Lunch".to_owned()), "closed");
+
+    // Someone wrote again after the close; the sync runs later this morning.
+    assert!(
+        store
+            .reopen_arrived(reply, THU_BEGAN + 30, THU_BEGAN + 40, day(THU))
+            .await
+            .unwrap()
+    );
+    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let today = order_today(&snapshot, day(THU), THU_BEGAN, &DayRules::default());
+    let got: Vec<(&str, Group)> = today
+        .lines
+        .iter()
+        .map(|l| (l.task.title.as_str(), l.group))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("Reply from Wednesday", Group::Arrived),
+            ("Arrived this morning", Group::Arrived),
+            ("Reply: Lunch", Group::Arrived),
+        ]
+    );
+}
+
 /// Issue #749, AC-5 (architect's finding 3, verifier of PR 765): a task closed because its item
 /// left the source's list (`finish_from_source`) opens again through `reopen_source_closed`; one
 /// closed by the user's act at the source (`upsert_mirror` with `closed_at`: a reply) or here
