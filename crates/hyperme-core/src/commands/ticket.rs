@@ -140,6 +140,11 @@ impl TicketError {
                 format!("Tickets are off for {name}"),
                 format!("Sign in again in {}", place(name)),
             ),
+            // Ticket words with no tracker connected or named (#869).
+            TicketError::NoTracker => (
+                "No tracker is connected".to_owned(),
+                "Connect GitHub or Linear in Settings → Connectors".to_owned(),
+            ),
             other => ("Ticket".to_owned(), other.to_string()),
         }
     }
@@ -542,17 +547,16 @@ pub fn plan_said(
 }
 
 impl ToolRegistry {
-    /// [`ToolRegistry::with_tickets`] for a command said as `words` (#748): with no tracker
-    /// account ready, `create_ticket` is offered anyway when a tracker is named in the words or
-    /// set up in `all` with its sign-in gone, so the router reads the words as a ticket and its
-    /// plan says why none can be made, rather than the words ending as a to-do. Never sends
-    /// anything: [`plan_said`] refuses it.
+    /// [`ToolRegistry::with_tickets`] for a command (#748): with no tracker
+    /// account ready, `create_ticket` is offered anyway, whether a tracker is named in the
+    /// words, set up in `all` with its sign-in gone, or neither (#869), so the router reads the
+    /// words as a ticket and its plan says why none can be made, rather than the words ending
+    /// as a to-do. Never sends anything: [`plan_said`] refuses it.
     pub fn with_tickets_said(
         self,
         registry: &Registry,
         all: &Connectors,
         ready: &Connectors,
-        words: &str,
     ) -> ToolRegistry {
         if !trackers(registry, ready).is_empty() {
             return self.with_tickets(registry, ready);
@@ -560,9 +564,9 @@ impl ToolRegistry {
         if !trackers(registry, all).is_empty() {
             return self.with_tickets(registry, all);
         }
-        if trackers_said(registry, words, false).is_empty() {
-            return self;
-        }
+        // No tracker named either (#869): still offered, so ticket words are refused on a card
+        // ("No tracker is connected") and never become another command, such as a to-do of the
+        // whole sentence.
         self.with_built_in_outside(
             CREATE_TICKET,
             "Create a ticket (an issue) in the user's tracker.",

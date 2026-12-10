@@ -47,7 +47,7 @@ pub fn with_shipped(mut mine: Vec<KeywordRow>, shipped: &[KeywordRow]) -> Vec<Ke
         }
     }
     for row in shipped {
-        match mine.iter_mut().find(|r| r.command == row.command) {
+        match mine.iter_mut().find(|r| r.command.trim() == row.command) {
             Some(own) => {
                 add(&mut own.words, &row.words);
                 add(&mut own.tools, &row.tools);
@@ -228,29 +228,50 @@ impl KeywordTable {
 
     /// Whether `command` names an action by its keywords: a row said in it lists a tool that
     /// changes something, by the classes in `registry`, a tool it lacks counting as one (an
-    /// outside tool not offered now). Only the question and summary rows read. A router that
-    /// failed on such words shows that nothing was done, never Chat (issue 868).
+    /// outside tool not offered now). Only the question and summary rows read. A command that
+    /// a reading row opens ("how do I add a filter?", "¿qué tengo pendiente hoy?") is a
+    /// question, whatever action words come later. A router that failed on action words shows
+    /// that nothing was done, never Chat (issue 868, decision card #871).
     pub fn acts_said(&self, registry: &ToolRegistry, command: &str) -> bool {
-        self.said(command).iter().any(|row| {
-            row.tools.iter().any(|pattern| {
-                let mut tools = registry.matching(pattern).peekable();
-                tools.peek().is_none() || tools.any(|tool| tool.class != ToolClass::Read)
-            })
-        })
+        let reads = |row: &KeywordRow| {
+            let mut any = false;
+            let only_reads = row.tools.iter().all(|pattern| {
+                registry.matching(pattern).all(|tool| {
+                    any = true;
+                    tool.class == ToolClass::Read
+                })
+            });
+            any && only_reads
+        };
+        let said = self.said_at(command);
+        if said.iter().any(|&(row, at)| at == 0 && reads(row)) {
+            return false;
+        }
+        said.iter().any(|&(row, _)| !reads(row))
     }
 
     /// The rows whose keywords are in `command`, an `opens` row only when it opens it.
     fn said(&self, command: &str) -> Vec<&KeywordRow> {
+        self.said_at(command)
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    /// [`Self::said`], each row with the first word where one of its keywords starts.
+    fn said_at(&self, command: &str) -> Vec<(&KeywordRow, usize)> {
         let said = words(command);
         let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
         self.rows
             .iter()
-            .filter(|(row, keywords)| {
-                keywords
+            .filter_map(|(row, keywords)| {
+                let at = keywords
                     .iter()
-                    .any(|k| find(k, &said, &folded).is_some_and(|f| !row.opens || f.start == 0))
+                    .filter_map(|k| find(k, &said, &folded))
+                    .map(|f| f.start)
+                    .min()?;
+                (!row.opens || at == 0).then_some((row, at))
             })
-            .map(|(row, _)| row)
             .collect()
     }
 

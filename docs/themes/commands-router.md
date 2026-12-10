@@ -41,12 +41,15 @@ Not here: the tools a command calls on a connector
   (owner, 8 December 2026, by button, [#722](https://github.com/AndresHG/hyperme/issues/722)).
   "Hyper me" heard as two words is not the name.
 - Amended by [#868](https://github.com/AndresHG/hyperme/issues/868) (the coordinator's default,
-  decision card #DECISION_CARD, default and veto): a router that failed or ran past its limit on typed words that
-  name an action by the keywords ("add …", "remind …", a ticket, an event) shows a card that says
-  why and where to fix it ("Commands have no key" / "Add one in Settings → AI models → Voice
-  commands"; "Not done" / "Took too long"), and Chat never gets them. Chat cannot act and said
-  it had ("Added "buy oat milk" to your list."). Words that read as a question still go to
-  Chat, never as an error. When the model for commands has no key, the cleanup fallback, if one
+  decision card [#871](https://github.com/AndresHG/hyperme/issues/871), default and veto): a
+  router that failed or ran past its limit on typed words that name an action by the keywords
+  ("add …", "remind …", a ticket, an event) shows a card that says why and where to fix it
+  ("Commands have no key" / "Add one in Settings → AI models → Voice commands"; "Not done" /
+  "Took too long"; a provider's own error words stay on the Commands page, never on the card's
+  one line), and Chat never gets them. Chat cannot act and said it had ("Added "buy oat milk" to
+  your list."). Words that read as a question still go to Chat, never as an error: a question
+  word that opens them ("how do I add a filter?", "¿qué tengo pendiente hoy?") makes them one,
+  whatever action words follow, so "Hyper, when you can, add milk" goes to Chat too. When the model for commands has no key, the cleanup fallback, if one
   is set, fills commands in, as Settings says ("If this model fails, the language model's
   fallback answers").
 - A dictation that begins with "HyperMe" is said to Hyper, comma or not, as one that begins with
@@ -73,8 +76,11 @@ Not here: the tools a command calls on a connector
   `hyperme_core::commands::route::route`; never a second parser (#617).
 - A ticket whose words name a tracker that cannot take it ("in Linear" with Linear not connected,
   signed out or with tickets off) says so on a card and saves nothing; it never falls through to
-  a to-do or to another tracker. For that the router is offered `create_ticket` whenever the words
-  name a tracker, connected or not, and the plan refuses before anything else
+  a to-do or to another tracker. For that the router is offered `create_ticket` whenever no
+  tracker is ready, named or not, and the plan refuses before anything else. With none named and
+  none connected the card says "No tracker is connected" / "Connect GitHub or Linear in Settings →
+  Connectors" ([#869](https://github.com/AndresHG/hyperme/issues/869) amends 748's AC-4, which had
+  the router decide among the other rows: the to-do of the whole sentence)
   (`ticket::plan_said`). An account the mirror sync marked "sign in again" takes no ticket at all;
   the command path reads that mark from the account status store, never the Keychain
   ([#748](https://github.com/AndresHG/hyperme/issues/748)).
@@ -82,8 +88,13 @@ Not here: the tools a command calls on a connector
   rows included, so an older file keeps the rows of the build that wrote it. A file of
   29 November 2026 had a ticket row without the built-in ticket tool, so "create a ticket in
   Linear" became a to-do ([#869](https://github.com/AndresHG/hyperme/issues/869)). Parsing now
-  adds the shipped rows, words and tools to the file's own (`keywords::with_shipped`). A tool
-  is stopped with `commands.off`, never by editing a row.
+  adds the shipped rows, words and tools to the file's own (`keywords::with_shipped`), in memory:
+  the file is never rewritten, unlike spec 560's move of `[commands]`, so a person's own words
+  and rows stay as they wrote them and a later version's rows arrive the same way. The merge only
+  adds: a word or tool the shipped rows dropped since stays in an older file, and a shipped word
+  the person deleted comes back. A tool is stopped with `commands.off`, never by editing a row.
+  The tests start from the files v0.1.0, v0.2.0 and v0.3.0 shipped
+  (`crates/hyperme-core/tests/fixtures/config-v*.toml`).
 - A Chat answer is never a command's result. Chat's instructions already say "You cannot change
   anything: never say you did", and the model still claimed an action (#868). No prompt line
   is relied on: words that name an action are kept away from Chat.

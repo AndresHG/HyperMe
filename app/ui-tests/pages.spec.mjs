@@ -2253,6 +2253,8 @@ test('pill-ticket-not-connected', async ({ page }) => {
     ['GitHub is not connected', 'Connect it in Settings → Connectors → GitHub', null],
     ['Linear needs you to sign in again', 'Sign in again in Settings → Connectors → Linear', 'pill-ticket-sign-in.png'],
     ['Tickets are off for Linear', 'Sign in again in Settings → Connectors → Linear', null],
+    // #869: ticket words with no tracker connected or named.
+    ['No tracker is connected', 'Connect GitHub or Linear in Settings → Connectors', null],
   ];
   for (const [title, line, shot] of cards) {
     await page.evaluate((c) => window.__mockEmit('card', c), notice(title, line));
@@ -2278,6 +2280,10 @@ test('pill-command-not-done', async ({ page }) => {
     ['Commands have no key', 'Add one in Settings → AI models → Voice commands', 'pill-command-not-done.png'],
     ['Commands could not start', 'Check Settings → AI models → Voice commands', null],
     ['Not done', 'Took too long', null],
+    // A provider's own words stay in the steps (review B of PR 872); before the providers
+    // are built.
+    ['Not done', 'Why is on the Commands page in Home', null],
+    ['Commands have no keys', 'Add them in Settings → AI models', null],
   ];
   for (const [title, line, shot] of cards) {
     await page.evaluate((c) => window.__mockEmit('card', {

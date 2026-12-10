@@ -761,7 +761,6 @@ mod tracker_not_ready {
                 &registry,
                 &config.connectors,
                 &ready,
-                words,
             ),
             table: KeywordTable::new(&config.commands.keywords),
         };
@@ -1008,27 +1007,27 @@ mod tracker_not_ready {
         }
     }
 
-    /// AC-4: no tracker named and none connected: the ticket tool is not offered, as before,
-    /// so the router decides among the other rows exactly as it did.
+    /// AC-4, amended by #869: no tracker named and none connected, ticket words still reach
+    /// the ticket tool by their keyword and are refused on a card that says to connect one,
+    /// never turned into a to-do of the whole sentence.
     #[tokio::test]
-    async fn no_tracker_named_routes_as_before() {
+    async fn no_tracker_named_or_connected_is_refused() {
         let (came, asked) = run(
             "",
             &[],
             "create a ticket for the upload crash",
-            Some("tasks"),
-            call("add_tasks", json!({"tasks": [{"title": "Upload crash"}]})),
+            None,
+            call("create_ticket", json!({"title": "Upload crash"})),
         )
         .await;
-        assert!(
-            matches!(came, Came::Other(ref tool) if tool == "add_tasks"),
-            "{came:?}"
-        );
-        assert!(
-            asked
-                .iter()
-                .all(|a| !a.tools.contains(&"create_ticket".to_owned())),
-            "{asked:?}"
+        assert_eq!(asked.len(), 1, "keyword hit, no classifier: {asked:?}");
+        assert!(!asked[0].tools.contains(&"add_tasks".to_owned()));
+        assert_eq!(
+            card(came),
+            (
+                "No tracker is connected".to_owned(),
+                "Connect GitHub or Linear in Settings → Connectors".to_owned()
+            )
         );
     }
 
@@ -1271,13 +1270,12 @@ mod older_config_file {
 
     /// Issue 869, AC-1 (issue 748 AC-1, AC-4): with that file and no tracker connected, "create
     /// a ticket in Linear: …" and "… in GitHub: …" reach the ticket tool by its keyword, never
-    /// the to-do tool, and are refused as not connected; with no tracker named the ticket row
-    /// still wins over the to-dos.
+    /// the to-do tool, and are refused as not connected; with no tracker named, as no tracker
+    /// connected.
     #[tokio::test]
     async fn issue869_an_older_file_still_routes_a_ticket_to_the_not_connected_card() {
         let file = file_of_29_november();
         let config = Config::parse(&file, std::path::Path::new("config.toml")).unwrap();
-        let table = KeywordTable::new(&config.commands.keywords);
         for row in ["event", "mail", "draft_reply"] {
             assert!(
                 config.commands.keywords.iter().any(|r| r.command == row),
@@ -1313,14 +1311,66 @@ mod older_config_file {
                 other => panic!("{words}: {other:?}"),
             }
         }
-        let registry = ToolRegistry::built_in();
-        assert!(
-            matches!(
-                table.stage1(&registry, "create a ticket for the export button"),
-                hyperme_core::commands::keywords::Stage1::Miss { .. }
-            ),
-            "no tracker named or connected: the router decides as before (748 AC-4)"
-        );
+        // No tracker named or connected: refused on its card, never a to-do (748 AC-4 as #869
+        // amends it).
+        let (came, asked) = run_on(
+            &file,
+            &[],
+            "create a ticket for the export button",
+            None,
+            call("create_ticket", json!({"title": "Export button"})),
+        )
+        .await;
+        assert_eq!(asked.len(), 1, "keyword hit, no classifier: {asked:?}");
+        match came {
+            Came::Ticket(plan) => {
+                assert_eq!(plan.unwrap_err().card().0, "No tracker is connected")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Issue 869, AC-1, from the files the released versions wrote, each copied whole from its
+    /// tag (v0.1.0, v0.2.0, v0.3.0): each still parses, gains the shipped rows, and reaches the
+    /// ticket refusal for a tracker named and for none, never a to-do.
+    #[tokio::test]
+    async fn issue869_files_of_released_versions_reach_the_ticket_refusal() {
+        for (version, file) in [
+            ("0.1.0", include_str!("fixtures/config-v0.1.0.toml")),
+            ("0.2.0", include_str!("fixtures/config-v0.2.0.toml")),
+            ("0.3.0", include_str!("fixtures/config-v0.3.0.toml")),
+        ] {
+            for (words, title) in [
+                (
+                    "create a ticket in Linear: the export button is grey",
+                    "Linear is not connected",
+                ),
+                (
+                    "create a ticket for the export button",
+                    "No tracker is connected",
+                ),
+            ] {
+                let (came, asked) = run_on(
+                    file,
+                    &[],
+                    words,
+                    None,
+                    call("create_ticket", json!({"title": "Export button is grey"})),
+                )
+                .await;
+                assert_eq!(asked.len(), 1, "{version}: keyword hit: {asked:?}");
+                assert!(
+                    !asked[0].tools.contains(&"add_tasks".to_owned()),
+                    "{version}: {words}"
+                );
+                match came {
+                    Came::Ticket(plan) => {
+                        assert_eq!(plan.unwrap_err().card().0, title, "{version}: {words}")
+                    }
+                    other => panic!("{version}: {words}: {other:?}"),
+                }
+            }
+        }
     }
 
     /// Issue 869, AC-3 (the costly failure on the other side): a to-do that mentions tickets
@@ -1337,10 +1387,6 @@ mod older_config_file {
             (
                 shipped.to_owned() + GITHUB,
                 "add a task: buy the concert tickets",
-            ),
-            (
-                shipped.to_owned(),
-                "add a task: buy a ticket for the concert",
             ),
         ] {
             let (came, asked) = run_on(

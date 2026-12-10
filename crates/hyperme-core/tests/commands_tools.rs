@@ -714,6 +714,7 @@ fn issue868_words_that_name_an_action_are_told_from_a_question() {
         "create a ticket in Linear: the export button is grey",
         "put lunch with the team on my calendar",
         "apunta comprar leche",
+        "add what I said to my list",
     ] {
         assert!(table.acts_said(&registry, acts), "{acts:?}");
     }
@@ -723,21 +724,25 @@ fn issue868_words_that_name_an_action_are_told_from_a_question() {
         "¿qué tengo hoy?",
         "summarize the email from the bank",
         "tell me a joke",
+        // A question that only mentions an action word is still a question (review A of
+        // PR 872): a reading row opens it.
+        "¿qué tengo pendiente hoy?",
+        "how do I add a filter in Excel?",
+        "what's the bug in this?",
+        "which issues are open?",
     ] {
         assert!(!table.acts_said(&registry, asks), "{asks:?}");
     }
 }
 
 /// Issue 869, AC-2: a file's own keyword rows and words stay as written, and the shipped ones
-/// are added to them: a word the user added to the tasks row and a row of their own both still
-/// match, and the tasks row keeps every shipped word and tool.
+/// are added to them: a file whose tasks row has a word of the user's in place of a shipped one
+/// ("jot down" for "remind") matches both, a row of the user's own still matches, and the tasks
+/// row keeps every shipped word and tool.
 #[test]
 fn issue869_a_files_own_rows_stay_and_the_shipped_ones_are_added() {
-    let text = DEFAULT_CONFIG.replacen(
-        "words = [\n  \"remind\",",
-        "words = [\n  \"jot down\", \"remind\",",
-        1,
-    ) + "\n[[commands.keywords]]\ncommand = \"groceries\"\ndescription = \"the shopping list\"\n\
+    let text = DEFAULT_CONFIG.replacen("words = [\n  \"remind\",", "words = [\n  \"jot down\",", 1)
+        + "\n[[commands.keywords]]\ncommand = \"groceries\"\ndescription = \"the shopping list\"\n\
          words = [\"shopping list\"]\ntools = [\"add_tasks\"]\n";
     assert_ne!(
         text,
@@ -757,6 +762,7 @@ fn issue869_a_files_own_rows_stay_and_the_shipped_ones_are_added() {
     let registry = ToolRegistry::built_in();
     for (said, row) in [
         ("jot down call the bank", "tasks"),
+        ("remind me to call the bank", "tasks"),
         ("put eggs on the shopping list", "groceries"),
     ] {
         assert!(table.rows_said(said).contains(&row), "{said}");
@@ -765,4 +771,24 @@ fn issue869_a_files_own_rows_stay_and_the_shipped_ones_are_added() {
         table.stage1(&registry, "jot down call the bank"),
         Stage1::Hit { command, .. } if command == "tasks"
     ));
+}
+
+/// Issue 869 (review of PR 872): a file's row whose name has spaces around it is that row, as
+/// the config's own check reads it, so the shipped row joins it and the file still loads.
+#[test]
+fn issue869_a_row_named_with_spaces_is_still_that_row() {
+    let text = DEFAULT_CONFIG.replacen("command = \"tasks\"", "command = \" tasks \"", 1);
+    assert_ne!(
+        text, DEFAULT_CONFIG,
+        "the tasks row moved: update this test"
+    );
+    let config = hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+        .expect("the file still loads");
+    let tasks = config
+        .commands
+        .keywords
+        .iter()
+        .filter(|r| r.command.trim() == "tasks")
+        .count();
+    assert_eq!(tasks, 1);
 }

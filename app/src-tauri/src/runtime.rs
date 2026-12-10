@@ -418,7 +418,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         &dictionary,
         &config,
     );
-    lock(app).command_models = build_command_models(&config, &providers);
+    lock(app).command_models = build_command_models(
+        &config,
+        &crate::settings::provider_keychain(),
+        &providers.cleanup,
+    );
     let (switch, providers) = watch::channel(Arc::new(providers));
     let (timing, timing_on, traces) = {
         let shared = lock(app);
@@ -825,7 +829,11 @@ pub fn reload_providers(app: &AppHandle) -> Result<(), String> {
         store.set_labels(labels(&config));
         store.set_settings(TraceSettings::from_config(&config.history));
     }
-    lock(app).command_models = build_command_models(&config, &providers);
+    lock(app).command_models = build_command_models(
+        &config,
+        &crate::settings::provider_keychain(),
+        &providers.cleanup,
+    );
     switch.send_replace(Arc::new(providers));
     Ok(())
 }
@@ -2551,15 +2559,12 @@ pub fn command_models(app: &AppHandle) -> Result<Arc<any::CommandModels>, String
 /// missing, with no fallback to stand in), commands then say why (issue 868).
 fn build_command_models(
     config: &Config,
-    providers: &Providers<any::Speech, any::Cleanup>,
+    keys: &dyn hyperme_core::secrets::SecretStore,
+    cleanup: &any::Cleanup,
 ) -> Result<Arc<any::CommandModels>, String> {
-    any::command_models(
-        config,
-        &crate::settings::provider_keychain(),
-        &providers.cleanup,
-    )
-    .map(Arc::new)
-    .map_err(|error| crate::voice_commands::no_commands_model(error.kind))
+    any::command_models(config, keys, cleanup)
+        .map(Arc::new)
+        .map_err(|error| crate::voice_commands::no_commands_model(error.kind))
 }
 
 /// Holds `step` for a new card and shows it: the card carries the serial its answers need.
@@ -4379,6 +4384,43 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 868, AC-2: a Commands model with no key, and no fallback to stand in, leaves
+    /// commands saying so ("Commands have no key", where to add one), the reason the card
+    /// shows; with the fallback set, the models are built and it stands in.
+    #[test]
+    fn issue868_commands_with_no_key_say_why() {
+        use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+        let mut config = Config::default();
+        config.models.insert(
+            "commands".to_owned(),
+            hyperme_core::config::TaskModel {
+                provider: Some("anthropic".to_owned()),
+                model: Some("claude-haiku-5-5".to_owned()),
+                endpoint: None,
+                reasoning: None,
+            },
+        );
+        let keys = MemorySecretStore::default();
+        keys.set(config.key_account("groq"), "test-key").unwrap();
+        let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+        let Err(why) = build_command_models(&config, &keys, &cleanup) else {
+            panic!("no key and no fallback: nothing to run commands on");
+        };
+        assert_eq!(
+            why,
+            crate::voice_commands::no_commands_model(hyperme_core::traits::ErrorKind::Auth)
+        );
+
+        config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+            provider: "groq".to_owned(),
+            model: "openai/gpt-oss-120b".to_owned(),
+        });
+        let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+        let models =
+            build_command_models(&config, &keys, &cleanup).expect("the fallback stands in");
+        assert!(models.fields_by_fallback);
+    }
 
     /// #788 AC-6: the data folder follows the process's test-copy verdict, so a test copy never
     /// opens the owner's `HyperMe` folder and the installed app always does.

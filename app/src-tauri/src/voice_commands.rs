@@ -671,9 +671,7 @@ async fn typed_from(
     };
     let config = crate::runtime::config(app).ok();
     let (typed, end, outcome, error_kind) =
-        typed_outcome(place, typed_route(found), &mut said, || {
-            acts_in(config.as_deref(), text)
-        });
+        typed_outcome(config.as_deref(), place, found, &mut said, text);
     root.record("outcome", outcome);
     if let Some(kind) = error_kind {
         root.record("error_kind", kind);
@@ -685,38 +683,24 @@ async fn typed_from(
     typed
 }
 
-/// What typed text's router answer comes to (issue 868): what the caller gets, how its command
-/// ends here if it does, and its trace's outcome and error kind. A failure that is
-/// [`not_done`] (`acts`: the words name an action) adds why to `said`'s steps and becomes the
-/// "Not done" card ([`for_box`]).
+/// What the router's answer for `text` typed in `place` comes to (issue 868): what the caller
+/// gets, how its command ends here if it does, and its trace's outcome and error kind. A
+/// failure that is [`not_done`] (the words name an action by `config`'s keywords) adds why to
+/// `said`'s steps and becomes the card that says so ([`for_box`]).
 fn typed_outcome(
+    config: Option<&hyperme_core::config::Config>,
     place: TypedIn,
-    typed: Typed,
+    found: Result<Option<(Step, Option<CommandView>)>, Handed>,
     said: &mut Said,
-    acts: impl FnOnce() -> bool,
+    text: &str,
 ) -> (Typed, Option<End>, &'static str, Option<&'static str>) {
-    let not_done = not_done(place, &typed, acts);
+    let typed = typed_route(found);
+    let not_done = not_done(place, &typed, || acts_in(config, text));
     let (end, outcome, error_kind) = typed_end(&typed, place.fallback(), not_done);
     if let (true, Typed::Failed(message)) = (not_done, &typed) {
         said.steps.push(format!("{NOT_DONE}: {message}"));
     }
     (for_box(typed, not_done, said), end, outcome, error_kind)
-}
-
-/// What the box gets for `text` typed in the quick sheet whose router failed with `message` on
-/// words that name an action ([`for_box`]), for the ask box's tests.
-#[cfg(test)]
-pub(crate) fn typed_not_done(text: &str, message: &str) -> Typed {
-    let mut said = Said::of(&typed_command(text));
-    said.pid = None;
-    let config = hyperme_core::config::Config::default();
-    typed_outcome(
-        TypedIn::Sheet,
-        Typed::Failed(message.to_owned()),
-        &mut said,
-        || acts_in(Some(&config), text),
-    )
-    .0
 }
 
 /// Whether typed text whose router failed says so on a card instead of going to Chat (issue
@@ -743,7 +727,7 @@ fn for_box(typed: Typed, not_done: bool, said: &Said) -> Typed {
     match typed {
         Typed::Failed(message) if not_done => {
             let (title, line) = reason_card(&message);
-            let (step, card) = notice_for(Some(said), title, &line);
+            let (step, card) = notice_for(Some(said), title, line);
             Typed::Card(Box::new(step), Some(card))
         }
         other => other,
@@ -874,19 +858,44 @@ pub fn no_commands_model(kind: ErrorKind) -> String {
 }
 
 /// The card's title and line for a typed command that failed with `message`: a reason of
-/// [`no_commands_model`] as its own title and line, any other failure (the deadline, the
-/// provider's) under "Not done".
-fn reason_card(message: &str) -> (&'static str, String) {
-    [NO_KEY, NOT_SET_UP]
+/// [`no_commands_model`] as its own title and line, the deadline as "Took too long", the
+/// providers not built yet as theirs, and any other failure (a provider's own words, which may
+/// be long or name its account) as a fixed line: the words are in the command's steps on the
+/// Commands page (review B of PR 872). Each line fits a card's one unwrapped line.
+fn reason_card(message: &str) -> (&'static str, &'static str) {
+    if let Some((title, line)) = [NO_KEY, NOT_SET_UP]
         .into_iter()
         .find(|&reason| one_line(reason) == message)
-        .map_or((NOT_DONE, message.to_owned()), |(title, line)| {
-            (title, line.to_owned())
-        })
+    {
+        return (title, line);
+    }
+    match message {
+        TOO_LONG => (NOT_DONE, TOO_LONG),
+        NO_PROVIDERS => NO_PROVIDERS_CARD,
+        _ => (NOT_DONE, ELSEWHERE),
+    }
 }
+
+/// [`NO_PROVIDERS`] on a card.
+const NO_PROVIDERS_CARD: (&str, &str) =
+    ("Commands have no keys", "Add them in Settings → AI models");
+
+/// The line of a "Not done" card for a failure whose own words stay in its steps.
+const ELSEWHERE: &str = "Why is on the Commands page in Home";
 
 /// The title of the card a typed command that could not run shows (issue 868).
 const NOT_DONE: &str = "Not done";
+
+/// How a command's fields were read, for its steps: by the fallback when it answered, after a
+/// failure (`by_fallback`) or standing in for a Commands model that could not be built
+/// (`stand_in`, issue 868); otherwise by the Commands model, after the keywords when `keyed`.
+fn read_by(keyed: bool, by_fallback: bool, stand_in: bool) -> &'static str {
+    match (keyed, by_fallback || stand_in) {
+        (_, true) => "Read by the fallback model",
+        (true, false) => "Read by its keywords and the Commands model",
+        (false, false) => "Read by the Commands model",
+    }
+}
 
 enum Handed {
     Question,
@@ -945,7 +954,7 @@ async fn work_out_in(
         .map_err(|e| e.to_string())?
     };
     let connectors = connectors?;
-    let registry = command_tools(&connectors, &config, &ready, in_mail, &command.text);
+    let registry = command_tools(&connectors, &config, &ready, in_mail);
     let registry = if mail_only {
         crate::mail_summary::mail_only(registry)
     } else {
@@ -1033,12 +1042,7 @@ async fn work_out_in(
             by_fallback,
         } => {
             // Issue 868: the fallback may stand in for a Commands model with no key.
-            let by_fallback = by_fallback || models.fields_by_fallback;
-            let how = match (tasks_row || sure, by_fallback) {
-                (_, true) => "Read by the fallback model",
-                (true, false) => "Read by its keywords and the Commands model",
-                (false, false) => "Read by the Commands model",
-            };
+            let how = read_by(tasks_row || sure, by_fallback, models.fields_by_fallback);
             *said = said.clone().called(&call, how);
             let said = said.clone();
             match call.tool.name.as_str() {
@@ -1169,7 +1173,7 @@ fn ready_connectors(
 }
 
 /// The tools offered to the router (R-27, spec 232 R-24): tickets on the accounts in `ready`
-/// (and, for #748, when `words` name a tracker none of them is), the mail tools (spec 381; a
+/// (or, with none ready, to be refused on a card: #748, #869), the mail tools (spec 381; a
 /// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
 /// events; those switched off in Settings never.
 fn command_tools(
@@ -1177,11 +1181,10 @@ fn command_tools(
     config: &hyperme_core::config::Config,
     ready: &hyperme_core::config::Connectors,
     in_mail: Option<&crate::mail_summary::InMail>,
-    words: &str,
 ) -> ToolRegistry {
     crate::mail_summary::with_tools(
         ToolRegistry::built_in()
-            .with_tickets_said(connectors, &config.connectors, ready, words)
+            .with_tickets_said(connectors, &config.connectors, ready)
             .with_events(connectors, &config.connectors),
         in_mail,
     )
@@ -2299,21 +2302,6 @@ mod tests {
         assert!(!not_done(TypedIn::Sheet, &card, unasked));
     }
 
-    /// Issue 868, AC-3: a failure shown as not done ends failed with its row (the deadline as
-    /// took too long), and its trace keeps the kind; it is no longer `chat`.
-    #[test]
-    fn issue868_a_not_done_failure_ends_with_its_row() {
-        let sheet = TypedIn::Sheet.fallback();
-        let failed = typed_end(
-            &Typed::Failed(no_commands_model(ErrorKind::Auth)),
-            sheet,
-            true,
-        );
-        assert_eq!(failed, (Some(End::Failed), "failed", Some("router")));
-        let late = typed_end(&Typed::Failed(TOO_LONG.into()), sheet, true);
-        assert_eq!(late, (Some(End::TooLong), "failed", Some("deadline")));
-    }
-
     /// Issue 868, AC-1 to AC-3, as the quick sheet's typed path decides with the shipped
     /// keywords: "add buy oat milk to my list" whose router failed (no key for the model for
     /// commands) is a "Not done" card with its row and the reason in its steps; a question whose
@@ -2323,18 +2311,14 @@ mod tests {
     fn issue868_the_typed_path_shows_not_done_for_an_action_and_chat_for_a_question() {
         let config = hyperme_core::config::Config::default();
         let why = no_commands_model(ErrorKind::Auth);
-        let run = |text: &str, config: Option<&hyperme_core::config::Config>| {
+        let run = |text: &str, config: Option<&hyperme_core::config::Config>, why: &str| {
             let mut said = Said::of(&typed_command(text));
-            let out = typed_outcome(
-                TypedIn::Sheet,
-                Typed::Failed(why.clone()),
-                &mut said,
-                || acts_in(config, text),
-            );
+            let found = Err(Handed::Failed(why.to_owned()));
+            let out = typed_outcome(config, TypedIn::Sheet, found, &mut said, text);
             (out, said.steps)
         };
         let ((typed, end, outcome, kind), steps) =
-            run("add buy oat milk to my list", Some(&config));
+            run("add buy oat milk to my list", Some(&config), &why);
         assert!(matches!(
             &typed,
             Typed::Card(_, Some(view)) if view.title == "Commands have no key"
@@ -2346,19 +2330,42 @@ mod tests {
         );
         assert_eq!(steps, [format!("Not done: {why}")]);
 
-        let ((typed, end, outcome, kind), steps) = run("can you explain X?", Some(&config));
-        assert!(
-            matches!(typed, Typed::Failed(_)),
-            "Chat answers it in the box"
+        // The deadline on an action: took too long, with its row.
+        let ((typed, end, outcome, kind), _) =
+            run("remind me to call the bank", Some(&config), TOO_LONG);
+        assert!(matches!(&typed, Typed::Card(_, Some(view)) if view.title == "Not done"));
+        assert_eq!(
+            (end, outcome, kind),
+            (Some(End::TooLong), "failed", Some("deadline"))
         );
-        assert_eq!((end, outcome, kind), (None, "chat", Some("router")));
-        assert!(steps.is_empty());
 
-        let ((typed, ..), _) = run("can you explain X?", None);
+        // Questions, even with an action word in them, still go to Chat with no row (issue 722).
+        for question in ["can you explain X?", "how do I add a filter in Excel?"] {
+            let ((typed, end, outcome, kind), steps) = run(question, Some(&config), &why);
+            assert!(
+                matches!(typed, Typed::Failed(_)),
+                "Chat answers {question:?} in the box"
+            );
+            assert_eq!((end, outcome, kind), (None, "chat", Some("router")));
+            assert!(steps.is_empty());
+        }
+
+        let ((typed, ..), _) = run("can you explain X?", None, &why);
         assert!(
             matches!(typed, Typed::Card(..)),
             "no config: never handed to Chat"
         );
+
+        // A router that worked keeps its way.
+        let mut said = Said::of(&typed_command("what is on today?"));
+        let (typed, end, ..) = typed_outcome(
+            Some(&config),
+            TypedIn::Sheet,
+            Err(Handed::Question),
+            &mut said,
+            "what is on today?",
+        );
+        assert!(matches!(typed, Typed::Chat) && end.is_none());
     }
 
     /// Issue 868, AC-2: the box gets a card that says why commands could not run and where to
@@ -2398,9 +2405,27 @@ mod tests {
                 vec!["Check Settings → AI models → Voice commands".to_owned()]
             )
         );
-        for other in [TOO_LONG, "Groq: offline"] {
-            assert_eq!(card(other), ("Not done".to_owned(), vec![other.to_owned()]));
-        }
+        assert_eq!(
+            card(TOO_LONG),
+            ("Not done".to_owned(), vec![TOO_LONG.to_owned()])
+        );
+        // A provider's own words, which may be long raw text, never reach the card's one line:
+        // they stay in the steps (review B of PR 872).
+        let raw = "groq: HTTP 429 Too Many Requests: {\"error\":{\"message\":\"Rate limit\"}}";
+        assert_eq!(
+            card(raw),
+            (
+                "Not done".to_owned(),
+                vec!["Why is on the Commands page in Home".to_owned()]
+            )
+        );
+        assert_eq!(
+            card(NO_PROVIDERS),
+            (
+                "Commands have no keys".to_owned(),
+                vec!["Add them in Settings → AI models".to_owned()]
+            )
+        );
         assert!(matches!(
             for_box(Typed::Failed(no_key.clone()), false, &typed_said),
             Typed::Failed(m) if m == no_key
@@ -2409,6 +2434,19 @@ mod tests {
             for_box(Typed::Chat, true, &typed_said),
             Typed::Chat
         ));
+    }
+
+    /// Issue 868, AC-1: a command whose fields the fallback read, standing in for a Commands
+    /// model that could not be built, says so in its steps, as one read after a failure does.
+    #[test]
+    fn issue868_fields_read_by_the_stand_in_say_so() {
+        assert_eq!(read_by(true, false, true), "Read by the fallback model");
+        assert_eq!(read_by(false, true, false), "Read by the fallback model");
+        assert_eq!(
+            read_by(true, false, false),
+            "Read by its keywords and the Commands model"
+        );
+        assert_eq!(read_by(false, false, false), "Read by the Commands model");
     }
 
     /// R-23: typed text is a command said after the name with no dictation behind it: no
@@ -3453,7 +3491,7 @@ mod tests {
                 .unwrap();
         let registry =
             hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
-        let tools = command_tools(&registry, &config, &config.connectors, None, "");
+        let tools = command_tools(&registry, &config, &config.connectors, None);
         let names: Vec<String> = tools.tools().iter().map(|t| t.name.clone()).collect();
         assert!(names.iter().any(|n| n == CREATE_EVENT), "{names:?}");
         assert!(!names.iter().any(|n| n == "google__create_event"));

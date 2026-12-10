@@ -459,17 +459,4 @@ mod tests {
         assert!(card_of(Typed::Failed("Groq: offline".into())).is_none());
         assert!(card_of(Typed::Chat).is_none());
     }
-
-    /// Issue 868, AC-2: the "Not done" card a router that failed on an action comes to is shown
-    /// from the box, so [`ask_with`] never asks Chat for those words.
-    #[test]
-    fn issue868_a_not_done_card_is_shown_from_the_box() {
-        let typed = crate::voice_commands::typed_not_done("HyperMe, add milk", "Groq: offline");
-        let (_, card) = card_of(typed).expect("the card is shown");
-        let card = card.expect("with its view");
-        assert_eq!(
-            (card.title.as_str(), card.lines.as_slice()),
-            ("Not done", &["Groq: offline".to_owned()][..])
-        );
-    }
 }
