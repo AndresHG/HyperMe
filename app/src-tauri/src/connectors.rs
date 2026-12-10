@@ -1402,6 +1402,17 @@ mod tests {
         }
     }
 
+    /// #788 AC-6: this process's connector keychain follows its test-copy verdict.
+    #[test]
+    fn the_connector_keychain_follows_the_test_copy_verdict() {
+        {
+            let _forced = crate::install::forced::test_copy(true);
+            assert_eq!(connector_keychain().service(), "ai.hyperme.connector.dev");
+        }
+        let _forced = crate::install::forced::test_copy(false);
+        assert_eq!(connector_keychain().service(), "ai.hyperme.connector");
+    }
+
     /// Security review of PR 517: a test copy never names the installed app's connector
     /// keychain service, so it cannot rewrite the owner's shared item; the installed app keeps
     /// its service. Every connector keychain in the app goes through `connector_keychain`.

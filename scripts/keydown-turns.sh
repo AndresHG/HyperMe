@@ -75,7 +75,7 @@ admit() {
   # in a test place could exec the installed binary by its own path, which then judges itself
   # installed; and one behind a program's first bytes still runs, as exec gives ENOEXEC and env
   # hands it to /bin/sh. A compiled launcher that execs the installed binary cannot be told apart
-  # by any check here: only the app can refuse it (#788).
+  # by any check here: only the app can refuse it (#820).
   command -v file >/dev/null 2>&1 || return 1
   kind=$(file -b -- "$resolved" 2>/dev/null) || return 1
   case "$(uname -s):$kind" in

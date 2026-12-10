@@ -1146,6 +1146,20 @@ pub fn app_restart(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// #788 AC-6: this process's provider keychain follows its test-copy verdict: read-only in a
+    /// test copy, writable in the installed app, on the app's own service either way.
+    #[test]
+    fn the_provider_keychain_follows_the_test_copy_verdict() {
+        {
+            let _forced = crate::install::forced::test_copy(true);
+            assert!(super::provider_keychain().is_read_only());
+        }
+        let _forced = crate::install::forced::test_copy(false);
+        let store = super::provider_keychain();
+        assert!(!store.is_read_only());
+        assert_eq!(store.service(), "HyperMe");
+    }
+
     /// Spec 560 (R-51, R-11c): the Commands row sets a level in `[models.commands]`, and
     /// "Provider default" (empty) leaves no level there, so none is sent.
     #[test]

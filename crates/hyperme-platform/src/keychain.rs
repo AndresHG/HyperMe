@@ -132,6 +132,12 @@ impl KeychainStore {
         self.read_only
     }
 
+    /// The keychain service this store reads and writes (the app's tests check a test copy
+    /// never names the installed app's, #788).
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
     fn refuse_if_read_only(&self) -> Result<(), SecretError> {
         if self.read_only {
             return Err(SecretError(READ_ONLY.to_owned()));

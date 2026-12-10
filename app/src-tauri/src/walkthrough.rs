@@ -53,16 +53,24 @@ pub fn open_if_needed(app: &AppHandle) -> bool {
     if std::env::var_os("HYPERME_NO_WALKTHROUGH").is_some() {
         return false;
     }
-    let step = onboarding::launch_step(
+    let step = launch_step_at_start(
         resume_step(app),
         onboarding::should_open(&at_launch(app)),
-        crate::install::running_test_copy(),
         std::env::var_os("HYPERME_WALKTHROUGH").is_some(),
     );
     if let Some(step) = step {
         open(app, step);
     }
     step.is_some()
+}
+
+/// The screen the walkthrough opens on at launch, if any, for this process's test-copy verdict.
+fn launch_step_at_start(
+    resume: Option<onboarding::Step>,
+    needed: bool,
+    asked: bool,
+) -> Option<onboarding::Step> {
+    onboarding::launch_step(resume, needed, crate::install::running_test_copy(), asked)
 }
 
 /// The app was opened again while running: the walkthrough while setup is unfinished, on the
@@ -412,5 +420,29 @@ pub fn onboarding_done(app: AppHandle) {
     forget_step(&app);
     if let Some(window) = app.get_webview_window(WALKTHROUGH) {
         let _ = window.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #788 AC-6: at launch the walkthrough follows the process's test-copy verdict: a test copy
+    /// opens it only when asked, the installed app opens it when setup is unfinished.
+    #[test]
+    fn the_walkthrough_at_launch_follows_the_test_copy_verdict() {
+        {
+            let _forced = crate::install::forced::test_copy(true);
+            assert_eq!(launch_step_at_start(None, true, false), None);
+            assert_eq!(
+                launch_step_at_start(None, true, true),
+                Some(onboarding::Step::Welcome)
+            );
+        }
+        let _forced = crate::install::forced::test_copy(false);
+        assert_eq!(
+            launch_step_at_start(None, true, false),
+            Some(onboarding::Step::Welcome)
+        );
     }
 }
