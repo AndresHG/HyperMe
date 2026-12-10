@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests scripts/ci-gate.sh, the decision of the `CI gate` job (issue 672, AC-4; issue 678, AC-6;
-# issue 708, AC-4).
+# issue 708, AC-4; issue 721, AC-4).
 # The costly mistake is a gate that passes although a job failed, was cancelled or never ran.
 #
 #   sh scripts/test-ci-gate.sh
@@ -10,8 +10,9 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 failures=0
 
 # needs <plan> <code> <mac> <swift> <lint> <scripts> <pages> <rust-linux> <rust-macos> <swift-macos>
+# The plan's rust_mac answer is $RUST_MAC, `true` unless a case sets it (issue 721).
 needs() {
-  printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s"}},' "$1" "$2" "$3" "$4"
+  printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s","rust_mac":"%s"}},' "$1" "$2" "$3" "$4" "${RUST_MAC-true}"
   printf '"lint-workflows":{"result":"%s"},"scripts":{"result":"%s"},"pages":{"result":"%s"},' "$5" "$6" "$7"
   printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"}}' "$8" "$9" "${10}"
 }
@@ -74,8 +75,30 @@ expect fail "code, nothing for Swift, Mac Rust failed" success true true false s
 expect fail "plan passed without an answer on Swift" success true true "" success success success success success skipped
 expect fail "a Swift answer that is not true or false" success true true yes success success success success success success
 
+# Issue 721, AC-4: on master, the Rust Mac job runs only when the merged pull request's run did
+# not already pass it on the same content.
+expect_rust() {
+  want=$1 name=$2 answer=$3
+  shift 3
+  if RUST_MAC=$answer NEEDS=$(RUST_MAC=$answer needs "$@") sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$want" ] || { echo "FAIL: $name: expected $want, got $got" >&2; failures=$((failures + 1)); }
+}
+expect_rust pass "already passed: Rust Mac skipped" false success true true true success success success success skipped success
+expect_rust pass "already passed: both Mac jobs skipped" false success true true false success success success success skipped skipped
+expect_rust pass "documentation: rust_mac true, Rust Mac skipped" true success false true true success skipped skipped skipped skipped skipped
+expect_rust pass "no Mac: rust_mac true, Rust Mac skipped" true success true false true success success success success skipped skipped
+expect_rust fail "already passed, but Rust Mac ran and passed" false success true true true success success success success success success
+expect_rust fail "already passed, but Rust Mac ran and failed" false success true true true success success success success failure success
+expect_rust fail "needed, but Rust Mac skipped" true success true true true success success success success skipped success
+expect_rust fail "needed and Rust Mac failed" true success true true true success success success success failure success
+expect_rust fail "needed and Rust Mac cancelled" true success true true true success success success success cancelled success
+expect_rust fail "already passed, Linux Rust failed" false success true true true success success success failure skipped success
+expect_rust fail "already passed, the Swift job failed" false success true true true success success success success skipped failure
+expect_rust fail "no answer on rust_mac" "" success true true true success success success success success success
+expect_rust fail "rust_mac is not true or false" yes success true true true success success success success success success
+
 # A job missing from the list the gate waits for.
-if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
+if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true","rust_mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
   sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
   echo "FAIL: a job missing from needs: expected fail, got pass" >&2
   failures=$((failures + 1))

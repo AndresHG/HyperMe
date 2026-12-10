@@ -122,7 +122,8 @@ check_climb "a .. path" fail 'let u = URL(fileURLWithPath: #filePath).appendingP
 check_climb "a bare .. component" fail 'let u = base.appendingPathComponent("..")'
 
 # AC-2 and AC-3: the plan answers `swift` from the classifier on a pull request's merge commit,
-# and `true` on every other run; the Swift job runs only on `true`.
+# `true` on manual runs, and on a push to master what scripts/ci-master-mac.sh says (issue 721,
+# tested in scripts/test-ci-master-mac.sh); the Swift job runs only on `true`.
 plan=$(awk '/^  plan:/ { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$workflow")
 swift_job=$(awk '/^  swift-macos:/ { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$workflow")
 # shellcheck disable=SC2016  # the workflow's own text, not shell

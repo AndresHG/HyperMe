@@ -50,12 +50,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
       - run: sh scripts/test-signing.sh
       - run: sh rig/probe/test-guard.sh
       - run: sh scripts/test-ci-docs-only.sh
       - run: sh scripts/test-ci-gate.sh
       - run: sh scripts/test-ci-swift.sh
+      - run: sh scripts/test-ci-master-mac.sh
       - run: sh scripts/test-ci-quarantine.sh
       - run: bash scripts/test-clean-builds.sh
       - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
@@ -124,7 +125,12 @@ jobs:
   #
   #   swift: `false` only when no changed path can affect the native bubble's Swift package
   #   (scripts/ci-swift.sh), so its Mac job is skipped (issue 708). Read from the same merge
-  #   commit; pushes to master and manual runs always run it.
+  #   commit. Manual runs always run it; pushes to master, see rust_mac.
+  #
+  #   rust_mac: `false` only on a push to master whose exact content the merged pull request's
+  #   own run already passed the Rust Mac job on (scripts/ci-master-mac.sh, issue 721, card
+  #   800); the same lookup answers `swift` for such a push. Each pull request run records the
+  #   tree it tests for that lookup. Every other run answers `true`.
   #
   #   mac: macOS is the first platform, so it runs on every pull request once the repository is
   #   public (standard runners are free for public repositories). While it is private, macOS
@@ -134,10 +140,15 @@ jobs:
     name: Plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # actions: read lets a push to master look up the pull request runs that checked its content.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       mac: ${{ steps.mac.outputs.mac }}
       code: ${{ steps.code.outputs.code }}
       swift: ${{ steps.code.outputs.swift }}
+      rust_mac: ${{ steps.code.outputs.rust_mac }}
       playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -147,16 +158,26 @@ jobs:
       - id: code
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           code=true
           swift=true
+          rust_mac=true
           # Two parents: the base branch first, the pull request's head second.
           if [ "$EVENT" = "pull_request" ] && git rev-parse --verify --quiet 'HEAD^2' > /dev/null; then
             git diff --name-only --no-renames 'HEAD^1' HEAD > "$RUNNER_TEMP/changed"
             echo "Changed paths:"; cat "$RUNNER_TEMP/changed"
             code=$(sh scripts/ci-docs-only.sh < "$RUNNER_TEMP/changed")
             swift=$(sh scripts/ci-swift.sh < "$RUNNER_TEMP/changed")
+          elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/master ]; then
+            # A Mac job that passed on exactly this content in the merged pull request's own run
+            # is not run again (issue 721); the script answers `true true` when unsure.
+            read -r rust_mac swift <<EOF
+          $(TREE=$(git rev-parse 'HEAD^{tree}') HEAD2=$(git rev-parse --verify --quiet 'HEAD^2' || true) sh scripts/ci-master-mac.sh)
+          EOF
           fi
           case "$code" in
             true | false) ;;
@@ -166,8 +187,25 @@ jobs:
             true | false) ;;
             *) echo "scripts/ci-swift.sh printed '$swift'" >&2; exit 1 ;;
           esac
+          case "$rust_mac" in
+            true | false) ;;
+            *) echo "scripts/ci-master-mac.sh printed '$rust_mac'" >&2; exit 1 ;;
+          esac
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "swift=$swift" | tee -a "$GITHUB_OUTPUT"
+          echo "rust_mac=$rust_mac" | tee -a "$GITHUB_OUTPUT"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" | tee -a "$GITHUB_OUTPUT"
+
+      # What a push to master looks up (scripts/ci-master-mac.sh): the content this run tests.
+      - name: Record the tree this run tests (issue 721)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.code.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree
+          retention-days: 14
+          if-no-files-found: error
 
       # The Rust jobs check the quarantine list, but a documentation-only pull request skips them;
       # an expired or malformed entry fails the plan instead, and the CI gate with it (issue 732).
@@ -316,7 +354,7 @@ jobs:
   rust-macos:
     name: Rust (macOS)
     needs: plan
-    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.rust_mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
