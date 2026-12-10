@@ -7,6 +7,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd -P)
 failures=0
+# case_end <name> <failures before>: the case's TAP line, so a CI record shows which cases ran.
+case_end() { if [ "$failures" = "$2" ]; then echo "ok $1"; else echo "not ok $1"; fi; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -26,12 +28,17 @@ check() {
   done
   got=0
   out=$(cd "$root" && sh "$here/ci-build-reads.sh" "$work/target" "$work/start" 2>&1) || got=$?
+  # One TAP line per case, so a CI record shows which cases ran (on the Mac, the 816 ones).
   if [ "$got" != "$want" ]; then
     echo "FAIL: $name: exit $got, expected $want: $out" >&2
     failures=$((failures + 1))
+    echo "not ok $name"
   elif [ -n "$words" ] && ! printf '%s' "$out" | grep -qF -- "$words"; then
     echo "FAIL: $name: expected '$words' in: $out" >&2
     failures=$((failures + 1))
+    echo "not ok $name"
+  else
+    echo "ok $name"
   fi
 }
 
@@ -85,23 +92,29 @@ check "an absolute path to nothing is skipped (711, review 5)" 0 "" \
 # Run from another folder than cargo's, the relative paths name nothing: it fails.
 rm -rf "$work/target" && mkdir -p "$work/target/debug/deps"
 printf '%s\n' "$t: crates/hyperme-core/src/lib.rs docs/PRD.md" > "$work/target/debug/deps/x.d"
+before=$failures
 if out=$(cd "$root/crates" && sh "$here/ci-build-reads.sh" "$work/target" "$work/start" 2>&1); then
   echo "FAIL: run from the wrong folder, it passes: $out" >&2
   failures=$((failures + 1))
 fi
+case_end "run from the wrong folder, it fails (711)" "$before"
 # A .d file restored from another run's cache is older than the job: not this build.
 rm -rf "$work/target" && mkdir -p "$work/target/debug/deps"
 printf '%s\n' "$t: docs/PRD.md" > "$work/target/debug/deps/old.d"
 printf '%s\n' "$t: crates/hyperme-core/src/lib.rs" > "$work/target/debug/deps/new.d"
 touch -t 202501010000 "$work/target/debug/deps/old.d"
+before=$failures
 out=$(cd "$root" && sh "$here/ci-build-reads.sh" "$work/target" "$work/start" 2>&1) \
   || { echo "FAIL: an old .d file from a cache was read: $out" >&2; failures=$((failures + 1)); }
+case_end "an old .d file from a cache is not read (711)" "$before"
 # No .d file at all: the check saw no build, which fails rather than passing on nothing.
 rm -rf "$work/target" && mkdir -p "$work/target"
+before=$failures
 if out=$(cd "$root" && sh "$here/ci-build-reads.sh" "$work/target" "$work/start" 2>&1); then
   echo "FAIL: no .d file passes: $out" >&2
   failures=$((failures + 1))
 fi
+case_end "no .d file at all fails (711)" "$before"
 
 # Links (the verifier and the reviewer of PR 802): a link at a documentation path can be
 # repointed by a documentation-only change, so any link git keeps at such a path fails, read or
@@ -119,6 +132,7 @@ linked() {
   (cd "$fake" && git init -q && eval "$5" && { git add -A 2> /dev/null || :; })
   printf '%s\n' "$fake/target/debug/deps/x.d: $4" > "$fake/target/debug/deps/x.d"
   got=0
+  before=$failures
   out=$(cd "$fake" && sh scripts/ci-build-reads.sh target "$work/start" 2>&1) || got=$?
   if [ "$got" != "$2" ]; then
     echo "FAIL: $1: exit $got, expected $2: $out" >&2
@@ -127,6 +141,7 @@ linked() {
     echo "FAIL: $1: expected '$3' in: $out" >&2
     failures=$((failures + 1))
   fi
+  case_end "$1" "$before"
 }
 linked "a link under docs/ to a code file, read by the build, fails (711, verifier)" 1 \
   "docs/link.md" "crates/x/src/lib.rs docs/link.md" \
@@ -156,6 +171,7 @@ linked "a folder that is not a git repository fails: its links cannot be listed 
 # their last step, so every compile of the job is seen; the Mac job checks spikes/flowbench too.
 ci="$root/.github/workflows/ci.yml"
 for job in rust-linux rust-macos; do
+  before=$failures
   steps=$(awk -v job="  $job:" '$0 == job { on = 1; next } on && /^  [a-z#][a-z-]*/ && !/^  #/ { exit } on' "$ci")
   # shellcheck disable=SC2016  # the dollar signs are the workflow's
   mark=$(printf '%s\n' "$steps" | grep -n 'touch "$RUNNER_TEMP/build-start"' | cut -d: -f1 | head -1)
@@ -178,11 +194,14 @@ for job in rust-linux rust-macos; do
       echo "FAIL: $job lets the build-reads check fail quietly: $last" >&2
       failures=$((failures + 1)) ;;
   esac
+  case_end "$job runs the build-reads check last, from the build's start (711)" "$before"
 done
+before=$failures
 macos=$(awk '$0 == "  rust-macos:" { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$ci")
 # shellcheck disable=SC2016  # the dollar signs are the workflow's
 printf '%s\n' "$macos" | grep -qF 'cd spikes/flowbench && sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"' \
   || { echo "FAIL: rust-macos does not check what spikes/flowbench's build read" >&2; failures=$((failures + 1)); }
+case_end "rust-macos checks what spikes/flowbench's build read (711)" "$before"
 
 if [ "$failures" -gt 0 ]; then
   echo "ci-build-reads: $failures failed" >&2

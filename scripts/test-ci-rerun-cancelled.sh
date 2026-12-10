@@ -17,6 +17,14 @@ fail() {
   echo "FAIL: $1" >&2
   failures=$((failures + 1))
 }
+# case_end <name> <failures before>: the case's TAP line, so a CI record shows which cases ran.
+case_end() { if [ "$failures" = "$2" ]; then echo "ok $1"; else echo "not ok $1"; fi; }
+# need <name> <shell condition>: one check of the workflow's text, as a case of its own.
+need() {
+  before=$failures
+  eval "$2" || fail "rerun-cancelled.yml: $1"
+  case_end "the workflow: $1" "$before"
+}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -98,12 +106,14 @@ answer() {
 reruns() { if [ -f "$api/reruns" ]; then cat "$api/reruns"; fi; }
 # expect <exit> <re-run arguments, or empty> <name> [text the output must hold]
 expect() {
+  before=$failures
   [ "$status" = "$1" ] || fail "$3: expected exit $1, got $status ($(cat "$out"))"
   got=$(reruns)
   [ "$got" = "$2" ] || fail "$3: expected re-run '$2', got '$got'"
   if [ -n "${4:-}" ] && ! grep -qF -- "$4" "$out"; then
     fail "$3: the output does not say '$4' ($(cat "$out"))"
   fi
+  case_end "$3" "$before"
 }
 
 # T-2 AC-7: a Mac job cancelled before a runner took it, in a first attempt, is re-run once.
@@ -127,7 +137,9 @@ job "Native bubble (Swift, macOS)" cancelled "" 0 macos-latest
 job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 902 2
 answer 902
 expect 1 "" "a second cancel" "Native bubble (Swift, macOS)"
+before=$failures
 grep -qF "stays red" "$out" || fail "a second cancel: the output does not say the run stays red"
+case_end "a second cancel says the run stays red" "$before"
 
 # T-2 AC-7: a Mac job a runner took, then cancelled, is not this script's to re-run.
 fresh; run 903 1; newest 903; green_rest
@@ -187,7 +199,9 @@ newest 917 "$(printf '%s' "$hostile" | jq -sRr @uri)"; green_rest
 job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 917 1
 answer 917
 expect 0 "917 --failed --repo owner/name" "a branch name holding commands"
-[ ! -e "$work/p1" ] && [ ! -e "$work/p2" ] || fail "a branch name holding commands: a command in it ran"
+before=$failures
+{ [ ! -e "$work/p1" ] && [ ! -e "$work/p2" ]; } || fail "a branch name holding commands: a command in it ran"
+case_end "a branch name holding commands runs none of them" "$before"
 
 # T-2 AC-7: only runs of this repository's own CI are re-run.
 fresh; run 918 1 completed .github/workflows/ci.yml feature/one someone/fork; newest 918; green_rest
@@ -222,6 +236,22 @@ job 'ok\nunrun\tRust (macOS)' success "GitHub Actions 6" 3 ubuntu-latest
 job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 924 1
 answer 924
 expect 0 "" "a job name with a line break in it"
+
+# T-2 AC-7: only a cancel is re-run: a Mac job that failed with no runner and no step is a
+# failure, never re-run (the verifier of PR 876, R7).
+fresh; run 925 1; newest 925; green_rest
+job "Rust (macOS)" failure "" 0 macos-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 925 1
+answer 925
+expect 0 "" "a Mac job that failed with no runner"
+
+# T-2 AC-7: the gate is excused only when it failed: a gate cancelled on its runner stops the
+# re-run (the verifier of PR 876, R6).
+fresh; run 926 1; newest 926; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest
+job "CI gate" cancelled "GitHub Actions 5" 2 ubuntu-latest; jobs 926 1
+answer 926
+expect 0 "" "a gate cancelled on its runner" "CI gate"
 
 # T-2 AC-7: nothing cancelled, nothing re-run.
 fresh; run 910 1; newest 910; green_rest
@@ -262,24 +292,28 @@ expect 2 "" "no repository"
 # default branch's script, and is started by CI or by hand.
 if [ ! -f "$workflow" ]; then
   fail "rerun-cancelled.yml is missing"
+  echo "not ok the workflow exists"
 else
+  # shellcheck disable=SC2034 # read by the conditions need evaluates
   perms=$(awk '/^permissions:/{p=1; next} p && /^[^ ]/{p=0} p' "$workflow")
+  # shellcheck disable=SC2034 # read by the conditions need evaluates
   want_perms="  actions: write
   contents: read"
-  [ "$perms" = "$want_perms" ] || fail "rerun-cancelled.yml: permissions are '$perms', not actions: write and contents: read"
-  [ "$(grep -c 'permissions:' "$workflow")" = 1 ] || fail "rerun-cancelled.yml: a job sets permissions of its own"
-  ! grep -q 'secrets\.' "$workflow" || fail "rerun-cancelled.yml names a secret"
-  ! grep -q 'ref:' "$workflow" || fail "rerun-cancelled.yml checks out another ref than the default branch"
-  grep -q 'persist-credentials: false' "$workflow" || fail "rerun-cancelled.yml leaves the token in the checkout"
-  ! grep -E 'uses: [^ ]+@' "$workflow" | grep -vqE '@[0-9a-f]{40}( |$)' || fail "rerun-cancelled.yml uses an action by a tag, not a commit"
-  grep -q 'workflows: \[CI\]' "$workflow" || fail "rerun-cancelled.yml does not follow CI"
-  grep -q 'types: \[completed\]' "$workflow" || fail "rerun-cancelled.yml does not wait for CI to finish"
-  grep -q 'workflow_dispatch:' "$workflow" || fail "rerun-cancelled.yml cannot be started by hand"
-  grep -q '^concurrency:' "$workflow" || fail "rerun-cancelled.yml lets two of its runs act on one CI run at once"
-  # shellcheck disable=SC2016 # the workflow's own text, not this shell's variable
-  grep -qF 'sh scripts/ci-rerun-cancelled.sh "$RUN_ID"' "$workflow" \
-    || fail "rerun-cancelled.yml does not hand the run id to the script through the environment"
-  ! grep -q 'continue-on-error\|^ *if:' "$workflow" || fail "rerun-cancelled.yml skips or excuses a step"
+  # shellcheck disable=SC2016 # each condition is evaluated by need, against this shell's variables
+  {
+    need "holds actions: write and contents: read, nothing else" '[ "$perms" = "$want_perms" ]'
+    need "no job sets permissions of its own" '[ "$(grep -c "permissions:" "$workflow")" = 1 ]'
+    need "names no secret" '! grep -q "secrets\." "$workflow"'
+    need "checks out only the default branch" '! grep -q "ref:" "$workflow"'
+    need "leaves no token in the checkout" 'grep -q "persist-credentials: false" "$workflow"'
+    need "uses actions by commit, not tag" '! grep -E "uses: [^ ]+@" "$workflow" | grep -vqE "@[0-9a-f]{40}( |$)"'
+    need "follows CI" 'grep -q "workflows: \[CI\]" "$workflow"'
+    need "waits for CI to finish" 'grep -q "types: \[completed\]" "$workflow"'
+    need "can be started by hand" 'grep -q "workflow_dispatch:" "$workflow"'
+    need "acts once per CI run at a time" 'grep -q "^concurrency:" "$workflow"'
+    need "hands the run id through the environment" 'grep -qF "sh scripts/ci-rerun-cancelled.sh \"\$RUN_ID\"" "$workflow"'
+    need "skips or excuses no step" '! grep -q "continue-on-error\|^ *if:" "$workflow"'
+  }
 fi
 
 if [ "$failures" -gt 0 ]; then

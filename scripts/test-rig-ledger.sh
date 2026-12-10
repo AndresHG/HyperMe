@@ -869,6 +869,19 @@ if [ "$status" -eq 1 ] && grep -q "no finished CI run" "$work/from-ci-none.out";
 status=0
 RIG_LEDGER_GH=false sh "$ledger" --root "$work/repo" --from-ci "$H" "$work/repo/specs/2-ci" > "$work/from-ci-down.out" 2>&1 || status=$?
 if [ "$status" -eq 1 ] && grep -q "could not ask GitHub" "$work/from-ci-down.out"; then ok "T-2 AC-2 GitHub out of reach is said so"; else not_ok "T-2 AC-2 GitHub out of reach is said so"; sed 's/^/#   /' "$work/from-ci-down.out"; fi
+# GitHub naming no plain owner/name for the checkout: nothing is asked with it (the verifier of
+# PR 876, L6).
+cat > "$work/gh-bad" << EOF
+#!/bin/sh
+echo "\$*" >> "$work/gh-bad.log"
+[ "\$1 \$2" = "repo view" ] && echo "not a/repo name" && exit 0
+exit 1
+EOF
+chmod +x "$work/gh-bad"
+status=0
+RIG_LEDGER_GH="$work/gh-bad" sh "$ledger" --root "$work/repo" --from-ci "$H" --no-github "$work/repo/specs/2-ci" > "$work/from-ci-bad.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && grep -q "GitHub named no repository" "$work/from-ci-bad.out"; then ok "T-2 AC-2 a repository name that is not owner/name is refused"; else not_ok "T-2 AC-2 a repository name that is not owner/name is refused"; sed 's/^/#   /' "$work/from-ci-bad.out"; fi
+lacks "T-2 AC-2 nothing is asked with a malformed repository name" "$work/gh-bad.log" "api"
 status=0
 sh "$ledger" --root "$work/repo" --from-ci "$H" --reports "$CI" "$work/repo/specs/2-ci" > /dev/null 2>&1 || status=$?
 if [ "$status" -eq 2 ]; then ok "T-2 AC-2 --from-ci takes no other reports folder"; else not_ok "T-2 AC-2 --from-ci takes no other reports folder"; fi
