@@ -6,14 +6,15 @@
 #   scripts/measure-questions.sh [--each] [--since UNIX_MS] [--db FILE]
 #
 # --start marks now as the start of a run; later calls read questions from that mark on.
-# --each lists every question since the mark, one line each (release to first word, tokens,
-# outcome). Without it, prints the count, the median and the 90th percentile of release to first
+# --each lists every question since the mark, one line each (outcome and release to first
+# word). Without it, prints the count, the median and the 90th percentile of release to first
 # word for answered questions, and how many failed. AC-13's target: under 1.5 s at the median.
 #
 # Release is the end of the capture of the dictation that asked (its trace's outcome is
 # `answered`, within 30 s before the question); the first word is the `first_token` event of the
 # question trace's `answer` span. Questions typed in Chat have no such dictation and are left out.
-# Needs "Keep timing traces" (Settings → Privacy, on by default) and sqlite3 (part of macOS).
+# Needs "Keep timing traces" (Settings → Privacy, on by default). The rows come from
+# `hyperme-quality budgets --each first_word`, which opens the store read-only (spec 671).
 set -eu
 
 since=""
@@ -37,42 +38,26 @@ done
 if [ -z "$since" ]; then
   if [ -f "$mark" ]; then since=$(cat "$mark"); else since=0; fi
 fi
-# It goes into SQL below: digits only.
+# Digits only.
 case "$since" in ''|*[!0-9]*) echo "--since must be a Unix time in ms (digits only)" >&2; exit 2 ;; esac
 
-rows=$(sqlite3 -readonly -separator ' ' "$db" "
-WITH d AS (
-  SELECT t.started_ms + (s.start_us + s.duration_us) / 1000 AS released
-  FROM trace t JOIN span s ON s.trace_id = t.id AND s.name = 'capture'
-  WHERE t.kind = 'dictation' AND t.outcome = 'answered' AND t.started_ms >= $since - 60000
-),
-q AS (
-  SELECT t.id, t.started_ms AS started, t.outcome,
-         json_extract(a.events, '\$.first_token') AS first_us,
-         coalesce(json_extract(a.fields, '\$.tokens_out'), 0) AS tokens
-  FROM trace t LEFT JOIN span a ON a.trace_id = t.id AND a.name = 'answer'
-  WHERE t.kind = 'question' AND t.started_ms >= $since
-)
--- Only spoken questions: a typed one (in Chat) has no dictation just before it.
-SELECT q.outcome,
-       CASE WHEN q.first_us IS NULL THEN -1
-            ELSE q.started + q.first_us / 1000 - r.released
-       END,
-       q.tokens
-FROM q JOIN (
-  SELECT q2.id, (SELECT max(released) FROM d
-                 WHERE d.released <= q2.started AND d.released >= q2.started - 30000) AS released
-  FROM q q2
-) r ON r.id = q.id AND r.released IS NOT NULL
-ORDER BY q.started;")
+# The report tool, read-only (spec 671 slice 2 holds this measure's query).
+# shellcheck source=scripts/sample-lib.sh
+. "$(dirname "$0")/sample-lib.sh"
+tool=$(hm_quality_tool) || {
+  echo "no hyperme-quality: run 'cargo build --release -p hyperme-quality' or set HYPERME_QUALITY" >&2
+  exit 1
+}
+# One line per spoken question: its outcome, and release to first word in ms or "-".
+rows=$("$tool" budgets --db "$db" --since-ms "$since" --each first_word)
 
 if [ "$each" = 1 ]; then
-  echo "$rows" | awk 'NF { n++; if ($2 < 0) printf "%2d  %-9s  no first word\n", n, $1; else printf "%2d  %-9s  first word %5d ms  %4d tokens out\n", n, $1, $2, $3 } END { if (!n) print "no questions since the start mark" }'
+  echo "$rows" | awk 'NF { n++; if ($2 == "-") printf "%2d  %-9s  no first word\n", n, $1; else printf "%2d  %-9s  first word %5d ms\n", n, $1, $2 } END { if (!n) print "no questions since the start mark" }'
   exit 0
 fi
 
 echo "$rows" | awk '
-  NF && $1 == "answered" && $2 >= 0 { v[++n] = $2 }
+  NF && $1 == "answered" && $2 != "-" { v[++n] = $2 }
   NF && $1 != "answered" { failed++ }
   END {
     if (!n) { print "no answered questions since the start mark"; exit }

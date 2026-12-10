@@ -14,7 +14,8 @@
 # card over. Release is the end of the trace's `capture` span; the card is the end of the trace,
 # when the engine hands it over (the card shows in the same frame; a task saved at once adds one
 # local write). Questions are measured by scripts/measure-questions.sh.
-# Needs "Keep timing traces" (Settings → Privacy, on by default) and sqlite3 (part of macOS).
+# Needs "Keep timing traces" (Settings → Privacy, on by default). The rows come from
+# `hyperme-quality budgets --each release_to_card`, which opens the store read-only (spec 671).
 set -eu
 
 since=""
@@ -40,14 +41,17 @@ done
 if [ -z "$since" ]; then
   if [ -f "$mark" ]; then since=$(cat "$mark"); else since=0; fi
 fi
-# It goes into SQL below: digits only.
+# Digits only.
 case "$since" in ''|*[!0-9]*) echo "--since must be a Unix time in ms (digits only)" >&2; exit 2 ;; esac
 
-rows=$(sqlite3 -readonly -separator ' ' "$db" "
-SELECT (t.duration_us - (s.start_us + s.duration_us)) / 1000
-FROM trace t JOIN span s ON s.trace_id = t.id AND s.name = 'capture'
-WHERE t.kind = 'dictation' AND t.outcome = 'acted' AND t.started_ms >= $since
-ORDER BY t.started_ms;")
+# The report tool, read-only (spec 671 slice 2 holds this measure's query).
+# shellcheck source=scripts/sample-lib.sh
+. "$(dirname "$0")/sample-lib.sh"
+tool=$(hm_quality_tool) || {
+  echo "no hyperme-quality: run 'cargo build --release -p hyperme-quality' or set HYPERME_QUALITY" >&2
+  exit 1
+}
+rows=$("$tool" budgets --db "$db" --since-ms "$since" --each release_to_card)
 
 if [ "$each" = 1 ]; then
   echo "$rows" | awk 'NF { n++; printf "%2d  release to card %5d ms\n", n, $1 } END { if (!n) print "no commands since the start mark" }'

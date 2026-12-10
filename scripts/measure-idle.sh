@@ -17,6 +17,8 @@
 # --build names the commit of the binary measured. Without it the commit is read when the app
 # starts, from the git tree the binary sits in, and marked when it may not match (#194).
 set -eu
+# shellcheck source=scripts/sample-lib.sh
+. "$(dirname "$0")/sample-lib.sh"
 
 seconds=600
 wait_dictations=0
@@ -52,16 +54,15 @@ if [ -z "$build" ]; then
   fi
 fi
 
-webkit() { pgrep -f 'com.apple.WebKit' | sort; }
 before=$(mktemp); seen=$(mktemp)
-webkit > "$before"
+hm_webkit_pids > "$before"
 HYPERME_NO_WALKTHROUGH=1 "$app" >/dev/null 2>&1 &
 app_pid=$!
 trap 'kill "$app_pid" 2>/dev/null; rm -f "$before" "$seen"' EXIT
 
 # The app and its helpers as they are now: its children, and WebKit processes new since launch.
 current_pids() {
-  { pgrep -P "$app_pid"; webkit | comm -13 "$before" -; } | sort -u | tr '\n' ' '
+  { pgrep -P "$app_pid"; hm_webkit_pids | comm -13 "$before" -; } | sort -u | tr '\n' ' '
   echo "$app_pid"
 }
 sample_pids() { pids=$(current_pids); echo "$pids" | tr ' ' '\n' >> "$seen"; }
@@ -91,16 +92,10 @@ cpu_avg=$(echo "scale=2; $cpu_total / $samples" | bc)
 sample_pids
 gone=$(sort -u "$seen" | while read -r p; do kill -0 "$p" 2>/dev/null || echo "$p"; done | wc -l | tr -d ' ')
 
-kib() { # footprint in KiB for one pid
-  footprint -p "$1" 2>/dev/null | awk '/Footprint:/ {
-    v=$0; sub(/.*Footprint: /, "", v); split(v, a, " ");
-    n=a[1]; u=a[2]; if (u=="MB") n*=1024; else if (u=="GB") n*=1048576; else if (u=="B") n/=1024;
-    printf "%d", n; exit }'
-}
 rows=""; total=0
 for pid in $pids; do
   name=$(ps -o comm= -p "$pid" | sed 's#.*/##')
-  k=$(kib "$pid"); k=${k:-0}
+  k=$(hm_footprint_kib "$pid"); k=${k:-0}
   total=$((total + k))
   rows="$rows| $name | $(echo "scale=1; $k / 1024" | bc) MB |
 "
