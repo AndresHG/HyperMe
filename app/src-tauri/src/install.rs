@@ -58,6 +58,10 @@ fn verdict_once(once: &OnceLock<bool>, launch: impl FnOnce() -> std::io::Result<
     *once.get_or_init(|| launch().map_or(true, |exe| is_test_copy_launch(&exe)))
 }
 
+/// This process's verdict, taken at the first ask (#788 AC-5).
+#[cfg(target_os = "macos")]
+static VERDICT: OnceLock<bool> = OnceLock::new();
+
 /// Whether this process is a test copy: judged once, from the path it was launched by.
 #[cfg(target_os = "macos")]
 pub fn running_test_copy() -> bool {
@@ -65,7 +69,6 @@ pub fn running_test_copy() -> bool {
     if let Some(forced) = forced::get() {
         return forced;
     }
-    static VERDICT: OnceLock<bool> = OnceLock::new();
     verdict_once(&VERDICT, std::env::current_exe)
 }
 
@@ -294,6 +297,38 @@ mod tests {
         assert!(verdict_once(&unreadable, || Err(std::io::Error::other(
             "gone"
         ))));
+    }
+
+    /// #788 AC-5, the running app: the first unforced ask stores this process's verdict in the
+    /// one module static, so every later ask reads it instead of judging the path again.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_running_apps_verdict_is_kept_after_the_first_ask() {
+        let first = running_test_copy();
+        assert_eq!(VERDICT.get(), Some(&first), "the verdict must be kept");
+        // `cargo test` runs a build from `target/`: a test copy.
+        assert!(first);
+    }
+
+    /// #788 AC-5, the costly case: the installed app's verdict, kept, does not flip to a test
+    /// copy when its launch path stops resolving while it runs (an update swapping the bundle,
+    /// a drag to another folder).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_kept_installed_verdict_survives_its_bundle_moving_away() {
+        let apps = Scratch::under(&installed_looking_base(), "moved");
+        let exe = apps.file("HyperMe.app/Contents/MacOS/hyperme");
+        let once = OnceLock::new();
+        assert!(
+            !verdict_once(&once, || Ok(exe.clone())),
+            "installed at first"
+        );
+        std::fs::remove_dir_all(apps.0.join("HyperMe.app")).unwrap();
+        assert!(is_test_copy_launch(&exe), "judged again, it would flip");
+        assert!(
+            !verdict_once(&once, || Ok(exe.clone())),
+            "the kept verdict holds"
+        );
     }
 
     /// The forced verdict of the wiring tests holds on its thread until its guard drops.
