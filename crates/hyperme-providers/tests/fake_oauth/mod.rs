@@ -277,12 +277,12 @@ impl FakeOAuth {
     }
 }
 
-fn pairs(query: &str) -> HashMap<String, String> {
+pub fn pairs(query: &str) -> HashMap<String, String> {
     let url = Url::parse(&format!("http://x/?{query}")).unwrap();
     url.query_pairs().into_owned().collect()
 }
 
-fn reply(status: &str, extra_headers: &str, body: &str) -> String {
+pub fn reply(status: &str, extra_headers: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status}\r\n{extra_headers}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
@@ -547,7 +547,7 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
 }
 
 /// Reads the head and, going by `content-length`, the whole body.
-async fn read_request(stream: &mut TcpStream) -> (String, String) {
+pub async fn read_request(stream: &mut TcpStream) -> (String, String) {
     let mut received = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {

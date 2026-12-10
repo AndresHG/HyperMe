@@ -62,3 +62,7 @@ test = true
 [[example]]
 name = "linear_live_check"
 test = true
+
+[[example]]
+name = "test_account"
+test = true

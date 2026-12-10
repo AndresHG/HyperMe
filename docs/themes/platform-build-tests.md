@@ -330,6 +330,13 @@ of the ledger that is not "passed" is never reported as passed: skipped, ignored
 retried tests, and reports from another commit or from a checkout with changes not committed, do
 not count.
 
+**Test accounts.** Mail and calendar steps run on the project's test Google account with the
+fixtures the seeder puts there (`examples/test_account.rs`, T-3 PR 1, #856; the rule is in the
+[mail theme](mail-calendar-connectors.md)), not on mail anyone sent by hand. Its tests run against
+`tests/fake_oauth` and `tests/fake_google`, which fails a test on any send, permanent delete or
+unknown route. The hand-run tools in `examples/` share one Keychain helper,
+`examples/support/keychain.rs`, each under a service of its own.
+
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
 
