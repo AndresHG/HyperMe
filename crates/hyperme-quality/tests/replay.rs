@@ -388,7 +388,7 @@ mod mic {
     };
     use hyperme_platform::microphone::clips::{Clip, heard, heard_for, lost_lead, repeats};
     use hyperme_platform::microphone::replay::{Device, Late, ReplayBackend, Scenario};
-    use hyperme_platform::microphone::{Capture, MicSettings};
+    use hyperme_platform::microphone::{Capture, LastUsed, MicSettings};
     use hyperme_quality::replay::{NoHistory, NoSounds};
     use hyperme_quality::set::SAMPLE_RATE;
     use tokio::sync::mpsc;
@@ -463,6 +463,7 @@ mod mic {
             events.clone(),
             SAMPLE_RATE,
             MicSettings::default(),
+            LastUsed::default(),
         );
         assert!(mic.prepare(true));
         backend.advance(Duration::from_secs(1));
@@ -515,8 +516,13 @@ mod mic {
         let air = scenario.air.clone();
         let backend = ReplayBackend::new(scenario);
         let (events, mut frames) = mpsc::channel(1024);
-        let mut mic =
-            Capture::with_backend(backend.clone(), events, SAMPLE_RATE, MicSettings::default());
+        let mut mic = Capture::with_backend(
+            backend.clone(),
+            events,
+            SAMPLE_RATE,
+            MicSettings::default(),
+            LastUsed::default(),
+        );
         assert!(mic.prepare(true));
         backend.advance(Duration::from_secs(1));
         backend.key_down();

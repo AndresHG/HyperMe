@@ -100,6 +100,7 @@ It is hidden while idle.
 | Done | Green check | "Pasted" | 600 ms, then fades |
 | Raw text | Amber dot | "Raw text" | 2 s; click shows why (cleanup slow or failed, R-20) |
 | Nothing heard | Grey | "Nothing heard" | 1.5 s (R-14) |
+| Microphone moved | As Raw text | "Mac mic silent · used AirPods Pro" in place of "Pasted"; "Nothing heard · Mac mic silent" in place of "Nothing heard". "Display mic" for a display's | 4 s, once on the dictation that moved and once on the first that skips it (#723; the owner's answer on #832) |
 | Notice | Grey lock | "Not available in password fields" | 2 s (R-17) |
 | Error | Red outline | "Speechmatics key rejected · Settings" | 4 s or until clicked; click opens Settings (R-19 to R-21) |
 | Saved, retry | Red outline, retry arrow | "Connection lost · Retry" | Until clicked or dismissed. The audio is kept, so Retry transcribes it again (R-31) |

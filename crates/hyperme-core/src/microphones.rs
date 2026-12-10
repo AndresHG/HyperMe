@@ -31,54 +31,65 @@ pub fn pick(preferred: &[String], available: &[String], failed: Option<&str>) ->
 /// choice needs it, so a start with no preference and a default that is not Bluetooth reads no
 /// device list and asks nothing more than it did before #645.
 pub trait Inputs {
+    /// The platform's handle to one input.
+    type Device;
     /// The names of the connected inputs, in the system's order. Costs a device list.
     fn names(&mut self) -> Vec<String>;
     /// Whether the system's default input is a Bluetooth input, by its transport, never its
     /// name. False when that is not known yet: then the default is used, as before #645.
     fn default_is_bluetooth(&mut self) -> bool;
-    /// Whether the lid is closed. A closed lid's microphone may still be listed but hears
-    /// nothing, so it is never chosen then.
+    /// Whether the lid is closed, or cannot be told (#723 AC-1). A closed lid's microphone may
+    /// still be listed but hears nothing, so it is never chosen then.
     fn lid_closed(&mut self) -> bool;
-    /// Whether the Mac's own microphone is connected, other than `except` (a microphone that
-    /// just went away and may still be listed).
-    fn has_built_in(&mut self, except: Option<&str>) -> bool;
+    /// The Mac's own microphone, other than `except` (a microphone that just went away and may
+    /// still be listed) and other than one found to hear nothing (#723 AC-2).
+    fn built_in(&mut self, except: Option<&str>) -> Option<Self::Device>;
+    /// A display's microphone (an Apple-made USB input, as a Studio Display's), on the same
+    /// terms as `built_in` (#723 AC-4).
+    fn display(&mut self, except: Option<&str>) -> Option<Self::Device>;
 }
 
 /// Which input a dictation uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Choice {
+pub enum Choice<D> {
     /// The input at this index of `Inputs::names`: a preference.
     Listed(usize),
-    /// The Mac's own microphone, instead of a Bluetooth default (#645).
-    BuiltIn,
+    /// A wired microphone of the Mac or its display, in place of a Bluetooth default (#645,
+    /// #723 AC-4).
+    Redirect(D),
     /// The system default.
     Default,
 }
 
-/// The input a dictation uses (#221, #645): the first preference that is connected (`pick`);
-/// else, with `built_in_with_bluetooth` on and a Bluetooth default, the Mac's own microphone
-/// when it is usable (connected, lid open); else the system default. A Bluetooth headset starts
-/// its microphone almost a second late and moves its audio to call quality while it is open.
-/// With no usable built-in microphone the default is used, so a dictation is never silent.
-pub fn choose(
+/// The input a dictation uses (#221, #645, #723): the first preference that is connected
+/// (`pick`); else, with `built_in_with_bluetooth` on and a Bluetooth default, the Mac's own
+/// microphone when the lid is open, else a display's microphone; else the system default. A
+/// Bluetooth headset starts its microphone almost a second late and moves its audio to call
+/// quality while it is open. With no usable wired microphone the default is used, so a
+/// dictation is never silent.
+pub fn choose<I: Inputs>(
     preferred: &[String],
     failed: Option<&str>,
     built_in_with_bluetooth: bool,
-    inputs: &mut impl Inputs,
-) -> Choice {
+    inputs: &mut I,
+) -> Choice<I::Device> {
     if (!preferred.is_empty() || failed.is_some())
         && let Some(index) = pick(preferred, &inputs.names(), failed)
     {
         return Choice::Listed(index);
     }
-    if built_in_with_bluetooth
-        && inputs.default_is_bluetooth()
-        && !inputs.lid_closed()
-        && inputs.has_built_in(failed)
-    {
-        return Choice::BuiltIn;
+    if !built_in_with_bluetooth || !inputs.default_is_bluetooth() {
+        return Choice::Default;
     }
-    Choice::Default
+    let built_in = if inputs.lid_closed() {
+        None
+    } else {
+        inputs.built_in(failed)
+    };
+    match built_in.or_else(|| inputs.display(failed)) {
+        Some(device) => Choice::Redirect(device),
+        None => Choice::Default,
+    }
 }
 
 /// A switch in Settings shared with the microphone, so a change reaches the next dictation
@@ -112,20 +123,90 @@ impl Switch {
     }
 }
 
-/// The name of the microphone the last dictation recorded from, for Settings (#645, AC-6).
-#[derive(Debug, Clone, Default)]
-pub struct LastUsed(Arc<RwLock<Option<String>>>);
+/// Told when the microphone a dictation records from changes.
+type Notify = Arc<dyn Fn() + Send + Sync>;
+
+/// The microphone HyperMe chose in place of a Bluetooth headset and found silent (#723).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Silent {
+    /// The Mac's own microphone.
+    Mac,
+    /// A display's microphone.
+    Display,
+}
+
+/// Why a dictation did not record from the microphone HyperMe chose, so its closing line says
+/// so once (the owner's answer on #832, 10 December 2026): the chosen one gave no sound and the
+/// dictation moved to `to`, or (`skipped`) an earlier dictation found it silent and this one went
+/// straight to `to`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub from: Silent,
+    /// The microphone that recorded instead, as the system lists it.
+    pub to: String,
+    pub skipped: bool,
+}
+
+/// The name of the microphone the last dictation recorded from, for Settings (#645, AC-6). Kept
+/// apart from the settings the microphone reads (#723 AC-6): this is what it reports. A change
+/// tells `notify`, so an open Settings page shows it at once (#723 AC-5).
+#[derive(Clone, Default)]
+pub struct LastUsed {
+    name: Arc<RwLock<Option<String>>>,
+    notify: Arc<RwLock<Option<Notify>>>,
+    /// This dictation's move away from a silent microphone, until its closing line takes it.
+    moved: Arc<RwLock<Option<Moved>>>,
+}
+
+impl std::fmt::Debug for LastUsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("LastUsed").field(&self.get()).finish()
+    }
+}
 
 impl LastUsed {
     pub fn get(&self) -> Option<String> {
-        self.0
+        self.name
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
+    /// Records the microphone a dictation recorded from; tells `notify` only when it changed.
     pub fn set(&self, name: String) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(name);
+        {
+            let mut held = self.name.write().unwrap_or_else(PoisonError::into_inner);
+            if held.as_deref() == Some(name.as_str()) {
+                return;
+            }
+            *held = Some(name);
+        }
+        let notify = self
+            .notify
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(notify) = notify {
+            notify();
+        }
+    }
+
+    /// Records that this dictation moved away from a silent microphone (the capture).
+    pub fn tell_moved(&self, moved: Moved) {
+        *self.moved.write().unwrap_or_else(PoisonError::into_inner) = Some(moved);
+    }
+
+    /// This dictation's move, once: the closing line takes it, and a start clears what is left.
+    pub fn take_moved(&self) -> Option<Moved> {
+        self.moved
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Who is told of a change from now on (Settings, through the app).
+    pub fn on_change(&self, notify: impl Fn() + Send + Sync + 'static) {
+        *self.notify.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(notify));
     }
 }
 
@@ -318,11 +399,21 @@ mod tests {
         lid_closed: bool,
         /// The name of the Mac's own microphone, when one is listed.
         built_in: Option<String>,
+        /// The name of a display's microphone, when one is listed.
+        display: Option<String>,
         lists: u32,
         lid_reads: u32,
     }
 
+    impl System {
+        fn listed(&self, name: &Option<String>, except: Option<&str>) -> Option<String> {
+            name.clone()
+                .filter(|n| Some(n.as_str()) != except && self.names.contains(n))
+        }
+    }
+
     impl Inputs for System {
+        type Device = String;
         fn names(&mut self) -> Vec<String> {
             self.lists += 1;
             self.names.clone()
@@ -334,11 +425,16 @@ mod tests {
             self.lid_reads += 1;
             self.lid_closed
         }
-        fn has_built_in(&mut self, except: Option<&str>) -> bool {
-            self.built_in
-                .as_deref()
-                .is_some_and(|b| Some(b) != except && self.names.iter().any(|n| n == b))
+        fn built_in(&mut self, except: Option<&str>) -> Option<String> {
+            self.listed(&self.built_in, except)
         }
+        fn display(&mut self, except: Option<&str>) -> Option<String> {
+            self.listed(&self.display, except)
+        }
+    }
+
+    fn redirect(name: &str) -> Choice<String> {
+        Choice::Redirect(name.to_string())
     }
 
     /// A MacBook with AirPods as the system's default input.
@@ -356,7 +452,10 @@ mod tests {
     #[test]
     fn a_bluetooth_default_gives_the_built_in_microphone() {
         let mut system = macbook_with_airpods();
-        assert_eq!(choose(&[], None, true, &mut system), Choice::BuiltIn);
+        assert_eq!(
+            choose(&[], None, true, &mut system),
+            redirect("MacBook Pro Microphone")
+        );
         assert_eq!(choose(&[], None, false, &mut system), Choice::Default);
     }
 
@@ -408,7 +507,10 @@ mod tests {
             Choice::Listed(1)
         );
         let preferred = names(&["Shure MV7"]);
-        assert_eq!(choose(&preferred, None, true, &mut system), Choice::BuiltIn);
+        assert_eq!(
+            choose(&preferred, None, true, &mut system),
+            redirect("MacBook Pro Microphone")
+        );
     }
 
     /// #645 AC-7: each start asks again, so a headset that connects or drops between dictations
@@ -422,10 +524,76 @@ mod tests {
         };
         assert_eq!(choose(&[], None, true, &mut system), Choice::Default);
         system = macbook_with_airpods();
-        assert_eq!(choose(&[], None, true, &mut system), Choice::BuiltIn);
+        assert_eq!(
+            choose(&[], None, true, &mut system),
+            redirect("MacBook Pro Microphone")
+        );
         system.names.pop();
         system.bluetooth_default = false;
         assert_eq!(choose(&[], None, true, &mut system), Choice::Default);
+    }
+
+    /// #723 AC-4: a display's microphone is a redirect target when the Mac's own one is not
+    /// usable (the lid closed, none listed, or the one that just went away), and the Mac's own
+    /// one comes first when both are there. With neither, the headset.
+    #[test]
+    fn a_display_microphone_is_a_redirect_target() {
+        let studio = "Studio Display Microphone";
+        let with_display = |system: System| System {
+            names: [system.names.clone(), names(&[studio])].concat(),
+            display: Some(studio.into()),
+            ..system
+        };
+        let mut both = with_display(macbook_with_airpods());
+        assert_eq!(
+            choose(&[], None, true, &mut both),
+            redirect("MacBook Pro Microphone")
+        );
+
+        let mut clamshell = with_display(System {
+            lid_closed: true,
+            ..macbook_with_airpods()
+        });
+        assert_eq!(choose(&[], None, true, &mut clamshell), redirect(studio));
+
+        let mut desktop = with_display(System {
+            names: names(&["AirPods Pro"]),
+            bluetooth_default: true,
+            ..System::default()
+        });
+        assert_eq!(choose(&[], None, true, &mut desktop), redirect(studio));
+        assert_eq!(
+            choose(&[], Some(studio), true, &mut desktop),
+            Choice::Default,
+            "the display's microphone just went away"
+        );
+
+        let mut both = with_display(macbook_with_airpods());
+        assert_eq!(
+            choose(&[], Some("MacBook Pro Microphone"), true, &mut both),
+            redirect(studio)
+        );
+        assert_eq!(choose(&[], None, false, &mut both), Choice::Default);
+    }
+
+    /// #723 AC-5: the report of the microphone last used tells Settings when it changes, and
+    /// only then, so an open page follows each dictation without a reload storm.
+    #[test]
+    fn the_last_used_report_tells_of_a_change_only() {
+        let told = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let last = LastUsed::default();
+        last.set("built-in".into());
+        let counter = told.clone();
+        last.on_change(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        last.set("built-in".into());
+        assert_eq!(told.load(Ordering::SeqCst), 0, "told without a change");
+        last.set("headset".into());
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+        assert_eq!(last.get().as_deref(), Some("headset"));
+        last.set("headset".into());
+        assert_eq!(told.load(Ordering::SeqCst), 1);
     }
 
     #[derive(Default)]

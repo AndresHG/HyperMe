@@ -4,6 +4,7 @@
 
 use hyperme_core::config::{Config, Role};
 use hyperme_core::dictation::Status;
+use hyperme_core::microphones::{Moved, Silent};
 use serde::Serialize;
 
 /// The look of one state, sent to the pill's page (`app/web/src/pill`) as an event.
@@ -2003,6 +2004,119 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
         link: Some(format!("hyperme://settings/providers/{}", role.section())),
         copy: None,
     })
+}
+
+/// Whether a dictation's closing pill tells of a move away from a silent microphone (#723, the
+/// owner's answer on #832): a plain paste, or nothing heard. "Raw text" and "via" keep their own
+/// caveat, which no other place shows. Drawn as "Raw text" is (a result with a caveat), and held
+/// long enough to read.
+pub fn tells_moved(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Done {
+            raw: false,
+            via: None
+        } | Status::NothingHeard
+    )
+}
+
+/// The words of a dictation's close that tells its move ([`tells_moved`]), for the pill, or for
+/// the sheet's line or a card's waiting message when one of them stays on the panel.
+pub fn moved_view(status: &Status, moved: &Moved) -> Option<View> {
+    tells_moved(status).then(|| View {
+        kind: "raw",
+        label: moved_line(moved, *status == Status::NothingHeard),
+        hide_after_ms: Some(4000),
+        retry: false,
+    })
+}
+
+/// The few words for a move, the same for the move and its first skip: the microphone that gave
+/// no sound and the one that recorded, by the name the system lists. Short, so a headset's full
+/// name ("Alexis's AirPods Pro") fits the pill's 420 pt. With nothing heard, it says so first and
+/// leaves out the name, so it never reads as a success.
+fn moved_line(moved: &Moved, nothing_heard: bool) -> String {
+    let from = match moved.from {
+        Silent::Mac => "Mac mic",
+        Silent::Display => "Display mic",
+    };
+    if nothing_heard {
+        format!("Nothing heard · {from} silent")
+    } else {
+        format!("{from} silent · used {}", moved.to)
+    }
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+
+    /// An invented headset name as long as macOS's own ("<name>'s AirPods Pro Max").
+    const HEADSET: &str = "Alexis's AirPods Pro Max";
+
+    fn moved(from: Silent, skipped: bool) -> Moved {
+        Moved {
+            from,
+            to: HEADSET.into(),
+            skipped,
+        }
+    }
+
+    fn said(status: &Status, m: &Moved) -> View {
+        moved_view(status, m).expect("a close that tells the move")
+    }
+
+    /// #723, #832: a dictation that moved says so on its closing pill, once, in place of
+    /// "Pasted", drawn as "Raw text" is; its first skip says the same; with nothing heard it
+    /// says that first. Every line fits the pill with a full headset name.
+    #[test]
+    fn a_move_is_told_on_the_closing_pill() {
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let view = said(&done, &moved(Silent::Mac, false));
+        assert_eq!(
+            (view.kind, view.label.as_str(), view.hide_after_ms),
+            (
+                "raw",
+                "Mac mic silent · used Alexis's AirPods Pro Max",
+                Some(4000)
+            )
+        );
+        assert_eq!(said(&done, &moved(Silent::Mac, true)).label, view.label);
+        assert_eq!(
+            said(&Status::NothingHeard, &moved(Silent::Mac, false)).label,
+            "Nothing heard · Mac mic silent"
+        );
+        let longest = said(&done, &moved(Silent::Display, true));
+        assert_eq!(
+            longest.label,
+            "Display mic silent · used Alexis's AirPods Pro Max"
+        );
+        assert!(width_for(&longest) <= 420.0, "{}", width_for(&longest));
+    }
+
+    /// #723, #832: a status that is not a dictation's close, or a close that carries its own
+    /// caveat ("Raw text", "via"), does not tell the move.
+    #[test]
+    fn only_a_plain_close_tells_the_move() {
+        let m = moved(Silent::Mac, false);
+        for status in [
+            Status::Recording,
+            Status::Cancelled,
+            Status::Done {
+                raw: true,
+                via: None,
+            },
+            Status::Done {
+                raw: false,
+                via: Some("OpenAI".into()),
+            },
+        ] {
+            assert_eq!(moved_view(&status, &m), None, "{status:?}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -13,6 +13,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 ## Decisions
 
+- When a microphone HyperMe chose in place of a Bluetooth headset gives only digital silence,
+  the dictation moves to the next microphone and the user is told (the owner, 10 December 2026,
+  by button: "Saltar y avisarme"; [#832](https://github.com/AndresHG/hyperme/issues/832)).
 - Cloud speech and language models first; no local models for dictation in version 1 (owner,
   24 November 2026, [CLAUDE.md](../../CLAUDE.md)).
 - Spanish and English, one language per dictation, detected automatically; mixed sentences are
@@ -74,6 +77,24 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   launch, when the system's inputs change, and after a stop. The one system read a start makes
   for #645 is the lid's state, and only with a Bluetooth default and the switch on: about 12 µs
   (an IOKit registry read, measured on an M-series Mac, 8 December 2026).
+- In place of a Bluetooth default, the order is the Mac's own microphone (lid open), then a
+  display's microphone (an Apple-made USB input), then the headset
+  ([#723](https://github.com/AndresHG/hyperme/issues/723)). The chooser's result carries the
+  device. The lid read (`power::lid`) has three answers, and "unknown" (a property present but
+  empty, or an unreadable registry) counts as closed. A redirected microphone that gives only
+  digital zeros for 300 ms hears nothing: the dictation moves to the next choice at once, and it
+  is skipped until the system's inputs or the lid read change. A microphone the user picked by
+  name is never listened to for silence. The dictation's closing pill tells the move once ("Mac
+  mic silent · used <name>"), and once more on the first later dictation that skips it (the
+  owner, 10 December 2026, "Saltar y avisarme", on
+  [#832](https://github.com/AndresHG/hyperme/issues/832); wording and frequency default and
+  veto). A rescue
+  never lands on the closed lid's microphone while another input is listed.
+- Kinds are learnt by one job at a time: launch, a stop and every system notification ask the
+  same job for a pass. The system's watcher returns at once on Core Audio's own thread (#723).
+- The microphone the last dictation used is a `LastUsed` the capture reports to, apart from the
+  settings it reads; a change sends `home://refresh` with the target `microphone`, so an open
+  Settings page shows it (#723).
 
 - The microphone start is measured with `hyperme-quality mic-start` (spec 671, slice 0):
   numbers only, no audio kept, and no device names in the numbers file. `--as-dictation`
@@ -136,8 +157,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
     ("Linear", "Hyper") still come out wrong. Tracked in the same feedback list; not to be built
     until he triggers it.
   **Unverified:** the lid read has never run with the lid really closed, and whether a closed
-  lid's microphone still lists is unknown. If he never works lid-closed, both stay unverified;
-  both are listed in [#723](https://github.com/AndresHG/hyperme/issues/723) (0.3.1).
+  lid's microphone still lists is unknown; the silence check (#723) leaves such a microphone
+  within the dictation either way. Also unverified: that a Studio Display's microphone reports
+  transport USB with maker "Apple Inc.", and whether macOS keeps a headset in call quality while
+  a stream on it is built but paused (the rig holds that none plays between dictations). Steps
+  for a person are in the pull request for #723. Key-down to recording in each case, on the
+  rig's modelled costs: [results](../results/2026-12-10-bluetooth-cases-keydown.md).
   A Mac with only a headset still loses about 0.85 s at the start. Follow-ups:
   [#723](https://github.com/AndresHG/hyperme/issues/723) (0.3.1); slice 1's deferred pieces,
   including key-down timing before and after on his Mac:

@@ -44,6 +44,10 @@ use tauri_specta::Event as _;
 /// The meter refreshes at most this often (docs/UX.md: 30 fps).
 const LEVEL_EVERY: Duration = Duration::from_millis(33);
 
+/// The `home://refresh` target that makes Settings → General read the microphones again
+/// (#723 AC-5); `General.svelte` listens for it.
+pub const MICROPHONE_REFRESH: &str = "microphone";
+
 /// What the menu and the pill's click handler need while the app runs.
 struct Shared {
     events: Option<mpsc::Sender<Event>>,
@@ -102,9 +106,12 @@ struct Shared {
     command_pending: Option<(crate::voice_commands::Step, Option<pill::CommandView>)>,
     /// The voice-command models, built once per provider change on the cleanup host (spec 27).
     command_models: Option<Arc<any::CommandModels>>,
-    /// The preferred microphones (#221), the Bluetooth switch and the microphone last used
-    /// (#645), which Settings changes or reads; a change reaches the next dictation.
+    /// The preferred microphones (#221) and the Bluetooth switch (#645), which Settings
+    /// changes; a change reaches the next dictation.
     microphones: hyperme_platform::microphone::MicSettings,
+    /// The microphone the last dictation recorded from, which Settings reads (#645); a change
+    /// reloads the open Settings line (#723 AC-5).
+    last_microphone: hyperme_platform::microphone::LastUsed,
     /// "Mute audio while dictating", which Settings changes for the next dictation (#221).
     mute: MuteSettings,
     /// The quick sheet's keys while it is open (spec 391, R-25): dropped when any other view
@@ -309,6 +316,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         command_models: None,
         edited: None,
         microphones: Default::default(),
+        last_microphone: Default::default(),
         mute: MuteSettings::new(true),
         sheet_keys: CardKeys::new(MacCardKeyTap),
         sheet_touched: Instant::now(),
@@ -444,10 +452,15 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         .map_err(|e| e.message)?;
     let command_hotkey = command_key_listener(&config, &hotkey_events);
     let sheet_hotkey = sheet_shortcut_listener(app, &config);
-    let (microphones, mute) = {
+    let (microphones, last_microphone, mute) = {
         let shared = lock(app);
-        (shared.microphones.clone(), shared.mute.clone())
+        (
+            shared.microphones.clone(),
+            shared.last_microphone.clone(),
+            shared.mute.clone(),
+        )
     };
+    tell_settings_of_each_microphone(app, &last_microphone);
     microphones
         .preference
         .set(config.dictation.microphones.clone());
@@ -461,7 +474,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     } else {
         Duration::ZERO
     };
-    let mic = CpalMicrophone::with_settings(mic_tx, SAMPLE_RATE, microphones);
+    let mic = CpalMicrophone::with_settings(mic_tx, SAMPLE_RATE, microphones, last_microphone);
     // The first dictation would otherwise build the stream on key-down (#441); only with the
     // permission granted, so a launch never prompts.
     mic.prepare(hyperme_platform::permissions::microphone().granted());
@@ -655,9 +668,95 @@ pub fn set_built_in_with_bluetooth(app: &AppHandle, on: bool) {
     lock(app).microphones.bluetooth.set(on);
 }
 
+/// An open Settings page shows each change of microphone at once (#723 AC-5).
+fn tell_settings_of_each_microphone<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    last: &hyperme_platform::microphone::LastUsed,
+) {
+    let settings_page = app.clone();
+    last.on_change(move || {
+        crate::home::refresh(&settings_page, MICROPHONE_REFRESH);
+    });
+}
+
+/// A dictation's close tells its move away from a silent microphone (#723, the owner's answer on
+/// #832): the move is taken by the close that tells it, so it is said once. On the pill when it
+/// shows; otherwise its words are given back for the sheet's line or a card's waiting message.
+fn panel_with_moved(
+    status: &Status,
+    change: pill::Change,
+    last: &hyperme_platform::microphone::LastUsed,
+) -> (pill::Change, Option<pill::View>) {
+    if !pill::tells_moved(status) {
+        return (change, None);
+    }
+    let Some(view) = last
+        .take_moved()
+        .and_then(|moved| pill::moved_view(status, &moved))
+    else {
+        return (change, None);
+    };
+    match change {
+        pill::Change::Show(_) => (pill::Change::Show(view), None),
+        other => (other, Some(view)),
+    }
+}
+
+/// What a status does to the panel (#723, #832): the pill's change, with the dictation's move
+/// told once; the sheet's line when the sheet stays; and the card's waiting message, set when a
+/// card stays. Everything the status loop assigns from a status, without the app around it, so a
+/// test runs it.
+fn close_panel(
+    status: &Status,
+    kind: Option<&str>,
+    boxed: bool,
+    hyper_shown: bool,
+    last: &hyperme_platform::microphone::LastUsed,
+    card_message: &mut Option<pill::View>,
+) -> (Change, Option<String>) {
+    let (change, moved) = panel_with_moved(
+        status,
+        pill::dictation_panel(status, kind, hyper_shown),
+        last,
+    );
+    let (line, message) = kept_words(kind, &change, moved, status, boxed, hyper_shown);
+    if let Some(message) = message {
+        *card_message = Some(message);
+    }
+    (change, line)
+}
+
+/// Q-1 (owner, "Keep it open"): when the sheet or a card stays on the panel (`Keep`), the message
+/// of a state with words goes under the sheet's ask box, or waits for the card to close; so does
+/// a move's line (#832), in place of the plain message. Returns the sheet's line and the card's
+/// waiting message.
+fn kept_words(
+    kind: Option<&str>,
+    change: &Change,
+    moved: Option<pill::View>,
+    status: &Status,
+    boxed: bool,
+    hyper_shown: bool,
+) -> (Option<String>, Option<pill::View>) {
+    if *change != Change::Keep {
+        return (None, None);
+    }
+    match kind {
+        Some(crate::sheet_panel::KIND) => (
+            match moved {
+                Some(view) => Some(view.label),
+                None => crate::sheet_panel::sheet_line(status, boxed, hyper_shown),
+            },
+            None,
+        ),
+        Some("card") => (None, moved.or_else(|| pill::dictation_message(status))),
+        _ => (None, None),
+    }
+}
+
 /// The microphone the last dictation recorded from, for Settings (#645, AC-6).
 pub fn last_microphone(app: &AppHandle) -> Option<String> {
-    lock(app).microphones.last_used.get()
+    lock(app).last_microphone.get()
 }
 
 /// "Mute audio while dictating", from Settings, for the next dictation (#221, AC-7).
@@ -1064,20 +1163,15 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             let target = idle_box.unwrap_or(shared.dictation_target);
             let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
-            let change = pill::dictation_panel(&status, kind, hyper_shown);
-            // Q-1 (owner, "Keep it open"): the message of a state with words goes under the
-            // sheet's ask box, or waits for the card on the panel to close.
-            let line = (kind_is_sheet && change == Change::Keep)
-                .then(|| {
-                    crate::sheet_panel::sheet_line(&status, target == Target::AskBox, hyper_shown)
-                })
-                .flatten();
-            if kind == Some("card")
-                && change == Change::Keep
-                && let Some(message) = pill::dictation_message(&status)
-            {
-                shared.card_message = Some(message);
-            }
+            let shared = &mut *shared;
+            let (change, line) = close_panel(
+                &status,
+                kind,
+                target == Target::AskBox,
+                hyper_shown,
+                &shared.last_microphone,
+                &mut shared.card_message,
+            );
             // Issue 561: the sheet or card stays, so the keys it holds let go at Recording: Esc
             // reaches only the engine and cancels the dictation, and a ↵ typed in the user's app
             // afterwards never acts on the card (spec 27 R-13). Clicks still work.
@@ -4264,5 +4358,168 @@ mod tests {
         }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
+    }
+
+    /// #723, #832: a dictation that moved closes with the sheet or a card on the panel: the
+    /// move's line reaches the sheet's line, or the card's waiting message, through everything
+    /// the status loop assigns (the coordinator's verification, round 7).
+    #[test]
+    fn a_move_closing_under_a_kept_sheet_or_card_is_told_there() {
+        use hyperme_core::microphones::{Moved, Silent};
+        use hyperme_platform::microphone::LastUsed;
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let moved = || {
+            let last = LastUsed::default();
+            last.tell_moved(Moved {
+                from: Silent::Mac,
+                to: "headset".into(),
+                skipped: false,
+            });
+            last
+        };
+        let words = "Mac mic silent · used headset";
+        let last = moved();
+        let mut card_message = None;
+        let (change, line) = close_panel(
+            &done,
+            Some(crate::sheet_panel::KIND),
+            false,
+            true,
+            &last,
+            &mut card_message,
+        );
+        assert_eq!((change, line.as_deref()), (Change::Keep, Some(words)));
+        assert_eq!(card_message, None);
+        let last = moved();
+        let (change, line) =
+            close_panel(&done, Some("card"), false, true, &last, &mut card_message);
+        assert_eq!((change, line), (Change::Keep, None));
+        assert_eq!(card_message.map(|view| view.label).as_deref(), Some(words));
+    }
+
+    /// #723, #832: with the sheet or a card kept on the panel, a move's line takes the place of
+    /// the plain message: on the sheet's line, or as the card's waiting message; nothing for a
+    /// view that is shown or another panel (the coordinator's verification, round 6).
+    #[test]
+    fn a_kept_sheet_or_card_carries_the_move() {
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let line = || pill::View {
+            kind: "raw",
+            label: "Mac mic silent · used headset".into(),
+            hide_after_ms: Some(4000),
+            retry: false,
+        };
+        let sheet = Some(crate::sheet_panel::KIND);
+        let (on_sheet, _) = kept_words(sheet, &Change::Keep, Some(line()), &done, false, true);
+        assert_eq!(on_sheet.as_deref(), Some("Mac mic silent · used headset"));
+        let (plain, _) = kept_words(sheet, &Change::Keep, None, &done, false, true);
+        assert_eq!(plain, crate::sheet_panel::sheet_line(&done, false, true));
+        let (_, card) = kept_words(
+            Some("card"),
+            &Change::Keep,
+            Some(line()),
+            &done,
+            false,
+            true,
+        );
+        assert_eq!(card, Some(line()));
+        let (_, card) = kept_words(Some("card"), &Change::Keep, None, &done, false, true);
+        assert_eq!(card, pill::dictation_message(&done));
+        let shown = pill::change_for(&done);
+        assert_eq!(
+            kept_words(sheet, &shown, Some(line()), &done, false, true),
+            (None, None)
+        );
+        assert_eq!(
+            kept_words(
+                Some("pill"),
+                &Change::Keep,
+                Some(line()),
+                &done,
+                false,
+                true
+            ),
+            (None, None)
+        );
+    }
+
+    /// #723, #832: the close of a dictation that moved tells it, once: on the pill, or, when the
+    /// sheet or a card stays on the panel, in its words (review 1 of round 5); a status that is
+    /// not its close leaves the move for the close.
+    #[test]
+    fn the_closing_pill_tells_a_move_once() {
+        use hyperme_core::microphones::{Moved, Silent};
+        let last = hyperme_platform::microphone::LastUsed::default();
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let label = |change: pill::Change| match change {
+            pill::Change::Show(view) => view.label,
+            other => panic!("{other:?}"),
+        };
+        last.tell_moved(Moved {
+            from: Silent::Mac,
+            to: "headset".into(),
+            skipped: false,
+        });
+        let recording = pill::change_for(&Status::Recording);
+        assert_eq!(
+            panel_with_moved(&Status::Recording, recording.clone(), &last),
+            (recording, None)
+        );
+        let (change, aside) = panel_with_moved(&done, pill::change_for(&done), &last);
+        assert_eq!(
+            (label(change), aside),
+            ("Mac mic silent · used headset".to_owned(), None)
+        );
+        let (change, _) = panel_with_moved(&done, pill::change_for(&done), &last);
+        assert_eq!(label(change), "Pasted", "told once");
+        // The sheet or a card stays on the panel (Keep): the words come back for its line.
+        last.tell_moved(Moved {
+            from: Silent::Mac,
+            to: "headset".into(),
+            skipped: true,
+        });
+        let (change, aside) = panel_with_moved(&done, pill::Change::Keep, &last);
+        assert_eq!(change, pill::Change::Keep);
+        assert_eq!(
+            aside.map(|view| view.label).as_deref(),
+            Some("Mac mic silent · used headset"),
+            "told on the sheet or card"
+        );
+        assert_eq!(last.take_moved(), None, "taken once");
+    }
+
+    /// #723 AC-5: each change of the microphone in use tells an open Settings page, through
+    /// Home's refresh event with the microphone's target; the same microphone again tells
+    /// nothing.
+    #[test]
+    fn a_change_of_microphone_tells_the_settings_page() {
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = heard.clone();
+        app.listen_any("home://refresh", move |event| {
+            sink.lock().unwrap().push(event.payload().to_owned());
+        });
+        let last = hyperme_platform::microphone::LastUsed::default();
+        super::tell_settings_of_each_microphone(app.handle(), &last);
+        last.set("built-in".into());
+        last.set("built-in".into());
+        last.set("headset".into());
+        assert_eq!(
+            *heard.lock().unwrap(),
+            vec!["\"microphone\"", "\"microphone\""]
+        );
     }
 }

@@ -658,7 +658,7 @@ mod late {
     use hyperme_core::traits::{Error, ErrorKind, Microphone};
     use hyperme_platform::microphone::clips::Clip;
     use hyperme_platform::microphone::replay::{Device, Late, ReplayBackend, Scenario};
-    use hyperme_platform::microphone::{Capture, MicSettings};
+    use hyperme_platform::microphone::{Capture, LastUsed, MicSettings};
     use tokio::sync::mpsc;
     use tokio::time::{MissedTickBehavior, interval, timeout};
 
@@ -754,6 +754,7 @@ mod late {
                 events.clone(),
                 SAMPLE_RATE,
                 MicSettings::default(),
+                LastUsed::default(),
             );
             if !mic.prepare(true) {
                 return Err("the replay input did not prepare".to_owned());

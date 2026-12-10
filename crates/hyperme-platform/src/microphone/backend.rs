@@ -36,6 +36,8 @@ pub enum StreamError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InputKind {
     BuiltIn,
+    /// A display's microphone: an Apple-made USB input, as a Studio Display's (#723 AC-4).
+    Display,
     Bluetooth,
     Usb,
     Virtual,
@@ -84,11 +86,12 @@ pub trait InputBackend: Send + Sync + 'static {
         F: FnOnce(Format) -> OnAudio;
 
     /// Whether the lid is closed (#645): a closed lid's microphone may still be listed but hears
-    /// nothing. False on a Mac without a lid, and where the system cannot say.
+    /// nothing. False on a Mac without a lid; true where the system cannot say (#723 AC-1).
     fn lid_closed(&self) -> bool;
-    /// Calls `changed` whenever the system's inputs or its default input change, on a
-    /// short-lived thread of the backend's (never on the system's own notification thread),
-    /// with no polling, for as long as the backend lives (#645, AC-7).
+    /// Calls `changed` whenever the system's inputs or its default input change, with no
+    /// polling, for as long as the backend lives (#645, AC-7). It may be called on the system's
+    /// own notification thread, so `changed` must return at once and leave any work to a job
+    /// (#723 AC-6).
     fn watch(&self, changed: Arc<dyn Fn() + Send + Sync>);
 
     /// The clock of the perf marks.
