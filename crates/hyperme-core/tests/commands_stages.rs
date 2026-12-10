@@ -1376,9 +1376,10 @@ mod older_config_file {
         }
     }
 
-    /// Issue 869, AC-3 (the costly failure on the other side): a to-do that mentions tickets
-    /// is still a to-do by its keywords, with an older file or the shipped one, with no tracker
-    /// or with GitHub connected: the ticket tool is never offered for it.
+    /// Issue 869, AC-3 (the costly failure on the other side): a to-do whose words hold no
+    /// ticket keyword ("concert tickets") is still a to-do by its keywords, with an older file
+    /// or the shipped one, with no tracker or with GitHub connected: the ticket tool is never
+    /// offered for it.
     #[tokio::test]
     async fn issue869_a_task_about_concert_tickets_is_still_a_task() {
         const GITHUB: &str = "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
@@ -1390,25 +1391,6 @@ mod older_config_file {
             (
                 shipped.to_owned() + GITHUB,
                 "add a task: buy the concert tickets",
-            ),
-            // A ticket word as the keyword spells it, beside a tasks word, with no tracker
-            // (round 2 of review): the ticket tool is not offered, so the tasks row hits.
-            (
-                shipped.to_owned(),
-                "add a task: buy a ticket for the concert",
-            ),
-            (
-                shipped.to_owned(),
-                "remind me about the issue with the boiler",
-            ),
-            (
-                file_of_29_november(),
-                "remind me to raise the issue with Sam",
-            ),
-            (shipped.to_owned(), "recuérdame la incidencia del banco"),
-            (
-                shipped.to_owned(),
-                "add report the bug to the landlord to my list",
             ),
         ] {
             let (came, asked) = run_on(
@@ -1436,5 +1418,91 @@ mod older_config_file {
                 "{words}: {came:?}"
             );
         }
+    }
+
+    /// Issue 869, rounds 2 and 3 of review: with no tracker, words that say a ticket word beside
+    /// another row's ("add a ticket for the export button", "remind me to raise the issue with
+    /// Sam", "file a bug: export fails when I click it") go to the classifier, offered the
+    /// ticket row as with a tracker connected: a ticket ends on the "No tracker is connected"
+    /// card, a to-do is added, and neither is decided by the keywords alone. Words with no ticket
+    /// word are never offered the ticket row.
+    #[tokio::test]
+    async fn issue869_ticket_words_beside_others_go_to_the_classifier() {
+        let shipped = hyperme_core::config::DEFAULT_CONFIG;
+        for (file, words, row) in [
+            (
+                shipped.to_owned(),
+                "add a ticket for the export button",
+                "ticket",
+            ),
+            (
+                shipped.to_owned(),
+                "create an issue to rename the export button",
+                "ticket",
+            ),
+            (
+                file_of_29_november(),
+                "file a bug: export fails when I click it",
+                "ticket",
+            ),
+            (
+                shipped.to_owned(),
+                "add a task: buy a ticket for the concert",
+                "tasks",
+            ),
+            (
+                file_of_29_november(),
+                "remind me to raise the issue with Sam",
+                "tasks",
+            ),
+            (
+                shipped.to_owned(),
+                "recuérdame la incidencia del banco",
+                "tasks",
+            ),
+        ] {
+            let answer = if row == "ticket" {
+                call("create_ticket", json!({"title": "Export button"}))
+            } else {
+                call(
+                    "add_tasks",
+                    json!({"tasks": [{"title": "Raise the issue"}]}),
+                )
+            };
+            let (came, asked) = run_on(&file, &[], words, Some(row), answer).await;
+            assert_eq!(asked.len(), 2, "the classifier decides: {words}: {asked:?}");
+            assert!(
+                asked[0]
+                    .system
+                    .contains("create a ticket or issue in a tracker"),
+                "the ticket row is offered: {words}"
+            );
+            match (row, came) {
+                ("ticket", Came::Ticket(plan)) => {
+                    assert_eq!(
+                        plan.unwrap_err().card().0,
+                        "No tracker is connected",
+                        "{words}"
+                    )
+                }
+                ("tasks", Came::Other(tool)) => assert_eq!(tool, "add_tasks", "{words}"),
+                (_, other) => panic!("{words}: {other:?}"),
+            }
+        }
+
+        // No ticket word: the classifier is never offered the ticket row.
+        let (_, asked) = run_on(
+            shipped,
+            &[],
+            "call the bank at five",
+            Some("tasks"),
+            call("add_tasks", json!({"tasks": [{"title": "Call the bank"}]})),
+        )
+        .await;
+        assert!(
+            !asked[0]
+                .system
+                .contains("create a ticket or issue in a tracker")
+        );
     }
 }

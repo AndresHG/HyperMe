@@ -553,10 +553,11 @@ impl ToolRegistry {
     /// [`ToolRegistry::with_tickets`] for a command said as `words`, whose keywords name the
     /// rows `rows_said` (#748): with no tracker account ready, `create_ticket` is offered anyway
     /// when a tracker is named in the words, when one is set up in `all` with its sign-in gone,
-    /// or when the ticket row is the only row the words name (#869), so the router reads the
-    /// words as a ticket and its plan says why none can be made, rather than the words ending
-    /// as a to-do. Words that also name another row ("remind me about the issue with the
-    /// boiler") keep their way. Never sends anything: [`plan_said`] refuses it.
+    /// or when the words say a ticket word (#869), so the router reads ticket words as a ticket
+    /// and its plan says why none can be made, rather than the words ending as a to-do. Words
+    /// that also name another row ("add a ticket for …", "remind me about the issue with …")
+    /// go to the classifier, as they do with a tracker connected; words with no ticket word are
+    /// not offered it. Never sends anything: [`plan_said`] refuses it.
     pub fn with_tickets_said(
         self,
         registry: &Registry,
@@ -571,10 +572,10 @@ impl ToolRegistry {
         if !trackers(registry, all).is_empty() {
             return self.with_tickets(registry, all);
         }
-        // No tracker named, but the words name tickets alone (#869): offered, so they are
-        // refused on a card ("No tracker is connected") and never become a to-do of the whole
-        // sentence.
-        if trackers_said(registry, words, false).is_empty() && rows_said != [TICKET_ROW] {
+        // Offered when a tracker is named (#748) or a ticket word is said (#869), so the words
+        // are refused on a card ("… is not connected", "No tracker is connected") and never
+        // become a to-do of the whole sentence without the router weighing the ticket row.
+        if trackers_said(registry, words, false).is_empty() && !rows_said.contains(&TICKET_ROW) {
             return self;
         }
         self.with_built_in_outside(

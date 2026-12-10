@@ -79,12 +79,14 @@ Not here: the tools a command calls on a connector
 - A ticket whose words name a tracker that cannot take it ("in Linear" with Linear not connected,
   signed out or with tickets off) says so on a card and saves nothing; it never falls through to
   a to-do or to another tracker. For that the router is offered `create_ticket`, with no tracker
-  ready, when the words name a tracker or name tickets alone (the ticket row the only row said),
-  and the plan refuses before anything else. With none named and none connected the card says "No
+  ready, when the words name a tracker or say a ticket word, and the plan refuses before anything
+  else. With none named and none connected the card says "No
   tracker is connected" / "Connect GitHub or Linear in Settings → Connectors"
   ([#869](https://github.com/AndresHG/hyperme/issues/869) amends 748's AC-4, which had the router
-  decide among the other rows: the to-do of the whole sentence). A to-do that holds a ticket word
-  ("remind me to raise the issue with Sam") is not offered it and stays a to-do by its keywords
+  decide among the other rows: the to-do of the whole sentence). Ticket words beside another
+  row's ("add a ticket for …", "remind me to raise the issue with Sam") go to the classifier, as
+  they do with a tracker connected: a wrong pick there is a refusal card that saves nothing,
+  where keywords alone would save a wrong to-do. Words with no ticket word are not offered it
   (`ticket::plan_said`). An account the mirror sync marked "sign in again" takes no ticket at all;
   the command path reads that mark from the account status store, never the Keychain
   ([#748](https://github.com/AndresHG/hyperme/issues/748)).

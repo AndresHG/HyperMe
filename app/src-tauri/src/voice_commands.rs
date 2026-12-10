@@ -1173,8 +1173,8 @@ fn ready_connectors(
 }
 
 /// The tools offered to the router for `words` (R-27, spec 232 R-24): tickets on the accounts
-/// in `ready` (or, with none ready, to be refused on a card when the words name a tracker or
-/// tickets alone: #748, #869), the mail tools (spec 381; a
+/// in `ready` (or, with none ready, to be refused on a card when the words name a tracker or say
+/// a ticket word: #748, #869), the mail tools (spec 381; a
 /// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
 /// events; those switched off in Settings never.
 fn command_tools(
@@ -1185,10 +1185,15 @@ fn command_tools(
     words: &str,
 ) -> ToolRegistry {
     let table = KeywordTable::new(&config.commands.keywords);
-    let rows_said = table.rows_said(words);
     crate::mail_summary::with_tools(
         ToolRegistry::built_in()
-            .with_tickets_said(connectors, &config.connectors, ready, words, &rows_said)
+            .with_tickets_said(
+                connectors,
+                &config.connectors,
+                ready,
+                words,
+                &table.rows_said(words),
+            )
             .with_events(connectors, &config.connectors),
         in_mail,
     )
@@ -3507,29 +3512,31 @@ mod tests {
     }
 
     /// Issue 869, AC-1 and AC-3: with no tracker, the router is offered the ticket tool for
-    /// words that name tickets alone ("create a ticket for the export button", to be refused on
-    /// its card), and not for a to-do that holds a ticket word, which stays a to-do by its
-    /// keywords.
+    /// words that say a ticket word: alone ("create a ticket for the export button") it is a
+    /// keyword hit, to be refused on its card; beside a tasks word ("remind me to raise the
+    /// issue with Sam") the classifier decides, as with a tracker connected. Words with no
+    /// ticket word are not offered it.
     #[test]
-    fn issue869_with_no_tracker_ticket_words_alone_get_the_ticket_tool() {
+    fn issue869_with_no_tracker_ticket_words_get_the_ticket_tool() {
         let config = hyperme_core::config::Config::default();
         let registry =
             hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
         let table = KeywordTable::new(&config.commands.keywords);
+        let tools_for =
+            |words: &str| command_tools(&registry, &config, &config.connectors, None, words);
         let alone = "create a ticket for the export button";
-        let tools = command_tools(&registry, &config, &config.connectors, None, alone);
+        let tools = tools_for(alone);
         assert!(tools.get(CREATE_TICKET).is_some());
         assert!(matches!(
             table.stage1(&tools, alone),
             Stage1::Hit { ref command, .. } if command == "ticket"
         ));
-        let task = "remind me to raise the issue with Sam";
-        let tools = command_tools(&registry, &config, &config.connectors, None, task);
-        assert!(tools.get(CREATE_TICKET).is_none());
-        assert!(matches!(
-            table.stage1(&tools, task),
-            Stage1::Hit { ref command, .. } if command == "tasks"
-        ));
+        let beside = "remind me to raise the issue with Sam";
+        let tools = tools_for(beside);
+        assert!(tools.get(CREATE_TICKET).is_some());
+        assert!(matches!(table.stage1(&tools, beside), Stage1::Miss { .. }));
+        let none = "remind me to call the bank";
+        assert!(tools_for(none).get(CREATE_TICKET).is_none());
     }
 
     /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when
