@@ -112,11 +112,16 @@ rust_uses() {
     my $plain = qr/"([^"\\\n]*)"/;
     (my $b = $_) =~ s{
         //[^\n]*
-      | (?<block>/\*(?:[^/*]|/(?!\*)|\*(?!/)|(?&block))*\*/)
-      | (?<!\w)[bc]?r(\#*)".*?"\g{-1}
-      | "(?:[^"\\]|\\.)*"
+      | (?<block>/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?&block))*\*/)
+      | (?<![\w\x80-\xff])[bc]?r(\#*)".*?"\g{-1}
+      | "(?:[^"\\]++|\\.)*"
       | \x27(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\x27\\\n\x80-\xff]|[\xc0-\xf7][\x80-\xbf]+)\x27
     }{ (my $s = $&) =~ s/[^\n]/ /g; $s }gsex;
+    # A quote or comment left open means the copy lost step with Rust: the whole file is unreadable.
+    if ($b =~ m{"|/\*}) {
+      print "$ARGV\tunreadable\ta string or comment this check cannot follow\n";
+      next;
+    }
     while ($b =~ /\binclude(?:_str|_bytes)?\b|#\s*!?\s*\[/g) {
       my ($at, $end) = ($-[0], $+[0]);
       my $kind = "include";
@@ -126,7 +131,8 @@ rust_uses() {
           my $c = substr($b, $i++, 1);
           $depth += $c eq "[" ? 1 : $c eq "]" ? -1 : 0;
         }
-        next unless substr($b, $end, $i - $end) =~ /\bpath\b/;
+        # A macro can put `path` outside the brackets: `#[$a = "..."]` with `$a` given `path`.
+        next unless substr($b, $end, $i - $end) =~ /\bpath\b|\$/;
         $kind = "path";
       }
       pos = $at;
@@ -138,7 +144,7 @@ rust_uses() {
         (my $show = substr($_, $at, 60)) =~ s/\s+/ /g;
         print "$ARGV\tunreadable\t$show\n";
       }
-    }'
+    }' || echo "-	unreadable	the search itself failed"
 }
 
 # include_problems: the same input; prints one line for each use that is unreadable or that
@@ -327,6 +333,20 @@ guard "cfg_attr with a bracket in a comment (711, review 2)" "not a plain string
 guard "cfg_attr with a bracket character (711, review 2)" "not a plain string" "#[cfg_attr(feature = \"a\", doc = ']', path = \"../../docs/m.txt\")] mod m;"
 guard "cfg_attr with brackets inside (711, review 2)" "not a plain string" '#[cfg_attr(unix, tool[1], path = "../../docs/m.txt")] mod m;'
 guard "a comment between the hash and the bracket (711, review 2)" "not a plain string" '# /* x */ [path = "../../../docs/snippets/example.rs"] mod m;'
+# The third review: a literal too long for the copy, and a path attribute a macro builds.
+long=$(awk 'BEGIN { while (n++ < 70000) printf "a" }')
+guard "a 70000-character string before a document (711, review 3)" "documentation compiled in" "pub const BIG: &str = \"$long\";
+pub const A: &str = include_str!(\"../../../docs/PRD.md\");"
+guard "a 70000-character comment before a document (711, review 3)" "documentation compiled in" "/* $long \" */
+pub const A: &str = include_str!(\"../../../docs/PRD.md\"); // \""
+guard "a string left open (711, review 3)" "a string or comment this check cannot follow" 'const A: &str = "open;'
+# shellcheck disable=SC2016  # the dollar sign is Rust's
+guard "a path attribute built from an ident (711, review 3)" "not a plain string" 'macro_rules! m { ($a:ident) => { #[$a = "../../../docs/x.txt"] mod z; } }
+m!(path);'
+# shellcheck disable=SC2016  # the dollar sign is Rust's
+guard "a path attribute built from a meta (711, review 3)" "not a plain string" 'macro_rules! m { ($a:meta) => { #[$a] mod z; } }
+m!(path = "../../../docs/x.txt");'
+guard "a non-ASCII name before r# (edition 2018) (711, review 3)" "documentation compiled in" 'm!(ér#"x" {pub const A: &str = include_str!("../../../docs/PRD.md");} "y"#);'
 # Comments, strings and lifetimes that only mention the words pass.
 guard "the words in comments and strings (711, review 2)" "" '// include!("../../../docs/PRD.md") and #[path = "x.txt"]
 /* include_str!("../../../docs/PRD.md") /* nested */ #[path = "y.txt"] */
