@@ -296,7 +296,8 @@ pub fn reasoning_wire(
 /// and any other word is sent as OpenAI's effort, on chat completions and Responses alike.
 /// Claude through Anthropic's compatibility layer ignored the word and never thought, so on
 /// Messages every word sends the model's way of not thinking, or no field for a model that
-/// cannot stop or that the catalogue does not list (issue #641). Where the migration's rules (R-32) give the word a level, it is this wire.
+/// cannot stop or that the catalogue does not list (issue #641). Where the migration's rules
+/// (R-32) give the word a level, it is this wire.
 pub fn cleanup_wire(protocol: Protocol, model: Option<&ModelEntry>, effort: &str) -> ReasoningWire {
     match (protocol, effort) {
         // A model the catalogue does not list gets no field: a value it may not take (such as

@@ -62,10 +62,10 @@ GitHub. Mail and calendar content goes only to your own model provider, and only
   ticket, as the built-in one does (#675).
 - When the cleanup model's answer reaches its length limit, HyperMe pastes what you said as it was
   heard instead of the cut-off text, and a voice edit leaves your selection as it was. Before, the
-  cut-off text was pasted (#638, noted later in #641).
+  cut-off text was pasted (#638; this line was added after the release, in #641).
 - A cleanup endpoint that answers with a redirect (307 or 308) now fails cleanup, so what you said
-  is pasted as it was heard. Point HyperMe at the endpoint's final address (#638, noted later in
-  #641).
+  is pasted as it was heard. Point HyperMe at the endpoint's final address (#638; this line was
+  added after the release, in #641).
 
 ### Fixed
 

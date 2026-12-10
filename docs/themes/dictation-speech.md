@@ -109,8 +109,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   a content filter or a refusal is a cleanup error on every protocol, so the raw transcript is
   pasted and a voice edit keeps the selection. Reasoning the model returns is passed back only on
   multi-turn requests (`Request::pass_back_reasoning`, set by Chat); cleanup, edits and the
-  classifier never ask for it. The reasoning word "off" sends no thinking field on Anthropic
-  Messages unless the model lists "off"; a fallback model with no levels sends no reasoning.
+  classifier never ask for it. On Anthropic Messages, any cleanup reasoning word sends no
+  thinking field unless the model lists "off"; a fallback model with no levels sends no reasoning.
+  A finish reason the client does not know counts as a stop before the end: a local server that
+  ends a whole answer with a non-standard reason makes every dictation paste raw text, and the
+  error names the reason.
 
 ## Open questions
 
