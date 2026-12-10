@@ -311,10 +311,14 @@ fi
   echo "$app_pid"
   cat "$helpers_file"
 } | sort -un > "$ev/app-pids.txt"
-pattern="proc (hyperme|com\.apple\.WebKit[^:]*):($(paste -sd'|' "$ev/app-pids.txt"))[:,)]"
+# A packet line names its process, and the process it acts for: "(en0, proc mDNSResponder:179,
+# eproc curl:15922, ...)". Any line where the app or one of its helpers is either is counted: a
+# DNS lookup made for the app included. The app by name as well, for a helper that started and
+# ended between two samples (WebKit's sockets act for the app). WebKit by name alone is not
+# counted: another app's WebKit (Safari runs on the image) is not ours.
+pattern="proc [^,:]*:($(paste -sd'|' "$ev/app-pids.txt"))[,:)]"
 grep -E "$pattern" "$ev/packets.txt" > "$ev/packets-app.txt" || true
-# A WebKit helper started and ended between two samples has no pid here; its name still counts.
-grep -E 'proc (hyperme|com\.apple\.WebKit)' "$ev/packets.txt" >> "$ev/packets-app.txt" || true
+grep -E 'proc hyperme:' "$ev/packets.txt" >> "$ev/packets-app.txt" || true
 sort -u "$ev/packets-app.txt" -o "$ev/packets-app.txt"
 if [ -s "$ev/packets-app.txt" ]; then
   fail no-packets "$(grep -c . "$ev/packets-app.txt") packets of the app or its helpers, first: $(head -1 "$ev/packets-app.txt")"
