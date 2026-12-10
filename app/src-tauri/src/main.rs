@@ -878,7 +878,7 @@ mod tests {
             "writing_shown(&shared)",
             "parked_changed(app, &shared, false)",
             "crate::voice_commands::dropped(app, step)",
-            "settle_when(app, writing_shown)",
+            "shared.generation == generation && writing_shown(shared)",
             "settle_for(app, Some(serial))",
         ] {
             assert!(end.contains(wired), "{wired}");

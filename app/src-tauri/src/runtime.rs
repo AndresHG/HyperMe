@@ -2205,9 +2205,10 @@ pub fn draft_write_begins(app: &AppHandle, account: &str) -> Option<u64> {
 /// longer draft (`may` answers no) ends, on the panel, parked or still being written; its card
 /// settles if it is still on screen.
 pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
-    let ending = {
+    let (ending, generation) = {
         let mut shared = lock(app);
         let writing = writing_shown(&shared);
+        let generation = shared.generation;
         let s = &mut *shared;
         let ending = crate::mail_draft::end_drafts(
             crate::mail_draft::DraftSlots {
@@ -2223,13 +2224,16 @@ pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
         if ending.parked_changed {
             parked_changed(app, &shared, false);
         }
-        ending
+        (ending, generation)
     };
     for step in ending.steps {
         crate::voice_commands::dropped(app, step);
     }
     if ending.writing_closes {
-        settle_when(app, writing_shown);
+        // Only the writing state seen under the lock: a newer Draft's is left alone.
+        settle_when(app, |shared| {
+            shared.generation == generation && writing_shown(shared)
+        });
     } else if let Some(serial) = ending.settle {
         settle_for(app, Some(serial));
     }

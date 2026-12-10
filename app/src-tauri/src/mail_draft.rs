@@ -297,8 +297,9 @@ impl DraftWrites {
     }
 
     /// The parked Draft came back or ended: nothing waits behind a writing state any more.
-    pub fn unparked(&mut self) {
-        self.behind = false;
+    /// Returns whether one did.
+    pub fn unparked(&mut self) -> bool {
+        std::mem::take(&mut self.behind)
     }
 
     /// The "Writing a draft…" state was closed (R-15c): the write in flight is no longer
@@ -368,20 +369,24 @@ pub fn end_drafts<B>(
         writing_closes: false,
     };
     if let Some((step, _)) = slots.parked.take_if(|(step, _)| ends(step)) {
-        slots.writes.unparked();
+        // A result parked behind its own writing state (R-7c): that state closes too.
+        ending.writing_closes |= slots.writes.unparked() && writing_shown;
         ending.parked_changed = true;
         ending.steps.push(step);
     }
     if slots.writes.writing_for().is_some_and(|a| !may(a)) {
         slots.writes.cancel();
-        ending.writing_closes = writing_shown;
+        ending.writing_closes |= writing_shown;
     }
     let current = slots.command.current();
     if slots.command.step().is_some_and(ends)
         && let Some(step) = slots.command.take()
     {
         if slots.restoring.as_ref().map(|(serial, _)| *serial) == current {
+            // On its way back from the slot: its mark goes out now, as its show never comes.
             *slots.restoring = None;
+            ending.writing_closes |= slots.writes.unparked() && writing_shown;
+            ending.parked_changed = true;
         }
         *slots.buffer = None;
         ending.settle = current;
@@ -1976,7 +1981,11 @@ mod tests {
                 let ended = slots.end(false);
                 assert_eq!(ended.steps.len(), 1, "the step is ended, as dropped");
                 assert_eq!(ended.settle, Some(serial), "its card settles");
-                assert!(!ended.writing_closes && !ended.parked_changed);
+                assert!(!ended.writing_closes);
+                assert!(
+                    ended.parked_changed,
+                    "its mark goes out, as its show never comes"
+                );
                 assert!(slots.command.step().is_none());
                 assert!(slots.restoring.is_none(), "not on its way back either");
                 assert!(
@@ -2063,6 +2072,43 @@ mod tests {
                 assert!(ended.steps.is_empty() && ended.settle.is_none());
                 assert!(slots.command.step().is_some());
             }
+        }
+        /// Issue 639 AC-1 (review of PR 822): a Draft shown with no way back changes no mark;
+        /// a result parked behind its own "Writing a draft…" state closes that state when it is
+        /// on the panel, as R-15c's close does; a Draft on its way back leaves nothing waiting
+        /// behind a writing state.
+        #[test]
+        fn issue639_ac1_a_draft_parked_behind_its_writing_state_closes_it() {
+            let mut slots = Slots::new();
+            slots.command.arm(mail_step(card_of(PERSONAL)));
+            let ended = slots.end(false);
+            assert!(
+                !ended.parked_changed,
+                "nothing was parked or on its way back"
+            );
+
+            for shown in [true, false] {
+                let mut slots = Slots::new();
+                slots.parked = Some((mail_step(card_of(PERSONAL)), writing()));
+                let id = slots.writes.begin(PERSONAL).expect("starts");
+                assert!(slots.writes.delivered(id));
+                slots.writes.parked_behind();
+                let ended = slots.end(shown);
+                assert_eq!(ended.writing_closes, shown, "its writing state closes");
+            }
+
+            let mut slots = Slots::new();
+            let (serial, _) = slots.command.arm(mail_step(card_of(PERSONAL)));
+            slots.restoring = Some((serial, writing()));
+            let id = slots.writes.begin(PERSONAL).expect("starts");
+            assert!(slots.writes.delivered(id));
+            slots.writes.parked_behind();
+            let ended = slots.end(true);
+            assert!(ended.parked_changed && ended.writing_closes);
+            assert!(
+                !slots.writes.cancel(),
+                "nothing waits behind a writing state"
+            );
         }
     }
 }
