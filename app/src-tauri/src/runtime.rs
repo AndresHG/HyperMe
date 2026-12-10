@@ -702,6 +702,34 @@ fn panel_with_moved(
     }
 }
 
+/// Q-1 (owner, "Keep it open"): when the sheet or a card stays on the panel (`Keep`), the message
+/// of a state with words goes under the sheet's ask box, or waits for the card to close; so does
+/// a move's line (#832), in place of the plain message. Returns the sheet's line and the card's
+/// waiting message.
+fn kept_words(
+    kind: Option<&str>,
+    change: &Change,
+    moved: Option<pill::View>,
+    status: &Status,
+    boxed: bool,
+    hyper_shown: bool,
+) -> (Option<String>, Option<pill::View>) {
+    if *change != Change::Keep {
+        return (None, None);
+    }
+    match kind {
+        Some(crate::sheet_panel::KIND) => (
+            match moved {
+                Some(view) => Some(view.label),
+                None => crate::sheet_panel::sheet_line(status, boxed, hyper_shown),
+            },
+            None,
+        ),
+        Some("card") => (None, moved.or_else(|| pill::dictation_message(status))),
+        _ => (None, None),
+    }
+}
+
 /// The microphone the last dictation recorded from, for Settings (#645, AC-6).
 pub fn last_microphone(app: &AppHandle) -> Option<String> {
     lock(app).last_microphone.get()
@@ -1116,22 +1144,15 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 pill::dictation_panel(&status, kind, hyper_shown),
                 &shared.last_microphone,
             );
-            // Q-1 (owner, "Keep it open"): the message of a state with words goes under the
-            // sheet's ask box, or waits for the card on the panel to close; so does a move (#832).
-            let line = (kind_is_sheet && change == Change::Keep)
-                .then(|| match &moved {
-                    Some(view) => Some(view.label.clone()),
-                    None => crate::sheet_panel::sheet_line(
-                        &status,
-                        target == Target::AskBox,
-                        hyper_shown,
-                    ),
-                })
-                .flatten();
-            if kind == Some("card")
-                && change == Change::Keep
-                && let Some(message) = moved.or_else(|| pill::dictation_message(&status))
-            {
+            let (line, message) = kept_words(
+                kind,
+                &change,
+                moved,
+                &status,
+                target == Target::AskBox,
+                hyper_shown,
+            );
+            if let Some(message) = message {
                 shared.card_message = Some(message);
             }
             // Issue 561: the sheet or card stays, so the keys it holds let go at Recording: Esc
@@ -4320,6 +4341,55 @@ mod tests {
         }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
+    }
+
+    /// #723, #832: with the sheet or a card kept on the panel, a move's line takes the place of
+    /// the plain message: on the sheet's line, or as the card's waiting message; nothing for a
+    /// view that is shown or another panel (the coordinator's verification, round 6).
+    #[test]
+    fn a_kept_sheet_or_card_carries_the_move() {
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let line = || pill::View {
+            kind: "raw",
+            label: "Mac mic silent · used headset".into(),
+            hide_after_ms: Some(4000),
+            retry: false,
+        };
+        let sheet = Some(crate::sheet_panel::KIND);
+        let (on_sheet, _) = kept_words(sheet, &Change::Keep, Some(line()), &done, false, true);
+        assert_eq!(on_sheet.as_deref(), Some("Mac mic silent · used headset"));
+        let (plain, _) = kept_words(sheet, &Change::Keep, None, &done, false, true);
+        assert_eq!(plain, crate::sheet_panel::sheet_line(&done, false, true));
+        let (_, card) = kept_words(
+            Some("card"),
+            &Change::Keep,
+            Some(line()),
+            &done,
+            false,
+            true,
+        );
+        assert_eq!(card, Some(line()));
+        let (_, card) = kept_words(Some("card"), &Change::Keep, None, &done, false, true);
+        assert_eq!(card, pill::dictation_message(&done));
+        let shown = pill::change_for(&done);
+        assert_eq!(
+            kept_words(sheet, &shown, Some(line()), &done, false, true),
+            (None, None)
+        );
+        assert_eq!(
+            kept_words(
+                Some("pill"),
+                &Change::Keep,
+                Some(line()),
+                &done,
+                false,
+                true
+            ),
+            (None, None)
+        );
     }
 
     /// #723, #832: the close of a dictation that moved tells it, once: on the pill, or, when the

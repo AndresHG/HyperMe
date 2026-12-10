@@ -2014,6 +2014,27 @@ mod tests {
         assert_eq!(recorded_from(&mut rig).1, vec![2]);
     }
 
+    /// #723, #832: after a move, a dictation that never passes over the silent microphone says
+    /// nothing, however the next choice is made: a microphone the user picked by name, or the
+    /// switch off. The line is true only when this dictation moved or skipped.
+    #[test]
+    fn after_a_move_a_choice_that_skips_nothing_says_nothing() {
+        for case in ["picked by name", "switch off"] {
+            let mut scenario = macbook_with_headset();
+            scenario.air = long_clip();
+            scenario.inputs[0] = deaf_built_in();
+            let mut rig = Rig::prepared(scenario);
+            recorded_from(&mut rig);
+            assert!(rig.last_used.take_moved().is_some(), "{case}: the move");
+            match case {
+                "picked by name" => rig.settings.preference.set(vec!["headset".into()]),
+                _ => rig.settings.bluetooth.set(false),
+            }
+            assert_eq!(recorded_from(&mut rig).1, vec![1], "{case}");
+            assert_eq!(rig.last_used.take_moved(), None, "{case}: told a skip");
+        }
+    }
+
     /// #723, the owner's answer on #832: a dictation that moved away from a silent microphone
     /// says so once on its closing line; the first later dictation that skips it says so once
     /// more; then nothing. A normal dictation says nothing.
