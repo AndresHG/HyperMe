@@ -69,8 +69,11 @@ NEEDS = {"mail-synced", "keys", "installed-closed"}
 PAID_KINDS = {"dictation", "model-call"}
 VERDICTS = {"passed", "failed", "not-run", "interrupted"}
 # Why a step did not run. A closed list, so a record never carries words from the screen.
+# cannot-drive: the desktop tools cannot work this control (on 10 December 2026 the native
+# dropdowns of a connector's tools, in the background and with full-screen control; issue 870).
 REASONS = {"interrupted", "your-hyperme-open", "not-synced", "precondition", "paid-not-approved",
-           "not-reached", "app-quit"}
+           "not-reached", "app-quit", "cannot-drive"}
+VERSION_RE = re.compile(r"^\d+(\.\d+){1,3}$")
 # The dev app's stores a check may read, under its own data folder (never the installed app's).
 STORES = {"tasks": "hyperme.sqlite3", "history": os.path.join("history", "history.sqlite3")}
 QUERY_RE = re.compile(r"^SELECT COUNT\(\*\) FROM [A-Za-z_][A-Za-z0-9_]*( WHERE .+)?$")
@@ -438,16 +441,39 @@ def records(run):
     """{step: newest record}, and the steps in the order of their newest record."""
     out = {}
     for r in rows(run, "records.txt"):
-        out[r[0]] = {"verdict": r[1], "reason": r[2], "evidence": r[3]}
+        out[r[0]] = {"verdict": r[1], "reason": r[2], "evidence": r[3], "time": int(r[4])}
     return out
 
 
-def newest_state(run, step, phase):
+def interrupts(run):
+    """The times (ms) of every interrupt of the run."""
+    return [int(r[4]) for r in rows(run, "records.txt") if r[1] == "interrupted"]
+
+
+def interrupted_now(run, info):
+    """True when the copy running now was interrupted: no `start --resume` since."""
+    _, started = current_pid(info)
+    return any(t >= started for t in interrupts(run))
+
+
+def since(run, rec):
+    """Evidence of a step counts only when taken after the newest interrupt before its record: the
+    interrupted step, and any step finished after a resume, must be shown again on the new copy."""
+    return max([t for t in interrupts(run) if t < rec["time"]], default=0) if rec else 0
+
+
+def newest_state(run, step, phase, after=0):
     found = None
     for r in rows(run, "state.txt"):
-        if r[0] == step and r[1] == phase:
+        if r[0] == step and r[1] == phase and int(r[4]) > after:
             found = {"result": r[2], "counts": r[3] if len(r) > 3 else ""}
     return found
+
+
+def refuse_if_interrupted(run, info, what):
+    if interrupted_now(run, info):
+        die(f"the copy was interrupted: {what} waits for `start --resume`, so nothing from before the "
+            "interruption reads as evidence", 1)
 
 
 def step_of(steps, sid):
@@ -518,6 +544,8 @@ def start(opts):
     if not os.path.isfile(run_txt):
         os.makedirs(os.path.join(run, "shots"), exist_ok=True)
         version = opts.get("version")
+        if version and not VERSION_RE.match(version):
+            die(f"--version is a version number such as 0.3.1, not '{version}': it names a file in docs/results/")
         if not version:
             m = re.match(r"^(\d+)-(\d+)-(\d+)-hands-on-steps\.md$", os.path.basename(steps_real))
             version = ".".join(m.groups()) if m else "unknown"
@@ -608,16 +636,31 @@ def next_step(run):
     return 0
 
 
+def open_store(path):
+    """The store at `path`, opened so that nothing is written and no file is made (PR 840's rule,
+    crates/hyperme-platform/src/trace_store.rs): immutable when no -wal is left (the app is
+    closed), the -shm read-only when the app runs, and a -wal without its -shm refused (opening
+    would make one). None when the store does not exist."""
+    if not os.path.isfile(path):
+        return None
+    wal = os.path.exists(path + "-wal")
+    if wal and not os.path.exists(path + "-shm"):
+        die(f"{os.path.basename(path)} has a -wal file without its -shm; reading it would make one: refused", 1)
+    try:
+        db = sqlite3.connect(f"file:{quote(path)}?mode=ro&{'readonly_shm=1' if wal else 'immutable=1'}", uri=True)
+        db.execute("PRAGMA query_only = ON")
+    except sqlite3.Error as e:
+        die(f"{os.path.basename(path)} could not be opened read-only ({type(e).__name__}): {e}", 1)
+    return db
+
+
 def count(info, check):
     """The check's count, or None when its store does not exist."""
     if check["store"] == "app":
         # Every dev copy, not only the recorded pid: a copy that relaunches itself must count.
         return len(dev_pids())
-    path = os.path.join(data_dir(), STORES[check["store"]])
-    try:
-        # Read-only: a missing store is not made, and nothing is written.
-        db = sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True)
-    except sqlite3.OperationalError:
+    db = open_store(os.path.join(data_dir(), STORES[check["store"]]))
+    if db is None:
         return None
     try:
         def gate(action, a, b, *_):
@@ -639,10 +682,9 @@ def count(info, check):
 
 def synced_since(info):
     pid, started = current_pid(info)
-    path = os.path.join(data_dir(), STORES["tasks"])
-    if pid is None or not os.path.isfile(path):
+    db = open_store(os.path.join(data_dir(), STORES["tasks"])) if pid is not None else None
+    if db is None:
         return False
-    db = sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True)
     try:
         n = db.execute("SELECT COUNT(*) FROM job WHERE name = ? AND last_status = 'ok' AND last_run >= ?",
                        (SYNC_JOB, started)).fetchone()[0]
@@ -666,6 +708,7 @@ def state(run, sid, phase):
     st = step_of(steps, sid)
     if st["kind"] != "mac" or phase not in ("before", "after"):
         die("state is `state --run <dir> <mac step> before|after`")
+    refuse_if_interrupted(run, info, "a state")
     b = blocks[sid]
     counts, result = [], "ok"
     if phase == "before":
@@ -739,6 +782,7 @@ def shot(run, sid):
         die(f"{sid} is not a [mac] step")
     if "yes" in blocks[sid]["private"]:
         die(f"{sid} is private: a page that can show dictated or mail text is never captured; its checks are its evidence")
+    refuse_if_interrupted(run, info, "a screenshot")
     pid, _ = current_pid(info)
     if pid is None or not alive(pid, info["exe"]):
         die("the dev app this run started is not running: start it again with `start --resume`", 1)
@@ -757,7 +801,7 @@ def shot(run, sid):
         rel = os.path.join("shots", f"{sid}-{k}.png")
         subprocess.run(capture + ["-x", "-l", w, os.path.join(run, rel)], check=True)
         if os.path.isfile(os.path.join(run, rel)):
-            append(run, "shots.txt", [sid, rel, pid])
+            append(run, "shots.txt", [sid, rel, pid, now_ms()])
             print(os.path.join(os.path.realpath(run), rel))
     return 0
 
@@ -790,6 +834,8 @@ def record(run, sid, verdict, opts):
     reason = opts.get("reason") or "-"
     if reason != "-" and reason not in REASONS:
         die(f"a reason is one of {', '.join(sorted(REASONS))}: a record holds codes, never words")
+    if verdict == "passed":
+        refuse_if_interrupted(run, info, "a passed record")
     evidence = opts.get("evidence") or "-"
     if evidence != "-":
         if st["kind"] != "m":
@@ -891,8 +937,9 @@ def mac_verdict(run, info, st, block, rec, after_interrupt):
         return "not run (interrupted)", "—"
     if rec["verdict"] == "not-run":
         return f"not run ({rec['reason'] if rec['reason'] != '-' else 'no reason'})", "—"
+    t0 = since(run, rec)
     if {"mail-synced", "installed-closed"} & set(block["needs"]) or [c for c in block["checks"] if c["phase"] == "before"]:
-        bs = newest_state(run, st["id"], "before")
+        bs = newest_state(run, st["id"], "before", t0)
         if bs is None:
             return "not run (no state before)", "—"
         if bs["result"] != "ok":
@@ -901,7 +948,7 @@ def mac_verdict(run, info, st, block, rec, after_interrupt):
         return "failed", "—"
     evidence = []
     if [c for c in block["checks"] if c["phase"] == "after"]:
-        a = newest_state(run, st["id"], "after")
+        a = newest_state(run, st["id"], "after", t0)
         if a is None:
             return "not run (no state after)", "—"
         if a["result"] == "failed":
@@ -912,11 +959,21 @@ def mac_verdict(run, info, st, block, rec, after_interrupt):
     if "yes" in block["private"]:
         return "passed", "; ".join(evidence + ["no screenshot (private page)"])
     pids = {p for p, _ in info["pids"]}
-    shots = [os.path.join(os.path.realpath(run), r[1]) for r in rows(run, "shots.txt")
-             if r[0] == st["id"] and r[2].isdigit() and int(r[2]) in pids and os.path.isfile(os.path.join(run, r[1]))]
+    # Named inside the run folder only: the folder's own path is typed by hand, so never in the table.
+    shots = [r[1] for r in rows(run, "shots.txt")
+             if r[0] == st["id"] and r[2].isdigit() and int(r[2]) in pids and int(r[3]) > t0
+             and os.path.isfile(os.path.join(run, r[1]))]
     if not shots:
         return "not run (no screenshot)", "—"
-    return "passed", "; ".join(shots + evidence)
+    return "passed", "; ".join([f"run folder {s}" for s in shots] + evidence)
+
+
+def shown_path(path):
+    """A path as the table shows it: inside the repository, its path there; outside, only that a
+    file exists, because a path typed by hand could carry words into the repository."""
+    if inside(path, REPO):
+        return os.path.relpath(os.path.realpath(path), os.path.realpath(REPO))
+    return "a file outside the repository (in the run's records)"
 
 
 def report(run, opts):
@@ -937,6 +994,8 @@ def report(run, opts):
     full = subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", "--quiet", commit + "^{commit}"],
                           capture_output=True, text=True).stdout.strip() or commit
     date = datetime.date.today().isoformat()
+    if not VERSION_RE.match(info.get("version", "")):
+        info["version"] = "unknown"
     out = opts.get("out") or os.path.join(REPO, "docs", "results", f"{date}-hands-on-{info.get('version', 'unknown')}.md")
     if inside(out, REPO) and not inside(out, os.path.join(REPO, "docs", "results")):
         die("the table goes under docs/results/ when it is in the repository")
@@ -957,9 +1016,10 @@ def report(run, opts):
             if rec is None:
                 v, ev = (f"not run (interrupted at {interrupted_at})" if interrupted_at else "not run (no verdict)"), "—"
             elif rec["verdict"] == "passed" and rec["evidence"] != "-" and os.path.isfile(rec["evidence"]):
-                v, ev = ("passed", rec["evidence"]) if fresh(rec["evidence"], info) else ("not run (old evidence)", "—")
+                new = fresh(rec["evidence"], info) and os.path.getmtime(rec["evidence"]) * 1000 > since(run, rec)
+                v, ev = ("passed", shown_path(rec["evidence"])) if new else ("not run (old evidence)", "—")
             elif rec["verdict"] == "failed":
-                v, ev = "failed", rec["evidence"]
+                v, ev = "failed", shown_path(rec["evidence"]) if rec["evidence"] != "-" else "—"
             else:
                 v, ev = f"not run ({rec['reason'] if rec['reason'] != '-' else 'no evidence'})", "—"
         else:
@@ -978,7 +1038,7 @@ def report(run, opts):
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(f"# Hands-on pass of {info.get('version', 'unknown')}\n\n")
-        f.write(f"Dev app `{DEV_ID}` built from `{info['commit']}`; steps file `{os.path.relpath(info['steps'], REPO) if inside(info['steps'], REPO) else info['steps']}` "
+        f.write(f"Dev app `{DEV_ID}` built from `{info['commit']}`; steps file `{shown_path(info['steps'])}` "
                 f"(SHA-256 `{info['steps-sha256'][:12]}`); keys {info.get('keys')}; paid {info.get('paid')}. "
                 f"Written by `scripts/hands-on.sh report` on {date}. Evidence stays on the Mac, outside the repository.\n\n")
         f.write("| Step | Tag | Verdict | Where | Commit | Evidence |\n| --- | --- | --- | --- | --- | --- |\n")
@@ -993,7 +1053,7 @@ def report(run, opts):
     cand = os.path.join(cands, f"{full}.md")
     kept = [l for l in open(cand, encoding="utf-8")] if os.path.isfile(cand) else []
     kept = [l for l in kept if not l.startswith("hands-on ")]
-    shown = os.path.relpath(out, REPO) if inside(out, REPO) else os.path.abspath(out)
+    shown = shown_path(out)
     with open(cand, "w", encoding="utf-8") as f:
         f.writelines(kept + [f"hands-on {overall} {shown}\n"])
     print(f"{out}: the pass is {overall}")

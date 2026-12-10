@@ -345,6 +345,16 @@ proved by its checks and the driving session's reading only. M-1 and M-13 work i
 where the owner's HyperMe has an icon and a "Quit HyperMe" of its own: they run only while his
 HyperMe is closed (`needs: installed-closed`) and otherwise read "not run (your-hyperme-open)".
 
+M-2 to M-6 set a tool's mode with a native dropdown on the connector's page, and on 10 December
+2026 the desktop tools could not work those dropdowns, in the background or with full-screen
+control (issue 870, item 7). Until that changes, the driving session records each of them
+`not-run --reason cannot-drive`: not failed, and not passed. They are run instead this way, with
+the same words to expect: stop the copy (`hands-on.sh stop`), put the tool's name in the `off`
+list (or the `ask` list for M-4) of the test account's `tools` in "HyperMe Dev"'s `config.toml`,
+`hands-on.sh start --resume`, then read and capture the connector's page as the block says; take
+the name out again and resume to see the line go. That way proves the page's lines; the dropdown
+itself is then left to a page test or a person, and the table says which.
+
 ## Runner blocks
 
 price: model-call 0.1
@@ -367,21 +377,23 @@ expect: The day answer's mail line reads "Mail is not updating: check its tools 
 
 ### M-4
 window: Home, Settings → Connectors → Google → Tools
-do: After M-3, set `search_threads` to Ask before, and look at the connector's page
+do: After M-3, set `search_threads` to Ask before, and look at the connector's page; then set `search_threads` back to Read
 expect: "Mail is not updating: search_threads is set to Ask before."
-restore: Set `search_threads` back to Read: the line goes
+expect: Set back to Read, the line goes
 
 ### M-5
 window: Home, Settings → Connectors → Google → Tools
 do: With `search_threads` on Read, set `get_thread` to Off
+do: Then set `get_thread` back to Read
 expect: "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."
-restore: Set `get_thread` back to Read: the line goes
+expect: Set back to Read, the line goes
 
 ### M-6
 window: Home, Settings → Connectors → Google → Tools
 do: With Calendar on for the test account, set `list_events` to Off
+do: Then set it back to Read
 expect: "Calendar is not updating: list_events is Off."
-restore: Set it back to Read: the line goes
+expect: Set back to Read, the line goes
 
 ### M-7
 window: the quick sheet (click the bubble), then Home → Today

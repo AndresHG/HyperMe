@@ -94,6 +94,9 @@ For each step `next` names:
 6. If the step has checks, `hands-on.sh state --run "$RUN" <step> after`, before `restore:`.
 7. `hands-on.sh record --run "$RUN" <step> passed|failed|not-run [--reason <code>]`. Passed only
    when every `expect:` line matched. The reasons are a closed list (the script prints it).
+   A control the desktop tools cannot work (a native dropdown, as in M-2 to M-6 of 0.3.1) is
+   `not-run --reason cannot-drive`, never failed and never not-reached; the steps file says how
+   such a step is run instead.
 8. Do what `restore:` says, so the next step starts from the same state.
 
 A step that quits the copy (a Quit or a Restart step) is followed by `start --resume` with the
@@ -107,6 +110,11 @@ After an interruption, when the coordinator says the owner is away again: `start
 the same switches (it refuses another build, another steps file or other switches), then `next`
 names the first step without a final verdict. The newest record of a step wins.
 
+Between the interruption and `start --resume`, `state`, `shot` and `record … passed` are refused:
+a count or a screenshot taken then could only show the copy stopped. After the resume, the
+interrupted step, and any step recorded after it, count only with states and screenshots taken
+after the interruption: do the step again from its start.
+
 ## What you answer
 
 The table, built by the script:
@@ -116,8 +124,9 @@ sh scripts/hands-on.sh report --run "$RUN" --commit <commit under test>
 ```
 
 It refuses a run of another app, another commit, a rebuilt bundle or a changed steps file. It
-writes `docs/results/<date>-hands-on-<version>.md` (step ids, verdicts, the commit, evidence
-paths on this Mac) and the line `hands-on <passed|failed|not run> <file>` into
+writes `docs/results/<date>-hands-on-<version>.md` (step ids, verdicts, the commit, the
+screenshots' names inside the run folder, and an `[m]` step's file only by its path under
+`docs/results/`; a path typed by hand never reaches the table) and the line `hands-on <passed|failed|not run> <file>` into
 `docs/results/candidates/<commit>.md`. `[run]` steps take their verdict from
 `scripts/rig-ledger.sh` for the same commit; `[person]` steps read "needs a person P<n>". A step
 with no record, no screenshot (or for a private step no passing check), or a failed

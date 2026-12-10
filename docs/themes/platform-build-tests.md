@@ -443,7 +443,12 @@ app runs, and refuses paid steps without the owner's yes for the estimate. Its `
 refuses a run of another app, commit, bundle or steps file, and a step with no record, no
 screenshot (a private page: no passing check) or a failed precondition is "not run". Its
 `reset` deletes a fixed list under `HyperMe Dev` only. Screenshots stay in the run folder on
-the Mac; records hold ids, verdicts, reason codes, counts and paths only.
+the Mac; records hold ids, verdicts, reason codes, counts and paths only, and the table names
+no path typed by hand. After an interrupt, nothing reads as evidence until `start --resume`,
+and the interrupted step passes only on states and screenshots taken after it. Store reads
+follow PR 840's rule (immutable with no `-wal`, the `-shm` read-only while the app runs, a
+`-wal` without its `-shm` refused). A control the desktop tools cannot work (the native
+dropdowns of a connector's tools, issue 870) is "not run (cannot-drive)", never failed.
 
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).

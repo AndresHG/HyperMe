@@ -19,7 +19,7 @@ ho="$root/scripts/hands-on.sh"
 W=$(mktemp -d)
 W=$(cd "$W" && pwd -P)
 inrepo="$root/target/hands-on-test-$$"
-trap 'rm -rf "$W" "$inrepo"' EXIT INT TERM
+trap 'rm -rf "$W" "$inrepo" "$inrepo.txt"' EXIT INT TERM
 failures=0
 
 C=1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the commit of the dev app under test
@@ -128,6 +128,7 @@ for last; do :; done
 cp "\$last/spec.md" "$W/spec-seen.md"
 n=\$(grep -c '^- \*\*AC-' "\$last/spec.md")
 echo "Ledger of \$last"
+[ -n "\${LEDGER_EMPTY:-}" ] && exit 1
 i=1
 while [ "\$i" -le "\$n" ]; do
   echo "AC-\$i  \${LEDGER_SAYS:-failed}  core::made_up  linux, run 7"
@@ -151,7 +152,9 @@ mkdir -p "$DATA/history"
 python3 - "$DATA" <<'PY'
 import sqlite3, sys
 d = sys.argv[1]
+# WAL, as the app's stores are: a read must make no -wal or -shm beside them.
 t = sqlite3.connect(d + "/hyperme.sqlite3")
+t.execute("PRAGMA journal_mode=WAL")
 t.executescript("""
 CREATE TABLE task (id INTEGER PRIMARY KEY, title TEXT, status TEXT);
 CREATE TABLE job (name TEXT PRIMARY KEY, last_run INTEGER, last_status TEXT);
@@ -160,17 +163,31 @@ INSERT INTO task (title, status) VALUES ('an old to-do', 'open');
 """)
 t.commit()
 h = sqlite3.connect(d + "/history/history.sqlite3")
+h.execute("PRAGMA journal_mode=WAL")
 h.executescript("CREATE TABLE dictations (id INTEGER PRIMARY KEY, state TEXT);")
 h.commit()
+for db in (t, h):
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.close()
 PY
 # drop <pattern>: removes the made-up processes whose line matches
 drop() {
   grep -v "$1" "$W/ps.txt" > "$W/ps.new" || true
   mv "$W/ps.new" "$W/ps.txt"
 }
-sql() {
-  python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2]); c.commit()' "$DATA/$1" "$2"
+# tidy: the app's own SQLite removes a store's -wal and -shm when it closes it; Apple's
+# /usr/bin/python3 keeps them, empty. So after a helper writes, empty ones are removed, and a
+# -wal or -shm left beside a store can only come from the runner's reads.
+tidy() {
+  for st in "$DATA/hyperme.sqlite3" "$DATA/history/history.sqlite3"; do
+    if [ -e "$st-wal" ] && [ ! -s "$st-wal" ]; then rm -f "$st-wal" "$st-shm"; fi
+  done
 }
+sql() {
+  python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2]); c.commit(); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()' "$DATA/$1" "$2"
+  tidy
+}
+tidy
 
 # ------------------------------------------------------------------ a made-up steps file
 
@@ -308,6 +325,7 @@ has "AC-13 next is M-1" "$W/out" "M-1"
 has "AC-13 next prints the words to expect" "$W/out" "Updates are off in a test copy"
 code "AC-12 record refuses a reason outside the list" 2 sh "$ho" record --run "$R" M-1 not-run --reason "the mail from Ann said hello"
 code "AC-12 record refuses free text" 2 sh "$ho" record --run "$R" M-1 passed "looked fine"
+code "AC-12 record refuses a verdict outside the list" 2 sh "$ho" record --run "$R" M-1 ok
 code "AC-3 record refuses a run step" 2 sh "$ho" record --run "$R" R-1 passed
 code "AC-1 record refuses a person step" 2 sh "$ho" record --run "$R" S-1 passed
 code "AC-2 record refuses an unknown step" 2 sh "$ho" record --run "$R" M-9 passed
@@ -326,6 +344,9 @@ has "AC-13 next is M-2" "$W/out" "M-2"
 code "AC-10 state before" 0 sh "$ho" state --run "$R" M-2 before
 sql hyperme.sqlite3 "INSERT INTO task (title, status) VALUES ('buy oat milk', 'open');"
 code "AC-10 state after" 0 sh "$ho" state --run "$R" M-2 after
+for f in hyperme.sqlite3-wal hyperme.sqlite3-shm history/history.sqlite3-wal history/history.sqlite3-shm; do
+  if [ -e "$DATA/$f" ]; then not_ok "AC-10 a check on a closed WAL store makes no $f"; else ok "AC-10 a check on a closed WAL store makes no $f"; fi
+done
 sh "$ho" shot --run "$R" M-2 > /dev/null
 sh "$ho" record --run "$R" M-2 passed > /dev/null
 lacks "AC-12 the state file holds no query text" "$R/state.txt" "oat milk"
@@ -367,7 +388,8 @@ verdict "AC-10 a failed precondition is not run, not failed" M-4 "not run (preco
 verdict "AC-4 a keys step in a run without the keys is not run" M-5 "not run"
 verdict "AC-2 an m step with evidence passes" K-1 "passed"
 has "AC-7 the table names the commit" "$W/table.md" "1111111"
-has "AC-7 the table holds the shot's path" "$W/table.md" "$R/shots/M-1-1.png"
+has "AC-7 the table names the shot inside the run folder" "$W/table.md" "run folder shots/M-1-1.png"
+lacks "AC-7 the table holds no run folder path" "$W/table.md" "$R"
 lacks "AC-7 the table holds no step's words" "$W/table.md" "oat milk"
 has "AC-7 the candidate record gets one line" "$W/cand/$C.md" "hands-on failed"
 
@@ -384,7 +406,10 @@ if [ "$(grep -c '^hands-on ' "$W/cand/$C.md")" = 1 ]; then ok "AC-7 the candidat
 sh "$ho" stop --run "$R" > /dev/null
 code "AC-4 shot refuses when the run's copy is not running" 1 sh "$ho" shot --run "$R" M-1
 code "AC-2 record refuses a file as a mac step's evidence" 2 sh "$ho" record --run "$R" M-1 passed --evidence "$W/k1.txt"
-code "AC-7 record refuses evidence inside the repository outside docs/results" 2 sh "$ho" record --run "$R" K-1 passed --evidence "$root/README.md"
+mkdir -p "$root/target"
+echo "numbers" > "$inrepo.txt"
+code "AC-7 record refuses evidence inside the repository outside docs/results" 2 sh "$ho" record --run "$R" K-1 passed --evidence "$inrepo.txt"
+has "AC-7 the refusal names docs/results" "$W/out" "docs/results"
 echo "numbers" > "$W/old.txt"
 touch -t 200001010000 "$W/old.txt"
 code "AC-2 record refuses evidence older than the build under test" 2 sh "$ho" record --run "$R" K-1 passed --evidence "$W/old.txt"
@@ -394,7 +419,9 @@ pid2=$(sed -n 's/^pid: \([0-9]*\).*/\1/p' "$R2/run.txt" | tail -1)
 sh "$ho" record --run "$R2" M-1 passed > /dev/null
 sh "$ho" shot --run "$R2" M-2 > /dev/null
 sh "$ho" record --run "$R2" M-2 passed > /dev/null
-sql hyperme.sqlite3 "UPDATE job SET last_run = 99999999999999;"
+sql hyperme.sqlite3 "UPDATE job SET last_run = 99999999999999, last_status = 'error';"
+code "AC-10 a sync job that ended in an error is not a sync" 1 sh "$ho" wait-sync --run "$R2" --seconds 1
+sql hyperme.sqlite3 "UPDATE job SET last_status = 'ok';"
 code "AC-10 wait-sync ends when a sync finished since the copy started" 0 sh "$ho" wait-sync --run "$R2" --seconds 1
 sh "$ho" state --run "$R2" M-3 before > /dev/null
 sh "$ho" shot --run "$R2" M-3 > /dev/null
@@ -475,6 +502,17 @@ verdict "AC-6 the interrupted step is not run" M-3 "not run (interrupted)"
 verdict "AC-6 the steps after it are not run" M-4 "not run (interrupted at M-3)"
 verdict "AC-6 an m step after it is not run" K-1 "not run (interrupted at M-3)"
 has "AC-6 a candidate line with an interrupted step is not passed" "$W/cand/$C.md" "hands-on not run"
+# After the interrupt and before a resume, nothing can read as evidence: M-4's `running = 0`
+# would hold only because the interrupt stopped the copy.
+sql history/history.sqlite3 "INSERT INTO dictations (state) VALUES ('done');"
+code "AC-6 state is refused after an interrupt" 1 sh "$ho" state --run "$R3" M-4 after
+has "AC-6 the refusal asks for a resume" "$W/out" "start --resume"
+code "AC-6 a passed record is refused after an interrupt" 1 sh "$ho" record --run "$R3" M-4 passed
+code "AC-6 a screenshot is refused after an interrupt" 1 sh "$ho" shot --run "$R3" M-1
+has "AC-6 the screenshot refusal names the interrupt" "$W/out" "interrupted"
+code "AC-6 a failed record is still taken after an interrupt" 0 sh "$ho" record --run "$R3" M-5 failed
+LEDGER_SAYS=passed sh "$ho" report --run "$R3" --commit "$C" --out "$W/table.md" --candidates "$W/cand" > /dev/null || true
+verdict "AC-6 a step after the interrupt still reads not run" M-4 "not run (interrupted at M-3)"
 
 # ------------------------------------------------------------------ AC-9: whose record is it
 
@@ -483,6 +521,7 @@ cp "$R/run.txt" "$W/run.keep"; cp "$W/unknown.txt" "$R/run.txt"
 code "AC-9 report refuses a run of an unknown commit, even asked for 'unknown'" 2 sh "$ho" report --run "$R" --commit unknown --out "$W/t2.md" --candidates "$W/cand"
 cp "$W/run.keep" "$R/run.txt"
 code "AC-9 report refuses another commit" 2 sh "$ho" report --run "$R" --commit "$D" --out "$W/t2.md" --candidates "$W/cand"
+code "AC-9 report refuses a commit too short to name one" 2 sh "$ho" report --run "$R" --commit 1 --out "$W/t2.md" --candidates "$W/cand"
 cp "$STEPS" "$W/steps.bak"
 awk '{print} /^\| K-1 /{print "| M-6 | late | x | y | MACHINE [person: P1] |"}' "$W/steps.bak" > "$STEPS"
 code "AC-9 report refuses a steps file changed after start" 2 sh "$ho" report --run "$R" --commit "$C" --out "$W/t2.md" --candidates "$W/cand"
@@ -491,6 +530,11 @@ code "AC-9 the restored steps file is accepted again" 1 sh "$ho" report --run "$
 cp "$R/run.txt" "$W/run.bak"
 sed 's/^app: .*/app: org.hyperme.HyperMe/' "$W/run.bak" > "$R/run.txt"
 code "AC-9 report refuses a run of the installed app" 2 sh "$ho" report --run "$R" --commit "$C" --out "$W/t2.md" --candidates "$W/cand"
+cp "$W/run.bak" "$R/run.txt"
+sed 's/^version: .*/version: Ann said hello/' "$W/run.bak" > "$R/run.txt"
+sh "$ho" report --run "$R" --commit "$C" --out "$W/t2.md" --candidates "$W/cand" > /dev/null || true
+has "AC-7 a version edited in run.txt reads unknown" "$W/t2.md" "Hands-on pass of unknown"
+lacks "AC-7 an edited version never reaches the table" "$W/t2.md" "Ann said"
 cp "$W/run.bak" "$R/run.txt"
 sed -i.bak 's/<string>1111111<\/string>/<string>2222222<\/string>/' "$DEV/Contents/Info.plist"
 code "AC-9 report refuses when the bundle was rebuilt from another commit" 2 sh "$ho" report --run "$R" --commit "$C" --out "$W/t2.md" --candidates "$W/cand"
@@ -516,6 +560,8 @@ verdict "AC-3 the real ledger passes a test that passed on the commit" R-1 "pass
 echo "$D" > "$W/reports/linux/commit"
 HANDS_ON_LEDGER="" sh "$ho" report --run "$R" --commit "$C" --out "$W/table.md" --candidates "$W/cand" --reports "$W/reports" --no-github > /dev/null || true
 verdict "AC-3 the real ledger does not count a report of another commit" R-1 "not run"
+LEDGER_EMPTY=1 sh "$ho" report --run "$R" --commit "$C" --out "$W/table.md" --candidates "$W/cand" > /dev/null || true
+verdict "AC-3 a run step the ledger gives no line for is not run" R-1 "not run"
 
 # ------------------------------------------------------------------ a pass that passes
 
@@ -557,6 +603,9 @@ verdict "AC-2 an m step with no evidence file is not run" K-1 "not run (no evide
 has "AC-3 a job step reaches the ledger as a job tag" "$W/spec-seen.md" "[job: build step]"
 has "AC-3 --no-github reaches the ledger" "$W/ledger.log" "--no-github"
 has "AC-13 the version comes from the steps file's name" "$W/table.md" "Hands-on pass of 9.9.9"
+sh "$ho" record --run "$R5" M-2 not-run --reason cannot-drive > /dev/null
+report5 "AC-2 a pass with a step the tools cannot drive" 1
+verdict "AC-2 a control the tools cannot drive reads its own reason" M-2 "not run (cannot-drive)"
 sh "$ho" record --run "$R5" M-1 passed > /dev/null
 sh "$ho" record --run "$R5" M-2 passed > /dev/null
 sh "$ho" record --run "$R5" K-1 failed --evidence "$W/k1.txt" > /dev/null
@@ -573,10 +622,109 @@ verdict "AC-2 a step whose checks pass but has no screenshot is not run" M-2 "no
 sh "$ho" shot --run "$R5" M-2 > /dev/null
 report5 "AC-2 a pass where every runner step passed exits 0" 0
 has "AC-7 its candidate line says passed" "$W/cand/$C.md" "hands-on passed"
+mkdir -p "$W/shots-keep"
+mv "$R5/shots/"M-1-* "$W/shots-keep/"
+report5 "AC-2 a pass whose screenshot files are gone" 1
+verdict "AC-2 a shot whose file is gone is not evidence" M-1 "not run (no screenshot)"
+mv "$W/shots-keep/"* "$R5/shots/"
+echo "numbers" > "$W/Ann said hello.txt"
+sh "$ho" record --run "$R5" K-1 passed --evidence "$W/Ann said hello.txt" > /dev/null
+report5 "AC-7 a pass with evidence named by hand" 0
+lacks "AC-7 a path typed by hand never reaches the table" "$W/table.md" "Ann said"
+has "AC-7 an evidence file outside the repository is only said to exist" "$W/table.md" "a file outside the repository"
+sh "$ho" record --run "$R5" K-1 passed --evidence "$W/k1.txt" > /dev/null
 touch -t 200001010000 "$W/k1.txt"
 report5 "AC-2 a pass whose m evidence predates the build" 1
 verdict "AC-2 an m step whose evidence predates the build is not run" K-1 "not run (old evidence)"
 touch "$W/k1.txt"
+
+# The interrupted step passes only on evidence taken after the resume.
+R10="$W/run10"
+sh "$ho" stop --run "$R5" > /dev/null
+sh "$ho" start --run "$R10" --steps "$S5" --bundle "$DEV" > /dev/null
+sh "$ho" shot --run "$R10" M-1 > /dev/null
+sh "$ho" state --run "$R10" M-2 before > /dev/null
+sh "$ho" state --run "$R10" M-2 after > /dev/null
+sh "$ho" shot --run "$R10" M-2 > /dev/null
+sh "$ho" interrupt --run "$R10" M-1 > /dev/null
+code "AC-6 the interrupted step's passed record waits for a resume" 1 sh "$ho" record --run "$R10" M-1 passed
+code "AC-6 start --resume after an interrupt" 0 sh "$ho" start --run "$R10" --steps "$S5" --bundle "$DEV" --resume
+sh "$ho" record --run "$R10" M-1 passed > /dev/null
+sh "$ho" record --run "$R10" M-2 passed > /dev/null
+sh "$ho" record --run "$R10" K-1 passed --evidence "$W/k1.txt" > /dev/null
+report10() {
+  code "$1" "$2" env LEDGER_SAYS=passed sh "$ho" report --run "$R10" --commit "$C" --out "$W/table.md" --candidates "$W/cand" --no-github
+}
+report10 "AC-6 a pass whose evidence predates the interrupt" 1
+verdict "AC-6 the interrupted step's shot from before the interrupt does not count" M-1 "not run (no screenshot)"
+verdict "AC-6 a step's states from before the interrupt do not count" M-2 "not run (no state before)"
+verdict "AC-6 an m step's file from before the interrupt does not count" K-1 "not run (old evidence)"
+sh "$ho" shot --run "$R10" M-1 > /dev/null
+sh "$ho" state --run "$R10" M-2 before > /dev/null
+sh "$ho" state --run "$R10" M-2 after > /dev/null
+sh "$ho" shot --run "$R10" M-2 > /dev/null
+touch "$W/k1.txt"
+report10 "AC-6 a pass done again after the resume" 0
+verdict "AC-6 the interrupted step passes on a shot after the resume" M-1 "passed"
+verdict "AC-6 a step passes on states after the resume" M-2 "passed"
+
+# A store the running app holds open in WAL mode: read through its -shm, read-only.
+mv "$DATA/hyperme.sqlite3" "$W/tasks.keep"
+code "AC-10 an after check on a missing store" 0 sh "$ho" state --run "$R10" M-2 after
+has "AC-10 an after check on a missing store is not run, not ok" "$W/out" "M-2 after: not-run:precondition"
+mv "$W/tasks.keep" "$DATA/hyperme.sqlite3"
+python3 -c '
+import os, sqlite3, sys, time
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("INSERT INTO task (title, status) VALUES (\"an old to-do\", \"open\")")
+db.commit()
+open(sys.argv[2] + "/writer.ready", "w").close()
+for _ in range(600):
+    if os.path.exists(sys.argv[2] + "/writer.done"):
+        break
+    time.sleep(0.05)
+db.execute("DELETE FROM task WHERE rowid = (SELECT MAX(rowid) FROM task)")
+db.commit()
+db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+db.close()
+' "$DATA/hyperme.sqlite3" "$W" &
+writer=$!
+i=0
+while [ ! -e "$W/writer.ready" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+sh "$ho" state --run "$R10" M-2 after > "$W/out" 2>&1 || true
+has "AC-10 a check reads rows the running app has in its -wal" "$W/out" "M-2 after: failed (1=2)"
+touch "$W/writer.done"
+wait "$writer"
+tidy
+: > "$DATA/hyperme.sqlite3-wal"
+code "AC-10 a -wal without its -shm is refused" 1 sh "$ho" state --run "$R10" M-2 after
+has "AC-10 the refusal names the -wal without its -shm" "$W/out" "a -wal file without its -shm"
+if [ -e "$DATA/hyperme.sqlite3-shm" ]; then not_ok "AC-10 a refused read makes no -shm"; else ok "AC-10 a refused read makes no -shm"; fi
+rm -f "$DATA/hyperme.sqlite3-wal"
+sh "$ho" stop --run "$R10" > /dev/null
+
+# A +n check counts its base before the step: a missing store there is a failed precondition.
+S11="$W/plus.md"
+cat > "$S11" <<'EOF'
+| # | Item | Who |
+| --- | --- | --- |
+| M-1 | count | [mac: M-1] |
+
+## Runner blocks
+
+### M-1
+do: Add a to-do
+expect: one more to-do
+check: after | tasks | SELECT COUNT(*) FROM task | +1
+EOF
+sh "$ho" start --run "$W/run11" --steps "$S11" --bundle "$DEV" > /dev/null
+mv "$DATA/hyperme.sqlite3" "$W/tasks.keep"
+sh "$ho" state --run "$W/run11" M-1 before > "$W/out" 2>&1 || true
+has "AC-10 a +n base on a missing store is a failed precondition" "$W/out" "M-1 before: not-run:precondition"
+mv "$W/tasks.keep" "$DATA/hyperme.sqlite3"
+sh "$ho" stop --run "$W/run11" > /dev/null
 
 variant hexfn "s/FROM task | >= 0/FROM task WHERE hex(title) = '' | >= 0/"
 R6="$W/run6"
@@ -590,6 +738,8 @@ mv "$W/history.keep" "$DATA/history/history.sqlite3"
 sh "$ho" stop --run "$R6" > /dev/null
 drop "$MINE"
 : > "$W/open.log"
+code "AC-7 start refuses a version that is not a version number" 2 sh "$ho" start --run "$W/run-v" --steps "$STEPS" --bundle "$DEV" --skip-paid --version "the mail from Ann"
+if [ -e "$W/run-v/run.txt" ]; then not_ok "AC-7 a refused version starts no run"; else ok "AC-7 a refused version starts no run"; fi
 code "AC-4 start with --keys when the installed app is not running" 0 sh "$ho" start --run "$W/run7" --steps "$STEPS" --bundle "$DEV" --skip-paid --keys
 has "AC-4 the keys switch reaches the copy" "$W/open.log" "HYPERME_DEV_KEYS=1"
 sh "$ho" stop --run "$W/run7" > /dev/null
@@ -678,6 +828,20 @@ rm "$DATA"
 code "AC-8 the 0.3.1 steps file is valid" 0 sh "$ho" plan "$root/docs/results/0-3-1-hands-on-steps.md"
 has "AC-8 its machine steps run on the dev app" "$W/out" "M-14"
 has "AC-8 its paid steps are counted" "$W/out" "model-call"
+R12="$W/run12"
+sh "$ho" start --run "$R12" --steps "$root/docs/results/0-3-1-hands-on-steps.md" --bundle "$DEV" --skip-paid > /dev/null
+# Every runner step before M-4 gets a verdict, so next names M-4.
+i=0
+while [ "$i" -lt 40 ]; do
+  s=$(sh "$ho" next --run "$R12" | sed -n 's/^next: \([^ ]*\).*/\1/p')
+  [ -z "$s" ] || [ "$s" = M-4 ] && break
+  sh "$ho" record --run "$R12" "$s" failed > /dev/null
+  i=$((i + 1))
+done
+code "AC-8 next gives M-4 after M-3" 0 sh "$ho" next --run "$R12"
+has "AC-8 M-4 keeps its first expectation" "$W/out" "expect: \"Mail is not updating: search_threads is set to Ask before.\""
+has "AC-8 M-4 keeps 'the line goes' as an expectation" "$W/out" "expect: Set back to Read, the line goes"
+sh "$ho" stop --run "$R12" > /dev/null
 
 if [ "$failures" -ne 0 ]; then
   echo "# $failures failed"
