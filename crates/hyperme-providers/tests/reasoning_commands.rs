@@ -948,6 +948,7 @@ async fn i2_a_streamed_filtered_required_call_ends_with_the_filter() {
         max_output_tokens: None,
         stream: true,
         usage: true,
+        pass_back_reasoning: false,
         role: "commands",
     };
     let mut events = Vec::new();

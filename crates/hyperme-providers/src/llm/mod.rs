@@ -72,7 +72,8 @@ async fn whole(host: &ChatHost, role: &str, response: reqwest::Response) -> Resu
 /// stream ends, `[DONE]` arrives, or `each` says it is done (`Ok(true)`). With `last_event`, a
 /// protocol whose stream always ends with an event of its own (Anthropic's `message_stop`,
 /// Responses' `response.completed`), a stream that closes before `each` says it is done was cut
-/// off: an error naming the provider and `model` (R-1d).
+/// off: an error naming the provider and `model` (R-1d). Without it, the answer says whether the
+/// stream reached its end (`[DONE]`, or `each` said so) rather than just closing.
 async fn read_events(
     host: &ChatHost,
     role: &str,
@@ -80,12 +81,22 @@ async fn read_events(
     last_event: bool,
     mut response: reqwest::Response,
     mut each: impl FnMut(Value) -> Result<bool, Error>,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let mut lines = SseLines::default();
-    while let Some(bytes) = response.chunk().await.map_err(|e| host.network(role, &e))? {
-        for data in lines.push(&bytes) {
+    let mut closed = false;
+    while !closed {
+        let payloads = match response.chunk().await.map_err(|e| host.network(role, &e))? {
+            Some(bytes) => lines.push(&bytes),
+            // The stream closed: a last line with no newline after it is read too, so a
+            // server that ends on a bare `data: [DONE]` still ends the answer whole.
+            None => {
+                closed = true;
+                lines.push(b"\n")
+            }
+        };
+        for data in payloads {
             if data == "[DONE]" {
-                return Ok(());
+                return Ok(true);
             }
             if data.is_empty() {
                 continue;
@@ -94,14 +105,14 @@ async fn read_events(
                 host.error(ErrorKind::Other, "the stream sent a line that is not JSON")
             })?;
             if each(event)? {
-                return Ok(());
+                return Ok(true);
             }
         }
     }
     if last_event {
         return Err(stopped(host, model, "the answer ended early"));
     }
-    Ok(())
+    Ok(false)
 }
 
 /// The error for an answer the output cap cut off (R-1d).
@@ -199,6 +210,7 @@ fn test_request() -> Request<'static> {
         max_output_tokens: None,
         stream: false,
         usage: true,
+        pass_back_reasoning: false,
         role: ROLE,
     }
 }
@@ -380,6 +392,8 @@ impl AnswersModel {
             max_output_tokens: None,
             stream: true,
             usage: true,
+            // A tool loop passes the thinking back with its calls (R-14).
+            pass_back_reasoning: true,
             role: ROLE,
         };
         let mut forward = |event: Event| {

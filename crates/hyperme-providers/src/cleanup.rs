@@ -17,7 +17,7 @@ use std::fmt;
 use std::time::Duration;
 
 use hyperme_core::config::{self, CleanupLevel, ReasoningWire};
-use hyperme_core::llm::{Event, LanguageModel, Message, Output, Request, ToolChoice};
+use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request, ToolChoice};
 use hyperme_core::tone::AppStyle;
 use hyperme_core::traits::{CleanupProvider, Error, ErrorKind, TextEditor};
 use reqwest::StatusCode;
@@ -292,6 +292,7 @@ impl Cleaner {
             stream: true,
             // No token counts asked, so the request is what it was before the layer (AC-30).
             usage: false,
+            pass_back_reasoning: false,
             role: ROLE,
         }
     }
@@ -326,18 +327,29 @@ impl Cleaner {
         ))
     }
 
-    /// Sends `request` and streams its text to `on_text`. Thinking and usage are left out.
+    /// Sends `request` and streams its text to `on_text`. Thinking and usage are left out. An
+    /// answer its provider stopped for another reason than finishing (a content filter, a
+    /// refusal) is an error, as one cut off is (R-1d), so the raw transcript is pasted instead
+    /// of a part of the answer (issue #641).
     async fn stream(
         &self,
         request: &Request<'_>,
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
-        let mut text = |event: Event| {
-            if let Event::Text(piece) = event {
-                on_text(&piece);
-            }
+        let mut stopped = None;
+        let mut text = |event: Event| match event {
+            Event::Text(piece) => on_text(&piece),
+            Event::End(End::Other(reason)) => stopped = Some(reason),
+            _ => {}
         };
-        self.model.stream(request, &mut text).await
+        self.model.stream(request, &mut text).await?;
+        match stopped {
+            Some(reason) => Err(self.error(format!(
+                "{}: the answer stopped before the end ({reason})",
+                self.model()
+            ))),
+            None => Ok(()),
+        }
     }
 
     fn error(&self, what: impl fmt::Display) -> Error {

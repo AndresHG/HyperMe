@@ -297,3 +297,285 @@ async fn ac32_cleanup_follows_no_redirect() {
     assert!(error.message.contains("307"), "{}", error.message);
     assert!(elsewhere_seen.lock().unwrap().is_empty());
 }
+
+/// Issue #641, i4 (R-14): on Responses, cleanup, the voice edit and the classifier ask for no
+/// reasoning items to pass back (`include`): none of them is a tool loop, and a model without
+/// reasoning may refuse it. Chat, which passes them back, still asks (`answers.rs`, AC-11).
+#[tokio::test]
+async fn i4_cleanup_edit_and_classifier_send_no_include_on_responses() {
+    let path = "/v1/responses";
+    let stream = answer("200 OK", "text/event-stream", &streamed_body(path));
+    let (base, seen) =
+        serve_in_turn(models(), vec![stream.clone(), stream, whole_answer(path)]).await;
+    let config = config("openai", "gpt-6-luna", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    cleanup.clean("eh hello", None, &mut |_| {}).await.unwrap();
+    cleanup
+        .edit("shorter", "A long text.", None, &mut |_| {})
+        .await
+        .unwrap();
+    let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+    models.classifier.classify("Rules.", "hello").await.unwrap();
+    let seen = seen.lock().unwrap();
+    let posts: Vec<Value> = seen
+        .iter()
+        .filter(|r| r.starts_with("POST"))
+        .map(|r| body(r))
+        .collect();
+    assert_eq!(posts.len(), 3, "{seen:?}");
+    for sent in &posts {
+        assert!(sent.get("include").is_none(), "{sent}");
+        assert_eq!(sent["store"], false);
+    }
+}
+
+/// Issue #641, i5: a Claude model typed by hand, outside the catalogue, gets no `thinking` field
+/// in cleanup (a value it may not take, such as `disabled`, is a refused request); a catalogue
+/// model keeps its own. What such a model thinks never reaches the cleaned text.
+#[tokio::test]
+async fn i5_an_unlisted_claude_model_gets_no_thinking_field_and_its_thinking_stays_out() {
+    let thinking = events(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+        json!({"type": "content_block_start", "index": 0,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "The user said eh; drop it."}}),
+        json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "signature_delta", "signature": "sig"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1,
+            "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 1,
+            "delta": {"type": "text_delta", "text": "Hello."}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 20}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let (base, seen) = serve(models(), answer("200 OK", "text/event-stream", &thinking)).await;
+    let config = config("anthropic", "claude-typed-9", "off", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let mut text = String::new();
+    cleanup
+        .clean("eh hello", None, &mut |p| text.push_str(p))
+        .await
+        .unwrap();
+    assert_eq!(text, "Hello.");
+    let sent = body(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.starts_with("POST"))
+            .unwrap(),
+    );
+    assert_eq!(sent["model"], "claude-typed-9");
+    assert!(sent.get("thinking").is_none(), "{sent}");
+
+    let (base, seen) = serve(models(), answer("200 OK", "text/event-stream", &thinking)).await;
+    let config = self::config("anthropic", "claude-haiku-5-5", "off", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    cleanup.clean("eh hello", None, &mut |_| {}).await.unwrap();
+    let sent = body(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.starts_with("POST"))
+            .unwrap(),
+    );
+    assert_eq!(sent["thinking"], json!({"type": "disabled"}));
+}
+
+/// Issue #641, i6: `off` means no reasoning field for cleanup's words, and the commands fallback
+/// takes cleanup's fallback words: a Responses model with no effort list sends no `reasoning`
+/// (Luna's first listed effort, `none`, is held by `reasoning_commands.rs`, AC-23).
+#[tokio::test]
+async fn i6_a_fallback_with_no_effort_list_sends_no_reasoning() {
+    let call = json!({"status": "completed", "output": [{"type": "function_call", "id": "fc_1",
+        "call_id": "call_1", "name": "add_tasks", "arguments": "{\"tasks\":[{\"title\":\"x\"}]}"}],
+        "usage": {"input_tokens": 9, "output_tokens": 1}});
+    let (spare, seen) = serve(
+        models(),
+        answer("200 OK", "application/json", &call.to_string()),
+    )
+    .await;
+    let mut config = config(
+        "groq",
+        "openai/gpt-oss-20b",
+        "low",
+        "http://127.0.0.1:9/v1",
+        "",
+    );
+    config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+        provider: "openai".to_owned(),
+        model: "gpt-typed-1".to_owned(),
+    });
+    config.providers.get_mut("openai").unwrap().endpoint = spare;
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+    let fallback = models.fallback.expect("the fallback is built");
+    let registry = hyperme_core::commands::tools::ToolRegistry::built_in();
+    let tools: Vec<_> = registry.get("add_tasks").into_iter().collect();
+    fallback.call_tool("s", "u", &tools).await.unwrap();
+    let sent = body(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.starts_with("POST"))
+            .unwrap(),
+    );
+    assert_eq!(sent["model"], "gpt-typed-1");
+    assert!(sent.get("reasoning").is_none(), "{sent}");
+}
+
+/// Issue #641, i8 (R-8): the key-down warm-up on Anthropic, `GET /v1/models`, sends the key as
+/// `x-api-key` with the API version, and no `authorization` header.
+#[tokio::test]
+async fn i8_the_anthropic_warm_up_sends_x_api_key_and_no_authorization() {
+    let (base, seen) = serve(models(), answer("200 OK", "text/event-stream", "")).await;
+    let config = config("anthropic", "claude-haiku-5-5", "off", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    cleanup.warm().await.unwrap();
+    let seen = seen.lock().unwrap();
+    let warm = seen
+        .iter()
+        .find(|r| r.starts_with("GET /v1/models"))
+        .expect("the warm-up asked for the models");
+    let head = warm
+        .split_once("\r\n\r\n")
+        .map_or(warm.as_str(), |h| h.0)
+        .to_lowercase();
+    assert!(head.contains(&format!("x-api-key: {KEY}")), "{head}");
+    assert!(head.contains("anthropic-version: "), "{head}");
+    assert!(!head.contains("authorization:"), "{head}");
+}
+
+/// Issue #641, i3 (spec 151, R-25): a voice edit the output cap cut off, on each protocol, is an
+/// error, so the engine keeps the selection instead of pasting half an edit.
+#[tokio::test]
+async fn i3_a_cut_off_edit_is_an_error_on_every_protocol() {
+    for (provider, model, effort, path) in PROTOCOLS {
+        let (base, _) = serve(
+            models(),
+            answer("200 OK", "text/event-stream", &cut_off(path)),
+        )
+        .await;
+        let config = config(provider, model, effort, &base, "");
+        let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+        let result = cleanup
+            .edit("shorter", "A long text.", None, &mut |_| {})
+            .await;
+        assert!(result.is_err(), "{provider}: {result:?}");
+        let mut text = String::new();
+        let result = cleanup
+            .clean("eh hello", None, &mut |p| text.push_str(p))
+            .await;
+        assert!(result.is_err(), "{provider}: {result:?}");
+    }
+}
+
+/// "Half" streamed, then the answer cut off at the output cap, the way the API at `path` says so.
+fn cut_off(path: &str) -> String {
+    match path {
+        "/v1/responses" => events(&[
+            json!({"type": "response.output_text.delta", "delta": "Half"}),
+            json!({"type": "response.incomplete", "response": {"status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"}}}),
+        ]),
+        "/v1/messages" => events(&[
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+            json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "Half"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"},
+                "usage": {"output_tokens": 8192}}),
+            json!({"type": "message_stop"}),
+        ]),
+        _ => {
+            events(&[
+                json!({"choices": [{"index": 0, "delta": {"content": "Half"}}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}),
+            ]) + "data: [DONE]\n\n"
+        }
+    }
+}
+
+/// Issue #641, i3, with the reviews of PR 823: a cleanup or edit its provider stopped for another
+/// reason than finishing (chat completions' `content_filter`, Messages' `refusal`) is an error
+/// too, so the raw transcript is pasted instead of a part of the answer.
+#[tokio::test]
+async fn i3_a_filtered_cleanup_is_an_error() {
+    let chat = events(&[
+        json!({"choices": [{"index": 0, "delta": {"content": "Half"}}]}),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter"}]}),
+    ]) + "data: [DONE]\n\n";
+    let messages = events(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+        json!({"type": "content_block_start", "index": 0,
+            "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "text_delta", "text": "Half"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "refusal"},
+            "usage": {"output_tokens": 3}}),
+        json!({"type": "message_stop"}),
+    ]);
+    for (provider, model, effort, stream) in [
+        ("groq", "openai/gpt-oss-20b", "low", chat),
+        ("anthropic", "claude-haiku-5-5", "off", messages),
+    ] {
+        let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &stream)).await;
+        let config = config(provider, model, effort, &base, "");
+        let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+        let result = cleanup.clean("eh hello", None, &mut |_| {}).await;
+        assert!(result.is_err(), "{provider}: {result:?}");
+        let result = cleanup
+            .edit("shorter", "A long text.", None, &mut |_| {})
+            .await;
+        assert!(result.is_err(), "{provider}: {result:?}");
+    }
+}
+
+/// Issue #641, i3, from the verifier of PR 829: a chat-completions stream that closes with no
+/// `finish_reason` and no `[DONE]` stopped before the end, so cleanup and an edit fail rather than
+/// paste "Half" as a whole answer. With `[DONE]`, the documented end of the stream, an answer
+/// with no `finish_reason` still counts as whole, so a loosely compatible server is not failed.
+#[tokio::test]
+async fn i3_a_chat_stream_that_closes_without_an_end_is_an_error() {
+    let half = events(&[json!({"choices": [{"index": 0, "delta": {"content": "Half"}}]})]);
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &half)).await;
+    let config = self::config("groq", "openai/gpt-oss-20b", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let result = cleanup.clean("eh hello", None, &mut |_| {}).await;
+    assert!(result.is_err(), "{result:?}");
+    let result = cleanup
+        .edit("shorter", "A long text.", None, &mut |_| {})
+        .await;
+    assert!(result.is_err(), "{result:?}");
+
+    let done = half + "data: [DONE]\n\n";
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &done)).await;
+    let config = self::config("groq", "openai/gpt-oss-20b", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let mut text = String::new();
+    cleanup
+        .clean("eh hello", None, &mut |p| text.push_str(p))
+        .await
+        .unwrap();
+    assert_eq!(text, "Half");
+
+    // The second review of PR 829: a last line with no newline after it is still read, so a
+    // server that ends on a bare `data: [DONE]` is not failed.
+    let bare = events(&[json!({"choices": [{"index": 0, "delta": {"content": "Half"}}]})])
+        + "data: [DONE]";
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &bare)).await;
+    let config = self::config("groq", "openai/gpt-oss-20b", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let mut text = String::new();
+    cleanup
+        .clean("eh hello", None, &mut |p| text.push_str(p))
+        .await
+        .unwrap();
+    assert_eq!(text, "Half");
+}

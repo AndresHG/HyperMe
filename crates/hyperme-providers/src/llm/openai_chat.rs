@@ -28,7 +28,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    Calls, REFUSED_CALL, arguments, checked, cut_off, read_events, reported, test_request,
+    Calls, REFUSED_CALL, arguments, checked, cut_off, read_events, reported, stopped, test_request,
     unsendable, whole,
 };
 use crate::chat::ChatHost;
@@ -220,6 +220,8 @@ impl LanguageModel for OpenAiChat {
             if answer["usage"].is_object() {
                 on_event(usage(&answer["usage"]));
             }
+            // A whole answer is read in one piece, so one with no `finish_reason` is taken as
+            // finished; only a stream can close part way (cleanup always streams).
             if let Some(reason) = answer["choices"][0]["finish_reason"].as_str() {
                 let end = end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?;
                 on_event(Event::End(end));
@@ -228,9 +230,11 @@ impl LanguageModel for OpenAiChat {
         }
         let mut calls = Calls::new();
         let mut finished = None;
-        // A stream without `[DONE]` ends as it did before the layer.
+        // The stream ends with a chunk whose `finish_reason` is set, then `[DONE]`. A stream that
+        // closes with neither stopped before the end (issue #641). `[DONE]` alone still ends an
+        // answer whole: the docs promise it, not a `finish_reason` on the last chunk.
         let (host, role, model) = (&self.host, request.role, self.model.as_str());
-        read_events(host, role, model, false, response, |chunk| {
+        let done = read_events(host, role, model, false, response, |chunk| {
             if let Some(error) = chunk.get("error") {
                 let what = error["message"].as_str().unwrap_or("an error");
                 return Err(reported(&self.host, &self.model, what));
@@ -263,6 +267,9 @@ impl LanguageModel for OpenAiChat {
             Ok(false)
         })
         .await?;
+        if !done && finished.is_none() {
+            return Err(stopped(&self.host, &self.model, "the answer ended early"));
+        }
         for pending in calls.into_values() {
             on_event(Event::ToolCall {
                 id: pending.id,

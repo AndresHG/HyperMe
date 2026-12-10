@@ -132,6 +132,7 @@ impl StageModel {
             max_output_tokens: None,
             stream: false,
             usage: true,
+            pass_back_reasoning: false,
             role: ROLE,
         };
         let mut answer = Answer {
