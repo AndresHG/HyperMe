@@ -593,7 +593,15 @@ mod late {
     use tokio::sync::mpsc;
     use tokio::time::{MissedTickBehavior, interval, timeout};
 
-    use super::outcome;
+    use super::{AFTER_KEY_UP, outcome};
+
+    /// How a sample's key-down went.
+    enum Started {
+        Recording,
+        /// The engine is still busy with a sample before.
+        Busy,
+        No(String),
+    }
     use crate::set::SAMPLE_RATE;
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -689,30 +697,38 @@ mod late {
             while statuses.try_recv().is_ok() {}
             backend.key_down();
             events.send(Event::KeyDown).await.map_err(closed)?;
-            // The engine starts the microphone before it says Recording. Anything else ends this
-            // sample, as no recording follows: above all "still working", when the engine is
-            // still busy with a sample that gave up (review of PR 801).
+            // The engine starts the microphone before it says Recording. A failed start or a
+            // password field ends this sample. "Still working" means the engine is busy with a
+            // sample that gave up (review of PR 801): this one fails, but only once that one has
+            // ended, so the next sample starts on a free engine. Anything else (a late status of
+            // that earlier sample) is not this sample's, and the timeout bounds the wait.
             let started = timeout(TO_RECORDING, async {
                 loop {
                     match statuses.recv().await {
-                        Some(Status::Recording) => return Ok(()),
-                        Some(Status::Failed { message, .. }) => return Err(message),
-                        Some(Status::StillWorking) => {
-                            return Err("still working on the sample before".to_owned());
-                        }
-                        Some(Status::SecureInput) => return Err("secure input".to_owned()),
-                        Some(Status::Cancelled | Status::NothingHeard | Status::Idle) => {
-                            return Err("the engine did not record".to_owned());
-                        }
+                        Some(Status::Recording) => return Started::Recording,
+                        Some(Status::Failed { message, .. }) => return Started::No(message),
+                        Some(Status::SecureInput) => return Started::No("secure input".to_owned()),
+                        Some(Status::StillWorking) => return Started::Busy,
                         Some(_) => {}
-                        None => return Err("the engine stopped".to_owned()),
+                        None => return Started::No("the engine stopped".to_owned()),
                     }
                 }
             })
             .await;
             match started {
-                Ok(Ok(())) => {}
-                Ok(Err(why)) => return Err(why),
+                Ok(Started::Recording) => {}
+                Ok(Started::No(why)) => return Err(why),
+                Ok(Started::Busy) => {
+                    let _ = timeout(AFTER_KEY_UP, async {
+                        while let Some(status) = statuses.recv().await {
+                            if status == Status::Idle {
+                                return;
+                            }
+                        }
+                    })
+                    .await;
+                    return Err("still working on the sample before".to_owned());
+                }
                 Err(_) => {
                     return Err(format!(
                         "no recording {} s after key-down",
@@ -833,8 +849,8 @@ mod tests {
         ]
     }
 
-    /// Opens sessions whose first one never finishes in time: two minutes, past the replay's
-    /// minute after key-up.
+    /// Opens sessions whose first one never finishes in time: 90 s, past the replay's minute
+    /// after key-up.
     struct FirstHangs(Arc<Mutex<u32>>);
 
     struct MaybeHangs(bool);
@@ -856,7 +872,7 @@ mod tests {
 
         async fn finish(self) -> Result<Transcript, Error> {
             if self.0 {
-                tokio::time::sleep(Duration::from_secs(120)).await;
+                tokio::time::sleep(Duration::from_secs(90)).await;
             }
             Ok(Transcript {
                 text: "one two three four".to_owned(),
@@ -867,11 +883,16 @@ mod tests {
     }
 
     /// Spec 671 AC-10, review of PR 801: a sample the engine is still busy with when the next
-    /// one starts fails that next one ("still working"), and the run goes on to its end instead of waiting for a recording that never comes, which would lose the
-    /// whole run's results.
+    /// one starts fails that next one ("still working") once the engine is free again, and the
+    /// run goes on: the sample after gets its result. Neither a wait for a recording that never
+    /// comes (which would lose the whole run's results) nor every later sample failed at once.
     #[tokio::test(start_paused = true)]
     async fn a_busy_engine_fails_the_next_sample_and_the_run_ends() {
-        let samples = samples();
+        let mut samples = samples();
+        samples.push(Sample {
+            name: "en-02".to_owned(),
+            pcm: (1..=12_000).map(|v| v as i16).collect(),
+        });
         let (speech, apps) = (FirstHangs(Arc::default()), BTreeMap::new());
         let run = replay_with_input_delay(
             &speech,
@@ -889,6 +910,7 @@ mod tests {
         assert!(first.contains("no result"), "{first}");
         let second = results[1].outcome.as_ref().unwrap_err();
         assert!(second.contains("still working"), "{second}");
+        assert!(results[2].outcome.is_ok(), "{:?}", results[2]);
     }
 
     /// Spec 671 AC-10 (issue 753): without the option each sample goes to the engine as today, in
