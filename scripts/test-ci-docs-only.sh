@@ -113,12 +113,17 @@ rust_uses() {
     (my $b = $_) =~ s{
         //[^\n]*
       | (?<block>/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?&block))*\*/)
-      | (?<![\w\x80-\xff])[bc]?r(\#*)".*?"\g{-1}
-      | "(?:[^"\\]++|\\.)*"
-      | \x27(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\x27\\\n\x80-\xff]|[\xc0-\xf7][\x80-\xbf]+)\x27
+      | (?<![\w\x80-\xff\x27])[bc]?r(\#*)".*?"\g{-1}\w*
+      | "(?:[^"\\]++|\\.)*"\w*
+      | \x27(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\x27\\\n\x80-\xff]|[\xc0-\xf7][\x80-\xbf]+)\x27\w*
     }{ (my $s = $&) =~ s/[^\n]/ /g; $s }gsex;
     # A quote or comment left open means the copy lost step with Rust: the whole file is unreadable.
-    if ($b =~ m{"|/\*}) {
+    # Front matter, and a shebang line (a `#` that starts no attribute), are skipped by rustc, so
+    # their text could open a string here.
+    # A byte outside ASCII in code may be Unicode white space, which rustc skips; a `#` that
+    # does not start an attribute may become one inside a macro.
+    if ($b =~ m{"|/\*|[^\x00-\x7f]} || /\A\s*-/
+        || $b =~ /(?<!\br)#(?!\s*!?\s*\[)/) {
       print "$ARGV\tunreadable\ta string or comment this check cannot follow\n";
       next;
     }
@@ -132,7 +137,7 @@ rust_uses() {
           $depth += $c eq "[" ? 1 : $c eq "]" ? -1 : 0;
         }
         # A macro can put `path` outside the brackets: `#[$a = "..."]` with `$a` given `path`.
-        next unless substr($b, $end, $i - $end) =~ /\bpath\b|\$/;
+        next unless substr($b, $end, $i - $end) =~ /\b(?:path|debugger_visualizer)\b|\$/;
         $kind = "path";
       }
       pos = $at;
@@ -346,7 +351,33 @@ m!(path);'
 # shellcheck disable=SC2016  # the dollar sign is Rust's
 guard "a path attribute built from a meta (711, review 3)" "not a plain string" 'macro_rules! m { ($a:meta) => { #[$a] mod z; } }
 m!(path = "../../../docs/x.txt");'
-guard "a non-ASCII name before r# (edition 2018) (711, review 3)" "documentation compiled in" 'm!(ér#"x" {pub const A: &str = include_str!("../../../docs/PRD.md");} "y"#);'
+guard "a non-ASCII name before r# (edition 2018) (711, review 3)" "cannot follow" 'm!(ér#"x" {pub const A: &str = include_str!("../../../docs/PRD.md");} "y"#);'
+# The fourth review: what rustc skips or joins that a text search reads otherwise.
+# shellcheck disable=SC2016  # the dollar signs are Rust's
+guard "a lifetime ending in r before a quote (711, review 4)" "documentation compiled in" 'macro_rules! m { ($($t:tt)*) => {}; }
+m!('"'"'br"a\" ");
+pub const A: &str = include_str!("../../../docs/PRD.md"); // "'
+guard "a literal suffix r before a quote (711, review 4)" "documentation compiled in" 'm!("x"r"a\" ");
+pub const A: &str = include_str!("../../../docs/PRD.md"); // "'
+guard "a raw string's suffix r before a quote (711, review 4)" "documentation compiled in" 'm!(r"x"r"a\" ");
+pub const A: &str = include_str!("../../../docs/PRD.md"); // "'
+guard "Unicode white space before r (711, review 4)" "cannot follow" 'm!(‎r"\");
+pub const A: &str = include_str!("../../../docs/PRD.md"); // "'
+guard "a shebang line (711, review 4)" "cannot follow" '#! "
+pub const A: &str = include_str!("../../../docs/PRD.md"); // "'
+guard "front matter (711, review 4)" "cannot follow" '---
+"
+---
+pub const A: &str = include_str!("../../../docs/PRD.md"); // "'
+# shellcheck disable=SC2016  # the dollar signs are Rust's
+guard "an attribute's brackets given to a macro (711, review 4)" "cannot follow" 'macro_rules! m { ($b:tt) => { # $b pub mod z; }; }
+m!([path = "../../../docs/notes.md"]);'
+# shellcheck disable=SC2016  # the dollar signs are Rust's
+guard "an attribute's hash given to a macro (711, review 4)" "cannot follow" 'macro_rules! m { ($h:tt) => { $h [path = "../../../docs/notes.md"] pub mod z; }; }
+m!(#);'
+guard "debugger_visualizer reads a file (711, review 4)" "not a plain string" '#![debugger_visualizer(gdb_script_file = "../../../docs/gdb.md")]'
+guard "a raw identifier still passes (711, review 4)" "" 'fn r#match() {}
+const A: &str = include_str!("../../y/src/page.svelte");'
 # Comments, strings and lifetimes that only mention the words pass.
 guard "the words in comments and strings (711, review 2)" "" '// include!("../../../docs/PRD.md") and #[path = "x.txt"]
 /* include_str!("../../../docs/PRD.md") /* nested */ #[path = "y.txt"] */
