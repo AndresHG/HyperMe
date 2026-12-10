@@ -347,17 +347,11 @@ impl SqliteHistory {
         Ok(())
     }
 
-    /// The answer card of `thread` closed, and the thread stays whatever Keep chats says: the
-    /// Chat page asks in it, or it holds turns no card made (app issue 707).
-    pub fn card_left(&mut self, thread: ThreadId) {
+    /// The answer card closed (R-4). With Keep chats off, its thread goes (R-20).
+    pub fn card_closed(&mut self, thread: ThreadId) -> Result<(), Error> {
         if self.open_thread == Some(thread) {
             self.open_thread = None;
         }
-    }
-
-    /// The answer card closed (R-4). With Keep chats off, its thread goes (R-20).
-    pub fn card_closed(&mut self, thread: ThreadId) -> Result<(), Error> {
-        self.card_left(thread);
         if self.chat.keep {
             return Ok(());
         }

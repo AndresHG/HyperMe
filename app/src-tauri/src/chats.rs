@@ -1200,8 +1200,8 @@ async fn stream_into_card(
 /// An answer card of `thread` closed or was replaced (spec 271, R-20): with Keep chats off its
 /// thread goes with it, but only a thread whose every turn an answer card made (#707), while
 /// the Chat page asks in it no question of its own and no other card of it is on screen
-/// (`on_screen`). A thread the page answered in, or answers in now, stays: the page lets it go
-/// when it leaves the thread (`chat_close`).
+/// (`on_screen`). A thread the page answered in, or answers in now, stays, as the open thread
+/// if it was: the page lets it go when it leaves the thread (`chat_close`).
 pub fn card_thread_gone(
     history: &mut hyperme_platform::history::SqliteHistory,
     thread: i64,
@@ -1226,8 +1226,9 @@ fn card_thread_gone_in(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let only_cards = turns.iter().all(|turn| made.contains(&turn.id));
+    // The thread stays as it was, the open thread included: that is what keeps the page's
+    // thread through the cleanup the next answer runs with Keep chats off.
     if page_asks || on_screen == Some(thread) || !only_cards {
-        history.card_left(thread);
         return Ok(());
     }
     history.card_closed(thread)?;
@@ -2498,9 +2499,15 @@ mod tests {
             let (_, turn) = threads.ask(Some(thread), "and then?", None).unwrap();
             threads.answered(turn, "then this", "m").unwrap();
         };
+        // Kept means kept through the cleanup the next answer runs, not only at the close.
         let close = |thread: i64, on_screen: Option<i64>| {
             let mut h = threads.lock().unwrap();
             super::card_thread_gone_in(&slot, &made, &mut h, thread, on_screen).unwrap();
+            h.set_chat_settings(ChatSettings {
+                keep: false,
+                retention: Retention::Days(30),
+            })
+            .unwrap();
             !h.turns(thread).unwrap().is_empty()
         };
         let answering = card_thread("answering?");
