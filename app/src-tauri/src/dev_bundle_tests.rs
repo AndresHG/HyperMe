@@ -162,6 +162,8 @@ fn the_dev_mode_refuses_to_stand_in_for_the_installed_app() {
         vec!["--dest".into(), format!("{h}/APPLICATIONS")],
         vec!["--dest".into(), format!("{h}/apps-link/sub")],
         vec!["--dest".into(), format!("{h}/elsewhere/../Applications")],
+        // A ".." behind a link to a ~/Applications not made yet: refused for the "..".
+        vec!["--dest".into(), format!("{h}/apps-link/../sub")],
         vec![
             "--dest".into(),
             format!("{h}/elsewhere"),
@@ -179,7 +181,13 @@ fn the_dev_mode_refuses_to_stand_in_for_the_installed_app() {
             .into_iter()
             .chain(case.iter().map(String::as_str))
             .collect();
-        assert_refused(&script(&home.0, &args), &args);
+        let out = script(&home.0, &args);
+        assert_refused(&out, &args);
+        // Without --dest the default would be ~/Applications: refused for asking none.
+        if case.is_empty() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("give --dest"), "{stderr}");
+        }
     }
     assert!(
         !home.0.join("Applications").exists(),
