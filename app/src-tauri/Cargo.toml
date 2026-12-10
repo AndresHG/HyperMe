@@ -39,6 +39,10 @@ serde_json.workspace = true
 # release candidates, so an update is a deliberate change with a diff in bindings.ts.
 specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }
 specta-typescript = "=0.0.15"
+# Reads the running bundle's identifier from its Info.plist, so a HyperMe Dev bundle is a test
+# copy wherever it runs (install.rs, #841). Already in the tree through Tauri; on every platform
+# because install.rs is compiled for the tests on every platform.
+plist = { version = "1.10.4", default-features = false }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 
 # The dictation, settings and walkthrough run on macOS only until Linux and Windows follow.

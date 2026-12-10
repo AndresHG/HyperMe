@@ -3,6 +3,10 @@
 //! installed app, so they keep their own data folder and open no window by themselves; otherwise
 //! they pop the walkthrough or Home on the user's screen and read and write the user's files
 //! (owner, 28 November 2026).
+//!
+//! A copy is judged by where it runs (#788) and, since #841, by the bundle identifier it names: a
+//! bundle with an identifier of its own (`HyperMe Dev.app`, built by `scripts/bundle-macos.sh
+//! --dev`) is a test copy wherever it is, `~/Applications` included.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -36,6 +40,66 @@ fn per_user_temp_child(path: &str) -> Option<&str> {
     (parts.next() == Some("T")).then(|| parts.next()).flatten()
 }
 
+/// The installed app's bundle identifier (`scripts/bundle-macos.sh`, `tauri.conf.json`).
+pub const INSTALLED_IDENTIFIER: &str = "org.hyperme.HyperMe";
+
+/// Which copy of HyperMe a process is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The installed app: in an installed place, its bundle naming the installed identifier.
+    Installed,
+    /// A test copy by its place: a build, a bare binary or a scratch copy (#788).
+    TestCopy,
+    /// A bundle naming an identifier of its own, `HyperMe Dev.app` (#841): a test copy wherever it
+    /// runs, with provider keys of its own and no global keys unless started with
+    /// `HYPERME_DEV_KEYS=1`.
+    DevApp,
+}
+
+impl Kind {
+    /// Whether this copy keeps away from the installed app's data, keys and updates.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn is_test_copy(self) -> bool {
+        self != Kind::Installed
+    }
+}
+
+/// The `CFBundleIdentifier` in the Info.plist of the bundle `executable` is in; `None` for a bare
+/// binary, or a plist that cannot be read or names none. The bundle is found whatever the case of
+/// its `.app/Contents/MacOS/` (APFS ignores case), so a renamed `HyperMe Dev.APP` still names
+/// its identifier; this can only make a copy the dev app, never the installed one.
+pub fn identifier_of(executable: &Path) -> Option<String> {
+    let text = executable.to_str()?;
+    let end = text.to_ascii_lowercase().find(".app/contents/macos/")?;
+    let bundle = Path::new(&text[..end + ".app".len()]);
+    let value = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;
+    let id = value
+        .as_dictionary()?
+        .get("CFBundleIdentifier")?
+        .as_string()?;
+    Some(id.to_owned())
+}
+
+/// Whether the bundle `executable` is in names an identifier other than the installed app's.
+fn names_another_app(executable: &Path) -> bool {
+    identifier_of(executable).is_some_and(|id| id != INSTALLED_IDENTIFIER)
+}
+
+/// The kind of a process launched by `launched` (#841). A bundle naming any identifier but the
+/// installed app's, as launched or where it really is, is the dev app, from any folder. Otherwise
+/// the place decides, exactly as [`is_test_copy_launch`]: an Info.plist that is missing or cannot
+/// be read changes nothing, so the installed app never turns into a test copy by it.
+pub fn kind_of_launch(launched: &Path) -> Kind {
+    let real = std::fs::canonicalize(launched).ok();
+    if names_another_app(launched) || real.as_deref().is_some_and(names_another_app) {
+        Kind::DevApp
+    } else if is_test_copy_launch(launched) {
+        Kind::TestCopy
+    } else {
+        Kind::Installed
+    }
+}
+
 /// The data folder's name under `~/Library/Application Support`.
 pub fn data_folder_name(test_copy: bool) -> &'static str {
     if test_copy { "HyperMe Dev" } else { "HyperMe" }
@@ -54,17 +118,18 @@ pub fn is_test_copy_launch(launched: &Path) -> bool {
 
 /// The verdict for `launch`, taken the first time and kept in `once` (#788 AC-5): an update or a
 /// move of the bundle while the app runs cannot switch it to the other data folder halfway.
-fn verdict_once(once: &OnceLock<bool>, launch: impl FnOnce() -> std::io::Result<PathBuf>) -> bool {
-    *once.get_or_init(|| launch().map_or(true, |exe| is_test_copy_launch(&exe)))
+fn verdict_once(once: &OnceLock<Kind>, launch: impl FnOnce() -> std::io::Result<PathBuf>) -> Kind {
+    *once.get_or_init(|| launch().map_or(Kind::TestCopy, |exe| kind_of_launch(&exe)))
 }
 
 /// This process's verdict, taken at the first ask (#788 AC-5).
 #[cfg(target_os = "macos")]
-static VERDICT: OnceLock<bool> = OnceLock::new();
+static VERDICT: OnceLock<Kind> = OnceLock::new();
 
-/// Whether this process is a test copy: judged once, from the path it was launched by.
+/// Which copy this process is: judged once, from the path it was launched by and the bundle
+/// identifier there.
 #[cfg(target_os = "macos")]
-pub fn running_test_copy() -> bool {
+pub fn running_kind() -> Kind {
     #[cfg(test)]
     if let Some(forced) = forced::get() {
         return forced;
@@ -72,25 +137,44 @@ pub fn running_test_copy() -> bool {
     verdict_once(&VERDICT, std::env::current_exe)
 }
 
+/// Whether this process is a test copy, the dev app included.
+#[cfg(target_os = "macos")]
+pub fn running_test_copy() -> bool {
+    running_kind().is_test_copy()
+}
+
 /// Tests force this thread's verdict, to show that each place taking it follows it (#788 AC-6).
 #[cfg(test)]
 pub mod forced {
+    use super::Kind;
     use std::cell::Cell;
 
     thread_local! {
-        static FORCED: Cell<Option<bool>> = const { Cell::new(None) };
+        static FORCED: Cell<Option<Kind>> = const { Cell::new(None) };
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(super) fn get() -> Option<bool> {
+    pub(super) fn get() -> Option<Kind> {
         FORCED.with(Cell::get)
     }
 
-    /// Until the guard drops, `running_test_copy` on this thread answers `test_copy`.
+    /// Until the guard drops, `running_test_copy` on this thread answers `test_copy` (a test
+    /// copy by its place, or the installed app).
     #[must_use]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn test_copy(test_copy: bool) -> Guard {
-        FORCED.with(|f| f.set(Some(test_copy)));
+        kind(if test_copy {
+            Kind::TestCopy
+        } else {
+            Kind::Installed
+        })
+    }
+
+    /// Until the guard drops, `running_kind` on this thread answers `kind` (#841).
+    #[must_use]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn kind(kind: Kind) -> Guard {
+        FORCED.with(|f| f.set(Some(kind)));
         Guard
     }
 
@@ -177,6 +261,22 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, b"binary").unwrap();
             path
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Scratch {
+        /// A bundle at `app` (`HyperMe Dev.app`) with its executable and an Info.plist naming
+        /// `identifier`; returns the executable.
+        fn bundle(&self, app: &str, identifier: &str) -> PathBuf {
+            let exe = self.file(&format!("{app}/Contents/MacOS/hyperme"));
+            let mut dict = plist::Dictionary::new();
+            dict.insert("CFBundleIdentifier".into(), identifier.into());
+            dict.insert("CFBundleName".into(), "HyperMe Dev".into());
+            plist::Value::Dictionary(dict)
+                .to_file_xml(self.0.join(app).join("Contents/Info.plist"))
+                .unwrap();
+            exe
         }
     }
 
@@ -290,13 +390,17 @@ mod tests {
     fn the_verdict_is_taken_once_and_kept() {
         let once = OnceLock::new();
         let first = Path::new("/Users/me/Github/hyperme/target/debug/hyperme").to_path_buf();
-        assert!(verdict_once(&once, || Ok(first)));
-        assert!(verdict_once(&once, || panic!("asked again")));
+        assert_eq!(verdict_once(&once, || Ok(first)), Kind::TestCopy);
+        assert_eq!(
+            verdict_once(&once, || panic!("asked again")),
+            Kind::TestCopy
+        );
 
         let unreadable = OnceLock::new();
-        assert!(verdict_once(&unreadable, || Err(std::io::Error::other(
-            "gone"
-        ))));
+        assert_eq!(
+            verdict_once(&unreadable, || Err(std::io::Error::other("gone"))),
+            Kind::TestCopy
+        );
     }
 
     /// #788 AC-5, the running app: the first unforced ask stores this process's verdict in the
@@ -305,7 +409,11 @@ mod tests {
     #[test]
     fn the_running_apps_verdict_is_kept_after_the_first_ask() {
         let first = running_test_copy();
-        assert_eq!(VERDICT.get(), Some(&first), "the verdict must be kept");
+        assert_eq!(
+            VERDICT.get().map(|kind| kind.is_test_copy()),
+            Some(first),
+            "the verdict must be kept"
+        );
         // `cargo test` runs a build from `target/`: a test copy.
         assert!(first);
     }
@@ -319,14 +427,16 @@ mod tests {
         let apps = Scratch::under(&installed_looking_base(), "moved");
         let exe = apps.file("HyperMe.app/Contents/MacOS/hyperme");
         let once = OnceLock::new();
-        assert!(
-            !verdict_once(&once, || Ok(exe.clone())),
+        assert_eq!(
+            verdict_once(&once, || Ok(exe.clone())),
+            Kind::Installed,
             "installed at first"
         );
         std::fs::remove_dir_all(apps.0.join("HyperMe.app")).unwrap();
         assert!(is_test_copy_launch(&exe), "judged again, it would flip");
-        assert!(
-            !verdict_once(&once, || Ok(exe.clone())),
+        assert_eq!(
+            verdict_once(&once, || Ok(exe.clone())),
+            Kind::Installed,
             "the kept verdict holds"
         );
     }
@@ -341,6 +451,115 @@ mod tests {
         }
         // `cargo test` runs a build from `target/`: a test copy.
         assert!(running_test_copy());
+    }
+
+    /// The dev app's identifier, as `scripts/bundle-macos.sh --dev` writes it.
+    #[cfg(target_os = "macos")]
+    const DEV: &str = "org.hyperme.HyperMe.dev";
+
+    /// #841 AC-4, the costly case: a dev bundle someone put in an installed place (the stand-in
+    /// for `~/Applications`, whose path alone reads as installed) is a test copy, the dev app.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_dev_bundle_in_an_installed_place_is_the_dev_app() {
+        assert!(!is_test_copy(Path::new(
+            "/Users/me/Applications/HyperMe Dev.app/Contents/MacOS/hyperme"
+        )));
+        let apps = Scratch::under(&installed_looking_base(), "dev-installed");
+        let exe = apps.bundle("HyperMe Dev.app", DEV);
+        assert!(
+            !is_test_copy_launch(&exe),
+            "its place alone reads as installed"
+        );
+        assert_eq!(identifier_of(&exe).as_deref(), Some(DEV));
+        assert_eq!(kind_of_launch(&exe), Kind::DevApp);
+        assert!(kind_of_launch(&exe).is_test_copy());
+        // Any identifier but the installed app's: a renamed or hand-made copy is no installed app.
+        let other = apps.bundle("Other.app", "org.example.Something");
+        assert_eq!(kind_of_launch(&other), Kind::DevApp);
+        // A bundle renamed in another case (the second review): still read by its identifier.
+        let shouted = apps.bundle("Shouted Dev.APP", DEV);
+        assert_eq!(kind_of_launch(&shouted), Kind::DevApp);
+    }
+
+    /// #841 AC-4: the dev app in a test place, and a link in an installed place leading to it,
+    /// are the dev app too; the identifier is read where the bundle really is.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_dev_bundle_is_the_dev_app_from_a_test_place_and_through_a_link() {
+        let copies = Scratch::under(&test_place_base(), "dev-test");
+        let exe = copies.bundle("HyperMe Dev.app", DEV);
+        assert_eq!(kind_of_launch(&exe), Kind::DevApp);
+
+        let apps = Scratch::under(&installed_looking_base(), "dev-link");
+        let link = apps.0.join("HyperMe.app/Contents/MacOS/hyperme");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        assert_eq!(
+            identifier_of(&link),
+            None,
+            "the launched bundle has no Info.plist"
+        );
+        assert_eq!(kind_of_launch(&link), Kind::DevApp);
+    }
+
+    /// #841 AC-4, both ways: a bundle naming the installed identifier keeps exactly the place's
+    /// verdict, and an Info.plist that is missing or unreadable changes nothing.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_installed_identifier_keeps_the_places_verdict() {
+        let apps = Scratch::under(&installed_looking_base(), "id-installed");
+        let installed = apps.bundle("HyperMe.app", INSTALLED_IDENTIFIER);
+        assert_eq!(kind_of_launch(&installed), Kind::Installed);
+
+        let copies = Scratch::under(&test_place_base(), "id-test");
+        let copy = copies.bundle("HyperMe.app", INSTALLED_IDENTIFIER);
+        assert_eq!(kind_of_launch(&copy), Kind::TestCopy);
+        let bare = copies.file("target/debug/hyperme");
+        assert_eq!(kind_of_launch(&bare), Kind::TestCopy);
+
+        let no_plist = apps.file("Plain.app/Contents/MacOS/hyperme");
+        assert_eq!(kind_of_launch(&no_plist), Kind::Installed);
+        let garbled = apps.file("Garbled.app/Contents/MacOS/hyperme");
+        std::fs::write(
+            apps.0.join("Garbled.app/Contents/Info.plist"),
+            b"not a plist",
+        )
+        .unwrap();
+        assert_eq!(identifier_of(&garbled), None);
+        assert_eq!(kind_of_launch(&garbled), Kind::Installed);
+    }
+
+    /// #841 AC-4, the running app: the kept verdict is the kind, so a dev bundle's verdict is
+    /// taken from its identifier at the first ask.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_kept_verdict_is_the_dev_app_for_a_dev_bundle() {
+        let apps = Scratch::under(&installed_looking_base(), "dev-once");
+        let exe = apps.bundle("HyperMe Dev.app", DEV);
+        let once = OnceLock::new();
+        assert_eq!(verdict_once(&once, || Ok(exe.clone())), Kind::DevApp);
+    }
+
+    /// #841 AC-5: the dev app answers as a test copy everywhere the verdict is taken, and as
+    /// the dev app where only it differs.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_dev_app_is_a_test_copy_everywhere() {
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            assert_eq!(running_kind(), Kind::DevApp);
+            assert!(running_test_copy());
+            assert_eq!(data_folder_name(running_test_copy()), "HyperMe Dev");
+        }
+        {
+            let _forced = forced::test_copy(true);
+            assert!(running_test_copy());
+            assert_eq!(running_kind(), Kind::TestCopy);
+        }
+        let _forced = forced::test_copy(false);
+        assert!(!running_test_copy());
+        assert_eq!(running_kind(), Kind::Installed);
     }
 
     /// A test copy never reads or writes the installed app's data.

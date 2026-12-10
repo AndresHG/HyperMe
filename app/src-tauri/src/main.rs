@@ -57,6 +57,9 @@ mod runtime;
 // The key-down script's test-copy rule kept in step with `install::is_test_copy` (#702).
 #[cfg(test)]
 mod test_copy_rule_tests;
+// `scripts/bundle-macos.sh --dev`: the test copy as an application of its own (#841).
+#[cfg(test)]
+mod dev_bundle_tests;
 // Its pure part uses the core and platform crates, which the app links on macOS only.
 #[cfg(target_os = "macos")]
 mod samples;

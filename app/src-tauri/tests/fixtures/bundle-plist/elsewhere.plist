@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>HyperMe</string>
+  <key>CFBundleDisplayName</key><string>HyperMe</string>
+  <key>CFBundleIdentifier</key><string>org.hyperme.HyperMe</string>
+  <key>CFBundleExecutable</key><string>hyperme</string>
+  <key>CFBundleIconFile</key><string>HyperMe</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>HyperMeGitCommit</key><string>@COMMIT@</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <!-- A menu-bar app: no Dock icon (spec R-22). -->
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>HyperMe listens while you hold the dictation key, and only then.</string>
+</dict>
+</plist>

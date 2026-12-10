@@ -206,19 +206,22 @@ mod tests {
     }
 
     /// #750 AC-2: in a test copy the real menu item says updates are off, is disabled, and the
-    /// updater plugin is not registered.
+    /// updater plugin is not registered. #841 AC-5: the dev app likewise.
     #[test]
     fn a_test_copys_menu_has_updates_off_and_no_updater() {
-        let _forced = forced::test_copy(true);
-        let app = app();
-        let item = menu_item(app.handle()).unwrap();
-        assert_eq!(item.text().unwrap(), "Updates are off in a test copy");
-        assert!(!item.is_enabled().unwrap());
-        assert!(
-            !updater_registered(app.handle()),
-            "a test copy never registers it"
-        );
-        assert_eq!(current(app.handle()), State::TestCopy);
+        use crate::install::Kind;
+        for kind in [Kind::TestCopy, Kind::DevApp] {
+            let _forced = forced::kind(kind);
+            let app = app();
+            let item = menu_item(app.handle()).unwrap();
+            assert_eq!(item.text().unwrap(), "Updates are off in a test copy");
+            assert!(!item.is_enabled().unwrap());
+            assert!(
+                !updater_registered(app.handle()),
+                "a test copy never registers it: {kind:?}"
+            );
+            assert_eq!(current(app.handle()), State::TestCopy);
+        }
     }
 
     /// #750 AC-4: the installed app's menu item offers a check and the updater is registered.
