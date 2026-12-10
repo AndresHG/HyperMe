@@ -44,6 +44,9 @@
 //! (`HyperMe keys`, hyperme-platform's keychain.rs) that a second process writing it could
 //! overwrite; a separate service means this check never reads or writes it.
 
+#[path = "support/keychain.rs"]
+mod keychain;
+
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -61,6 +64,7 @@ use hyperme_providers::mcp::{AccountAuth, McpCaller, RemoteServer};
 use hyperme_providers::oauth::discovery::client_item;
 use hyperme_providers::oauth::{DEFAULT_LISTEN_TIMEOUT, SystemBrowser};
 use hyperme_providers::setup;
+use keychain::Keychain;
 use serde_json::{Value, json};
 use time::{UtcDateTime, UtcOffset};
 
@@ -73,52 +77,6 @@ const GITHUB_ACCOUNT: &str = "github:livecheck";
 const GITHUB_REPO: &str = "AndresHG/hyperme";
 
 const DEFAULT_CONFIG: &str = include_str!("../../hyperme-core/src/config/default-config.toml");
-
-/// The macOS Keychain through the `security` tool, under [`SERVICE`] only, one item per
-/// account; values never reach the output.
-#[derive(Debug)]
-struct Keychain;
-
-impl SecretStore for Keychain {
-    fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
-        let out = Command::new("security")
-            .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
-            .output()
-            .map_err(|e| SecretError(e.to_string()))?;
-        Ok(out
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_owned()))
-    }
-
-    fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
-        let status = Command::new("security")
-            .args([
-                "add-generic-password",
-                "-U",
-                "-s",
-                SERVICE,
-                "-a",
-                account,
-                "-w",
-                value,
-            ])
-            .output()
-            .map_err(|e| SecretError(e.to_string()))?
-            .status;
-        status
-            .success()
-            .then_some(())
-            .ok_or_else(|| SecretError("could not save to the keychain".to_owned()))
-    }
-
-    fn delete(&self, account: &str) -> Result<(), SecretError> {
-        let _ = Command::new("security")
-            .args(["delete-generic-password", "-s", SERVICE, "-a", account])
-            .output();
-        Ok(())
-    }
-}
 
 /// Secrets in memory only, for GitHub's borrowed token; nothing is ever written.
 #[derive(Debug, Default)]
@@ -422,7 +380,7 @@ async fn main() {
         }
         return;
     }
-    let store: Arc<Keychain> = Arc::new(Keychain);
+    let store: Arc<Keychain> = Arc::new(Keychain::new(SERVICE, "security"));
     if store.get(ACCOUNT).ok().flatten().is_some()
         || store.get(&client_item(ACCOUNT)).ok().flatten().is_some()
     {

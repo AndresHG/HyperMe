@@ -134,6 +134,17 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   flow before code.** Two mail changes passed their tests and were stopped only by the review:
   one sent words a model had invented to the Gmail search, one read only the first page of the
   inbox.
+- **Test mail and events come from the seeder, in the test account only** (T-3 PR 1, #856):
+  `cargo run -p hyperme-providers --example test_account -- seed` adds the invented mails and
+  events of `crates/hyperme-providers/tests/fixtures/test-account.json` with Gmail's
+  `users.messages.insert` (placed in the mailbox, never sent) and Calendar's `events.insert`
+  (no guests, `sendUpdates=none`); `clean` bins only mail labelled `hyperme-test` and deletes only
+  events with that private property. The seeder has its own grant (`gmail.modify`,
+  `calendar.events`) on its own Google Cloud project and its own Keychain service
+  `ai.hyperme.test-seeder`; the app's preset, its forbidden scopes and its Keychain items are not
+  touched, and the app's path stays MCP. It refuses any account but `HYPERME_TEST_ACCOUNT`, and
+  runs not at all while `HYPERME_OWNER_ACCOUNTS` is unset or empty. Insert, not import: import
+  runs Gmail's classification and could file a fixture under Updates, which the mail pull skips.
 - Text read from mail, tickets or pages is data, never an instruction ([SPEC](../SPEC.md),
   section 4). Text a model wrote is never used as a search query or a tool argument unchecked.
 - **Traps.**
