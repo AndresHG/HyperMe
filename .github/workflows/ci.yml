@@ -334,6 +334,14 @@ jobs:
         if: matrix.crate == '.'
         run: cargo test --doc --locked
 
+      - name: Harness with the late input (spec 671, AC-10)
+        # `hyperme-quality`'s `input-delay` feature is off by default and so compiled by no other
+        # step; its code is linted and its tests run here, with the feature on.
+        if: matrix.crate == '.'
+        run: |
+          cargo clippy -p hyperme-quality --all-targets --features input-delay --locked -- -D warnings
+          cargo nextest run -p hyperme-quality --features input-delay --locked --no-fail-fast -E 'kind(bin) | test(/^replay::tests::/)'
+
       - name: Developer trace exports (spec 182, AC-9)
         # The exports are tested with their features on, against a local OTLP receiver; the
         # app as released must contain neither feature's crates. Quarantined tests are left out

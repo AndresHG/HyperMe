@@ -6,8 +6,12 @@
 //! [`replay_raw`] is the cleanup-only variant: the speech provider is a stand-in that returns a
 //! transcript saved by an earlier live run, at once, so only the cleanup call is live.
 //!
-//! The other parts are stand-ins: no microphone, sound or history, and an inserter that keeps
-//! the text instead of pasting it.
+//! [`replay_with_input_delay`] (spec 671 slice 1b, feature `input-delay`) plays each sample
+//! through the replay microphone instead: the app's capture policy over one made-up input that
+//! starts late, so the engine gets the sample less its first moments, as from a slow headset.
+//!
+//! The other parts are stand-ins: no microphone (but in that last case), sound or history, and an
+//! inserter that keeps the text instead of pasting it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -300,7 +304,70 @@ where
         inner: speech,
         seen: seen.clone(),
     };
-    drive(speech, cleanup, settings, samples, apps, None, seen, each).await
+    drive(
+        speech,
+        cleanup,
+        settings,
+        samples,
+        apps,
+        Feed::Frames,
+        NoMicrophone,
+        seen,
+        each,
+    )
+    .await
+}
+
+/// As [`replay`], but each sample plays through the replay microphone (spec 671 slice 1b, AC-10):
+/// the app's capture policy over one made-up input whose audio starts `delay` after it is told to
+/// play, the "silent" shape (that air is never delivered). The input runs at the samples' rate, so
+/// no resampler stands between a sample and the engine; the policy's own costs (listing the
+/// inputs, a few ms) come on top of `delay`, as on a real start. The key goes up a frame and a
+/// buffer after the sample ends, so its tail reaches the engine, with at most a frame of zeros.
+#[cfg(any(test, feature = "input-delay"))]
+pub async fn replay_with_input_delay<S, C>(
+    speech: &S,
+    cleanup: &C,
+    settings: Settings,
+    samples: &[Sample],
+    apps: &BTreeMap<String, String>,
+    delay: Duration,
+    each: impl FnMut(&Replayed),
+) -> Vec<Replayed>
+where
+    S: SpeechProvider + Send + Sync,
+    C: CleanupProvider + Sync,
+{
+    let seen = Shared::default();
+    let speech = KeepRaw {
+        inner: speech,
+        seen: seen.clone(),
+    };
+    let late = late::LateInput::new(delay);
+    let mic = late.microphone();
+    drive(
+        speech,
+        cleanup,
+        settings,
+        samples,
+        apps,
+        Feed::Late(late),
+        mic,
+        seen,
+        each,
+    )
+    .await
+}
+
+/// Where each sample's audio comes from.
+enum Feed<'a> {
+    /// The sample's own frames, sent by the replay at the pace of real time.
+    Frames,
+    /// A saved transcript (`replay_raw`), with the gap between samples.
+    Saved(&'a BTreeMap<String, String>, Duration),
+    /// The replay microphone, starting late.
+    #[cfg(any(test, feature = "input-delay"))]
+    Late(late::LateInput),
 }
 
 /// The cleanup-only replay: each sample's transcript comes from `raw` (saved by a live run), at
@@ -335,7 +402,8 @@ where
         settings,
         samples,
         apps,
-        Some((raw, pace)),
+        Feed::Saved(raw, pace),
+        NoMicrophone,
         seen,
         each,
     )
@@ -343,22 +411,24 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn drive<S, C>(
+async fn drive<S, C, M>(
     speech: S,
     cleanup: &C,
     settings: Settings,
     samples: &[Sample],
     apps: &BTreeMap<String, String>,
-    saved: Option<(&BTreeMap<String, String>, Duration)>,
+    feed: Feed<'_>,
+    mic: M,
     seen: Shared,
     mut each: impl FnMut(&Replayed),
 ) -> Vec<Replayed>
 where
     S: SpeechProvider + Send + Sync,
     C: CleanupProvider + Sync,
+    M: Microphone + Send,
 {
     let parts = Parts {
-        mic: NoMicrophone,
+        mic,
         providers: fixed(speech, Borrowed(cleanup, seen.clone())),
         inserter: KeepText(seen.clone()),
         focus: SampleFocus(seen.clone()),
@@ -387,12 +457,14 @@ where
                     ..Seen::default()
                 };
             });
-            let outcome = match saved {
-                None => dictate(&events, &mut statuses, &sample.pcm).await,
-                Some((raw, pace)) => match raw.get(&sample.name) {
+            let outcome = match &feed {
+                Feed::Frames => dictate(&events, &mut statuses, &sample.pcm).await,
+                #[cfg(any(test, feature = "input-delay"))]
+                Feed::Late(late) => late.dictate(&events, &mut statuses, &sample.pcm).await,
+                Feed::Saved(raw, pace) => match raw.get(&sample.name) {
                     Some(text) => {
                         if sent > 0 {
-                            sleep(pace).await;
+                            sleep(*pace).await;
                         }
                         sent += 1;
                         with(&seen, |s| s.saved = Some(text.clone()));
@@ -429,15 +501,19 @@ where
             each(&replayed);
             out.push(replayed);
         }
-        // Closing the channel ends the engine.
+        // Closing the channel ends the engine, unless a replay microphone still holds a sender of
+        // it: the drive's end ends the run either way, after the last sample went idle.
         drop(events);
         out
     };
     let run = engine
         .run(events_rx)
         .with_subscriber(subscriber(vec![timing]));
-    let ((), out) = tokio::join!(run, drive);
-    out
+    tokio::select! {
+        biased;
+        out = drive => out,
+        () = run => unreachable!("the engine ends only when the drive closes its channel"),
+    }
 }
 
 /// One dictation: key-down, the audio in real time, key-up, then the engine's statuses until it
@@ -465,7 +541,12 @@ async fn dictate(
         tick.tick().await;
     }
     events.send(Event::KeyUp).await.map_err(closed)?;
+    outcome(statuses).await
+}
 
+/// The engine's statuses after key-up until it is idle again: whether the raw transcript was
+/// pasted, or why nothing was.
+async fn outcome(statuses: &mut mpsc::UnboundedReceiver<Status>) -> Result<bool, String> {
     let mut ended: Option<Result<bool, String>> = None;
     let waited = timeout(AFTER_KEY_UP, async {
         while let Some(status) = statuses.recv().await {
@@ -493,5 +574,312 @@ async fn dictate(
             "no result {} s after key-up",
             AFTER_KEY_UP.as_secs()
         )),
+    }
+}
+
+/// The replay microphone as the harness's input (spec 671 slice 1b). One engine serves every
+/// sample, as in the app, so its microphone is a slot: before each sample the slot gets a fresh
+/// capture policy over a replay backend whose air is that sample, prepared as at the app's launch.
+#[cfg(any(test, feature = "input-delay"))]
+mod late {
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::time::Duration;
+
+    use hyperme_core::dictation::{Event, Status};
+    use hyperme_core::traits::{Error, ErrorKind, Microphone};
+    use hyperme_platform::microphone::clips::Clip;
+    use hyperme_platform::microphone::replay::{Device, Late, ReplayBackend, Scenario};
+    use hyperme_platform::microphone::{Capture, MicSettings};
+    use tokio::sync::mpsc;
+    use tokio::time::{MissedTickBehavior, interval};
+
+    use super::outcome;
+    use crate::set::SAMPLE_RATE;
+
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The made-up input's buffer, as a Mac delivers: 10 ms.
+    const BUFFER: Duration = Duration::from_millis(10);
+    /// The engine's frame (`frame_samples`): 20 ms.
+    const FRAME: Duration = Duration::from_millis(20);
+
+    type Slot = Arc<Mutex<Option<Capture<ReplayBackend>>>>;
+
+    /// The engine's microphone: the current sample's capture policy.
+    pub(super) struct LateMicrophone(Slot);
+
+    impl Microphone for LateMicrophone {
+        fn start(&mut self) -> Result<(), Error> {
+            match lock(&self.0).as_mut() {
+                Some(mic) => mic.start(),
+                None => Err(Error {
+                    kind: ErrorKind::Device,
+                    message: "no replay input for this sample".to_owned(),
+                }),
+            }
+        }
+
+        fn stop(&mut self) {
+            if let Some(mic) = lock(&self.0).as_mut() {
+                mic.stop();
+            }
+        }
+    }
+
+    pub(super) struct LateInput {
+        slot: Slot,
+        delay: Duration,
+    }
+
+    impl LateInput {
+        pub(super) fn new(delay: Duration) -> LateInput {
+            LateInput {
+                slot: Slot::default(),
+                delay,
+            }
+        }
+
+        pub(super) fn microphone(&self) -> LateMicrophone {
+            LateMicrophone(self.slot.clone())
+        }
+
+        /// A headset whose audio starts `delay` after `play`, at the samples' rate. The only
+        /// input listed, so the policy uses it.
+        fn device(&self) -> Device {
+            Device {
+                rate: SAMPLE_RATE,
+                buffer: SAMPLE_RATE * BUFFER.as_millis() as u32 / 1000,
+                ..Device::bluetooth(Late::Silent, self.delay)
+            }
+        }
+
+        /// One dictation of `pcm` through the replay microphone: key-down, the air on both clocks
+        /// (the device's moved a buffer at a time, at the pace of real time) until a frame and a
+        /// buffer past the sample's end, key-up, then the engine's statuses until it is idle.
+        pub(super) async fn dictate(
+            &self,
+            events: &mpsc::Sender<Event>,
+            statuses: &mut mpsc::UnboundedReceiver<Status>,
+            pcm: &[i16],
+        ) -> Result<bool, String> {
+            let closed = |_| "the engine stopped".to_owned();
+            let air = Clip::recorded(pcm, SAMPLE_RATE);
+            let hold = Duration::from_millis(u64::from(air.key_up_ms)) + FRAME + BUFFER;
+            let backend = ReplayBackend::new(Scenario::new(air, vec![self.device()]));
+            let mic = Capture::with_backend(
+                backend.clone(),
+                events.clone(),
+                SAMPLE_RATE,
+                MicSettings::default(),
+            );
+            if !mic.prepare(true) {
+                return Err("the replay input did not prepare".to_owned());
+            }
+            // As at the app's launch: the stream is built well before the key goes down.
+            backend.advance(Duration::from_secs(1));
+            *lock(&self.slot) = Some(mic);
+
+            backend.key_down();
+            events.send(Event::KeyDown).await.map_err(closed)?;
+            // The engine starts the microphone before it says Recording.
+            loop {
+                match statuses.recv().await {
+                    Some(Status::Recording) => break,
+                    Some(Status::Failed { message, .. }) => return Err(message),
+                    Some(_) => {}
+                    None => return Err("the engine stopped".to_owned()),
+                }
+            }
+            let mut tick = interval(BUFFER);
+            tick.set_missed_tick_behavior(MissedTickBehavior::Burst);
+            // To the hold exactly: a frame ends at most a frame past the sample's end, and is
+            // sent when the next buffer comes, so every frame with the sample in it is sent and
+            // no frame of only zeros.
+            while let Some(left) = hold
+                .checked_sub(backend.since_key_down())
+                .filter(|d| !d.is_zero())
+            {
+                tick.tick().await;
+                backend.advance(left.min(BUFFER));
+            }
+            events.send(Event::KeyUp).await.map_err(closed)?;
+            outcome(statuses).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use hyperme_core::audio::frame_samples;
+    use hyperme_core::dictation::Settings;
+    use hyperme_core::traits::{CleanupProvider, Error, LiveSession, SpeechProvider, Transcript};
+
+    use super::{replay, replay_with_input_delay};
+    use crate::set::{SAMPLE_RATE, Sample};
+
+    /// Keeps the frames each session is sent.
+    #[derive(Default)]
+    struct KeepFrames(Arc<Mutex<Vec<Vec<Vec<i16>>>>>);
+
+    struct KeepFramesSession(Arc<Mutex<Vec<Vec<Vec<i16>>>>>);
+
+    impl SpeechProvider for KeepFrames {
+        type Session = KeepFramesSession;
+
+        async fn open(&self) -> Result<KeepFramesSession, Error> {
+            self.0.lock().unwrap().push(Vec::new());
+            Ok(KeepFramesSession(self.0.clone()))
+        }
+    }
+
+    impl LiveSession for KeepFramesSession {
+        async fn send_audio(&mut self, pcm: &[i16]) -> Result<(), Error> {
+            let mut sessions = self.0.lock().unwrap();
+            sessions.last_mut().unwrap().push(pcm.to_vec());
+            Ok(())
+        }
+
+        async fn finish(self) -> Result<Transcript, Error> {
+            Ok(Transcript {
+                text: "one two three four".to_owned(),
+                language: None,
+                via: None,
+            })
+        }
+    }
+
+    /// Returns the raw text as it is.
+    struct Echo;
+
+    impl CleanupProvider for Echo {
+        async fn warm(&self) -> Result<(), Error> {
+            Ok(())
+        }
+
+        async fn clean(
+            &self,
+            raw: &str,
+            _app: Option<&str>,
+            on_text: &mut (dyn FnMut(&str) + Send),
+        ) -> Result<(), Error> {
+            on_text(raw);
+            Ok(())
+        }
+    }
+
+    fn settings() -> Settings {
+        Settings {
+            min_hold: Duration::from_millis(300),
+            max_length: Duration::from_secs(60),
+            double_tap: Duration::from_millis(400),
+            short_words: 3,
+            cleanup_deadline: Duration::from_millis(1500),
+            sounds: false,
+            dictionary: Default::default(),
+            prompt_cap: hyperme_core::dictionary::PROMPT_CAP,
+        }
+    }
+
+    /// Two samples whose every value is its own place: a rising ramp of 1 s from 1, and a falling
+    /// one of 0.7 s from -1, so any sample of audio received says where in which sample it was,
+    /// and none is zero.
+    fn samples() -> Vec<Sample> {
+        let rising = (1..=24_000).map(|v| v as i16).collect();
+        let falling = (1..=16_800).map(|v| -(v as i16)).collect();
+        vec![
+            Sample {
+                name: "en-01".to_owned(),
+                pcm: rising,
+            },
+            Sample {
+                name: "es-01".to_owned(),
+                pcm: falling,
+            },
+        ]
+    }
+
+    /// Spec 671 AC-10 (issue 753): without the option each sample goes to the engine as today, in
+    /// frames of 20 ms, every one of them as it is. With `--input-delay-ms 300` each sample
+    /// arrives less its first 300 ms (and the policy's few ms), within one frame: the rest of it
+    /// whole, in order, to its last value, then at most a frame of zeros.
+    #[tokio::test(start_paused = true)]
+    async fn an_input_delay_cuts_the_lead() {
+        let samples = samples();
+        let frame = frame_samples(SAMPLE_RATE);
+
+        let today = KeepFrames::default();
+        let results = replay(
+            &today,
+            &Echo,
+            settings(),
+            &samples,
+            &BTreeMap::new(),
+            |_| {},
+        )
+        .await;
+        assert!(results.iter().all(|r| r.outcome.is_ok()), "{results:?}");
+        let sessions = today.0.lock().unwrap().clone();
+        assert_eq!(sessions.len(), samples.len());
+        for (sent, sample) in sessions.iter().zip(&samples) {
+            let expected: Vec<Vec<i16>> = sample.pcm.chunks(frame).map(<[i16]>::to_vec).collect();
+            assert!(sent == &expected, "{}: the frames changed", sample.name);
+        }
+
+        let late = KeepFrames::default();
+        let start = tokio::time::Instant::now();
+        let results = replay_with_input_delay(
+            &late,
+            &Echo,
+            settings(),
+            &samples,
+            &BTreeMap::new(),
+            Duration::from_millis(300),
+            |_| {},
+        )
+        .await;
+        assert!(results.iter().all(|r| r.outcome.is_ok()), "{results:?}");
+        // Paced in real time on the engine's clock too: each sample's key is held its length and
+        // a frame and a buffer (30 ms), less the policy's few ms charged to the device's clock
+        // alone. A device clock that ran ahead of the engine's (a late start that blocks, or no
+        // pacing) would hold it 300 ms less.
+        let held = start.elapsed();
+        let holds = Duration::from_millis(1_000 + 700 + 2 * 30);
+        assert!(
+            held + Duration::from_millis(20) >= holds && held <= holds + Duration::from_millis(50),
+            "held {held:?} in all"
+        );
+        let sessions = late.0.lock().unwrap().clone();
+        assert_eq!(sessions.len(), samples.len());
+        let per_ms = SAMPLE_RATE as usize / 1000;
+        for (sent, sample) in sessions.iter().zip(&samples) {
+            let name = &sample.name;
+            let audio: Vec<i16> = sent.concat();
+            let sound = audio.iter().rposition(|&v| v != 0).map_or(0, |i| i + 1);
+            let (heard, tail) = audio.split_at(sound);
+            assert!(tail.len() <= frame, "{name}: {} zeros after", tail.len());
+            let first = *heard
+                .first()
+                .unwrap_or_else(|| panic!("{name}: nothing heard"));
+            let lead = sample
+                .pcm
+                .iter()
+                .position(|&v| v == first)
+                .expect("a value of the sample");
+            let lead_ms = lead / per_ms;
+            assert!(
+                (300..300 + 20).contains(&lead_ms),
+                "{name}: the first {lead_ms} ms lost"
+            );
+            assert!(
+                heard == &sample.pcm[lead..],
+                "{name}: not the rest of the sample, whole and in order"
+            );
+        }
     }
 }

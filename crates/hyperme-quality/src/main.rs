@@ -17,6 +17,8 @@ use hyperme_core::config::{CleanupLevel, Config};
 use hyperme_core::dictation::Settings;
 use hyperme_core::dictionary::Dictionary;
 use hyperme_providers::cleanup::prompt_version;
+#[cfg(feature = "input-delay")]
+use hyperme_quality::replay::replay_with_input_delay;
 use hyperme_quality::replay::{Replayed, replay, replay_raw};
 use hyperme_quality::report::{gold_draft, markdown, summarise, table, texts};
 use hyperme_quality::set::{self, Lang};
@@ -25,7 +27,7 @@ const USAGE: &str = "\
 usage:
   hyperme-quality run --set DIR [--names FILE] [--dictionary FILE] [--only es-01,en-02]
                       [--level light] [--prompt v4] [--deadline-ms N] [--config FILE] [--network TEXT]
-                      [--reuse-raw FILE [--pace-ms N]] [--out FILE | --no-results]
+                      [--reuse-raw FILE [--pace-ms N]] [--input-delay-ms N] [--out FILE | --no-results]
   hyperme-quality import --set DIR [--history DIR] [--days N]
   hyperme-quality edit --set DIR [--only ID,ID] [--config FILE] [--app NAME] [--network TEXT]
                        [--out FILE]
@@ -35,6 +37,8 @@ usage:
   hyperme-quality mic-start --help   (how late the microphone starts; spec 671, AC-8)
 
 `mail` reads no config unless --config names one: it never opens the app's data folder.
+--input-delay-ms N plays each sample through a replay input that starts N ms late (spec 671,
+AC-10); it needs `cargo run -p hyperme-quality --features input-delay -- run ...`.
 --judge-model scores each answer with that model (on the answers provider, or
 --judge-provider) against a rubric; --judge-price is its US dollars per million tokens.
 
@@ -69,6 +73,7 @@ struct Options {
     dictionary: Option<PathBuf>,
     reuse_raw: Option<PathBuf>,
     pace_ms: Option<u64>,
+    input_delay_ms: Option<u64>,
     only: Vec<String>,
     prompt: Option<String>,
     level: Option<CleanupLevel>,
@@ -108,6 +113,7 @@ impl Options {
                 "--dictionary" => o.dictionary = Some(value()?.into()),
                 "--reuse-raw" => o.reuse_raw = Some(value()?.into()),
                 "--pace-ms" => o.pace_ms = Some(number(value()?)?),
+                "--input-delay-ms" => o.input_delay_ms = Some(number(value()?)?),
                 "--only" => {
                     o.only = value()?.split(',').map(|s| s.trim().to_owned()).collect();
                 }
@@ -495,10 +501,32 @@ fn mail(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// `--input-delay-ms` as a delay, or why it cannot be had: without the replay microphone it is
+/// refused, never ignored, so a run is never taken for a late start it did not have.
+fn input_delay(ms: Option<u64>) -> Result<Option<Duration>, String> {
+    match ms {
+        None => Ok(None),
+        Some(_) if !cfg!(feature = "input-delay") => {
+            Err("--input-delay-ms needs the replay microphone: \
+             cargo run --release -p hyperme-quality --features input-delay -- run ..."
+                .to_owned())
+        }
+        Some(ms) => Ok(Some(Duration::from_millis(ms))),
+    }
+}
+
 fn run(o: &Options) -> Result<(), String> {
+    let input_delay = input_delay(o.input_delay_ms)?;
     let dir = o.set()?;
     set::check_location(dir)?;
     let set = set::load(dir, &o.only, o.names.as_deref())?;
+    if input_delay.is_some() && (o.reuse_raw.is_some() || set.text_only) {
+        return Err(
+            "--input-delay-ms plays the samples' audio through a late input: a cleanup-only \
+             replay (--reuse-raw, or a text set) has none"
+                .to_owned(),
+        );
+    }
     let (mut config, config_from) = config(o.config.as_deref())?;
     if let Some(level) = o.level {
         config.cleanup.level = level;
@@ -571,21 +599,38 @@ fn run(o: &Options) -> Result<(), String> {
                 hyperme_providers::any::speech_with_fallback(&config, &EnvOrKeychain(&config))
                     .map_err(|e| e.message)?;
             eprintln!(
-                "Replaying {} samples ({:.0} s of audio, in real time) from {}",
+                "Replaying {} samples ({:.0} s of audio, in real time{}) from {}",
                 set.samples.len(),
                 audio_s,
+                input_delay.map_or(String::new(), |d| format!(
+                    ", through a replay input that starts {} ms late",
+                    d.as_millis()
+                )),
                 set.dir.display()
             );
-            runtime.block_on(replay(
-                &speech,
-                &cleanup,
-                settings,
-                &set.samples,
-                &set.apps,
-                |r| {
-                    eprintln!("{}", line(r));
-                },
-            ))
+            let each = |r: &Replayed| eprintln!("{}", line(r));
+            match input_delay {
+                None => runtime.block_on(replay(
+                    &speech,
+                    &cleanup,
+                    settings,
+                    &set.samples,
+                    &set.apps,
+                    each,
+                )),
+                #[cfg(feature = "input-delay")]
+                Some(delay) => runtime.block_on(replay_with_input_delay(
+                    &speech,
+                    &cleanup,
+                    settings,
+                    &set.samples,
+                    &set.apps,
+                    delay,
+                    each,
+                )),
+                #[cfg(not(feature = "input-delay"))]
+                Some(_) => return Err("--input-delay-ms needs the replay microphone".to_owned()),
+            }
         }
     };
 
@@ -626,7 +671,16 @@ fn run(o: &Options) -> Result<(), String> {
                     o.pace_ms
                         .map_or(String::new(), |ms| format!(", {ms} ms between samples"))
                 ),
-                None => format!("{} `{}`", config.speech.provider, config.speech.model),
+                None => format!(
+                    "{} `{}`{}",
+                    config.speech.provider,
+                    config.speech.model,
+                    input_delay.map_or(String::new(), |d| format!(
+                        ", each sample through the replay microphone: one input whose audio starts \
+                         {} ms late (spec 671, AC-10), not the real microphone",
+                        d.as_millis()
+                    ))
+                ),
             },
         ),
         (
@@ -817,4 +871,30 @@ fn import(o: &Options) -> Result<(), String> {
         done.skipped
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// Spec 671 AC-10 (issue 753): `--input-delay-ms N` is read as N ms; without the replay
+    /// microphone built in it is refused, never ignored, so no run without the late start is
+    /// reported as one with it.
+    #[test]
+    fn an_input_delay_is_read_or_refused() {
+        let o = Options::parse(&args("--set x --input-delay-ms 300")).unwrap();
+        assert_eq!(o.input_delay_ms, Some(300));
+        assert_eq!(input_delay(None), Ok(None));
+        let delay = input_delay(Some(300));
+        if cfg!(feature = "input-delay") {
+            assert_eq!(delay, Ok(Some(Duration::from_millis(300))));
+        } else {
+            let refused = delay.unwrap_err();
+            assert!(refused.contains("--features input-delay"), "{refused}");
+        }
+    }
 }

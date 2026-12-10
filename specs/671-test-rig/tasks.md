@@ -33,7 +33,7 @@ From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
 | --- | --- |
 | 0 | Built: the tool in PR 695 and PR 710, the headset run's results in PR 713 (`docs/results/2026-12-08-headset-start.md`), all merged 8 December 2026 |
 | 1 | Built: PR 700, merged 8 December 2026. AC-7's run, step 4, the binary symbol check and AC-5's CI job were deferred to [#702](https://github.com/AndresHG/hyperme/issues/702) (0.3.1) |
-| 1b | Not started: no `--input-delay-ms` on `master`. In 0.3.1: [#753](https://github.com/AndresHG/hyperme/issues/753), after #702 |
+| 1b | Built in [#753](https://github.com/AndresHG/hyperme/issues/753): `run --input-delay-ms N` behind the harness's own `input-delay` feature, AC-10 by `replay::an_input_delay_cuts_the_lead` (in the replay suite); the live run on his samples waits for his yes (P5) |
 | 2 | Not started: no `budgets.rs` on `master`. In 0.3.1: [#754](https://github.com/AndresHG/hyperme/issues/754) |
 | 2b | Not started. #645's fix merged (PR 720), so it waits on slice 2 only |
 | 3 | Built in [#755](https://github.com/AndresHG/hyperme/issues/755): `scripts/rig-ledger.sh`, its test, the CI step `spec tags`, `see` and the JSON report in `app/ui-tests/`. CI does not yet upload its reports for the ledger to read ([#764](https://github.com/AndresHG/hyperme/issues/764)); until it does, the ledger reads local runs |

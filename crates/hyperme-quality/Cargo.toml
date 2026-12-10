@@ -11,6 +11,14 @@ rust-version.workspace = true
 name = "hyperme-quality"
 path = "src/main.rs"
 
+[features]
+# Spec 671 slice 1b (issue 753): `run --input-delay-ms` plays each sample through the replay
+# microphone, which this turns on. Off by default and never a default: a workspace-wide build
+# unifies features, so a default here would put the replay microphone in the app's build too
+# (`release_build::no_replay_in_a_workspace_build`). Build it with
+# `cargo run -p hyperme-quality --features input-delay -- run ...`.
+input-delay = ["hyperme-platform/replay"]
+
 [dependencies]
 hyperme-core.workspace = true
 hyperme-platform = { path = "../hyperme-platform" }

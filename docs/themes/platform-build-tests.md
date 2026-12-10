@@ -67,6 +67,14 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   module may follow a back-reference, so the check looks for the replay modules after one too.
   Neither half sees a replay feature that is on but unused (the linker drops it); the feature
   tree test does.
+- Slice 1b ([#753](https://github.com/AndresHG/hyperme/issues/753)): `hyperme-quality run
+  --input-delay-ms N` plays each sample through the replay microphone (one input, the "silent"
+  late start, at the samples' 24 kHz so no resampler). The harness turns `replay` on only through
+  its own `input-delay` feature, off by default: a workspace-wide build unifies the features of
+  every member, so a default there would put the replay microphone in the app. Held by
+  `release_build::no_replay_in_a_workspace_build` (the feature tree of a workspace build without
+  dev-dependencies). Without the feature `--input-delay-ms` is refused, never ignored. CI's
+  Linux job lints and runs the harness with the feature on, so its code is compiled somewhere.
 - The ledger (spec 671, slice 3, [#755](https://github.com/AndresHG/hyperme/issues/755)):
   `scripts/rig-ledger.sh` prints, per criterion of a spec, what a machine proved on one commit,
   and writes the owner's hands-on steps only from page tests that passed on the build he will
