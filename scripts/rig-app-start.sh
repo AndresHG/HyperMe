@@ -164,6 +164,10 @@ while [ $(($(date +%s) - started)) -lt "$ALIVE_SECONDS" ]; do
   sample_helpers
   sleep 1
 done
+# Once more after the loop: the app may have died during the last helper sample.
+if [ -z "$died" ] && ! kill -0 "$app_pid" 2>/dev/null; then
+  died=$(($(date +%s) - started))
+fi
 if [ -n "$died" ]; then
   fail alive "the app exited or crashed ${died} s after its start"
   exit 1
@@ -247,7 +251,8 @@ while [ $(($(date +%s) - quit_asked)) -le "$QUIT_SECONDS" ]; do
   sleep 0.5
 done
 wait "$osa" 2>/dev/null || true
-{ kill "$watchdog" && wait "$watchdog"; } 2>/dev/null || true
+# Its sleep first: a sleep left behind would hold the step's pipe open for up to 20 s.
+{ pkill -P "$watchdog"; kill "$watchdog"; wait "$watchdog"; } 2>/dev/null || true
 # A Rust panic exits without a crash report, and launchd, not this script, gets the exit status.
 panics=$(cat "$ev/app-stderr.txt" "$ev/app-stdout.txt" 2>/dev/null | grep -c 'panicked at' || true)
 if [ -n "$gone" ] && [ "$panics" != 0 ]; then
