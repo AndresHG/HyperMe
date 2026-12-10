@@ -47,7 +47,11 @@ EARS form. "The app" is HyperMe on macOS.
   first three words, ignoring case, accents and punctuation and allowing a greeting ("Hyper, …",
   "Hey Hyper …", "Oye Hyper …"), the app shall strip the name and route the rest to a command.
   The full name "HyperMe", as one word, counts as the name too (owner, 8 December 2026, issue
-  722: "Yes, both names").
+  722: "Yes, both names"), typed or spoken, comma or not: a dictation that begins "HyperMe is
+  ready to ship" is said to Hyper as "Hyper is ready to ship" always was, and when the words
+  after the name hold no command the "didn't understand" card offers Paste as text (card 809,
+  option A, 10 December 2026: the owner's delegation, decided by the coordinator). Typed text
+  with no command goes to Chat instead (spec 391, R-23).
 - R-3. When neither holds, the app shall paste the dictation as today. The name in the middle of a
   sentence never routes.
 - R-4. The name's misheard forms ("Háiper", "Hiper", "Jaiper", "Aiper", "Hayper"; the matcher

@@ -270,5 +270,100 @@
     "text": "Please tell the team that HyperMe is ready",
     "route": "dictation",
     "expect": "the full name later in the sentence: pasted as said (issue 722: only first, it starts a command)"
+  },
+  {
+    "id": "en-full-1",
+    "text": "HyperMe, add milk to my tasks",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "the full name with a comma; title: milk"
+  },
+  {
+    "id": "en-full-2",
+    "text": "HyperMe add bread to my tasks",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "the full name with no comma still starts a command (#809, A); title: bread"
+  },
+  {
+    "id": "en-full-3",
+    "text": "Hey HyperMe, what's on today?",
+    "route": "command",
+    "tool": "today",
+    "expect": "the full name after a greeting; the day question"
+  },
+  {
+    "id": "es-full-1",
+    "text": "HyperMe, ¿qué tengo hoy?",
+    "route": "command",
+    "tool": "today",
+    "expect": "the full name in Spanish; the day question"
+  },
+  {
+    "id": "en-full-4",
+    "text": "HyperMe is ready to ship",
+    "route": "command",
+    "tool": "just_dictation",
+    "expect": "the full name first, comma or not (#809, A): no command in the words after it, so the didn't-understand card offers Paste as text"
+  },
+  {
+    "id": "en-full-5",
+    "text": "hyperme is ready",
+    "route": "command",
+    "tool": "just_dictation",
+    "expect": "the full name first, comma or not (#809, A): no command in the words after it, so the didn't-understand card offers Paste as text; lower case is the name too"
+  },
+  {
+    "id": "en-full-6",
+    "text": "HyperMe.app crashed again",
+    "route": "command",
+    "tool": "just_dictation",
+    "expect": "the full name first, comma or not (#809, A): no command in the words after it, so the didn't-understand card offers Paste as text"
+  },
+  {
+    "id": "en-full-7",
+    "text": "HyperMe/hyperme on GitHub",
+    "route": "command",
+    "tool": "just_dictation",
+    "expect": "the full name first, comma or not (#809, A): no command in the words after it, so the didn't-understand card offers Paste as text"
+  },
+  {
+    "id": "es-full-2",
+    "text": "HyperMe es mejor que la otra app",
+    "route": "command",
+    "tool": "just_dictation",
+    "expect": "the full name first, comma or not (#809, A): no command in the words after it, so the didn't-understand card offers Paste as text"
+  },
+  {
+    "id": "en-full-8",
+    "text": "OK HyperMe is great",
+    "route": "command",
+    "tool": "just_dictation",
+    "expect": "the full name first, comma or not (#809, A): no command in the words after it, so the didn't-understand card offers Paste as text; after a greeting"
+  },
+  {
+    "id": "en-name-1",
+    "text": "Hyper is ready to ship",
+    "route": "command",
+    "tool": "just_dictation",
+    "expect": "the short name first was always a command; the card offers Paste as text"
+  },
+  {
+    "id": "en-dict-7",
+    "text": "HyperMe's settings are open",
+    "route": "dictation",
+    "expect": "the possessive is not the name said to Hyper: pasted as said"
+  },
+  {
+    "id": "en-dict-8",
+    "text": "HyperMeter readings are in",
+    "route": "dictation",
+    "expect": "a longer word is not the name: pasted as said"
+  },
+  {
+    "id": "en-dict-9",
+    "text": "HyperMe",
+    "route": "dictation",
+    "expect": "the name alone, with nothing after it: pasted as said"
   }
 ]

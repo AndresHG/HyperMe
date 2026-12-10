@@ -40,6 +40,16 @@ Not here: the tools a command calls on a connector
   Chat". "Hyper, …" and "HyperMe, …", typed or spoken, both start a command: "Yes, both names"
   (owner, 8 December 2026, by button, [#722](https://github.com/AndresHG/hyperme/issues/722)).
   "Hyper me" heard as two words is not the name.
+- A dictation that begins with "HyperMe" is said to Hyper, comma or not, as one that begins with
+  "Hyper" always was ("HyperMe is ready to ship" too). When no command is found in the words
+  after it, the "didn't understand" card offers Paste as text, and the dictation stays in
+  History. Option A of card [#809](https://github.com/AndresHG/hyperme/issues/809), 10 December
+  2026: the owner delegated the choice ("having every Hyper and HyperMe sentence translated into
+  commands is fine") and the coordinator chose A, since B (a comma required) would miss spoken
+  commands when the speech service writes no comma. If daily use shows sentences about the
+  product caught too often, B is a small change. The quality set holds each case of the card's
+  table: the `en-full-*` and `es-full-*` rows, `en-name-1`, `en-dict-6` to `en-dict-9`, and
+  `en-add-2` for the short name.
 
 ## Rules
 

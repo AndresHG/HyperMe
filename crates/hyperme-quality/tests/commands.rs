@@ -24,6 +24,10 @@ const SWITCHABLE: [&str; 6] = [
     "create_ticket",
 ];
 
+/// The tool for words after the name that hold no command: the "didn't understand" card, with
+/// Paste as text (R-23; issue 722, the full name first, decided on card 809 as option A).
+const NO_COMMAND: &str = "just_dictation";
+
 fn set() -> Vec<CommandSample> {
     load(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("sets/commands"),
@@ -51,7 +55,10 @@ fn the_set_covers_every_shipped_command() {
         assert!(tools.contains(tool), "no sample calls {tool}");
     }
     for tool in &tools {
-        assert!(SWITCHABLE.contains(tool), "{tool} is not a command tool");
+        assert!(
+            SWITCHABLE.contains(tool) || *tool == NO_COMMAND,
+            "{tool} is not a command tool"
+        );
     }
     assert!(
         set.iter()
