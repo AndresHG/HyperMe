@@ -24,7 +24,7 @@ Numbers and issue links only, as everything in `docs/results/`.
 | Version | Found by the owner | Caught before him |
 | --- | --- | --- |
 | 0.3.0 (baseline) | 2 | not counted |
-| 0.3.1 | 0 | 67 |
+| 0.3.1 | 0 | 106 |
 
 ## Found by the owner
 
@@ -56,6 +56,11 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 | 780 (issue 703, a mail moved back to the inbox) | review | 1 |
 | 782 (issue 733, the release runs CI's test command) | review | 4 |
 | 781, 785, 792 (the Chat row, issue 734, a refusal message) | review and verifier | 0 |
+| 801 (issue 753, the replay device in the quality harness) | reviews (3) and the verifier, two passes (2) | 5: the verifier's were a report that could say "late" for a run that was not, and a late run's cut transcripts that could be kept for reuse, each with every test passing |
+| 802 (issue 711, the documentation-only guard) | reviews, six rounds and one more after the fix (21, counting each finding named, not each round), and the verifier (1) | 22: the verifier's was a link at a documentation path that the new check followed and passed |
+| 805 (issue 745, a tool set to Off stops its sync) | review | 7: the first was a check that said "works, 0 threads" when it had run nothing |
+| 807 (issue 707, answer cards) | reviews (2) and the verifier (3) | 5: the reviews found, twice, that with Keep chats off a card closing deleted a thread the Chat page was using; the verifier found protections held only by tests that matched source text, and two more ways the same thread was lost |
+| 795, 798, 806, 811 (issues 708, 722, 721 and a quarantine entry) | review and verifier | 0 |
 
 What a verifier noted on a change it passed is not counted here; each such note went back to
 its thread or into an issue ([#764](https://github.com/AndresHG/hyperme/issues/764),
