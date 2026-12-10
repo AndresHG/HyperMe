@@ -78,8 +78,10 @@ jobs:
           echo "Checks: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           { echo '```'; sed -n '/^Checks (issue 848):/,$p' "$RUNNER_TEMP/checks.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # Always: a green run's window list and screenshot are what a reviewer checks it by; on a
+      # red or cancelled run they are the evidence.
       - name: Keep the evidence
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: app-start-evidence
