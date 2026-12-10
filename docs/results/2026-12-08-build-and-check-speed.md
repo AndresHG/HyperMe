@@ -120,6 +120,27 @@ Checked live on probe pull request 688 (closed unmerged), on GitHub-hosted stand
 Before the quarantine, the two unreliable tests of 7 and 8 December (issues 648 and 656) each
 turned an unrelated pull request red, at 20 to 40 minutes per rerun.
 
+## 5. The Swift job only when a change can affect it (issue 708)
+
+Counted on 10 December 2026 from GitHub's records of 9 December 2026 (UTC), a busy day: the CI
+workflow's pull request runs in which a Mac job ran to the end (passed or failed), with the
+time each Mac job took from start to end. The after column is not measured yet: it replays
+`scripts/ci-swift.sh` on each pull request's list of changed files (its final list, which can
+differ from the list of an earlier push).
+
+| | Before | After (replayed) |
+| --- | --- | --- |
+| Pull request runs with a Mac job | 81, from 30 pull requests | 81 |
+| Pull requests whose changes run the Swift job | 30 | 7 (all changed the workflow or a CI script; none changed the Swift package) |
+| Mac jobs per code run | 2.00 | 1.44 |
+| Mac minutes per code run | 9.6 | 7.6 |
+| Mac minutes on the day | 775 | 616 (159 fewer) |
+
+The Swift job took a median of 5.7 minutes on that day, the Rust Mac job 8.5. Most of the day's
+pull requests were CI work (the quarantine chain, issues 731 to 734), which needs the Swift job,
+so a day of product work saves more. To measure after the merge: the same count over one busy
+day of pull requests.
+
 ## Research: one compile cache shared by worktrees (sccache), measured, not adopted
 
 sccache 0.21.0, the official program for Apple silicon, checksum verified, run from a temporary

@@ -50,11 +50,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
       - run: sh scripts/test-signing.sh
       - run: sh rig/probe/test-guard.sh
       - run: sh scripts/test-ci-docs-only.sh
       - run: sh scripts/test-ci-gate.sh
+      - run: sh scripts/test-ci-swift.sh
       - run: sh scripts/test-ci-quarantine.sh
       - run: bash scripts/test-clean-builds.sh
       - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
@@ -121,6 +122,10 @@ jobs:
   #   the diff against its first parent is exactly what the pull request adds to its base. Pushes
   #   to master and manual runs always run everything.
   #
+  #   swift: `false` only when no changed path can affect the native bubble's Swift package
+  #   (scripts/ci-swift.sh), so its Mac job is skipped (issue 708). Read from the same merge
+  #   commit; pushes to master and manual runs always run it.
+  #
   #   mac: macOS is the first platform, so it runs on every pull request once the repository is
   #   public (standard runners are free for public repositories). While it is private, macOS
   #   minutes cost ten times Linux minutes, so macOS runs only on pushes to master and manual
@@ -132,6 +137,7 @@ jobs:
     outputs:
       mac: ${{ steps.mac.outputs.mac }}
       code: ${{ steps.code.outputs.code }}
+      swift: ${{ steps.code.outputs.swift }}
       playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -144,17 +150,24 @@ jobs:
         run: |
           set -euo pipefail
           code=true
+          swift=true
           # Two parents: the base branch first, the pull request's head second.
           if [ "$EVENT" = "pull_request" ] && git rev-parse --verify --quiet 'HEAD^2' > /dev/null; then
             git diff --name-only --no-renames 'HEAD^1' HEAD > "$RUNNER_TEMP/changed"
             echo "Changed paths:"; cat "$RUNNER_TEMP/changed"
             code=$(sh scripts/ci-docs-only.sh < "$RUNNER_TEMP/changed")
+            swift=$(sh scripts/ci-swift.sh < "$RUNNER_TEMP/changed")
           fi
           case "$code" in
             true | false) ;;
             *) echo "scripts/ci-docs-only.sh printed '$code'" >&2; exit 1 ;;
           esac
+          case "$swift" in
+            true | false) ;;
+            *) echo "scripts/ci-swift.sh printed '$swift'" >&2; exit 1 ;;
+          esac
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "swift=$swift" | tee -a "$GITHUB_OUTPUT"
 
       # The Rust jobs check the quarantine list, but a documentation-only pull request skips them;
       # an expired or malformed entry fails the plan instead, and the CI gate with it (issue 732).
@@ -378,27 +391,37 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
   # The native bubble's Swift package has its own tests and needs nothing from Cargo, so it runs
-  # beside the Rust job instead of after it (issue 678).
+  # beside the Rust job instead of after it (issue 678), and only when the plan says a change can
+  # affect it (issue 708).
   swift-macos:
     name: Native bubble (Swift, macOS)
     needs: plan
-    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.swift == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: crates/hyperme-platform/swift/HyperMeBubble
     steps:
       - uses: actions/checkout@v4
 
+      # The plan skips this job for changes outside the package (scripts/ci-swift.sh), which is
+      # right only while the package reads nothing outside its folder. Testing a copy of the
+      # folder, away from the checkout, makes a read from elsewhere fail here, on the pull
+      # request that adds it (issue 708).
+      # The checkout is emptied after the copy, so an absolute path back into it fails too.
+      - name: Copy the package out of the checkout, then empty the checkout
+        run: |
+          cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+
       - name: Native bubble (spec 391, AC-20)
         # The panel's flags, events, clicks, drags and commands.
+        working-directory: ${{ runner.temp }}/HyperMeBubble
         run: swift test
 
       - name: Native bubble, measuring build (spec 391, AC-23)
         # The same tests compiled as the gate's measuring build (`HYPER_SPIKE`, which
         # `--features gate391` sets through build.rs), so the code and tests that exist only in
         # that build (the Hyper spike) run too; the plain run above does not compile them.
+        working-directory: ${{ runner.temp }}/HyperMeBubble
         env:
           HYPERME_SWIFT_HYPER_SPIKE: "1"
         run: swift test
