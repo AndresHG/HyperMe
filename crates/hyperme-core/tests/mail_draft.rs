@@ -585,6 +585,52 @@ fn ac8_create_draft_read_or_off() {
     assert!(refused.words("personal").starts_with("Nothing was created"));
 }
 
+/// Issue 639 AC-3 (spec 577 R-15b): whether an account may still draft, from the saved settings
+/// and the registry alone (no server, no client): the drafts switch and `create_draft`'s gate,
+/// the same half of `draft::checks` that refuses a Draft. A read switched off does not count:
+/// a Draft already written needs no read to be saved.
+#[test]
+fn issue639_ac3_may_draft_from_the_settings_alone() {
+    let mut work = account(&["gmail", "gmail.drafts"]);
+    work.label = "work".to_owned();
+    let on = account(&["gmail", "gmail.drafts"]);
+    let plain = cs::registry(None, &Connectors::default()).unwrap();
+    let accounts = [on.clone(), work.clone()];
+    assert!(draft::may_draft(&plain, &accounts, "google:personal"));
+    assert!(draft::may_draft(&plain, &accounts, "google:work"));
+
+    // The drafts switch off for one account: that one only.
+    let drafts_off = [account(&["gmail"]), work.clone()];
+    assert!(!draft::may_draft(&plain, &drafts_off, "google:personal"));
+    assert!(draft::may_draft(&plain, &drafts_off, "google:work"));
+    assert_eq!(
+        draft::checks(plain.get("google").unwrap(), &drafts_off[0], "get_thread"),
+        Err(Refusal::DraftsOff),
+        "the same answer as the check that refuses a Draft"
+    );
+
+    // `create_draft` set to Off, the account switched off, removed, or its connector unknown.
+    let create_off = with_switch("create_draft", "off");
+    assert!(!draft::may_draft(&create_off, &accounts, "google:personal"));
+    let mut disabled = on.clone();
+    disabled.enabled = false;
+    assert!(!draft::may_draft(
+        &plain,
+        &[disabled, work.clone()],
+        "google:personal"
+    ));
+    assert!(!draft::may_draft(
+        &plain,
+        &[work.clone()],
+        "google:personal"
+    ));
+    assert!(!draft::may_draft(&plain, &accounts, "nowhere:personal"));
+
+    // The read switched off: a written Draft may still be saved.
+    let read_off = with_switch("get_thread", "off");
+    assert!(draft::may_draft(&read_off, &accounts, "google:personal"));
+}
+
 /// AC-17a (R-14b): the thread read switched Off ends on "Reading mail is off"; Ask asks first.
 #[test]
 fn ac17a_the_read_switch_governs_draft() {

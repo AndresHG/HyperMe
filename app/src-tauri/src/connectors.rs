@@ -496,6 +496,8 @@ fn save(
         .map_err(|e| e.to_string())?;
     // An account added, removed or switched brings or takes its sync jobs (#92).
     crate::tasks::jobs_changed(app);
+    // An account that may no longer draft ends its open Draft (issue 639, spec 577 R-15b).
+    crate::mail_draft::drafts_changed(app);
     Ok(())
 }
 

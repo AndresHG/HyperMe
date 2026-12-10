@@ -2142,6 +2142,7 @@ pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
 /// "Writing a draft…" state, which the caller builds).
 pub fn draft_asked(
     app: &AppHandle,
+    account: &str,
 ) -> Result<u64, Option<Box<(crate::voice_commands::Step, pill::CommandView)>>> {
     let mut shared = lock(app);
     // The Draft on the panel, refilled from its Edit form as a park would (R-8a); or one of its
@@ -2162,7 +2163,10 @@ pub fn draft_asked(
             _ => None,
         });
     let parked = draft_parked(&shared);
-    match shared.draft_writes.request(shown.is_some(), parked) {
+    match shared
+        .draft_writes
+        .request(shown.is_some(), parked, account)
+    {
         Ok(id) => Ok(id),
         Err(crate::mail_draft::OpenDraft::Shown) => {
             // Deliberate: the Draft on the panel is taken to be shown again, with the line.
@@ -2193,8 +2197,42 @@ pub fn draft_asked(
 
 /// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id, or `None`
 /// while another write is in flight (spec 577 R-5, R-15c).
-pub fn draft_write_begins(app: &AppHandle) -> Option<u64> {
-    lock(app).draft_writes.begin()
+pub fn draft_write_begins(app: &AppHandle, account: &str) -> Option<u64> {
+    lock(app).draft_writes.begin(account)
+}
+
+/// Connector settings changed (issue 639, spec 577 R-15b): every Draft whose account may no
+/// longer draft (`may` answers no) ends, on the panel, parked or still being written; its card
+/// settles if it is still on screen.
+pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
+    let ending = {
+        let mut shared = lock(app);
+        let writing = writing_shown(&shared);
+        let s = &mut *shared;
+        let ending = crate::mail_draft::end_drafts(
+            crate::mail_draft::DraftSlots {
+                command: &mut s.command,
+                parked: &mut s.parked_draft,
+                restoring: &mut s.restoring,
+                writes: &mut s.draft_writes,
+                buffer: &mut s.draft_buffer,
+            },
+            writing,
+            may,
+        );
+        if ending.parked_changed {
+            parked_changed(app, &shared, false);
+        }
+        ending
+    };
+    for step in ending.steps {
+        crate::voice_commands::dropped(app, step);
+    }
+    if ending.writing_closes {
+        settle_when(app, writing_shown);
+    } else if let Some(serial) = ending.settle {
+        settle_for(app, Some(serial));
+    }
 }
 
 /// The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's

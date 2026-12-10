@@ -906,6 +906,16 @@ pub fn checks(
     account: &crate::connector_settings::AccountEntry,
     read_tool: &str,
 ) -> Result<crate::actions::Gate, Refusal> {
+    draft_check(connector, account)?;
+    read_check(connector, read_tool)
+}
+
+/// The drafts half of [`checks`]: the account's drafts switch, then `actions::gate` for
+/// `create_draft`. What Save itself needs, without the thread read.
+fn draft_check(
+    connector: &crate::registry::Connector,
+    account: &crate::connector_settings::AccountEntry,
+) -> Result<crate::actions::Gate, Refusal> {
     use crate::actions::gate;
     let needs = connector
         .actions
@@ -918,8 +928,22 @@ pub fn checks(
     {
         return Err(Refusal::DraftsOff);
     }
-    gate(connector, account, CREATE_DRAFT).map_err(Refusal::Refused)?;
-    read_check(connector, read_tool)
+    gate(connector, account, CREATE_DRAFT).map_err(Refusal::Refused)
+}
+
+/// Whether the account `account` (`google:personal`) may still draft (issue 639, spec 577
+/// R-15b): connected and switched on among `accounts`, and passing the drafts half of
+/// [`checks`]. From the saved settings and the registry alone: no server is asked.
+pub fn may_draft(
+    registry: &crate::registry::Registry,
+    accounts: &[crate::connector_settings::AccountEntry],
+    account: &str,
+) -> bool {
+    accounts
+        .iter()
+        .find(|a| a.enabled && a.id() == account)
+        .and_then(|a| Some((registry.get(&a.connector)?, a)))
+        .is_some_and(|(connector, a)| draft_check(connector, a).is_ok())
 }
 
 /// The user's switch for the thread read `read_tool` (R-14b), for a Draft and a summary alike:
