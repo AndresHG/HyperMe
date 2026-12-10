@@ -826,6 +826,13 @@ mod mac {
                 .iter()
                 .find(|p| p.into == "events")
                 .ok_or_else(|| failed("no calendar pull".to_owned()))?;
+            // Issue #745: a list tool not set to Read in Settings is not called.
+            if hyperme_core::sync::allowed_pull(connector, pull).is_none() {
+                return Err(failed(format!(
+                    "{} is not set to Read in Settings",
+                    pull.tool
+                )));
+            }
             let server = connector
                 .server(&pull.server)
                 .ok_or_else(|| failed("no calendar server".to_owned()))?;

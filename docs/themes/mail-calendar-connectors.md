@@ -107,7 +107,12 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     background sync that uses it; the connector's page in Settings says the sync is off because
     that tool is Off; the morning card and the day answer say mail is not updating. The wording
     is default and veto after the design pass (the decision in full is on
-    [#745](https://github.com/AndresHG/hyperme/issues/745)).
+    [#745](https://github.com/AndresHG/hyperme/issues/745)). Built by the pull request for
+    #745, with the architect pass's changes: a tool set to Ask before stops the sync too (a job
+    cannot ask; spec 97 R-22), and with only `get_thread` Off a whole inbox list still closes
+    archived mail while a partial one reads and closes nothing. Words on cards
+    [#794](https://github.com/AndresHG/hyperme/issues/794) and
+    [#799](https://github.com/AndresHG/hyperme/issues/799) (default and veto).
 
 ## Rules
 
@@ -144,6 +149,11 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     waiting again, unless the last message is his own draft (#749, #703). A close by his reply
     (`upsert_mirror` with `closed_at`) is his own and never gets the mark; every status write
     he makes clears it, and only an open task may get it.
+  - Every pull that runs without the user goes through `sync::allowed_pull` (#745): the sync
+    jobs, `pull_server` (so Review and any stored job row), Home Calendar's live range and the
+    voice clash check. A list tool not set to Read makes no job; an optional read not set to
+    Read is left out of the pull. `scheduler::seed` drops a stored sync row the code no longer
+    builds. A new path that calls a pull's tools must use it too.
   - A sync job is made only for a server that some enabled account has switched on; otherwise
     a calendar-only account shows "Mail waiting for you · 0".
   - A Keychain read that fails is not "signed out": skip the account without marking it.

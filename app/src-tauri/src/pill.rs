@@ -628,6 +628,10 @@ pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
     view
 }
 
+/// The morning card's and the day answer's line while the mail pull is off because a tool is
+/// switched Off (issue #745, AC-3; words on card #794).
+pub const MAIL_OFF: &str = "Mail is not updating: check its tools in Settings";
+
 /// 0.2's morning card (spec 92, R-17).
 fn base_view(card: &MorningCard) -> CardView {
     let title = format!("Good morning · {} {}", card.date.weekday(), card.date.day());
@@ -685,6 +689,8 @@ fn base_view(card: &MorningCard) -> CardView {
         footer.push(format!("{} more in Today", card.more));
     }
     let mail = match card.mail_to_answer {
+        // Issue #745, AC-3 (words on card #794): in place of a count that no longer changes.
+        _ if card.mail_off => Some(MAIL_OFF.to_owned()),
         Part::Pending => Some("Mail: Updating…".to_owned()),
         Part::Ready(0) => None,
         Part::Ready(n) => Some(plural(n as usize, "mail to answer", "mails to answer")),
@@ -2562,6 +2568,7 @@ mod level_tests {
             yesterday: None,
             stale: Vec::new(),
             mail: None,
+            mail_off: false,
         }
     }
 
@@ -3263,6 +3270,7 @@ mod mail_card_tests {
             }),
             stale: Vec::new(),
             mail: Some(Part::Ready((0..8).map(|i| mail(i, 2)).collect())),
+            mail_off: false,
         }
     }
 

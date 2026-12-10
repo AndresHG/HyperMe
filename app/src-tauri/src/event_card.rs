@@ -361,6 +361,8 @@ mod app {
                     .pulls
                     .iter()
                     .find(|p| p.into == "events" && p.server == plan.server)?;
+                // Issue #745: a list tool not set to Read in Settings is not called.
+                hyperme_core::sync::allowed_pull(connector, pull)?;
                 let server = connector.server(&pull.server)?;
                 let remote =
                     crate::tasks::remote_server_for(connector, server, &plan.account, &store)

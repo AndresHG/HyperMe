@@ -2563,3 +2563,359 @@ async fn issue703_ac4_a_whole_pull_asks_nothing_more() {
     assert_eq!(gmail.searches().len(), 1, "{:?}", gmail.searches());
     assert_eq!(task_of(&tasks, "back").await.status, Status::Done);
 }
+
+// ---- Issue #745: a tool switched Off stops the background sync that uses it ----
+
+/// `google:work` with the Google tools in `off` switched Off in Settings.
+fn google_connectors_off(off: &[&str]) -> Connectors {
+    let mut connectors = google_connectors();
+    connectors.tools.insert(
+        "google".to_owned(),
+        hyperme_core::registry::ToolLists {
+            off: off.iter().map(|t| (*t).to_owned()).collect(),
+            ..Default::default()
+        },
+    );
+    connectors
+}
+
+/// The registry, jobs and Google connector of `google:work` with `off` switched Off.
+fn google_off(
+    off: &[&str],
+) -> (
+    hyperme_core::registry::Registry,
+    Vec<hyperme_core::scheduler::Job>,
+) {
+    let connectors = google_connectors_off(off);
+    let registry = cs::registry(None, &connectors).unwrap();
+    let jobs = sync::sync_jobs(&registry, &connectors);
+    (registry, jobs)
+}
+
+/// Issue #745, AC-1: with `search_threads` switched Off there is no mail job, and a mail job row
+/// saved before (with both Gmail tools) is not run from its old row; the Gmail server has no
+/// pull left to run. The calendar job still runs: one tool Off stops only what needs it.
+#[test]
+fn issue745_ac1_a_list_tool_off_makes_no_job() {
+    use hyperme_core::scheduler::seed;
+    let (registry, jobs) = google_off(&["search_threads"]);
+    assert!(
+        jobs.iter().all(|j| j.name != "sync:google-gmail"),
+        "{jobs:?}"
+    );
+    assert!(jobs.iter().any(|j| j.name == "sync:google-calendar"));
+    assert!(
+        jobs.iter()
+            .all(|j| !j.allowlist.contains(&"search_threads".to_owned())),
+        "no job may call it"
+    );
+    let google = registry.get("google").unwrap();
+    assert!(sync::allowed_pulls(google, "gmail").is_empty());
+    assert_eq!(sync::allowed_pulls(google, "calendar").len(), 1);
+
+    // The row a copy saved while the tool was on, with its state.
+    let mut stored = google_jobs()
+        .into_iter()
+        .find(|j| j.name == "sync:google-gmail")
+        .unwrap();
+    stored.last_run = Some(now() - Duration::minutes(30));
+    let seeded = seed(vec![stored], jobs.clone());
+    assert!(
+        seeded.iter().all(|j| j.name != "sync:google-gmail"),
+        "an old row is not run: {seeded:?}"
+    );
+    assert_eq!(seeded.len(), jobs.len());
+
+    // The same for calendar's list tool.
+    let (_, jobs) = google_off(&["list_events"]);
+    assert!(jobs.iter().all(|j| j.name != "sync:google-calendar"));
+    assert!(jobs.iter().any(|j| j.name == "sync:google-gmail"));
+}
+
+/// Issue #745, AC-5: with only `get_thread` switched Off the mail job keeps `search_threads`
+/// alone, also for a row saved before this change. The pull still brings new mail and
+/// `get_thread` is never called. A whole inbox list still closes a thread that left it (that
+/// path lists ids with `search_threads` only); a list that is not whole closes nothing, and the
+/// `mail recheck` line counts it as left with the read "off". The fake would answer
+/// `get_thread`: only the pull decides.
+#[tokio::test]
+async fn issue745_ac5_get_thread_off_runs_the_pull_and_reads_nothing() {
+    use hyperme_core::scheduler::seed;
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let (registry, jobs) = google_off(&["get_thread"]);
+    let job = jobs.iter().find(|j| j.name == "sync:google-gmail").unwrap();
+    assert_eq!(job.allowlist, ["search_threads"]);
+    // A row saved before this change, with `get_thread`, takes the list this version builds.
+    let mut stored = job.clone();
+    stored.allowlist = vec!["search_threads".to_owned(), "get_thread".to_owned()];
+    let seeded = seed(vec![stored], jobs.clone());
+    let job = seeded
+        .iter()
+        .find(|j| j.name == "sync:google-gmail")
+        .unwrap();
+    assert_eq!(job.allowlist, ["search_threads"]);
+    let pull = sync::allowed_pulls(registry.get("google").unwrap(), "gmail")
+        .pop()
+        .unwrap();
+    assert_eq!(pull.tools(), ["search_threads"]);
+
+    for whole in [true, false] {
+        let gmail = FakeGmail::default();
+        *gmail.allowlist.lock().unwrap() =
+            Some(vec!["search_threads".to_owned(), "get_thread".to_owned()]);
+        if !whole {
+            gmail.incomplete();
+        }
+        let store = MemoryMail::default();
+        let tasks = MemoryTaskStore::default();
+        gmail.set(vec![
+            thread("offsite", "Offsite", &["INBOX"], &["INBOX"]),
+            thread("listed", "Listed", &["INBOX"], &["INBOX"]),
+        ]);
+        pull_with(&gmail, &store, &tasks, &pull, 0).await.unwrap();
+        // Archived in Gmail, and a new mail arrives.
+        gmail.set(vec![
+            thread("listed", "Listed", &["INBOX"], &["INBOX"]),
+            thread("new", "Fresh", &["INBOX"], &["INBOX"]),
+        ]);
+        gmail.answer(
+            "offsite",
+            Ok(thread("offsite", "Offsite", &["IMPORTANT"], &[])),
+        );
+        let lines = Infos::default();
+        let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(lines.clone()));
+        let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+        tracing::callsite::rebuild_interest_cache();
+        pull_with(&gmail, &store, &tasks, &pull, 1)
+            .with_subscriber(dispatch)
+            .await
+            .unwrap();
+
+        assert!(gmail.reads().is_empty(), "get_thread never called");
+        assert_eq!(task_of(&tasks, "new").await.status, Status::Open);
+        let offsite = task_of(&tasks, "offsite").await.status;
+        let lines = lines.0.lock().unwrap().clone();
+        let recheck: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("mail recheck"))
+            .collect();
+        assert_eq!(recheck.len(), 1, "{lines:?}");
+        assert!(recheck[0].contains("read=0"), "{}", recheck[0]);
+        if whole {
+            assert_eq!(offsite, Status::Done, "the whole list is proof");
+            assert!(recheck[0].contains("removed=1"), "{}", recheck[0]);
+        } else {
+            assert_eq!(offsite, Status::Open, "not confirmed from a partial list");
+            assert!(
+                recheck[0].contains("read_error=\"off\"") && recheck[0].contains("left=1"),
+                "never silent: {}",
+                recheck[0]
+            );
+        }
+    }
+}
+
+/// [`Warnings`], also keeping info lines.
+#[derive(Clone, Default)]
+struct Infos(std::sync::Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Infos {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Text<'a>(&'a mut String);
+        impl tracing::field::Visit for Text<'_> {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{}={value:?} ", field.name()));
+            }
+        }
+        let meta = event.metadata();
+        if meta.target().starts_with("hyperme") && *meta.level() <= tracing::Level::INFO {
+            let mut line = String::new();
+            event.record(&mut Text(&mut line));
+            self.0.lock().unwrap().push(line);
+        }
+    }
+}
+
+/// Issue #745, AC-2 and AC-5 (the words, card #794): what each pull switched off or narrowed
+/// says on the connector's page.
+#[test]
+fn issue745_ac2_each_off_pull_has_its_line() {
+    let lines = |off: &[&str]| -> Vec<String> {
+        let (registry, _) = google_off(off);
+        let google = registry.get("google").unwrap();
+        google
+            .pulls
+            .iter()
+            .filter_map(|p| sync::pull_off(google, p))
+            .map(|o| o.line())
+            .collect()
+    };
+    assert_eq!(
+        lines(&["search_threads"]),
+        ["Mail is not updating: search_threads is Off."]
+    );
+    assert_eq!(
+        lines(&["list_events"]),
+        ["Calendar is not updating: list_events is Off."]
+    );
+    assert_eq!(
+        lines(&["get_thread"]),
+        ["On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."]
+    );
+    // The list tool Off says only that: the read is not run either way.
+    assert_eq!(
+        lines(&["search_threads", "get_thread"]),
+        ["Mail is not updating: search_threads is Off."]
+    );
+    assert!(lines(&[]).is_empty());
+    assert!(lines(&["send_message"]).is_empty(), "no pull uses it");
+    // Ask before is not Read either: a job cannot ask (spec 97 R-22).
+    let mut connectors = google_connectors();
+    connectors.tools.insert(
+        "google".to_owned(),
+        hyperme_core::registry::ToolLists {
+            ask: vec!["list_events".to_owned()],
+            ..Default::default()
+        },
+    );
+    let registry = cs::registry(None, &connectors).unwrap();
+    assert!(
+        sync::sync_jobs(&registry, &connectors)
+            .iter()
+            .all(|j| j.name != "sync:google-calendar")
+    );
+    let google = registry.get("google").unwrap();
+    let line: Vec<String> = google
+        .pulls
+        .iter()
+        .filter_map(|p| sync::pull_off(google, p))
+        .map(|o| o.line())
+        .collect();
+    assert_eq!(
+        line,
+        ["Calendar is not updating: list_events is set to Ask before."]
+    );
+}
+
+/// Issue #745, the other costly failure: with no switch set, no preset holds any of its pulls,
+/// so no sync stops for everyone; each pull's tools are Read by default.
+#[test]
+fn issue745_no_preset_default_stops_a_sync() {
+    let connectors = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n\
+             [[connectors.accounts]]\nconnector = \"github\"\nlabel = \"me\"\n\
+             [[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"team\"\n",
+            include_str!("../src/config/default-config.toml")
+        ),
+        std::path::Path::new("config.toml"),
+    )
+    .unwrap()
+    .connectors;
+    let registry = cs::registry(None, &connectors).unwrap();
+    assert_eq!(sync::syncs_off(&registry, &connectors), []);
+    for connector in registry.connectors() {
+        for pull in &connector.pulls {
+            assert_eq!(
+                sync::allowed_pull(connector, pull).as_ref(),
+                Some(pull),
+                "{} {}",
+                connector.id,
+                pull.server
+            );
+        }
+    }
+    let jobs = sync::sync_jobs(&registry, &connectors);
+    for name in ["sync:google-gmail", "sync:google-calendar"] {
+        assert!(jobs.iter().any(|j| j.name == name), "{name}: {jobs:?}");
+    }
+    assert!(jobs.len() >= 4, "{jobs:?}");
+}
+
+/// Issue #745, review of the design: Linear's `get_user` (who the account is) not Read leaves
+/// only that read out: the check of a missing issue still runs, and finished issues close.
+#[test]
+fn issue745_linear_me_off_keeps_the_check() {
+    let mut connectors = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"team\"\n",
+            include_str!("../src/config/default-config.toml")
+        ),
+        std::path::Path::new("config.toml"),
+    )
+    .unwrap()
+    .connectors;
+    cs::set_tool(
+        &mut connectors,
+        "linear",
+        "get_user",
+        hyperme_core::registry::ToolAccess::Off,
+    )
+    .unwrap();
+    let registry = cs::registry(None, &connectors).unwrap();
+    let linear = registry.get("linear").unwrap();
+    let pull = linear.pulls.iter().find(|p| p.into == "issues").unwrap();
+    let allowed = sync::allowed_pull(linear, pull).unwrap();
+    assert_eq!(allowed.check_tool.as_deref(), Some("get_issue"));
+    assert!(allowed.me.is_none());
+    assert!(!allowed.tools().contains(&"get_user".to_owned()));
+    assert_eq!(
+        sync::pull_off(linear, pull).unwrap().line(),
+        "Issues assigned to someone else may stay in HyperMe: get_user is Off."
+    );
+    // And the check Off leaves both out.
+    cs::set_tool(
+        &mut connectors,
+        "linear",
+        "get_issue",
+        hyperme_core::registry::ToolAccess::Off,
+    )
+    .unwrap();
+    let registry = cs::registry(None, &connectors).unwrap();
+    let linear = registry.get("linear").unwrap();
+    let allowed = sync::allowed_pull(linear, pull).unwrap();
+    assert!(allowed.check_tool.is_none() && allowed.me.is_none());
+    assert_eq!(
+        sync::pull_off(linear, pull).unwrap().line(),
+        "Some finished issues may stay in HyperMe: get_issue is Off and get_user is Off."
+    );
+}
+
+/// Issue #745, AC-4: one warning per pull a switched-off tool stops or narrows, with the job,
+/// the count and the tool names only; none for a pull that runs whole.
+#[tokio::test]
+async fn issue745_ac4_one_counts_only_line_per_off_pull() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+    let warnings = Warnings::default();
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(warnings.clone()));
+    // As in `the_recheck_line_has_counts_only`.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    tracing::callsite::rebuild_interest_cache();
+    let connectors = google_connectors_off(&["list_events", "get_thread"]);
+    let registry = cs::registry(None, &connectors).unwrap();
+    let off = sync::syncs_off(&registry, &connectors);
+    assert_eq!(off.len(), 2, "{off:?}");
+    async { sync::log_syncs_off(&off) }
+        .with_subscriber(dispatch)
+        .await;
+    let lines = warnings.0.lock().unwrap().clone();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let calendar = lines
+        .iter()
+        .find(|l| l.contains("google-calendar"))
+        .unwrap();
+    assert!(calendar.contains("sync skipped"), "{calendar}");
+    assert!(calendar.contains("off=1") && calendar.contains("tools=\"list_events\""));
+    let mail = lines.iter().find(|l| l.contains("google-gmail")).unwrap();
+    assert!(mail.contains("sync partial"), "{mail}");
+    assert!(mail.contains("off=1") && mail.contains("tools=\"get_thread\""));
+    for line in &lines {
+        assert!(!line.contains("work"), "no account label: {line}");
+    }
+    // An account switched off makes no line: its pulls do not run anyway.
+    let mut connectors = connectors;
+    connectors.accounts[0].enabled = false;
+    assert!(sync::syncs_off(&registry, &connectors).is_empty());
+}

@@ -16,7 +16,7 @@ use time::{Date, Duration, OffsetDateTime, Time, UtcDateTime};
 
 use crate::config::Connectors;
 use crate::people::Mailbox;
-use crate::registry::{Pull, Registry};
+use crate::registry::{Connector, Pull, Registry, ToolAccess};
 use crate::schedule::{Schedule, Zone};
 use crate::scheduler::{Job, JobKind};
 use crate::tasks::{NewTask, Source, TaskStore};
@@ -39,6 +39,11 @@ pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
             }) {
                 continue;
             }
+            // Issue #745, AC-1: a pull whose list tool is Off makes no job, and one whose
+            // optional read is Off calls the pull without it.
+            let Some(pull) = allowed_pull(connector, pull) else {
+                continue;
+            };
             let id = format!("{}-{}", connector.id, pull.server);
             let name = format!("sync:{id}");
             let job = match jobs.iter().position(|job| job.name == name) {
@@ -64,6 +69,162 @@ pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
         }
     }
     jobs
+}
+
+/// `pull` as the user's tool switches allow it in the background (issue #745): `None` when its
+/// list tool is not Read (Off, or Ask before, which a job cannot ask; spec 97 R-22), so nothing
+/// of it runs; otherwise a copy without each optional read that is not Read. The read of a
+/// missing thread (`body_tool`) left out, the mail recheck closes only from a whole inbox list
+/// and reads nothing. The check of a missing issue left out, no missing issue is closed; the
+/// read of who the account is (`me`) left out, assignment is not judged. Every path that runs a
+/// pull in the background goes through this, whatever a stored job row lists.
+pub fn allowed_pull(connector: &Connector, pull: &Pull) -> Option<Pull> {
+    let held = |tool: &str| connector.access(tool) != ToolAccess::Read;
+    if held(&pull.tool) {
+        return None;
+    }
+    let mut pull = pull.clone();
+    if pull.body_tool.as_deref().is_some_and(held) {
+        pull.body_tool = None;
+    }
+    if pull.check_tool.as_deref().is_some_and(held) {
+        pull.check_tool = None;
+        pull.me = None; // Only the check uses it.
+    }
+    if pull.me.as_ref().is_some_and(|me| held(&me.tool)) {
+        pull.me = None;
+    }
+    Some(pull)
+}
+
+/// The pulls of `server` as the user's switches allow them ([`allowed_pull`]).
+pub fn allowed_pulls(connector: &Connector, server: &str) -> Vec<Pull> {
+    connector
+        .pulls
+        .iter()
+        .filter(|pull| pull.server == server)
+        .filter_map(|pull| allowed_pull(connector, pull))
+        .collect()
+}
+
+/// A pull that a tool switched Off stops or narrows (issue #745).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncOff {
+    pub connector: String,
+    pub server: String,
+    /// What the pull fills: `events`, `mail` or `issues`.
+    pub into: String,
+    /// The tools not set to Read that cause it, each with its access: the list tool alone
+    /// when `whole`.
+    pub tools: Vec<(String, ToolAccess)>,
+    /// The whole pull is off (its list tool is Off); otherwise it runs without the check of
+    /// missing items.
+    pub whole: bool,
+    /// Only the read of who the account is (`me`) is held: missing issues are still checked,
+    /// but not whether they were assigned to someone else.
+    pub me_only: bool,
+}
+
+impl SyncOff {
+    /// The line on the connector's page in Settings (AC-2, AC-5; wording on card #794).
+    pub fn line(&self) -> String {
+        let tools: Vec<String> = self
+            .tools
+            .iter()
+            .map(|(tool, access)| match access {
+                ToolAccess::Off => format!("{tool} is Off"),
+                _ => format!("{tool} is set to Ask before"),
+            })
+            .collect();
+        let tools = tools.join(" and ");
+        let what = match (self.into.as_str(), self.whole) {
+            ("mail", true) => "Mail is not updating",
+            ("events", true) => "Calendar is not updating",
+            ("mail", false) => "On a busy inbox, archived mail may stay in HyperMe",
+            (_, true) => "Issues are not updating",
+            _ if self.me_only => "Issues assigned to someone else may stay in HyperMe",
+            (_, false) => "Some finished issues may stay in HyperMe",
+        };
+        format!("{what}: {tools}.")
+    }
+}
+
+/// What the user's switches do to `pull` in the background: `None` when it runs whole.
+pub fn pull_off(connector: &Connector, pull: &Pull) -> Option<SyncOff> {
+    let held = |tool: &String| {
+        let access = connector.access(tool);
+        (access != ToolAccess::Read).then(|| (tool.clone(), access))
+    };
+    let (tools, whole) = match held(&pull.tool) {
+        Some(list) => (vec![list], true),
+        None => (
+            pull.check_tool
+                .iter()
+                .chain(pull.inbox_label.as_ref().and(pull.body_tool.as_ref()))
+                .chain(pull.me.as_ref().map(|me| &me.tool))
+                .filter_map(held)
+                .collect(),
+            false,
+        ),
+    };
+    let me_only = !whole
+        && pull
+            .me
+            .as_ref()
+            .is_some_and(|me| tools.len() == 1 && tools[0].0 == me.tool);
+    (!tools.is_empty()).then(|| SyncOff {
+        connector: connector.id.clone(),
+        server: pull.server.clone(),
+        into: pull.into.clone(),
+        tools,
+        whole,
+        me_only,
+    })
+}
+
+/// The pulls that some enabled account has switched on and that a tool switched Off stops or
+/// narrows (issue #745): for the morning card and the log.
+pub fn syncs_off(registry: &Registry, connectors: &Connectors) -> Vec<SyncOff> {
+    let mut found = Vec::new();
+    for connector in registry.connectors() {
+        for pull in &connector.pulls {
+            if !connectors.accounts.iter().any(|a| {
+                a.enabled
+                    && a.connector == connector.id
+                    && crate::connector_setup::features_on(connector, a).contains(&pull.server)
+            }) {
+                continue;
+            }
+            found.extend(pull_off(connector, pull));
+        }
+    }
+    found
+}
+
+/// One warning line per pull a switched-off tool stops or narrows (issue #745, AC-4): its job,
+/// how many tools and their names, never anything the account holds.
+pub fn log_syncs_off(off: &[SyncOff]) {
+    for sync in off {
+        let names: Vec<&str> = sync.tools.iter().map(|(tool, _)| tool.as_str()).collect();
+        let names = names.join(",");
+        let job = format!("{}-{}", sync.connector, sync.server);
+        let count = sync.tools.len();
+        if sync.whole {
+            tracing::warn!(
+                job,
+                off = count,
+                tools = names,
+                "sync skipped: a tool is not Read"
+            );
+        } else {
+            tracing::warn!(
+                job,
+                off = count,
+                tools = names,
+                "sync partial: a tool is not Read"
+            );
+        }
+    }
 }
 
 /// Why a pull failed.
@@ -1216,14 +1377,14 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
         // MAIL_RECHECKS, is read (issue #608). A labelled block, so each way out of it still
         // reaches what follows.
         'recheck: {
-            let (Some(inbox), Some(tool), Some(read), Some(cursor)) = (
-                &pull.inbox_label,
-                &pull.body_tool,
-                &pull.thread,
-                &pull.cursor,
-            ) else {
+            // Issue #745, AC-5: with the thread read switched Off (no `body_tool`) the
+            // recheck still runs on `search_threads` alone; only its reads are left out.
+            let (Some(inbox), Some(read), Some(cursor)) =
+                (&pull.inbox_label, &pull.thread, &pull.cursor)
+            else {
                 break 'recheck;
             };
+            let tool = pull.body_tool.clone();
             if pull.recheck.is_empty() {
                 break 'recheck;
             }
@@ -1482,6 +1643,15 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                 missing.clear();
             }
             let mut left = missing.len().saturating_sub(MAIL_RECHECKS);
+            // Issue #745, AC-5: a list that is not whole and no thread read allowed: nothing is
+            // read and nothing closes; they are counted as left, with the read "off".
+            let off = tool.is_none() && !missing.is_empty();
+            if off {
+                left = missing.len();
+                read_error = Some("off");
+                missing.clear();
+            }
+            let tool = tool.unwrap_or_default();
             // More than the cap: each pull starts further along, so none waits for good.
             missing.sort_by(|a, b| a.1.cmp(&b.1));
             let run = at_ms / (i64::from(SYNC_EVERY_MINUTES) * 60_000);
@@ -1503,7 +1673,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                     .collect();
                 args.insert(arg.to_owned(), Value::String(reference.clone()));
                 read_count += 1;
-                let finish = match caller.call(&pull.server, tool, Value::Object(args)).await {
+                let finish = match caller.call(&pull.server, &tool, Value::Object(args)).await {
                     Ok(answer) => {
                         match read_missing(&answer, pull, read, inbox, reference) {
                             Missing::Unclear => {
@@ -1605,7 +1775,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             }
             if news {
                 recheck_line!(warn);
-            } else if gave_up.is_some() {
+            } else if gave_up.is_some() || off {
                 recheck_line!(info);
             }
         }

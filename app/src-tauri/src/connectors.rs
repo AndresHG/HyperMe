@@ -101,6 +101,9 @@ pub struct Page {
     /// and "Sign in again to let Hyper read your mail" for one without mail (#668), each with
     /// the switches its sheet opens with.
     sign_in_lines: Vec<SignInLine>,
+    /// One line per background sync a tool switched Off stops or narrows, naming the tool, for
+    /// the servers the account has on (issue #745, AC-2, AC-5).
+    sync_off: Vec<String>,
 }
 
 /// One account row line asking for a new sign-in, and the switches its sheet opens with: the
@@ -308,6 +311,19 @@ fn build_view(
                                 line,
                                 features: setup_core::features_for_missing(connector, a, &feature),
                             })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                sync_off: entry
+                    .filter(|a| a.enabled)
+                    .map(|a| {
+                        let on = setup_core::features_on(connector, a);
+                        connector
+                            .pulls
+                            .iter()
+                            .filter(|pull| on.contains(&pull.server))
+                            .filter_map(|pull| hyperme_core::sync::pull_off(connector, pull))
+                            .map(|off| off.line())
                             .collect()
                     })
                     .unwrap_or_default(),
@@ -1881,6 +1897,46 @@ mod tests {
     /// Spec 232 AC-17, AC-19, R-26, R-33, R-35a: the Google sheet's calendar line and note say
     /// Hyper may add events, each account row offers "Default for events", and an older account
     /// shows the sign-in line.
+    /// Issue #745, AC-2 and AC-5: a tool switched Off through the Settings save path gives the
+    /// account's page one line naming the sync it stops and the tool, only on an account that
+    /// has that server on; none while every tool is on.
+    #[test]
+    fn issue745_the_page_names_the_sync_a_tool_stops() {
+        let base = connectors(
+            "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n\
+             [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"desk\"\n\
+             features = [\"calendar\"]\n",
+        );
+        let store = MemorySecretStore::default();
+        let lines = |off: &[&str], account: &str| -> Vec<String> {
+            let mut connectors = base.clone();
+            for tool in off {
+                cs::set_tool(&mut connectors, "google", tool, ToolAccess::Off).unwrap();
+            }
+            let registry = cs::registry(None, &connectors).unwrap();
+            let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
+            let page = view.pages.iter().find(|p| p.id == account).unwrap();
+            page.sync_off.clone()
+        };
+        assert!(lines(&[], "google:work").is_empty());
+        assert_eq!(
+            lines(&["search_threads"], "google:work"),
+            ["Mail is not updating: search_threads is Off."]
+        );
+        assert!(
+            lines(&["search_threads"], "google:desk").is_empty(),
+            "desk has no mail"
+        );
+        assert_eq!(
+            lines(&["get_thread"], "google:work"),
+            ["On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."]
+        );
+        assert_eq!(
+            lines(&["list_events"], "google:desk"),
+            ["Calendar is not updating: list_events is Off."]
+        );
+    }
+
     #[test]
     fn google_rows_and_sheet_offer_events_and_mail() {
         let connectors = connectors(

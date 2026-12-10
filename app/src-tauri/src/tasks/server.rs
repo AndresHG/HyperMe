@@ -343,7 +343,8 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
         items: 0,
         withheld: None,
     };
-    for pull in connector.pulls.iter().filter(|p| p.server == server.id) {
+    // Issue #745: only what the user's tool switches allow, whatever the job row lists.
+    for pull in &sync::allowed_pulls(connector, &server.id) {
         let result = match pull.into.as_str() {
             "events" => {
                 sync::pull_events(caller, &**store, &**store, account, pull, now, &MacClock)
@@ -458,6 +459,11 @@ pub async fn review(
         .find(|a| a.id() == account)
         .ok_or_else(|| format!("no account {account}"))?;
     let (connector, server) = review_target(&registry, &entry.connector, server_id)?;
+    // Issue #745 (review of PR 805): every pull of the server is stopped by a tool not set to
+    // Read, so nothing is called and the server's state is left as it was.
+    if let Some(line) = not_checked(connector, server) {
+        return Ok(line);
+    }
     let Some(remote) = remote_server(connector, server, account, &store)? else {
         return Err(format!("{server_id} is not a remote server"));
     };
@@ -483,7 +489,8 @@ pub(super) fn review_allowlist(
     server: &hyperme_core::registry::Server,
 ) -> Vec<String> {
     let mut tools: Vec<String> = Vec::new();
-    for pull in connector.pulls.iter().filter(|p| p.server == server.id) {
+    // Issue #745: a tool switched Off is never called, by a Review either.
+    for pull in hyperme_core::sync::allowed_pulls(connector, &server.id) {
         for tool in pull.tools() {
             if !tools.contains(&tool) {
                 tools.push(tool);
@@ -491,6 +498,33 @@ pub(super) fn review_allowlist(
         }
     }
     tools
+}
+
+/// The line a check or Review shows for a server whose every pull a tool not set to Read stops
+/// (issue #745): "Mail · not checked: search_threads is Off". `None` when some pull runs.
+pub(super) fn not_checked(
+    connector: &hyperme_core::registry::Connector,
+    server: &hyperme_core::registry::Server,
+) -> Option<String> {
+    if !sync::allowed_pulls(connector, &server.id).is_empty() {
+        return None;
+    }
+    let off = connector
+        .pulls
+        .iter()
+        .filter(|p| p.server == server.id)
+        .find_map(|p| sync::pull_off(connector, p))?;
+    let what = server
+        .label
+        .as_deref()
+        .and_then(|l| l.split(':').next())
+        .unwrap_or(&server.id);
+    let (tool, access) = &off.tools[0];
+    let how = match access {
+        hyperme_core::registry::ToolAccess::Off => "Off",
+        _ => "set to Ask before",
+    };
+    Some(format!("{what} · not checked: {tool} is {how}"))
 }
 
 /// The line a check or Review shows for one server (specs/166, AC-13).
@@ -614,6 +648,50 @@ pub(super) fn signed_in_accounts<'a>(
         .collect()
 }
 
+/// Which sync jobs fill which part of the morning card, from the connectors connected now, and
+/// whether a mail pull is off because a tool is switched Off (issue #745, AC-3).
+pub(super) fn feeds_of(
+    registry: &hyperme_core::registry::Registry,
+    connectors: &hyperme_core::config::Connectors,
+) -> Feeds {
+    let mut feeds = Feeds {
+        mail_off: sync::syncs_off(registry, connectors)
+            .iter()
+            .any(|off| off.whole && off.into == "mail"),
+        ..Feeds::default()
+    };
+    for job in sync::sync_jobs(registry, connectors) {
+        let JobKind::Sync(id) = &job.kind else {
+            continue;
+        };
+        for c in registry.connectors() {
+            for pull in &c.pulls {
+                if format!("{}-{}", c.id, pull.server) != *id {
+                    continue;
+                }
+                let list = match pull.into.as_str() {
+                    "events" => &mut feeds.events,
+                    "mail" => {
+                        if pull.mirror && !feeds.mail_mirrors.contains(&pull.server) {
+                            feeds.mail_mirrors.push(pull.server.clone());
+                        }
+                        if feeds.mail_link.is_none() {
+                            feeds.mail_link = pull.link.clone();
+                            feeds.mail_done = pull.done_label.clone();
+                        }
+                        &mut feeds.mail
+                    }
+                    _ => continue,
+                };
+                if !list.contains(&job.name) {
+                    list.push(job.name.clone());
+                }
+            }
+        }
+    }
+    feeds
+}
+
 /// The pulls through each account's remote MCP servers, with the job's allowlist (G-5, R-22).
 pub(super) struct McpSyncer {
     pub(super) app: tauri::AppHandle,
@@ -630,6 +708,18 @@ impl Syncer for McpSyncer {
         let Some((connector, server)) = sync_target(&registry, id) else {
             return Ok(()); // Nothing to read now; the next rebuild drops the job.
         };
+        // Issue #745: every pull of the server has a tool switched Off; nothing is read.
+        let pulls = sync::allowed_pulls(connector, &server.id);
+        if pulls.is_empty() {
+            return Ok(());
+        }
+        // And the client refuses any tool the allowed pulls do not call, whatever the job row
+        // lists.
+        let allowlist: Vec<String> = allowlist
+            .iter()
+            .filter(|tool| pulls.iter().any(|pull| pull.tools().contains(tool)))
+            .cloned()
+            .collect();
         let today = local_day(now);
         let mut failures = Vec::new();
         let keychain = crate::connectors::connector_keychain();
@@ -681,43 +771,13 @@ impl Syncer for McpSyncer {
     }
 
     fn feeds(&self) -> Feeds {
-        let mut feeds = Feeds::default();
         let Ok(config) = config(&self.app) else {
-            return feeds;
+            return Feeds::default();
         };
         let Ok(registry) = registry(&self.app, &config) else {
-            return feeds;
+            return Feeds::default();
         };
-        for job in sync::sync_jobs(&registry, &config.connectors) {
-            let JobKind::Sync(id) = &job.kind else {
-                continue;
-            };
-            for c in registry.connectors() {
-                for pull in &c.pulls {
-                    if format!("{}-{}", c.id, pull.server) != *id {
-                        continue;
-                    }
-                    let list = match pull.into.as_str() {
-                        "events" => &mut feeds.events,
-                        "mail" => {
-                            if pull.mirror && !feeds.mail_mirrors.contains(&pull.server) {
-                                feeds.mail_mirrors.push(pull.server.clone());
-                            }
-                            if feeds.mail_link.is_none() {
-                                feeds.mail_link = pull.link.clone();
-                                feeds.mail_done = pull.done_label.clone();
-                            }
-                            &mut feeds.mail
-                        }
-                        _ => continue,
-                    };
-                    if !list.contains(&job.name) {
-                        list.push(job.name.clone());
-                    }
-                }
-            }
-        }
-        feeds
+        feeds_of(&registry, &config.connectors)
     }
 }
 

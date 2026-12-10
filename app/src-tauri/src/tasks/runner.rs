@@ -17,6 +17,9 @@ pub struct Feeds {
     /// The mail pull's done label (`SENT`): what marks the account's own addresses, for the
     /// account part of Reply's link (spec 381 R-5, R-17).
     pub mail_done: Option<String>,
+    /// A mail pull is off because its list tool is switched Off (issue #745): the card says
+    /// mail is not updating.
+    pub mail_off: bool,
 }
 
 /// What the runner shows.
@@ -255,6 +258,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
             proposals: 0,
             yesterday,
             mail,
+            mail_off: feeds.mail_off,
         };
         Ok(brief::morning(&snapshot, &now_view, &sources))
     }

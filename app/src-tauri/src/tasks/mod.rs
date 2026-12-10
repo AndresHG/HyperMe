@@ -110,10 +110,10 @@ pub fn task_store(app: &tauri::AppHandle) -> Result<Arc<SqliteTaskStore>, String
 async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Vec<Job>, String> {
     let config = config(app)?;
     let mut builtin = hyperme_core::scheduler::builtin_jobs(&config.tasks);
-    builtin.extend(sync::sync_jobs(
-        &registry(app, &config)?,
-        &config.connectors,
-    ));
+    let registry = registry(app, &config)?;
+    builtin.extend(sync::sync_jobs(&registry, &config.connectors));
+    // Issue #745, AC-4: each pull a switched-off tool stops or narrows, once per rebuild.
+    sync::log_syncs_off(&sync::syncs_off(&registry, &config.connectors));
     let stored = store.jobs().await.map_err(|e| e.to_string())?;
     Ok(hyperme_core::scheduler::seed(stored, builtin))
 }

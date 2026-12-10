@@ -237,6 +237,7 @@ fn sources(mail: Option<MailSource>) -> Sources {
         proposals: 0,
         yesterday: None,
         mail,
+        mail_off: false,
     }
 }
 

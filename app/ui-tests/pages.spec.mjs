@@ -4916,6 +4916,7 @@ function googleView() {
     default_destination: '', destinations: [],
     default_events: { label: 'Default for events', on: true },
     sign_in_lines: [{ line: 'Sign in again to let Hyper add events', features: ['calendar', 'gmail'] }],
+    sync_off: [],
     tools: [
       { name: 'list_events', access: 'read', default: 'read' },
       { name: 'create_event', access: 'ask', default: 'ask' },
@@ -5087,6 +5088,71 @@ test('pill-card-mail', async ({ page }) => {
   const drafts = await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_mail_draft').map((i) => i.args.thread));
   expect(drafts).toEqual(['t-Alex Rivera']);
 });
+
+// #745 AC-2, AC-5: a tool not set to Read shows one line per sync it stops or narrows, naming
+// the tool, with the way back; the words come from Rust (`SyncOff::line`, card #794). Invented
+// account.
+test('connector-google-sync-off', async ({ page }) => {
+  const view = googleView();
+  Object.assign(view.pages[0], {
+    sign_in_lines: [],
+    sync_off: ['Mail is not updating: search_threads is Off.', 'Calendar is not updating: list_events is set to Ask before.'],
+    tools: [
+      { name: 'list_events', access: 'ask', default: 'read', read_allowed: true },
+      { name: 'search_threads', access: 'off', default: 'read', read_allowed: true },
+      { name: 'get_thread', access: 'read', default: 'read', read_allowed: true },
+    ],
+  });
+  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors/google:work'));
+  const account = page.locator('#connectors');
+  await expect(account.getByRole('heading', { name: 'Google · work' })).toBeVisible();
+  const lines = account.locator('.row[data-words^="sync off"]');
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(0)).toContainText('Mail is not updating: search_threads is Off.');
+  await expect(lines.nth(0)).toContainText('Set it to Read under Tools.');
+  await expect(lines.nth(1)).toContainText('list_events is set to Ask before');
+  await expect(page).toHaveScreenshot('connector-google-sync-off.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
+// #745 AC-5: only the thread read Off: the mail sync runs, and the line says what that costs.
+test('connector-google-sync-partial', async ({ page }) => {
+  const view = googleView();
+  Object.assign(view.pages[0], { sync_off: ['On a busy inbox, archived mail may stay in HyperMe: get_thread is Off.'] });
+  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors/google:work'));
+  const lines = page.locator('#connectors .row[data-words^="sync off"]');
+  await expect(lines).toHaveCount(1);
+  await expect(lines).toContainText('archived mail may stay in HyperMe: get_thread is Off.');
+  await expect(page).toHaveScreenshot('connector-google-sync-partial.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
+// #745 AC-3: with the mail sync off, the morning card says mail is not updating in place of the
+// count and the list (`pill::MAIL_OFF`); the day answer is the same card titled "Today".
+for (const [name, title] of [['pill-card-mail-off', 'Good morning · Wednesday 2'], ['pill-day-mail-off', 'Today · Wednesday 2']]) {
+  test(name, async ({ page }) => {
+    await open(page, 'pill.html', { width: 360, height: 300 });
+    await page.evaluate((title) => window.__mockEmit('card', {
+      kind: 'morning', title, yesterday: null, meetings: '1 meeting · first: Design review, 10:00',
+      tasks: [{ title: 'Book the flights', tone: '', mark: '' }, { title: 'Renew the domain', tone: 'due', mark: 'due 12:00' }],
+      footer: '3 more in Today', mail: 'Mail is not updating: check its tools in Settings', stale: null, todos_more: null, mail_part: null,
+    }), title);
+    const card = page.locator('#card');
+    await expect(card).toContainText('Mail is not updating: check its tools in Settings');
+    await expect(card.locator('.mail')).toHaveCount(0);
+    // The whole line shows: no ellipsis hides where to look.
+    const cut = await card.getByText('Mail is not updating').evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(cut).toBe(false);
+    await expect(card).not.toContainText('Reply');
+    await expect(card).not.toContainText('to answer');
+    await expect(page).toHaveScreenshot(`${name}.png`);
+    expect(await layoutProblems(page)).toEqual([]);
+  });
+}
 
 // Spec 381 AC-1 (R-1): with no mail feed the card has no mail part, no Reply and no "n more"
 // line.
