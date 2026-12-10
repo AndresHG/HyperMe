@@ -125,6 +125,25 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
   image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
   request that touches the package; a pull request that skipped the job does not see it.
+  Pull requests restore the Mac caches `master` saves, and `master` now runs its Mac jobs less
+  often, so a pull request may start from an older Mac cache and build more. The Rust Mac job's
+  time before the change is in `docs/results/2026-12-10-ci-mac-times.md`; compare against it
+  after a few days of merges ([#815](https://github.com/AndresHG/hyperme/issues/815)).
+  The documentation-only guard fails safe: every `include!`, `include_str`, `include_bytes`
+  and `path` attribute must be one plain shape (a plain string, no escape, no line break) or the
+  guard fails, and every `.rs` file is code wherever it sits
+  ([#711](https://github.com/AndresHG/hyperme/issues/711)). It searches a copy with comments
+  and literals blanked. Behind it, both Rust jobs read rustc's own list of the files each compile
+  read (`scripts/ci-build-reads.sh`) and fail on any file the rule treats as documentation, so a
+  macro, attribute or Cargo setting the text search misses is still caught when the code that
+  adds it is built. It runs as each Rust job's last step, so every compile of the job is seen,
+  and fails if it resolves nothing. The shape list is the fast path; the backstop is the
+  guarantee. A file counts as documentation if it is, as written or where a link leads. Known
+  limits: code no CI job compiles (another platform, a feature not built), doc tests (rustdoc
+  writes no list), and what a build script, a proc macro or a test reads while it runs (a build
+  script that reads a document without `rerun-if-changed` is seen nowhere); none of these reads
+  a document today. And `continue-on-error` on a whole job would let any of its checks fail
+  unseen; no job uses it.
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass

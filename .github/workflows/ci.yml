@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
       - run: sh scripts/test-signing.sh
       - run: sh rig/probe/test-guard.sh
       - run: sh scripts/test-ci-docs-only.sh
@@ -58,6 +58,7 @@ jobs:
       - run: sh scripts/test-ci-swift.sh
       - run: sh scripts/test-ci-master-mac.sh
       - run: sh scripts/test-ci-quarantine.sh
+      - run: sh scripts/test-ci-build-reads.sh
       - run: bash scripts/test-clean-builds.sh
       - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
         run: |
@@ -256,6 +257,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The build's start, before any cache is restored: scripts/ci-build-reads.sh reads only
+      # what this job compiled (issue 711).
+      - run: touch "$RUNNER_TEMP/build-start"
+
       - name: Install system headers (cpal, Tauri)
         working-directory: .
         run: >
@@ -359,6 +364,11 @@ jobs:
             exit 1
           fi
 
+      - name: Files the build read (issue 711)
+        # Last, so every compile of the job is seen: a document the build reads would let a
+        # documentation-only pull request skip this job and break master; rustc lists what it read.
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
+
   # What only a Mac can check (issue 678): Clippy and the tests again, because the code behind
   # `cfg(target_os = "macos")` is compiled nowhere else, and the gate's measuring build. Format,
   # the pages check, the developer trace exports and the tests of spikes/flowbench hold nothing
@@ -371,6 +381,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      # The build's start, before any cache is restored: scripts/ci-build-reads.sh reads only
+      # what this job compiled (issue 711).
+      - run: touch "$RUNNER_TEMP/build-start"
 
       # llvm-tools: swift-rs promotes the native bubble's C functions with its llvm-objcopy,
       # which Xcode 27 leaves internal (spec 391, design.md).
@@ -439,6 +453,12 @@ jobs:
         # build other code on a Mac, so it is still compiled and linted here.
         working-directory: spikes/flowbench
         run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Files the build read (issue 711)
+        # Last, so every compile of the job is seen, spikes/flowbench's too (its own target).
+        run: |
+          sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
+          cd spikes/flowbench && sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
 
   # The native bubble's Swift package has its own tests and needs nothing from Cargo, so it runs
   # beside the Rust job instead of after it (issue 678), and only when the plan says a change can

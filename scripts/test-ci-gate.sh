@@ -94,8 +94,8 @@ expect_rust fail "needed and Rust Mac failed" true success true true true succes
 expect_rust fail "needed and Rust Mac cancelled" true success true true true success success success success cancelled success
 expect_rust fail "already passed, Linux Rust failed" false success true true true success success success failure skipped success
 expect_rust fail "already passed, the Swift job failed" false success true true true success success success success skipped failure
-expect_rust fail "no answer on rust_mac" "" success true true true success success success success success success
-expect_rust fail "rust_mac is not true or false" yes success true true true success success success success success success
+expect_rust fail "no answer on rust_mac" "" success true true true success success success success skipped success  # the job a wrong answer would allow
+expect_rust fail "rust_mac is not true or false" yes success true true true success success success success skipped success  # the job a wrong answer would allow
 
 # A job missing from the list the gate waits for.
 if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true","rust_mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
