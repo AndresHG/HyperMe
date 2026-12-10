@@ -25,7 +25,9 @@ ev=${2:?the evidence folder}
 ALIVE_SECONDS=${RIG_ALIVE_SECONDS:-30}
 QUIT_SECONDS=15
 HELPERS_SECONDS=15
-PAGE_COLOURS=64
+# The walkthrough's page below its title bar: 867 colours drawn, 25 blank (runs in the pull
+# request for #848).
+PAGE_COLOURS=200
 
 CHECKS="first-start alive walkthrough-window bubble-window page-drawn no-prompt quit helpers-gone no-crash own-folder installed-names capture-works no-packets"
 
@@ -196,8 +198,7 @@ fi
 
 if [ -n "$walk" ] && screencapture -x -o -l "$walk" "$ev/walkthrough.png"; then
   # Below the title bar only: the traffic lights are drawn over the page and have colours of
-  # their own. Threshold from the runs in the pull request for #848: a drawn walkthrough and a
-  # blank page.
+  # their own (382 in the top 80 points).
   colours=$(swift "$root/scripts/rig-windows.swift" colours "$ev/walkthrough.png" 80) || colours=0
   if [ "$colours" -ge "$PAGE_COLOURS" ]; then
     pass page-drawn "the walkthrough's page, below its title bar, has $colours colours (at least $PAGE_COLOURS)"
@@ -219,7 +220,7 @@ awk -F'\t' 'FILENAME == ARGV[1] { own[$1] = 1; next } FILENAME == ARGV[2] { seen
 awk -F'\t' '!($3 == "Control Center" && $10 ~ /^Item-[0-9]+$/)' "$ev/windows-foreign.tsv" > "$ev/windows-new.tsv"
 # Known faults, each pinned to its issue: owner and window name, then the issue. A pinned window
 # is reported, not failed; any other window of another process is red.
-known=$'universalAccessAuthWarn\tAccessibility Access (Events)\t#855'
+known=$'universalAccessAuthWarn\tAccessibility Access (Events)\t#855\nuniversalAccessAuthWarn\tKeystroke Receiving\t#855'
 unknown=$(awk -F'\t' -v known="$known" 'BEGIN { n = split(known, k, "\n"); for (i = 1; i <= n; i++) { split(k[i], f, "\t"); pin[f[1] "\t" f[2]] = f[3] } }
   { key = $3 "\t" $10; if (key in pin) print "known " pin[key] ": " $3 ", \"" $10 "\"" > "/dev/stderr"; else print $3 ": " $10 }' "$ev/windows-new.tsv")
 if [ -n "$unknown" ]; then
