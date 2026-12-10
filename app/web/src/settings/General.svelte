@@ -1,7 +1,8 @@
 <script lang="ts">
   // General: everyday preferences, and the microphone order (#221): the user's order, the first
   // connected one wins, else the system default.
-  import { commands, type MicrophonesView } from '../lib/ipc';
+  import { onMount } from 'svelte';
+  import { commands, on as onEvent, type MicrophonesView } from '../lib/ipc';
   import Setting from './Setting.svelte';
   import { useSettings } from './state.svelte';
 
@@ -37,6 +38,17 @@
   // The order is read with the rest of the settings.
   $effect(() => {
     if (s.view?.config) load();
+  });
+
+  // A dictation recorded from another microphone while the page is open (#723 AC-5): the app
+  // asks for the list again (`runtime::MICROPHONE_REFRESH`).
+  onMount(() => {
+    const stop = onEvent('home://refresh', (target) => {
+      if (target === 'microphone') load();
+    });
+    return () => {
+      stop.then((unlisten) => unlisten());
+    };
   });
 </script>
 

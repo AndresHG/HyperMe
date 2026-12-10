@@ -30,9 +30,7 @@ use std::time::Duration;
 
 use hyperme_core::audio::{Framer, Resampler, frame_samples, mix_to_mono};
 use hyperme_core::dictation::Event;
-use hyperme_core::microphones::{
-    BuiltInWithBluetooth, Choice, Inputs, LastUsed, Preference, choose,
-};
+use hyperme_core::microphones::{BuiltInWithBluetooth, Choice, Inputs, Preference, choose};
 use hyperme_core::traits::{Error, ErrorKind, Microphone};
 use tokio::sync::mpsc;
 
@@ -47,17 +45,18 @@ pub use self::backend::{
     Clock, Format, Input, InputBackend, InputKind, InputStream, OnAudio, OnError, StreamError,
 };
 pub use self::cpal::{CpalBackend, microphones, warm_up};
+pub use hyperme_core::microphones::LastUsed;
 
 /// The capture policy over the system's input through `cpal`: the microphone the app uses.
 pub type CpalMicrophone = Capture<CpalBackend>;
 
-/// What the capture policy shares with Settings, each read at the next start: the preferred
-/// order (#221), the Bluetooth switch, and the name of the microphone last used (#645).
+/// What the capture policy reads from Settings, each at the next start: the preferred order
+/// (#221) and the Bluetooth switch (#645). What it reports back, the microphone last used, is
+/// a `LastUsed` of its own (#723 AC-6).
 #[derive(Debug, Clone, Default)]
 pub struct MicSettings {
     pub preference: Preference,
     pub bluetooth: BuiltInWithBluetooth,
-    pub last_used: LastUsed,
 }
 
 /// The chosen microphone, delivering frames at `rate` to the state machine.
@@ -72,8 +71,17 @@ struct Core<B: InputBackend> {
     events: mpsc::Sender<Event>,
     rate: u32,
     settings: MicSettings,
+    /// The microphone each dictation records from, for Settings (#645, #723 AC-5).
+    last_used: LastUsed,
     /// Whether `watch` was called (once per policy).
     watching: AtomicBool,
+    /// A learning job is queued or running; `again` asks it for one more pass. So a burst of
+    /// system notifications, a stop and a launch share one job at a time (#723 AC-6).
+    learning: AtomicBool,
+    again: AtomicBool,
+    /// The input found to hear nothing in place of a Bluetooth default (#723 AC-2), and whether
+    /// the lid read closed then. Skipped until the system's inputs change or the lid read does.
+    deaf: Mutex<Option<(B::Id, bool)>>,
     state: Mutex<State<B>>,
 }
 
@@ -104,6 +112,11 @@ struct Shared {
     reset: AtomicBool,
     /// Set by the stream's error callback, for example when the device goes away.
     broken: AtomicBool,
+    /// Set on a start that redirected away from a Bluetooth default: the callback listens for
+    /// a microphone that hears nothing (#723 AC-2), and `zeros` counts its device frames of
+    /// digital zeros since the start.
+    listen: AtomicBool,
+    zeros: AtomicU64,
     /// For the perf marks (#441): when the first callback after a start arrived, on the
     /// backend's clock, and how many device frames it carried; 0 until it has.
     first_at: AtomicU64,
@@ -134,6 +147,11 @@ impl<B: InputBackend> fmt::Debug for Capture<B> {
 const RESCUE_TRIES: u32 = 6;
 const RESCUE_WAIT: Duration = Duration::from_millis(50);
 
+/// A redirected microphone that gives only digital zeros for this long after its start hears
+/// nothing (#723 AC-2): a working one always carries a noise floor, and a closed lid's gives
+/// zeros. Well under what a headset loses at its start (about 830 ms).
+const DEAF_AFTER_MS: u64 = 300;
+
 impl CpalMicrophone {
     /// `rate` is the speech provider's sample rate; frames go to `events`. The system default
     /// microphone, as in the walkthrough's test.
@@ -147,12 +165,18 @@ impl CpalMicrophone {
             preference,
             ..MicSettings::default()
         };
-        Self::with_settings(events, rate, settings)
+        Self::with_settings(events, rate, settings, LastUsed::default())
     }
 
-    /// As `new`, with everything Settings may change at any time.
-    pub fn with_settings(events: mpsc::Sender<Event>, rate: u32, settings: MicSettings) -> Self {
-        Capture::with_backend(CpalBackend::default(), events, rate, settings)
+    /// As `new`, with everything Settings may change at any time, and where to report the
+    /// microphone each dictation records from.
+    pub fn with_settings(
+        events: mpsc::Sender<Event>,
+        rate: u32,
+        settings: MicSettings,
+        last_used: LastUsed,
+    ) -> Self {
+        Capture::with_backend(CpalBackend::default(), events, rate, settings, last_used)
     }
 }
 
@@ -163,6 +187,7 @@ impl<B: InputBackend> Capture<B> {
         events: mpsc::Sender<Event>,
         rate: u32,
         settings: MicSettings,
+        last_used: LastUsed,
     ) -> Self {
         Capture {
             core: Arc::new(Core {
@@ -171,7 +196,11 @@ impl<B: InputBackend> Capture<B> {
                 events,
                 rate,
                 settings,
+                last_used,
                 watching: AtomicBool::new(false),
+                learning: AtomicBool::new(false),
+                again: AtomicBool::new(false),
+                deaf: Mutex::new(None),
                 state: Mutex::new(State {
                     stream: None,
                     recording: false,
@@ -254,16 +283,32 @@ impl<B: InputBackend> Core<B> {
         failed: Option<&str>,
         current: Option<&Built<B>>,
     ) -> Result<(B::Device, bool), Error> {
+        let deaf = self
+            .deaf
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let mut facts = Facts {
             backend: &self.backend,
             listed: None,
             default: None,
-            current: current
-                .filter(|built| self.kind_of(built.id.as_ref()) == Some(InputKind::BuiltIn))
-                .map(|built| (built.name.clone(), built.device.clone())),
+            lid: None,
+            deaf: deaf.clone(),
+            current: current.and_then(|built| {
+                let kind = self.kind_of(built.id.as_ref())?;
+                matches!(kind, InputKind::BuiltIn | InputKind::Display)
+                    .then(|| (built.name.clone(), built.device.clone(), kind))
+            }),
         };
         let on = self.settings.bluetooth.is_on();
-        match choose(preferred, failed, on, &mut facts) {
+        let choice = choose(preferred, failed, on, &mut facts);
+        // #723 AC-2: the lid read changed since an input was found deaf: try it again.
+        if let (Some(now), Some((_, then))) = (facts.lid, deaf)
+            && now != then
+        {
+            *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        match choice {
             Choice::Listed(index) => Ok((
                 facts
                     .list()
@@ -273,31 +318,36 @@ impl<B: InputBackend> Core<B> {
                     .clone(),
                 false,
             )),
-            Choice::BuiltIn => match facts.built_in(failed) {
-                Some(device) => Ok((device, true)),
-                None => Ok((self.default(&mut facts, failed)?, false)),
-            },
+            Choice::Redirect(device) => Ok((device, true)),
             Choice::Default => Ok((self.default(&mut facts, failed)?, false)),
         }
     }
 
-    /// The system default, or with `failed` still the default, any other input.
+    /// The system default; in a rescue (`failed`, a device that just went away), the default
+    /// unless it is still the failed device, else any other input, and never the closed lid's
+    /// microphone while another input is listed (#723 AC-3).
     fn default(&self, facts: &mut Facts<'_, B>, failed: Option<&str>) -> Result<B::Device, Error> {
         let default = facts
             .default()
             .ok_or_else(|| device_error("no microphone found"))?;
-        match failed {
-            Some(failed) if self.backend.name(&default) == failed => {
-                // The default has not moved off the device that went away yet: any other input.
-                facts
-                    .list()
-                    .iter()
-                    .find(|input| input.name != failed)
-                    .map(|input| input.device.clone())
-                    .ok_or_else(|| device_error("no other microphone found"))
-            }
-            _ => Ok(default),
-        }
+        let Some(failed) = failed else {
+            return Ok(default);
+        };
+        let default = (self.backend.name(&default) != failed).then_some(default);
+        let others: Vec<B::Device> = facts
+            .list()
+            .iter()
+            .filter(|input| input.name != failed)
+            .map(|input| input.device.clone())
+            .collect();
+        let mut candidates = default.iter().chain(others.iter());
+        let usable = candidates
+            .clone()
+            .find(|device| !(facts.is(device, InputKind::BuiltIn) && facts.lid()));
+        usable
+            .or_else(|| candidates.next())
+            .cloned()
+            .ok_or_else(|| device_error("no other microphone found"))
     }
 
     /// A stream on the system default, for a dictation whose built-in microphone failed.
@@ -306,6 +356,8 @@ impl<B: InputBackend> Core<B> {
             backend: &self.backend,
             listed: None,
             default: None,
+            lid: None,
+            deaf: None,
             current: None,
         };
         let device = self.default(&mut facts, None)?;
@@ -331,7 +383,9 @@ impl<B: InputBackend> Core<B> {
     }
 
     /// From now on, a change of the system's inputs learns the new ones' kinds, so a headset
-    /// that connects between dictations is known at the next start (#645, AC-7). Once.
+    /// that connects between dictations is known at the next start (#645, AC-7), and an input
+    /// found deaf is tried again (#723 AC-2). Once. The watcher returns at once: it may run on
+    /// the system's own notification thread.
     fn watch(self: &Arc<Self>) {
         if self.watching.swap(true, Ordering::SeqCst) {
             return;
@@ -339,9 +393,43 @@ impl<B: InputBackend> Core<B> {
         let core = Arc::downgrade(self);
         self.backend.watch(Arc::new(move || {
             if let Some(core) = core.upgrade() {
-                core.learn_unknown();
+                *core.deaf.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                core.learn_soon();
             }
         }));
+    }
+
+    /// Learns the kinds not known yet, and starts the watch, on one job at a time: a request
+    /// while a job is queued or running asks it for one more pass instead of a second job
+    /// (#723 AC-6). Off key-down; the job holds no lock of the policy's.
+    fn learn_soon(self: &Arc<Self>) {
+        self.again.store(true, Ordering::SeqCst);
+        if self.learning.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let core = self.clone();
+        let started = self.backend.spawn(
+            "hyperme-mic-learn",
+            Box::new(move || {
+                loop {
+                    while core.again.swap(false, Ordering::SeqCst) {
+                        core.learn_unknown();
+                    }
+                    core.watch();
+                    core.learning.store(false, Ordering::SeqCst);
+                    // A request between the last pass and the store above found the job still
+                    // running; take it here unless a new job already did.
+                    if !core.again.load(Ordering::SeqCst)
+                        || core.learning.swap(true, Ordering::SeqCst)
+                    {
+                        return;
+                    }
+                }
+            }),
+        );
+        if !started {
+            self.learning.store(false, Ordering::SeqCst);
+        }
     }
 
     fn build(self: &Arc<Self>, device: &B::Device) -> Result<Built<B>, Error> {
@@ -364,6 +452,20 @@ impl<B: InputBackend> Core<B> {
                 }
             })
         };
+        let on_deaf: OnDeaf = {
+            let core = Arc::downgrade(self);
+            let shared = shared.clone();
+            Box::new(move || {
+                // Not on the audio thread: leaving takes locks and builds a stream.
+                if let Some(core) = core.upgrade() {
+                    let (leaver, shared) = (core.clone(), shared.clone());
+                    core.backend.spawn(
+                        "hyperme-mic-deaf",
+                        Box::new(move || leaver.leave_deaf(&shared)),
+                    );
+                }
+            })
+        };
         let pipeline = {
             let (events, rate, shared, clock) = (
                 self.events.clone(),
@@ -374,7 +476,8 @@ impl<B: InputBackend> Core<B> {
             move |format: Format| -> OnAudio {
                 let mut pipeline =
                     Pipeline::new(format.rate, rate, format.channels, events, shared)
-                        .clocked(clock);
+                        .clocked(clock)
+                        .on_deaf(on_deaf);
                 Box::new(move |samples: &[f32]| pipeline.push(samples))
             }
         };
@@ -390,6 +493,29 @@ impl<B: InputBackend> Core<B> {
             device_rate: format.rate,
             shared,
         })
+    }
+
+    /// #723 AC-2: the redirected input behind `shared` hears nothing. It is remembered as deaf
+    /// and this dictation moves to the next choice (a display's microphone, else the default)
+    /// as a rescue would, so the later words arrive.
+    fn leave_deaf(self: &Arc<Self>, shared: &Arc<Shared>) {
+        let lid = self.backend.lid_closed();
+        {
+            let state = self.lock();
+            let Some(built) = state
+                .stream
+                .as_ref()
+                .filter(|built| state.recording && Arc::ptr_eq(&built.shared, shared))
+            else {
+                return;
+            };
+            let Some(id) = built.id.clone() else { return };
+            // Device names are not dictation content, so they are safe to log.
+            tracing::warn!("microphone: {} hears nothing; leaving it", built.name);
+            *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, lid));
+        }
+        shared.broken.store(true, Ordering::SeqCst);
+        self.rescue(shared, false);
     }
 
     /// AC-4: the stream behind `shared` broke. If it is the one a dictation is using, capture
@@ -425,7 +551,7 @@ impl<B: InputBackend> Core<B> {
                 Ok(built) => {
                     // Device names are not dictation content, so they are safe to log.
                     tracing::warn!("microphone: {old} stopped; recording from {}", built.name);
-                    self.settings.last_used.set(built.name.clone());
+                    self.last_used.set(built.name.clone());
                     state.stream = Some(built);
                     return;
                 }
@@ -444,8 +570,13 @@ struct Facts<'a, B: InputBackend> {
     backend: &'a B,
     listed: Option<Vec<Input<B::Device>>>,
     default: Option<Option<B::Device>>,
-    /// The stream a start may reuse, when it is on the Mac's own microphone: its name and device.
-    current: Option<(String, B::Device)>,
+    /// Whether the lid read closed (or unknown), once read.
+    lid: Option<bool>,
+    /// The input found deaf, and the lid read then (#723 AC-2).
+    deaf: Option<(B::Id, bool)>,
+    /// The stream a start may reuse, when it is on a wired microphone of the Mac or its
+    /// display: its name, device and kind.
+    current: Option<(String, B::Device, InputKind)>,
 }
 
 impl<B: InputBackend> Facts<'_, B> {
@@ -465,27 +596,44 @@ impl<B: InputBackend> Facts<'_, B> {
             .is_some_and(|id| self.backend.kind(&id) == Some(kind))
     }
 
-    /// The Mac's own microphone other than `except`, known by its learnt kind: the stream in
-    /// use when it is on it, so no device list is read; else from the list.
-    fn built_in(&mut self, except: Option<&str>) -> Option<B::Device> {
-        if let Some((name, device)) = &self.current
+    /// Whether the lid reads closed or unknown; read once per choice.
+    fn lid(&mut self) -> bool {
+        *self.lid.get_or_insert_with(|| self.backend.lid_closed())
+    }
+
+    /// Whether `device` was found deaf, with the lid read as it was then.
+    fn is_deaf(&mut self, device: &B::Device) -> bool {
+        let Some((id, then)) = self.deaf.clone() else {
+            return false;
+        };
+        self.lid() == then && self.backend.id(device).as_ref() == Some(&id)
+    }
+
+    /// A listed input of `kind` other than `except` and not deaf, known by its learnt kind: the
+    /// stream in use when it is on one, so no device list is read.
+    fn wired(&mut self, kind: InputKind, except: Option<&str>) -> Option<B::Device> {
+        if let Some((name, device, current)) = self.current.clone()
+            && current == kind
             && Some(name.as_str()) != except
+            && !self.is_deaf(&device)
         {
-            return Some(device.clone());
+            return Some(device);
         }
-        let listed = self.listed.get_or_insert_with(|| self.backend.inputs());
-        let found = listed
+        let found = self
+            .list()
             .iter()
             .filter(|input| Some(input.name.as_str()) != except)
             .map(|input| input.device.clone())
             .collect::<Vec<_>>();
         found
             .into_iter()
-            .find(|device| self.is(device, InputKind::BuiltIn))
+            .find(|device| self.is(device, kind) && !self.is_deaf(device))
     }
 }
 
 impl<B: InputBackend> Inputs for Facts<'_, B> {
+    type Device = B::Device;
+
     fn names(&mut self) -> Vec<String> {
         self.list().iter().map(|input| input.name.clone()).collect()
     }
@@ -496,11 +644,15 @@ impl<B: InputBackend> Inputs for Facts<'_, B> {
     }
 
     fn lid_closed(&mut self) -> bool {
-        self.backend.lid_closed()
+        self.lid()
     }
 
-    fn has_built_in(&mut self, except: Option<&str>) -> bool {
-        self.built_in(except).is_some()
+    fn built_in(&mut self, except: Option<&str>) -> Option<B::Device> {
+        self.wired(InputKind::BuiltIn, except)
+    }
+
+    fn display(&mut self, except: Option<&str>) -> Option<B::Device> {
+        self.wired(InputKind::Display, except)
     }
 }
 
@@ -614,6 +766,7 @@ impl<B: InputBackend> Microphone for Capture<B> {
         });
         if let (Err(e), true) = (&result, redirected) {
             tracing::warn!("microphone: the Mac's own did not start: {}", e.message);
+            redirected = false;
             state.stream = None;
             result = core.build_default().and_then(|built| {
                 let slot = &mut state.stream;
@@ -625,11 +778,16 @@ impl<B: InputBackend> Microphone for Capture<B> {
         let mut used = None;
         if result.is_ok() {
             state.recording = true;
-            used = state.stream.as_ref().map(|built| built.name.clone());
+            if let Some(built) = &state.stream {
+                used = Some(built.name.clone());
+                // #723 AC-2: a redirected microphone is listened to for digital silence.
+                built.shared.zeros.store(0, Ordering::SeqCst);
+                built.shared.listen.store(redirected, Ordering::SeqCst);
+            }
         }
         drop(state);
         if let Some(name) = used {
-            core.settings.last_used.set(name);
+            core.last_used.set(name);
         }
         perf::mark_at("mic start", entered);
         perf::mark_at("mic play", playing);
@@ -647,10 +805,11 @@ impl<B: InputBackend> Microphone for Capture<B> {
             .and_then(|built| first_buffer_times(&built.shared, built.device_rate));
         // Up to 20 ms of audio still in the framer is dropped by the next start's reset.
         // A stream that cannot pause would keep the microphone in use: release it.
-        if let Some(built) = &state.stream
-            && built.stream.pause().is_err()
-        {
-            state.stream = None;
+        if let Some(built) = &state.stream {
+            built.shared.listen.store(false, Ordering::SeqCst);
+            if built.stream.pause().is_err() {
+                state.stream = None;
+            }
         }
         // Spec 671: an input whose kind is not known yet is asked about once, by a job that
         // holds no lock, so neither this stop nor the next start waits for the system. With it,
@@ -668,17 +827,13 @@ impl<B: InputBackend> Microphone for Capture<B> {
             perf::mark_at("first sample", sampled);
         }
         if unknown {
-            let learner = core.clone();
-            core.backend.spawn(
-                "hyperme-mic-learn",
-                Box::new(move || {
-                    learner.learn_unknown();
-                    learner.watch();
-                }),
-            );
+            core.learn_soon();
         }
     }
 }
+
+/// Told once when a listened-to microphone hears nothing (#723 AC-2), on the audio thread.
+type OnDeaf = Box<dyn FnMut() + Send>;
 
 /// Runs in the audio callback: mono, resample, frame, send. Never blocks.
 struct Pipeline {
@@ -692,6 +847,7 @@ struct Pipeline {
     rate: u32,
     /// The backend's clock, for the first buffer's time.
     clock: Clock,
+    on_deaf: Option<OnDeaf>,
 }
 
 impl Pipeline {
@@ -712,6 +868,33 @@ impl Pipeline {
             device_rate,
             rate,
             clock: Arc::new(|| 0),
+            on_deaf: None,
+        }
+    }
+
+    /// What to tell when a listened-to microphone hears nothing.
+    fn on_deaf(mut self, on_deaf: OnDeaf) -> Self {
+        self.on_deaf = Some(on_deaf);
+        self
+    }
+
+    /// #723 AC-2: while the start listens, counts device frames of digital zeros; the first
+    /// sound ends the listening, and `DEAF_AFTER_MS` of zeros tells `on_deaf` once.
+    fn listen(&mut self, interleaved: &[f32]) {
+        if !self.shared.listen.load(Ordering::Relaxed) {
+            return;
+        }
+        if interleaved.iter().any(|&s| s != 0.0) {
+            self.shared.listen.store(false, Ordering::Relaxed);
+            return;
+        }
+        let frames = (interleaved.len() / self.channels.max(1)) as u64;
+        let zeros = self.shared.zeros.fetch_add(frames, Ordering::Relaxed) + frames;
+        if zeros * 1000 >= DEAF_AFTER_MS * u64::from(self.device_rate)
+            && self.shared.listen.swap(false, Ordering::Relaxed)
+            && let Some(on_deaf) = self.on_deaf.as_mut()
+        {
+            on_deaf();
         }
     }
 
@@ -730,6 +913,7 @@ impl Pipeline {
             self.resampler = Resampler::new(self.device_rate, self.rate);
             self.framer = Framer::new(frame_samples(self.rate));
         }
+        self.listen(interleaved);
         self.resampled.clear();
         self.resampler.push(
             &mix_to_mono(interleaved, self.channels),

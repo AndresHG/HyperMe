@@ -211,7 +211,6 @@ pub fn mic_settings(
     hyperme_platform::microphone::MicSettings {
         preference,
         bluetooth: hyperme_core::microphones::BuiltInWithBluetooth::new(as_dictation),
-        ..Default::default()
     }
 }
 
@@ -534,9 +533,9 @@ mod live {
         as_dictation: bool,
     ) -> Result<Round, String> {
         let settings = mic_settings(&plan.input, as_dictation);
-        let used = settings.last_used.clone();
+        let used = hyperme_platform::microphone::LastUsed::default();
         let (events, mut frames) = mpsc::channel(512);
-        let mut microphone = CpalMicrophone::with_settings(events, RATE, settings);
+        let mut microphone = CpalMicrophone::with_settings(events, RATE, settings, used.clone());
         // Later starts reuse the paused stream, as in the app.
         microphone.prepare(true);
         let default_at_start = microphones().1;

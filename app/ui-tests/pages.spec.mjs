@@ -1174,6 +1174,28 @@ test('settings-microphone-bluetooth-switch', async ({ page }) => {
   await expect(page.locator('#banner')).toHaveCount(0);
 });
 
+// #723 AC-5: the line "Last dictation used …" follows a dictation while Settings stays open: the app
+// sends `home://refresh` with the target `microphone`, and the page reads the microphones again.
+// Another target leaves it alone.
+test('settings-microphone-last-used-updates', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const general = page.locator('#general');
+  await expect(general).toContainText('Last dictation used MacBook Pro Microphone.');
+  await page.evaluate(() => {
+    window.__mockOverrides = {
+      microphones_list: { ordered: false, microphones: [
+        { name: 'MacBook Pro Microphone', connected: true, default: false },
+        { name: 'Studio USB Microphone', connected: true, default: true },
+      ], last_used: 'Studio USB Microphone' },
+    };
+  });
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'commands'));
+  await expect(general).toContainText('Last dictation used MacBook Pro Microphone.');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'microphone'));
+  await expect(general).toContainText('Last dictation used Studio USB Microphone.');
+});
+
 // Spec 391, R-11 (#454): General has "Reset position", as the menu does, only with the native
 // bubble; its quiet button calls the same reset as the menu item.
 test('settings-general-reset-position-without-bubble', async ({ page }) => {

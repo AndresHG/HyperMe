@@ -150,7 +150,7 @@ impl InputBackend for CpalBackend {
     }
 
     fn lid_closed(&self) -> bool {
-        transport::lid_closed()
+        crate::power::lid().closed()
     }
 
     fn watch(&self, changed: Watcher) {
@@ -280,12 +280,23 @@ mod transport {
     /// `host/coreaudio/macos/device.rs`); Core Audio turns it back into a device and gives its
     /// transport type.
     pub fn kind(_: &cpal::Device, id: &cpal::DeviceId) -> Option<InputKind> {
-        device(id.id()).and_then(transport_type).map(from_transport)
+        let device = device(id.id())?;
+        let transport = transport_type(device)?;
+        let apple = transport == kAudioDeviceTransportTypeUSB
+            && manufacturer(device).is_some_and(|m| m == APPLE);
+        Some(from_transport(transport, apple))
     }
 
-    pub(super) fn from_transport(transport: u32) -> InputKind {
+    /// The maker Core Audio reports for Apple's own devices. **Unverified** that a Studio
+    /// Display's microphone reports it (#723 AC-4): a step for a person in the pull request.
+    const APPLE: &str = "Apple Inc.";
+
+    /// `apple`: the device's maker is Apple. An Apple-made USB input is a display's
+    /// microphone, as a Studio Display's (#723 AC-4).
+    pub(super) fn from_transport(transport: u32, apple: bool) -> InputKind {
         #[allow(non_upper_case_globals)]
         match transport {
+            kAudioDeviceTransportTypeUSB if apple => InputKind::Display,
             kAudioDeviceTransportTypeBuiltIn => InputKind::BuiltIn,
             kAudioDeviceTransportTypeBluetooth | kAudioDeviceTransportTypeBluetoothLE => {
                 InputKind::Bluetooth
@@ -336,41 +347,6 @@ mod transport {
         (status, found)
     }
 
-    /// Whether the lid is closed: `AppleClamshellState` on `IOPMrootDomain`, which Apple's
-    /// public header IOKit/pwr_mgt/IOPM.h documents as a boolean, true when the clamshell is
-    /// closed and not present on hardware without one. A Mac without a lid (Mac mini, iMac) is
-    /// open. When the root domain cannot be read, or the value is not a boolean, it counts as
-    /// closed: the headset is then used, late but never silent (#645, AC-3).
-    #[allow(unsafe_code)]
-    pub fn lid_closed() -> bool {
-        use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained};
-        use objc2_io_kit::{
-            IOObjectRelease, IORegistryEntryCreateCFProperty, IOServiceGetMatchingService,
-            IOServiceMatching, kAppleClamshellStateKey,
-        };
-        // SAFETY: the name is a valid C string; the dictionary IOKit returns is ours.
-        let Some(matching) = (unsafe { IOServiceMatching(c"IOPMrootDomain".as_ptr()) }) else {
-            return true;
-        };
-        // SAFETY: a mutable dictionary is a dictionary.
-        let matching = unsafe { CFRetained::cast_unchecked::<CFDictionary>(matching) };
-        // SAFETY: 0 is MACH_PORT_NULL, the default main port (IOKitLib.h); the call consumes
-        // the matching dictionary and returns a service we release below.
-        let root = unsafe { IOServiceGetMatchingService(0, Some(matching)) };
-        if root == 0 {
-            return true;
-        }
-        let key = CFString::from_str(kAppleClamshellStateKey.to_str().unwrap_or_default());
-        // SAFETY: `root` is a live registry entry until it is released below; the key is a
-        // live CFString; a null allocator is the default one; no options are defined.
-        let value = unsafe { IORegistryEntryCreateCFProperty(root, Some(&key), None, 0) };
-        IOObjectRelease(root);
-        match value {
-            None => false,
-            Some(value) => value.downcast_ref::<CFBoolean>().is_none_or(|b| b.value()),
-        }
-    }
-
     /// Process-wide: one Core Audio listener on the list of devices and on the default input,
     /// registered once and never removed, so its callback never outlives what it reads. It
     /// tells each live watcher on a short-lived thread, off Core Audio's own.
@@ -409,7 +385,9 @@ mod transport {
     }
 
     /// Core Audio calls this on its own thread when the inputs or the default input change.
-    /// `unsafe` only because the listener's type says so: it reads no argument.
+    /// Each watcher returns at once (it only asks the policy's one learning job for a pass,
+    /// #723 AC-6), so it is called here, with no thread of its own. `unsafe` only because the
+    /// listener's type says so: it reads no argument.
     #[allow(unsafe_code)]
     unsafe extern "C-unwind" fn changed(
         _: AudioObjectID,
@@ -422,12 +400,34 @@ mod transport {
             watchers.retain(|w| w.strong_count() > 0);
             watchers.iter().filter_map(Weak::upgrade).collect()
         };
-        if !live.is_empty() {
-            let _ = std::thread::Builder::new()
-                .name("hyperme-mic-watch".into())
-                .spawn(move || live.iter().for_each(|watcher| watcher()));
-        }
+        live.iter().for_each(|watcher| watcher());
         0
+    }
+
+    /// `kAudioObjectPropertyManufacturer`, a CFString the caller releases (AudioHardwareBase.h).
+    #[allow(unsafe_code)]
+    fn manufacturer(device: AudioObjectID) -> Option<String> {
+        use objc2_core_audio::kAudioObjectPropertyManufacturer;
+        use objc2_core_foundation::CFRetained;
+        let mut name: *const CFString = std::ptr::null();
+        let mut size = size_of::<*const CFString>() as u32;
+        let address = address(kAudioObjectPropertyManufacturer);
+        // SAFETY: the address, size and output buffer are valid for the call, and the buffer
+        // holds one CFString pointer, the size given.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                device,
+                NonNull::from(&address),
+                0,
+                std::ptr::null(),
+                NonNull::from(&mut size),
+                NonNull::from(&mut name).cast::<c_void>(),
+            )
+        };
+        let name = NonNull::new(name.cast_mut()).filter(|_| status == 0)?;
+        // SAFETY: the property hands over a retained CFString, released on drop.
+        let name = unsafe { CFRetained::from_raw(name) };
+        Some(name.to_string())
     }
 
     /// `kAudioDevicePropertyTransportType`, a UInt32.
@@ -458,11 +458,6 @@ mod transport {
     use cpal::traits::DeviceTrait;
 
     use super::InputKind;
-
-    /// No lid is known here (#645 is Mac first): the built-in input counts as usable.
-    pub fn lid_closed() -> bool {
-        false
-    }
 
     /// No watch here yet: an input's kind is learnt at launch and after a dictation.
     pub fn watch(_: &std::sync::Arc<dyn Fn() + Send + Sync>) {}
@@ -522,39 +517,34 @@ mod tests {
         use objc2_core_audio::{
             kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeBluetooth,
             kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
+            kAudioDeviceTransportTypeUSB,
         };
+        use transport::from_transport;
         assert_eq!(
-            transport::from_transport(kAudioDeviceTransportTypeBuiltIn),
+            from_transport(kAudioDeviceTransportTypeBuiltIn, true),
             InputKind::BuiltIn
         );
         assert_eq!(
-            transport::from_transport(kAudioDeviceTransportTypeBluetooth),
+            from_transport(kAudioDeviceTransportTypeBluetooth, true),
             InputKind::Bluetooth
         );
         assert_eq!(
-            transport::from_transport(kAudioDeviceTransportTypeBluetoothLE),
+            from_transport(kAudioDeviceTransportTypeBluetoothLE, false),
             InputKind::Bluetooth
         );
         assert_eq!(
-            transport::from_transport(kAudioDeviceTransportTypeAggregate),
+            from_transport(kAudioDeviceTransportTypeAggregate, true),
             InputKind::Other
         );
-    }
-
-    /// #645 AC-3: the lid's state is what `ioreg` shows for `AppleClamshellState` on the root
-    /// domain; a Mac without a lid (no such property) is open. Reads the registry only.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn the_lid_state_matches_ioreg() {
-        let out = std::process::Command::new("ioreg")
-            .args(["-r", "-k", "AppleClamshellState", "-d", "1"])
-            .output()
-            .expect("ioreg runs");
-        let out = String::from_utf8_lossy(&out.stdout);
-        let closed = out
-            .lines()
-            .any(|l| l.contains("\"AppleClamshellState\" = Yes"));
-        assert_eq!(transport::lid_closed(), closed, "{out}");
+        // #723 AC-4: an Apple-made USB input is a display's microphone; another maker's is USB.
+        assert_eq!(
+            from_transport(kAudioDeviceTransportTypeUSB, true),
+            InputKind::Display
+        );
+        assert_eq!(
+            from_transport(kAudioDeviceTransportTypeUSB, false),
+            InputKind::Usb
+        );
     }
 
     /// The UID lookup's call shape is right: Core Audio answers it, and a UID that names no

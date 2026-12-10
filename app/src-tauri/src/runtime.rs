@@ -44,6 +44,10 @@ use tauri_specta::Event as _;
 /// The meter refreshes at most this often (docs/UX.md: 30 fps).
 const LEVEL_EVERY: Duration = Duration::from_millis(33);
 
+/// The `home://refresh` target that makes Settings → General read the microphones again
+/// (#723 AC-5); `General.svelte` listens for it.
+pub const MICROPHONE_REFRESH: &str = "microphone";
+
 /// What the menu and the pill's click handler need while the app runs.
 struct Shared {
     events: Option<mpsc::Sender<Event>>,
@@ -102,9 +106,12 @@ struct Shared {
     command_pending: Option<(crate::voice_commands::Step, Option<pill::CommandView>)>,
     /// The voice-command models, built once per provider change on the cleanup host (spec 27).
     command_models: Option<Arc<any::CommandModels>>,
-    /// The preferred microphones (#221), the Bluetooth switch and the microphone last used
-    /// (#645), which Settings changes or reads; a change reaches the next dictation.
+    /// The preferred microphones (#221) and the Bluetooth switch (#645), which Settings
+    /// changes; a change reaches the next dictation.
     microphones: hyperme_platform::microphone::MicSettings,
+    /// The microphone the last dictation recorded from, which Settings reads (#645); a change
+    /// reloads the open Settings line (#723 AC-5).
+    last_microphone: hyperme_platform::microphone::LastUsed,
     /// "Mute audio while dictating", which Settings changes for the next dictation (#221).
     mute: MuteSettings,
     /// The quick sheet's keys while it is open (spec 391, R-25): dropped when any other view
@@ -309,6 +316,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         command_models: None,
         edited: None,
         microphones: Default::default(),
+        last_microphone: Default::default(),
         mute: MuteSettings::new(true),
         sheet_keys: CardKeys::new(MacCardKeyTap),
         sheet_touched: Instant::now(),
@@ -444,10 +452,19 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         .map_err(|e| e.message)?;
     let command_hotkey = command_key_listener(&config, &hotkey_events);
     let sheet_hotkey = sheet_shortcut_listener(app, &config);
-    let (microphones, mute) = {
+    let (microphones, last_microphone, mute) = {
         let shared = lock(app);
-        (shared.microphones.clone(), shared.mute.clone())
+        (
+            shared.microphones.clone(),
+            shared.last_microphone.clone(),
+            shared.mute.clone(),
+        )
     };
+    // An open Settings page shows each change of microphone at once (#723 AC-5).
+    let settings_page = app.clone();
+    last_microphone.on_change(move || {
+        crate::home::refresh(&settings_page, MICROPHONE_REFRESH);
+    });
     microphones
         .preference
         .set(config.dictation.microphones.clone());
@@ -461,7 +478,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     } else {
         Duration::ZERO
     };
-    let mic = CpalMicrophone::with_settings(mic_tx, SAMPLE_RATE, microphones);
+    let mic = CpalMicrophone::with_settings(mic_tx, SAMPLE_RATE, microphones, last_microphone);
     // The first dictation would otherwise build the stream on key-down (#441); only with the
     // permission granted, so a launch never prompts.
     mic.prepare(hyperme_platform::permissions::microphone().granted());
@@ -657,7 +674,7 @@ pub fn set_built_in_with_bluetooth(app: &AppHandle, on: bool) {
 
 /// The microphone the last dictation recorded from, for Settings (#645, AC-6).
 pub fn last_microphone(app: &AppHandle) -> Option<String> {
-    lock(app).microphones.last_used.get()
+    lock(app).last_microphone.get()
 }
 
 /// "Mute audio while dictating", from Settings, for the next dictation (#221, AC-7).

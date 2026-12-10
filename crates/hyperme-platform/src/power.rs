@@ -63,6 +63,61 @@ impl<S: PowerSource> PowerWatch<S> {
     }
 }
 
+/// The lid's state (#645, #723 AC-1). A closed lid's microphone hears nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lid {
+    /// No lid on this hardware (Mac mini, iMac), or no lid read on this system.
+    None,
+    Open,
+    Closed,
+    /// The system could not say: counted as closed, so the headset is used, late but never
+    /// silent.
+    Unknown,
+}
+
+impl Lid {
+    /// Whether the Mac's own microphone may hear nothing: closed or unknown.
+    pub fn closed(self) -> bool {
+        matches!(self, Lid::Closed | Lid::Unknown)
+    }
+}
+
+/// What the registry holds for `AppleClamshellState` on `IOPMrootDomain`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LidProperty {
+    /// Not in the root domain's properties: no lid, as Apple's IOKit/pwr_mgt/IOPM.h says.
+    Absent,
+    Boolean(bool),
+    /// Present, but empty or not a boolean.
+    Other,
+    /// The root domain or its properties could not be read.
+    Unreadable,
+}
+
+/// The lid's state from what the registry holds (#723 AC-1): only a property that is really
+/// absent means no lid; one that is present but empty is unknown, not "no lid".
+pub fn lid_from(property: LidProperty) -> Lid {
+    match property {
+        LidProperty::Absent => Lid::None,
+        LidProperty::Boolean(true) => Lid::Closed,
+        LidProperty::Boolean(false) => Lid::Open,
+        LidProperty::Other | LidProperty::Unreadable => Lid::Unknown,
+    }
+}
+
+/// The lid's state now: one IOKit registry read (about 12 µs on an M-series Mac, #645), and a
+/// second only when the property is not found, to tell "absent" from a failed read.
+#[cfg(target_os = "macos")]
+pub fn lid() -> Lid {
+    lid_from(mac::clamshell())
+}
+
+/// No lid read here yet (#645 is Mac first): the built-in input counts as usable.
+#[cfg(not(target_os = "macos"))]
+pub fn lid() -> Lid {
+    Lid::None
+}
+
 /// The Mac's power: Low Power Mode from `NSProcessInfo`, the battery from IOKit.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, Default)]
@@ -88,7 +143,71 @@ mod mac {
         kIOPSMaxCapacityKey, kIOPSPowerSourceStateKey, kIOPSTypeKey,
     };
 
-    use super::Battery;
+    use super::{Battery, LidProperty};
+
+    /// `AppleClamshellState` on `IOPMrootDomain`, which Apple's public header
+    /// IOKit/pwr_mgt/IOPM.h documents as a boolean, true when the clamshell is closed and not
+    /// present on hardware without one. `IORegistryEntryCreateCFProperty` gives nothing both
+    /// when the key is absent and when the read fails, so on nothing the whole property table
+    /// is read to tell the two apart (#723 AC-1).
+    #[allow(unsafe_code)]
+    pub(super) fn clamshell() -> LidProperty {
+        use objc2_core_foundation::{CFMutableDictionary, CFRetained};
+        use objc2_io_kit::{
+            IOObjectRelease, IORegistryEntryCreateCFProperties, IORegistryEntryCreateCFProperty,
+            IOServiceGetMatchingService, IOServiceMatching, kAppleClamshellStateKey,
+        };
+        // SAFETY: the name is a valid C string; the dictionary IOKit returns is ours.
+        let Some(matching) = (unsafe { IOServiceMatching(c"IOPMrootDomain".as_ptr()) }) else {
+            return LidProperty::Unreadable;
+        };
+        // SAFETY: a mutable dictionary is a dictionary.
+        let matching = unsafe { CFRetained::cast_unchecked::<CFDictionary>(matching) };
+        // SAFETY: 0 is MACH_PORT_NULL, the default main port (IOKitLib.h); the call consumes
+        // the matching dictionary and returns a service we release below.
+        let root = unsafe { IOServiceGetMatchingService(0, Some(matching)) };
+        if root == 0 {
+            return LidProperty::Unreadable;
+        }
+        let Ok(name) = kAppleClamshellStateKey.to_str() else {
+            IOObjectRelease(root);
+            return LidProperty::Unreadable;
+        };
+        let key = CFString::from_str(name);
+        // SAFETY: `root` is a live registry entry until it is released below; the key is a
+        // live CFString; a null allocator is the default one; no options are defined.
+        let value = unsafe { IORegistryEntryCreateCFProperty(root, Some(&key), None, 0) };
+        let property = match value {
+            Some(value) => match value.downcast_ref::<CFBoolean>() {
+                Some(b) => LidProperty::Boolean(b.as_bool()),
+                None => LidProperty::Other,
+            },
+            None => {
+                let mut table: *mut CFMutableDictionary = std::ptr::null_mut();
+                // SAFETY: `root` is live; `table` is a valid out pointer, and a non-null table
+                // is ours to release, which `CFRetained::from_raw` does on drop.
+                let status =
+                    unsafe { IORegistryEntryCreateCFProperties(root, &mut table, None, 0) };
+                match std::ptr::NonNull::new(table) {
+                    Some(table) if status == 0 => {
+                        // SAFETY: a non-null table from a create call is retained once.
+                        let table = unsafe { CFRetained::from_raw(table) };
+                        // SAFETY: registry property tables have CFString keys.
+                        let table: &CFDictionary<CFString, CFType> =
+                            unsafe { table.cast_unchecked() };
+                        if table.contains_key(&key) {
+                            LidProperty::Other
+                        } else {
+                            LidProperty::Absent
+                        }
+                    }
+                    _ => LidProperty::Unreadable,
+                }
+            }
+        };
+        IOObjectRelease(root);
+        property
+    }
 
     /// The first internal battery that is present, from the snapshot `IOPSCopyPowerSourcesInfo`
     /// returns. Keys and values are IOPSKeys.h's; the charge is current over max capacity.
@@ -138,5 +257,46 @@ mod mac {
             percent,
             on_battery,
         })
+    }
+}
+
+#[cfg(test)]
+mod lid_tests {
+    use super::*;
+
+    /// #723 AC-1: only an absent property means no lid. Present but empty, not a boolean, or a
+    /// registry that cannot be read is unknown, and unknown counts as closed (the headset, late
+    /// but never silent); true and false are the lid itself.
+    #[test]
+    fn an_empty_lid_property_is_unknown_not_no_lid() {
+        assert_eq!(lid_from(LidProperty::Absent), Lid::None);
+        assert_eq!(lid_from(LidProperty::Boolean(true)), Lid::Closed);
+        assert_eq!(lid_from(LidProperty::Boolean(false)), Lid::Open);
+        assert_eq!(lid_from(LidProperty::Other), Lid::Unknown);
+        assert_eq!(lid_from(LidProperty::Unreadable), Lid::Unknown);
+        let closed: Vec<bool> = [Lid::None, Lid::Open, Lid::Closed, Lid::Unknown]
+            .map(Lid::closed)
+            .to_vec();
+        assert_eq!(closed, vec![false, false, true, true]);
+    }
+
+    /// #645 AC-3: the lid's state is what `ioreg` shows for `AppleClamshellState` on the root
+    /// domain; a Mac without a lid (no such property) has none. Reads the registry only.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_lid_state_matches_ioreg() {
+        let out = std::process::Command::new("ioreg")
+            .args(["-r", "-k", "AppleClamshellState", "-d", "1"])
+            .output()
+            .expect("ioreg runs");
+        let out = String::from_utf8_lossy(&out.stdout);
+        let expected = if out.contains("\"AppleClamshellState\" = Yes") {
+            Lid::Closed
+        } else if out.contains("\"AppleClamshellState\" = No") {
+            Lid::Open
+        } else {
+            Lid::None
+        };
+        assert_eq!(lid(), expected, "{out}");
     }
 }
