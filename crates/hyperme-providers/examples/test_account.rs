@@ -66,6 +66,11 @@ const SCOPES: [&str; 2] = [
     "https://www.googleapis.com/auth/calendar.events",
 ];
 const FIXTURES: &str = include_str!("../tests/fixtures/test-account.json");
+/// A sign-in to another account is refused and nothing is kept, but Google has recorded the
+/// grant on that account; it is never revoked from here (the mail theme's rule).
+const WRONG_ACCOUNT_AT_SIGN_IN: &str = "the signed-in account is not HYPERME_TEST_ACCOUNT; \
+     nothing was kept. Remove \"HyperMe test seeder\" from that account at \
+     myaccount.google.com/permissions";
 /// No list is read past this many pages.
 const MAX_PAGES: usize = 100;
 
@@ -295,6 +300,19 @@ fn header_text(item: &Map<String, Value>, key: &str, n: usize) -> Result<String,
     Ok(value.to_owned())
 }
 
+/// A sender's display name: letters, digits, spaces and `.'-` only, so it cannot add an
+/// address of its own to the `From` header.
+fn display_name(item: &Map<String, Value>, n: usize) -> Result<String, Failure> {
+    let name = header_text(item, "from_name", n)?;
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || " .'-".contains(c))
+    {
+        return Err(Failure::Fixtures("a sender name with an address in it", n));
+    }
+    Ok(name)
+}
+
 fn parse_fixtures(json: &str) -> Result<Fixtures, Failure> {
     let root: Value = serde_json::from_str(json).map_err(|_| Failure::Fixtures("not JSON", 0))?;
     let list = |key: &str| -> Vec<Map<String, Value>> {
@@ -315,7 +333,7 @@ fn parse_fixtures(json: &str) -> Result<Fixtures, Failure> {
             return Err(Failure::Fixtures("a sender outside example.com", n));
         }
         mails.push(MailFixture {
-            from_name: header_text(item, "from_name", n)?,
+            from_name: display_name(item, n)?,
             from_address,
             subject: header_text(item, "subject", n)?,
             body: header_text(item, "body", n)?,
@@ -420,6 +438,8 @@ struct Google<'a> {
     http: reqwest::Client,
     endpoints: &'a Endpoints,
     token: String,
+    /// Set when a list reached [`MAX_PAGES`] and the rest was not read.
+    cut_short: std::cell::Cell<bool>,
 }
 
 impl Google<'_> {
@@ -469,7 +489,11 @@ impl Google<'_> {
         Ok(answer["labels"].as_array().and_then(|labels| {
             labels
                 .iter()
-                .find(|l| l["name"] == MARK)
+                .find(|l| {
+                    l["name"]
+                        .as_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(MARK))
+                })
                 .and_then(|l| l["id"].as_str().map(str::to_owned))
         }))
     }
@@ -505,7 +529,7 @@ impl Google<'_> {
     async fn listed_with_label(&self, label: &str) -> Result<Vec<String>, Failure> {
         let mut ids = Vec::new();
         let mut token = String::new();
-        for _ in 0..MAX_PAGES {
+        for page in 1..=MAX_PAGES {
             let mut query = vec![("labelIds", label), ("includeSpamTrash", "false")];
             if !token.is_empty() {
                 query.push(("pageToken", &token));
@@ -520,7 +544,12 @@ impl Google<'_> {
                     .filter_map(|m| m["id"].as_str().and_then(safe_id).map(str::to_owned)),
             );
             match answer["nextPageToken"].as_str() {
-                Some(next) if !next.is_empty() => token = next.to_owned(),
+                Some(next) if !next.is_empty() => {
+                    if page == MAX_PAGES {
+                        self.cut_short.set(true);
+                    }
+                    token = next.to_owned();
+                }
                 _ => break,
             }
         }
@@ -561,7 +590,7 @@ impl Google<'_> {
         let filter = format!("{MARK}={MARK_VALUE}");
         let mut events = Vec::new();
         let mut token = String::new();
-        for _ in 0..MAX_PAGES {
+        for page in 1..=MAX_PAGES {
             let mut query = vec![("privateExtendedProperty", filter.as_str())];
             if !token.is_empty() {
                 query.push(("pageToken", &token));
@@ -575,7 +604,12 @@ impl Google<'_> {
                 }
             }
             match answer["nextPageToken"].as_str() {
-                Some(next) if !next.is_empty() => token = next.to_owned(),
+                Some(next) if !next.is_empty() => {
+                    if page == MAX_PAGES {
+                        self.cut_short.set(true);
+                    }
+                    token = next.to_owned();
+                }
                 _ => break,
             }
         }
@@ -710,8 +744,11 @@ async fn run(
             http: http(),
             endpoints,
             token: signed.access.secret().to_owned(),
+            cut_short: Default::default(),
         };
-        guard.admit(&google.profile().await?)?;
+        guard
+            .admit(&google.profile().await?)
+            .map_err(|_| Failure::Refused(WRONG_ACCOUNT_AT_SIGN_IN))?;
         let refresh = unchecked.get(TOKEN_ITEM)?.unwrap_or_default();
         let client = json!({ "client_id": id, "client_secret": secret });
         store.set(CLIENT_ITEM, &client.to_string())?;
@@ -738,6 +775,7 @@ async fn run(
         http: http(),
         endpoints,
         token: access.secret().to_owned(),
+        cut_short: Default::default(),
     };
     guard.admit(&google.profile().await?)?;
     out.yes_no("signed in as the test account", true);
@@ -748,9 +786,14 @@ async fn run(
             let (mails, events) = google.marked().await?;
             out.count("marked mails already there", mails);
             out.count("marked events already there", events);
+            out.yes_no("a list stopped at the page limit", google.cut_short.get());
             if dry_run {
                 out.count("mails that would be added", fixtures.mails.len());
                 out.count("events that would be added", fixtures.events.len());
+                out.yes_no(
+                    "a real seed would refuse: run clean first",
+                    mails + events > 0,
+                );
                 return Ok(out);
             }
             if mails + events > 0 {
@@ -805,6 +848,7 @@ async fn run(
                 out.count("events deleted", deleted);
             }
             out.count("unmarked items listed and left alone", left);
+            out.yes_no("a list stopped at the page limit", google.cut_short.get());
         }
         Cmd::SignIn { .. } => {}
     }
@@ -1005,6 +1049,25 @@ mod tests {
     }
 
     #[test]
+    fn ac1_fixtures_refuse_a_sender_name_with_an_address_in_it() {
+        for name in [
+            "Ana <someone@gmail.com>, x",
+            "\\\"Ana\\\" x",
+            "Ana; x",
+            "Ana@x",
+        ] {
+            let mail = MAIL.replace("Ana Test", name);
+            assert_eq!(
+                parse_fixtures(&mails_json(&mail)),
+                Err(Failure::Fixtures("a sender name with an address in it", 1)),
+                "{name}"
+            );
+        }
+        let mail = MAIL.replace("Ana Test", "Ana O'Neil-Smith Jr.");
+        assert!(parse_fixtures(&mails_json(&mail)).is_ok());
+    }
+
+    #[test]
     fn ac1_fixtures_refuse_unknown_keys_such_as_recipients_or_guests() {
         let mail = MAIL.replace(r#""body""#, r#""to":"someone@example.com","body""#);
         assert!(parse_fixtures(&mails_json(&mail)).is_err());
@@ -1099,6 +1162,14 @@ mod tests {
         );
         assert_eq!(rig.google.messages().len(), 3);
         assert_eq!(rig.google.events().len(), 2);
+        let out = rig
+            .run(Cmd::Seed { dry_run: true })
+            .await
+            .expect("dry seed");
+        assert!(
+            out.0
+                .contains(&"a real seed would refuse: run clean first: yes".to_owned())
+        );
     }
 
     #[tokio::test]
@@ -1119,6 +1190,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ac1_seed_reuses_the_mark_label_whatever_its_capitals() {
+        let rig = Rig::new(TEST).await.signed_in().await;
+        let existing = rig.google.add_label("HyperMe-Test");
+        rig.run(Cmd::Seed { dry_run: false }).await.expect("seed");
+        assert_eq!(rig.google.labels().len(), 1);
+        assert!(
+            rig.google
+                .messages()
+                .iter()
+                .all(|m| m.label_ids.contains(&existing))
+        );
+    }
+
+    #[tokio::test]
+    async fn ac3_a_list_cut_at_the_page_limit_is_reported() {
+        let rig = Rig::new(TEST).await.signed_in().await;
+        let label = rig.google.add_label(MARK);
+        let out = rig
+            .run(Cmd::Clean { dry_run: true })
+            .await
+            .expect("dry clean");
+        assert!(
+            out.0
+                .contains(&"a list stopped at the page limit: no".to_owned())
+        );
+        // The fake answers two per page: one more than MAX_PAGES pages hold.
+        for _ in 0..(2 * MAX_PAGES + 1) {
+            rig.google
+                .add_message(&["INBOX", label.as_str()], "Subject: x");
+        }
+        let out = rig
+            .run(Cmd::Clean { dry_run: true })
+            .await
+            .expect("dry clean");
+        assert!(
+            out.0
+                .contains(&"a list stopped at the page limit: yes".to_owned())
+        );
+        let wanted = format!("mails that would move to the trash: {}", 2 * MAX_PAGES);
+        assert!(out.0.contains(&wanted), "{:?}", out.0);
+
+        // The same for events, in an account with no marked mail.
+        let rig = Rig::new(TEST).await.signed_in().await;
+        for _ in 0..(2 * MAX_PAGES + 1) {
+            rig.google.add_event(json!({
+                "summary": "x",
+                "extendedProperties": { "private": { MARK: MARK_VALUE } },
+            }));
+        }
+        let out = rig
+            .run(Cmd::Clean { dry_run: true })
+            .await
+            .expect("dry clean");
+        assert!(
+            out.0
+                .contains(&"a list stopped at the page limit: yes".to_owned())
+        );
+    }
+
+    #[tokio::test]
     async fn ac2_sign_in_as_another_account_keeps_nothing_and_writes_nothing() {
         let rig = Rig::new(OTHER).await;
         let sign_in = Cmd::SignIn {
@@ -1126,8 +1257,9 @@ mod tests {
         };
         assert_eq!(
             rig.run(sign_in).await.unwrap_err(),
-            Failure::Refused("the signed-in account is not HYPERME_TEST_ACCOUNT")
+            Failure::Refused(WRONG_ACCOUNT_AT_SIGN_IN)
         );
+        assert!(WRONG_ACCOUNT_AT_SIGN_IN.contains("myaccount.google.com/permissions"));
         assert_eq!(rig.store.get(TOKEN_ITEM).unwrap(), None);
         assert_eq!(rig.store.get(CLIENT_ITEM).unwrap(), None);
         assert!(rig.google.writes().is_empty());
@@ -1406,6 +1538,10 @@ mod tests {
         );
         assert!(out.0.contains(&"mails that would be added: 3".to_owned()));
         assert!(out.0.contains(&"events that would be added: 2".to_owned()));
+        assert!(
+            out.0
+                .contains(&"a real seed would refuse: run clean first: no".to_owned())
+        );
 
         rig.run(Cmd::Seed { dry_run: false }).await.expect("seed");
         let writes = rig.google.writes().len();
