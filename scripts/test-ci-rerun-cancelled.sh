@@ -49,10 +49,12 @@ fresh() {
   mkdir "$api"
   jobs_list=
 }
-# run <id> <attempt> [status] [path] [branch]: the run as GitHub describes it.
+# run <id> <attempt> [status] [path] [branch] [repository]: the run as GitHub describes it.
 run() {
-  printf '{"id":%s,"run_attempt":%s,"status":"%s","path":"%s","head_branch":"%s","html_url":"https://example.invalid/runs/%s"}' \
-    "$1" "$2" "${3:-completed}" "${4:-.github/workflows/ci.yml}" "${5:-feature/one}" "$1" \
+  jq -n --argjson id "$1" --argjson attempt "$2" --arg status "${3:-completed}" \
+    --arg path "${4:-.github/workflows/ci.yml}" --arg branch "${5:-feature/one}" --arg repo "${6:-owner/name}" \
+    '{id: $id, run_attempt: $attempt, status: $status, path: $path, head_branch: $branch,
+      repository: {full_name: $repo}, html_url: "https://example.invalid/runs/\($id)"}' \
     > "$api/repos_owner_name_actions_runs_$1"
 }
 # newest <id> [encoded branch]: the newest CI run of that branch.
@@ -86,7 +88,7 @@ status=0
 # answer <run id>: runs the script against the fake; sets $status and leaves its output in $out.
 answer() {
   status=0
-  FAKE_API="$api" GH="$work/gh" REPO=$repo sh "$script" "$1" > "$out" 2>&1 || status=$?
+  (cd "$work" && FAKE_API="$api" GH="$work/gh" REPO=$repo sh "$script" "$1") > "$out" 2>&1 || status=$?
 }
 reruns() { if [ -f "$api/reruns" ]; then cat "$api/reruns"; fi; }
 # expect <exit> <re-run arguments, or empty> <name> [text the output must hold]
@@ -170,6 +172,23 @@ fresh; run 909 1 completed .github/workflows/ci.yml "fix/a&b"; newest 909 "fix%2
 job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 909 1
 answer 909
 expect 0 "909 --failed --repo owner/name" "a branch name with & in it"
+
+# T-2 AC-7: a branch name is attacker text (a fork names it): it runs nothing.
+# The script runs from $work (below), so a command in the name would leave a file there.
+# shellcheck disable=SC2016 # the name holds the commands as text, on purpose
+hostile='a$(touch p1);`touch p2`;b'
+fresh; run 917 1 completed .github/workflows/ci.yml "$hostile"
+newest 917 "$(printf '%s' "$hostile" | jq -sRr @uri)"; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 917 1
+answer 917
+expect 0 "917 --failed --repo owner/name" "a branch name holding commands"
+[ ! -e "$work/p1" ] && [ ! -e "$work/p2" ] || fail "a branch name holding commands: a command in it ran"
+
+# T-2 AC-7: only runs of this repository's own CI are re-run.
+fresh; run 918 1 completed .github/workflows/ci.yml feature/one someone/fork; newest 918; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 918 1
+answer 918
+expect 1 "" "a run of another repository" "someone/fork"
 
 # T-2 AC-7: nothing cancelled, nothing re-run.
 fresh; run 910 1; newest 910; green_rest

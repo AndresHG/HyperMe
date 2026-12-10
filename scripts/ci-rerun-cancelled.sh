@@ -7,7 +7,9 @@
 #   REPO=owner/name sh scripts/ci-rerun-cancelled.sh <run id>
 #
 # It re-runs (`gh run rerun <id> --failed`) only when all of these hold:
-# - the run is a finished run of .github/workflows/ci.yml, and the newest CI run of its branch;
+# - the run is a finished run of this repository's .github/workflows/ci.yml, and the newest CI
+#   run of its branch. The branch name, which a fork chooses, is only ever passed as an argument
+#   (encoded for the URL), never read by a shell;
 # - every job that did not pass or was not skipped is a Mac job (a `macos` label) that was
 #   cancelled with no runner and no step, or the CI gate, which fails on such a job. A real failure beside it is never re-run: `--failed`
 #   would re-run that too, and a second try could turn it green;
@@ -34,14 +36,16 @@ broken() {
 }
 
 run=$("$GH" api "repos/$repo/actions/runs/$id") || broken "run $id cannot be read"
-fields=$(printf '%s' "$run" | jq -r '[.path, .status, (.run_attempt | tostring), .head_branch, .html_url] | join("\n")') \
+fields=$(printf '%s' "$run" | jq -r '[.path, .status, (.run_attempt | tostring), .head_branch, .html_url, (.repository.full_name // "")] | join("\n")') \
   || broken "run $id is not what was expected"
 path=$(printf '%s\n' "$fields" | sed -n 1p)
 state=$(printf '%s\n' "$fields" | sed -n 2p)
 attempt=$(printf '%s\n' "$fields" | sed -n 3p)
 branch=$(printf '%s\n' "$fields" | sed -n 4p)
 url=$(printf '%s\n' "$fields" | sed -n 5p)
+owner=$(printf '%s\n' "$fields" | sed -n 6p)
 
+[ "$owner" = "$repo" ] || broken "run $id is a run of '$owner', not of $repo"
 [ "$path" = .github/workflows/ci.yml ] || broken "run $id is a run of '$path', not of CI"
 case "$attempt" in "" | *[!0-9]*) broken "run $id has no attempt number ('$attempt')" ;; esac
 if [ "$state" != completed ]; then
