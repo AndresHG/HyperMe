@@ -95,10 +95,13 @@ resolve() {
 #   file<TAB>plain<TAB>kind<TAB>path   the shape this check can read, its kind and its path
 #   file<TAB>unreadable<TAB>text       anything else
 #
-# It fails safe (issue 711). A broad search finds every `include!`, `include_str` and
-# `include_bytes` (with or without `!`, any spacing or comment before `!`, any bracket; a `use`
-# that names or renames one too) and every `path` attribute, `cfg_attr` included. Each must be the narrow shape: the macro, `!`,
-# a bracket, a plain string, the closing bracket (spaces allowed between them); or
+# It fails safe (issue 711). The search runs on a blanked copy of each file, in which comments
+# and whole string and character literals are spaces of the same length, so no comment, string
+# or raw identifier (`r#include`, `r#path`) can hide a use. On that copy it finds every word
+# `include`, `include_str` and `include_bytes`, whatever comes before or after it (a call, a
+# `use`, a rename), and every attribute `#[...]` or `#![...]` with the word `path` anywhere inside
+# its brackets, `cfg_attr` included. Each must be the narrow shape in the original text: the
+# macro, `!`, a bracket, a plain string, the closing bracket (spaces allowed between them); or
 # `#[path = "plain"]`. A plain string has no `\` and no line break, which could change where it
 # points (issue 711, AC-2). Anything else is unreadable and fails, rather than this check
 # learning every shape Rust allows. `kind` is `include`, `include_str`, `include_bytes` or
@@ -107,19 +110,33 @@ rust_uses() {
   # shellcheck disable=SC2016  # the dollar signs are Perl's
   xargs -0 perl -0777 -ne '
     my $plain = qr/"([^"\\\n]*)"/;
-    while (/\binclude(?:_str|_bytes)?\b(?=(?:\s|\/\*.*?\*\/|\/\/[^\n]*\n)*!)|\binclude_(?:str|bytes)\b|(?:::|[{,])\s*include\b|#\s*!?\s*\[\s*(?:path\b|cfg_attr\b(?:[^\]"]|"[^"]*")*?\bpath\b)/gs) {
-      my $at = $-[0];
+    (my $b = $_) =~ s{
+        //[^\n]*
+      | (?<block>/\*(?:[^/*]|/(?!\*)|\*(?!/)|(?&block))*\*/)
+      | (?<!\w)[bc]?r(\#*)".*?"\g{-1}
+      | "(?:[^"\\]|\\.)*"
+      | \x27(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\x27\\\n\x80-\xff]|[\xc0-\xf7][\x80-\xbf]+)\x27
+    }{ (my $s = $&) =~ s/[^\n]/ /g; $s }gsex;
+    while ($b =~ /\binclude(?:_str|_bytes)?\b|#\s*!?\s*\[/g) {
+      my ($at, $end) = ($-[0], $+[0]);
+      my $kind = "include";
+      if (substr($b, $at, 1) eq "#") {
+        my ($depth, $i) = (1, $end);
+        while ($depth && $i < length $b) {
+          my $c = substr($b, $i++, 1);
+          $depth += $c eq "[" ? 1 : $c eq "]" ? -1 : 0;
+        }
+        next unless substr($b, $end, $i - $end) =~ /\bpath\b/;
+        $kind = "path";
+      }
       pos = $at;
-      if (/\G(include(?:_str|_bytes)?)\s*!\s*[(\[{]\s*$plain\s*[)\]}]/) {
+      if ($kind eq "include" && /\G(include(?:_str|_bytes)?)\s*!\s*[(\[{]\s*$plain\s*[)\]}]/) {
         print "$ARGV\tplain\t$1\t$2\n";
-        pos = $+[0];
-      } elsif (/\G#\s*\[\s*path\s*=\s*$plain\s*\]/) {
+      } elsif ($kind eq "path" && /\G#\s*\[\s*path\s*=\s*$plain\s*\]/) {
         print "$ARGV\tplain\tpath\t$1\n";
-        pos = $+[0];
       } else {
         (my $show = substr($_, $at, 60)) =~ s/\s+/ /g;
         print "$ARGV\tunreadable\t$show\n";
-        pos = $at + 1;
       }
     }'
 }
@@ -131,6 +148,8 @@ rust_uses() {
 # which a text search cannot follow. An `include_str!` or `include_bytes!` path must be a file in
 # the repository, found from the source file's folder: rustc resolves a path in a macro from
 # where the macro is called, so a path read from the wrong folder almost always names nothing.
+# It misses only a `macro_rules!` whose literal path names a file from where the macro is
+# defined while the same path, from where it is called, names a document: a known limit.
 # A path above the repository, or an absolute one, is refused.
 include_problems() {
   tab=$(printf '\t')
@@ -295,6 +314,28 @@ guard "a path to nothing (711, review)" "not in the repository: crates/x/src/cas
 guard "a path above the repository (711, review)" "climbs above the repository" 'const A: &str = include_str!("../../../../HyperMe/docs/PRD.md");'
 guard "an absolute path (711, review)" "an absolute path" 'const A: &[u8] = include_bytes!("/etc/hosts");'
 guard "include! of a missing Rust file (711, review)" "not in the repository" 'include!("../../y/src/missing.rs");'
+# The second review: a comment, a string or a raw identifier must hide nothing.
+guard "a bare include renamed by a plain use (711, review 2)" "not a plain string: crates/x/src/case.rs: include as inc" 'use include as inc;
+inc!("../../../docs/generated.txt");'
+guard "a block comment before a renamed include (711, review 2)" "not a plain string" 'use core::{/* x */ include as inc};'
+guard "a line comment before a renamed include (711, review 2)" "not a plain string" 'use core::
+// c
+include as inc;'
+guard "a raw identifier in a use (711, review 2)" "not a plain string" 'use core::r#include as inc;'
+guard "a raw identifier in a path attribute (711, review 2)" "not a plain string: crates/x/src/case.rs: .*r#path = " '#[r#path = "../../../docs/m.txt"] mod m;'
+guard "cfg_attr with a bracket in a comment (711, review 2)" "not a plain string" '#[cfg_attr(unix, /* ] */ path = "../../docs/m.txt")] mod m;'
+guard "cfg_attr with a bracket character (711, review 2)" "not a plain string" "#[cfg_attr(feature = \"a\", doc = ']', path = \"../../docs/m.txt\")] mod m;"
+guard "cfg_attr with brackets inside (711, review 2)" "not a plain string" '#[cfg_attr(unix, tool[1], path = "../../docs/m.txt")] mod m;'
+guard "a comment between the hash and the bracket (711, review 2)" "not a plain string" '# /* x */ [path = "../../../docs/snippets/example.rs"] mod m;'
+# Comments, strings and lifetimes that only mention the words pass.
+guard "the words in comments and strings (711, review 2)" "" '// include!("../../../docs/PRD.md") and #[path = "x.txt"]
+/* include_str!("../../../docs/PRD.md") /* nested */ #[path = "y.txt"] */
+const A: &str = "include!(\"../../../docs/PRD.md\")";
+const B: &str = r#"a " include_str!(b) #[path = "z.txt"]"#;
+fn f<'"'"'a>(x: &'"'"'a str) -> char { let _ = x; '"'"'"'"'"' }
+const C: &str = include_str!("../../y/src/page.svelte");'
+guard "a path attribute after a lifetime and a char (711, review 2)" "not a plain string" 'fn f<'"'"'a>(_: &'"'"'a str) -> char { '"'"'['"'"' }
+#[cfg_attr(unix, path = "../../../docs/m.txt")] mod m;'
 
 # The resolver itself.
 [ "$(resolve crates/hyperme-core/tests ../../../docs/config-rollback.md)" = docs/config-rollback.md ] \
@@ -322,15 +363,15 @@ if printf '%s\n' "$plan" | grep -q 'continue-on-error'; then
   failures=$((failures + 1))
 fi
 # The fixture: a documentation-only change, with an expired entry in the list, gives a check that fails.
-work=$(mktemp -d)
-printf '%s\n' "all hyperme-core a::b @someone #1 2026-12-01" > "$work/list"
+qdir="$work/quarantine"
+mkdir "$qdir"
+printf '%s\n' "all hyperme-core a::b @someone #1 2026-12-01" > "$qdir/list"
 if [ "$(printf '%s\n' docs/PRD.md README.md | sh "$classify")" != false ] \
-  || out=$(QUARANTINE_FILE="$work/list" QUARANTINE_TODAY=2026-12-09 sh "$root/scripts/ci-quarantine.sh" check 2>&1) \
+  || out=$(QUARANTINE_FILE="$qdir/list" QUARANTINE_TODAY=2026-12-09 sh "$root/scripts/ci-quarantine.sh" check 2>&1) \
   || ! printf '%s' "$out" | grep -q 'expired on 2026-12-01'; then
   echo "FAIL: 732: a documentation-only change with an expired entry passes" >&2
   failures=$((failures + 1))
 fi
-rm -rf "$work"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed" >&2
