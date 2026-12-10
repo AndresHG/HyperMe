@@ -15,7 +15,8 @@
 //!
 //! `text` is what speech heard, before the dictionary (so heard forms of the name such as
 //! "Háiper" belong here). `selection` is the selected text, when there is one. `tool` is required
-//! for a command and absent otherwise; a question's tool is `answer` or `today`.
+//! for a command and absent otherwise; a question's tool is `answer` or `today`, and words after
+//! the name that hold no command take `just_dictation` (the "didn't understand" card).
 
 use std::path::Path;
 

@@ -579,10 +579,11 @@ fn typed_command(text: &str) -> Command {
 }
 
 /// Text typed in the ask box, worked out through the router as if said after the name (R-23).
-/// A notice is the end of its command, and a failure ends it with its row, as for a voice
-/// command; nothing is written here.
+/// A notice is the end of its command, with its row, as for a voice command; a router that
+/// failed or ran past the deadline leaves no row, since the box asks Chat instead (issue 722).
+/// Nothing is written here.
 pub async fn typed(app: &AppHandle, text: &str) -> Typed {
-    typed_in(app, text, None).await
+    typed_from(app, text, None, TypedIn::Sheet).await
 }
 
 /// [`typed`], from a mail thread in Chat when `in_mail` is given (spec 381 R-23b): the router
@@ -592,33 +593,74 @@ pub async fn typed_in(
     text: &str,
     in_mail: Option<&crate::mail_summary::InMail>,
 ) -> Typed {
-    let from = if in_mail.is_some() {
-        "Typed in a mail chat"
+    let place = if in_mail.is_some() {
+        TypedIn::MailThread
     } else {
-        "Typed in the quick sheet"
+        TypedIn::Sheet
     };
-    typed_from(app, text, in_mail, false, from).await
+    typed_from(app, text, in_mail, place).await
 }
 
 /// [`typed`], from a Chat thread not tied to a mail (issue 644): the router is offered only the
 /// mail command and the tools that leave the words a question (AC-3).
 pub async fn typed_mail(app: &AppHandle, text: &str) -> Typed {
-    typed_from(app, text, None, true, "Typed in Chat").await
+    typed_from(app, text, None, TypedIn::Chat).await
+}
+
+/// Where text was typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypedIn {
+    /// The quick sheet's ask box.
+    Sheet,
+    /// A mail thread's follow-up in Chat.
+    MailThread,
+    /// A Chat thread not tied to a mail (issue 644).
+    Chat,
+}
+
+/// What the caller does with typed text whose router failed or ran past the deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fallback {
+    /// Asks the words in Chat.
+    Chat,
+    /// Shows the failure.
+    Error,
+}
+
+impl TypedIn {
+    /// The step the command's log shows first.
+    fn label(self) -> &'static str {
+        match self {
+            TypedIn::Sheet => "Typed in the quick sheet",
+            TypedIn::MailThread => "Typed in a mail chat",
+            TypedIn::Chat => "Typed in Chat",
+        }
+    }
+
+    /// Typed in Chat (issue 644) or in the quick sheet (issue 722), a failed router leaves the
+    /// words to Chat; a mail thread's follow-up shows the failure.
+    fn fallback(self) -> Fallback {
+        match self {
+            TypedIn::Sheet | TypedIn::Chat => Fallback::Chat,
+            TypedIn::MailThread => Fallback::Error,
+        }
+    }
 }
 
 async fn typed_from(
     app: &AppHandle,
     text: &str,
     in_mail: Option<&crate::mail_summary::InMail>,
-    mail_only: bool,
-    from: &str,
+    place: TypedIn,
 ) -> Typed {
+    // Typed in Chat, the router is offered only the mail command (issue 644).
+    let mail_only = place == TypedIn::Chat;
     let command = typed_command(text);
     let mut said = Said::of(&command);
     // HyperMe's own sheet has the keyboard: Paste as text copies instead of pasting into the
     // app behind it.
     said.pid = None;
-    said.steps.push(from.to_owned());
+    said.steps.push(place.label().to_owned());
     // #617: typed text has no dictation, so its stages run in a trace of their own.
     let root = hyperme_core::trace::typed_command();
     let found = {
@@ -628,7 +670,7 @@ async fn typed_from(
             .await
     };
     let typed = typed_route(found);
-    let (end, outcome, error_kind) = typed_end(&typed, mail_only);
+    let (end, outcome, error_kind) = typed_end(&typed, place.fallback());
     root.record("outcome", outcome);
     if let Some(kind) = error_kind {
         root.record("error_kind", kind);
@@ -641,12 +683,15 @@ async fn typed_from(
 }
 
 /// How typed text's command ends here, if it does (a notice or a failure), with its trace's
-/// outcome and error kind (#617): a card or Chat ends later, elsewhere. Typed in Chat
-/// (`mail_only`, issue 644), a router failure is no command's end: Chat answers the words, so
-/// it leaves no row, and its trace keeps the kind.
-fn typed_end(typed: &Typed, mail_only: bool) -> (Option<End>, &'static str, Option<&'static str>) {
+/// outcome and error kind (#617): a card or Chat ends later, elsewhere. Where Chat answers the
+/// words instead ([`Fallback::Chat`]: typed in Chat, issue 644, or in the quick sheet, issue
+/// 722), a router failure is no command's end: it leaves no row, and its trace keeps the kind.
+fn typed_end(
+    typed: &Typed,
+    fallback: Fallback,
+) -> (Option<End>, &'static str, Option<&'static str>) {
     match typed {
-        Typed::Failed(message) if mail_only => (
+        Typed::Failed(message) if fallback == Fallback::Chat => (
             None,
             "chat",
             Some(if message == TOO_LONG {
@@ -2034,19 +2079,23 @@ mod tests {
         ));
     }
 
-    /// #617 AC-1: typed text that ran past the deadline ends `TooLong` in the command log, and
+    /// #617 AC-1: typed text with no Chat to fall back on (a mail thread's follow-up) that ran
+    /// past the deadline ends `TooLong` in the command log, and
     /// its trace ends `failed` with the error kind `deadline`; a notice or another failure ends
     /// failed, a card or Chat ends nothing here.
     #[test]
     fn typed_text_past_the_deadline_ends_too_long_with_a_deadline_trace() {
-        let late = typed_end(&Typed::Failed(TOO_LONG.into()), false);
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()), Fallback::Error);
         assert_eq!(late, (Some(End::TooLong), "failed", Some("deadline")));
-        let failed = typed_end(&Typed::Failed("Groq: offline".into()), false);
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()), Fallback::Error);
         assert_eq!(failed, (Some(End::Failed), "failed", None));
         let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
-        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), false);
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), Fallback::Error);
         assert_eq!(notice, (Some(End::Failed), "failed", None));
-        assert_eq!(typed_end(&Typed::Chat, false), (None, "chat", None));
+        assert_eq!(
+            typed_end(&Typed::Chat, Fallback::Error),
+            (None, "chat", None)
+        );
     }
 
     /// Issue 644 AC-3 (review of PR 649): typed in Chat, a router that failed or ran past the
@@ -2054,12 +2103,29 @@ mod tests {
     /// `chat` with the error kind. A no-match notice still ends failed.
     #[test]
     fn issue644_a_router_failure_typed_in_chat_leaves_no_command_row() {
-        let late = typed_end(&Typed::Failed(TOO_LONG.into()), true);
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()), Fallback::Chat);
         assert_eq!(late, (None, "chat", Some("deadline")));
-        let failed = typed_end(&Typed::Failed("Groq: offline".into()), true);
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()), Fallback::Chat);
         assert_eq!(failed, (None, "chat", Some("router")));
         let (step, view) = notice_for(Some(&said(None)), "No mail found", "");
-        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), true);
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), Fallback::Chat);
+        assert_eq!(notice, (Some(End::Failed), "failed", None));
+    }
+
+    /// Issue 722, AC-1: typed in the quick sheet after the name, a router that failed or ran
+    /// past the deadline leaves no command row either, since Chat answers the words (as typed
+    /// in Chat, issue 644); its trace keeps the kind. A no-match notice still ends failed.
+    #[test]
+    fn issue722_a_router_failure_typed_in_the_sheet_leaves_no_command_row() {
+        let sheet = TypedIn::Sheet.fallback();
+        assert_eq!(sheet, Fallback::Chat);
+        assert_eq!(TypedIn::MailThread.fallback(), Fallback::Error);
+        let late = typed_end(&Typed::Failed(TOO_LONG.into()), sheet);
+        assert_eq!(late, (None, "chat", Some("deadline")));
+        let failed = typed_end(&Typed::Failed("Groq: offline".into()), sheet);
+        assert_eq!(failed, (None, "chat", Some("router")));
+        let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
+        let notice = typed_end(&Typed::Card(Box::new(step), Some(view)), sheet);
         assert_eq!(notice, (Some(End::Failed), "failed", None));
     }
 

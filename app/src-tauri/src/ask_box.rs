@@ -4,7 +4,8 @@
 //! app in front is never activated. Typed text is a question for Chat, and the router is not
 //! called; only text that starts with the name ("Hyper, …"), checked as dictation checks it, goes
 //! through the voice-command router (#617). A command shows its card from the sheet, with its
-//! usual preview; a question opens or continues a thread on the Chat tab. A dictation while the
+//! usual preview; a question, or words after the name that come to no card, opens or continues
+//! a thread on the Chat tab, without the name (issue 722). A dictation while the
 //! box has the cursor puts its words in the box, and one while a draft's Edit form has it puts them
 //! in the form ([`FieldInserter`], issue 561). Esc in the box, a command's
 //! card or the sheet closing gives the keyboard back to the app that had it.
@@ -140,7 +141,8 @@ pub fn sheet_ask_dictate(app: AppHandle, cancel: bool) -> Result<bool, String> {
 /// continuing `thread` when the page shows one (R-20), and its answer streams as
 /// `chat://progress`. Text that starts with the name goes through the command router with the
 /// name taken off (AC-5): a command shows its card, which closes the sheet and gives the keyboard
-/// back; words the router reads as a question go to Chat as typed.
+/// back. Words that come to no card (a question, no command, a router that failed or ran past
+/// the deadline) are asked in Chat without the name, never shown as an error (issue 722).
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn sheet_ask(
@@ -152,15 +154,31 @@ pub async fn sheet_ask(
     if text.is_empty() {
         return Err("Type a question or a command".to_owned());
     }
-    let command = async |words: String| match crate::voice_commands::typed(&app, &words).await {
-        crate::voice_commands::Typed::Card(step, card) => {
-            crate::runtime::command_from_box(&app, *step, card);
-            Ok(SheetAsked::Card)
-        }
-        crate::voice_commands::Typed::Chat => to_chat(&app, thread, text).await,
-        crate::voice_commands::Typed::Failed(message) => Err(message),
+    let command = async |words: String| {
+        let (step, card) = card_of(crate::voice_commands::typed(&app, &words).await)?;
+        crate::runtime::command_from_box(&app, *step, card);
+        Some(SheetAsked::Card)
     };
-    ask_with(text, command, async || to_chat(&app, thread, text).await).await
+    ask_with(text, command, async |words: String| {
+        to_chat(&app, thread, &words).await
+    })
+    .await
+}
+
+/// The card the router's answer for the box shows, if any: words it reads as a question, and a
+/// router that failed or ran past the deadline, show none, and Chat answers them (issue 722,
+/// AC-1). The failure is in the command's trace (`voice_commands::typed_end`).
+fn card_of(
+    typed: crate::voice_commands::Typed,
+) -> Option<(
+    Box<crate::voice_commands::Step>,
+    Option<crate::pill::CommandView>,
+)> {
+    use crate::voice_commands::Typed;
+    match typed {
+        Typed::Card(step, card) => Some((step, card)),
+        Typed::Chat | Typed::Failed(_) => None,
+    }
 }
 
 /// Asks `text` in Chat, continuing `thread` when given.
@@ -171,19 +189,24 @@ async fn to_chat(app: &AppHandle, thread: Option<i64>, text: &str) -> Result<She
 }
 
 /// Where typed text goes (#617): to `command` with the words after the name when it starts with
-/// the name, by the router's own name check (greetings, any case, the separators after it), else
-/// to `chat`, and the router is not called (AC-4, AC-5). The name's misheard forms are not
-/// looked for: they come from speech, and a dictation into the box has had them turned into the
-/// name already. The name alone, with nothing after it, is a question for Chat.
+/// the name ("Hyper" or "HyperMe", issue 722), by the router's own name check (greetings, any
+/// case, the separators after it), else to `chat` as typed, and the router is not called (AC-4,
+/// AC-5). When `command` shows no card (`None`), the words after the name go to `chat`, once
+/// (issue 722, AC-1, AC-3). The name's misheard forms are not looked for: they come from speech,
+/// and a dictation into the box has had them turned into the name already. The name alone, with
+/// nothing after it, is a question for Chat.
 async fn ask_with(
     text: &str,
-    command: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
-    chat: impl AsyncFnOnce() -> Result<SheetAsked, String>,
+    command: impl AsyncFnOnce(String) -> Option<SheetAsked>,
+    chat: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
 ) -> Result<SheetAsked, String> {
     use hyperme_core::commands::route::{Route, route};
     match route(text, false, false) {
-        Route::Command { text: words } => command(words).await,
-        Route::Dictation | Route::Edit { .. } => chat().await,
+        Route::Command { text: words } => match command(words.clone()).await {
+            Some(card) => Ok(card),
+            None => chat(words).await,
+        },
+        Route::Dictation | Route::Edit { .. } => chat(text.to_owned()).await,
     }
 }
 
@@ -321,33 +344,38 @@ mod tests {
         );
     }
 
-    /// Where a typed ask went in a test: Chat, or the router with these words.
+    /// Where a typed ask went in a test: Chat with these words, or the router with these.
     #[derive(Debug, PartialEq)]
     enum Went {
-        Chat,
+        Chat(String),
         Router(String),
     }
 
-    async fn sent(text: &str) -> Vec<Went> {
+    /// Sends `text` with a fake router that gives `routed` (a card, or `None`: no command, a
+    /// question, a failure or the deadline), and returns where it went and what the page got.
+    async fn sent_to(text: &str, routed: Option<SheetAsked>) -> (Vec<Went>, SheetAsked) {
         let went = Mutex::new(Vec::new());
         let asked = ask_with(
             text,
             async |words| {
                 went.lock().unwrap().push(Went::Router(words));
-                Ok(SheetAsked::Card)
+                routed
             },
-            async || {
-                went.lock().unwrap().push(Went::Chat);
+            async |words| {
+                went.lock().unwrap().push(Went::Chat(words));
                 Ok(SheetAsked::Thread { thread: 1 })
             },
         )
         .await;
-        assert!(asked.is_ok(), "{text:?}");
-        went.into_inner().unwrap()
+        (went.into_inner().unwrap(), asked.expect(text))
     }
 
-    /// #617, AC-4: text that does not start with the name goes straight to Chat, and the router
-    /// is never called, however much it reads like a command.
+    async fn sent(text: &str) -> Vec<Went> {
+        sent_to(text, Some(SheetAsked::Card)).await.0
+    }
+
+    /// #617, AC-4: text that does not start with the name goes straight to Chat as typed, and
+    /// the router is never called, however much it reads like a command.
     #[tokio::test]
     async fn plain_typed_text_goes_to_chat_without_the_router() {
         for text in [
@@ -360,13 +388,15 @@ mod tests {
             "hyperlink this to the doc",
             "Hyper",
             "Hey Hyper.",
+            "HyperMe",
         ] {
-            assert_eq!(sent(text).await, [Went::Chat], "{text:?}");
+            assert_eq!(sent(text).await, [Went::Chat(text.to_owned())], "{text:?}");
         }
     }
 
-    /// #617, AC-5: text that starts with the name, as dictation accepts it (a greeting before it,
-    /// any case, a comma or none), goes to the router with the name taken off.
+    /// #617, AC-5; issue 722, AC-2: text that starts with the name, as dictation accepts it (a
+    /// greeting before it, any case, a comma or none, "Hyper" or "HyperMe"), goes to the router
+    /// with the name taken off, and a command's card is all that happens.
     #[tokio::test]
     async fn typed_text_after_the_name_goes_to_the_router_without_it() {
         for (text, words) in [
@@ -384,6 +414,8 @@ mod tests {
             ("Oye Hyper, apunta leche", "apunta leche"),
             ("Hyper, please add milk", "add milk"),
             ("Hyper, what is on today?", "what is on today?"),
+            ("HyperMe, add milk", "add milk"),
+            ("Hey HyperMe, add milk", "add milk"),
         ] {
             assert_eq!(
                 sent(text).await,
@@ -391,5 +423,35 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    /// Issue 722, AC-1 and AC-3: after the name, words that come to no card (no command, a
+    /// question, a router that failed or ran past the deadline) are asked in Chat once, with the
+    /// name taken off, and the page gets the thread, never an error.
+    #[tokio::test]
+    async fn issue722_words_after_the_name_with_no_card_are_asked_in_chat_without_the_name() {
+        for (text, words) in [
+            ("Hi Hyper, can you explain X?", "can you explain X?"),
+            ("HyperMe, what is on today?", "what is on today?"),
+            ("Hyper: ¿qué tengo hoy?", "¿qué tengo hoy?"),
+        ] {
+            let (went, asked) = sent_to(text, None).await;
+            assert_eq!(
+                went,
+                [Went::Router(words.to_owned()), Went::Chat(words.to_owned())],
+                "{text:?}"
+            );
+            assert_eq!(asked, SheetAsked::Thread { thread: 1 }, "{text:?}");
+        }
+    }
+
+    /// Issue 722, AC-1: a router that failed or ran past the deadline shows no card and no
+    /// error in the box, as words it reads as a question do: Chat answers them.
+    #[test]
+    fn issue722_a_failed_or_late_router_shows_no_card() {
+        use crate::voice_commands::Typed;
+        assert!(card_of(Typed::Failed("Took too long".into())).is_none());
+        assert!(card_of(Typed::Failed("Groq: offline".into())).is_none());
+        assert!(card_of(Typed::Chat).is_none());
     }
 }

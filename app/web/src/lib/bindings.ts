@@ -569,7 +569,8 @@ export const commands = {
 	 *  continuing `thread` when the page shows one (R-20), and its answer streams as
 	 *  `chat://progress`. Text that starts with the name goes through the command router with the
 	 *  name taken off (AC-5): a command shows its card, which closes the sheet and gives the keyboard
-	 *  back; words the router reads as a question go to Chat as typed.
+	 *  back. Words that come to no card (a question, no command, a router that failed or ran past
+	 *  the deadline) are asked in Chat without the name, never shown as an error (issue 722).
 	 */
 	sheetAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SheetAsked>("sheet_ask", { thread, text }, options),
 	/**

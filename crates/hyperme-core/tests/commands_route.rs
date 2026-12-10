@@ -300,3 +300,46 @@ fn the_router_reads_only_the_first_words() {
         assert!(each < Duration::from_millis(10), "{each:?} per call");
     }
 }
+
+/// Issue 722, AC-2 (the owner, 8 December 2026: "Yes, both names"): "HyperMe, …" starts a
+/// command as "Hyper, …" does, spoken (through the dictionary) or typed, with a greeting or not,
+/// in any case; with a selection it is an edit. Words that only start like it stay dictation.
+#[test]
+fn issue722_the_full_name_starts_a_command_too() {
+    let d = with_name();
+    for (said, rest) in [
+        ("HyperMe, add milk", "add milk"),
+        ("hyperme add milk", "add milk"),
+        ("Hey HyperMe, what's on today?", "what's on today?"),
+        ("Oye HyperMe, apunta leche", "apunta leche"),
+        (
+            "HYPERME: create a ticket for this",
+            "create a ticket for this",
+        ),
+    ] {
+        assert_eq!(
+            route(&heard(&d, said), false, false),
+            command(rest),
+            "{said}"
+        );
+        assert_eq!(route(said, false, false), command(rest), "typed {said}");
+    }
+    assert_eq!(
+        route("HyperMe, make this shorter", false, true),
+        Route::Edit {
+            instruction: "make this shorter".to_owned()
+        }
+    );
+    for said in [
+        "HyperMe's settings are open",
+        "I told them HyperMe is our app",
+        "HyperMeter readings are in",
+        "HyperMe",
+    ] {
+        assert_eq!(
+            route(&heard(&d, said), false, false),
+            Route::Dictation,
+            "{said}"
+        );
+    }
+}

@@ -3,7 +3,8 @@
 //!
 //! It runs on the transcript after the dictionary (spec 93), whose default entry turns the
 //! name's misheard forms (listed in [`crate::dictionary::name_term`]) into [`NAME`] (R-4). So
-//! the router only looks for [`NAME`] itself. Removing a heard form on the Dictionary page stops
+//! the router only looks for [`NAME`] itself, and for the program's full name [`FULL_NAME`]
+//! (issue 722: the owner, 8 December 2026, "Yes, both names"). Removing a heard form on the Dictionary page stops
 //! that form routing only for forms the user added; the built-in ones always apply (issue 607).
 //! A pure function that reads at most the first few words: well under 1 ms (R-6).
 
@@ -29,6 +30,11 @@ pub enum Route {
 const GREETINGS: &[&str] = &[
     "hey", "hi", "hello", "ok", "okay", "oh", "eh", "ey", "oye", "hola",
 ];
+
+/// The program's full name, which starts a command as [`NAME`] does, spoken or typed (issue 722,
+/// AC-2). One word only: "Hyper me" heard as two is not the name, since "me" starts many Spanish
+/// commands ("Hyper, me apuntas …").
+pub const FULL_NAME: &str = "HyperMe";
 
 /// How many words the name may come within (R-2).
 const FIRST_WORDS: usize = 3;
@@ -60,16 +66,16 @@ pub fn route(transcript: &str, command_key: bool, selection: bool) -> Route {
     }
 }
 
-/// The text after the name when the name comes in the first [`FIRST_WORDS`] words with only
+/// The text after the name ([`NAME`] or [`FULL_NAME`]) when the name comes in the first [`FIRST_WORDS`] words with only
 /// greetings before it, with any "please" or "por favor" after it and the separators around
 /// them dropped (R-2). `None` when the name is not there (R-3).
 fn after_name(transcript: &str) -> Option<&str> {
-    let name = key(NAME);
+    let names = [key(NAME), key(FULL_NAME)];
     let mut from = 0;
     for _ in 0..FIRST_WORDS {
         let (start, end) = next_word(transcript, from)?;
         let word = key(&transcript[start..end]);
-        if word == name {
+        if names.contains(&word) {
             let end = after_please(transcript, end);
             return Some(
                 transcript[end..]
