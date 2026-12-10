@@ -229,6 +229,8 @@ struct World {
     opens: AtomicU32,
     lists: AtomicU32,
     learns: AtomicU32,
+    /// Jobs spawned so far, by name.
+    spawned: Mutex<HashMap<&'static str, u32>>,
     /// What `watch` was given; told of each change of default and each device that goes away.
     watchers: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
     /// Which of the scenario's changes of default have happened.
@@ -392,6 +394,7 @@ impl ReplayBackend {
                 opens: AtomicU32::new(0),
                 lists: AtomicU32::new(0),
                 learns: AtomicU32::new(0),
+                spawned: Mutex::default(),
                 watchers: Mutex::default(),
                 changed: Mutex::new(vec![false; changes]),
                 reformatted: Mutex::new(vec![false; count]),
@@ -427,6 +430,11 @@ impl ReplayBackend {
 
     pub fn lists(&self) -> u32 {
         self.world.lists.load(Ordering::SeqCst)
+    }
+
+    /// Jobs spawned so far with this name (the policy names its jobs `hyperme-mic-…`).
+    pub fn spawned(&self, name: &str) -> u32 {
+        lock(&self.world.spawned).get(name).copied().unwrap_or(0)
     }
 
     pub fn learns(&self) -> u32 {
@@ -749,7 +757,8 @@ impl InputBackend for ReplayBackend {
         Arc::new(move || world.now())
     }
 
-    fn spawn(&self, _: &'static str, job: Box<dyn FnOnce() + Send>) -> bool {
+    fn spawn(&self, name: &'static str, job: Box<dyn FnOnce() + Send>) -> bool {
+        *lock(&self.world.spawned).entry(name).or_default() += 1;
         lock(&self.world.jobs).push_back(job);
         true
     }
@@ -1507,10 +1516,13 @@ mod tests {
     }
 
     /// #723 AC-2: a working built-in microphone, even in a quiet room, is never left: its noise
-    /// floor is never digital zeros. Pinned on the clip's own quiet room before the first word.
+    /// floor is never digital zeros. The first word comes at 600 ms, so the first 300 ms after
+    /// the start hear only the clip's quiet room (peak 0.01).
     #[test]
     fn a_quiet_room_is_not_taken_for_a_deaf_microphone() {
-        let mut rig = Rig::prepared(macbook_with_headset());
+        let mut scenario = macbook_with_headset();
+        scenario.air = Clip::words(&[(1, 600, 300), (2, 1_000, 300)]);
+        let mut rig = Rig::prepared(scenario);
         for _ in 0..3 {
             assert_eq!(recorded_from(&mut rig).1, vec![0]);
         }
@@ -1633,12 +1645,20 @@ mod tests {
         let mut rig = Rig::prepared(scenario);
         rig.dictate();
         rig.backend.advance(Duration::from_millis(100));
-        let lists = rig.backend.lists();
+        let (lists, jobs) = (
+            rig.backend.lists(),
+            rig.backend.spawned("hyperme-mic-learn"),
+        );
         rig.backend.advance(Duration::from_secs(1));
         assert_eq!(
             rig.backend.lists() - lists,
             1,
             "one device list per notification"
+        );
+        assert_eq!(
+            rig.backend.spawned("hyperme-mic-learn") - jobs,
+            1,
+            "one learning job per notification"
         );
         assert_eq!(recorded_from(&mut rig).1, vec![0]);
     }
