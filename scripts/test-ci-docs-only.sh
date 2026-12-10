@@ -52,6 +52,11 @@ expect true "a folder named docs inside code" app/docs/page.md
 expect true "a Markdown-like name" README.md.sh
 expect true "a path git quoted" '"docs/caf\303\251.md"'
 expect true "a document a test compiles in" docs/config-rollback.md
+# Issue 711, AC-3: Rust is code wherever it sits, so `include!` and `#[path]` cannot reach a
+# Rust file that the rule reads as documentation.
+expect true "Rust under docs (711, AC-3)" docs/snippets/example.rs
+expect true "Rust under specs (711, AC-3)" specs/27-voice-commands/router.rs
+expect true "Rust under .claude (711, AC-3)" .claude/x.rs
 
 # AC-2: nothing to read is not proof of documentation.
 got=$(: | sh "$classify")
@@ -62,9 +67,9 @@ got=$(printf '\n\n' | sh "$classify")
 got=$(printf 'docs/PRD.md\nCargo.toml' | sh "$classify")
 [ "$got" = true ] || { echo "FAIL: no final newline: expected true, got $got" >&2; failures=$((failures + 1)); }
 
-# AC-3: every file a Rust source compiles in (include_str!, include_bytes!) must count as code,
-# or a change to it would skip the test that reads it. The path is resolved from the source
-# file's folder, as rustc does. Not covered: a test that opens a document when it runs
+# AC-3: every file a Rust source compiles in (include_str!, include_bytes!, include!) must count
+# as code, or a change to it would skip the test that reads it. The path is resolved from the
+# source file's folder, as rustc does. Not covered: a test that opens a document when it runs
 # (std::fs, Node's readFileSync). None does today; one that starts to must list the document in
 # scripts/ci-docs-only.sh.
 resolve() {
@@ -83,42 +88,69 @@ resolve() {
   printf '%s\n' "$out"
 }
 
-# included_paths: reads Rust file names (ended by NUL, relative to the current folder) and prints
-# `file<TAB>path` for every include_str! and include_bytes! whose path is a plain string, on the
-# macro's line or on the next (rustfmt wraps a long path).
-included_paths() {
+# rust_uses: reads Rust file names (ended by NUL, relative to the current folder) and prints one
+# line for each place that can pull a file into the build:
+#
+#   file<TAB>plain<TAB>kind<TAB>path   the shape this check can read, its kind and its path
+#   file<TAB>unreadable<TAB>text       anything else
+#
+# It fails safe (issue 711). A broad search finds every `include!`, `include_str` and
+# `include_bytes` (with or without `!`, any spacing, any bracket; a `use` that renames one too)
+# and every `path` attribute, `cfg_attr` included. Each must be the narrow shape: the macro, `!`,
+# a bracket, a plain string, the closing bracket (spaces allowed between them); or
+# `#[path = "plain"]`. A plain string has no `\` and no line break, which could change where it
+# points (issue 711, AC-2). Anything else is unreadable and fails, rather than this check
+# learning every shape Rust allows. `kind` is `include`, `include_str`, `include_bytes` or
+# `path`.
+rust_uses() {
   # shellcheck disable=SC2016  # the dollar signs are Perl's
-  xargs -0 perl -0777 -ne 'while (/include_(?:str|bytes)!\(\s*"([^"]+)"/g) { print "$ARGV\t$1\n" }'
-}
-
-# unreadable_paths: the same input; prints `file: text` for every use whose path is not a plain
-# string (concat!, env!, a raw string). Such a path would pass unseen, so it fails until this
-# check learns to read it. `\s*+` keeps the white space it matched: a plain `\s*` gives it back,
-# and the look-ahead then sees a wrapped path's line break instead of its quote (issue 709).
-unreadable_paths() {
-  # shellcheck disable=SC2016
-  xargs -0 perl -0777 -ne \
-    'while (/include_(?:str|bytes)!\(\s*+(?!")(.{0,60})/gs) { ($a = $1) =~ s/\s+/ /g; print "$ARGV: $a\n" }'
+  xargs -0 perl -0777 -ne '
+    my $plain = qr/"([^"\\\n]*)"/;
+    while (/\binclude(?:_str|_bytes)?\b(?=\s*!)|\binclude_(?:str|bytes)\b|#\s*!?\s*\[\s*(?:path\b|cfg_attr\b[^\]]*\bpath\b)/g) {
+      my $at = $-[0];
+      pos = $at;
+      if (/\G(include(?:_str|_bytes)?)\s*!\s*[(\[{]\s*$plain\s*[)\]}]/) {
+        print "$ARGV\tplain\t$1\t$2\n";
+        pos = $+[0];
+      } elsif (/\G#\s*\[\s*path\s*=\s*$plain\s*\]/) {
+        print "$ARGV\tplain\tpath\t$1\n";
+        pos = $+[0];
+      } else {
+        (my $show = substr($_, $at, 60)) =~ s/\s+/ /g;
+        print "$ARGV\tunreadable\t$show\n";
+        pos = $at + 1;
+      }
+    }'
 }
 
 # include_problems: the same input; prints one line for each use that is unreadable or that
 # compiles in a file scripts/ci-docs-only.sh reads as documentation. Nothing printed is a pass.
+# A `#[path]` must name a `.rs` file, which the rule reads as code wherever it is: its folder
+# changes inside an inline `mod {}` block, which a text search cannot follow.
 include_problems() {
-  list=$(mktemp)
-  cat > "$list"
-  unreadable_paths < "$list" | sed 's/^/not a plain string: /'
   tab=$(printf '\t')
-  included_paths < "$list" | while IFS="$tab" read -r source relative; do
+  rust_uses | while IFS="$tab" read -r source how kind relative; do
+    if [ "$how" != plain ]; then
+      echo "not a plain string: $source: $kind${relative:+ $relative}"
+      continue
+    fi
+    case "$kind" in
+      path)
+        case "$relative" in
+          *.rs) ;;
+          *) echo "not a plain string: $source: #[path] names $relative, not a .rs file" ;;
+        esac
+        continue ;;
+    esac
     path=$(resolve "$(dirname "$source")" "$relative")
     if [ "$(printf '%s\n' "$path" | sh "$classify")" != true ]; then
       echo "documentation compiled in: $source compiles in $path"
     fi
   done
-  rm -f "$list"
 }
 
 # The repository's own sources.
-[ -n "$(cd "$root" && git ls-files -z '*.rs' | included_paths)" ] \
+[ -n "$(cd "$root" && git ls-files -z '*.rs' | rust_uses | grep "$(printf '\tplain\tinclude_str\t')")" ] \
   || { echo "FAIL: found no include_str! in the tree; the check is broken" >&2; failures=$((failures + 1)); }
 problems=$(cd "$root" && git ls-files -z '*.rs' | include_problems)
 if [ -n "$problems" ]; then
@@ -164,7 +196,7 @@ guard "a wrapped plain path, bytes, deeper indent (709, AC-1)" "" 'fn f() {
             "../../y/fixtures/long_name.bin"
         );
 }'
-guard "a wrapped concat! (709, AC-2)" "not a plain string: crates/x/src/case.rs: concat!" 'const A: &str = include_str!(
+guard "a wrapped concat! (709, AC-2)" "not a plain string: crates/x/src/case.rs: include_str!( concat!" 'const A: &str = include_str!(
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/PRD.md")
 );'
 guard "a wrapped raw string (709, AC-2)" "not a plain string" 'const A: &str = include_str!(
@@ -185,6 +217,48 @@ guard "two uses, the second one bad" "documentation compiled in" 'const A: &str 
 const B: &str = include_str!(
     "../../../README.md"
 );'
+
+# Issue 711, AC-1: the other shapes of the same macro, resolved like the plain one.
+guard "braces, at a document (711, AC-1)" "documentation compiled in: crates/x/src/case.rs compiles in docs/PRD.md" 'const A: &str = include_str!{"../../../docs/PRD.md"};'
+guard "square brackets, at a document (711, AC-1)" "documentation compiled in" 'const A: &str = include_str!["../../../docs/PRD.md"];'
+guard "a space before the bracket, at a document (711, AC-1)" "documentation compiled in" 'const A: &str = include_str! ("../../../docs/PRD.md");'
+guard "a space before the bang, at a document (711, AC-1)" "documentation compiled in" 'const A: &[u8] = include_bytes !("../../../docs/PRD.md");'
+guard "std:: before the name, at a document (711, AC-1)" "documentation compiled in" 'const A: &str = std::include_str!("../../../docs/PRD.md");'
+guard "core:: and a wrapped path, at a document (711, AC-1)" "documentation compiled in" 'const A: &[u8] = ::core::include_bytes! {
+    "../../../specs/27-voice-commands/spec.md"
+};'
+guard "braces, at code (711, AC-1)" "" 'const A: &str = include_str!{"../../y/src/page.svelte"};'
+guard "square brackets, at code (711, AC-1)" "" 'const A: &str = include_str!["../../y/src/page.svelte"];'
+guard "spaces around the bang, at code (711, AC-1)" "" 'const A: &str = include_str ! ("../../y/src/page.svelte");'
+# Fails safe: a shape the guard cannot read fails, whatever it points at.
+guard "a renamed use (711, AC-1)" "not a plain string: crates/x/src/case.rs: include_str as" 'use std::include_str as inc;
+const A: &str = inc!("../../../docs/PRD.md");'
+# shellcheck disable=SC2016  # Rust source, not shell
+guard "a macro that wraps it (711, AC-1)" "not a plain string" 'macro_rules! doc { ($p:literal) => { include_str!($p) }; }
+const A: &str = doc!("../../../docs/PRD.md");'
+guard "a comment inside the brackets (711, AC-1)" "not a plain string" 'const A: &str = include_str!(/* the page */ "../../y/src/page.svelte");'
+guard "a bracket left open (711, AC-1)" "not a plain string" 'const A: &str = include_str!("../../y/src/page.svelte" ;'
+# Issue 711, AC-2: an escape or a line break in the path could hide where it points.
+guard "an escaped dot (711, AC-2)" "not a plain string" 'const A: &str = include_str!("../../\x2e./docs/PRD.md");'
+guard "a line continuation (711, AC-2)" "not a plain string: crates/x/src/case.rs: include_str!(" 'const A: &str = include_str!("../../../\
+    docs/PRD.md");'
+guard "a line break inside the string (711, AC-2)" "not a plain string: crates/x/src/case.rs: include_str!(" 'const A: &str = include_str!("../../../docs/
+PRD.md");'
+guard "an escaped quote (711, AC-2)" "not a plain string" 'const A: &str = include_str!("../../y/a\"b.txt");'
+# Issue 711, AC-3: include! is resolved like include_str!; #[path] must name Rust.
+guard "include! at a document (711, AC-3)" "documentation compiled in: crates/x/src/case.rs compiles in docs/generated.txt" 'include!("../../../docs/generated.txt");'
+guard "include! at Rust under docs (711, AC-3)" "" 'include!("../../../docs/snippets/example.rs");'
+guard "include! at code (711, AC-3)" "" 'include!("../../y/src/generated.rs");'
+guard "include! of generated code, unreadable (711, AC-3)" "not a plain string" 'include!(concat!(env!("OUT_DIR"), "/x.rs"));'
+guard "include! with a space (711, AC-3)" "documentation compiled in" 'include! ("../../../specs/x/table.txt");'
+guard "#[path] at Rust under docs (711, AC-3)" "" '#[path = "../../../docs/snippets/example.rs"]
+mod example;'
+guard "#[path] at Rust in the crate (711, AC-3)" "" '#[path = "unix/mod.rs"] mod imp;'
+guard "#[path] at a file that is not Rust (711, AC-3)" "not a plain string" '#[path = "../../../docs/module.txt"]
+mod example;'
+guard "#[path] in cfg_attr (711, AC-3)" "not a plain string" '#[cfg_attr(unix, path = "../../../docs/snippets/example.rs")]
+mod example;'
+guard "#[path] with an escape (711, AC-3)" "not a plain string" '#[path = "..\x2f../docs/m.rs"] mod m;'
 
 # The resolver itself.
 [ "$(resolve crates/hyperme-core/tests ../../../docs/config-rollback.md)" = docs/config-rollback.md ] \
