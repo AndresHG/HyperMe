@@ -41,6 +41,8 @@ pub struct Device {
     pub zeros_after_play: Duration,
     /// The first this many calls to `play` fail.
     pub play_fails: u32,
+    /// Time a failing `play` takes before it returns its error.
+    pub play_fail_takes: Duration,
     /// The first this many calls to `open` fail.
     pub open_fails: u32,
     /// No callbacks in these stretches (start, length from key-down); that air is lost.
@@ -99,6 +101,7 @@ impl Device {
             silent_after_play: Duration::ZERO,
             zeros_after_play: Duration::ZERO,
             play_fails: 0,
+            play_fail_takes: Duration::ZERO,
             open_fails: 0,
             gaps: Vec::new(),
             gone_at: None,
@@ -779,6 +782,7 @@ impl InputStream for ReplayStream {
             let mut fails = lock(&world.play_fails);
             if fails[self.slot.device] > 0 {
                 fails[self.slot.device] -= 1;
+                world.spend(input.play_fail_takes);
                 return Err("the device did not start".into());
             }
         }
@@ -1731,7 +1735,7 @@ mod tests {
             let mut rig = if prepared {
                 Rig::prepared(scenario)
             } else {
-                // Kinds learnt and the watch on, as after launch, but no stream built yet.
+                // Kinds learnt, as after launch, but no stream built yet.
                 let rig = Rig::new(scenario);
                 for i in 0..2 {
                     rig.backend.learn(&ReplayDevice(i));
@@ -1785,5 +1789,74 @@ mod tests {
         // It opens at 8 s: the Mac's own microphone is tried again.
         rig.backend.advance(Duration::from_secs(2));
         assert_eq!(recorded_from(&mut rig).1, vec![0, 1]);
+    }
+
+    /// Review 1 of PR 824: the Mac's own microphone, kept from launch, fails to start; by the
+    /// time it has failed the lid has closed, so the rebuild lands on the headset. The headset is
+    /// not a redirect, so it is not listened to for silence: its own zeros at the start must not
+    /// send the dictation to a second headset stream (#723 AC-2).
+    #[test]
+    fn a_rebuild_onto_the_headset_is_not_listened_to() {
+        let mut scenario = macbook_with_headset();
+        scenario.air = long_clip();
+        scenario.inputs[0].play_fails = 1;
+        scenario.inputs[0].play_fail_takes = Duration::from_millis(200);
+        scenario.lid_changes = vec![(Duration::from_millis(100), true)];
+        let mut rig = Rig::prepared(scenario);
+        let opens = rig.backend.opens();
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, vec![1]);
+        assert_eq!(
+            rig.backend.spawned("hyperme-mic-deaf"),
+            0,
+            "the headset was listened to"
+        );
+        assert_eq!(
+            rig.backend.opens(),
+            opens + 1,
+            "the headset was opened twice"
+        );
+        let last = ms(heard_for(&dictation.pcm, RATE, 5));
+        assert!(last.abs_diff(300) <= 10, "word 5 {last} ms");
+    }
+
+    /// #723 AC-3, its second half (review 2 of PR 824): the headset goes away mid-dictation with
+    /// the lid read closed, and the closed lid's microphone is the only input left. The rescue
+    /// takes it rather than nothing: a lid read that is wrong (unknown counts as closed) must
+    /// not cost the rest of the dictation.
+    #[test]
+    fn a_rescue_with_only_the_closed_lids_microphone_left_takes_it() {
+        let mut headset = Device::measured_headset();
+        headset.gone_at = Some(Duration::from_millis(1_400));
+        headset.listed_after_gone = Duration::from_millis(500);
+        let mut scenario = Scenario::new(long_clip(), vec![Device::built_in(), headset]);
+        scenario.default = 1;
+        scenario.lid_closed = true;
+        let mut rig = Rig::prepared(scenario);
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, vec![1, 0]);
+        let last = ms(heard_for(&dictation.pcm, RATE, 5));
+        assert!(last.abs_diff(300) <= 10, "word 5 {last} ms");
+    }
+
+    /// #723 AC-4, its "or deaf" leg: the Mac's own microphone hears nothing and a display has
+    /// one: the dictation moves to the display, on time, not to the headset.
+    #[test]
+    fn a_deaf_built_in_microphone_gives_way_to_the_display() {
+        let display = Device {
+            name: "display".into(),
+            kind: InputKind::Display,
+            ..Device::built_in()
+        };
+        let mut scenario = macbook_with_headset();
+        scenario.air = long_clip();
+        scenario.inputs[0] = deaf_built_in();
+        scenario.inputs.push(display);
+        let mut rig = Rig::prepared(scenario);
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, vec![0, 2]);
+        let words: Vec<usize> = heard(&dictation.pcm, RATE).iter().map(|h| h.word).collect();
+        assert_eq!(words, vec![2, 3, 4, 5]);
+        assert_eq!(recorded_from(&mut rig).1, vec![2]);
     }
 }

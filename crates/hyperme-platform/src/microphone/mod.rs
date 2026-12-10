@@ -509,10 +509,12 @@ impl<B: InputBackend> Core<B> {
             else {
                 return;
             };
-            let Some(id) = built.id.clone() else { return };
             // Device names are not dictation content, so they are safe to log.
             tracing::warn!("microphone: {} hears nothing; leaving it", built.name);
-            *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, lid));
+            // Without an id it cannot be remembered, but this dictation still leaves it.
+            if let Some(id) = built.id.clone() {
+                *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, lid));
+            }
         }
         shared.broken.store(true, Ordering::SeqCst);
         self.rescue(shared, false);
@@ -551,8 +553,11 @@ impl<B: InputBackend> Core<B> {
                 Ok(built) => {
                     // Device names are not dictation content, so they are safe to log.
                     tracing::warn!("microphone: {old} stopped; recording from {}", built.name);
-                    self.last_used.set(built.name.clone());
+                    let name = built.name.clone();
                     state.stream = Some(built);
+                    // Outside the lock: the report may tell Settings (review 2 of PR 824).
+                    drop(state);
+                    self.last_used.set(name);
                     return;
                 }
                 Err(e) => {
@@ -760,10 +765,19 @@ impl<B: InputBackend> Microphone for Capture<B> {
             built.shared.reset.store(true, Ordering::SeqCst);
         }
         let playing = (core.clock)();
+        // A rebuild makes its own choice: only a redirect is listened to for silence, never the
+        // headset a rebuild may land on (review 1 of PR 824).
+        let mut rebuilt_redirect = None;
         let mut result = play_or_rebuild(&mut state.stream, fresh, || {
             core.choose(&preferred, None, None)
-                .and_then(|(device, _)| core.build(&device))
+                .and_then(|(device, redirect)| {
+                    rebuilt_redirect = Some(redirect);
+                    core.build(&device)
+                })
         });
+        if let Some(redirect) = rebuilt_redirect {
+            redirected = redirect;
+        }
         if let (Err(e), true) = (&result, redirected) {
             tracing::warn!("microphone: the Mac's own did not start: {}", e.message);
             redirected = false;

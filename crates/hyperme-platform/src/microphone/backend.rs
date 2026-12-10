@@ -86,7 +86,7 @@ pub trait InputBackend: Send + Sync + 'static {
         F: FnOnce(Format) -> OnAudio;
 
     /// Whether the lid is closed (#645): a closed lid's microphone may still be listed but hears
-    /// nothing. False on a Mac without a lid, and where the system cannot say.
+    /// nothing. False on a Mac without a lid; true where the system cannot say (#723 AC-1).
     fn lid_closed(&self) -> bool;
     /// Calls `changed` whenever the system's inputs or its default input change, with no
     /// polling, for as long as the backend lives (#645, AC-7). It may be called on the system's
