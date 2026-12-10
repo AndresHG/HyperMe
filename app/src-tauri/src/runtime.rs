@@ -702,6 +702,30 @@ fn panel_with_moved(
     }
 }
 
+/// What a status does to the panel (#723, #832): the pill's change, with the dictation's move
+/// told once; the sheet's line when the sheet stays; and the card's waiting message, set when a
+/// card stays. Everything the status loop assigns from a status, without the app around it, so a
+/// test runs it.
+fn close_panel(
+    status: &Status,
+    kind: Option<&str>,
+    boxed: bool,
+    hyper_shown: bool,
+    last: &hyperme_platform::microphone::LastUsed,
+    card_message: &mut Option<pill::View>,
+) -> (Change, Option<String>) {
+    let (change, moved) = panel_with_moved(
+        status,
+        pill::dictation_panel(status, kind, hyper_shown),
+        last,
+    );
+    let (line, message) = kept_words(kind, &change, moved, status, boxed, hyper_shown);
+    if let Some(message) = message {
+        *card_message = Some(message);
+    }
+    (change, line)
+}
+
 /// Q-1 (owner, "Keep it open"): when the sheet or a card stays on the panel (`Keep`), the message
 /// of a state with words goes under the sheet's ask box, or waits for the card to close; so does
 /// a move's line (#832), in place of the plain message. Returns the sheet's line and the card's
@@ -1139,22 +1163,15 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             let target = idle_box.unwrap_or(shared.dictation_target);
             let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
-            let (change, moved) = panel_with_moved(
+            let shared = &mut *shared;
+            let (change, line) = close_panel(
                 &status,
-                pill::dictation_panel(&status, kind, hyper_shown),
-                &shared.last_microphone,
-            );
-            let (line, message) = kept_words(
                 kind,
-                &change,
-                moved,
-                &status,
                 target == Target::AskBox,
                 hyper_shown,
+                &shared.last_microphone,
+                &mut shared.card_message,
             );
-            if let Some(message) = message {
-                shared.card_message = Some(message);
-            }
             // Issue 561: the sheet or card stays, so the keys it holds let go at Recording: Esc
             // reaches only the engine and cancels the dictation, and a ↵ typed in the user's app
             // afterwards never acts on the card (spec 27 R-13). Clicks still work.
@@ -4341,6 +4358,46 @@ mod tests {
         }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
+    }
+
+    /// #723, #832: a dictation that moved closes with the sheet or a card on the panel: the
+    /// move's line reaches the sheet's line, or the card's waiting message, through everything
+    /// the status loop assigns (the coordinator's verification, round 7).
+    #[test]
+    fn a_move_closing_under_a_kept_sheet_or_card_is_told_there() {
+        use hyperme_core::microphones::{Moved, Silent};
+        use hyperme_platform::microphone::LastUsed;
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let moved = || {
+            let last = LastUsed::default();
+            last.tell_moved(Moved {
+                from: Silent::Mac,
+                to: "headset".into(),
+                skipped: false,
+            });
+            last
+        };
+        let words = "Mac mic silent · used headset";
+        let last = moved();
+        let mut card_message = None;
+        let (change, line) = close_panel(
+            &done,
+            Some(crate::sheet_panel::KIND),
+            false,
+            true,
+            &last,
+            &mut card_message,
+        );
+        assert_eq!((change, line.as_deref()), (Change::Keep, Some(words)));
+        assert_eq!(card_message, None);
+        let last = moved();
+        let (change, line) =
+            close_panel(&done, Some("card"), false, true, &last, &mut card_message);
+        assert_eq!((change, line), (Change::Keep, None));
+        assert_eq!(card_message.map(|view| view.label).as_deref(), Some(words));
     }
 
     /// #723, #832: with the sheet or a card kept on the panel, a move's line takes the place of
