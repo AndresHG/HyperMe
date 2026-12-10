@@ -47,8 +47,42 @@ impl fmt::Display for ActionError {
 
 impl std::error::Error for ActionError {}
 
+/// Asks the settings as they are now whether an outside write may still go (issue 639): `Err`
+/// with the words why not (the account or its switch turned off since the card). Every write
+/// asks it right before its call, and again when the server's approval card is answered, so a
+/// switch turned off while a card or Gmail's approval is open sends nothing.
+pub type StillAllowed = std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// An approver that asks [`StillAllowed`] once the user has chosen: switched off meanwhile, the
+/// choice is not sent (the server gets no approval and makes nothing), and why is kept.
+struct Rechecked {
+    inner: std::sync::Arc<dyn hyperme_core::approval::Approver>,
+    still: StillAllowed,
+    refused: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl hyperme_core::approval::Approver for Rechecked {
+    fn answer(
+        &self,
+        ask: hyperme_core::approval::ApprovalAsk,
+    ) -> hyperme_core::approval::ApprovalFuture<'_> {
+        use hyperme_core::approval::Approval;
+        Box::pin(async move {
+            let answer = self.inner.answer(ask).await;
+            if matches!(answer, Approval::Choice(_))
+                && let Err(why) = (self.still)()
+            {
+                *self.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
+                return Approval::NoAnswer;
+            }
+            answer
+        })
+    }
+}
+
 /// Runs `tool` with `args` on `server` for `account`: a read tool at once; an "ask before"
-/// tool only after Enter on its preview, and nothing at all after Esc (`Ok(None)`).
+/// tool only after Enter on its preview, and nothing at all after Esc (`Ok(None)`); `still`
+/// asked right before the call (issue 639).
 pub async fn run_action<C: Confirmer + Sync>(
     server: &RemoteServer,
     connector: &Connector,
@@ -56,6 +90,7 @@ pub async fn run_action<C: Confirmer + Sync>(
     tool: &str,
     args: Value,
     confirmer: &C,
+    still: StillAllowed,
 ) -> Result<Option<CallToolResult>, ActionError> {
     let gate = actions::gate(connector, account, tool).map_err(ActionError::Refused)?;
     if gate == Gate::Confirm {
@@ -64,6 +99,7 @@ pub async fn run_action<C: Confirmer + Sync>(
             return Ok(None);
         }
     }
+    still().map_err(ActionError::Refused)?;
     let arguments = match args {
         Value::Object(map) => Some(map),
         Value::Null => None,
@@ -97,8 +133,9 @@ pub async fn run_ticket<C: Confirmer + Sync>(
     server: &RemoteServer,
     plan: &hyperme_core::commands::ticket::TicketPlan,
     confirmer: &C,
+    still: StillAllowed,
 ) -> Result<TicketEnd, ActionError> {
-    run_ticket_within(server, plan, confirmer, WRITE_LIMIT).await
+    run_ticket_within(server, plan, confirmer, WRITE_LIMIT, still).await
 }
 
 /// How long a ticket's write may take after ↵ before the card says so.
@@ -121,6 +158,8 @@ struct Limit {
     /// not count (spec 381 R-20). `None`: nobody answers (a ticket), and the limit runs straight.
     approver: Option<std::sync::Arc<dyn hyperme_core::approval::Approver>>,
     timed_out: String,
+    /// The settings as they are now, asked before the call and at an approval (issue 639).
+    still: StillAllowed,
 }
 
 /// What the card says when the server answers the write with an error.
@@ -161,9 +200,16 @@ async fn write_after_enter<C: Confirmer + Sync>(
             "{tool}: the arguments must be an object"
         )));
     };
+    // The card may have waited: the settings now, right before anything leaves (issue 639).
+    (limit.still)().map_err(ActionError::Refused)?;
     let cards = hyperme_core::approval::OpenCards::default();
+    let refused = std::sync::Arc::new(std::sync::Mutex::new(None));
     let approver = match limit.approver {
-        Some(approver) => cards.approver(approver),
+        Some(inner) => cards.approver(std::sync::Arc::new(Rechecked {
+            inner,
+            still: limit.still.clone(),
+            refused: refused.clone(),
+        })),
         None => std::sync::Arc::new(hyperme_core::approval::Unattended),
     };
     let allowlist = [tool.to_owned()];
@@ -171,7 +217,13 @@ async fn write_after_enter<C: Confirmer + Sync>(
     let result = hyperme_core::approval::within(limit.time, &cards, call)
         .await
         .ok_or(ActionError::TimedOut(limit.timed_out))?
-        .map_err(ActionError::Connector)?;
+        .map_err(|error| {
+            // An approval held back because the switch went off: say that, not "needs approval".
+            match refused.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                Some(why) => ActionError::Refused(why),
+                None => ActionError::Connector(error),
+            }
+        })?;
     let answer = serde_json::to_value(&result).unwrap_or_default();
     if answer["isError"] == Value::Bool(true) {
         let words = match on_refusal {
@@ -194,6 +246,7 @@ pub async fn run_ticket_within<C: Confirmer + Sync>(
     plan: &hyperme_core::commands::ticket::TicketPlan,
     confirmer: &C,
     limit: std::time::Duration,
+    still: StillAllowed,
 ) -> Result<TicketEnd, ActionError> {
     let timed_out = format!(
         "No answer in {} s; check {} before you ask again: it may have been made",
@@ -211,6 +264,7 @@ pub async fn run_ticket_within<C: Confirmer + Sync>(
             time: limit,
             approver: None,
             timed_out,
+            still,
         },
         OnRefusal::ServerWords("the server refused the ticket"),
     )
@@ -258,6 +312,7 @@ pub async fn run_draft<C: Confirmer + Sync>(
     confirmer: &C,
     approver: std::sync::Arc<dyn hyperme_core::approval::Approver>,
     limit: std::time::Duration,
+    still: StillAllowed,
 ) -> Result<DraftEnd, ActionError> {
     use hyperme_core::mail::draft::CREATE_DRAFT;
     actions::gate(connector, account, CREATE_DRAFT).map_err(ActionError::Refused)?;
@@ -278,6 +333,7 @@ pub async fn run_draft<C: Confirmer + Sync>(
             time: limit,
             approver: Some(approver),
             timed_out: DRAFT_MAY_HAVE_SAVED.to_owned(),
+            still,
         },
         // Never the server's words: they may quote the draft (spec 381 R-30).
         OnRefusal::Fixed("Gmail refused the draft; nothing was saved"),
@@ -324,6 +380,7 @@ pub async fn run_event<C: Confirmer + Sync>(
     plan: &hyperme_core::commands::event::EventPlan,
     confirmer: &C,
     limit: std::time::Duration,
+    still: StillAllowed,
 ) -> Result<EventEnd, ActionError> {
     if actions::gate(connector, account, &plan.tool).map_err(ActionError::Refused)? != Gate::Confirm
     {
@@ -353,6 +410,7 @@ pub async fn run_event<C: Confirmer + Sync>(
             time: limit,
             approver: None,
             timed_out: EVENT_MAY_HAVE_BEEN_ADDED.to_owned(),
+            still,
         },
         // Never the server's words: they may quote the event.
         OnRefusal::Fixed("Google refused the event; nothing was added"),

@@ -19,7 +19,7 @@ use hyperme_core::mail::draft::{self, ReplyFields};
 use hyperme_core::registry::{Registry, ToolLists};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_providers::actions::{
-    ActionError, Confirmer, DRAFT_MAY_HAVE_SAVED, Decision, DraftEnd, run_draft,
+    ActionError, Confirmer, DRAFT_MAY_HAVE_SAVED, Decision, DraftEnd, StillAllowed, run_draft,
 };
 use hyperme_providers::mcp::{AccountAuth, RemoteServer};
 use serde_json::{Value, json};
@@ -106,6 +106,27 @@ async fn run(
     approver: Arc<dyn Approver>,
     limit: Duration,
 ) -> Result<DraftEnd, ActionError> {
+    run_checked(
+        server,
+        registry,
+        to,
+        card,
+        approver,
+        limit,
+        Arc::new(|| Ok(())),
+    )
+    .await
+}
+
+async fn run_checked(
+    server: &RemoteServer,
+    registry: &Registry,
+    to: &[&str],
+    card: &Card,
+    approver: Arc<dyn Approver>,
+    limit: Duration,
+    still: StillAllowed,
+) -> Result<DraftEnd, ActionError> {
     run_draft(
         server,
         registry.get("google").unwrap(),
@@ -114,6 +135,7 @@ async fn run(
         card,
         approver,
         limit,
+        still,
     )
     .await
 }
@@ -386,4 +408,85 @@ async fn ac17a_a_timeout_after_enter_says_to_check_gmail() {
     .unwrap_err();
     assert!(matches!(error, ActionError::TimedOut(_)), "{error:?}");
     assert_eq!(error.to_string(), DRAFT_MAY_HAVE_SAVED);
+}
+
+/// Drafts off for the account, as the app's settings answer it.
+fn drafts_off(off: &Arc<std::sync::atomic::AtomicBool>) -> StillAllowed {
+    let off = off.clone();
+    Arc::new(move || {
+        if off.load(std::sync::atomic::Ordering::SeqCst) {
+            Err("Drafts are off for personal: nothing was saved".to_owned())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// Issue 639 (verifier of PR 822): drafts switched off after ↵ and before the write goes: no
+/// call reaches Gmail's server, and the card says why.
+#[tokio::test]
+async fn issue639_drafts_off_before_the_write_sends_nothing() {
+    let (mcp, server) = world().await;
+    let off = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let error = run_checked(
+        &server,
+        &registry(None),
+        &["alex@example.test"],
+        &card(Decision::Enter),
+        Arc::new(Unattended),
+        Duration::from_secs(5),
+        drafts_off(&off),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, ActionError::Refused(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Drafts are off for personal: nothing was saved"
+    );
+    assert!(mcp.tool_calls().is_empty(), "no call reached the server");
+}
+
+/// The user switches drafts off while Gmail's approval card is open, then allows once.
+struct SwitchesOffThenAllows(Arc<std::sync::atomic::AtomicBool>);
+
+impl Approver for SwitchesOffThenAllows {
+    fn answer(&self, _ask: ApprovalAsk) -> ApprovalFuture<'_> {
+        Box::pin(async move {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            Approval::Choice("ALLOW_ONCE".to_owned())
+        })
+    }
+}
+
+/// Issue 639 (verifier of PR 822): Save pressed, Gmail's approval pending, drafts switched off
+/// in Settings, approval given: the approval is never sent, so Gmail creates no draft (only the
+/// first call, which asked, reached it), and the card says why.
+#[tokio::test]
+async fn issue639_drafts_off_while_gmail_asks_sends_no_approval() {
+    let (mcp, server) = world().await;
+    mcp.script(vec![asking(), saved()]);
+    let off = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let error = run_checked(
+        &server,
+        &registry(None),
+        &["alex@example.test"],
+        &card(Decision::Enter),
+        Arc::new(SwitchesOffThenAllows(off.clone())),
+        Duration::from_secs(5),
+        drafts_off(&off),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, ActionError::Refused(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Drafts are off for personal: nothing was saved"
+    );
+    let calls = mcp.tool_calls();
+    assert_eq!(
+        calls.len(),
+        1,
+        "the call that asked, and no approval after it: {calls:?}"
+    );
 }

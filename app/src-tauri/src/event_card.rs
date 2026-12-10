@@ -460,7 +460,24 @@ mod app {
             );
         };
         crate::runtime::show_command_notice(app, adding_view());
-        let end = run_event(&server, connector, &entry, &plan, &Pressed, WRITE_LIMIT).await;
+        // Asked again right before the write goes (issue 639): the account still on and its
+        // gate unchanged.
+        let still = {
+            let (app, plan) = (app.clone(), plan.clone());
+            std::sync::Arc::new(move || {
+                crate::voice_commands::still_asks(&app, &plan.account, &plan.connector, &plan.tool)
+            })
+        };
+        let end = run_event(
+            &server,
+            connector,
+            &entry,
+            &plan,
+            &Pressed,
+            WRITE_LIMIT,
+            still,
+        )
+        .await;
         match end {
             Ok(EventEnd::Added { event }) => {
                 let link = event.as_ref().and_then(event::open_link);

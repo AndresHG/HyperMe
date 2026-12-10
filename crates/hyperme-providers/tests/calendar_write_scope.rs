@@ -282,6 +282,7 @@ async fn a_missing_scope_means_sign_in_again() {
             "create_event",
             serde_json::json!({"summary": "Lunch with Sam"}),
             &Enter,
+            std::sync::Arc::new(|| Ok(())),
         )
         .await
         .unwrap_err();

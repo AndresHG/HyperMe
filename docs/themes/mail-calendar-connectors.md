@@ -192,7 +192,15 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
 - Open, 0.3.1:
   - [#577](https://github.com/AndresHG/hyperme/issues/577): the Draft panel ships in 0.3.0
     (PRs 633, 637 and 646); only AC-19's idle re-measure is left (PR 650);
-  - turning drafts off for one account should end its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639));
+  - turning drafts off for one account ends its open Draft ([#639](https://github.com/AndresHG/hyperme/issues/639)):
+    in review. Every Settings → Connectors save checks each open Draft's account
+    (`draft::may_draft`, from the saved settings alone, no server asked); one that may no
+    longer draft (drafts off, `create_draft` Off, the account off or removed) ends on the panel,
+    parked or still being written, as spec 577 R-15b says. A read switched off does not end a
+    written Draft. A Draft being written stops at its next step (no more mail read, nothing more
+    to the model), and Disconnect ends the account's Draft at once even when the rest fails.
+    Every outside action (ticket, event, Draft, preset action) checks its switches again right
+    before the call, and Save checks again when Gmail's approval is answered;
   - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703)): #749's net,
     plus the recheck asking about to-dos closed in the last 7 days when the pull's page of 50
     is not the whole inbox (a moved-back mail past that page);

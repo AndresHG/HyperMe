@@ -124,6 +124,7 @@ async fn enter_creates_the_draft() {
         WRITE_TOOL,
         draft(),
         &enter,
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
     .unwrap();
@@ -151,6 +152,7 @@ async fn esc_leaves_nothing() {
         WRITE_TOOL,
         draft(),
         &card(Decision::Esc),
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
     .unwrap();
@@ -174,6 +176,7 @@ async fn refused_actions_show_no_card() {
         WRITE_TOOL,
         draft(),
         &enter,
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
     .unwrap_err();
@@ -185,6 +188,7 @@ async fn refused_actions_show_no_card() {
         "send_message",
         draft(),
         &enter,
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
     .unwrap_err();
@@ -201,9 +205,32 @@ async fn refused_actions_show_no_card() {
         READ_TOOL,
         json!({}),
         &enter,
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
     .unwrap();
     assert!(enter.shown.lock().unwrap().is_empty(), "reads need no card");
     assert_eq!(mcp.calls(), [READ_TOOL]);
+}
+
+/// Issue 639 (verifier of PR 822): the settings are asked again after the preview and before
+/// the call; switched off in between, nothing reaches the server.
+#[tokio::test]
+async fn issue639_a_switch_off_during_the_preview_sends_nothing() {
+    let (mcp, remote) = server().await;
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let google = registry.get("google").unwrap();
+    let error = run_action(
+        &remote,
+        google,
+        &account(&["gmail", "gmail.drafts"]),
+        WRITE_TOOL,
+        draft(),
+        &card(Decision::Enter),
+        std::sync::Arc::new(|| Err("Drafts are off for personal".to_owned())),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, ActionError::Refused(_)), "{error:?}");
+    assert!(mcp.calls().is_empty());
 }

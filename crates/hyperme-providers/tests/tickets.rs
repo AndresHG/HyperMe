@@ -68,7 +68,14 @@ fn server(mcp: &FakeMcp) -> RemoteServer {
 async fn esc_creates_nothing() {
     let mcp = FakeMcp::start(Arc::new(|_| true)).await;
     let card = card(Decision::Esc);
-    let end = run_ticket(&server(&mcp), &plan(), &card).await.unwrap();
+    let end = run_ticket(
+        &server(&mcp),
+        &plan(),
+        &card,
+        std::sync::Arc::new(|| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(end, TicketEnd::Dropped);
     assert_eq!(
         card.shown.lock().unwrap()[0].title,
@@ -81,9 +88,14 @@ async fn esc_creates_nothing() {
 #[tokio::test]
 async fn enter_creates_exactly_one() {
     let mcp = FakeMcp::start(Arc::new(|_| true)).await;
-    let end = run_ticket(&server(&mcp), &plan(), &card(Decision::Enter))
-        .await
-        .unwrap();
+    let end = run_ticket(
+        &server(&mcp),
+        &plan(),
+        &card(Decision::Enter),
+        std::sync::Arc::new(|| Ok(())),
+    )
+    .await
+    .unwrap();
     let calls = mcp.tool_calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["name"], "issue_write");
@@ -99,9 +111,14 @@ async fn enter_creates_exactly_one() {
 async fn a_failed_write_is_not_retried() {
     let mcp = FakeMcp::start(Arc::new(|_| true)).await;
     mcp.fail_next(1);
-    let error = run_ticket(&server(&mcp), &plan(), &card(Decision::Enter))
-        .await
-        .unwrap_err();
+    let error = run_ticket(
+        &server(&mcp),
+        &plan(),
+        &card(Decision::Enter),
+        std::sync::Arc::new(|| Ok(())),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error, ActionError::Connector(_)), "{error:?}");
     assert!(
         mcp.tool_calls().is_empty(),
@@ -138,10 +155,29 @@ async fn a_hung_write_ends_after_the_limit() {
         &plan(),
         &card(Decision::Enter),
         std::time::Duration::from_millis(300),
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
     .unwrap_err();
     assert!(matches!(error, ActionError::TimedOut(_)), "{error:?}");
     assert!(error.to_string().contains("check"), "{error}");
     assert_eq!(*accepted.lock().unwrap(), 1, "the write was sent again");
+}
+
+/// Issue 639 (verifier of PR 822): the settings are asked again right before the one write;
+/// a ticket whose account or tool was switched off after ↵ sends nothing and says why.
+#[tokio::test]
+async fn issue639_a_switch_off_after_enter_sends_nothing() {
+    let mcp = FakeMcp::start(Arc::new(|_| true)).await;
+    let error = run_ticket(
+        &server(&mcp),
+        &plan(),
+        &card(Decision::Enter),
+        Arc::new(|| Err("GitHub · work is switched off".to_owned())),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, ActionError::Refused(_)), "{error:?}");
+    assert_eq!(error.to_string(), "GitHub · work is switched off");
+    assert!(mcp.tool_calls().is_empty());
 }

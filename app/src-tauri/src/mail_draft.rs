@@ -246,6 +246,8 @@ pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
 pub struct DraftWrites {
     last: u64,
     writing: Option<u64>,
+    /// The account of the write in flight (issue 639): switching its drafts off ends it.
+    account: Option<String>,
     /// The write's result was parked behind its own writing state (R-7c): closing that state
     /// drops the parked Draft too (W3).
     behind: bool,
@@ -253,21 +255,22 @@ pub struct DraftWrites {
 
 impl DraftWrites {
     /// A Draft asked for: its write's id, or where the open Draft is ([`draft_request`]).
-    pub fn request(&mut self, shown: bool, parked: bool) -> Result<u64, OpenDraft> {
+    pub fn request(&mut self, shown: bool, parked: bool, account: &str) -> Result<u64, OpenDraft> {
         match draft_request(self.writing.is_some(), shown, parked) {
-            DraftRequest::Start => self.begin().ok_or(OpenDraft::Writing),
+            DraftRequest::Start => self.begin(account).ok_or(OpenDraft::Writing),
             DraftRequest::BringBack { open, .. } => Err(open),
         }
     }
 
     /// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id, or
     /// `None` while another write is in flight, which it never takes over (R-5).
-    pub fn begin(&mut self) -> Option<u64> {
+    pub fn begin(&mut self, account: &str) -> Option<u64> {
         if self.writing.is_some() {
             return None;
         }
         self.last += 1;
         self.writing = Some(self.last);
+        self.account = Some(account.to_owned());
         self.behind = false;
         Some(self.last)
     }
@@ -278,8 +281,25 @@ impl DraftWrites {
         let wanted = self.writing == Some(id);
         if wanted {
             self.writing = None;
+            self.account = None;
         }
         wanted
+    }
+
+    /// A card arrives carrying `write`, the id of the Draft write it is the result of, if any
+    /// (W2, R-15c, issue 639): a write's result shows only while that write is still wanted, so
+    /// one whose writing state closed or whose account's drafts went off is dropped.
+    pub fn arrives(&mut self, write: Option<std::num::NonZeroU64>) -> Arrival {
+        match write {
+            None => Arrival::NotAWrite,
+            Some(id) if self.delivered(id.get()) => Arrival::Wanted,
+            Some(_) => Arrival::Dropped,
+        }
+    }
+
+    /// The account of the write in flight, if one is.
+    pub fn writing_for(&self) -> Option<&str> {
+        self.writing.and(self.account.as_deref())
     }
 
     /// A delivered result was parked behind its own writing state (R-7c).
@@ -288,16 +308,113 @@ impl DraftWrites {
     }
 
     /// The parked Draft came back or ended: nothing waits behind a writing state any more.
-    pub fn unparked(&mut self) {
-        self.behind = false;
+    /// Returns whether one did.
+    pub fn unparked(&mut self) -> bool {
+        std::mem::take(&mut self.behind)
     }
 
     /// The "Writing a draft…" state was closed (R-15c): the write in flight is no longer
     /// wanted. Returns whether a result already parked behind it must be dropped too (W3).
     pub fn cancel(&mut self) -> bool {
         self.writing = None;
+        self.account = None;
         std::mem::take(&mut self.behind)
     }
+}
+
+/// What becomes of a card as it arrives ([`DraftWrites::arrives`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrival {
+    /// Not a Draft write's result: it goes on as any card.
+    NotAWrite,
+    /// The result of the write in flight: it shows or parks.
+    Wanted,
+    /// The result of a write no longer wanted: it is dropped and nothing shows.
+    Dropped,
+}
+
+/// The account of an open Draft held by `step`: its preview, "Read this thread?", Retry, or a
+/// Chat draft about to start (issue 639). Its other cards hold no Draft to end.
+#[cfg(target_os = "macos")]
+pub fn draft_account(step: &crate::voice_commands::Step) -> Option<&str> {
+    match step {
+        crate::voice_commands::Step::Mail { step, .. } => match step {
+            Step::Card(card) => Some(&card.target.account),
+            Step::ReadFirst(target) | Step::Failed(target) | Step::Start(target) => {
+                Some(&target.account)
+            }
+            Step::DraftsOff | Step::Saved(_) | Step::Pick(_) | Step::Summary(_) => None,
+        },
+        _ => None,
+    }
+}
+
+/// The runtime's slots that may hold a Draft (spec 577): the command card's step, the parking
+/// slot, the Draft on its way back from it, the write in flight, and the Edit form's typing.
+#[cfg(target_os = "macos")]
+pub struct DraftSlots<'a, B> {
+    pub command: &'a mut crate::pill::CommandSlot<crate::voice_commands::Step>,
+    pub parked: &'a mut Option<(crate::voice_commands::Step, CommandView)>,
+    pub restoring: &'a mut Option<(u64, CommandView)>,
+    pub writes: &'a mut DraftWrites,
+    pub buffer: &'a mut Option<B>,
+}
+
+/// What [`end_drafts`] ended, for the runtime to finish outside its lock.
+#[cfg(target_os = "macos")]
+pub struct Ending {
+    /// Steps to end as dropped: the Draft on the panel, the parked one.
+    pub steps: Vec<crate::voice_commands::Step>,
+    /// The parking slot changed: Hyper's mark follows.
+    pub parked_changed: bool,
+    /// The card to settle, if it is still on screen: the ended Draft's.
+    pub settle: Option<u64>,
+    /// The "Writing a draft…" state on the panel is the ended write's: it closes.
+    pub writing_closes: bool,
+}
+
+/// Ends every Draft whose account may no longer draft (`may` answers no; issue 639, spec 577
+/// R-15b): the one on the panel (with what its Edit form held, and its way back), the parked
+/// one, and the write in flight, whose result is then discarded (R-15c). Another account's
+/// Draft and every other card stay. `writing_shown`: the panel shows "Writing a draft…".
+#[cfg(target_os = "macos")]
+pub fn end_drafts<B>(
+    slots: DraftSlots<'_, B>,
+    writing_shown: bool,
+    may: impl Fn(&str) -> bool,
+) -> Ending {
+    let ends = |step: &crate::voice_commands::Step| draft_account(step).is_some_and(|a| !may(a));
+    let mut ending = Ending {
+        steps: Vec::new(),
+        parked_changed: false,
+        settle: None,
+        writing_closes: false,
+    };
+    if let Some((step, _)) = slots.parked.take_if(|(step, _)| ends(step)) {
+        // A result parked behind its own writing state (R-7c): that state closes too.
+        ending.writing_closes |= slots.writes.unparked() && writing_shown;
+        ending.parked_changed = true;
+        ending.steps.push(step);
+    }
+    if slots.writes.writing_for().is_some_and(|a| !may(a)) {
+        slots.writes.cancel();
+        ending.writing_closes |= writing_shown;
+    }
+    let current = slots.command.current();
+    if slots.command.step().is_some_and(ends)
+        && let Some(step) = slots.command.take()
+    {
+        if slots.restoring.as_ref().map(|(serial, _)| *serial) == current {
+            // On its way back from the slot: its mark goes out now, as its show never comes.
+            *slots.restoring = None;
+            ending.writing_closes |= slots.writes.unparked() && writing_shown;
+            ending.parked_changed = true;
+        }
+        *slots.buffer = None;
+        ending.settle = current;
+        ending.steps.push(step);
+    }
+    ending
 }
 
 /// What a parked Draft lights on Hyper's waiting mark (spec 577 R-8e, Q-5): the kind of a card
@@ -658,7 +775,7 @@ mod app {
         target: Target,
         said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
-        let id = match crate::runtime::draft_asked(app) {
+        let id = match crate::runtime::draft_asked(app, &target.account) {
             Ok(id) => id,
             Err(open) => {
                 crate::voice_commands::ended(app, End::Dropped, &said, None);
@@ -926,9 +1043,17 @@ mod app {
             },
             None => inputs,
         };
-        let ready = draft::prepare(&caller, &model, pull, inputs)
-            .await
-            .map_err(Prepare::Error)?;
+        // Drafts switched off for this account while it is written stop it at its next step
+        // (issue 639): no more mail is read and nothing more goes to the model.
+        let go_on = || may_draft_now(app, &target.account);
+        let ready = draft::prepare(
+            &draft::WhileAllowed::new(&caller, &go_on),
+            &draft::WhileAllowed::new(&model, &go_on),
+            pull,
+            inputs,
+        )
+        .await
+        .map_err(Prepare::Error)?;
         Ok((place.entry.connector.clone(), ready))
     }
 
@@ -968,6 +1093,53 @@ mod app {
         Ok((caller, pull))
     }
 
+    /// Connector settings were saved (issue 639, spec 577 R-15b): each open Draft whose account
+    /// may no longer draft ends ([`draft::may_draft`], from the saved settings alone). With the
+    /// settings unreadable, nothing is ended: Save checks again anyway.
+    pub fn drafts_changed(app: &AppHandle) {
+        let (Ok(config), Ok(registry)) = (
+            crate::runtime::config(app),
+            crate::tasks::connector_registry(app),
+        ) else {
+            tracing::warn!("drafts: settings unreadable after a connector change");
+            return;
+        };
+        let accounts = &config.connectors.accounts;
+        crate::runtime::end_drafts_of(app, |account| {
+            draft::may_draft(&registry, accounts, account)
+        });
+    }
+
+    /// Whether `account` may still draft, from the settings as they are now (issue 639): the
+    /// Draft's write asks it at each step, and Save right before Gmail is called and when
+    /// Gmail's approval is answered.
+    fn may_draft_now(app: &AppHandle, account: &str) -> bool {
+        match (
+            crate::runtime::config(app),
+            crate::tasks::connector_registry(app),
+        ) {
+            (Ok(config), Ok(registry)) => {
+                draft::may_draft(&registry, &config.connectors.accounts, account)
+            }
+            _ => false,
+        }
+    }
+
+    /// Save's [`may_draft_now`], with the card's words when it says no.
+    fn still_saving(app: &AppHandle, account: &str) -> hyperme_providers::actions::StillAllowed {
+        let (app, account) = (app.clone(), account.to_owned());
+        Arc::new(move || {
+            if may_draft_now(&app, &account) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Drafts are off for {}: nothing was saved",
+                    label_of(&account)
+                ))
+            }
+        })
+    }
+
     /// The main key or button of a Draft's card.
     pub async fn main(
         app: &AppHandle,
@@ -979,7 +1151,7 @@ mod app {
             Step::ReadFirst(target) | Step::Failed(target) => {
                 // Spec 577 R-15c: the write's result carries its id, checked when it is armed.
                 // R-5: with another write in flight, its writing state comes back instead.
-                let Some(id) = crate::runtime::draft_write_begins(app) else {
+                let Some(id) = crate::runtime::draft_write_begins(app, &target.account) else {
                     crate::voice_commands::ended(app, End::Dropped, &said, None);
                     let mut view = writing();
                     view.note = Some(ALREADY_OPEN.to_owned());
@@ -1060,6 +1232,7 @@ mod app {
             &hyperme_providers::actions::Pressed,
             approver,
             DRAFT_WRITE_LIMIT,
+            still_saving(app, &card.target.account),
         )
         .await;
         let (outcome, said) = said_after(said, &end);
@@ -1105,6 +1278,7 @@ mod app {
 
     /// The one write after ↵ (R-20), under its own `draft_write` trace with its outcome and
     /// kind (R-33); a failure is logged by its kind alone, never the server's words (R-30).
+    #[allow(clippy::too_many_arguments)]
     pub async fn write_draft<C: hyperme_providers::actions::Confirmer + Sync>(
         server: &hyperme_providers::mcp::RemoteServer,
         connector: &hyperme_core::registry::Connector,
@@ -1113,6 +1287,7 @@ mod app {
         confirmer: &C,
         approver: Arc<dyn Approver>,
         limit: Duration,
+        still: hyperme_providers::actions::StillAllowed,
     ) -> Result<hyperme_providers::actions::DraftEnd, hyperme_providers::actions::ActionError> {
         use hyperme_providers::actions::{DraftEnd, run_draft};
         // The root times the write by its own life and has no child spans, so the write runs
@@ -1131,6 +1306,7 @@ mod app {
             confirmer,
             approver,
             limit,
+            still,
         )
         .await;
         match &end {
@@ -1259,7 +1435,7 @@ mod app {
 #[cfg(target_os = "macos")]
 pub(crate) use app::{Place, mail_caller, place, requested};
 #[cfg(target_os = "macos")]
-pub use app::{main, open_thread, rebuilt, start};
+pub use app::{drafts_changed, main, open_thread, rebuilt, start};
 // The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use app::{said_after, write_draft};
@@ -1715,10 +1891,15 @@ mod tests {
     #[test]
     fn ac4_577_a_write_in_flight_counts_as_the_open_draft() {
         let mut writes = DraftWrites::default();
-        let first = writes.request(false, false).expect("starts");
-        assert_eq!(writes.request(false, false), Err(OpenDraft::Writing));
+        let first = writes
+            .request(false, false, "google:personal")
+            .expect("starts");
+        assert_eq!(
+            writes.request(false, false, "google:personal"),
+            Err(OpenDraft::Writing)
+        );
         assert!(writes.delivered(first));
-        assert!(writes.request(false, false).is_ok());
+        assert!(writes.request(false, false, "google:personal").is_ok());
     }
 
     /// Spec 577 AC-4 (R-5): ↵ on "Read this thread?" or Retry never takes over a write in
@@ -1726,10 +1907,12 @@ mod tests {
     #[test]
     fn ac4_577_a_second_write_never_takes_over_the_one_in_flight() {
         let mut writes = DraftWrites::default();
-        let first = writes.request(false, false).expect("starts");
-        assert_eq!(writes.begin(), None);
+        let first = writes
+            .request(false, false, "google:personal")
+            .expect("starts");
+        assert_eq!(writes.begin("google:personal"), None);
         assert!(writes.delivered(first));
-        assert!(writes.begin().is_some());
+        assert!(writes.begin("google:personal").is_some());
     }
 
     /// Spec 577 AC-4 (R-5): "Read this thread?" and Retry count as an open Draft; its end
@@ -1754,24 +1937,259 @@ mod tests {
     #[test]
     fn ac14_577_closing_the_writing_state_discards_its_result() {
         let mut writes = DraftWrites::default();
-        let closed = writes.request(false, false).expect("starts");
+        let closed = writes
+            .request(false, false, "google:personal")
+            .expect("starts");
         assert!(!writes.cancel(), "nothing parked behind it");
-        let newer = writes.request(false, false).expect("a new one starts");
+        let newer = writes
+            .request(false, false, "google:personal")
+            .expect("a new one starts");
         assert!(
             !writes.delivered(closed),
             "the closed write's result is dropped"
         );
         assert!(writes.delivered(newer), "the newer one shows");
         // Parked behind its writing state during a dictation, then the state is closed.
-        let parked = writes.begin().expect("none in flight");
+        let parked = writes.begin("google:personal").expect("none in flight");
         assert!(writes.delivered(parked));
         writes.parked_behind();
         assert!(writes.cancel(), "the parked result goes too");
         // Restored before any close: a later close drops nothing.
-        let again = writes.begin().expect("none in flight");
+        let again = writes.begin("google:personal").expect("none in flight");
         assert!(writes.delivered(again));
         writes.parked_behind();
         writes.unparked();
         assert!(!writes.cancel());
+    }
+    /// Issue 639: a Draft ends when its account may no longer draft.
+    #[cfg(target_os = "macos")]
+    mod issue639 {
+        use super::*;
+
+        fn mail_step(step: Step) -> crate::voice_commands::Step {
+            crate::voice_commands::Step::Mail { step, said: None }
+        }
+
+        fn target_of(account: &str) -> Target {
+            Target {
+                account: account.to_owned(),
+                thread: "t9".to_owned(),
+                chat: None,
+            }
+        }
+
+        fn card_of(account: &str) -> Step {
+            let mut card = card(&["alex@example.test"], false, "Hi");
+            card.target = target_of(account);
+            Step::Card(Box::new(card))
+        }
+
+        const PERSONAL: &str = "google:personal";
+        const WORK: &str = "google:work";
+
+        /// Only the personal account has lost its drafts.
+        fn personal_off(account: &str) -> bool {
+            account != PERSONAL
+        }
+
+        /// The runtime's slots, empty.
+        struct Slots {
+            command: crate::pill::CommandSlot<crate::voice_commands::Step>,
+            parked: Option<(crate::voice_commands::Step, CommandView)>,
+            restoring: Option<(u64, CommandView)>,
+            writes: DraftWrites,
+            buffer: Option<()>,
+        }
+
+        impl Slots {
+            fn new() -> Self {
+                Slots {
+                    command: Default::default(),
+                    parked: None,
+                    restoring: None,
+                    writes: DraftWrites::default(),
+                    buffer: None,
+                }
+            }
+
+            fn end(&mut self, writing_shown: bool) -> Ending {
+                end_drafts(
+                    DraftSlots {
+                        command: &mut self.command,
+                        parked: &mut self.parked,
+                        restoring: &mut self.restoring,
+                        writes: &mut self.writes,
+                        buffer: &mut self.buffer,
+                    },
+                    writing_shown,
+                    personal_off,
+                )
+            }
+        }
+
+        /// Issue 639 AC-1 (spec 577 R-15b): a Draft on the panel ends when its account may no longer
+        /// draft, in each of its open states: the preview (its Edit form's typing goes with it),
+        /// "Read this thread?", Retry and a Chat draft about to start. The card on screen settles.
+        #[test]
+        fn issue639_ac1_a_shown_draft_of_that_account_ends() {
+            for step in [
+                card_of(PERSONAL),
+                Step::ReadFirst(target_of(PERSONAL)),
+                Step::Failed(target_of(PERSONAL)),
+                Step::Start(target_of(PERSONAL)),
+            ] {
+                let mut slots = Slots::new();
+                let (serial, _) = slots.command.arm(mail_step(step));
+                slots.buffer = Some(());
+                slots.restoring = Some((serial, writing()));
+                let ended = slots.end(false);
+                assert_eq!(ended.steps.len(), 1, "the step is ended, as dropped");
+                assert_eq!(ended.settle, Some(serial), "its card settles");
+                assert!(!ended.writing_closes);
+                assert!(
+                    ended.parked_changed,
+                    "its mark goes out, as its show never comes"
+                );
+                assert!(slots.command.step().is_none());
+                assert!(slots.restoring.is_none(), "not on its way back either");
+                assert!(
+                    slots.buffer.is_none(),
+                    "the Edit form's typing goes with it"
+                );
+            }
+        }
+
+        /// Issue 639 AC-1: a parked Draft of that account is dropped and the slot empties (Hyper's
+        /// mark follows); nothing on the panel changes.
+        #[test]
+        fn issue639_ac1_a_parked_draft_of_that_account_is_dropped() {
+            let mut slots = Slots::new();
+            slots.parked = Some((mail_step(card_of(PERSONAL)), writing()));
+            let id = slots.writes.begin(PERSONAL).expect("starts");
+            assert!(slots.writes.delivered(id));
+            slots.writes.parked_behind();
+            let ended = slots.end(false);
+            assert_eq!(ended.steps.len(), 1);
+            assert!(ended.parked_changed, "the mark goes out");
+            assert!(slots.parked.is_none(), "the slot is empty");
+            assert_eq!(ended.settle, None);
+            assert!(!ended.writing_closes);
+            assert!(
+                !slots.writes.cancel(),
+                "nothing waits behind a writing state any more"
+            );
+        }
+
+        /// Issue 639 AC-1 (R-15b, R-15c): a Draft of that account still being written ends: its
+        /// "Writing a draft…" state closes when it shows, and its result is discarded when it comes.
+        #[test]
+        fn issue639_ac1_a_write_in_flight_for_that_account_is_discarded() {
+            for shown in [true, false] {
+                let mut slots = Slots::new();
+                let id = slots
+                    .writes
+                    .request(false, false, PERSONAL)
+                    .expect("starts");
+                let ended = slots.end(shown);
+                assert!(ended.steps.is_empty());
+                assert_eq!(
+                    ended.writing_closes, shown,
+                    "the writing state closes when it shows"
+                );
+                assert_eq!(
+                    slots.writes.arrives(std::num::NonZeroU64::new(id)),
+                    Arrival::Dropped,
+                    "its result is discarded when it comes"
+                );
+                assert!(
+                    slots.writes.request(false, false, WORK).is_ok(),
+                    "a new Draft may start"
+                );
+            }
+        }
+
+        /// Issue 639 AC-2 (W2): with drafts still on for its account, a write's result arrives
+        /// wanted, once; a card that is no write's result is never dropped.
+        #[test]
+        fn issue639_ac2_a_write_of_another_account_arrives() {
+            let mut slots = Slots::new();
+            let id = slots.writes.request(false, false, WORK).expect("starts");
+            slots.end(true);
+            let id = std::num::NonZeroU64::new(id);
+            assert_eq!(slots.writes.arrives(id), Arrival::Wanted);
+            assert_eq!(slots.writes.arrives(id), Arrival::Dropped, "delivered once");
+            assert_eq!(slots.writes.arrives(None), Arrival::NotAWrite);
+        }
+
+        /// Issue 639 AC-2: a Draft of another account stays wherever it is (panel, slot, in flight),
+        /// and so does every other card; with nothing of that account open, nothing changes.
+        #[test]
+        fn issue639_ac2_another_accounts_draft_and_other_cards_stay() {
+            let mut slots = Slots::new();
+            let (serial, _) = slots.command.arm(mail_step(card_of(WORK)));
+            slots.restoring = Some((serial, writing()));
+            slots.buffer = Some(());
+            slots.parked = Some((mail_step(Step::ReadFirst(target_of(WORK))), writing()));
+            let id = slots.writes.request(false, false, WORK).expect("starts");
+            let ended = slots.end(true);
+            assert!(ended.steps.is_empty());
+            assert_eq!(ended.settle, None);
+            assert!(!ended.writing_closes && !ended.parked_changed);
+            assert_eq!(slots.command.current(), Some(serial));
+            assert!(slots.restoring.is_some() && slots.buffer.is_some() && slots.parked.is_some());
+            assert!(slots.writes.delivered(id), "its result still shows");
+
+            // Cards that are not an open Draft, the personal account's included: its "Turn on
+            // drafts" card, a saved Draft's card, a choice of threads, a notice.
+            for step in [
+                mail_step(Step::DraftsOff),
+                mail_step(Step::Saved(None)),
+                mail_step(Step::Pick(Vec::new())),
+                crate::voice_commands::Step::Notice(None),
+            ] {
+                let mut slots = Slots::new();
+                slots.command.arm(step);
+                let ended = slots.end(false);
+                assert!(ended.steps.is_empty() && ended.settle.is_none());
+                assert!(slots.command.step().is_some());
+            }
+        }
+        /// Issue 639 AC-1 (review of PR 822): a Draft shown with no way back changes no mark;
+        /// a result parked behind its own "Writing a draft…" state closes that state when it is
+        /// on the panel, as R-15c's close does; a Draft on its way back leaves nothing waiting
+        /// behind a writing state.
+        #[test]
+        fn issue639_ac1_a_draft_parked_behind_its_writing_state_closes_it() {
+            let mut slots = Slots::new();
+            slots.command.arm(mail_step(card_of(PERSONAL)));
+            let ended = slots.end(false);
+            assert!(
+                !ended.parked_changed,
+                "nothing was parked or on its way back"
+            );
+
+            for shown in [true, false] {
+                let mut slots = Slots::new();
+                slots.parked = Some((mail_step(card_of(PERSONAL)), writing()));
+                let id = slots.writes.begin(PERSONAL).expect("starts");
+                assert!(slots.writes.delivered(id));
+                slots.writes.parked_behind();
+                let ended = slots.end(shown);
+                assert_eq!(ended.writing_closes, shown, "its writing state closes");
+            }
+
+            let mut slots = Slots::new();
+            let (serial, _) = slots.command.arm(mail_step(card_of(PERSONAL)));
+            slots.restoring = Some((serial, writing()));
+            let id = slots.writes.begin(PERSONAL).expect("starts");
+            assert!(slots.writes.delivered(id));
+            slots.writes.parked_behind();
+            let ended = slots.end(true);
+            assert!(ended.parked_changed && ended.writing_closes);
+            assert!(
+                !slots.writes.cancel(),
+                "nothing waits behind a writing state"
+            );
+        }
     }
 }
