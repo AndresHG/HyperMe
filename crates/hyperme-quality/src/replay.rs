@@ -660,9 +660,6 @@ async fn start(
     statuses: &mut mpsc::UnboundedReceiver<Status>,
     seen: &Shared,
 ) -> Result<(), String> {
-    // No test of its own (#808, third comment): the drive runs ahead of the engine within a
-    // turn, so nothing lands between a sample giving up and this line, and the loop below
-    // ignores leftovers that are not a start's; the drain only narrows that window further.
     while statuses.try_recv().is_ok() {}
     events
         .send(Event::KeyDown)
@@ -915,6 +912,9 @@ mod tests {
     use hyperme_core::dictation::Settings;
     use hyperme_core::traits::{CleanupProvider, Error, LiveSession, SpeechProvider, Transcript};
 
+    use hyperme_core::dictation::{Event, Status};
+    use tokio::sync::mpsc;
+
     use super::{Input, MAX_INPUT_DELAY_MS, replay, replay_through, replay_with_input_delay};
     use crate::set::{SAMPLE_RATE, Sample};
 
@@ -1141,25 +1141,22 @@ mod tests {
     }
 
     /// Sessions named by their number: the first one ends `hang` after key-up, past the
-    /// replay's minute; those `fails` names fail instead of giving their transcript.
+    /// replay's minute.
     struct Numbered {
         opened: Arc<Mutex<u32>>,
         hang: Duration,
-        fails: fn(u32) -> bool,
     }
 
     struct NumberedSession {
         n: u32,
         hang: Duration,
-        fail: bool,
     }
 
     impl Numbered {
-        fn new(hang: Duration, fails: fn(u32) -> bool) -> Numbered {
+        fn new(hang: Duration) -> Numbered {
             Numbered {
                 opened: Arc::default(),
                 hang,
-                fails,
             }
         }
     }
@@ -1173,7 +1170,6 @@ mod tests {
             Ok(NumberedSession {
                 n: *opened,
                 hang: self.hang,
-                fail: (self.fails)(*opened),
             })
         }
     }
@@ -1186,12 +1182,6 @@ mod tests {
         async fn finish(self) -> Result<Transcript, Error> {
             if self.n == 1 {
                 tokio::time::sleep(self.hang).await;
-            }
-            if self.fail {
-                return Err(Error {
-                    kind: hyperme_core::traits::ErrorKind::Network,
-                    message: format!("session {} lost", self.n),
-                });
             }
             Ok(Transcript {
                 text: format!("words of session number {}", self.n),
@@ -1217,10 +1207,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_busy_engine_fails_the_next_sample_through_frames() {
         let samples = three_samples();
-        let (speech, apps) = (
-            Numbered::new(Duration::from_secs(90), |_| false),
-            BTreeMap::new(),
-        );
+        let (speech, apps) = (Numbered::new(Duration::from_secs(90)), BTreeMap::new());
         let run = replay(&speech, &Echo, settings(), &samples, &apps, |_| {});
         let results = tokio::time::timeout(Duration::from_secs(600), run)
             .await
@@ -1239,75 +1226,148 @@ mod tests {
         assert_eq!(results[2].raw.as_deref(), Some("words of session number 2"));
     }
 
-    /// T-13 AC-1 (#808, its second comment), in both paths: the earlier sample's transcript
-    /// can land in the very turn the next sample's key-down goes out, so the engine ends that
-    /// dictation and then records the next sample normally. If the next sample's own speech
-    /// then fails, the earlier transcript must not stand as its raw text (it would be scored
-    /// against this sample's corrected text). Which of the engine's two ready events goes first
-    /// is chosen at random, so the run is repeated: one run in two takes this path.
-    #[tokio::test(start_paused = true)]
-    async fn an_earlier_transcript_is_never_the_next_samples_raw_text() {
-        let (samples, apps) = (three_samples(), BTreeMap::new());
-        for input in [Input::Frames, Input::Late(Duration::from_millis(300))] {
-            let mut paths = std::collections::BTreeSet::new();
-            for _ in 0..24 {
-                let speech = Numbered::new(super::AFTER_KEY_UP, |n| n > 1);
-                let run =
-                    replay_through(&speech, &Echo, settings(), &samples, &apps, input, |_| {});
-                let (results, _) = tokio::time::timeout(Duration::from_secs(600), run)
-                    .await
-                    .expect("the run ended");
-                let why = results[1].outcome.clone().unwrap_err();
-                paths.insert(if why.contains("still working") {
-                    "busy"
-                } else {
-                    "race"
-                });
-                assert!(
-                    why.contains("still working") || why.contains("session 2 lost"),
-                    "{input:?}: {why}"
-                );
-                assert_eq!(results[1].raw, None, "{input:?}: {:?}", results[1]);
+    /// A stand-in engine for [`super::start`]: on key-down it does `then` to the shared state
+    /// and sends `statuses`, as an engine that ends an earlier dictation and then answers this
+    /// key-down would; it keeps every event it gets.
+    fn engine(
+        seen: &super::Shared,
+        then: fn(&mut super::Seen),
+        statuses: Vec<Status>,
+    ) -> (
+        mpsc::Sender<Event>,
+        mpsc::UnboundedReceiver<Status>,
+        mpsc::UnboundedSender<Status>,
+        tokio::task::JoinHandle<Vec<Event>>,
+    ) {
+        let (events, mut events_rx) = mpsc::channel(16);
+        let (status_tx, status_rx) = mpsc::unbounded_channel();
+        let (seen, tx) = (seen.clone(), status_tx.clone());
+        let got = tokio::spawn(async move {
+            let mut got = Vec::new();
+            let mut statuses = Some(statuses);
+            while let Some(event) = events_rx.recv().await {
+                if event == Event::KeyDown
+                    && let Some(statuses) = statuses.take()
+                {
+                    super::with(&seen, then);
+                    for status in statuses {
+                        let _ = tx.send(status);
+                    }
+                }
+                got.push(event);
             }
-            // Both orders came up, so the race was reached, not only the busy engine.
-            assert_eq!(paths.len(), 2, "{input:?}: only {paths:?}");
-        }
+            got
+        });
+        (events, status_rx, status_tx, got)
     }
 
-    /// T-13 AC-1 (#808, its third comment), in both paths: the earlier sample's speech can fail
-    /// in the very turn the next sample's key-down goes out, so that Failed reaches the next
-    /// sample's start and fails it, while the engine, free again, records its key-down. That
-    /// recording is cancelled at once: the sample after starts on a free engine and gets its
-    /// own result, rather than failing too. Repeated, as the engine picks between its two
-    /// ready events at random.
+    /// This sample's app and saved transcript, and what an earlier sample's late end left.
+    fn seen_with_leftovers() -> super::Shared {
+        let seen = super::Shared::default();
+        super::with(&seen, |s| {
+            s.app = Some("Mail".to_owned());
+            s.saved = Some("this sample's saved transcript".to_owned());
+        });
+        seen
+    }
+
+    fn earlier_left(s: &mut super::Seen) {
+        s.raw = Some("the earlier sample's transcript".to_owned());
+        s.pasted = Some("The earlier sample's paste.".to_owned());
+        s.error = Some("the earlier sample's cleanup error".to_owned());
+    }
+
+    fn assert_only_this_samples(seen: &super::Shared) {
+        super::with(seen, |s| {
+            assert_eq!(s.app.as_deref(), Some("Mail"));
+            assert_eq!(s.saved.as_deref(), Some("this sample's saved transcript"));
+            assert_eq!((&s.raw, &s.pasted, &s.error), (&None, &None, &None));
+        });
+    }
+
+    /// T-13 AC-1 (#808, its second comment), both paths' start: the earlier sample's transcript
+    /// lands just as this key-down goes out, so the engine ends that dictation (Done, Idle) and
+    /// then records this one. What it left is forgotten at Recording, so it can never stand as
+    /// this sample's raw text or paste; this sample's app and saved transcript stay.
     #[tokio::test(start_paused = true)]
-    async fn an_earlier_failure_leaves_the_engine_free_for_the_sample_after() {
-        let (samples, apps) = (three_samples(), BTreeMap::new());
-        for input in [Input::Frames, Input::Late(Duration::from_millis(300))] {
-            let mut paths = std::collections::BTreeSet::new();
-            for _ in 0..24 {
-                let speech = Numbered::new(super::AFTER_KEY_UP, |n| n == 1);
-                let run =
-                    replay_through(&speech, &Echo, settings(), &samples, &apps, input, |_| {});
-                let (results, _) = tokio::time::timeout(Duration::from_secs(600), run)
-                    .await
-                    .expect("the run ended");
-                let why = results[1].outcome.clone().unwrap_err();
-                paths.insert(if why.contains("still working") {
-                    "busy"
-                } else {
-                    "race"
-                });
-                assert!(
-                    why.contains("still working") || why.contains("session 1 lost"),
-                    "{input:?}: {why}"
-                );
-                assert_eq!(results[1].raw, None, "{input:?}: {:?}", results[1]);
-                assert!(results[2].outcome.is_ok(), "{input:?}: {:?}", results[2]);
-            }
-            // Both orders came up, so the race was reached, not only the busy engine.
-            assert_eq!(paths.len(), 2, "{input:?}: only {paths:?}");
-        }
+    async fn at_recording_what_an_earlier_sample_left_is_forgotten() {
+        let seen = seen_with_leftovers();
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let (events, mut statuses, _keep, got) = engine(
+            &seen,
+            earlier_left,
+            vec![done, Status::Idle, Status::Recording],
+        );
+        assert_eq!(super::start(&events, &mut statuses, &seen).await, Ok(()));
+        assert_only_this_samples(&seen);
+        drop(events);
+        assert_eq!(got.await.unwrap(), [Event::KeyDown]);
+    }
+
+    /// T-13 AC-1 (#808), both paths' start: a busy engine swallows this key-down ("still
+    /// working"). The sample fails only once the earlier dictation has ended, and what that one
+    /// left is forgotten, so its paste and transcript are never this sample's.
+    #[tokio::test(start_paused = true)]
+    async fn still_working_fails_the_sample_once_the_engine_is_free() {
+        let seen = seen_with_leftovers();
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let (events, mut statuses, _keep, _got) = engine(
+            &seen,
+            earlier_left,
+            vec![Status::StillWorking, done, Status::Idle],
+        );
+        let why = super::start(&events, &mut statuses, &seen)
+            .await
+            .unwrap_err();
+        assert!(why.contains("still working"), "{why}");
+        assert_only_this_samples(&seen);
+        assert!(
+            statuses.try_recv().is_err(),
+            "returned before the engine was idle"
+        );
+    }
+
+    /// T-13 AC-1 (#808, its third comment, item 1), both paths' start: a Failed that comes
+    /// before Recording (it may be an earlier sample's) fails this sample, and an Esc follows,
+    /// so an engine that records this key-down after all cancels rather than record into the
+    /// next sample.
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_before_recording_is_followed_by_esc() {
+        let seen = seen_with_leftovers();
+        let failed = Status::Failed {
+            message: "Speech: the earlier session was lost".to_owned(),
+            retry: true,
+        };
+        let (events, mut statuses, _keep, got) = engine(&seen, |_| {}, vec![failed]);
+        let why = super::start(&events, &mut statuses, &seen)
+            .await
+            .unwrap_err();
+        assert!(why.contains("earlier session was lost"), "{why}");
+        drop(events);
+        assert_eq!(got.await.unwrap(), [Event::KeyDown, Event::Esc]);
+    }
+
+    /// T-13 AC-1 (#808, its third comment, item 3), both paths' start: what an earlier sample
+    /// left unread (it gave up waiting) is drained before key-down, so its late Failed is not
+    /// taken for this sample's start.
+    #[tokio::test(start_paused = true)]
+    async fn statuses_left_unread_are_not_this_samples() {
+        let seen = seen_with_leftovers();
+        let (events, mut statuses, status_tx, _got) =
+            engine(&seen, |_| {}, vec![Status::Recording]);
+        let failed = Status::Failed {
+            message: "Speech: the earlier session was lost".to_owned(),
+            retry: true,
+        };
+        status_tx.send(failed).unwrap();
+        status_tx.send(Status::Idle).unwrap();
+        assert_eq!(super::start(&events, &mut statuses, &seen).await, Ok(()));
     }
 
     /// Spec 671 AC-10 (issue 753): without the option each sample goes to the engine as today, in

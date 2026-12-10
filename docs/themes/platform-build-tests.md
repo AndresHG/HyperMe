@@ -84,8 +84,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   input, start a sample through one step (`replay::start`): drain, key-down, wait for Recording.
   "Still working" fails the sample once the engine is free. A Failed before Recording sends an Esc.
   Whatever an earlier sample left (its late transcript included) is forgotten once Recording
-  comes. The races are tested by repeating a run whose earlier session ends in the very turn of
-  the next key-down: the engine picks between its two ready events at random. `run()` itself is
+  comes. Each case is tested on `start` itself, against a stand-in engine that answers the
+  key-down with exactly that case's statuses. A first try repeated real engine runs, betting on
+  the engine's random choice between two ready events. On CI and in a lone local run, it took
+  only one order every time, so its reach depended on the machine. `run()` itself is
   driven end to end by `tests/run.rs`: the built binary, the `stand-in` speech provider chosen in
   the config, files compared byte for byte with `tests/fixtures/run/`. CI's input-delay step runs
   only `kind(bin)` and `replay::tests::`, so the late half of that test runs with the feature only
