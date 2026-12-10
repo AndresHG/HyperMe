@@ -307,6 +307,12 @@ pub fn onboarding_relaunch(app: AppHandle, step: String) -> Result<(), String> {
     if let Some(step) = onboarding::Step::from_name(&step) {
         remember_step(&app, step);
     }
+    // A test copy only quits: it never hands its bundle to LaunchServices, which shares the
+    // bundle id with the installed app (#750). Whoever started it starts it again.
+    if !relaunches_now() {
+        app.exit(0);
+        return Ok(());
+    }
     // A detached shell waits until this process has gone, then reopens the bundle.
     std::process::Command::new("/bin/sh")
         .arg("-c")
@@ -316,6 +322,11 @@ pub fn onboarding_relaunch(app: AppHandle, step: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     app.exit(0);
     Ok(())
+}
+
+/// Whether "Relaunch HyperMe" starts the app again: never in a test copy (#750).
+fn relaunches_now() -> bool {
+    !crate::install::running_test_copy()
 }
 
 /// The Try it screen: starts the dictation with the keys just tested.
@@ -426,6 +437,18 @@ pub fn onboarding_done(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #750 AC-3, AC-4: "Relaunch HyperMe" in a test copy only quits it; the installed app
+    /// starts again as before.
+    #[test]
+    fn a_test_copy_never_relaunches_itself() {
+        {
+            let _forced = crate::install::forced::test_copy(true);
+            assert!(!relaunches_now());
+        }
+        let _forced = crate::install::forced::test_copy(false);
+        assert!(relaunches_now());
+    }
 
     /// #788 AC-6: at launch the walkthrough follows the process's test-copy verdict: a test copy
     /// opens it only when asked, the installed app opens it when setup is unfinished.

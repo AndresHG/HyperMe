@@ -581,7 +581,7 @@ mod window {
 
     /// How HyperMe ends once History's question is answered (#375): a quit (the menus' Quit), or
     /// a restart (Settings' Restart, and the restart into an installed update, AC-7, AC-8).
-    #[derive(Clone, Copy, Debug, Default, Serialize, specta::Type)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
     #[serde(rename_all = "lowercase")]
     pub enum End {
         #[default]
@@ -617,8 +617,19 @@ mod window {
         state(app).correction_changed = false;
     }
 
+    /// How this process really ends: a test copy never restarts, only quits (#750). A restart
+    /// goes through LaunchServices (`open -n` on the bundle), which shares the bundle id with the
+    /// installed app; a test copy hands nothing to it.
+    fn ending_now(how: End) -> End {
+        if crate::install::running_test_copy() {
+            End::Quit
+        } else {
+            how
+        }
+    }
+
     fn finish(app: &AppHandle, how: End) {
-        match how {
+        match ending_now(how) {
             End::Quit => app.exit(0),
             End::Restart => app.restart(),
         }
@@ -1141,6 +1152,20 @@ mod window {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// #750 AC-3, AC-4: a test copy's Restart (Settings, or after an update) only quits it;
+        /// the installed app restarts as before.
+        #[test]
+        fn a_test_copy_never_restarts_only_quits() {
+            {
+                let _forced = crate::install::forced::test_copy(true);
+                assert_eq!(ending_now(End::Restart), End::Quit);
+                assert_eq!(ending_now(End::Quit), End::Quit);
+            }
+            let _forced = crate::install::forced::test_copy(false);
+            assert_eq!(ending_now(End::Restart), End::Restart);
+            assert_eq!(ending_now(End::Quit), End::Quit);
+        }
 
         /// AC-14 (R-24): an item sent to the page holds no audio path, size or key.
         #[test]

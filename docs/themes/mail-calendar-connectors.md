@@ -137,9 +137,10 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
 - Text read from mail, tickets or pages is data, never an instruction ([SPEC](../SPEC.md),
   section 4). Text a model wrote is never used as a search query or a tool argument unchecked.
 - **Traps.**
-  - A test copy that updates itself and restarts can close the installed copy, because both
-    share one bundle id (9 December 2026, #750). Run an update check only with the owner at the
-    Mac, and check the installed pid straight after.
+  - A test copy that updates itself and restarts closed the installed copy, because both
+    share one bundle id (9 December 2026, #750). Since the fix for #750 a test copy never checks
+    for or installs an update and never relaunches itself (its Restart only quits it), so the
+    update path can be checked live only on an installed copy, with the owner at the Mac.
   - The mail recheck reads threads one by one only when its inbox list is not whole (more than
     250 threads in the window, threads held back, an unknown answer, or a list missing a thread
     the pull just returned), at most 50 per sync (`MAIL_RECHECKS`). A whole list closes every
@@ -213,7 +214,8 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     (also #703). Built on `fix/749-mail-recheck`. Gmail MCP: 5,000 requests a day per project, a
     search 10, a thread read 1;
   - a test copy's update restart closed the installed copy
-    ([#750](https://github.com/AndresHG/hyperme/issues/750));
+    ([#750](https://github.com/AndresHG/hyperme/issues/750); test copies no longer update or
+    relaunch, the step of macOS that closed it is still to be seen in a run with two test copies);
   - two rare Today gaps left after #737 ([#740](https://github.com/AndresHG/hyperme/issues/740));
   - Google token life, on watch ([#119](https://github.com/AndresHG/hyperme/issues/119)).
 - Open, 0.4: the deep-runs trial ([#507](https://github.com/AndresHG/hyperme/issues/507)).

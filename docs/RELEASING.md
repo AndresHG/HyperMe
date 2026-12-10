@@ -26,6 +26,10 @@ Only Apple silicon (`aarch64`) for now; an Intel or universal build is a follow-
 - The menu-bar menu has **Check for updates…**. HyperMe checks only when the user clicks it, and
   installs only after a second click on **Install HyperMe x.y.z and restart**. There is no check
   in the background, so nothing leaves the Mac on its own (CLAUDE.md, no telemetry).
+- A test copy (a build run from `target/` or a temporary folder, `app/src-tauri/src/install.rs`)
+  never updates: it does not register the updater, its menu line reads **Updates are off in a
+  test copy**, and its Restart only quits it ([#750](https://github.com/AndresHG/hyperme/issues/750)).
+  The update path can be checked live only on an installed copy.
 - The check downloads
   `https://github.com/AndresHG/hyperme/releases/latest/download/latest.json`, which GitHub serves
   from the newest published release. Drafts and pre-releases are not seen.

@@ -23,6 +23,9 @@ pub enum State {
     Installed,
     /// The check or the install failed; the reason is short and never holds a key.
     Failed(String),
+    /// A test copy: it never checks for, downloads or installs an update, so it can never
+    /// replace a bundle or restart into one beside the installed app (#750).
+    TestCopy,
 }
 
 /// One line of the menu: its text and whether a click does anything.
@@ -58,6 +61,7 @@ pub fn line(state: &State) -> Line {
             false,
         ),
         State::Failed(why) => (format!("Update failed: {why}. Try again"), true),
+        State::TestCopy => ("Updates are off in a test copy".to_owned(), false),
     };
     Line { text, enabled }
 }
@@ -67,9 +71,11 @@ pub fn on_click(state: &State) -> Action {
     match state {
         State::Idle | State::UpToDate | State::Failed(_) => Action::Check,
         State::Available(_) => Action::Install,
-        State::Checking | State::Downloading(_) | State::Installing | State::Installed => {
-            Action::Nothing
-        }
+        State::Checking
+        | State::Downloading(_)
+        | State::Installing
+        | State::Installed
+        | State::TestCopy => Action::Nothing,
     }
 }
 
@@ -156,6 +162,15 @@ mod tests {
         assert_eq!(line.text, "Update installed: it applies on the next start");
         assert!(!line.enabled);
         assert_eq!(on_click(&State::Installed), Action::Nothing);
+    }
+
+    /// #750 AC-2: a test copy's line says updates are off, and a click never checks or installs.
+    #[test]
+    fn a_test_copy_never_checks_or_installs() {
+        let line = line(&State::TestCopy);
+        assert_eq!(line.text, "Updates are off in a test copy");
+        assert!(!line.enabled);
+        assert_eq!(on_click(&State::TestCopy), Action::Nothing);
     }
 
     #[test]

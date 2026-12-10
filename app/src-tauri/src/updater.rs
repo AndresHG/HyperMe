@@ -17,11 +17,32 @@ pub struct Updates {
     inner: Mutex<(State, Option<Update>)>,
 }
 
+/// Whether this process may use the updater at all: never a test copy (#750). A test copy does
+/// not even register the plugin, so nothing it does can replace a bundle or restart into one
+/// beside the installed app.
+pub fn wanted() -> bool {
+    !crate::install::running_test_copy()
+}
+
+/// The updater plugin to register, or none in a test copy (#750).
+pub fn plugin() -> Option<tauri::plugin::TauriPlugin<tauri::Wry, tauri_plugin_updater::Config>> {
+    wanted().then(|| tauri_plugin_updater::Builder::new().build())
+}
+
+/// Where updates stand at launch: off in a test copy.
+pub fn first_state() -> State {
+    if wanted() {
+        State::Idle
+    } else {
+        State::TestCopy
+    }
+}
+
 /// Keeps the menu line so clicks can update it.
 pub fn manage(app: &AppHandle, item: MenuItem<tauri::Wry>) {
     app.manage(Updates {
         item,
-        inner: Mutex::new((State::Idle, None)),
+        inner: Mutex::new((first_state(), None)),
     });
 }
 
@@ -31,10 +52,19 @@ pub const MENU_ID: &str = "update";
 /// A click on the menu line: checks, or installs the update the last check found.
 pub fn clicked(app: &AppHandle) {
     let state = current(app);
-    match update::on_click(&state) {
+    match action_now(&state) {
         Action::Check => check(app.clone()),
         Action::Install => install(app.clone()),
         Action::Nothing => {}
+    }
+}
+
+/// What a click does now: nothing in a test copy, whatever the state says.
+fn action_now(state: &State) -> Action {
+    if wanted() {
+        update::on_click(state)
+    } else {
+        Action::Nothing
     }
 }
 
@@ -59,6 +89,9 @@ fn set(app: &AppHandle, state: State, found: Option<Option<Update>>) {
 }
 
 fn check(app: AppHandle) {
+    if !wanted() {
+        return;
+    }
     set(&app, State::Checking, Some(None));
     tauri::async_runtime::spawn(async move {
         let result = match app.updater() {
@@ -81,6 +114,9 @@ fn check(app: AppHandle) {
 }
 
 fn install(app: AppHandle) {
+    if !wanted() {
+        return;
+    }
     let found = {
         let updates = app.state::<Updates>();
         let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -124,4 +160,44 @@ fn install(app: AppHandle) {
             ),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::install::forced;
+
+    /// #750 AC-2: a test copy starts with updates off, and a click in any state does nothing,
+    /// so it never checks, downloads or installs.
+    #[test]
+    fn a_test_copy_has_updates_off() {
+        let _forced = forced::test_copy(true);
+        assert!(!wanted());
+        assert!(
+            plugin().is_none(),
+            "a test copy never registers the updater"
+        );
+        assert_eq!(first_state(), State::TestCopy);
+        for state in [
+            State::Idle,
+            State::Available("9.9.9".into()),
+            State::UpToDate,
+        ] {
+            assert_eq!(action_now(&state), Action::Nothing, "{state:?}");
+        }
+    }
+
+    /// #750 AC-4: the installed app keeps updates as today.
+    #[test]
+    fn the_installed_app_keeps_updates() {
+        let _forced = forced::test_copy(false);
+        assert!(wanted());
+        assert!(plugin().is_some());
+        assert_eq!(first_state(), State::Idle);
+        assert_eq!(action_now(&State::Idle), Action::Check);
+        assert_eq!(
+            action_now(&State::Available("9.9.9".into())),
+            Action::Install
+        );
+    }
 }

@@ -172,9 +172,16 @@ fn main() {
         // Not Tauri's default app menu: its ⌘Q quits HyperMe whenever one of its windows is in
         // front. Here ⌘Q closes that window and dictation keeps running.
         .menu(lifecycle::app_menu)
-        .plugin(tauri_nspanel::init())
-        // Checks and installs signed updates when the user asks (docs/RELEASING.md).
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_nspanel::init());
+    // Checks and installs signed updates when the user asks (docs/RELEASING.md); never in a test
+    // copy, which does not even register the plugin (#750).
+    #[cfg(target_os = "macos")]
+    let builder = match updater::plugin() {
+        Some(plugin) => builder.plugin(plugin),
+        None => builder,
+    };
+    #[cfg(target_os = "macos")]
+    let builder = builder
         // The save panel for Save audio in History.
         .plugin(tauri_plugin_dialog::init())
         // History's player reads a dictation's audio here (home::serve_audio).
@@ -364,7 +371,7 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     let dictionary = MenuItem::with_id(app, "dictionary", "Dictionary…", true, None::<&str>)?;
     #[cfg(target_os = "macos")]
     let update = {
-        let line = update::line(&update::State::Idle);
+        let line = update::line(&updater::first_state());
         let item = MenuItem::with_id(app, updater::MENU_ID, line.text, line.enabled, None::<&str>)?;
         updater::manage(app, item.clone());
         item
