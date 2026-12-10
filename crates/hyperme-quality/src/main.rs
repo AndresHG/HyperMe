@@ -621,6 +621,26 @@ fn run(o: &Options) -> Result<(), String> {
         eprintln!("Speech went {through}.");
     }
 
+    let speech = match &reuse_raw {
+        Some(path) => format!(
+            "not called: raw transcripts reused from `{}` (an earlier live run), \
+             cleanup only{}",
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned()
+            ),
+            o.pace_ms
+                .map_or(String::new(), |ms| format!(", {ms} ms between samples"))
+        ),
+        None => format!("{} `{}`", config.speech.provider, config.speech.model),
+    };
+    let keep = keep(
+        speech,
+        saved.is_none(),
+        through.as_deref(),
+        &results,
+        &set.gold,
+    );
     let rows = summarise(&results, &set.gold, &set.names);
     println!("\n{}", table(&rows));
 
@@ -645,27 +665,7 @@ fn run(o: &Options) -> Result<(), String> {
             "Network",
             o.network.clone().unwrap_or_else(|| "not stated".to_owned()),
         ),
-        (
-            "Speech",
-            match &reuse_raw {
-                Some(path) => format!(
-                    "not called: raw transcripts reused from `{}` (an earlier live run), \
-                     cleanup only{}",
-                    path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned()
-                    ),
-                    o.pace_ms
-                        .map_or(String::new(), |ms| format!(", {ms} ms between samples"))
-                ),
-                None => format!(
-                    "{} `{}`{}",
-                    config.speech.provider,
-                    config.speech.model,
-                    through.as_ref().map_or(String::new(), |t| format!(", {t}"))
-                ),
-            },
-        ),
+        ("Speech", keep.speech.clone()),
         (
             "Cleanup",
             format!(
@@ -737,28 +737,15 @@ fn run(o: &Options) -> Result<(), String> {
     // A live run's raw transcripts, for cleanup-only replays with --reuse-raw. A late input's
     // transcripts lack their first words, so they are kept neither for --reuse-raw nor as
     // drafts of gold (review of PR 801).
-    if saved.is_none() && through.is_none() {
-        let raw: BTreeMap<String, String> = results
-            .iter()
-            .filter_map(|r| r.raw.clone().map(|raw| (r.sample.clone(), raw)))
-            .collect();
+    if let Some(raw) = &keep.raw {
         let raw_path = unused(&set.dir, &format!("raw-{date}"), "json");
-        set::write_raw(&raw_path, &raw)?;
+        set::write_raw(&raw_path, raw)?;
         eprintln!(
             "Raw transcripts (private), for --reuse-raw: {}",
             raw_path.display()
         );
     }
-    let missing: BTreeMap<String, String> = if through.is_some() {
-        BTreeMap::new()
-    } else {
-        serde_json::from_str::<BTreeMap<String, String>>(&gold_draft(&results))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(name, _)| !set.gold.contains_key(name))
-            .collect()
-    };
-    let drafted = set::add_to_draft(&set.dir, &missing)?;
+    let drafted = set::add_to_draft(&set.dir, &keep.drafts)?;
     if drafted > 0 {
         eprintln!(
             "{drafted} samples have no corrected text yet: added to {}. Correct them and move \
@@ -861,6 +848,50 @@ fn import(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// What a run keeps of its replay, decided from the input that fed the engine (spec 671, AC-10;
+/// verifier's finding on PR 801): `run()` only writes it.
+#[derive(Debug, PartialEq, Eq)]
+struct Keep {
+    /// The results file's Speech line: the provider, then the input when it was not today's
+    /// frames.
+    speech: String,
+    /// The raw transcripts for `--reuse-raw`, when written.
+    raw: Option<BTreeMap<String, String>>,
+    /// The pasted texts added to `gold-draft.json`.
+    drafts: BTreeMap<String, String>,
+}
+
+/// A late input's transcripts lack their first words: they are kept neither for `--reuse-raw`
+/// nor as drafts of gold, and the results file says the input was late. A live run through
+/// today's frames keeps both, as before; a cleanup-only replay keeps no raw file.
+fn keep(
+    speech: String,
+    live: bool,
+    through: Option<&str>,
+    results: &[Replayed],
+    gold: &BTreeMap<String, String>,
+) -> Keep {
+    let full = through.is_none();
+    Keep {
+        speech: through.map_or(speech.clone(), |t| format!("{speech}, {t}")),
+        raw: (live && full).then(|| {
+            results
+                .iter()
+                .filter_map(|r| r.raw.clone().map(|raw| (r.sample.clone(), raw)))
+                .collect()
+        }),
+        drafts: if full {
+            serde_json::from_str::<BTreeMap<String, String>>(&gold_draft(results))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(name, _)| !gold.contains_key(name))
+                .collect()
+        } else {
+            BTreeMap::new()
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,5 +919,65 @@ mod tests {
         let elsewhere = not_run(&args("--set x --input-delay-ms 300")).unwrap_err();
         assert!(elsewhere.contains("`run` only"), "{elsewhere}");
         assert!(not_run(&args("--set x")).is_ok());
+    }
+
+    /// Spec 671 AC-10 (verifier's finding on PR 801): a late run's results file says it was
+    /// late, and its transcripts, which lack their first words, reach neither `raw-<date>.json`
+    /// nor `gold-draft.json`; a run through today's frames keeps both exactly as before.
+    #[test]
+    fn a_late_run_is_named_and_keeps_no_transcripts() {
+        use hyperme_quality::replay::Pasted;
+        let replayed = |sample: &str, raw: &str, text: &str| Replayed {
+            sample: sample.to_owned(),
+            lang: None,
+            raw: Some(raw.to_owned()),
+            outcome: Ok(Pasted {
+                text: text.to_owned(),
+                fallback: false,
+                why: None,
+                stt_ms: 1,
+                first_ms: None,
+                total_ms: 2,
+            }),
+        };
+        let results = [
+            replayed("a", "raw a", "Text a."),
+            replayed("b", "raw b", "Text b."),
+        ];
+        let gold = BTreeMap::from([("a".to_owned(), "Gold a.".to_owned())]);
+        let texts = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        let provider = "stand-in `model`".to_owned();
+
+        let today = keep(provider.clone(), true, None, &results, &gold);
+        assert_eq!(
+            today,
+            Keep {
+                speech: provider.clone(),
+                raw: Some(texts(&[("a", "raw a"), ("b", "raw b")])),
+                drafts: texts(&[("b", "Text b.")]),
+            }
+        );
+
+        let words = "each sample through the replay microphone: one input whose audio starts \
+                     300 ms late";
+        let late = keep(provider.clone(), true, Some(words), &results, &gold);
+        assert_eq!(
+            late,
+            Keep {
+                speech: format!("{provider}, {words}"),
+                raw: None,
+                drafts: BTreeMap::new(),
+            }
+        );
+
+        // A cleanup-only replay writes no raw file of its own, and drafts as before.
+        let reused = keep(provider.clone(), false, None, &results, &gold);
+        assert_eq!(reused.raw, None);
+        assert_eq!(reused.drafts, today.drafts);
     }
 }
