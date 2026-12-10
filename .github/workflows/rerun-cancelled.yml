@@ -1,0 +1,37 @@
+name: Re-run cancelled Mac jobs
+
+# A hosted Mac runner is sometimes never given, and CI's Mac job is then cancelled with no
+# runner and no step. This re-runs such a job once; a second cancel fails here with the job
+# named, and the CI run stays red (test system T-2, AC-7; scripts/ci-rerun-cancelled.sh).
+# workflow_run always runs the default branch's copy of this file and of the script: no pull
+# request's code runs here. Start it by hand with a run id to try it on a recorded run.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The id of a finished CI run
+        required: true
+
+# Re-running a job needs actions: write; nothing else is held, and no secret is named.
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    name: Re-run a Mac job cancelled before a runner took it
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh scripts/ci-rerun-cancelled.sh "$RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}

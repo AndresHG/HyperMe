@@ -69,7 +69,7 @@ jobs:
       # Every test script below runs through the ledger's recorder, which keeps its output and
       # exit code as a report for this run (issue 764) and ends with the script's own exit code.
       - run: sh scripts/rig-ledger.sh --ci-folder scripts-linux
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/ci-rerun-cancelled.sh scripts/test-ci-rerun-cancelled.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh
       - run: shellcheck -x scripts/rig-app-start.sh
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-signing.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-guard.sh --runner scripts-linux
@@ -79,6 +79,8 @@ jobs:
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-master-mac.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-quarantine.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-build-reads.sh --runner scripts-linux
+      # T-2 AC-7: the re-run of a Mac job cancelled before a runner took it (rerun-cancelled.yml).
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-rerun-cancelled.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-clean-builds.sh --runner scripts-linux
       # Issue 867: the app-start run's verdict, on made-up results (the start script runs only on
       # a hosted Mac).
@@ -535,6 +537,11 @@ jobs:
       - name: The nightly budget report (spec 671, AC-17)
         # footprint exists only on macOS. Uses the harness binary the tests built.
         run: sh scripts/rig-ledger.sh --record-shell scripts/test-budget-nightly.sh --runner macos
+
+      - name: Build reads in another letter case (T-2 AC-8, issue 816)
+        # The Mac's file system ignores letter case, so `DOCS/PRD.md` opens docs/PRD.md: the
+        # cases for that run only here (on Linux the same path names nothing).
+        run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-build-reads.sh --runner macos
 
       - name: Release guard, the binary (spec 671, AC-6)
         # The app binary with the release's features holds no replay symbol. The app links the

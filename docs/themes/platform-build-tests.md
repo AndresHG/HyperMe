@@ -197,10 +197,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   read (`scripts/ci-build-reads.sh`) and fail on any file the rule treats as documentation, so a
   macro, attribute or Cargo setting the text search misses is still caught when the code that
   adds it is built. It runs as each Rust job's last step, so every compile of the job is seen,
-  and fails if it resolves nothing. The shape list is the fast path; the guarantee is the
-  backstop and the text guard together: on a Mac, a wrongly cased path (`DOCS/x.md`) in code
-  only the Mac compiles passes the backstop, and only the text guard, run on Linux, refuses it
-  ([#816](https://github.com/AndresHG/hyperme/issues/816)). A file counts as documentation if it is, as written or where a link leads. Known
+  and fails if it resolves nothing. The shape list is the fast path; the backstop maps each
+  path read to the letter case git tracks before it looks, so on a Mac, whose file system ignores
+  case, a wrongly cased path (`DOCS/x.md`) in code only the Mac compiles fails the build too; its
+  cases run in the Mac job ([#816](https://github.com/AndresHG/hyperme/issues/816), T-2 AC-8). A file counts as documentation if it is, as written or where a link leads. Known
   limits: code no CI job compiles (another platform, a feature not built), doc tests (rustdoc
   writes no list), and what a build script, a proc macro or a test reads while it runs (a build
   script that reads a document without `rerun-if-changed` is seen nowhere); none of these reads
@@ -373,8 +373,13 @@ WebKit's libraries; no test had run. The fix runs the page tests in Playwright's
 186 Mac jobs waited 10 to 58 minutes and were cancelled with no step run ("The job was not
 acquired by Runner of type hosted even after multiple attempts"), while GitHub's status page
 showed no incident; it was their capacity, not our limit of five Mac jobs at once. On such a
-day push once, rerun only the failed jobs (`gh run rerun <id> --failed`), one pull request at
-a time. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
+day push once, one pull request at a time. `rerun-cancelled.yml` (T-2 AC-7) re-runs such a job
+once by itself, when CI finishes: only a Mac job cancelled with no runner and no step, only in
+the run's first attempt, only in the newest CI run of its branch, and never beside another
+failure (the CI gate aside, which fails on it). A second cancel fails that workflow with the
+job named, and the CI run stays red. It holds `actions: write` and no secret, and runs only the
+default branch's script. Try it on a recorded run with its script and a `gh` that only prints
+`run rerun`: `GH=<that gh> REPO=AndresHG/HyperMe sh scripts/ci-rerun-cancelled.sh <run id>`. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
 labels do not, is observed from the queued jobs on 8 December 2026, not checked against
 GitHub's documentation; the Intel labels test another architecture than the one we ship.
 
