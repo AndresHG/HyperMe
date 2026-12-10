@@ -852,6 +852,7 @@ has "T-2 AC-2 a newer run not finished is noted" "$work/from-ci.out" "a newer CI
 has "T-2 AC-2 an expired artifact is named" "$work/from-ci.out" "artifact 'rig-reports-swift-macos' has expired"
 has "T-2 AC-2 a runner name that climbs is refused" "$work/from-ci.out" "artifact 'rig-reports-../x' not read"
 lacks "T-2 AC-2 an older run is never downloaded" "$work/gh-ci.log" "run download 900"
+has "T-2 AC-2 a merge commit that cannot be fetched is said so" "$work/from-ci.out" "the merge commit $(printf '%.7s' "$M") could not be fetched"
 lacks "T-2 AC-2 another kind of artifact is never downloaded" "$work/gh-ci.log" "tested-tree"
 if [ "$status" -eq 1 ]; then ok "T-2 AC-2 exits 1 when a line is not passed"; else not_ok "T-2 AC-2 exits 1 when a line is not passed"; echo "#   exit $status"; fi
 status=0
@@ -908,7 +909,24 @@ for (const name of ['one', 'two']) {
 test('broken image test', async ({ page }) => {
   await expect(page).toHaveScreenshot('c.png');
 });
+
+test('a local first', async ({ page }) => {
+  const row = page.getByRole('row');
+  await expect(row).toBeVisible();
+  await expect(page).toHaveScreenshot('d.png');
+});
+
+test.describe('group', () => {
+  const peek = async (page) => {
+    await expect(page).toHaveScreenshot('e.png');
+  };
+  test('nested helper', async ({ page }) => {
+    await peek(page);
+  });
+});
 EOF
+# A file of the same name at the repository's root, with no image in it: never read for the page tests.
+printf "import { test } from '@playwright/test';\n" > "$G/pages.spec.mjs"
 git -C "$G" init -q && git -C "$G" add -A && git -C "$G" -c user.name=t -c user.email=t@example.invalid commit -qm look
 L=$(git -C "$G" rev-parse HEAD)
 spec_line() { grep -n "test(.$1" "$G/app/ui-tests/pages.spec.mjs" | head -1 | cut -d: -f1; }
@@ -917,7 +935,7 @@ look_report() { # <commit> <snapshots or "">
   [ -n "$2" ] && meta="$meta, \"snapshots\": \"$2\""
   printf '{"config": {"rootDir": "/__w/hyperme/hyperme/app/ui-tests", "metadata": {%s}}, "suites": [{"title": "pages.spec.mjs", "file": "pages.spec.mjs", "specs": [' "$meta"
   sep=""
-  for t in "behaviour only" "compares directly" "through a helper" "through an import" "loop one" "loop two" "broken image test"; do
+  for t in "behaviour only" "compares directly" "through a helper" "through an import" "loop one" "loop two" "broken image test" "a local first" "nested helper"; do
     case "$t" in loop*) l=$(spec_line 'loop') ;; *) l=$(spec_line "$t") ;; esac
     st=expected; rs=passed
     [ "$t" = "broken image test" ] && st=unexpected && rs=failed
@@ -933,6 +951,8 @@ cat > "$G/specs/3-look/spec.md" << 'EOF'
 - **AC-4** `[check: pages::through an import]`
 - **AC-5** `[check: pages::loop two]`
 - **AC-6** `[check: pages::broken image test]`
+- **AC-7** `[check: pages::a local first]`
+- **AC-8** `[check: pages::nested helper]`
 EOF
 for mode in ignored compared none unread; do
   mkdir -p "$work/look-$mode/linux"
@@ -951,6 +971,8 @@ expect "T-2 AC-3 ignored: a comparison two helpers down is not run" "$work/look-
 expect "T-2 AC-3 ignored: a comparison in an imported helper is not run" "$work/look-ignored.out" AC-4 "not run"
 expect "T-2 AC-3 ignored: a test made in a loop is not run" "$work/look-ignored.out" AC-5 "not run"
 expect "T-2 AC-3 ignored: a failed test stays failed" "$work/look-ignored.out" AC-6 "failed"
+expect "T-2 AC-3 ignored: a comparison after a local const is not run" "$work/look-ignored.out" AC-7 "not run"
+expect "T-2 AC-3 ignored: a comparison in a helper inside a group is not run" "$work/look-ignored.out" AC-8 "not run"
 expect "T-2 AC-3 compared: an image comparison passes" "$work/look-compared.out" AC-2 "passed"
 expect "T-2 AC-3 compared: through an import passes" "$work/look-compared.out" AC-4 "passed"
 expect "T-2 AC-3 a report that does not say it compared: not run" "$work/look-none.out" AC-2 "not run"
@@ -1076,6 +1098,30 @@ sh "$ledger" --root "$S" --steps "$S/specs/4-head" --build "$B" > "$work/script-
 has "T-2 AC-6 steps are read only from the build's own checkout" "$work/script-moved.out" "the steps of 'scripts/test-headset.sh' are read from the checkout, which is at $(printf '%.7s' "$B")-dirty"
 lacks "T-2 AC-6 nothing from another checkout" "$work/script-moved.out" "Put the headset on"
 git -C "$S" checkout -q -- specs
+# A script's record that came through a merge commit: its steps are read from the build only
+# when the script there is the same as in the merge commit that ran (the review of PR 875).
+base=$(git -C "$S" symbolic-ref --short HEAD)
+git -C "$S" checkout -q -b later
+sed -i.bak 's/Put the headset on and connect it/Words that changed on master/' "$S/scripts/test-headset.sh" && rm "$S/scripts/test-headset.sh.bak"
+git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qam "script changed"
+MC=$(git -C "$S" rev-parse HEAD)
+git -C "$S" checkout -q -b other "$B"
+echo note > "$S/other.txt" && git -C "$S" add other.txt
+git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qm "another file"
+MS=$(git -C "$S" rev-parse HEAD)
+git -C "$S" checkout -q "$base"
+for m in changed same unknown; do
+  mkdir -p "$work/via-$m/linux"
+  case "$m" in changed) mc=$MC ;; same) mc=$MS ;; unknown) mc=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ;; esac
+  printf '%s\n%s\n' "$mc" "$B" > "$work/via-$m/linux/commit"
+  cp "$S/target/rig-reports/local/scripts__test-headset.sh.tap" "$work/via-$m/linux/"
+  sh "$ledger" --root "$S" --reports "$work/via-$m" --steps "$S/specs/4-head" --build "$B" > "$work/via-$m.out" 2>&1 || true
+done
+has "T-2 AC-6 a script changed in the merge commit that ran is not ready" "$work/via-changed.out" "differs from the one that ran in the merge commit"
+lacks "T-2 AC-6 no words from a script that did not run" "$work/via-changed.out" "Put the headset on"
+has "T-2 AC-6 the same script in the merge commit gives its steps" "$work/via-same.out" "   - Put the headset on and connect it"
+has "T-2 AC-6 a merge commit this checkout lacks is not ready" "$work/via-unknown.out" "which this checkout does not have"
+lacks "T-2 AC-6 no words without the merge commit" "$work/via-unknown.out" "Put the headset on"
 # Recording into a CI folder keeps its two lines (merge commit, then head) and checks the first.
 mkdir -p "$work/stand-ci/linux"
 printf '%s\n%s\n' "$B" "$H" > "$work/stand-ci/linux/commit"

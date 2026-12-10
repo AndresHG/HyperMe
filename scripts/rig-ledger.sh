@@ -207,6 +207,7 @@ class Results:
         self.steps = {}
         self.step_errors = set()
         self.tap_script = {}  # full name of a TAP case -> the script (or `live`) that printed it
+        self.merges = set()  # merge commits whose folders were read for the commit asked for
         self.notes = []
 
     def add(self, name, runner, status, where, steps=None, texts=None):
@@ -303,7 +304,9 @@ def read_swift(path, runner, where, res):
 
 
 IMAGE_RE = re.compile(r"\b(toHaveScreenshot|toMatchSnapshot|toMatchAriaSnapshot)\b")
-DEF_RE = re.compile(r"^\s*(?:export\s+)?(?:async\s+function\s+|function\s+|(?:const|let|var)\s+)(\w+)\b")
+# A definition at any depth names a helper; only one at the start of a line ends a test's lines,
+# because a test's own `const` sits indented inside it.
+DEF_RE = re.compile(r"^(\s*)(?:export\s+)?(?:async\s+function\s+|function\s+|(?:const|let|var)\s+)(\w+)\b")
 IMPORT_RE = re.compile(r"import\s+([^;]*?)\s+from\s+['\"](\.{1,2}/[^'\"]+)['\"]")
 
 
@@ -336,7 +339,7 @@ def image_specs(data, commit, root):
     out = set()
     for f, lines_ in starts.items():
         src, where = None, None
-        for k in range(len(parts) + 1):  # the shortest tail of rootDir under which git has it
+        for k in range(len(parts), -1, -1):  # the longest tail of rootDir under which git has it
             cand = "/".join(parts[len(parts) - k:] + [f])
             src = git_show(root, commit, cand)
             if src is not None:
@@ -350,18 +353,30 @@ def image_specs(data, commit, root):
             text = git_show(root, commit, os.path.normpath(os.path.join(os.path.dirname(where), mod)))
             if text is None or IMAGE_RE.search(text):
                 helpers |= set(re.findall(r"\w+", names)) - {"as", "default"}
-        defs = [(i, m.group(1)) for i, l in enumerate(lines) if (m := DEF_RE.match(l))]
-        bounds = sorted({i for i, _ in defs} | {n - 1 for n in lines_})
+        found = [(i, m) for i, l in enumerate(lines) if (m := DEF_RE.match(l))]
+        defs = [(i, m.group(2)) for i, m in found]
+        bounds = sorted({i for i, m in found if not m.group(1)} | {n - 1 for n in lines_})
 
         def segment(i):
             nxt = [b for b in bounds if b > i]
             return "\n".join(lines[i:nxt[0] if nxt else len(lines)])
 
+        def body(i, indent):
+            """A definition's lines: up to the next line as little indented that is not a closer."""
+            j = i + 1
+            while j < len(lines):
+                l = lines[j]
+                if l.strip() and len(l) - len(l.lstrip()) <= len(indent) and l.strip()[0] not in "})]":
+                    break
+                j += 1
+            return "\n".join(lines[i:j])
+
+        bodies = {i: body(i, m.group(1)) for i, m in found}
         changed = True
         while changed:  # a function that calls one that compares, and so on
             changed = False
             for i, name in defs:
-                seg = segment(i)
+                seg = bodies[i]
                 if name not in helpers and (IMAGE_RE.search(seg) or any(re.search(rf"\b{re.escape(h)}\s*\(", seg) for h in helpers)):
                     helpers.add(name)
                     changed = True
@@ -521,6 +536,7 @@ def gather(reports, want, root):
         where = f"{runner}{', ' + run if run else ''}, {short(tested) or 'no commit'}"
         if hit:  # the folder ran on a merge commit made from the commit asked for
             where += f", the merge commit of {short(commits[hit])}"
+            res.merges.add(tested)
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
             if name in ("commit", "run") or not os.path.isfile(path):
@@ -774,6 +790,14 @@ def script_steps(ac, script, res, quar, build, root):
     if not same_commit(head, build):
         return (f"{ac}: the steps of '{script}' are read from the checkout, which is at "
                 f"{short(head) or 'no commit'}, not {short(build)}: check out {short(build)}")
+    # A record read through a merge commit ran the script as it is there: the checkout's words
+    # count only when the script is the same in it.
+    for m in sorted(res.merges):
+        if subprocess.run(["git", "-C", root, "cat-file", "-e", m + "^{commit}"], capture_output=True).returncode:
+            return (f"{ac}: '{script}' ran in the merge commit {short(m)}, which this checkout does not have: "
+                    f"its steps cannot be read from the code that ran")
+        if subprocess.run(["git", "-C", root, "diff", "--quiet", head, m, "--", script], capture_output=True).returncode:
+            return f"{ac}: '{script}' at {short(build)} differs from the one that ran in the merge commit {short(m)}"
     path = os.path.join(root, script)
     proc = subprocess.run([interpreter(path), path, "--steps"], capture_output=True, text=True, cwd=root)
     if proc.returncode != 0:
@@ -1018,6 +1042,17 @@ def from_ci(commit, root):
         ask(["run", "download", rid, "--name", name, "--dir", os.path.join(dest, runner)])
         got.append(runner)
     notes.append(f"reports of {len(got)} runner(s): {', '.join(got) or 'none'}")
+    # A pull request's jobs ran on its merge commit, which a clone rarely has: page tests and
+    # script steps are read at it, so it is fetched (GitHub serves it by its hash).
+    merges = {c for r in got for c in folder_commits(os.path.join(dest, r))[:1]
+              if re.fullmatch(r"[0-9a-f]{40}", c) and c != full}
+    for m in sorted(merges):
+        if subprocess.run(["git", "-C", root, "cat-file", "-e", m + "^{commit}"], capture_output=True).returncode == 0:
+            continue
+        if subprocess.run(["git", "-C", root, "fetch", "--quiet", "--no-tags", "origin", m],
+                          capture_output=True).returncode:
+            notes.append(f"the merge commit {short(m)} could not be fetched: page tests and script steps "
+                         f"that ran on it are not read")
     return dest, notes
 
 
