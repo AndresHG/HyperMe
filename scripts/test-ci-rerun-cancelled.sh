@@ -1,0 +1,323 @@
+#!/bin/sh
+# Tests scripts/ci-rerun-cancelled.sh and .github/workflows/rerun-cancelled.yml: a Mac job of
+# CI cancelled before a runner took it is re-run once; a second cancel leaves the run red and
+# fails the workflow with the job named (test system T-2, AC-7). The costly mistakes are a
+# re-run that turns a real failure green, and a workflow that holds more than it needs, so most
+# cases here must re-run nothing. GitHub is a fake: `gh api <path>` prints the file the path
+# names, and `gh run rerun` writes its arguments to a log.
+#
+#   sh scripts/test-ci-rerun-cancelled.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+script="$root/scripts/ci-rerun-cancelled.sh"
+workflow="$root/.github/workflows/rerun-cancelled.yml"
+failures=0
+fail() {
+  echo "FAIL: $1" >&2
+  failures=$((failures + 1))
+}
+# case_end <name> <failures before>: the case's TAP line, so a CI record shows which cases ran.
+case_end() { if [ "$failures" = "$2" ]; then echo "ok $1"; else echo "not ok $1"; fi; }
+# need <name> <shell condition>: one check of the workflow's text, as a case of its own.
+need() {
+  before=$failures
+  eval "$2" || fail "rerun-cancelled.yml: $1"
+  case_end "the workflow: $1" "$before"
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
+# The fake `gh`: `gh api [--paginate] <path>` prints $FAKE_API/<path with / ? & = turned into
+# _>, or fails; `gh run rerun ...` appends its arguments to $FAKE_API/reruns, or fails when
+# $FAKE_API/rerun-fails exists.
+cat > "$work/gh" <<'EOF'
+#!/bin/sh
+if [ "$1 $2" = "run rerun" ]; then
+  shift 2
+  [ ! -f "$FAKE_API/rerun-fails" ] || { echo "gh: rerun refused" >&2; exit 1; }
+  echo "$*" >> "$FAKE_API/reruns"
+  exit 0
+fi
+[ "$1" = api ] || exit 2
+shift
+[ "$1" != --paginate ] || shift
+file=$FAKE_API/$(printf '%s' "$1" | tr '/?&=' '____')
+[ -f "$file" ] || { echo "gh: not found: $1" >&2; exit 1; }
+# <file>.then: what a second read prints (a push came in between).
+if [ -f "$file.then" ] && [ -f "$file.read" ]; then cat "$file.then"; exit 0; fi
+: > "$file.read"
+cat "$file"
+EOF
+chmod +x "$work/gh"
+
+repo=owner/name
+api="$work/api"
+jobs_list=
+fresh() {
+  rm -rf "$api"
+  mkdir "$api"
+  jobs_list=
+}
+# run <id> <attempt> [status] [path] [branch] [repository] [conclusion]: the run as GitHub
+# describes it.
+run() {
+  jq -n --argjson id "$1" --argjson attempt "$2" --arg status "${3:-completed}" \
+    --arg path "${4:-.github/workflows/ci.yml}" --arg branch "${5:-feature/one}" --arg repo "${6:-owner/name}" \
+    --arg conclusion "${7:-failure}" \
+    '{id: $id, run_attempt: $attempt, status: $status, conclusion: $conclusion, path: $path,
+      head_branch: $branch, repository: {full_name: $repo}, html_url: "https://example.invalid/runs/\($id)"}' \
+    > "$api/repos_owner_name_actions_runs_$1"
+}
+# newest <id> [encoded branch]: the newest CI run of that branch.
+newest() {
+  printf '{"workflow_runs":[{"id":%s}]}' "$1" \
+    > "$api/repos_owner_name_actions_workflows_ci.yml_runs_branch_${2:-feature%2Fone}_per_page_1"
+}
+# job <name> <conclusion> <runner name or empty> <steps> <label>: one job of the attempt's list.
+job() {
+  steps=
+  i=0
+  while [ "$i" -lt "$4" ]; do
+    steps="$steps${steps:+,}{\"name\":\"step $i\"}"
+    i=$((i + 1))
+  done
+  runner=null
+  [ -z "$3" ] || runner="\"$3\""
+  jobs_list="$jobs_list${jobs_list:+,}{\"name\":\"$1\",\"conclusion\":\"$2\",\"runner_name\":$runner,\"steps\":[$steps],\"labels\":[\"$5\"]}"
+}
+# jobs <id> <attempt>: writes the jobs given with `job` since the last `fresh`.
+jobs() {
+  printf '{"jobs":[%s]}' "$jobs_list" > "$api/repos_owner_name_actions_runs_$1_attempts_$2_jobs_per_page_100"
+}
+green_rest() {
+  job "Plan" success "GitHub Actions 1" 3 ubuntu-latest
+  job "Rust (., Linux)" success "GitHub Actions 2" 20 ubuntu-latest
+}
+
+out="$work/out"
+status=0
+# answer <run id>: runs the script against the fake; sets $status and leaves its output in $out.
+answer() {
+  status=0
+  (cd "$work" && FAKE_API="$api" GH="$work/gh" REPO=$repo sh "$script" "$1") > "$out" 2>&1 || status=$?
+}
+reruns() { if [ -f "$api/reruns" ]; then cat "$api/reruns"; fi; }
+# expect <exit> <re-run arguments, or empty> <name> [text the output must hold]
+expect() {
+  before=$failures
+  [ "$status" = "$1" ] || fail "$3: expected exit $1, got $status ($(cat "$out"))"
+  got=$(reruns)
+  [ "$got" = "$2" ] || fail "$3: expected re-run '$2', got '$got'"
+  if [ -n "${4:-}" ] && ! grep -qF -- "$4" "$out"; then
+    fail "$3: the output does not say '$4' ($(cat "$out"))"
+  fi
+  case_end "$3" "$before"
+}
+
+# T-2 AC-7: a Mac job cancelled before a runner took it, in a first attempt, is re-run once.
+fresh; run 900 1; newest 900; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 900 1
+answer 900
+expect 0 "900 --failed --repo owner/name" "a Mac job cancelled with no runner" "Rust (macOS)"
+
+# T-2 AC-7: two Mac jobs with no runner, and a job skipped after them, take one re-run.
+fresh; run 901 1; newest 901; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest
+job "App start / Start the dev app (macos-26)" cancelled "" 0 macos-26
+job "Gate" skipped "" 0 ubuntu-latest; jobs 901 1
+answer 901
+expect 0 "901 --failed --repo owner/name" "two Mac jobs with no runner"
+
+# T-2 AC-7: a second cancel is not re-run; the workflow fails and names the job.
+fresh; run 902 2; newest 902; green_rest
+job "Native bubble (Swift, macOS)" cancelled "" 0 macos-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 902 2
+answer 902
+expect 1 "" "a second cancel" "Native bubble (Swift, macOS)"
+before=$failures
+grep -qF "stays red" "$out" || fail "a second cancel: the output does not say the run stays red"
+case_end "a second cancel says the run stays red" "$before"
+
+# T-2 AC-7: a Mac job a runner took, then cancelled, is not this script's to re-run.
+fresh; run 903 1; newest 903; green_rest
+job "Rust (macOS)" cancelled "GitHub Actions 9" 0 macos-latest; jobs 903 1
+answer 903
+expect 0 "" "a Mac job cancelled on a runner"
+fresh; run 904 1; newest 904; green_rest
+job "Rust (macOS)" cancelled "" 4 macos-latest; jobs 904 1
+answer 904
+expect 0 "" "a Mac job cancelled after steps ran"
+
+# T-2 AC-7: only Mac jobs: a Linux job cancelled with no runner is left red.
+fresh; run 905 1; newest 905
+job "Plan" success "GitHub Actions 1" 3 ubuntu-latest
+job "Rust (., Linux)" cancelled "" 0 ubuntu-latest; jobs 905 1
+answer 905
+expect 0 "" "a Linux job cancelled with no runner"
+
+# T-2 AC-7: a real failure beside the cancel: no re-run, which would also re-run the failure.
+fresh; run 906 1; newest 906
+job "Plan" success "GitHub Actions 1" 3 ubuntu-latest
+job "Rust (., Linux)" failure "GitHub Actions 2" 20 ubuntu-latest
+job "Rust (macOS)" cancelled "" 0 macos-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 906 1
+answer 906
+expect 0 "" "a Linux failure beside the cancelled Mac job" "Rust (., Linux)"
+# The gate failed with nothing cancelled before a runner: its own failure, left red.
+fresh; run 916 1; newest 916; green_rest
+job "Rust (macOS)" success "GitHub Actions 4" 22 macos-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 916 1
+answer 916
+expect 0 "" "the gate failed alone"
+fresh; run 907 1; newest 907; green_rest
+job "Native bubble (Swift, macOS)" timed_out "GitHub Actions 3" 9 macos-latest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 907 1
+answer 907
+expect 0 "" "a Mac job that timed out beside the cancelled one"
+
+# T-2 AC-7: a newer run of the branch replaced this one: nothing to re-run.
+fresh; run 908 1; newest 999; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 908 1
+answer 908
+expect 0 "" "a newer run of the same branch" "999"
+
+# T-2 AC-7: a branch name is looked up encoded, whatever it holds.
+fresh; run 909 1 completed .github/workflows/ci.yml "fix/a&b"; newest 909 "fix%2Fa%26b"; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 909 1
+answer 909
+expect 0 "909 --failed --repo owner/name" "a branch name with & in it"
+
+# T-2 AC-7: a branch name is attacker text (a fork names it): it runs nothing.
+# The script runs from $work (below), so a command in the name would leave a file there.
+# shellcheck disable=SC2016 # the name holds the commands as text, on purpose
+hostile='a$(touch p1);`touch p2`;b'
+fresh; run 917 1 completed .github/workflows/ci.yml "$hostile"
+newest 917 "$(printf '%s' "$hostile" | jq -sRr @uri)"; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 917 1
+answer 917
+expect 0 "917 --failed --repo owner/name" "a branch name holding commands"
+before=$failures
+{ [ ! -e "$work/p1" ] && [ ! -e "$work/p2" ]; } || fail "a branch name holding commands: a command in it ran"
+case_end "a branch name holding commands runs none of them" "$before"
+
+# T-2 AC-7: only runs of this repository's own CI are re-run.
+fresh; run 918 1 completed .github/workflows/ci.yml feature/one someone/fork; newest 918; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 918 1
+answer 918
+expect 1 "" "a run of another repository" "someone/fork"
+
+# T-2 AC-7: a push between the look-up and the re-run: the older run is not re-run (its re-run
+# would cancel the newer one).
+fresh; run 919 1; newest 919; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 919 1
+printf '{"workflow_runs":[{"id":%s}]}' 920 > "$api/repos_owner_name_actions_workflows_ci.yml_runs_branch_feature%2Fone_per_page_1.then"
+answer 919
+expect 0 "" "a push just before the re-run" "920"
+
+# T-2 AC-7: a run that started no job (a broken workflow file, or a fork's run waiting for
+# approval) has nothing to re-run, and is not this workflow's failure.
+fresh; run 921 1 completed .github/workflows/ci.yml feature/one owner/name startup_failure; newest 921; jobs 921 1
+answer 921
+expect 0 "" "a run that started no job"
+fresh; run 922 1 completed .github/workflows/ci.yml feature/one owner/name action_required; newest 922; jobs 922 1
+answer 922
+expect 0 "" "a run waiting for approval"
+fresh; run 923 1; newest 923; jobs 923 1
+answer 923
+expect 1 "" "a finished run with no job and no reason"
+
+# T-2 AC-7: a job's name holding a line break cannot pass for a Mac job that never ran (the
+# security review of PR 876): with only the gate failed, nothing is re-run.
+fresh; run 924 1; newest 924; green_rest
+job 'ok\nunrun\tRust (macOS)' success "GitHub Actions 6" 3 ubuntu-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 924 1
+answer 924
+expect 0 "" "a job name with a line break in it"
+
+# T-2 AC-7: only a cancel is re-run: a Mac job that failed with no runner and no step is a
+# failure, never re-run (the verifier of PR 876, R7).
+fresh; run 925 1; newest 925; green_rest
+job "Rust (macOS)" failure "" 0 macos-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 925 1
+answer 925
+expect 0 "" "a Mac job that failed with no runner"
+
+# T-2 AC-7: the gate is excused only when it failed: a gate cancelled on its runner stops the
+# re-run (the verifier of PR 876, R6).
+fresh; run 926 1; newest 926; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest
+job "CI gate" cancelled "GitHub Actions 5" 2 ubuntu-latest; jobs 926 1
+answer 926
+expect 0 "" "a gate cancelled on its runner" "CI gate"
+
+# T-2 AC-7: nothing cancelled, nothing re-run.
+fresh; run 910 1; newest 910; green_rest
+job "Rust (macOS)" success "GitHub Actions 4" 22 macos-latest; jobs 910 1
+answer 910
+expect 0 "" "a green run"
+
+# T-2 AC-7: a run still going, or of another workflow (a hand-started run given a wrong id).
+fresh; run 911 1 in_progress; newest 911; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 911 1
+answer 911
+expect 0 "" "a run not finished"
+fresh; run 912 1 completed .github/workflows/security.yml; newest 912; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 912 1
+answer 912
+expect 1 "" "a run of another workflow"
+
+# T-2 AC-7: GitHub cannot be read, or refuses the re-run: the workflow fails, never a silent pass.
+fresh
+answer 913
+expect 1 "" "the run cannot be read"
+fresh; run 914 1; newest 914
+answer 914
+expect 1 "" "the jobs cannot be read"
+fresh; run 915 1; newest 915; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 915 1
+: > "$api/rerun-fails"
+answer 915
+expect 1 "" "the re-run is refused"
+fresh
+answer "915; echo injected"
+expect 2 "" "a run id that is not a number"
+status=0
+FAKE_API="$api" GH="$work/gh" REPO='' sh "$script" 900 > "$out" 2>&1 || status=$?
+expect 2 "" "no repository"
+
+# T-2 AC-7 and the costly failure: the workflow holds only what the re-run needs, runs only the
+# default branch's script, and is started by CI or by hand.
+if [ ! -f "$workflow" ]; then
+  fail "rerun-cancelled.yml is missing"
+  echo "not ok the workflow exists"
+else
+  # shellcheck disable=SC2034 # read by the conditions need evaluates
+  perms=$(awk '/^permissions:/{p=1; next} p && /^[^ ]/{p=0} p' "$workflow")
+  # shellcheck disable=SC2034 # read by the conditions need evaluates
+  want_perms="  actions: write
+  contents: read"
+  # shellcheck disable=SC2016 # each condition is evaluated by need, against this shell's variables
+  {
+    need "holds actions: write and contents: read, nothing else" '[ "$perms" = "$want_perms" ]'
+    need "no job sets permissions of its own" '[ "$(grep -c "permissions:" "$workflow")" = 1 ]'
+    need "names no secret" '! grep -q "secrets\." "$workflow"'
+    need "checks out only the default branch" '! grep -q "ref:" "$workflow"'
+    need "leaves no token in the checkout" 'grep -q "persist-credentials: false" "$workflow"'
+    need "uses actions by commit, not tag" '! grep -E "uses: [^ ]+@" "$workflow" | grep -vqE "@[0-9a-f]{40}( |$)"'
+    need "follows CI" 'grep -q "workflows: \[CI\]" "$workflow"'
+    need "waits for CI to finish" 'grep -q "types: \[completed\]" "$workflow"'
+    need "can be started by hand" 'grep -q "workflow_dispatch:" "$workflow"'
+    need "acts once per CI run at a time" 'grep -q "^concurrency:" "$workflow"'
+    need "hands the run id through the environment" 'grep -qF "sh scripts/ci-rerun-cancelled.sh \"\$RUN_ID\"" "$workflow"'
+    need "skips or excuses no step" '! grep -q "continue-on-error\|^ *if:" "$workflow"'
+  }
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "ci-rerun-cancelled: $failures failed" >&2
+  exit 1
+fi
+echo "ci-rerun-cancelled: all passed"
