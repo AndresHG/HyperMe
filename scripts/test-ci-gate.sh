@@ -1,5 +1,6 @@
 #!/bin/sh
-# Tests scripts/ci-gate.sh, the decision of the `CI gate` job (issue 672, AC-4; issue 678, AC-6).
+# Tests scripts/ci-gate.sh, the decision of the `CI gate` job (issue 672, AC-4; issue 678, AC-6;
+# issue 708, AC-4).
 # The costly mistake is a gate that passes although a job failed, was cancelled or never ran.
 #
 #   sh scripts/test-ci-gate.sh
@@ -8,14 +9,14 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 failures=0
 
-# needs <plan> <code> <mac> <lint> <scripts> <pages> <rust-linux> <rust-macos> <swift-macos>
+# needs <plan> <code> <mac> <swift> <lint> <scripts> <pages> <rust-linux> <rust-macos> <swift-macos>
 needs() {
-  printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s"}},' "$1" "$2" "$3"
-  printf '"lint-workflows":{"result":"%s"},"scripts":{"result":"%s"},"pages":{"result":"%s"},' "$4" "$5" "$6"
-  printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"}}' "$7" "$8" "$9"
+  printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s"}},' "$1" "$2" "$3" "$4"
+  printf '"lint-workflows":{"result":"%s"},"scripts":{"result":"%s"},"pages":{"result":"%s"},' "$5" "$6" "$7"
+  printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"}}' "$8" "$9" "${10}"
 }
 
-# expect <pass|fail> <name> <the nine values of needs>
+# expect <pass|fail> <name> <the ten values of needs>
 expect() {
   want=$1 name=$2
   shift 2
@@ -27,41 +28,54 @@ expect() {
 }
 
 # The three good runs.
-expect pass "code, every job passed" success true true success success success success success success
-expect pass "documentation only, heavy jobs skipped" success false true success skipped skipped skipped skipped skipped
-expect pass "code without the Mac (private repository)" success true false success success success success skipped skipped
+expect pass "code, every job passed" success true true true success success success success success success
+expect pass "documentation only, heavy jobs skipped" success false true true success skipped skipped skipped skipped skipped
+expect pass "code without the Mac (private repository)" success true false true success success success success skipped skipped
 
 # A job failed or was cancelled.
-expect fail "Linux Rust failed" success true true success success success failure success success
-expect fail "Mac Rust failed" success true true success success success success failure success
-expect fail "Swift tests failed" success true true success success success success success failure
-expect fail "page tests failed" success true true success success failure success success success
-expect fail "scripts failed" success true true success failure success success success success
-expect fail "Mac Rust cancelled" success true true success success success success cancelled success
-expect fail "Linux Rust cancelled" success true true success success success cancelled success success
-expect fail "workflow lint failed on documentation" success false true failure skipped skipped skipped skipped skipped
-expect fail "workflow lint cancelled" success true true cancelled success success success success success
+expect fail "Linux Rust failed" success true true true success success success failure success success
+expect fail "Mac Rust failed" success true true true success success success success failure success
+expect fail "Swift tests failed" success true true true success success success success success failure
+expect fail "page tests failed" success true true true success success failure success success success
+expect fail "scripts failed" success true true true success failure success success success success
+expect fail "Mac Rust cancelled" success true true true success success success success cancelled success
+expect fail "Linux Rust cancelled" success true true true success success success cancelled success success
+expect fail "workflow lint failed on documentation" success false true true failure skipped skipped skipped skipped skipped
+expect fail "workflow lint cancelled" success true true true cancelled success success success success success
 
 # A job that had to run was skipped.
-expect fail "code, Mac Rust skipped" success true true success success success success skipped success
-expect fail "code, Swift tests skipped" success true true success success success success success skipped
-expect fail "code, page tests skipped" success true true success success skipped success success success
-expect fail "code, everything skipped" success true true success skipped skipped skipped skipped skipped
+expect fail "code, Mac Rust skipped" success true true true success success success success skipped success
+expect fail "code, Swift tests skipped" success true true true success success success success success skipped
+expect fail "code, page tests skipped" success true true true success success skipped success success success
+expect fail "code, everything skipped" success true true true success skipped skipped skipped skipped skipped
 
 # The plan failed or gave no answer, so every job after it was skipped.
-expect fail "plan failed" failure "" "" success skipped skipped skipped skipped skipped
-expect fail "plan cancelled" cancelled "" "" success skipped skipped skipped skipped skipped
-expect fail "plan passed without an answer on code" success "" true success skipped skipped skipped skipped skipped
-expect fail "plan passed without an answer on the Mac" success true "" success success success success skipped skipped
-expect fail "an answer that is not true or false" success yes true success success success success success success
+expect fail "plan failed" failure "" "" "" success skipped skipped skipped skipped skipped
+expect fail "plan cancelled" cancelled "" "" "" success skipped skipped skipped skipped skipped
+expect fail "plan passed without an answer on code" success "" true true success skipped skipped skipped skipped skipped
+expect fail "plan passed without an answer on the Mac" success true "" "" success success success success skipped skipped
+expect fail "an answer that is not true or false" success yes true true success success success success success success
 
 # A job ran although the plan said to skip it: the plan and the jobs disagree.
-expect fail "documentation, but Rust ran and failed" success false true success skipped skipped failure skipped skipped
-expect fail "documentation, but Rust ran and passed" success false true success skipped skipped success skipped skipped
-expect fail "no Mac, but the Mac job ran" success true false success success success success success skipped
+expect fail "documentation, but Rust ran and failed" success false true true success skipped skipped failure skipped skipped
+expect fail "documentation, but Rust ran and passed" success false true true success skipped skipped success skipped skipped
+expect fail "no Mac, but the Mac job ran" success true false true success success success success success skipped
+
+# Issue 708, AC-4: the Swift job runs only when a change can affect the Swift package.
+expect pass "code, nothing for Swift, Swift skipped" success true true false success success success success success skipped
+expect pass "documentation, Swift answer true, Swift skipped" success false true true success skipped skipped skipped skipped skipped
+expect pass "no Mac, Swift answer true, Swift skipped" success true false true success success success success skipped skipped
+expect fail "code, Swift needed and failed" success true true true success success success success success failure
+expect fail "code, Swift needed and cancelled" success true true true success success success success success cancelled
+expect fail "code, Swift needed but skipped" success true true true success success success success success skipped
+expect fail "code, nothing for Swift, but Swift ran and failed" success true true false success success success success success failure
+expect fail "code, nothing for Swift, but Swift ran and passed" success true true false success success success success success success
+expect fail "code, nothing for Swift, Mac Rust failed" success true true false success success success success failure skipped
+expect fail "plan passed without an answer on Swift" success true true "" success success success success success skipped
+expect fail "a Swift answer that is not true or false" success true true yes success success success success success success
 
 # A job missing from the list the gate waits for.
-if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
+if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
   sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
   echo "FAIL: a job missing from needs: expected fail, got pass" >&2
   failures=$((failures + 1))
