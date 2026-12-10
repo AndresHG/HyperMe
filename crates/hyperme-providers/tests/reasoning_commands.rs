@@ -738,3 +738,225 @@ async fn ac23_test_asks_the_resolved_model_once_the_row_picks_the_default() {
     assert_eq!(sent["model"], "claude-haiku-5-5");
     assert_eq!(sent["output_config"], json!({"effort": "low"}));
 }
+
+/// A Responses answer in words, with no call.
+fn responses_words() -> Answer {
+    ok(json!({
+        "id": "resp_1", "object": "response", "status": "completed",
+        "output": [{"type": "message", "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Sure, I will add that."}]}],
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+    }))
+}
+
+/// Issue #636, i2 (spec 27: the fallback is for a failing provider, never for a bad answer):
+/// a Responses answer cut off by its content filter on stage 3's required call is an invalid
+/// answer, asked again once of the same model and then refused; the fallback is never asked.
+#[tokio::test]
+async fn i2_a_filtered_required_call_is_invalid_and_never_reaches_the_fallback() {
+    let filtered = ok(json!({
+        "id": "resp_1", "object": "response", "status": "incomplete",
+        "incomplete_details": {"reason": "content_filter"},
+        "output": [],
+        "usage": {"input_tokens": 10, "output_tokens": 0},
+    }));
+    let (base, requests) = serve(models(), filtered).await;
+    let (spare, spare_requests) = serve(
+        models(),
+        responses_call("add_tasks", r#"{"tasks":[{"title":"x"}]}"#),
+    )
+    .await;
+    let fields = responses(&base, effort("low"));
+    let w = world();
+    let tools: Vec<_> = ["add_tasks"]
+        .iter()
+        .filter_map(|n| w.registry.get(n))
+        .collect();
+    assert_eq!(
+        fields.call_tool("s", "u", &tools).await.unwrap(),
+        ModelAnswer::Invalid
+    );
+    let fallback = responses(&spare, effort("low"));
+    let understood = Stages {
+        registry: &w.registry,
+        table: &w.table,
+        classifier: &fields,
+        fields: &fields,
+        fallback: Some(&fallback),
+        deadline: Duration::from_secs(4),
+    }
+    .understand("remind me to call the dentist", &context())
+    .await;
+    assert!(
+        matches!(understood, Understood::Refused(_)),
+        "{understood:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 3, "one test call, then two");
+    assert!(spare_requests.lock().unwrap().is_empty());
+}
+
+/// Issue #636, i2 (R-1d): the same filter on a request that is not a required call, a Settings
+/// Test here, still fails naming the provider and the model.
+#[tokio::test]
+async fn i2_a_filtered_answer_elsewhere_still_fails() {
+    let filtered = ok(json!({
+        "id": "resp_1", "object": "response", "status": "incomplete",
+        "incomplete_details": {"reason": "content_filter"}, "output": [],
+    }));
+    let (base, _) = serve(models(), filtered).await;
+    let model = OpenAiResponses::new("openai-responses", &base, "gpt-6-luna", KEY).unwrap();
+    let error = hyperme_core::llm::LanguageModel::check(&model)
+        .await
+        .unwrap_err();
+    assert!(
+        error.message.contains("openai-responses") && error.message.contains("gpt-6-luna"),
+        "{}",
+        error.message
+    );
+}
+
+/// Issue #636, i5 (R-4): the wrapper asks the client whether its required call was forced.
+/// Responses sends `tool_choice: "required"` and Messages without thinking a forced tool, so
+/// words there are no call; Messages while thinking lets the model choose, so words are
+/// invalid. Both are asked again once and refused.
+#[tokio::test]
+async fn i5_words_are_no_call_where_the_call_was_forced() {
+    use hyperme_core::commands::tools::Refusal;
+    let messages_words = ok(json!({
+        "id": "msg_1", "type": "message", "role": "assistant",
+        "content": [{"type": "text", "text": "Sure, I will add that."}],
+        "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 5},
+    }));
+    let (r_base, r_requests) = serve(models(), responses_words()).await;
+    let (m_base, m_requests) = serve(models(), messages_words).await;
+    let forced = [
+        responses(&r_base, effort("low")),
+        messages(&m_base, ReasoningWire::Disabled),
+    ];
+    let w = world();
+    let tools: Vec<_> = ["add_tasks"]
+        .iter()
+        .filter_map(|n| w.registry.get(n))
+        .collect();
+    for model in &forced {
+        assert_eq!(
+            model.call_tool("s", "u", &tools).await.unwrap(),
+            ModelAnswer::Calls(Vec::new()),
+            "{}",
+            model.model()
+        );
+        let w = world();
+        let understood = understand(&w, model).await;
+        assert!(
+            matches!(understood, Understood::Refused(Refusal::NoCall)),
+            "{}: {understood:?}",
+            model.model()
+        );
+    }
+    assert_eq!(r_requests.lock().unwrap().len(), 3);
+    assert_eq!(m_requests.lock().unwrap().len(), 3);
+    let thinking = messages(&m_base, adaptive("low"));
+    let w = world();
+    let understood = understand(&w, &thinking).await;
+    assert!(
+        matches!(understood, Understood::Refused(Refusal::Malformed)),
+        "{understood:?}"
+    );
+}
+
+/// Every log line's fields, as the log would see them.
+#[derive(Clone, Default)]
+struct Logged(std::sync::Arc<std::sync::Mutex<String>>);
+
+struct Fields(std::sync::Arc<std::sync::Mutex<String>>);
+
+impl tracing::field::Visit for Fields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        let line = format!("{}={value:?} ", field.name());
+        self.0.lock().unwrap().push_str(&line);
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Logged {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        event.record(&mut Fields(self.0.clone()));
+        self.0.lock().unwrap().push('\n');
+    }
+}
+
+/// Issue #636, i4 (R-24a, R-8): a cleanup fallback that cannot be built for commands is still
+/// skipped, and one log line names its provider and the error's kind, never the key: a missing
+/// key, and a key that cannot be sent at all.
+#[test]
+fn i4_a_fallback_that_cannot_be_built_is_logged_without_the_key() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let sentinel = "sk-sentinel-636";
+    for key in [None, Some(format!("{sentinel}\nbroken"))] {
+        let mut config = Config::default();
+        config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+            provider: "openai".to_owned(),
+            model: "gpt-6-luna".to_owned(),
+        });
+        let store = MemorySecretStore::default();
+        store.set(config.key_account("groq"), KEY).unwrap();
+        if let Some(key) = &key {
+            store.set(config.key_account("openai"), key).unwrap();
+        }
+        let logged = Logged::default();
+        let _guard =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(logged.clone()));
+        let cleanup = any::cleanup_with_fallback(&config, &store).unwrap();
+        let built = any::command_models(&config, &store, &cleanup).unwrap();
+        assert!(built.fallback.is_none());
+        let log = logged.0.lock().unwrap().clone();
+        let lines: Vec<&str> = log.lines().filter(|l| l.contains("fallback")).collect();
+        assert_eq!(lines.len(), 1, "{log}");
+        assert!(lines[0].contains("openai"), "{log}");
+        assert!(lines[0].contains("kind=Auth"), "{log}");
+        assert!(!log.contains(sentinel), "{log}");
+    }
+}
+
+/// Issue #636, i2, from its review: a streamed required call stopped by the content filter
+/// ends with the filter's reason, not an error, as the whole answer does.
+#[tokio::test]
+async fn i2_a_streamed_filtered_required_call_ends_with_the_filter() {
+    use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request, ToolChoice};
+    let stream = [
+        json!({"type": "response.created", "response": {"status": "in_progress"}}),
+        json!({"type": "response.incomplete", "response": {"status": "incomplete",
+            "incomplete_details": {"reason": "content_filter"},
+            "usage": {"input_tokens": 10, "output_tokens": 0}}}),
+    ]
+    .iter()
+    .map(|e| format!("data: {e}\n\n"))
+    .collect::<String>();
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &stream)).await;
+    let model = OpenAiResponses::new("openai-responses", &base, "gpt-6-luna", KEY).unwrap();
+    let w = world();
+    let tools: Vec<_> = ["add_tasks"]
+        .iter()
+        .filter_map(|n| w.registry.get(n))
+        .collect();
+    let request = Request {
+        system: "s".to_owned(),
+        messages: vec![Message::User("u".to_owned())],
+        tools: &tools,
+        tool_choice: ToolChoice::Required,
+        output: Output::Text,
+        reasoning: effort("low"),
+        max_output_tokens: None,
+        stream: true,
+        usage: true,
+        role: "commands",
+    };
+    let mut events = Vec::new();
+    model
+        .stream(&request, &mut |e| events.push(e))
+        .await
+        .unwrap();
+    assert_eq!(
+        events.last(),
+        Some(&Event::End(End::Other("content_filter".to_owned())))
+    );
+}

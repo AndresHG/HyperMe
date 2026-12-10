@@ -350,3 +350,105 @@ async fn another_provider_gets_its_own_host_and_warms_it() {
     models.fields.warm().await.unwrap();
     assert!(requests.lock().unwrap()[0].starts_with("GET /v1/models"));
 }
+
+/// Issue #636, i3: arguments a server sends as a JSON object, not a string, reach stage 3 as
+/// that object.
+#[tokio::test]
+async fn i3_object_arguments_pass_through() {
+    let body = json!({"choices": [{"index": 0, "message": {
+        "role": "assistant",
+        "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "add_tasks",
+            "arguments": {"tasks": [{"title": "Call the dentist"}]}}}],
+    }, "finish_reason": "tool_calls"}]});
+    let (base, _) = serve(
+        models(),
+        answer("200 OK", "application/json", &body.to_string()),
+    )
+    .await;
+    let fields = model(&base);
+    let w = world();
+    let understood = stages(&w, &fields, &fields)
+        .understand("remind me to call the dentist", &context())
+        .await;
+    let Understood::Call { call, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(call.arguments["tasks"][0]["title"], "Call the dentist");
+}
+
+/// Issue #636, i5 (R-4): chat completions' `required` forces a call, so an answer in words is
+/// no call, asked again once and refused as such.
+#[tokio::test]
+async fn i5_words_on_a_forced_call_are_no_call() {
+    let (base, requests) = serve(models(), text("Sure, I will add that.")).await;
+    let fields = model(&base);
+    let w = world();
+    let understood = stages(&w, &fields, &fields)
+        .understand("remind me to call the dentist", &context())
+        .await;
+    assert!(
+        matches!(understood, Understood::Refused(Refusal::NoCall)),
+        "{understood:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+/// Issue #636, i6: a Commands model that cannot be reached says "the commands host", as before
+/// spec 560's slice 2, so the failure card reads as it did.
+#[tokio::test]
+async fn i6_an_unreachable_commands_host_says_commands() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    drop(listener);
+    let fields = model(&base);
+    let error = fields.call_tool("s", "u", &[]).await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Network);
+    assert!(
+        error.message.contains("could not reach the commands host"),
+        "{}",
+        error.message
+    );
+    let error = fields.warm().await.unwrap_err();
+    assert!(
+        error.message.contains("the commands host"),
+        "{}",
+        error.message
+    );
+}
+
+/// Issue #636, i2, from its review: chat completions' `finish_reason: content_filter` is an
+/// invalid answer on stage 3, even with a call in it: asked again once, then refused, as on
+/// Responses; never handed to the fallback.
+#[tokio::test]
+async fn i2_a_filtered_chat_answer_is_invalid() {
+    let body = json!({"choices": [{"index": 0, "message": {
+        "role": "assistant",
+        "tool_calls": [{"id": "c1", "type": "function",
+            "function": {"name": "add_tasks", "arguments": "{\"tasks\":[{\"title\":\"x\"}]}"}}],
+    }, "finish_reason": "content_filter"}]});
+    let (base, requests) = serve(
+        models(),
+        answer("200 OK", "application/json", &body.to_string()),
+    )
+    .await;
+    let (spare, spare_requests) = serve(
+        models(),
+        tool_call("add_tasks", r#"{"tasks":[{"title":"y"}]}"#),
+    )
+    .await;
+    let fields = model(&base);
+    let fallback = model(&spare);
+    let w = world();
+    let understood = Stages {
+        fallback: Some(&fallback),
+        ..stages(&w, &fields, &fields)
+    }
+    .understand("remind me to call the dentist", &context())
+    .await;
+    assert!(
+        matches!(understood, Understood::Refused(Refusal::Malformed)),
+        "{understood:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert!(spare_requests.lock().unwrap().is_empty());
+}

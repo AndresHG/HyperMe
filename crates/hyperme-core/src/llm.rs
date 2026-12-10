@@ -154,6 +154,11 @@ pub trait LanguageModel {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> impl Future<Output = Result<(), Error>> + Send;
 
+    /// Whether `request`, as this client sends it, forces the model to call a tool: a
+    /// [`ToolChoice::Required`] the protocol can enforce. Where it cannot (Messages while the
+    /// model thinks), the model may answer in words instead (issue #636; spec 560, R-4).
+    fn forces_call(&self, request: &Request<'_>) -> bool;
+
     /// Opens the connection ahead of time.
     fn warm(&self) -> impl Future<Output = Result<(), Error>> + Send;
 

@@ -146,6 +146,10 @@ fn arguments(text: &str) -> Value {
 /// HTTP 400 `tool_use_failed`): an invalid answer, not a failure (spec 27, AC-4f).
 pub const REFUSED_CALL: &str = "tool_use_failed";
 
+/// The end reason of an answer its provider's content filter stopped: an answer, not a failure,
+/// on a required call (issue #636).
+pub const FILTERED: &str = "content_filter";
+
 /// A tool call while its pieces arrive.
 #[derive(Default)]
 struct Pending {
@@ -253,6 +257,14 @@ impl LanguageModel for AnyModel {
             AnyModel::Chat(m) => m.stream(request, on_event).await,
             AnyModel::Responses(m) => m.stream(request, on_event).await,
             AnyModel::Messages(m) => m.stream(request, on_event).await,
+        }
+    }
+
+    fn forces_call(&self, request: &Request<'_>) -> bool {
+        match self {
+            AnyModel::Chat(m) => m.forces_call(request),
+            AnyModel::Responses(m) => m.forces_call(request),
+            AnyModel::Messages(m) => m.forces_call(request),
         }
     }
 

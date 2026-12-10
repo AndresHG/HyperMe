@@ -319,3 +319,67 @@ fn ac23_the_row_set_to_the_default_removes_the_commands_section() {
     );
     assert!(parse(&kept).models.contains_key("commands"));
 }
+
+/// Issue #636, i1 (spec 560, R-51): the shipped `# [models.commands]` block, uncommented in
+/// place and set back to the default, is removed alone. The commented `[models.chat]` and
+/// `[models.email]` lines, the blank line and the commented connector examples below it stay.
+#[test]
+fn i1_the_shipped_block_uncommented_in_place_is_removed_alone() {
+    let block = "# [models.commands]\n# provider = \"anthropic\"\n# model = \"claude-haiku-5-5\"\n\
+                 # reasoning = \"low\"\n";
+    assert!(DEFAULT_CONFIG.contains(block), "the template changed");
+    let uncommented = DEFAULT_CONFIG.replace(
+        block,
+        "[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n\
+         reasoning = \"low\"\n",
+    );
+    assert_eq!(
+        parse(&uncommented).task(Task::Commands).provider,
+        "anthropic"
+    );
+    let out = choose_provider(&uncommented, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    assert_eq!(out, DEFAULT_CONFIG.replace(block, ""), "{out}");
+}
+
+/// Issue #636, i7 (R-51): a comment inside the removed section that is not a setting stays,
+/// where it was; the section's settings, set or commented out, go.
+#[test]
+fn i7_other_comments_in_a_removed_section_stay() {
+    let own = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\n# Mine, for the demo.\nprovider = \"anthropic\"\n\
+         # endpoint = \"https://example.com/v1\"\nmodel = \"claude-haiku-5-5\"\nreasoning = \"low\"\n"
+    );
+    let out = choose_provider(&own, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    assert_eq!(
+        out,
+        format!("{DEFAULT_CONFIG}\n# Mine, for the demo.\n"),
+        "{out}"
+    );
+}
+
+/// Issue #636, i7 (R-51, R-21c): `uses_default_model` compares endpoints. With a default on its
+/// own endpoint, an override on the same provider, model and level but without an endpoint
+/// resolves to the catalogue's endpoint: not the default, so its section stays.
+#[test]
+fn i7_an_override_on_another_endpoint_is_not_the_default() {
+    let own_endpoint = DEFAULT_CONFIG.replace(
+        "# endpoint = \"https://api.groq.com/openai/v1\"",
+        "endpoint = \"https://groq.example.com/openai/v1\"",
+    );
+    assert_ne!(own_endpoint, DEFAULT_CONFIG, "the template changed");
+    let with = format!(
+        "{own_endpoint}\n[models.commands]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n\
+         reasoning = \"low\"\n"
+    );
+    let config = parse(&with);
+    assert!(!config.uses_default_model(Task::Commands));
+    assert_eq!(
+        config.task(Task::Commands).endpoint,
+        "https://api.groq.com/openai/v1"
+    );
+    let out = set_task_reasoning(&with, Task::Commands, "low").unwrap();
+    assert!(parse(&out).models.contains_key("commands"), "{out}");
+
+    let same = format!("{with}endpoint = \"https://groq.example.com/openai/v1\"\n");
+    assert!(parse(&same).uses_default_model(Task::Commands));
+}

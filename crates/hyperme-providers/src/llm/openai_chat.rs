@@ -187,8 +187,7 @@ impl LanguageModel for OpenAiChat {
             .await?;
         // Groq checks a required call against the schema and refuses a bad one this way: an
         // answer with no call to read (spec 27, AC-4f), not a failure.
-        let forced = request.tool_choice == ToolChoice::Required && !request.tools.is_empty();
-        if forced && response.status() == StatusCode::BAD_REQUEST {
+        if self.forces_call(request) && response.status() == StatusCode::BAD_REQUEST {
             let text = response.text().await.unwrap_or_default();
             if text.contains(REFUSED_CALL) {
                 on_event(Event::End(End::Other(REFUSED_CALL.to_owned())));
@@ -211,7 +210,11 @@ impl LanguageModel for OpenAiChat {
                 on_event(Event::ToolCall {
                     id: call["id"].as_str().unwrap_or_default().to_owned(),
                     name: function["name"].as_str().unwrap_or_default().to_owned(),
-                    arguments: arguments(function["arguments"].as_str().unwrap_or_default()),
+                    // A nonstandard server may send an object; it passes through (issue #636).
+                    arguments: match &function["arguments"] {
+                        Value::Object(_) => function["arguments"].clone(),
+                        other => arguments(other.as_str().unwrap_or_default()),
+                    },
                 });
             }
             if answer["usage"].is_object() {
@@ -271,6 +274,11 @@ impl LanguageModel for OpenAiChat {
             on_event(Event::End(end));
         }
         Ok(())
+    }
+
+    fn forces_call(&self, request: &Request<'_>) -> bool {
+        // `tool_choice: "required"` is sent with tools, and the API enforces it.
+        request.tool_choice == ToolChoice::Required && !request.tools.is_empty()
     }
 
     async fn warm(&self) -> Result<(), Error> {

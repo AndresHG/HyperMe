@@ -32,7 +32,7 @@ use hyperme_core::commands::dates::{CheckedDate, DateCheck};
 use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::route::{Route, route};
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
-use hyperme_core::commands::tools::{Tool, ToolRegistry};
+use hyperme_core::commands::tools::{Refusal, Tool, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG, ReasoningWire};
 use hyperme_core::tasks::DayRules;
 use hyperme_core::traits::{Error, ErrorKind};
@@ -599,6 +599,20 @@ fn first_day(dates: &[CheckedDate]) -> Result<Option<String>, ()> {
     }
 }
 
+/// Why stage 3 refused, after its one retry, by the refusal's kind: a rerun shows the cause of
+/// each invalid case (issue #636).
+fn refused(refusal: &Refusal) -> String {
+    let kind = match refusal {
+        Refusal::NoCall => "NoCall",
+        Refusal::SeveralCalls(_) => "SeveralCalls",
+        Refusal::UnknownTool(_) => "UnknownTool",
+        Refusal::NotOffered(_) => "NotOffered",
+        Refusal::InvalidFields { .. } => "InvalidFields",
+        Refusal::Malformed => "Malformed",
+    };
+    format!("stage 3: refused twice, {kind}: {refusal}")
+}
+
 fn iso(date: Date) -> String {
     format!(
         "{:04}-{:02}-{:02}",
@@ -764,7 +778,7 @@ async fn one(
                 (None, None) => "failed".to_owned(),
             })
         }
-        Understood::Refused(_) => Some("stage 3: invalid call, twice".to_owned()),
+        Understood::Refused(refusal) => Some(refused(refusal)),
         Understood::TooLong => Some("over the bench's 60 s".to_owned()),
         _ => None,
     };
@@ -1085,6 +1099,30 @@ mod tests {
             app: Some("Slack".to_owned()),
             dictionary: String::new(),
             selection: None,
+        }
+    }
+
+    // Issue #636, i9: a refusal is reported by its kind, not as "invalid call, twice".
+    #[test]
+    fn a_refusal_names_its_kind() {
+        let cases = [
+            (Refusal::NoCall, "NoCall"),
+            (Refusal::SeveralCalls(2), "SeveralCalls"),
+            (Refusal::UnknownTool("fly".to_owned()), "UnknownTool"),
+            (Refusal::NotOffered("answer".to_owned()), "NotOffered"),
+            (
+                Refusal::InvalidFields {
+                    tool: "add_tasks".to_owned(),
+                    errors: vec!["tasks is required".to_owned()],
+                },
+                "InvalidFields",
+            ),
+            (Refusal::Malformed, "Malformed"),
+        ];
+        for (refusal, kind) in cases {
+            let why = refused(&refusal);
+            assert!(why.contains(&format!(", {kind}: ")), "{why}");
+            assert!(why.ends_with(&refusal.to_string()), "{why}");
         }
     }
 
