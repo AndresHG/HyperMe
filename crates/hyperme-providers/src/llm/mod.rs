@@ -83,8 +83,18 @@ async fn read_events(
     mut each: impl FnMut(Value) -> Result<bool, Error>,
 ) -> Result<bool, Error> {
     let mut lines = SseLines::default();
-    while let Some(bytes) = response.chunk().await.map_err(|e| host.network(role, &e))? {
-        for data in lines.push(&bytes) {
+    let mut closed = false;
+    while !closed {
+        let payloads = match response.chunk().await.map_err(|e| host.network(role, &e))? {
+            Some(bytes) => lines.push(&bytes),
+            // The stream closed: a last line with no newline after it is read too, so a
+            // server that ends on a bare `data: [DONE]` still ends the answer whole.
+            None => {
+                closed = true;
+                lines.push(b"\n")
+            }
+        };
+        for data in payloads {
             if data == "[DONE]" {
                 return Ok(true);
             }

@@ -564,4 +564,18 @@ async fn i3_a_chat_stream_that_closes_without_an_end_is_an_error() {
         .await
         .unwrap();
     assert_eq!(text, "Half");
+
+    // The second review of PR 829: a last line with no newline after it is still read, so a
+    // server that ends on a bare `data: [DONE]` is not failed.
+    let bare = events(&[json!({"choices": [{"index": 0, "delta": {"content": "Half"}}]})])
+        + "data: [DONE]";
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &bare)).await;
+    let config = self::config("groq", "openai/gpt-oss-20b", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let mut text = String::new();
+    cleanup
+        .clean("eh hello", None, &mut |p| text.push_str(p))
+        .await
+        .unwrap();
+    assert_eq!(text, "Half");
 }

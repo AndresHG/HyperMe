@@ -1,6 +1,7 @@
-//! Issue #641, i3: a cleanup its provider stopped before the end (cut off at the output cap, or
-//! stopped by a content filter or a refusal, or a stream that closed with no end) pastes the raw transcript, through the app's own
-//! engine (`replay_raw`) and the real cleanup client of each protocol, against a local server.
+//! Issue #641, i3: a cleanup its provider stopped before the end (cut off at the output cap,
+//! stopped by a content filter or a refusal, or a stream that closed with no end) pastes the raw
+//! transcript, through the app's own engine (`replay_raw`) and the real cleanup client of each
+//! protocol, against a local server.
 //! Part of the answer has already streamed each time: it is never pasted. No key is real and no
 //! paid API is called.
 
@@ -99,35 +100,59 @@ fn responses(reason: &str) -> String {
 #[tokio::test]
 async fn i3_a_stopped_cleanup_pastes_the_raw_transcript() {
     let cases = [
-        ("groq", "openai/gpt-oss-20b", "low", chat("length")),
-        ("groq", "openai/gpt-oss-20b", "low", chat("content_filter")),
+        ("groq", "openai/gpt-oss-20b", "low", chat("length"), true),
+        (
+            "groq",
+            "openai/gpt-oss-20b",
+            "low",
+            chat("content_filter"),
+            true,
+        ),
         (
             "openai",
             "gpt-6-luna",
             "low",
             responses("max_output_tokens"),
+            true,
         ),
-        ("openai", "gpt-6-luna", "low", responses("content_filter")),
+        (
+            "openai",
+            "gpt-6-luna",
+            "low",
+            responses("content_filter"),
+            true,
+        ),
         (
             "anthropic",
             "claude-haiku-5-5",
             "off",
             messages("max_tokens"),
+            true,
         ),
-        ("anthropic", "claude-haiku-5-5", "off", messages("refusal")),
+        (
+            "anthropic",
+            "claude-haiku-5-5",
+            "off",
+            messages("refusal"),
+            true,
+        ),
         // The verifier of PR 829: a chat stream that closes with no end reason and no `[DONE]`.
         (
             "groq",
             "openai/gpt-oss-20b",
             "low",
             events(&[json!({"choices": [{"index": 0, "delta": {"content": "Hello team, this"}}]})]),
+            true,
         ),
+        // Both reviews of PR 829: a whole answer through the same server and config is pasted, so
+        // the stops above fail for their own reason and not because no request got through.
+        ("groq", "openai/gpt-oss-20b", "low", chat("stop"), false),
     ];
     let keys = MemorySecretStore::default();
     for p in ["groq", "openai", "anthropic"] {
         keys.set(p, "not-a-real-key-for-tests").unwrap();
     }
-    for (provider, model, effort, stream) in cases {
+    for (provider, model, effort, stream, stopped) in cases {
         let base = serve(stream).await;
         let config = config(provider, model, effort, &base);
         let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
@@ -157,6 +182,11 @@ async fn i3_a_stopped_cleanup_pastes_the_raw_transcript() {
         )
         .await;
         let pasted = results[0].outcome.as_ref().unwrap();
+        if !stopped {
+            assert!(!pasted.fallback, "{provider}: {pasted:?}");
+            assert_eq!(pasted.text, "Hello team, this", "{provider}");
+            continue;
+        }
         assert!(pasted.fallback, "{provider}: {pasted:?}");
         assert!(
             !pasted.text.contains("Hello team, this"),

@@ -220,6 +220,8 @@ impl LanguageModel for OpenAiChat {
             if answer["usage"].is_object() {
                 on_event(usage(&answer["usage"]));
             }
+            // A whole answer is read in one piece, so one with no `finish_reason` is taken as
+            // finished; only a stream can close part way (cleanup always streams).
             if let Some(reason) = answer["choices"][0]["finish_reason"].as_str() {
                 let end = end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?;
                 on_event(Event::End(end));

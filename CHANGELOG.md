@@ -14,9 +14,10 @@ All notable changes to HyperMe are recorded here. The format follows
 - A mail whose to-do HyperMe closed because it left the inbox comes back when you move it back
   to the inbox. A to-do you closed yourself, in HyperMe or by replying in Gmail, still comes back
   only when someone writes again, and a draft you start is not someone writing (#703, #749).
-- When the cleanup model's content filter or a refusal stops its answer early, HyperMe pastes what
-  you said as it was heard instead of the partial text, and a voice edit leaves your selection as
-  it was, as 0.3.0 already does when the answer reaches its length limit (#641).
+- When the cleanup model's content filter or a refusal stops its answer early, or its answer
+  stream closes before the end, HyperMe pastes what you said as it was heard instead of the
+  partial text, and a voice edit leaves your selection as it was, as 0.3.0 already does when the
+  answer reaches its length limit (#641).
 
 ## [0.3.0] - 2026-12-09
 

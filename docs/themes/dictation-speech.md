@@ -106,8 +106,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
 - Cleanup pastes text only from an answer that reached its end
   ([#641](https://github.com/AndresHG/hyperme/issues/641)). An answer cut by the length limit,
-  a content filter or a refusal is a cleanup error on every protocol, so the raw transcript is
-  pasted and a voice edit keeps the selection. Reasoning the model returns is passed back only on
+  a content filter or a refusal is a cleanup error on every protocol, and so is a chat
+  completions stream that closes with neither a finish reason nor `[DONE]`, so the raw
+  transcript is pasted and a voice edit keeps the selection. Reasoning the model returns is passed back only on
   multi-turn requests (`Request::pass_back_reasoning`, set by Chat); cleanup, edits and the
   classifier never ask for it. On Anthropic Messages, any cleanup reasoning word sends no
   thinking field unless the model lists "off"; a fallback model with no levels sends no reasoning.
