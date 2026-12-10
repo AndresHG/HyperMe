@@ -385,6 +385,9 @@ sh "$ho" stop --run "$R" > /dev/null
 code "AC-4 shot refuses when the run's copy is not running" 1 sh "$ho" shot --run "$R" M-1
 code "AC-2 record refuses a file as a mac step's evidence" 2 sh "$ho" record --run "$R" M-1 passed --evidence "$W/k1.txt"
 code "AC-7 record refuses evidence inside the repository outside docs/results" 2 sh "$ho" record --run "$R" K-1 passed --evidence "$root/README.md"
+echo "numbers" > "$W/old.txt"
+touch -t 200001010000 "$W/old.txt"
+code "AC-2 record refuses evidence older than the build under test" 2 sh "$ho" record --run "$R" K-1 passed --evidence "$W/old.txt"
 R2="$W/run2"
 sh "$ho" start --run "$R2" --steps "$STEPS" --bundle "$DEV" --skip-paid > /dev/null 2>&1 || true
 pid2=$(sed -n 's/^pid: \([0-9]*\).*/\1/p' "$R2/run.txt" | tail -1)
@@ -415,6 +418,19 @@ verdict "AC-2 an m step with no record is not run" K-1 "not run"
 # Resume after the copy quit (M-4's Quit): start --resume adds a pid; records are kept.
 code "AC-4 stop stops the recorded pid" 0 sh "$ho" stop --run "$R2"
 has "AC-4 the recorded pid got the signal" "$W/kill.log" "kill $pid2"
+printf '4299\t%s\n' "$DEVEXE" >> "$W/ps.txt"
+sh "$ho" state --run "$R2" M-4 after > "$W/out" 2>&1
+has "AC-10 the running check counts a copy that started again by itself" "$W/out" "M-4 after: failed"
+code "AC-4 start --resume refuses while a relaunched copy runs" 2 sh "$ho" start --run "$R2" --steps "$STEPS" --bundle "$DEV" --skip-paid --resume
+drop '^4299	'
+LOOSE="$W/a target/debug/hyperme"
+mkdir -p "$W/a target/debug"
+: > "$LOOSE"
+printf '4298\t%s --flag\n' "$LOOSE" >> "$W/ps.txt"
+sh "$ho" state --run "$R2" M-4 after > "$W/out" 2>&1
+has "AC-10 the running check counts a copy run from target/" "$W/out" "M-4 after: failed"
+code "AC-4 start refuses while a copy from target/ runs" 2 sh "$ho" start --run "$R2" --steps "$STEPS" --bundle "$DEV" --skip-paid --resume
+drop '^4298	'
 sh "$ho" state --run "$R2" M-4 after > /dev/null
 code "AC-13 resume refuses other switches than the run's" 2 sh "$ho" start --run "$R2" --steps "$STEPS" --bundle "$DEV" --yes-cost 1 --resume
 has "AC-13 the refusal names the run's switches" "$W/out" "resume it the same way"
@@ -488,6 +504,7 @@ cp -R "$R" "$inrepo"
 code "AC-7 report refuses a run folder inside the repository" 2 sh "$ho" report --run "$inrepo" --commit "$C" --out "$W/t2.md" --candidates "$W/cand"
 rm -rf "$inrepo"
 code "AC-7 report refuses a table outside docs/results in the repository" 2 sh "$ho" report --run "$R" --commit "$C" --out "$root/README-hands-on.md" --candidates "$W/cand"
+if [ -e "$root/README-hands-on.md" ]; then not_ok "AC-7 a refused table is not written"; else ok "AC-7 a refused table is not written"; fi
 
 # ------------------------------------------------------------------ AC-3: the real ledger
 
@@ -556,6 +573,10 @@ verdict "AC-2 a step whose checks pass but has no screenshot is not run" M-2 "no
 sh "$ho" shot --run "$R5" M-2 > /dev/null
 report5 "AC-2 a pass where every runner step passed exits 0" 0
 has "AC-7 its candidate line says passed" "$W/cand/$C.md" "hands-on passed"
+touch -t 200001010000 "$W/k1.txt"
+report5 "AC-2 a pass whose m evidence predates the build" 1
+verdict "AC-2 an m step whose evidence predates the build is not run" K-1 "not run (old evidence)"
+touch "$W/k1.txt"
 
 variant hexfn "s/FROM task | >= 0/FROM task WHERE hex(title) = '' | >= 0/"
 R6="$W/run6"
@@ -573,6 +594,26 @@ code "AC-4 start with --keys when the installed app is not running" 0 sh "$ho" s
 has "AC-4 the keys switch reaches the copy" "$W/open.log" "HYPERME_DEV_KEYS=1"
 sh "$ho" stop --run "$W/run7" > /dev/null
 
+# A menu-bar step runs only while the installed app is closed (two menus hold "Quit HyperMe").
+awk '{print} /^window: menu$/{print "needs: installed-closed"}' "$STEPS" > "$W/closed.md"
+R8="$W/run8"
+sh "$ho" start --run "$R8" --steps "$W/closed.md" --bundle "$DEV" --skip-paid > /dev/null
+sh "$ho" shot --run "$R8" M-1 > /dev/null
+sh "$ho" record --run "$R8" M-1 passed > /dev/null
+sh "$ho" report --run "$R8" --commit "$C" --out "$W/table.md" --candidates "$W/cand" > /dev/null || true
+verdict "AC-4 a menu step with no state before is not run" M-1 "not run (no state before)"
+code "AC-4 a menu step's state before" 0 sh "$ho" state --run "$R8" M-1 before
+has "AC-4 a menu step is ok with the installed app closed" "$W/out" "M-1 before: ok"
+sh "$ho" report --run "$R8" --commit "$C" --out "$W/table.md" --candidates "$W/cand" > /dev/null || true
+verdict "AC-4 a menu step with the installed app closed passes" M-1 "passed"
+printf '902\t%s\n' "$MINE" >> "$W/ps.txt"
+sh "$ho" state --run "$R8" M-1 before > "$W/out" 2>&1
+has "AC-4 a menu step reads your-hyperme-open while the installed app runs" "$W/out" "not-run:your-hyperme-open"
+sh "$ho" report --run "$R8" --commit "$C" --out "$W/table.md" --candidates "$W/cand" > /dev/null || true
+verdict "AC-4 a menu step while the installed app runs is not run" M-1 "not run (your-hyperme-open)"
+drop '^902	'
+sh "$ho" stop --run "$R8" > /dev/null
+
 # ------------------------------------------------------------------ AC-11: reset
 
 INST="$HOME/Library/Application Support/HyperMe"
@@ -586,6 +627,12 @@ echo x > "$DATA/hyperme.sqlite3-wal"
 printf '4250\t%s\n' "$DEVEXE" >> "$W/ps.txt"
 code "AC-11 reset refuses while a dev app runs" 2 sh "$ho" reset --yes
 drop '^4250	'
+printf '4251\t%s\n' "$LOOSE" >> "$W/ps.txt"
+code "AC-11 reset refuses while a copy from target/ runs" 2 sh "$ho" reset --yes
+drop '^4251	'
+printf '4252\t/bin/zsh -c cd %s/hyperme && ls\n' "$W" >> "$W/ps.txt"
+code "AC-11 a shell in a folder named hyperme is not a copy" 0 sh "$ho" reset
+drop '^4252	'
 code "AC-11 reset without --yes only lists" 0 sh "$ho" reset
 has "AC-11 the list names the history folder" "$W/out" "history"
 if [ -d "$DATA/history" ]; then ok "AC-11 a listing deletes nothing"; else not_ok "AC-11 a listing deletes nothing"; fi

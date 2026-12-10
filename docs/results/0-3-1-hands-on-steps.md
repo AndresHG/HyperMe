@@ -341,7 +341,9 @@ one model call is taken as 0.1 US cents, an estimate rounded up from Run A of #6
 calls, under 1 US cent); the counts per step are estimates too (the router's classifier and field
 model, a Chat answer or a Draft). `hands-on.sh plan` prints the total before a run asks for the
 owner's yes. M-13 shows History, which can hold dictated text, so it is private: never captured,
-proved by its checks and the driving session's reading only.
+proved by its checks and the driving session's reading only. M-1 and M-13 work in the menu-bar menu,
+where the owner's HyperMe has an icon and a "Quit HyperMe" of its own: they run only while his
+HyperMe is closed (`needs: installed-closed`) and otherwise read "not run (your-hyperme-open)".
 
 ## Runner blocks
 
@@ -349,6 +351,7 @@ price: model-call 0.1
 
 ### M-1
 window: the menu-bar menu of HyperMe Dev
+needs: installed-closed
 do: Open its menu-bar menu
 expect: The update line reads "Updates are off in a test copy" and is disabled; a click on it does nothing
 
@@ -434,6 +437,7 @@ restore: Switch the account back on
 
 ### M-13
 window: Home → History, then the menu-bar menu
+needs: installed-closed
 private: yes
 do: Home → History: correct a dictation, change one word, do not save; then the menu-bar menu → "Quit HyperMe"
 expect: A sheet asks "Save your correction before quitting?"; the copy does not quit until it is answered

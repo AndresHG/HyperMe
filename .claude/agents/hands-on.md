@@ -24,6 +24,12 @@ what a script can (the steps, the checks, the record) and you do the clicking.
    never for HyperMe (the owner's installed app), never for Finder, System Settings or a
    browser. Never click a system dialog (a permission prompt, a keychain prompt, "Quit &
    Reopen"): a step that shows one stops there, recorded `not-run --reason precondition`.
+   **The menu-bar menu is the dangerous one.** The owner's HyperMe has an icon of its own beside
+   the dev copy's, and both menus hold "Quit HyperMe". Before any click inside an open menu-bar
+   menu, see "Updates are off in a test copy" in that menu on a fresh screenshot; if it is not
+   there, close the menu without a click in it and record `not-run --reason precondition`. The
+   steps that use the menu say `needs: installed-closed`, and `state … before` reads them
+   "not run (your-hyperme-open)" while his HyperMe runs.
 2. **Only while the owner has said he is away.** If any automation call comes back cancelled or
    "user interrupt", he is using the Mac: run `hands-on.sh interrupt --run <dir> <step>` at
    once (it records the step "interrupted" and stops the copy by its own pid) and stop. The
@@ -73,8 +79,9 @@ For each step `next` names:
    The app syncs every 30 minutes and has no refresh button: run `hands-on.sh wait-sync --run
    "$RUN"` (up to 35 minutes). "Nothing waiting" before the first sync is not a product fault;
    if the wait runs out, record `not-run --reason not-synced`.
-2. If the step has checks, `hands-on.sh state --run "$RUN" <step> before`. A precondition that
-   fails reads "not run": record `not-run --reason precondition` and go on.
+2. If the step has checks or `needs: installed-closed`, `hands-on.sh state --run "$RUN" <step> before`. A precondition that
+   fails reads "not run": record `not-run` with the reason it printed (`precondition`,
+   `your-hyperme-open`) and go on.
 3. Take a fresh screenshot of the dev app (`app_screenshot`) and find the control from it, by
    the exact words the block quotes; the windows are web views with almost no accessibility
    tree, so coordinates come from the screenshot every time. The first click after moving to a
@@ -91,7 +98,8 @@ For each step `next` names:
 
 A step that quits the copy (a Quit or a Restart step) is followed by `start --resume` with the
 same switches; the records are kept. `[m]` steps are scripts: run the named script as its step
-says, then `record … --evidence <the file it wrote>`.
+says, then `record … --evidence <the file it wrote>`. The file must be newer than the build
+under test; an older one (a numbers file from another commit) is refused.
 
 ## Resuming
 

@@ -33,10 +33,10 @@
 #   [person: P1..P7]      a person, with spec 671 section 6's code; never passed by a machine
 # Under a heading `## Runner blocks`, `price: <kind> <US cents>` lines, then one `### <id>` block
 # per `[mac]` step with `key: value` lines: window, do, expect, apps (fixture apps the step may
-# drive), needs (mail-synced, keys), paid (`<n> dictation` or `<n> model-call`), private (yes: a
+# drive), needs (mail-synced, keys, installed-closed), paid (`<n> dictation` or `<n> model-call`), private (yes: a
 # page that can show dictated or mail text from outside the fixtures; never captured), restore,
 # and check (`<before|after> | <tasks|history|app> | SELECT COUNT(*) FROM … | = n, >= n or +n>`;
-# `app | running` counts the run's copy). Before-checks are preconditions (failing reads
+# `app | running` counts every dev copy that runs: the run's, a relaunched one, one from target/). Before-checks are preconditions (failing reads
 # "not run"), after-checks are results (failing reads "failed").
 #
 # The run folder (`--run`, outside the repository) holds run.txt (app, bundle, commit, steps
@@ -65,7 +65,7 @@ CODES_PERSON = {"P1", "P2", "P3", "P4", "P5", "P6", "P7"}  # spec 671 section 6,
 TAG_RE = re.compile(r"\[(run|mac|m|person):\s*([^\]]*)\]")
 ID_RE = re.compile(r"^[A-Z]+-\d+[a-z]?$")
 BLOCK_KEYS = {"window", "do", "expect", "apps", "needs", "paid", "private", "restore", "check"}
-NEEDS = {"mail-synced", "keys"}
+NEEDS = {"mail-synced", "keys", "installed-closed"}
 PAID_KINDS = {"dictation", "model-call"}
 VERDICTS = {"passed", "failed", "not-run", "interrupted"}
 # Why a step did not run. A closed list, so a record never carries words from the screen.
@@ -370,6 +370,22 @@ def pids_of(ident):
     return [p for p, c in processes() if process_id(c) == ident]
 
 
+def loose_copy(command):
+    """A HyperMe binary run outside a bundle (a copy from target/): it uses HyperMe Dev's data.
+    Its executable is the first prefix of the command line that is a file named hyperme."""
+    if ".app/contents/macos/" in command.lower():
+        return False
+    for i, ch in enumerate(command + " "):
+        if ch == " " and os.path.basename(command[:i]) == "hyperme" and os.path.isfile(command[:i]):
+            return True
+    return False
+
+
+def dev_pids():
+    """Every process that uses HyperMe Dev's data: a dev bundle, or a copy run from target/."""
+    return [p for p, c in processes() if process_id(c) == DEV_ID or loose_copy(c)]
+
+
 def alive(pid, exe):
     return any(p == pid and runs_exe(c, exe) for p, c in processes())
 
@@ -496,7 +512,7 @@ def start(opts):
     if keys and pids_of(INSTALLED_ID):
         die("your HyperMe is open, so the dev app is not started with the dictation keys (both would hear them); "
             "start without --keys: the steps that need the keys read 'not run'")
-    others = pids_of(DEV_ID)
+    others = dev_pids()
     if others:
         die(f"a HyperMe Dev already runs (pid {', '.join(map(str, others))}): stop it by its own pid first; the runner stops only what it started")
     if not os.path.isfile(run_txt):
@@ -595,8 +611,8 @@ def next_step(run):
 def count(info, check):
     """The check's count, or None when its store does not exist."""
     if check["store"] == "app":
-        pid, _ = current_pid(info)
-        return 1 if pid is not None and alive(pid, info["exe"]) else 0
+        # Every dev copy, not only the recorded pid: a copy that relaunches itself must count.
+        return len(dev_pids())
     path = os.path.join(data_dir(), STORES[check["store"]])
     try:
         # Read-only: a missing store is not made, and nothing is written.
@@ -653,7 +669,9 @@ def state(run, sid, phase):
     b = blocks[sid]
     counts, result = [], "ok"
     if phase == "before":
-        if "mail-synced" in b["needs"] and not synced_since(info):
+        if "installed-closed" in b["needs"] and pids_of(INSTALLED_ID):
+            result = "not-run:your-hyperme-open"
+        elif "mail-synced" in b["needs"] and not synced_since(info):
             result = "not-run:not-synced"
         for i, c in enumerate(b["checks"]):
             if c["phase"] == "before" or c["op"] == "+":
@@ -744,6 +762,14 @@ def shot(run, sid):
     return 0
 
 
+def fresh(path, info):
+    """True when a file was written after the run's app was built (its executable's time)."""
+    try:
+        return os.path.getmtime(path) >= os.path.getmtime(info["exe"])
+    except OSError:
+        return False
+
+
 def record(run, sid, verdict, opts):
     info, steps, blocks, _ = open_run(run)
     st = step_of(steps, sid)
@@ -762,6 +788,8 @@ def record(run, sid, verdict, opts):
             die(f"no evidence file at {evidence}")
         if inside(evidence, REPO) and not inside(evidence, os.path.join(REPO, "docs", "results")):
             die("evidence inside the repository is only a numbers file under docs/results/")
+        if not fresh(evidence, info):
+            die(f"{evidence} is older than the build under test: an [m] step counts only with a result written on this build")
         evidence = os.path.realpath(evidence)
     append(run, "records.txt", [sid, verdict, reason, evidence, now_ms()])
     print(f"{sid} {verdict}" + (f" ({reason})" if reason != "-" else ""))
@@ -782,7 +810,7 @@ def reset(yes):
     if not os.path.isdir(data):
         print(f"nothing to reset: no {data}")
         return 0
-    running = pids_of(DEV_ID)
+    running = dev_pids()
     if running:
         die(f"a HyperMe Dev runs (pid {', '.join(map(str, running))}): stop it first (`hands-on.sh stop --run …`)")
     targets = [os.path.join(data, e) for e in RESET_ENTRIES if os.path.lexists(os.path.join(data, e))]
@@ -850,7 +878,7 @@ def mac_verdict(run, info, st, block, rec, after_interrupt):
         return "not run (interrupted)", "—"
     if rec["verdict"] == "not-run":
         return f"not run ({rec['reason'] if rec['reason'] != '-' else 'no reason'})", "—"
-    if "mail-synced" in block["needs"] or [c for c in block["checks"] if c["phase"] == "before"]:
+    if {"mail-synced", "installed-closed"} & set(block["needs"]) or [c for c in block["checks"] if c["phase"] == "before"]:
         bs = newest_state(run, st["id"], "before")
         if bs is None:
             return "not run (no state before)", "—"
@@ -916,7 +944,7 @@ def report(run, opts):
             if rec is None:
                 v, ev = (f"not run (interrupted at {interrupted_at})" if interrupted_at else "not run (no verdict)"), "—"
             elif rec["verdict"] == "passed" and rec["evidence"] != "-" and os.path.isfile(rec["evidence"]):
-                v, ev = "passed", rec["evidence"]
+                v, ev = ("passed", rec["evidence"]) if fresh(rec["evidence"], info) else ("not run (old evidence)", "—")
             elif rec["verdict"] == "failed":
                 v, ev = "failed", rec["evidence"]
             else:
