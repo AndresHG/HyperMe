@@ -13,6 +13,8 @@
 # It starts an app, sends it a quit request, reads the window server and runs tcpdump with sudo,
 # so it refuses to run anywhere but a GitHub-hosted macOS runner (rig/probe/guard.sh).
 set -euo pipefail
+# An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
+export HYPERME_REQUIRE_TEST_COPY=1
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=rig/probe/guard.sh
@@ -70,7 +72,8 @@ finish() {
   if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
     kill -KILL "$app_pid" 2>/dev/null || true
   fi
-  cp -R "$HOME/Library/Logs/HyperMe" "$ev/logs" 2>/dev/null || true
+  # The dev app's own log folder (#843); the installed app's is never read.
+  cp -R "$HOME/Library/Logs/HyperMe Dev" "$ev/logs" 2>/dev/null || true
   bad=0
   echo
   echo "Checks (issue 848):"
@@ -141,7 +144,7 @@ fi
 # --- The start --------------------------------------------------------------------------------
 
 started=$(date +%s)
-open -n --env HYPERME_WALKTHROUGH=1 --stdout "$ev/app-stdout.txt" --stderr "$ev/app-stderr.txt" "$app"
+open -n --env HYPERME_WALKTHROUGH=1 --env HYPERME_REQUIRE_TEST_COPY=1 --stdout "$ev/app-stdout.txt" --stderr "$ev/app-stderr.txt" "$app"
 for _ in $(seq 1 40); do
   app_pid=$(ps -axo pid=,comm= | awk -v exe="$exe" '{ pid = $1; $1 = ""; sub(/^ /, ""); if ($0 == exe) print pid }' | head -1)
   [ -n "$app_pid" ] && break
@@ -341,7 +344,7 @@ fi
 find "$HOME/Library" -maxdepth 2 -iname '*hyperme*' 2>/dev/null | sort > "$ev/library-hyperme.txt" || true
 echo "Everything named HyperMe under ~/Library after the run:"
 cat "$ev/library-hyperme.txt"
-[ -d "$HOME/Library/Logs/HyperMe" ] && echo "Known fault #843: the dev app writes its log to ~/Library/Logs/HyperMe."
+[ -d "$HOME/Library/Logs/HyperMe" ] && echo "Fault #843 again: ~/Library/Logs/HyperMe exists; the dev app logs to ~/Library/Logs/HyperMe Dev."
 
 # AC-5: stop the capture, prove it saw traffic, then count the app's packets.
 curl -s -o /dev/null --max-time 10 https://github.com || true

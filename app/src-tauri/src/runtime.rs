@@ -21,6 +21,9 @@ use hyperme_core::traits::{
 };
 use hyperme_core::warnings::{Stderr, WarningsLayer};
 use hyperme_platform::card_keys::{CardKeys, CardSlot, macos::MacCardKeyTap};
+
+/// The card-key tap this app holds keys through: the event tap, behind the keys switch.
+type CardTap = KeysSwitch<MacCardKeyTap>;
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::hotkey::macos::HotkeyListener;
 use hyperme_platform::log_file::{self, RotatingFile};
@@ -82,7 +85,7 @@ struct Shared {
     dictionary: Option<DictionaryUpdates>,
     /// The card on screen, while it is: the morning card or an alert (#92, R-19, R-36).
     /// With the keys it holds: clearing or replacing the card drops its tap (card keys).
-    card: CardSlot<pill::Card, MacCardKeyTap>,
+    card: CardSlot<pill::Card, CardTap>,
     /// The thread of an answer card a new dictation replaced: a question in that dictation
     /// continues it (spec 271, R-5); otherwise it is closed when the dictation ends (R-20).
     follow_up: Option<i64>,
@@ -116,7 +119,7 @@ struct Shared {
     mute: MuteSettings,
     /// The quick sheet's keys while it is open (spec 391, R-25): dropped when any other view
     /// takes the panel (`set_view`).
-    sheet_keys: CardKeys<MacCardKeyTap>,
+    sheet_keys: CardKeys<CardTap>,
     /// The last key or touch on the open sheet, for its two quiet minutes (R-26).
     sheet_touched: Instant,
     /// The sheet's ask box has the cursor (spec 391, R-24): the pill's panel is key. Cleared
@@ -189,8 +192,8 @@ pub fn flush_exports() {
     }
 }
 
-/// The warnings and errors file, `~/Library/Logs/HyperMe/warnings.log` (spec 182, R-14), with
-/// information and above echoed to standard error.
+/// The warnings and errors file, `warnings.log` in the app's log folder (spec 182, R-14; a test
+/// copy's own folder, #843), with information and above echoed to standard error.
 fn warnings_layer(app: &AppHandle) -> WarningsLayer {
     let home = app.path().home_dir().ok();
     let file = RotatingFile::new(warnings_path(app), log_file::LIMIT);
@@ -201,12 +204,17 @@ fn warnings_layer(app: &AppHandle) -> WarningsLayer {
     .echo(Arc::new(Stderr))
 }
 
-/// `~/Library/Logs/HyperMe/warnings.log`, or the data folder's `logs` without a home folder.
-pub fn warnings_path(app: &AppHandle) -> PathBuf {
-    app.path()
-        .home_dir()
-        .map(|home| home.join("Library").join("Logs").join("HyperMe"))
-        .unwrap_or_else(|_| data_dir(app).join("logs"))
+/// `warnings.log` in this process's log folder, or in the data folder's `logs` without a home
+/// folder ([`warnings_path_for`]).
+pub fn warnings_path<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
+    warnings_path_for(crate::install::home().as_deref(), data_dir(app))
+}
+
+/// `warnings.log` in the log folder under `home` (`~/Library/Logs/HyperMe`, or a test copy's
+/// `~/Library/Logs/HyperMe Dev`, #843), or in `data`'s `logs` without a home folder. The warnings
+/// layer writes it; Diagnostics and Report a problem read it.
+fn warnings_path_for(home: Option<&std::path::Path>, data: PathBuf) -> PathBuf {
+    home.map_or_else(|| data.join("logs"), crate::install::logs_dir_in)
         .join("warnings.log")
 }
 
@@ -227,7 +235,7 @@ pub fn config(app: &AppHandle) -> Result<Arc<Config>, ConfigError> {
 }
 
 /// A test copy started from a build folder uses `HyperMe Dev` instead (`install.rs`).
-pub fn data_dir(app: &AppHandle) -> PathBuf {
+pub fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
     data_dir_in(app.path().data_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
@@ -239,13 +247,15 @@ fn data_dir_in(support: PathBuf) -> PathBuf {
     ))
 }
 
-/// The timing log (R-30): `~/Library/Logs/HyperMe/timing.tsv`, the app's log folder. Written
-/// only while timing is on in Settings.
+/// The timing log (R-30): `timing.tsv` in the app's log folder ([`timing_path_in`] of `$HOME`).
+/// Written only while timing is on in Settings.
 pub fn timing_path() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join("Library/Logs/HyperMe/timing.tsv")
+    timing_path_in(&crate::install::home().unwrap_or_default())
+}
+
+/// `timing.tsv` in the log folder under `home`: a test copy's under `HyperMe Dev` (#843).
+fn timing_path_in(home: &std::path::Path) -> PathBuf {
+    crate::install::logs_dir_in(home).join("timing.tsv")
 }
 
 /// Where the pill's top-left corner goes for a given width.
@@ -305,7 +315,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         home_retry: None,
         history_enabled: self::config(app).map_or(true, |config| config.history.enabled),
         dictionary: None,
-        card: CardSlot::new(MacCardKeyTap),
+        card: CardSlot::new(KeysSwitch(MacCardKeyTap)),
         follow_up: None,
         question_card: false,
         own: None,
@@ -318,7 +328,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         microphones: Default::default(),
         last_microphone: Default::default(),
         mute: MuteSettings::new(true),
-        sheet_keys: CardKeys::new(MacCardKeyTap),
+        sheet_keys: CardKeys::new(KeysSwitch(MacCardKeyTap)),
         sheet_touched: Instant::now(),
         ask_cursor: false,
         dictation_target: crate::sheet_panel::Target::App,
@@ -557,16 +567,19 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     Ok(())
 }
 
-/// The switch that lets the dev app listen to the global keys (#841, card #842).
+/// The switch that lets a test copy listen to the global keys and hold a card's keys (#841, card
+/// #842, #845).
 const DEV_KEYS_SWITCH: &str = "HYPERME_DEV_KEYS";
 
 /// Whether a copy of `kind` listens to the dictation key, the command key and the quick-sheet
-/// shortcut, with [`DEV_KEYS_SWITCH`] set to `switch`. The dev app (`HyperMe Dev.app`) hears none
-/// of them unless started with `HYPERME_DEV_KEYS=1`, so a press meant for the installed app,
-/// running beside it, never records or pastes twice (#841 AC-7; default of card #842). The
-/// installed app and a test copy by its place listen as before.
+/// shortcut, and holds a card's Enter and Esc, with [`DEV_KEYS_SWITCH`] set to `switch`. A test
+/// copy, the dev app (`HyperMe Dev.app`) and a build from `target/` alike, hears none of them
+/// unless started with `HYPERME_DEV_KEYS=1`, so a press meant for the installed app never records,
+/// pastes or confirms in a test copy (#841 AC-7, default of card #842; T-1: on 10 December 2026 a
+/// build a measuring script started recorded the owner's dictations). The installed app listens
+/// as before.
 fn listens_to_global_keys(kind: crate::install::Kind, switch: Option<&std::ffi::OsStr>) -> bool {
-    kind != crate::install::Kind::DevApp || switch == Some(std::ffi::OsStr::new("1"))
+    kind == crate::install::Kind::Installed || switch == Some(std::ffi::OsStr::new("1"))
 }
 
 /// Whether this process listens to the global keys ([`listens_to_global_keys`] for its kind and
@@ -578,13 +591,37 @@ pub fn listens_to_global_keys_now() -> bool {
     )
 }
 
+/// A card-key tap that a test copy started without the keys switch never makes (#845, T-1 AC-3):
+/// the card's and the sheet's Enter and Esc go through an active event tap at the head of the
+/// session, which would take a press meant for the installed app beside it. Refused, the card
+/// shows its keys as unavailable and is confirmed by a click, as without Accessibility.
+struct KeysSwitch<T>(T);
+
+impl<T: hyperme_platform::card_keys::CardKeyTap> hyperme_platform::card_keys::CardKeyTap
+    for KeysSwitch<T>
+{
+    fn hold(
+        &self,
+        gate: hyperme_platform::card_keys::KeyGate,
+        sink: hyperme_platform::card_keys::Sink,
+    ) -> Result<Box<dyn hyperme_platform::card_keys::Held>, String> {
+        if listens_to_global_keys_now() {
+            self.0.hold(gate, sink)
+        } else {
+            Err(format!(
+                "a test copy holds no card keys; start it with {DEV_KEYS_SWITCH}=1"
+            ))
+        }
+    }
+}
+
 /// The global key listeners `start` makes, or none, without calling it, where this process
 /// must not listen ([`listens_to_global_keys`]).
 fn global_key_listeners<L>(start: impl FnOnce() -> Result<L, String>) -> Result<Option<L>, String> {
     if listens_to_global_keys_now() {
         start().map(Some)
     } else {
-        tracing::info!("the dev app listens to no global key; start it with {DEV_KEYS_SWITCH}=1");
+        tracing::info!("a test copy listens to no global key; start it with {DEV_KEYS_SWITCH}=1");
         Ok(None)
     }
 }
@@ -4404,11 +4441,11 @@ mod tests {
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
     }
 
-    /// #841 AC-7: only the dev app's switch decides, and only for the dev app: it listens with
-    /// `HYPERME_DEV_KEYS=1` and with nothing else; the installed app and a test copy by its place
-    /// always listen.
+    /// #841 AC-7, #842, T-1: the switch decides for every test copy, the dev app and a build
+    /// alike: it listens with `HYPERME_DEV_KEYS=1` and with nothing else. The installed app
+    /// always listens, whatever the environment.
     #[test]
-    fn only_the_dev_app_needs_its_switch_to_listen_to_the_keys() {
+    fn only_the_switch_lets_a_test_copy_listen_to_the_keys() {
         use crate::install::Kind;
         use std::ffi::OsStr;
         for switch in [None, Some(OsStr::new("1")), Some(OsStr::new("0"))] {
@@ -4416,29 +4453,193 @@ mod tests {
                 listens_to_global_keys(Kind::Installed, switch),
                 "{switch:?}"
             );
-            assert!(listens_to_global_keys(Kind::TestCopy, switch), "{switch:?}");
         }
-        assert!(!listens_to_global_keys(Kind::DevApp, None));
-        assert!(!listens_to_global_keys(Kind::DevApp, Some(OsStr::new("0"))));
-        assert!(!listens_to_global_keys(Kind::DevApp, Some(OsStr::new(""))));
-        assert!(listens_to_global_keys(Kind::DevApp, Some(OsStr::new("1"))));
+        for kind in [Kind::DevApp, Kind::TestCopy] {
+            assert!(!listens_to_global_keys(kind, None), "{kind:?}");
+            assert!(
+                !listens_to_global_keys(kind, Some(OsStr::new("0"))),
+                "{kind:?}"
+            );
+            assert!(
+                !listens_to_global_keys(kind, Some(OsStr::new(""))),
+                "{kind:?}"
+            );
+            assert!(
+                listens_to_global_keys(kind, Some(OsStr::new("1"))),
+                "{kind:?}"
+            );
+        }
     }
 
-    /// #841 AC-7: the dev app (no switch in the test's environment) starts no listener at all;
-    /// the installed app and a test copy by its place start them.
+    /// #841 AC-7, T-1: a test copy of either kind (no switch in the test's environment) starts
+    /// no listener at all; the installed app starts them.
     #[test]
-    fn the_dev_app_starts_no_global_key_listener() {
+    fn a_test_copy_starts_no_global_key_listener() {
         use crate::install::{Kind, forced};
         assert!(std::env::var_os(DEV_KEYS_SWITCH).is_none());
-        {
-            let _forced = forced::kind(Kind::DevApp);
-            let keys: Option<()> =
-                global_key_listeners(|| panic!("the dev app started a key listener")).unwrap();
-            assert!(keys.is_none());
-        }
-        for kind in [Kind::Installed, Kind::TestCopy] {
+        for kind in [Kind::DevApp, Kind::TestCopy] {
             let _forced = forced::kind(kind);
-            assert_eq!(global_key_listeners(|| Ok(7)), Ok(Some(7)), "{kind:?}");
+            let keys: Option<()> =
+                global_key_listeners(|| panic!("{kind:?} started a key listener")).unwrap();
+            assert!(keys.is_none(), "{kind:?}");
+        }
+        let _forced = forced::kind(Kind::Installed);
+        assert_eq!(global_key_listeners(|| Ok(7)), Ok(Some(7)));
+    }
+
+    /// A card-key tap that records whether it was asked to hold keys.
+    struct CountingTap(std::sync::atomic::AtomicU32);
+
+    struct Holding;
+    impl hyperme_platform::card_keys::Held for Holding {}
+
+    impl hyperme_platform::card_keys::CardKeyTap for CountingTap {
+        fn hold(
+            &self,
+            _gate: hyperme_platform::card_keys::KeyGate,
+            _sink: hyperme_platform::card_keys::Sink,
+        ) -> Result<Box<dyn hyperme_platform::card_keys::Held>, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Box::new(Holding))
+        }
+    }
+
+    /// #845, T-1 AC-3, the costly case: a test copy, the dev app included, started without
+    /// `HYPERME_DEV_KEYS=1` (the test's environment has none) never calls the tap's installer,
+    /// so its card takes no Enter or Esc meant for the installed app; the installed app's card
+    /// holds its keys as before.
+    #[test]
+    fn a_test_copy_installs_no_card_key_tap_without_the_switch() {
+        use crate::install::{Kind, forced};
+        use hyperme_platform::card_keys::{CardKey, CardKeyTap, KeyGate};
+        assert!(std::env::var_os(DEV_KEYS_SWITCH).is_none());
+        let sink: hyperme_platform::card_keys::Sink = Arc::new(|_| {});
+        let gate = || KeyGate::new(&[CardKey::Return, CardKey::Escape], false);
+        for kind in [Kind::DevApp, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            let tap = KeysSwitch(CountingTap(Default::default()));
+            assert!(tap.hold(gate(), sink.clone()).is_err(), "{kind:?}");
+            assert_eq!(tap.0.0.load(Ordering::Relaxed), 0, "{kind:?}");
+        }
+        let _forced = forced::kind(Kind::Installed);
+        let tap = KeysSwitch(CountingTap(Default::default()));
+        assert!(tap.hold(gate(), sink).is_ok());
+        assert_eq!(tap.0.0.load(Ordering::Relaxed), 1);
+    }
+
+    /// #843 AC-1: the warnings log goes to this process's log folder: a test copy's, the dev app
+    /// included, under `HyperMe Dev`; the installed app's under `HyperMe`, as before. Without a
+    /// home folder it stays in the data folder's `logs`.
+    #[test]
+    fn the_warnings_log_follows_the_log_folder() {
+        use crate::install::{Kind, forced};
+        let home = std::path::Path::new("/Users/me");
+        let data = PathBuf::from("/data");
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
+            let _forced = forced::kind(kind);
+            assert_eq!(
+                warnings_path_for(Some(home), data.clone()),
+                home.join("Library/Logs").join(folder).join("warnings.log"),
+                "{kind:?}"
+            );
+            assert_eq!(
+                warnings_path_for(None, data.clone()),
+                data.join("logs/warnings.log")
+            );
+        }
+    }
+
+    /// #843 AC-1, AC-6: from a home with no folders, the warnings log and the timing log, written
+    /// by their own writers, create only their file in this process's log folder.
+    #[test]
+    fn the_warnings_and_timing_logs_create_nothing_else() {
+        use crate::install::scratch_home::{Home, one_log};
+        use crate::install::{Kind, forced};
+        use hyperme_core::traits::{TimingLine, TimingLog as _};
+        use hyperme_core::warnings::LineSink as _;
+        let names = Names {
+            speech_provider: "speech".into(),
+            speech_model: "model".into(),
+            cleanup_provider: "cleanup".into(),
+            cleanup_model: "model".into(),
+        };
+        let line = TimingLine {
+            first_audio_ms: None,
+            release_ms: 1,
+            stt_ms: 1,
+            first_ms: None,
+            total_ms: 1,
+            paste_ms: 1,
+            language: None,
+            words: 1,
+            fallback: false,
+            speech_via: None,
+            cleanup_via: None,
+            edit: None,
+        };
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
+            let _forced = forced::kind(kind);
+            let home = Home::new("warnings");
+            let data = home.path().join("data");
+            RotatingFile::new(warnings_path_for(Some(home.path()), data), log_file::LIMIT)
+                .write_line("a warning");
+            assert_eq!(home.created(), one_log(folder, "warnings.log"), "{kind:?}");
+
+            let home = Home::new("timing");
+            FileTimingLog::new(timing_path_in(home.path()), names.clone()).record(&line);
+            assert_eq!(home.created(), one_log(folder, "timing.tsv"), "{kind:?}");
+        }
+    }
+
+    /// #843 AC-1, the wiring: the paths the app really writes and reads, `warnings_path` (the
+    /// warnings layer, Diagnostics, Report a problem) and `timing_path` (the timing sink,
+    /// Settings), are in this process's log folder under its home folder.
+    #[test]
+    fn the_real_log_paths_follow_the_log_folder() {
+        use crate::install::{Kind, forced};
+        let app = tauri::test::mock_app();
+        let home = std::path::Path::new("/Users/someone");
+        let _home = forced::home(home);
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
+            let _forced = forced::kind(kind);
+            let logs = home.join("Library/Logs").join(folder);
+            assert_eq!(
+                warnings_path(app.handle()),
+                logs.join("warnings.log"),
+                "{kind:?}"
+            );
+            assert_eq!(timing_path(), logs.join("timing.tsv"), "{kind:?}");
+        }
+    }
+
+    /// #843 AC-1: the timing log goes to this process's log folder.
+    #[test]
+    fn the_timing_log_follows_the_log_folder() {
+        use crate::install::{Kind, forced};
+        let home = std::path::Path::new("/Users/me");
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
+            let _forced = forced::kind(kind);
+            assert_eq!(
+                timing_path_in(home),
+                home.join("Library/Logs").join(folder).join("timing.tsv"),
+                "{kind:?}"
+            );
         }
     }
 

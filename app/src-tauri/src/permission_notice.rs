@@ -338,6 +338,11 @@ mod tests {
             let _forced = crate::install::forced::test_copy(true);
             assert!(!mac::should_watch_now(false));
         }
+        // #847, T-1 AC-2: the dev app never watches either.
+        {
+            let _forced = crate::install::forced::kind(crate::install::Kind::DevApp);
+            assert!(!mac::should_watch_now(false));
+        }
         let _forced = crate::install::forced::test_copy(false);
         assert!(mac::should_watch_now(false));
         assert!(!mac::should_watch_now(true));

@@ -1371,8 +1371,17 @@ pub struct PendingLinks {
 }
 
 impl PendingLinks {
-    /// Links macOS handed over: the ones to open now, none before setup.
+    /// Links macOS handed over: the ones to open now, none before setup. A test copy, the dev
+    /// app included, opens none (#835 AC-5): a sign-in coming back or a notification's link is
+    /// the installed app's, even when Launch Services handed it to a test copy. The app's own
+    /// links (a Setup row, an expired account's alert) do not come this way and still open.
     pub fn opened(&mut self, urls: Vec<String>) -> Vec<String> {
+        if crate::install::running_test_copy() {
+            if !urls.is_empty() {
+                tracing::info!("a test copy does not open hyperme:// links from outside");
+            }
+            return Vec::new();
+        }
         if self.ready {
             return urls;
         }
@@ -1580,6 +1589,8 @@ mod tests {
     /// in order, and open at once afterwards.
     #[test]
     fn links_before_setup_wait_for_it() {
+        // The installed app (#835: a test copy opens none).
+        let _forced = crate::install::forced::test_copy(false);
         let mut links = PendingLinks::default();
         assert!(links.opened(vec!["hyperme://home/today".into()]).is_empty());
         assert!(
@@ -1596,6 +1607,25 @@ mod tests {
             links.opened(vec!["hyperme://home/history".into()]),
             ["hyperme://home/history"]
         );
+    }
+
+    /// #835 AC-5, the costly case: a `hyperme://` link from outside that reaches a test copy, the
+    /// dev app included, is never opened, before setup or after.
+    #[test]
+    fn a_test_copy_opens_no_link_from_outside() {
+        use crate::install::{Kind, forced};
+        for kind in [Kind::DevApp, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            let mut links = PendingLinks::default();
+            assert!(links.opened(vec!["hyperme://home/today".into()]).is_empty());
+            assert!(links.ready().is_empty(), "{kind:?}: nothing waited");
+            assert!(
+                links
+                    .opened(vec!["hyperme://settings/general".into()])
+                    .is_empty(),
+                "{kind:?}"
+            );
+        }
     }
 
     /// #140: anything else is refused, so a web page cannot steer HyperMe with a made-up link.

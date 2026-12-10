@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hyperme_core::diagnostics;
 use hyperme_core::report::{self, Parts, System};
-use hyperme_platform::crash::{CrashFiles, LocalCrashFiles};
+use hyperme_platform::crash::CrashFiles;
 use hyperme_platform::log_file;
 use serde::Serialize;
 use tauri::AppHandle;
@@ -103,9 +103,7 @@ pub fn report_build(
     let config = report::config_table(&config_text);
     let warnings = log_file::last_lines(&runtime::warnings_path(&app), report::WARNINGS);
     let home = home();
-    let files = home
-        .as_deref()
-        .map(|h| LocalCrashFiles::for_home(h, env!("CARGO_PKG_VERSION")));
+    let files = home.as_deref().map(crate::crash_files);
     let pairs = |texts: Vec<hyperme_platform::crash::CrashText>| {
         texts
             .into_iter()
