@@ -909,10 +909,9 @@ mod tests {
     use std::time::Duration;
 
     use hyperme_core::audio::frame_samples;
-    use hyperme_core::dictation::Settings;
+    use hyperme_core::dictation::{Event, Settings, Status};
     use hyperme_core::traits::{CleanupProvider, Error, LiveSession, SpeechProvider, Transcript};
 
-    use hyperme_core::dictation::{Event, Status};
     use tokio::sync::mpsc;
 
     use super::{Input, MAX_INPUT_DELAY_MS, replay, replay_through, replay_with_input_delay};
