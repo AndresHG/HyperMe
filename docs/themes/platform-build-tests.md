@@ -104,10 +104,19 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   [#774](https://github.com/AndresHG/hyperme/issues/774)); running them apart is
   [#784](https://github.com/AndresHG/hyperme/issues/784), after 0.3.1.
   The Swift job runs only when a change can affect the Swift package (`scripts/ci-swift.sh`:
-  the package, `.github/`, the CI scripts, `.gitattributes`; always on `master` and manual runs),
+  the package, `.github/`, the CI scripts, `.gitattributes`; always on manual runs, and on `master` unless its pull request already passed it on the same content),
   and it tests a copy of the package outside the checkout, so a read from elsewhere in the
   repository fails on the pull request that adds it; the gate expects the job from the plan's
   `swift` answer ([#708](https://github.com/AndresHG/hyperme/issues/708)).
+  On `master`, each Mac job is skipped when the merged pull request's own run already passed
+  that same job on exactly the same content: each pull request run records the tree it tests
+  as an artifact, and `scripts/ci-master-mac.sh` looks it up; anything unsure runs the job. The
+  Linux jobs and the gate still run on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
+  card [#800](https://github.com/AndresHG/hyperme/issues/800), default and veto).
+  A job the pull request skipped is never vouched for: when a pull request that did not need the
+  Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
+  image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
+  request that touches the package; a pull request that skipped the job does not see it.
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
