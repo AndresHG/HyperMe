@@ -359,6 +359,72 @@ where
     .await
 }
 
+/// The longest `--input-delay-ms`: far more than any real late start (#645 measured up to
+/// 439 ms), and small enough that no clock of the replay microphone can overflow.
+pub const MAX_INPUT_DELAY_MS: u64 = 10_000;
+
+/// The audio input of a replay with audio, chosen from `--input-delay-ms` (spec 671 AC-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    /// The sample's own frames, sent as the replay always has.
+    Frames,
+    /// The replay microphone, one input whose audio starts this late.
+    #[cfg(any(test, feature = "input-delay"))]
+    Late(Duration),
+}
+
+impl Input {
+    /// The input `--input-delay-ms` asks for. Refused, never ignored, above the cap or when the
+    /// replay microphone is not built in (feature `input-delay`).
+    pub fn from_option(ms: Option<u64>) -> Result<Input, String> {
+        match ms {
+            None => Ok(Input::Frames),
+            Some(ms) if ms > MAX_INPUT_DELAY_MS => Err(format!(
+                "--input-delay-ms takes a number of milliseconds up to {MAX_INPUT_DELAY_MS}, not {ms}"
+            )),
+            #[cfg(any(test, feature = "input-delay"))]
+            Some(ms) => Ok(Input::Late(Duration::from_millis(ms))),
+            #[cfg(not(any(test, feature = "input-delay")))]
+            Some(_) => Err("--input-delay-ms needs the replay microphone: \
+                 cargo run --release -p hyperme-quality --features input-delay -- run ..."
+                .to_owned()),
+        }
+    }
+}
+
+/// [`replay`] through `input`, with what it ran through in the words of the results file: none
+/// for the sample's own frames. The words come from the same branch that feeds the engine, so
+/// the report cannot name an input the engine did not get.
+pub async fn replay_through<S, C>(
+    speech: &S,
+    cleanup: &C,
+    settings: Settings,
+    samples: &[Sample],
+    apps: &BTreeMap<String, String>,
+    input: Input,
+    each: impl FnMut(&Replayed),
+) -> (Vec<Replayed>, Option<String>)
+where
+    S: SpeechProvider + Send + Sync,
+    C: CleanupProvider + Sync,
+{
+    match input {
+        Input::Frames => (
+            replay(speech, cleanup, settings, samples, apps, each).await,
+            None,
+        ),
+        #[cfg(any(test, feature = "input-delay"))]
+        Input::Late(delay) => (
+            replay_with_input_delay(speech, cleanup, settings, samples, apps, delay, each).await,
+            Some(format!(
+                "each sample through the replay microphone: one input whose audio starts {} ms \
+                 late (spec 671, AC-10), not the real microphone",
+                delay.as_millis()
+            )),
+        ),
+    }
+}
+
 /// Where each sample's audio comes from.
 enum Feed<'a> {
     /// The sample's own frames, sent by the replay at the pace of real time.
@@ -777,7 +843,7 @@ mod tests {
     use hyperme_core::dictation::Settings;
     use hyperme_core::traits::{CleanupProvider, Error, LiveSession, SpeechProvider, Transcript};
 
-    use super::{replay, replay_with_input_delay};
+    use super::{Input, MAX_INPUT_DELAY_MS, replay, replay_through, replay_with_input_delay};
     use crate::set::{SAMPLE_RATE, Sample};
 
     /// Keeps the frames each session is sent.
@@ -859,6 +925,80 @@ mod tests {
                 pcm: falling,
             },
         ]
+    }
+
+    /// How many ms of `sample` the session `sent` never got: where its first value sits in the
+    /// sample (every value of the test samples is its own place).
+    fn lead_ms(sent: &[Vec<i16>], sample: &Sample) -> usize {
+        let first = sent
+            .concat()
+            .into_iter()
+            .find(|&v| v != 0)
+            .expect("something heard");
+        let lead = sample
+            .pcm
+            .iter()
+            .position(|&v| v == first)
+            .expect("a value of the sample");
+        lead / (SAMPLE_RATE as usize / 1000)
+    }
+
+    /// Spec 671 AC-10, the verifier's finding on PR 801: `--input-delay-ms` builds the input,
+    /// up to 10 s and no more; the replay through that input both feeds the engine and names
+    /// itself for the report, from the same choice, so the report can never claim a late input
+    /// the engine did not get, nor leave one out.
+    #[tokio::test(start_paused = true)]
+    async fn the_report_names_the_input_that_fed_the_engine() {
+        assert_eq!(Input::from_option(None), Ok(Input::Frames));
+        assert_eq!(
+            Input::from_option(Some(MAX_INPUT_DELAY_MS)),
+            Ok(Input::Late(Duration::from_secs(10)))
+        );
+        let refused = Input::from_option(Some(MAX_INPUT_DELAY_MS + 1)).unwrap_err();
+        assert!(refused.contains("up to 10000"), "{refused}");
+
+        let samples = &samples()[..1];
+        let late = KeepFrames::default();
+        let input = Input::from_option(Some(300)).unwrap();
+        let (results, through) = replay_through(
+            &late,
+            &Echo,
+            settings(),
+            samples,
+            &BTreeMap::new(),
+            input,
+            |_| {},
+        )
+        .await;
+        assert!(results[0].outcome.is_ok(), "{results:?}");
+        let lead = lead_ms(&late.0.lock().unwrap()[0], &samples[0]);
+        assert!((300..320).contains(&lead), "the first {lead} ms lost");
+        let through = through.expect("the report names the late input");
+        assert!(
+            through.contains("replay microphone") && through.contains("300 ms late"),
+            "{through}"
+        );
+
+        let today = KeepFrames::default();
+        let input = Input::from_option(None).unwrap();
+        let (results, through) = replay_through(
+            &today,
+            &Echo,
+            settings(),
+            samples,
+            &BTreeMap::new(),
+            input,
+            |_| {},
+        )
+        .await;
+        assert!(results[0].outcome.is_ok(), "{results:?}");
+        let frame = frame_samples(SAMPLE_RATE);
+        let expected: Vec<Vec<i16>> = samples[0].pcm.chunks(frame).map(<[i16]>::to_vec).collect();
+        assert!(today.0.lock().unwrap()[0] == expected, "the frames changed");
+        assert_eq!(
+            through, None,
+            "a plain replay says nothing of a replay input"
+        );
     }
 
     /// Opens sessions whose first one never finishes in time: 90 s, past the replay's minute

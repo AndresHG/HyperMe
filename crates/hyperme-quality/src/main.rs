@@ -17,9 +17,7 @@ use hyperme_core::config::{CleanupLevel, Config};
 use hyperme_core::dictation::Settings;
 use hyperme_core::dictionary::Dictionary;
 use hyperme_providers::cleanup::prompt_version;
-#[cfg(feature = "input-delay")]
-use hyperme_quality::replay::replay_with_input_delay;
-use hyperme_quality::replay::{Replayed, replay, replay_raw};
+use hyperme_quality::replay::{Input, Replayed, replay_raw, replay_through};
 use hyperme_quality::report::{gold_draft, markdown, summarise, table, texts};
 use hyperme_quality::set::{self, Lang};
 
@@ -511,26 +509,13 @@ fn not_run(args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
-/// `--input-delay-ms` as a delay, or why it cannot be had: without the replay microphone it is
-/// refused, never ignored, so a run is never taken for a late start it did not have.
-fn input_delay(ms: Option<u64>) -> Result<Option<Duration>, String> {
-    match ms {
-        None => Ok(None),
-        Some(_) if !cfg!(feature = "input-delay") => {
-            Err("--input-delay-ms needs the replay microphone: \
-             cargo run --release -p hyperme-quality --features input-delay -- run ..."
-                .to_owned())
-        }
-        Some(ms) => Ok(Some(Duration::from_millis(ms))),
-    }
-}
-
 fn run(o: &Options) -> Result<(), String> {
-    let input_delay = input_delay(o.input_delay_ms)?;
+    // Before any key is read: a delay that cannot be had is refused here.
+    let input = Input::from_option(o.input_delay_ms)?;
     let dir = o.set()?;
     set::check_location(dir)?;
     let set = set::load(dir, &o.only, o.names.as_deref())?;
-    if input_delay.is_some() && (o.reuse_raw.is_some() || set.text_only) {
+    if input != Input::Frames && (o.reuse_raw.is_some() || set.text_only) {
         return Err(
             "--input-delay-ms plays the samples' audio through a late input: a cleanup-only \
              replay (--reuse-raw, or a text set) has none"
@@ -584,7 +569,8 @@ fn run(o: &Options) -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|e| format!("starting the runtime: {e}"))?;
-    let results = match &saved {
+    // What the speech went through, in the results file's words: from the replay that ran.
+    let (results, through) = match &saved {
         Some(raw) => {
             eprintln!(
                 "Cleaning {} saved transcripts (cleanup only) from {}",
@@ -592,7 +578,7 @@ fn run(o: &Options) -> Result<(), String> {
                 set.dir.display()
             );
             let pace = Duration::from_millis(o.pace_ms.unwrap_or(0));
-            runtime.block_on(replay_raw(
+            let results = runtime.block_on(replay_raw(
                 &cleanup,
                 settings,
                 &set.samples,
@@ -600,7 +586,8 @@ fn run(o: &Options) -> Result<(), String> {
                 raw,
                 pace,
                 |r| eprintln!("{}", line(r)),
-            ))
+            ));
+            (results, None)
         }
         None => {
             // The same path the app builds its speech provider with, so any speech protocol in
@@ -609,40 +596,25 @@ fn run(o: &Options) -> Result<(), String> {
                 hyperme_providers::any::speech_with_fallback(&config, &EnvOrKeychain(&config))
                     .map_err(|e| e.message)?;
             eprintln!(
-                "Replaying {} samples ({:.0} s of audio, in real time{}) from {}",
+                "Replaying {} samples ({:.0} s of audio, in real time) from {}",
                 set.samples.len(),
                 audio_s,
-                input_delay.map_or(String::new(), |d| format!(
-                    ", through a replay input that starts {} ms late",
-                    d.as_millis()
-                )),
                 set.dir.display()
             );
-            let each = |r: &Replayed| eprintln!("{}", line(r));
-            match input_delay {
-                None => runtime.block_on(replay(
-                    &speech,
-                    &cleanup,
-                    settings,
-                    &set.samples,
-                    &set.apps,
-                    each,
-                )),
-                #[cfg(feature = "input-delay")]
-                Some(delay) => runtime.block_on(replay_with_input_delay(
-                    &speech,
-                    &cleanup,
-                    settings,
-                    &set.samples,
-                    &set.apps,
-                    delay,
-                    each,
-                )),
-                #[cfg(not(feature = "input-delay"))]
-                Some(_) => return Err("--input-delay-ms needs the replay microphone".to_owned()),
-            }
+            runtime.block_on(replay_through(
+                &speech,
+                &cleanup,
+                settings,
+                &set.samples,
+                &set.apps,
+                input,
+                |r| eprintln!("{}", line(r)),
+            ))
         }
     };
+    if let Some(through) = &through {
+        eprintln!("Speech went {through}.");
+    }
 
     let rows = summarise(&results, &set.gold, &set.names);
     println!("\n{}", table(&rows));
@@ -685,11 +657,7 @@ fn run(o: &Options) -> Result<(), String> {
                     "{} `{}`{}",
                     config.speech.provider,
                     config.speech.model,
-                    input_delay.map_or(String::new(), |d| format!(
-                        ", each sample through the replay microphone: one input whose audio starts \
-                         {} ms late (spec 671, AC-10), not the real microphone",
-                        d.as_millis()
-                    ))
+                    through.map_or(String::new(), |t| format!(", {t}"))
                 ),
             },
         ),
@@ -898,10 +866,11 @@ mod tests {
     fn an_input_delay_is_read_or_refused() {
         let o = Options::parse(&args("--set x --input-delay-ms 300")).unwrap();
         assert_eq!(o.input_delay_ms, Some(300));
-        assert_eq!(input_delay(None), Ok(None));
-        let delay = input_delay(Some(300));
+        assert_eq!(Input::from_option(None), Ok(Input::Frames));
+        let delay = Input::from_option(Some(300));
         if cfg!(feature = "input-delay") {
-            assert_eq!(delay, Ok(Some(Duration::from_millis(300))));
+            assert_ne!(delay, Ok(Input::Frames));
+            assert!(delay.is_ok(), "{delay:?}");
         } else {
             let refused = delay.unwrap_err();
             assert!(refused.contains("--features input-delay"), "{refused}");
