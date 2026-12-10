@@ -9,12 +9,14 @@ use hyperme_core::secrets::{SecretError, SecretStore};
 #[derive(Debug)]
 pub struct Keychain {
     service: &'static str,
+    program: &'static str,
 }
 
 impl Keychain {
-    /// A store of `service`'s items only. The caller picks a service of its own.
-    pub fn new(service: &'static str) -> Self {
-        Keychain { service }
+    /// A store of `service`'s items only, run through `program` (`security` outside tests; a
+    /// test passes a fake that records its arguments). The caller picks a service of its own.
+    pub fn new(service: &'static str, program: &'static str) -> Self {
+        Keychain { service, program }
     }
 
     /// The service this store opens; read by `test_account.rs`'s tests only.
@@ -26,7 +28,7 @@ impl Keychain {
 
 impl SecretStore for Keychain {
     fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
-        let out = Command::new("security")
+        let out = Command::new(self.program)
             .args([
                 "find-generic-password",
                 "-s",
@@ -44,7 +46,7 @@ impl SecretStore for Keychain {
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
-        let status = Command::new("security")
+        let status = Command::new(self.program)
             .args([
                 "add-generic-password",
                 "-U",
@@ -65,7 +67,7 @@ impl SecretStore for Keychain {
     }
 
     fn delete(&self, account: &str) -> Result<(), SecretError> {
-        let _ = Command::new("security")
+        let _ = Command::new(self.program)
             .args(["delete-generic-password", "-s", self.service, "-a", account])
             .output();
         Ok(())

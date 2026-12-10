@@ -180,17 +180,17 @@ fn service_for(cmd: &Cmd) -> &'static str {
 
 /// Opens the Keychain under `service`, which must be this tool's own: the app's services
 /// (`ai.hyperme.connector`, `ai.hyperme.connector.dev`) and any other are refused.
-fn open_store(service: &'static str) -> Result<Keychain, Failure> {
+fn open_store(service: &'static str, program: &'static str) -> Result<Keychain, Failure> {
     if service != SERVICE {
         return Err(Failure::Refused("not this tool's keychain service"));
     }
-    Ok(Keychain::new(service))
+    Ok(Keychain::new(service, program))
 }
 
-/// The Keychain store `main` hands a subcommand: the one place a store is built, so a test
-/// can hold each subcommand to this tool's own service.
-fn store_for(cmd: &Cmd) -> Result<Keychain, Failure> {
-    open_store(service_for(cmd))
+/// The Keychain store a subcommand gets: the one place a store is built, called only from
+/// [`cli`], so a test can hold each subcommand to this tool's own service.
+fn store_for(cmd: &Cmd, program: &'static str) -> Result<Keychain, Failure> {
+    open_store(service_for(cmd), program)
 }
 
 /// The two addresses the tool is run with.
@@ -861,49 +861,55 @@ async fn run(
     Ok(out)
 }
 
+/// Everything `main` does but print: parses the arguments, reads the client file for
+/// `sign-in`, picks the Keychain store from the subcommand and runs it. Tests drive it with a
+/// fake `security` program, so no line outside tested code picks the store. An error is the
+/// exit code and fixed words.
+async fn cli(
+    args: &[String],
+    env: &Env,
+    browser: &(dyn Browser + Sync),
+    endpoints: &Endpoints,
+    security: &'static str,
+) -> Result<Out, (i32, String)> {
+    let cmd = parse_args(args).map_err(|usage| (2, usage.to_owned()))?;
+    let client_file = match &cmd {
+        Cmd::SignIn { client_file } => Some(
+            std::fs::read_to_string(client_file)
+                .map_err(|_| (2, "refused: the client file cannot be read".to_owned()))?,
+        ),
+        _ => None,
+    };
+    let store = store_for(&cmd, security).map_err(|f| (1, f.to_string()))?;
+    run(
+        &cmd,
+        env,
+        &store,
+        browser,
+        endpoints,
+        client_file.as_deref(),
+    )
+    .await
+    .map_err(|f| (1, f.to_string()))
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let cmd = match parse_args(&args) {
-        Ok(cmd) => cmd,
-        Err(usage) => {
-            eprintln!("{usage}");
-            std::process::exit(2);
-        }
-    };
-    let client_file = match &cmd {
-        Cmd::SignIn { client_file } => match std::fs::read_to_string(client_file) {
-            Ok(text) => Some(text),
-            Err(_) => {
-                eprintln!("refused: the client file cannot be read");
-                std::process::exit(2);
-            }
-        },
-        _ => None,
-    };
-    let result = match store_for(&cmd) {
-        Ok(store) => {
-            run(
-                &cmd,
-                &Env::from_process(),
-                &store,
-                &SystemBrowser,
-                &Endpoints::google(),
-                client_file.as_deref(),
-            )
-            .await
-        }
-        Err(failure) => Err(failure),
-    };
-    match result {
-        Ok(out) => {
-            for line in out.0 {
-                println!("{line}");
-            }
-        }
-        Err(failure) => {
-            eprintln!("{failure}");
-            std::process::exit(1);
+    let env = Env::from_process();
+    match cli(
+        &args,
+        &env,
+        &SystemBrowser,
+        &Endpoints::google(),
+        "security",
+    )
+    .await
+    {
+        Ok(out) => out.0.iter().for_each(|line| println!("{line}")),
+        Err((code, words)) => {
+            eprintln!("{words}");
+            std::process::exit(code);
         }
     }
 }
@@ -1501,7 +1507,7 @@ mod tests {
         ] {
             assert_eq!(service_for(&cmd), "ai.hyperme.test-seeder", "{cmd:?}");
             assert_eq!(
-                store_for(&cmd).unwrap().service(),
+                store_for(&cmd, "true").unwrap().service(),
                 "ai.hyperme.test-seeder",
                 "{cmd:?}"
             );
@@ -1512,11 +1518,102 @@ mod tests {
             "HyperMe",
         ] {
             assert_eq!(
-                open_store(app).unwrap_err(),
+                open_store(app, "true").unwrap_err(),
                 Failure::Refused("not this tool's keychain service"),
                 "{app}"
             );
         }
+    }
+
+    /// Removes a test's own temporary folder, also when an assertion fails.
+    struct Cleanup(std::path::PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A fake `security` program: records each call's arguments up to `-a` (so no value is
+    /// written down) in `<itself>.log`, finds no
+    /// item and saves any. Lives in its own new folder under the system's temporary folder.
+    #[cfg(unix)]
+    fn fake_security(name: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "hyperme-seeder-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("security");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nfor a; do [ \"$a\" = -a ] && break; printf '%s ' \"$a\"; done >> \"$0.log\"\n\
+             echo >> \"$0.log\"\n\
+             case \"$1\" in find-generic-password) exit 44;; esac\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    }
+
+    /// AC-5 through `cli`, the function `main` is one call into: each subcommand reaches the
+    /// Keychain only under `ai.hyperme.test-seeder`. Seed and clean (and their dry runs) ask
+    /// for the client item and stop at "not signed in" before any network call; sign-in saves
+    /// its two items there after the fake Google admits the account.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ac5_every_subcommand_through_cli_uses_only_the_seeders_keychain_service() {
+        let rig = Rig::new(TEST).await;
+        let program = fake_security("cli");
+        let dir = program.parent().unwrap().to_owned();
+        let _cleanup = Cleanup(dir.clone());
+        let client = dir.join("client.json");
+        std::fs::write(&client, CLIENT).unwrap();
+        let program: &'static str =
+            Box::leak(program.to_str().unwrap().to_owned().into_boxed_str());
+        let log = format!("{program}.log");
+        let runs: [&[&str]; 5] = [
+            &["seed"],
+            &["seed", "--dry-run"],
+            &["clean"],
+            &["clean", "--dry-run"],
+            &["sign-in", client.to_str().unwrap()],
+        ];
+        for args in runs {
+            let _ = std::fs::remove_file(&log);
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            let result = cli(
+                &args,
+                &env(Some(TEST), Some(OWNER)),
+                &AllowingBrowser,
+                &rig.endpoints,
+                program,
+            )
+            .await;
+            let calls = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(!calls.is_empty(), "{args:?}: no Keychain call");
+            for call in calls.lines() {
+                let service = call.split(' ').skip_while(|a| *a != "-s").nth(1);
+                assert_eq!(service, Some("ai.hyperme.test-seeder"), "{args:?}: {call}");
+            }
+            if args[0] == "sign-in" {
+                assert!(result.is_ok(), "{args:?}: {result:?}");
+                assert_eq!(calls.lines().count(), 2, "{args:?}");
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    (1, "refused: not signed in: run sign-in first".to_owned()),
+                    "{args:?}"
+                );
+                assert!(rig.google.requests().is_empty(), "{args:?}");
+            }
+        }
+        rig.google.assert_clean();
     }
 
     /// `gmail.modify` covers sending in Google's own words, so the scopes are pinned: never

@@ -380,7 +380,7 @@ async fn main() {
         }
         return;
     }
-    let store: Arc<Keychain> = Arc::new(Keychain::new(SERVICE));
+    let store: Arc<Keychain> = Arc::new(Keychain::new(SERVICE, "security"));
     if store.get(ACCOUNT).ok().flatten().is_some()
         || store.get(&client_item(ACCOUNT)).ok().flatten().is_some()
     {
