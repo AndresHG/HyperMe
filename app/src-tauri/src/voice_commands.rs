@@ -2618,6 +2618,29 @@ mod tests {
         assert!(host.shown.lock().unwrap().is_empty());
     }
 
+    /// Review I of PR 872: a call to `answer` is a question for Chat, decided before anything
+    /// is planned through the app.
+    #[tokio::test]
+    async fn an_answer_call_is_a_question_and_plans_nothing() {
+        use hyperme_core::commands::stages::ModelAnswer;
+        use hyperme_core::commands::tools::ToolCall;
+        let answer = ModelAnswer::Calls(vec![ToolCall {
+            name: "answer".to_owned(),
+            arguments: serde_json::json!({"question": "what is due today?"}),
+        }]);
+        let host = stand_in::Host::new(Ok(stand_in::Models {
+            fields: stand_in::Model(Some(answer)),
+            fields_by_fallback: false,
+        }));
+        let command = typed_command("what is due today?");
+        let mut said = Said::of(&command);
+        assert!(matches!(
+            work_out(&host, &command, &mut said).await,
+            Err(Handed::Question)
+        ));
+        assert!(host.acted.lock().unwrap().is_empty());
+    }
+
     /// Issue 868, AC-1 (verifier of PR 872), through [`work_out`]: fields read by the fallback
     /// standing in for the Commands model say so in the command's steps; read by the Commands
     /// model, they say that. A dictated command ([`run`]) shows the card it comes to.
@@ -2649,9 +2672,19 @@ mod tests {
             );
             // Dictated, the command it comes to shows its card (here the stand-in plans
             // nothing, so the "didn't understand" card).
-            assert_eq!(run(host.clone(), command).await, Ran::Taken);
+            assert_eq!(run(host.clone(), command.clone()).await, Ran::Taken);
             assert_eq!(host.acted.lock().unwrap().len(), 2);
             assert_eq!(host.shown.lock().unwrap().len(), 1);
+            assert!(host.ended.lock().unwrap().is_empty());
+            // A notice ("no task matches") is shown and is the end of the command (review J).
+            let host = stand_in::Host {
+                notice: true,
+                ..host
+            };
+            assert_eq!(run(host.clone(), command).await, Ran::Taken);
+            assert_eq!(host.shown.lock().unwrap().len(), 2);
+            let ended: Vec<End> = host.ended.lock().unwrap().iter().map(|e| e.0).collect();
+            assert_eq!(ended, [End::Failed]);
         }
     }
 
@@ -3915,8 +3948,10 @@ pub(crate) mod stand_in {
         pub ended: Ended,
         /// Each dictated card shown, by its title.
         pub shown: Arc<Mutex<Vec<Option<String>>>>,
-        /// The steps of each command planned ([`CommandHost::act`]); nothing is planned here.
+        /// The steps of each command planned ([`CommandHost::act`]): it comes to nothing, or to
+        /// a notice when `notice` is set.
         pub acted: Arc<Mutex<Vec<Vec<String>>>>,
+        pub notice: bool,
     }
 
     impl Host {
@@ -3927,6 +3962,7 @@ pub(crate) mod stand_in {
                 ended: Arc::default(),
                 shown: Arc::default(),
                 acted: Arc::default(),
+                notice: false,
             }
         }
     }
@@ -3965,7 +4001,10 @@ pub(crate) mod stand_in {
         fn warm_search(&self, _: String) {}
         async fn act<'a>(&'a self, acting: Acting<'a>) -> Found {
             self.acted.lock().unwrap().push(acting.said.steps.clone());
-            Ok(None)
+            Ok(self.notice.then(|| {
+                let (step, card) = super::notice_for(Some(acting.said), "No task", "None matches");
+                (step, Some(card))
+            }))
         }
         fn ended(&self, end: End, said: &Said) {
             self.ended.lock().unwrap().push((end, said.steps.clone()));

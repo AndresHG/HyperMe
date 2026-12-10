@@ -270,6 +270,9 @@ mod tests {
             panic!("{shown_now:?}");
         };
         assert_eq!(title, "Commands have no key");
+        // Its row: the command ended failed (review J).
+        let ended: Vec<_> = host.ended.lock().unwrap().iter().map(|e| e.0).collect();
+        assert_eq!(ended, [crate::voice_commands::End::Failed]);
         assert!(lines.contains(&"Add one in Settings → AI models → Voice commands".to_owned()));
         assert_eq!(
             ask("Hyper, what is due today?").await,
@@ -277,6 +280,8 @@ mod tests {
         );
         assert_eq!(*asked.lock().unwrap(), ["what is due today?"]);
         assert_eq!(shown.lock().unwrap().len(), 1);
+        // A question goes to Chat with no row (issue 722).
+        assert_eq!(host.ended.lock().unwrap().len(), 1);
     }
 
     fn not_key() -> PanelKey {
