@@ -384,6 +384,31 @@ fn a_required_measure_with_too_few_fails() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// R-19: "since" names the first day of the latest run of red days, not the first red day of
+/// the window (review of PR 837). Red on the first day, fine for four, red on the last two.
+#[test]
+fn since_is_the_start_of_the_latest_red_run() {
+    let dir = temp_dir("since");
+    let made = Made::new(&dir);
+    for day in D + 1..=D + 7 {
+        let key_down = if day == D + 1 || day >= D + 6 {
+            300
+        } else {
+            60
+        };
+        for i in 1..=20 {
+            made.write(&Dictation::pasted(key_down, 400).trace(), at(day, i));
+        }
+    }
+    let (out, json) = report(&made.close(), &[]);
+    assert_eq!(json["verdict"], "red");
+    assert!(
+        stdout(&out).contains(", since 2024-10-10"),
+        "{}",
+        stdout(&out)
+    );
+}
+
 /// AC-14: 50 dictation traces whose microphone span carries another name: key-down was not
 /// measured, and that is red.
 #[test]
@@ -414,6 +439,40 @@ fn nothing_to_measure_is_red() {
         "{}",
         stdout(&out)
     );
+}
+
+/// AC-14 and R-20, for the root span (review of PR 837): 50 dictations whose root span carries
+/// another name read as red, never as the "no data" of a week with no dictating.
+#[test]
+fn a_renamed_root_is_red() {
+    let dir = temp_dir("renamed-root");
+    let made = Made::new(&dir);
+    for i in 1..=50 {
+        let mut trace = Dictation::pasted(60, 400).trace();
+        trace.spans[0].name = "dictation_v2";
+        made.write(&trace, at(D + 7, i));
+    }
+    let path = made.close();
+    let (out, json) = report(&path, &[]);
+    assert_eq!(json["verdict"], "red");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stdout(&out).contains("50 traces in the window have a root span this report does not know"),
+        "{}",
+        stdout(&out)
+    );
+    // A root core declares that no measure reads (a typed command) is not unknown.
+    let dir = temp_dir("typed-commands");
+    let made = Made::new(&dir);
+    for i in 1..=25 {
+        made.write(&Dictation::pasted(60, 400).trace(), at(D + 7, i));
+        let typed = FinishedTrace {
+            spans: vec![root("typed_command", 500 * MS, "acted")],
+        };
+        made.write(&typed, at(D + 7, 100 + i));
+    }
+    let (_, json) = report(&made.close(), &[]);
+    assert_eq!(json["verdict"], "green", "{json}");
 }
 
 /// Traces missing a stage: 25 pasted dictations with no `insert` span cannot be measured for
@@ -819,8 +878,11 @@ fn reads_without_writing_beside_a_writer() {
 }
 
 /// A report read while the app writes in a loop neither blocks the writer nor fails it, and the
-/// report itself reads (exit 0, 1 or 3, never 2). The writer has no busy wait: a lock held by
-/// the report would fail its insert at once.
+/// report itself reads (exit 0, 1 or 3, never 2). The writer waits for a lock as the app's does
+/// (2 s, `trace_store::connect`), and no write may take 500 ms: a lock the report held for longer
+/// than a moment would show. Any WAL reader, the app's own included, takes the write lock for
+/// microseconds when it catches the shared index's header mid-update (SQLite's `walIndexReadHdr`),
+/// so a writer with no wait at all fails now and then; one with the app's wait never does.
 #[test]
 fn a_report_while_the_app_writes() {
     let dir = temp_dir("while-writing");
@@ -836,7 +898,7 @@ fn a_report_while_the_app_writes() {
         std::thread::spawn(move || {
             let db = Connection::open(&path).unwrap();
             db.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
-            db.busy_timeout(Duration::ZERO).unwrap();
+            db.busy_timeout(Duration::from_secs(2)).unwrap();
             let (mut writes, mut slowest) = (0u64, Duration::ZERO);
             let mut failures = Vec::new();
             while !stop.load(Ordering::SeqCst) {

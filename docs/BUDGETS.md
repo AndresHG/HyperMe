@@ -22,8 +22,9 @@ hyperme-quality budgets --check latest.json
   and 90th percentile of each measure (nearest rank, as Diagnostics), and for key-down the share
   over 150 ms. Exit: 0 green, 1 red, 2 could not read, 3 no data.
 - **Red** is a measure over its threshold with enough rows (20; 10 for cards, first words and
-  edits), over the window or on the last day alone; it names the first red day. **Not measured**
-  (no rows while there were enough dictations: a renamed span, a lost stage) is red. **Too few**
+  edits), over the window or on the last day alone; it names the day the latest run of red days
+  began. **Not measured** (no rows while there were enough dictations: a renamed span, a lost
+  stage; or 20 traces in the window whose root span core does not declare) is red. **Too few**
   is not red. **No data** (an empty store, a store of another shape, no dictation in the window,
   too few to judge key-down and release to text) is never green.
 - **The thresholds are the starting values of spec section 7.4, not agreed.** Every report says
@@ -35,14 +36,21 @@ hyperme-quality budgets --check latest.json
 - **It cannot write the store.** `TraceReader::open_read_only` opens it with SQLite's read-only
   flags and `query_only`, and never runs the store's set-up, writer or retention:
   - while the app runs (a `-wal` and `-shm` are beside the store) it opens read-only and reads
-    the WAL, which holds the newest traces; it takes shared locks on the `-shm` as every reader
-    does, and a read-only connection never checkpoints, so neither the store nor the WAL is
-    written;
+    the WAL, which holds the newest traces. A read-only connection never checkpoints, so neither
+    the store nor the WAL is written. Like every WAL reader, the app's own included, it does write
+    to the `-shm`, which is shared memory and holds no data: it sets a read mark there, it may take
+    the write lock for microseconds when it catches the index's header mid-update (the app's
+    writer waits up to 2 s for it), and after a crash with the app not running it may rebuild the
+    index there. A write took under 500 ms in every run of `a_report_while_the_app_writes`;
   - when the app is not running (no `-wal`) a read-only open would leave an empty `-wal` and a
     32 KB `-shm` beside the store (SQLite's "Read-Only Databases", sqlite.org/wal.html; seen on
     SQLite 3.54), so it opens with `immutable=1`, which takes no lock and creates no file
-    (sqlite.org/uri.html), and reads again if a `-wal` appears during the read;
-  - a `-wal` without its `-shm` is refused (exit 2), since opening would create one.
+    (sqlite.org/uri.html), and reads again if a `-wal` appears or the store's length or change
+    time moves during the read (the app started, wrote and quit meanwhile);
+  - a `-wal` without its `-shm` is refused (exit 2), since opening would create one;
+  - one gap is left: if the app quits in the instant between the check for a `-wal` and the open,
+    the read-only open leaves an empty `-wal` and a 32 KB `-shm` beside the store, as above. The
+    app's next start uses them as its own; no row changes.
 
   It never copies the store, which also holds dictation texts. Held by
   `budgets::reads_without_writing`, `budgets::reads_without_writing_beside_a_writer`,
@@ -133,8 +141,8 @@ The coordinator installs it, after the owner's yes, in its own slot:
    ```
 
    It prints `green` (exit 0), `red` with the reason (exit 1: a red result, a run that could not
-   read the store, or a result older than 36 hours), or `no data` (exit 3: no store, or too few
-   dictations). When red, the coordinator opens or updates one issue with speeds and percentages
+   read the store, or a result older than 36 hours), or `no data` (exit 3: no store, an empty
+   store, a file of another shape, no dictation in the window, or too few dictations to judge). When red, the coordinator opens or updates one issue with speeds and percentages
    only, never how many dictations (spec Q-3, answered "A", 8 December 2026).
 
 "Keep timing traces" off means no traces to read: the report says "no data", not green.

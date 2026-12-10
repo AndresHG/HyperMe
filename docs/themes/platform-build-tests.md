@@ -81,7 +81,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   writer or retention). With the app running it reads the WAL under the usual shared locks; with
   no `-wal` beside the store it opens `immutable=1`, because a plain read-only open leaves an empty
   `-wal` and a 32 KB `-shm` behind (seen on SQLite 3.54), and reads again if a `-wal` appears
-  meanwhile. It never copies the store. Its output is numbers and fixed words only, built from a
+  or the store's length or change time moves meanwhile. It never copies the store. Like any WAL
+  reader it may hold the write lock for microseconds (SQLite's `walIndexReadHdr`), so a test
+  writer must wait as the app's does (2 s); one with no wait failed about 1 run in 20. A renamed
+  root span (20 traces of a root core does not declare) is red, not "no data", and a nightly
+  whose report died writes "could not read" even if an old result was left behind. Its output is numbers and fixed words only, built from a
   struct that holds nothing else. Red, too few, not measured (red) and no data (never green) are
   four states; the store's queries are now functions over a connection, shared by `TraceStore`
   and the reader. The thresholds are spec 7.4's starting values, marked not agreed, until the

@@ -331,8 +331,17 @@ impl TraceStore {
 /// It never copies the store, which also holds dictation texts.
 pub struct TraceReader {
     db: Connection,
+    path: PathBuf,
     wal: PathBuf,
     immutable: bool,
+    /// The main file's length and change time at the open, for [`TraceReader::still_valid`].
+    stamp: Option<(u64, std::time::SystemTime)>,
+}
+
+/// The length and change time of the file at `path`, if it can be read.
+fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
 }
 
 impl fmt::Debug for TraceReader {
@@ -378,6 +387,7 @@ impl TraceReader {
             return Err(error("opening read-only: no store at that path"));
         }
         let wal = beside(path, "-wal");
+        let opened = stamp(path);
         let immutable = !wal.exists();
         if !immutable && !beside(path, "-shm").exists() {
             return Err(error(
@@ -401,13 +411,20 @@ impl TraceReader {
             .map_err(|e| error(format!("opening read-only: {e}")))?;
         db.busy_timeout(std::time::Duration::from_secs(2))
             .map_err(|e| error(format!("opening read-only: {e}")))?;
-        Ok(TraceReader { db, wal, immutable })
+        Ok(TraceReader {
+            db,
+            path: path.to_path_buf(),
+            wal,
+            immutable,
+            stamp: opened,
+        })
     }
 
     /// Whether what was read still stands: `false` when the store was read without locks (no
-    /// `-wal` at the open) and a writer has since started. Read again then.
+    /// `-wal` at the open) and a writer has since started, or has started, written and quit (the
+    /// main file changed). Read again then.
     pub fn still_valid(&self) -> bool {
-        !self.immutable || !self.wal.exists()
+        !self.immutable || (!self.wal.exists() && stamp(&self.path) == self.stamp)
     }
 
     /// Whether the store has the tables and columns these queries read: `false` for a file of

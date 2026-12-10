@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use hyperme_core::trace::{ANSWER, CAPTURE, DICTATION, FIRST_TOKEN, INSERT, MIC_START, QUESTION};
+use hyperme_core::trace::{
+    ANSWER, CAPTURE, DICTATION, FIRST_TOKEN, INSERT, MIC_START, QUESTION, SCHEMA,
+};
 use hyperme_platform::trace_store::{StoredTrace, TraceReader, percentile};
 use serde_json::{Map, Value, json};
 
@@ -222,8 +224,19 @@ impl Outcome {
 enum Kind {
     Dictation,
     Question,
+    /// A root span core declares, that no measure reads (a command, a draft).
     Other,
+    /// A root span core does not declare: a renamed span, which must not read as a quiet day.
+    Unknown,
 }
+
+/// The fields the measures read, each named as core's schema declares it under its span. A test
+/// holds them to the schema, so a rename in core fails it instead of emptying a measure.
+const NO_AUDIO: (&str, &str) = (MIC_START, "no_audio");
+const EDIT_READ: (&str, &str) = (DICTATION, "edit_read");
+
+/// How many traces of unknown root name in the window make the report red: the dictation minimum.
+const UNKNOWN_ROOTS_RED: usize = 20;
 
 /// What the report keeps of one trace: numbers and fixed words, nothing else (AC-15).
 #[derive(Debug, Clone, Copy)]
@@ -248,7 +261,8 @@ impl Facts {
         let kind = match root.map(|r| r.name.as_str()) {
             Some(DICTATION) => Kind::Dictation,
             Some(QUESTION) => Kind::Question,
-            _ => Kind::Other,
+            Some(name) if SCHEMA.iter().any(|(declared, _)| *declared == name) => Kind::Other,
+            _ => Kind::Unknown,
         };
         let mic = span(MIC_START);
         let insert = span(INSERT);
@@ -259,14 +273,14 @@ impl Facts {
             duration_us: root.map_or(0, |r| r.duration_us),
             key_down_us: mic.map(|s| s.duration_us),
             no_audio: mic
-                .and_then(|s| s.fields.get("no_audio"))
+                .and_then(|s| s.fields.get(NO_AUDIO.1))
                 .and_then(Value::as_bool)
                 == Some(true),
             release_us: span(CAPTURE).map(|s| s.start_us + s.duration_us),
             insert_start_us: insert.map(|s| s.start_us),
             insert_end_us: insert.map(|s| s.start_us + s.duration_us),
             edit: root
-                .and_then(|r| r.fields.get("edit_read"))
+                .and_then(|r| r.fields.get(EDIT_READ.1))
                 .is_some_and(|v| !v.is_null()),
             first_token_us: span(ANSWER)
                 .and_then(|s| s.events.get(FIRST_TOKEN))
@@ -790,10 +804,15 @@ fn build(o: &Options, read: Read) -> Report {
     let last = days.last();
     for m in Measure::ALL {
         let w = window.result(m);
-        let since = days
-            .iter()
-            .find(|d| d.result(m).status.is_red())
-            .map(|d| d.name.clone());
+        // The first day of the latest run of red days: red since then, without a break.
+        let red_day = |d: &Period| d.result(m).status.is_red();
+        let since = days.iter().rposition(red_day).map(|last| {
+            let first = days[..last]
+                .iter()
+                .rposition(|d| !red_day(d))
+                .map_or(0, |i| i + 1);
+            days[first].name.clone()
+        });
         match &w.status {
             Status::Red(reasons) => red.push(format!(
                 "{}: red, {}{}",
@@ -829,6 +848,17 @@ fn build(o: &Options, read: Read) -> Report {
                 _ => {}
             }
         }
+    }
+    let unknown = facts
+        .iter()
+        .filter(|f| {
+            f.kind == Kind::Unknown && f.started_ms >= start(first) && f.started_ms < start(today)
+        })
+        .count();
+    if unknown >= UNKNOWN_ROOTS_RED {
+        red.push(format!(
+            "Traces: not measured: {unknown} traces in the window have a root span this report does not know (a renamed span?)"
+        ));
     }
     if let Some(mb) = idle.memory_mb
         && mb > IDLE_MEMORY_MB
@@ -1268,6 +1298,47 @@ mod tests {
         .unwrap();
         assert_eq!(got, 2);
         drop(writer);
+    }
+
+    /// The same when the writer starts, writes and quits during the read (review of PR 837):
+    /// no `-wal` is left to see, but the main file changed, so the read is made again.
+    #[test]
+    fn a_read_overtaken_by_a_writer_that_quit_is_read_again() {
+        let dir = std::env::temp_dir().join(format!("hyperme-budgets-quit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.sqlite3");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (x);")
+            .unwrap();
+        drop(db);
+        let calls = Cell::new(0);
+        let got = read_store(&path, |_| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                let w = rusqlite::Connection::open(&path).unwrap();
+                w.execute_batch("INSERT INTO t VALUES (zeroblob(100000));")
+                    .unwrap();
+                drop(w);
+                assert!(!dir.join("history.sqlite3-wal").exists());
+            }
+            Ok(calls.get())
+        })
+        .unwrap();
+        assert_eq!(got, 2);
+    }
+
+    /// The fields the measures read are the ones core declares under those spans (review of
+    /// PR 837): a rename in core fails here instead of quietly emptying a measure.
+    #[test]
+    fn the_fields_read_are_declared_by_core() {
+        for (span, field) in [NO_AUDIO, EDIT_READ] {
+            let declared = SCHEMA
+                .iter()
+                .find(|(name, _)| *name == span)
+                .is_some_and(|(_, fields)| fields.iter().any(|(f, _)| *f == field));
+            assert!(declared, "core declares no field {field} on span {span}");
+        }
     }
 
     #[test]

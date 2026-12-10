@@ -9,14 +9,17 @@
 # scripts/measure-commands.sh and scripts/measure-questions.sh, which now take their rows from the
 # report. macOS only (footprint); run in CI's Mac job after the Rust tests.
 #
-#   sh scripts/test-budget-nightly.sh            (uses target/debug/hyperme-quality, built if missing)
+#   sh scripts/test-budget-nightly.sh            (builds target/debug/hyperme-quality first)
 #   HYPERME_QUALITY=/path/to/hyperme-quality sh scripts/test-budget-nightly.sh
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-tool="${HYPERME_QUALITY:-$root/target/debug/hyperme-quality}"
-if [ ! -x "$tool" ]; then
+if [ -n "${HYPERME_QUALITY:-}" ]; then
+  tool="$HYPERME_QUALITY"
+else
+  # Always build: a stale binary would test old code. A no-op when it is current.
   (cd "$root" && CARGO_INCREMENTAL=0 cargo build -q -p hyperme-quality)
+  tool="$root/target/debug/hyperme-quality"
 fi
 
 work=$(mktemp -d)
@@ -80,7 +83,7 @@ shim="$work/shim"
 log="$work/started.log"
 mkdir -p "$shim"
 real_path="$PATH"
-for cmd in date mkdir pgrep ps footprint swift sleep awk mv find sort tr dirname; do
+for cmd in date mkdir pgrep ps footprint swift sleep awk mv rm find sort tr dirname; do
   real=$(command -v "$cmd") || { echo "no $cmd on this machine" >&2; exit 1; }
   cat > "$shim/$cmd" <<EOF
 #!/bin/sh
@@ -152,6 +155,35 @@ chmod +x "$work/dying-tool"
 PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$work/dying-tool" --out-dir "$work/died" \
   --db "$work/green.sqlite3" --app "$work/Not There.app" --sample-seconds 1 2>/dev/null || fail "the nightly failed when the tool died"
 [ "$(verdict "$work/died")" = could_not_read ] && pass "a tool that died is could_not_read" || fail "latest.json: $(cat "$work/died/latest.json" 2>/dev/null)"
+
+# 5c. The same, with a green result left behind by an earlier run that died before its mv.
+mkdir -p "$work/stale-tmp"
+printf '{"verdict":"green","generated_ms":%s}\n' "$now_ms" > "$work/stale-tmp/.latest.json.tmp"
+PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$work/dying-tool" --out-dir "$work/stale-tmp" \
+  --db "$work/green.sqlite3" --app "$work/Not There.app" --sample-seconds 1 2>/dev/null || fail "the nightly failed with a stale result"
+[ "$(verdict "$work/stale-tmp")" = could_not_read ] && pass "a stale green result never stands in for a dead tool" || fail "latest.json: $(cat "$work/stale-tmp/latest.json" 2>/dev/null)"
+
+# 5c'. A tool that exits 0 and writes no result, with a stale green result left behind.
+printf '#!/bin/sh\nexit 0\n' > "$work/silent-tool"
+chmod +x "$work/silent-tool"
+printf '{"verdict":"green","generated_ms":%s}\n' "$now_ms" > "$work/stale-tmp/.latest.json.tmp"
+PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$work/silent-tool" --out-dir "$work/stale-tmp" \
+  --db "$work/green.sqlite3" --app "$work/Not There.app" --sample-seconds 1 2>/dev/null || fail "the nightly failed with a silent tool"
+[ "$(verdict "$work/stale-tmp")" = could_not_read ] && pass "a stale green result never stands in for a silent tool" || fail "latest.json: $(cat "$work/stale-tmp/latest.json" 2>/dev/null)"
+
+# 5d. A tool that writes a green result and then panics (exit 101).
+cat > "$work/panicking-tool" <<'TOOL'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = --json ]; then printf '{"verdict":"green"}\n' > "$2"; fi
+  shift
+done
+exit 101
+TOOL
+chmod +x "$work/panicking-tool"
+PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$work/panicking-tool" --out-dir "$work/panicked" \
+  --db "$work/green.sqlite3" --app "$work/Not There.app" --sample-seconds 1 2>/dev/null || fail "the nightly failed when the tool panicked"
+[ "$(verdict "$work/panicked")" = could_not_read ] && pass "a tool that panicked after writing is could_not_read" || fail "latest.json: $(cat "$work/panicked/latest.json" 2>/dev/null)"
 
 # 6. The app not running: not sampled, still green.
 PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$tool" --out-dir "$work/away" \

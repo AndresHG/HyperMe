@@ -1,8 +1,11 @@
 #!/bin/sh
 # Sampling of HyperMe's processes, shared by scripts/measure-idle.sh and scripts/budget-nightly.sh
-# (spec 671, design 4.5). Source it; it defines functions only and runs nothing. Each function
-# reads process information and sends the processes nothing. macOS only.
+# (spec 671, design 4.5), and the finding of the report tool for scripts/measure-commands.sh and
+# scripts/measure-questions.sh. Source it; it defines functions only and runs nothing. Each
+# function reads process information and sends the processes nothing. macOS only.
 #
+#   hm_quality_tool             the path of hyperme-quality: $HYPERME_QUALITY, else the nightly's
+#                               copy, else a build in this checkout; fails if there is none
 #   hm_webkit_pids              every WebKit process now, one pid per line, sorted
 #   hm_footprint_kib PID        the physical footprint of one process in KiB (what Activity
 #                               Monitor shows as Memory); empty if it cannot be read
@@ -37,4 +40,16 @@ hm_responsible_pids() {
   [ -n "$helpers" ] || return 0
   # shellcheck disable=SC2086 # one argument per pid
   swift "$(dirname "$0")/responsible-pid.swift" $helpers 2>/dev/null | awk -v app="$1" '$2 == app { print $1 }'
+}
+
+hm_quality_tool() {
+  if [ -n "${HYPERME_QUALITY:-}" ]; then
+    [ -x "$HYPERME_QUALITY" ] && { echo "$HYPERME_QUALITY"; return 0; }
+    return 1
+  fi
+  for t in "$HOME/Library/Application Support/HyperMe Dev/tools/hyperme-quality" \
+           target/release/hyperme-quality target/debug/hyperme-quality; do
+    [ -x "$t" ] && { echo "$t"; return 0; }
+  done
+  return 1
 }

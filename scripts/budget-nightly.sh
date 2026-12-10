@@ -82,14 +82,18 @@ if [ -n "$pid" ]; then
   fi
 fi
 
+# A result left by an earlier run that died before its mv must never stand in for tonight's.
+rm -f "$tmp"
 set +e
 # shellcheck disable=SC2086 # $idle is empty or four words
 "$tool" budgets --db "$db" --days 7 --utc-offset "$(date +%z)" --now-ms "$now_ms" \
   --out "$md" --json "$tmp" $idle > /dev/null
 status=$?
 set -e
-# A run that could not read writes that itself; one that died without a result is the same.
-if [ "$status" = 2 ] || [ ! -s "$tmp" ]; then
+# The report exits 0 green, 1 red, 3 no data. Any other status (2 could not read, or a run that
+# died: killed, panicked) or no result written reads as could not read, never as the result.
+case "$status" in 0|1|3) ;; *) rm -f "$tmp" ;; esac
+if [ ! -s "$tmp" ]; then
   printf '{"verdict":"could_not_read","generated_ms":%s}\n' "$now_ms" > "$tmp"
   printf '# Budget report\n\nVerdict: could not read the store\n' > "$md"
 fi

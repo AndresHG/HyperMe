@@ -44,19 +44,13 @@ fi
 # Digits only.
 case "$since" in ''|*[!0-9]*) echo "--since must be a Unix time in ms (digits only)" >&2; exit 2 ;; esac
 
-# The report tool, read-only (spec 671 slice 2 holds this measure's query): the nightly's copy,
-# or a build in this checkout.
-tool="${HYPERME_QUALITY:-}"
-if [ -z "$tool" ]; then
-  for t in "$HOME/Library/Application Support/HyperMe Dev/tools/hyperme-quality" \
-           target/release/hyperme-quality target/debug/hyperme-quality; do
-    [ -x "$t" ] && { tool="$t"; break; }
-  done
-fi
-if [ -z "$tool" ] || [ ! -x "$tool" ]; then
+# The report tool, read-only (spec 671 slice 2 holds this measure's query).
+# shellcheck source=scripts/sample-lib.sh
+. "$(dirname "$0")/sample-lib.sh"
+tool=$(hm_quality_tool) || {
   echo "no hyperme-quality: run 'cargo build --release -p hyperme-quality' or set HYPERME_QUALITY" >&2
   exit 1
-fi
+}
 rows=$("$tool" budgets --db "$db" --since-ms "$since" --each release_to_card)
 
 if [ "$each" = 1 ]; then
