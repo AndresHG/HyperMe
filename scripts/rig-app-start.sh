@@ -25,11 +25,13 @@ ev=${2:?the evidence folder}
 ALIVE_SECONDS=${RIG_ALIVE_SECONDS:-30}
 QUIT_SECONDS=15
 HELPERS_SECONDS=15
+# ReportCrash symbolicates before it writes: about 30 s for the app on a runner (#848).
+REPORT_SECONDS=60
 # The walkthrough's page below its title bar: 867 colours drawn, 25 blank (runs in the pull
 # request for #848).
 PAGE_COLOURS=200
 
-CHECKS="first-start alive walkthrough-window bubble-window page-drawn no-prompt quit helpers-gone no-crash own-folder installed-names capture-works no-packets"
+CHECKS="first-start alive walkthrough-window bubble-window page-drawn no-prompt quit helpers-gone reports-work no-crash own-folder installed-names capture-works no-packets"
 
 mkdir -p "$ev"
 results="$ev/checks.tsv"
@@ -109,6 +111,15 @@ fi
 pass first-start "no HyperMe or HyperMe Dev data folder before the start"
 
 list_reports > "$ev/reports-before.txt"
+
+# A control for no-crash, as capture-works is for no-packets: a tiny program that crashes. Its
+# report must appear by the end, or this runner writes none and no-crash cannot vouch.
+printf 'int main(void) { __builtin_trap(); }\n' > "$ev/rigcrashcontrol.c"
+cc -o "$ev/rigcrashcontrol" "$ev/rigcrashcontrol.c"
+if "$ev/rigcrashcontrol" 2> /dev/null; then
+  echo "the crash control did not crash" >&2
+  exit 1
+fi
 windows > "$ev/windows-before.tsv"
 
 # AC-5: every packet on every interface, with the process that sent or received it.
@@ -289,10 +300,20 @@ fi
 
 # --- After the exit ---------------------------------------------------------------------------
 
-# AC-1, AC-6: no crash report for the app (ReportCrash writes within seconds).
-sleep 5
-list_reports > "$ev/reports-after.txt"
-comm -13 "$ev/reports-before.txt" "$ev/reports-after.txt" | grep -i hyperme > "$ev/reports-new.txt" || true
+# AC-1, AC-6: no crash report for the app. ReportCrash writes the app's report about 30 s after
+# a crash, so it is waited for until REPORT_SECONDS after the quit.
+while :; do
+  list_reports > "$ev/reports-after.txt"
+  comm -13 "$ev/reports-before.txt" "$ev/reports-after.txt" | grep -i '^hyperme' > "$ev/reports-new.txt" || true
+  [ -s "$ev/reports-new.txt" ] && break
+  [ $(($(date +%s) - quit_asked)) -ge "$REPORT_SECONDS" ] && break
+  sleep 2
+done
+if grep -q '^rigcrashcontrol' "$ev/reports-after.txt"; then
+  pass reports-work "the crash control's report was written: this runner writes crash reports"
+else
+  fail reports-work "no report for the crash control: no-crash cannot vouch for the app"
+fi
 if [ -s "$ev/reports-new.txt" ]; then
   while read -r report; do cp "$reports/$report" "$ev/" || true; done < "$ev/reports-new.txt"
   fail no-crash "crash reports: $(tr '\n' ' ' < "$ev/reports-new.txt")"

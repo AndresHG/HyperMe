@@ -280,7 +280,10 @@ the walkthrough and the bubble on screen (window server list, read by the job's 
 image allows to read window names), the walkthrough's capture not blank, no window of another
 process (a permission prompt), no packet of the app or its WebKit helpers on any interface
 (`tcpdump -i pktap,all -k`, which names each packet's process, with a positive control of the
-script's own request), and an exit within 15 s of a quit Apple Event with no helper left. Each
+script's own request), an exit within 15 s of a quit Apple Event with no helper left, and no crash
+report (waited for 60 s: ReportCrash takes about 30 s to write the app's; a program that crashes on
+purpose first proves the runner writes reports at all). Known fault #855 (the morning card's event
+tap raises a system prompt at first start) is pinned by its two exact prompt names. Each
 check writes one line; one that did not run is red. It runs on every pull request with code (not
 only app paths: the core and providers run at start too) as the `app-start` job of `ci.yml`,
 under the CI gate, which reads a cancelled run (no runner acquired) as red; nightly on master;
