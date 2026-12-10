@@ -85,7 +85,9 @@ job() {
   done
   runner=null
   [ -z "$3" ] || runner="\"$3\""
-  jobs_list="$jobs_list${jobs_list:+,}{\"name\":\"$1\",\"conclusion\":\"$2\",\"runner_name\":$runner,\"steps\":[$steps],\"labels\":[\"$5\"]}"
+  conclusion=null
+  [ "$2" = null ] || conclusion="\"$2\""
+  jobs_list="$jobs_list${jobs_list:+,}{\"name\":\"$1\",\"conclusion\":$conclusion,\"runner_name\":$runner,\"steps\":[$steps],\"labels\":[\"$5\"]}"
 }
 # jobs <id> <attempt>: writes the jobs given with `job` since the last `fresh`.
 jobs() {
@@ -244,6 +246,18 @@ job "Rust (macOS)" failure "" 0 macos-latest
 job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 925 1
 answer 925
 expect 0 "" "a Mac job that failed with no runner"
+
+# T-2 AC-7: nor a Mac job with no runner that timed out, has no conclusion yet, or never started
+# for another reason (the verifier of PR 876).
+n=930
+for c in timed_out null startup_failure action_required; do
+  fresh; run "$n" 1; newest "$n"; green_rest
+  job "Rust (macOS)" "$c" "" 0 macos-latest
+  job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs "$n" 1
+  answer "$n"
+  expect 0 "" "a Mac job with no runner and conclusion $c"
+  n=$((n + 1))
+done
 
 # T-2 AC-7: the gate is excused only when it failed: a gate cancelled on its runner stops the
 # re-run (the verifier of PR 876, R6).

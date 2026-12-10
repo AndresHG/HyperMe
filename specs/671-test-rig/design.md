@@ -705,7 +705,7 @@ said yes.
 
 ```
 - **AC-9** Every test of `microphone.rs` ... `[check: microphone::*]`
-- **AC-6** ... `[check: release_build::no_rig_in_a_release]` `[job: release tree]`
+- **AC-6** ... `[check: release_build::no_rig_in_a_release]` `[job: Release guard, the binary (spec 671, AC-6)]`
 - **AC-25** ... `[record: docs/results/<date>-rig-probe.md]`
 - **AC-7** ... `[needs his Mac: M]`
 - **AC-8** ... `[needs a person: P1, about 15 minutes with his headset connected]`
