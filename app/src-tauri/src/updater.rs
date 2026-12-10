@@ -2,35 +2,32 @@
 //! the signed `latest.json` of the newest GitHub release, verifies the download against the
 //! public key in `tauri.conf.json`, replaces HyperMe.app and restarts it. `update.rs` decides
 //! what the menu line says and what a click does.
+//!
+//! A test copy never updates (#750): `menu_item` does not register the plugin there, the line
+//! says updates are off, and a click does nothing. Generic over the runtime only so tests drive
+//! the real menu item and plugin choice through Tauri's mock runtime.
 
 use std::sync::{Mutex, PoisonError};
 
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::update::{self, Action, State};
 
 /// The menu line, where the update stands, and the update found by the last check.
-pub struct Updates {
-    item: MenuItem<tauri::Wry>,
+pub struct Updates<R: Runtime> {
+    item: MenuItem<R>,
     inner: Mutex<(State, Option<Update>)>,
 }
 
-/// Whether this process may use the updater at all: never a test copy (#750). A test copy does
-/// not even register the plugin, so nothing it does can replace a bundle or restart into one
-/// beside the installed app.
-pub fn wanted() -> bool {
+/// Whether this process may use the updater at all: never a test copy (#750).
+fn wanted() -> bool {
     !crate::install::running_test_copy()
 }
 
-/// The updater plugin to register, or none in a test copy (#750).
-pub fn plugin() -> Option<tauri::plugin::TauriPlugin<tauri::Wry, tauri_plugin_updater::Config>> {
-    wanted().then(|| tauri_plugin_updater::Builder::new().build())
-}
-
 /// Where updates stand at launch: off in a test copy.
-pub fn first_state() -> State {
+fn first_state() -> State {
     if wanted() {
         State::Idle
     } else {
@@ -38,16 +35,25 @@ pub fn first_state() -> State {
     }
 }
 
-/// Keeps the menu line so clicks can update it.
-pub fn manage(app: &AppHandle, item: MenuItem<tauri::Wry>) {
-    app.manage(Updates {
-        item,
-        inner: Mutex::new((first_state(), None)),
-    });
-}
-
 /// The menu line's id.
 pub const MENU_ID: &str = "update";
+
+/// The menu's update line, kept so clicks can change it. In the installed app this also
+/// registers the updater plugin; a test copy never registers it, so nothing it does can replace a
+/// bundle or restart into one beside the installed app (#750).
+pub fn menu_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
+    let state = first_state();
+    if state != State::TestCopy {
+        app.plugin(tauri_plugin_updater::Builder::new().build())?;
+    }
+    let line = update::line(&state);
+    let item = MenuItem::with_id(app, MENU_ID, line.text, line.enabled, None::<&str>)?;
+    app.manage(Updates {
+        item: item.clone(),
+        inner: Mutex::new((state, None)),
+    });
+    Ok(item)
+}
 
 /// A click on the menu line: checks, or installs the update the last check found.
 pub fn clicked(app: &AppHandle) {
@@ -68,14 +74,14 @@ fn action_now(state: &State) -> Action {
     }
 }
 
-fn current(app: &AppHandle) -> State {
-    let updates = app.state::<Updates>();
+fn current<R: Runtime>(app: &AppHandle<R>) -> State {
+    let updates = app.state::<Updates<R>>();
     let inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
     inner.0.clone()
 }
 
-fn set(app: &AppHandle, state: State, found: Option<Option<Update>>) {
-    let updates = app.state::<Updates>();
+fn set<R: Runtime>(app: &AppHandle<R>, state: State, found: Option<Option<Update>>) {
+    let updates = app.state::<Updates<R>>();
     let line = update::line(&state);
     {
         let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -88,7 +94,7 @@ fn set(app: &AppHandle, state: State, found: Option<Option<Update>>) {
     let _ = updates.item.set_enabled(line.enabled);
 }
 
-fn check(app: AppHandle) {
+fn check<R: Runtime>(app: AppHandle<R>) {
     if !wanted() {
         return;
     }
@@ -113,17 +119,25 @@ fn check(app: AppHandle) {
     });
 }
 
-fn install(app: AppHandle) {
+/// The update the last check found, taken for installing; none in a test copy, which leaves the
+/// line as it is (#750).
+fn take_found<R: Runtime>(app: &AppHandle<R>) -> Option<Update> {
     if !wanted() {
-        return;
+        return None;
     }
     let found = {
-        let updates = app.state::<Updates>();
+        let updates = app.state::<Updates<R>>();
         let mut inner = updates.inner.lock().unwrap_or_else(PoisonError::into_inner);
         inner.1.take()
     };
-    let Some(found) = found else {
-        set(&app, State::Idle, None);
+    if found.is_none() {
+        set(app, State::Idle, None);
+    }
+    found
+}
+
+fn install(app: AppHandle) {
+    let Some(found) = take_found(&app) else {
         return;
     };
     set(&app, State::Downloading(None), None);
@@ -167,37 +181,92 @@ mod tests {
     use super::*;
     use crate::install::forced;
 
-    /// #750 AC-2: a test copy starts with updates off, and a click in any state does nothing,
-    /// so it never checks, downloads or installs.
-    #[test]
-    fn a_test_copy_has_updates_off() {
-        let _forced = forced::test_copy(true);
-        assert!(!wanted());
-        assert!(
-            plugin().is_none(),
-            "a test copy never registers the updater"
-        );
-        assert_eq!(first_state(), State::TestCopy);
-        for state in [
-            State::Idle,
-            State::Available("9.9.9".into()),
-            State::UpToDate,
-        ] {
-            assert_eq!(action_now(&state), Action::Nothing, "{state:?}");
-        }
+    /// A mock app whose config carries the real updater settings, so the plugin can start.
+    fn app() -> tauri::App<tauri::test::MockRuntime> {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context
+            .config_mut()
+            .plugins
+            .0
+            .insert("updater".into(), conf["plugins"]["updater"].clone());
+        tauri::test::mock_builder()
+            .build(context)
+            .expect("mock app")
     }
 
-    /// #750 AC-4: the installed app keeps updates as today.
+    /// Whether the updater plugin was registered (it manages its state when it starts).
+    fn updater_registered<R: Runtime>(app: &AppHandle<R>) -> bool {
+        let app = app.clone();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _ = app.updater_builder();
+        }))
+        .is_ok()
+    }
+
+    /// #750 AC-2: in a test copy the real menu item says updates are off, is disabled, and the
+    /// updater plugin is not registered.
     #[test]
-    fn the_installed_app_keeps_updates() {
+    fn a_test_copys_menu_has_updates_off_and_no_updater() {
+        let _forced = forced::test_copy(true);
+        let app = app();
+        let item = menu_item(app.handle()).unwrap();
+        assert_eq!(item.text().unwrap(), "Updates are off in a test copy");
+        assert!(!item.is_enabled().unwrap());
+        assert!(
+            !updater_registered(app.handle()),
+            "a test copy never registers it"
+        );
+        assert_eq!(current(app.handle()), State::TestCopy);
+    }
+
+    /// #750 AC-4: the installed app's menu item offers a check and the updater is registered.
+    #[test]
+    fn the_installed_apps_menu_offers_updates_with_the_updater() {
         let _forced = forced::test_copy(false);
-        assert!(wanted());
-        assert!(plugin().is_some());
-        assert_eq!(first_state(), State::Idle);
+        let app = app();
+        let item = menu_item(app.handle()).unwrap();
+        assert_eq!(item.text().unwrap(), "Check for updates…");
+        assert!(item.is_enabled().unwrap());
+        assert!(
+            updater_registered(app.handle()),
+            "the installed app keeps its updater"
+        );
+    }
+
+    /// #750 AC-2: a click in any state does nothing in a test copy; the installed app checks and
+    /// installs as today (AC-4).
+    #[test]
+    fn a_click_does_nothing_in_a_test_copy_only() {
+        {
+            let _forced = forced::test_copy(true);
+            for state in [
+                State::Idle,
+                State::Available("9.9.9".into()),
+                State::UpToDate,
+            ] {
+                assert_eq!(action_now(&state), Action::Nothing, "{state:?}");
+            }
+        }
+        let _forced = forced::test_copy(false);
         assert_eq!(action_now(&State::Idle), Action::Check);
         assert_eq!(
             action_now(&State::Available("9.9.9".into())),
             Action::Install
         );
+    }
+
+    /// #750 AC-2, the second line: asked directly, a test copy's check and install change
+    /// nothing (no "Checking…", no update taken), and never reach the updater.
+    #[test]
+    fn a_test_copys_check_and_install_change_nothing() {
+        let _forced = forced::test_copy(true);
+        let app = app();
+        menu_item(app.handle()).unwrap();
+        check(app.handle().clone());
+        assert_eq!(current(app.handle()), State::TestCopy, "check");
+        assert!(take_found(app.handle()).is_none());
+        assert_eq!(current(app.handle()), State::TestCopy, "install");
     }
 }

@@ -182,10 +182,16 @@ keychain). So a fresh build is never started as a test copy unless he is at the 
 been told first; he clicks Allow, not Always Allow, and no session clicks it (owner's 0.3.0
 sitting, 8 December 2026). A test copy that updated itself and restarted closed his installed
 copy, as both share one bundle id ([#750](https://github.com/AndresHG/hyperme/issues/750)). So a
-test copy never registers the updater (`updater::plugin`), its menu line says updates are off, and
-its Restart (Settings, after an update) and the walkthrough's Relaunch only quit it: it hands
-nothing to LaunchServices, and whoever started it starts it again. Each gate is held by a test
-that forces the verdict both ways. Whether a copy is a test copy is judged from its path
+test copy never registers the updater (`updater::menu_item`), its menu line says updates are off,
+and its Restart (Settings, after an update) and the walkthrough's Relaunch only quit it: it hands
+nothing to LaunchServices, and whoever started it starts it again. Each call site is held by a test
+that forces the verdict both ways (the real menu item and plugin through Tauri's mock runtime; the
+restart and relaunch through a fake that records quit, restart or relaunch). Two exposures stay
+outside the code: any launch of a copy registers its bundle under `org.hyperme.HyperMe` with
+LaunchServices, and a test copy made by `ditto` of a release bundle declares the `hyperme://`
+scheme (`scripts/bundle-macos.sh` declares it only for `~/Applications` or `--register-scheme`), so
+a `hyperme://` link can reach either copy. Test copies should not declare it; stripping it and
+ignoring links in a test copy is [#835](https://github.com/AndresHG/hyperme/issues/835). Whether a copy is a test copy is judged from its path
 (`install::is_test_copy_launch`), once per process: on the path as launched and on where it really
 is (links and `..` followed), and either one looking like a test place, or a path that cannot be
 followed, makes it a test copy ([#788](https://github.com/AndresHG/hyperme/issues/788); the owner's

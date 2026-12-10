@@ -628,10 +628,30 @@ mod window {
         }
     }
 
+    /// The two ways HyperMe ends; a fake records them in the tests (#750).
+    trait Ender {
+        fn quit(&self);
+        fn restart(&self);
+    }
+
+    impl Ender for AppHandle {
+        fn quit(&self) {
+            self.exit(0);
+        }
+
+        fn restart(&self) {
+            AppHandle::restart(self);
+        }
+    }
+
     fn finish(app: &AppHandle, how: End) {
+        finish_with(app, how);
+    }
+
+    fn finish_with(ender: &impl Ender, how: End) {
         match ending_now(how) {
-            End::Quit => app.exit(0),
-            End::Restart => app.restart(),
+            End::Quit => ender.quit(),
+            End::Restart => ender.restart(),
         }
     }
 
@@ -1153,18 +1173,38 @@ mod window {
     mod tests {
         use super::*;
 
-        /// #750 AC-3, AC-4: a test copy's Restart (Settings, or after an update) only quits it;
-        /// the installed app restarts as before.
+        /// Records how HyperMe was ended.
+        #[derive(Default)]
+        struct Ends(std::cell::RefCell<Vec<&'static str>>);
+
+        impl Ender for Ends {
+            fn quit(&self) {
+                self.0.borrow_mut().push("quit");
+            }
+
+            fn restart(&self) {
+                self.0.borrow_mut().push("restart");
+            }
+        }
+
+        fn ended(how: End) -> Vec<&'static str> {
+            let ends = Ends::default();
+            finish_with(&ends, how);
+            ends.0.into_inner()
+        }
+
+        /// #750 AC-3, AC-4: a test copy's Restart (Settings, after an update, History's Save
+        /// or Discard) only quits it; the installed app restarts as before.
         #[test]
         fn a_test_copy_never_restarts_only_quits() {
             {
                 let _forced = crate::install::forced::test_copy(true);
-                assert_eq!(ending_now(End::Restart), End::Quit);
-                assert_eq!(ending_now(End::Quit), End::Quit);
+                assert_eq!(ended(End::Restart), ["quit"]);
+                assert_eq!(ended(End::Quit), ["quit"]);
             }
             let _forced = crate::install::forced::test_copy(false);
-            assert_eq!(ending_now(End::Restart), End::Restart);
-            assert_eq!(ending_now(End::Quit), End::Quit);
+            assert_eq!(ended(End::Restart), ["restart"]);
+            assert_eq!(ended(End::Quit), ["quit"]);
         }
 
         /// AC-14 (R-24): an item sent to the page holds no audio path, size or key.
