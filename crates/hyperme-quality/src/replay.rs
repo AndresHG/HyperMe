@@ -808,6 +808,9 @@ mod late {
                     return Err("still working on the sample before".to_owned());
                 }
                 Err(_) => {
+                    // Should the engine start after all, it cancels rather than record into the
+                    // next sample's key-down (review of PR 801).
+                    let _ = events.send(Event::Esc).await;
                     return Err(format!(
                         "no recording {} s after key-down",
                         TO_RECORDING.as_secs()

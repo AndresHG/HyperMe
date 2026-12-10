@@ -612,6 +612,11 @@ fn run(o: &Options) -> Result<(), String> {
             ))
         }
     };
+    // The input chosen and the words returned come from one branch of `replay_through`; if
+    // they ever disagree, no report is written (review of PR 801).
+    if (input != Input::Frames) != through.is_some() {
+        return Err("the replay did not go through the input that was asked for".to_owned());
+    }
     if let Some(through) = &through {
         eprintln!("Speech went {through}.");
     }
@@ -657,7 +662,7 @@ fn run(o: &Options) -> Result<(), String> {
                     "{} `{}`{}",
                     config.speech.provider,
                     config.speech.model,
-                    through.map_or(String::new(), |t| format!(", {t}"))
+                    through.as_ref().map_or(String::new(), |t| format!(", {t}"))
                 ),
             },
         ),
@@ -729,8 +734,10 @@ fn run(o: &Options) -> Result<(), String> {
     )
     .map_err(|e| format!("writing {}: {e}", texts_path.display()))?;
     eprintln!("Texts (private): {}", texts_path.display());
-    // A live run's raw transcripts, for cleanup-only replays with --reuse-raw.
-    if saved.is_none() {
+    // A live run's raw transcripts, for cleanup-only replays with --reuse-raw. A late input's
+    // transcripts lack their first words, so they are kept neither for --reuse-raw nor as
+    // drafts of gold (review of PR 801).
+    if saved.is_none() && through.is_none() {
         let raw: BTreeMap<String, String> = results
             .iter()
             .filter_map(|r| r.raw.clone().map(|raw| (r.sample.clone(), raw)))
@@ -742,12 +749,15 @@ fn run(o: &Options) -> Result<(), String> {
             raw_path.display()
         );
     }
-    let missing: BTreeMap<String, String> =
+    let missing: BTreeMap<String, String> = if through.is_some() {
+        BTreeMap::new()
+    } else {
         serde_json::from_str::<BTreeMap<String, String>>(&gold_draft(&results))
             .unwrap_or_default()
             .into_iter()
             .filter(|(name, _)| !set.gold.contains_key(name))
-            .collect();
+            .collect()
+    };
     let drafted = set::add_to_draft(&set.dir, &missing)?;
     if drafted > 0 {
         eprintln!(
