@@ -79,6 +79,19 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `release_build::no_replay_in_a_workspace_build` (the feature tree of a workspace build without
   dev-dependencies). Without the feature `--input-delay-ms` is refused, never ignored. CI's
   Linux job lints and runs the harness with the feature on, so its code is compiled somewhere.
+- The harness's glue (T-13, [#808](https://github.com/AndresHG/hyperme/issues/808),
+  [#817](https://github.com/AndresHG/hyperme/issues/817)): both replay paths, frames and late
+  input, start a sample through one step (`replay::start`): drain, key-down, wait for Recording.
+  "Still working" fails the sample once the engine is free. A Failed before Recording sends an Esc.
+  Whatever an earlier sample left (its late transcript included) is forgotten once Recording
+  comes. Each case is tested on `start` itself, against a stand-in engine that answers the
+  key-down with exactly that case's statuses. A first try repeated real engine runs, betting on
+  the engine's random choice between two ready events. On CI and in a lone local run, it took
+  only one order every time, so its reach depended on the machine. `run()` itself is
+  driven end to end by `tests/run.rs`: the built binary, the `stand-in` speech provider chosen in
+  the config, files compared byte for byte with `tests/fixtures/run/`. CI's input-delay step runs
+  only `kind(bin)` and `replay::tests::`, so the late half of that test runs with the feature only
+  where `binary(run)` is added to that filter.
 - The budget report (spec 671, slice 2, [#754](https://github.com/AndresHG/hyperme/issues/754);
   [BUDGETS.md](../BUDGETS.md)): `hyperme-quality budgets` reads the trace store through
   `TraceReader::open_read_only`, which cannot write (read-only flags and `query_only`; no schema,
