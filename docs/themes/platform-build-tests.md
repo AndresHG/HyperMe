@@ -108,6 +108,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   and it tests a copy of the package outside the checkout, so a read from elsewhere in the
   repository fails on the pull request that adds it; the gate expects the job from the plan's
   `swift` answer ([#708](https://github.com/AndresHG/hyperme/issues/708)).
+  The documentation-only guard fails safe: every `include!`, `include_str`, `include_bytes`
+  and `path` attribute must be one plain shape (a plain string, no escape, no line break) or the
+  guard fails, and every `.rs` file is code wherever it sits
+  ([#711](https://github.com/AndresHG/hyperme/issues/711)).
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
