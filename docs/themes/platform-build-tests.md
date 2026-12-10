@@ -101,9 +101,16 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   so such a test must cross processes). Its output is numbers and fixed words only, built from a
   struct that holds nothing else. Red, too few, not measured (red) and no data (never green) are
   four states; the store's queries are now functions over a connection, shared by `TraceStore`
-  and the reader. The thresholds are spec 7.4's starting values, marked not agreed, until the
-  coordinator's one read of the owner's 30 days (step 3); the nightly's install is the
-  coordinator's too (step 5). Q-2 and Q-3 were answered "A" (spec section 12), so no card was
+  and the reader. The thresholds are agreed from the coordinator's one read of the owner's 30
+  days (step 3, 10 December 2026; [results](../results/2026-12-10-budgets-30-days.md), the rules
+  and the red days in [BUDGETS.md](../BUDGETS.md)): spec 7.4's starting values, each kept, since
+  a line is what the product should hold and the days that miss it stay red (8 of 10 counted
+  days red on key-down, [#860](https://github.com/AndresHG/hyperme/issues/860); cards red,
+  [#861](https://github.com/AndresHG/hyperme/issues/861), decision card
+  [#862](https://github.com/AndresHG/hyperme/issues/862)). `budgets::recorded_days_keep_their_colours`
+  rebuilds the table and holds each day's colour and reasons; `each_threshold_is_red_alone`
+  holds every line of every rule at and one step over it. The nightly's install is the
+  coordinator's (step 5). Q-2 and Q-3 were answered "A" (spec section 12), so no card was
   needed. `scripts/measure-commands.sh` and `measure-questions.sh` take their rows from the report
   (`--each`); `measure-voice-edits.sh` stays on the timing log, whose read path, first token and
   selection read the report does not hold. Voice edits are left out of release to text and
@@ -356,6 +363,11 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   (design 10.3), Swift runs judged per test bundle, and marking a page report run with
   `--ignore-snapshots`, whose image comparisons did not run though the test passed
   ([#764](https://github.com/AndresHG/hyperme/issues/764)).
+- Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
+  slowest one in ten (spec 27 AC-15), now that the owner put accuracy before speed for commands
+  on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default
+  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input waits on spec 671 slice 2b
+  (AC-18), which puts the kind on the trace ([#860](https://github.com/AndresHG/hyperme/issues/860)).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
@@ -373,7 +385,7 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 | --- | --- | --- |
 | Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
 | Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
-| Key-down, release to text, card, first word, replaced | spec 671 section 7.4, thresholds not agreed yet | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
+| Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 | One run of the checks | no target set yet. Before 8 December 2026: median 9.6 min, 90th percentile 19.3 min. After, slowest job with a warm cache: 6.9 min (was 15.3); a documentation-only pull request: about 40 s (was 14 to 46 min) | GitHub, [results](../results/2026-12-08-build-and-check-speed.md) |
 

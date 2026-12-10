@@ -106,15 +106,30 @@ pub struct Rule {
     pub share_over_150_pct: Option<f64>,
     /// The spec and criterion of the budget.
     pub budget: &'static str,
-    /// The results file that justified the value; none until the owner's 30 days are read.
+    /// The results file the value was agreed from (spec R-22, AC-11).
     pub justified_by: Option<&'static str>,
 }
 
-/// Whether the thresholds below were set from the owner's own days (spec R-22, AC-11). Until
-/// slice 2's step 3 they are the starting values of spec section 7.4, and every report says so.
-pub const THRESHOLDS_AGREED: bool = false;
+/// Whether the thresholds below were agreed from the owner's own days (spec R-22, AC-11).
+pub const THRESHOLDS_AGREED: bool = true;
 
-/// The thresholds (spec section 7.4, starting values, not agreed).
+/// The owner's last 30 days, read once on 10 December 2026 (spec 671 slice 2, step 3).
+const OWNERS_30_DAYS: &str = "docs/results/2026-12-10-budgets-30-days.md";
+
+/// The thresholds, agreed from the owner's last 30 days (`OWNERS_30_DAYS`; why each value, and
+/// the days red under them, in `docs/BUDGETS.md`, "The thresholds, agreed from this table"). A
+/// threshold is what the product should hold, not a line drawn above the worst day: where the
+/// days miss it they stay red. They are spec section 7.4's starting values, each kept after
+/// reading the table:
+/// - key-down: the built-in microphone's known miss (about 70 ms here) sits under the median
+///   line on a normal day (medians 68 to 76 ms); the 5% share over 150 ms separates the days that
+///   look like that microphone alone (0.0% and 3.7%) from the days mixed with the slow starts
+///   (6.7% to 72.4%). Red on 8 of the 10 days that counted.
+/// - release to text: the product's budget (median under 800 ms) and spec 25 AC-10's 90th
+///   percentile; every counted day held them (medians 458 to 740 ms, 90th at most 1127 ms).
+/// - card: spec 27 AC-15's values, kept until the owner says what fast enough is for a card;
+///   the days miss them (window median 1585 ms, 90th 2532 ms).
+/// - first word and voice edits: too few to judge; the spec's values stay.
 pub const RULES: [Rule; 5] = [
     Rule {
         measure: Measure::KeyDown,
@@ -123,7 +138,7 @@ pub const RULES: [Rule; 5] = [
         p90_over_ms: None,
         share_over_150_pct: Some(5.0),
         budget: "CLAUDE.md, under 50 ms to the first sample; spec 25 AC-2",
-        justified_by: None,
+        justified_by: Some(OWNERS_30_DAYS),
     },
     Rule {
         measure: Measure::ReleaseToText,
@@ -132,7 +147,7 @@ pub const RULES: [Rule; 5] = [
         p90_over_ms: Some(1200),
         share_over_150_pct: None,
         budget: "CLAUDE.md, under 800 ms; spec 25 AC-10",
-        justified_by: None,
+        justified_by: Some(OWNERS_30_DAYS),
     },
     Rule {
         measure: Measure::ReleaseToCard,
@@ -141,7 +156,7 @@ pub const RULES: [Rule; 5] = [
         p90_over_ms: Some(1500),
         share_over_150_pct: None,
         budget: "spec 27 AC-15",
-        justified_by: None,
+        justified_by: Some(OWNERS_30_DAYS),
     },
     Rule {
         measure: Measure::FirstWord,
@@ -150,7 +165,7 @@ pub const RULES: [Rule; 5] = [
         p90_over_ms: None,
         share_over_150_pct: None,
         budget: "spec 271 AC-13",
-        justified_by: None,
+        justified_by: Some(OWNERS_30_DAYS),
     },
     Rule {
         measure: Measure::ReleaseToReplaced,
@@ -159,7 +174,7 @@ pub const RULES: [Rule; 5] = [
         p90_over_ms: Some(1500),
         share_over_150_pct: None,
         budget: "spec 151 AC-17",
-        justified_by: None,
+        justified_by: Some(OWNERS_30_DAYS),
     },
 ];
 
@@ -1056,9 +1071,9 @@ impl Report {
         s.push_str(&format!(
             "\nThresholds: {}.\n",
             if THRESHOLDS_AGREED {
-                "set from the owner's own days"
+                format!("agreed from the owner's last 30 days ({OWNERS_30_DAYS})")
             } else {
-                "the starting values of spec 671 section 7.4, not agreed until the owner's last 30 days are read (slice 2, step 3)"
+                "the starting values of spec 671 section 7.4, not agreed until the owner's last 30 days are read (slice 2, step 3)".to_owned()
             }
         ));
         s.push_str(
