@@ -134,9 +134,12 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   macro, attribute or Cargo setting the text search misses is still caught when the code that
   adds it is built. It runs as each Rust job's last step, so every compile of the job is seen,
   and fails if it resolves nothing. The shape list is the fast path; the backstop is the
-  guarantee. Known limits: code no CI job compiles (another platform, a feature not built), doc
-  tests (rustdoc writes no list), and what a build script, a proc macro or a test reads while it
-  runs; none of these reads a document today.
+  guarantee. A file counts as documentation if it is, as written or where a link leads. Known
+  limits: code no CI job compiles (another platform, a feature not built), doc tests (rustdoc
+  writes no list), and what a build script, a proc macro or a test reads while it runs (a build
+  script that reads a document without `rerun-if-changed` is seen nowhere); none of these reads
+  a document today. And `continue-on-error` on a whole job would let any of its checks fail
+  unseen; no job uses it.
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass

@@ -12,8 +12,9 @@
 # about each. It is the backstop to the text check in scripts/test-ci-docs-only.sh: it sees what
 # rustc really read, whatever the macro, attribute or Cargo setting, but only for the code this
 # job compiled (one platform, its features), so it runs as each Rust job's last step. Not seen
-# here: what a build script, a proc macro or a test reads while it runs, and doc tests (rustdoc
-# writes no `.d` file); today none reads a document.
+# here: what a build script, a proc macro or a test reads while it runs (a build script that
+# reads a document without `rerun-if-changed` is seen nowhere), and doc tests (rustdoc writes no
+# `.d` file); today none reads a document.
 set -eu
 
 target=${1:?the target folder}
@@ -41,16 +42,25 @@ if [ "$rules" -eq 0 ]; then
   exit 1
 fi
 
-# Each file as its real path: a relative one is from here, and `..` and links resolved. rustc
-# lists only files that existed and writes this workspace's own relative to it, so a relative
-# path that names nothing means the check runs in the wrong folder: it fails, rather than
-# passing on files it cannot see. An absolute one that names nothing (a generated file since
-# removed) is skipped.
+# Each file twice: as written (absolute, `.` and `..` folded, links not followed) and as its real
+# path (links followed). A file is documentation if either is: a link under docs/ to a code file
+# could otherwise be repointed by a documentation-only change (the verifier of PR 802). A relative
+# path is from here. rustc lists only files that existed and writes this workspace's own
+# relative to it, so a relative path that names nothing means the check runs in the wrong
+# folder: it fails, rather than passing on files it cannot see. An absolute one that names
+# nothing (a generated file since removed) is skipped.
 # shellcheck disable=SC2016  # the dollar signs are Perl's
-if ! perl -MCwd=realpath -ne '
+if ! perl -MCwd=realpath,getcwd -ne '
   chomp; next if $_ eq "";
   my $p = realpath($_);
-  if (defined $p && -f $p) { print "$p\n" }
+  if (defined $p && -f $p) {
+    my @out;
+    for (split m{/}, (m{^/} ? $_ : getcwd() . "/$_")) {
+      next if $_ eq "" || $_ eq ".";
+      if ($_ eq "..") { pop @out } else { push @out, $_ }
+    }
+    print "/" . join("/", @out) . "\n$p\n";
+  }
   elsif (!m{^/}) { print STDERR "ci-build-reads: $_ names nothing from here; run this where cargo ran\n"; $bad = 1 }
   END { exit $bad }' "$reads" > "$reads.all"; then
   exit 1
