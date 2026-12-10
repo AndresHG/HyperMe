@@ -117,6 +117,13 @@ Not here: the tools a command calls on a connector
   Keep chats off a card closing takes its thread only when every turn in it a card made, the page
   asks in it nothing and no other card of it shows (`chats::card_thread_gone`)
   ([#707](https://github.com/AndresHG/hyperme/issues/707)).
+- The router reaches the app only through `voice_commands::CommandHost` (config, the command
+  models, the blocking reads, day rules, the open mail thread, warm search, planning a call,
+  ending a command, showing a card). `work_out_in`, `typed` and `run` are generic over it, and
+  the ask box's way is `ask_box::box_ask`. A test drives them with `voice_commands::stand_in`,
+  so wiring between the app and a decision is held by a running test, not only the decision.
+  New reads from the app go through the trait, never straight to the `AppHandle` inside the
+  router ([#868](https://github.com/AndresHG/hyperme/issues/868), verifier of PR 872).
 
 ## Open questions
 
