@@ -150,6 +150,7 @@ async fn run(
         plan,
         card,
         limit,
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
 }
@@ -407,4 +408,27 @@ async fn a_failure_after_the_session_opened_is_transport() {
         ),
         "{error:?}"
     );
+}
+
+/// Issue 639 (verifier of PR 822): the settings are asked again right before the one write; an
+/// event whose account or tool was switched off after ↵ adds nothing and says why.
+#[tokio::test]
+async fn issue639_a_switch_off_after_enter_adds_nothing() {
+    let (mcp, server) = world().await;
+    mcp.answer_tool(CREATE_EVENT, &made().to_string());
+    let connectors = connectors();
+    let registry = registry(&connectors);
+    let error = run_event(
+        &server,
+        registry.get("google").unwrap(),
+        &connectors.accounts[0],
+        &lunch(),
+        &card(Decision::Enter),
+        Duration::from_secs(5),
+        Arc::new(|| Err("Google · personal is switched off".to_owned())),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, ActionError::Refused(_)), "{error:?}");
+    assert!(mcp.tool_calls().is_empty());
 }

@@ -491,13 +491,38 @@ fn save(
     let mut connectors = config.connectors.clone();
     let registry = settings_registry(presets_dir(app).as_deref(), &config)?;
     change(&mut connectors, &registry)?;
-    crate::runtime::config_file(app)
-        .rewrite(|text| cs::write_connectors(text, &connectors))
+    after_save(&crate::runtime::config_file(app), &connectors, app)
+}
+
+/// What a save of the connectors changes beside the file.
+trait ConnectorEffects {
+    /// An account added, removed or switched brings or takes its sync jobs (#92).
+    fn jobs_changed(&self);
+    /// An account that may no longer draft ends its open Draft (issue 639, spec 577 R-15b).
+    fn drafts_changed(&self);
+}
+
+impl ConnectorEffects for AppHandle {
+    fn jobs_changed(&self) {
+        crate::tasks::jobs_changed(self);
+    }
+
+    fn drafts_changed(&self) {
+        crate::mail_draft::drafts_changed(self);
+    }
+}
+
+/// Writes `connectors` to `file`, then tells the jobs and the open Drafts, which read the
+/// settings as written.
+fn after_save(
+    file: &hyperme_core::config_file::ConfigFile,
+    connectors: &Connectors,
+    effects: &impl ConnectorEffects,
+) -> Result<(), String> {
+    file.rewrite(|text| cs::write_connectors(text, connectors))
         .map_err(|e| e.to_string())?;
-    // An account added, removed or switched brings or takes its sync jobs (#92).
-    crate::tasks::jobs_changed(app);
-    // An account that may no longer draft ends its open Draft (issue 639, spec 577 R-15b).
-    crate::mail_draft::drafts_changed(app);
+    effects.jobs_changed();
+    effects.drafts_changed();
     Ok(())
 }
 
@@ -1226,6 +1251,9 @@ pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<()
         tracing::warn!("disconnect: chats not cleared: {why}");
     }
     crate::mail_summary::prune(&app);
+    // Issue 639: its open Draft ends at once too, so one never outlives a Disconnect that fails
+    // below and leaves the account in the settings.
+    crate::runtime::end_drafts_of(&app, |open| open != account);
     let preset = connector_of(&app, &connector)?;
     let store = connector_keychain();
     let data = account_data(&app)?;
@@ -1368,6 +1396,78 @@ pub fn connectors_open_link(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records each effect and whether the saved settings let the personal account draft when
+    /// it ran.
+    struct Effects<'a> {
+        file: &'a hyperme_core::config_file::ConfigFile,
+        seen: std::sync::Mutex<Vec<(&'static str, bool)>>,
+    }
+
+    impl Effects<'_> {
+        fn may_draft(&self) -> bool {
+            let config = self.file.load().unwrap();
+            let registry = cs::registry(None, &config.connectors).unwrap();
+            hyperme_core::mail::draft::may_draft(
+                &registry,
+                &config.connectors.accounts,
+                "google:personal",
+            )
+        }
+    }
+
+    impl ConnectorEffects for Effects<'_> {
+        fn jobs_changed(&self) {
+            let may = self.may_draft();
+            self.seen.lock().unwrap().push(("jobs", may));
+        }
+
+        fn drafts_changed(&self) {
+            let may = self.may_draft();
+            self.seen.lock().unwrap().push(("drafts", may));
+        }
+    }
+
+    /// Issue 639 AC-4 (spec 577 R-15b): every save of Settings → Connectors ends the Drafts
+    /// that may no longer be, after the file holds the new switches.
+    #[test]
+    fn issue639_ac4_a_connector_save_ends_drafts_that_may_no_longer_be() {
+        let dir = std::env::temp_dir().join(format!("hyperme-issue639-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = hyperme_core::config_file::ConfigFile::new(dir.join("config.toml"));
+        let mut connectors = file.load().unwrap().connectors.clone();
+        connectors.accounts = vec![cs::AccountEntry {
+            connector: "google".to_owned(),
+            label: "personal".to_owned(),
+            enabled: true,
+            features: vec!["gmail".to_owned(), "gmail.drafts".to_owned()],
+            default_repo: None,
+            repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
+        }];
+        let effects = Effects {
+            file: &file,
+            seen: Default::default(),
+        };
+        after_save(&file, &connectors, &effects).unwrap();
+        connectors.accounts[0].features = vec!["gmail".to_owned()];
+        after_save(&file, &connectors, &effects).unwrap();
+        let seen = effects.seen.lock().unwrap().clone();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            seen,
+            [
+                ("jobs", true),
+                ("drafts", true),
+                ("jobs", false),
+                ("drafts", false)
+            ],
+            "each save, as written, reaches the open Drafts"
+        );
+    }
 
     /// The installed or release app keeps `ai.hyperme.connector` exactly, so an install from
     /// master still finds the owner's connector secrets; a test copy uses `.dev`. Both follow

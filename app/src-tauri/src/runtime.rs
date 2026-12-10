@@ -2449,9 +2449,7 @@ fn arm_command_card(
         // turned into a notice (R-7c), and a finished one also while another card or the sheet
         // holds the panel (R-7d); a parked one holds no keys when it shows (R-7e).
         let result = view.write.take();
-        if let Some(id) = result
-            && !shared.draft_writes.delivered(id.get())
-        {
+        if shared.draft_writes.arrives(result) == crate::mail_draft::Arrival::Dropped {
             drop(shared);
             crate::voice_commands::dropped(app, step);
             return;

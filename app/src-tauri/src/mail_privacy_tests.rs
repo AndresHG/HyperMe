@@ -414,6 +414,7 @@ async fn save(
         &hyperme_providers::actions::Pressed,
         Arc::new(hyperme_core::approval::Unattended),
         Duration::from_secs(5),
+        Arc::new(|| Ok(())),
     )
     .await;
     crate::mail_draft::said_after(crate::mail_draft::said(target), &end)

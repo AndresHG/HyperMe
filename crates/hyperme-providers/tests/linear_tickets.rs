@@ -170,7 +170,14 @@ impl World {
 async fn esc_makes_no_linear_issue() {
     let world = World::new().await;
     let card = card(Decision::Esc);
-    let end = run_ticket(&world.server, &plan(), &card).await.unwrap();
+    let end = run_ticket(
+        &world.server,
+        &plan(),
+        &card,
+        std::sync::Arc::new(|| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(end, TicketEnd::Dropped);
     let shown = card.shown.lock().unwrap()[0].clone();
     assert_eq!(
@@ -193,9 +200,14 @@ async fn esc_makes_no_linear_issue() {
 async fn enter_makes_one_linear_issue() {
     let world = World::new().await;
     let plan = plan();
-    let end = run_ticket(&world.server, &plan, &card(Decision::Enter))
-        .await
-        .unwrap();
+    let end = run_ticket(
+        &world.server,
+        &plan,
+        &card(Decision::Enter),
+        std::sync::Arc::new(|| Ok(())),
+    )
+    .await
+    .unwrap();
     let calls = world.mcp.tool_calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["name"], "save_issue");
@@ -220,9 +232,14 @@ async fn enter_makes_one_linear_issue() {
 async fn a_failed_linear_write_is_not_retried() {
     let world = World::new().await;
     world.mcp.fail_next(1);
-    let error = run_ticket(&world.server, &plan(), &card(Decision::Enter))
-        .await
-        .unwrap_err();
+    let error = run_ticket(
+        &world.server,
+        &plan(),
+        &card(Decision::Enter),
+        std::sync::Arc::new(|| Ok(())),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error, ActionError::Connector(_)), "{error:?}");
     assert_eq!(world.saves(), 0, "the failed write was sent again");
 }
@@ -241,9 +258,14 @@ async fn a_401_after_enter_refreshes_and_sends_once_more() {
         .extend(world.oauth.issued_access_tokens());
     let before = world.mcp.unauthorized();
     let refreshes = world.oauth.refresh_calls();
-    run_ticket(&world.server, &plan(), &card(Decision::Enter))
-        .await
-        .unwrap();
+    run_ticket(
+        &world.server,
+        &plan(),
+        &card(Decision::Enter),
+        std::sync::Arc::new(|| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(world.oauth.refresh_calls(), refreshes + 1);
     assert_eq!(world.mcp.unauthorized(), before + 1);
     assert_eq!(
@@ -282,6 +304,7 @@ async fn a_hung_linear_write_ends_after_the_limit() {
         &plan(),
         &card(Decision::Enter),
         std::time::Duration::from_millis(300),
+        std::sync::Arc::new(|| Ok(())),
     )
     .await
     .unwrap_err();

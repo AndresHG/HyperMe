@@ -1555,7 +1555,12 @@ async fn make_ticket(
         Ok(server) => server,
         Err(why) => return not_created(&why),
     };
-    match run_ticket(&server, plan, &Pressed).await {
+    // Asked again right before the write goes (issue 639).
+    let still = {
+        let (app, plan) = (app.clone(), plan.clone());
+        std::sync::Arc::new(move || still_allowed(&app, &plan))
+    };
+    match run_ticket(&server, plan, &Pressed, still).await {
         Ok(TicketEnd::Created(created)) => {
             // R-20: the identifier (MOB-42) or GitHub's number, and the link.
             let (title, line) = ticket::done(plan, Some(&created));
@@ -1762,21 +1767,33 @@ pub fn card_similar_open(app: AppHandle, serial: u64, index: u32) -> Result<(), 
 
 /// The plan's account is still connected and on, and its tool still asks before it runs.
 fn still_allowed(app: &AppHandle, plan: &TicketPlan) -> Result<(), String> {
+    still_asks(app, &plan.account, &plan.connector, &plan.tool)
+}
+
+/// Whether a card's write may still go, from the settings as they are now: `account` still
+/// connected and on, and `tool` of `connector` still asking before it runs (review of PR 355;
+/// tickets and events, issue 639).
+pub(crate) fn still_asks(
+    app: &AppHandle,
+    account: &str,
+    connector: &str,
+    tool: &str,
+) -> Result<(), String> {
     use hyperme_core::actions::{Gate, gate};
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let entry = config
         .connectors
         .accounts
         .iter()
-        .find(|a| a.id() == plan.account && a.enabled)
-        .ok_or_else(|| format!("{} is no longer connected", plan.account))?;
+        .find(|a| a.id() == account && a.enabled)
+        .ok_or_else(|| format!("{account} is no longer connected"))?;
     let registry = crate::tasks::connector_registry(app)?;
-    let connector = registry
-        .get(&plan.connector)
-        .ok_or_else(|| format!("no connector {}", plan.connector))?;
-    match gate(connector, entry, &plan.tool)? {
+    let found = registry
+        .get(connector)
+        .ok_or_else(|| format!("no connector {connector}"))?;
+    match gate(found, entry, tool)? {
         Gate::Confirm => Ok(()),
-        Gate::Run => Err(format!("{} no longer asks before it runs", plan.tool)),
+        Gate::Run => Err(format!("{tool} no longer asks before it runs")),
     }
 }
 

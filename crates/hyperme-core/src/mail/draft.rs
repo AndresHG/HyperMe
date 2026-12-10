@@ -946,6 +946,81 @@ pub fn may_draft(
         .is_some_and(|(connector, a)| draft_check(connector, a).is_ok())
 }
 
+/// A Draft's thread reader or model that stops at its next step once `go_on` answers false
+/// (issue 639, spec 577 R-15b): a Draft whose account's drafts went off while it was being
+/// written reads no more mail and sends nothing more to the model. A step already under way
+/// finishes; its result is dropped when it arrives.
+pub struct WhileAllowed<'a, T> {
+    inner: &'a T,
+    go_on: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl<T> std::fmt::Debug for WhileAllowed<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WhileAllowed").finish_non_exhaustive()
+    }
+}
+
+impl<'a, T> WhileAllowed<'a, T> {
+    pub fn new(inner: &'a T, go_on: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        Self { inner, go_on }
+    }
+}
+
+const STOPPED: &str = "drafts were switched off";
+
+impl<T: crate::sync::ToolCaller + Sync> crate::sync::ToolCaller for WhileAllowed<'_, T> {
+    async fn call(
+        &self,
+        server: &str,
+        tool: &str,
+        args: Value,
+    ) -> Result<Value, crate::sync::SyncError> {
+        if !(self.go_on)() {
+            return Err(crate::sync::SyncError::Failed(STOPPED.to_owned()));
+        }
+        self.inner.call(server, tool, args).await
+    }
+}
+
+impl<T: crate::chat::AnswerModel + Sync> crate::chat::AnswerModel for WhileAllowed<'_, T> {
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+
+    async fn stream(
+        &self,
+        messages: &[Message],
+        tools: &[&crate::commands::tools::Tool],
+        events: tokio::sync::mpsc::UnboundedSender<crate::chat::AnswerEvent>,
+    ) -> Result<(), crate::traits::Error> {
+        self.go_on()?;
+        self.inner.stream(messages, tools, events).await
+    }
+
+    async fn stream_last(
+        &self,
+        messages: &[Message],
+        tools: &[&crate::commands::tools::Tool],
+        events: tokio::sync::mpsc::UnboundedSender<crate::chat::AnswerEvent>,
+    ) -> Result<(), crate::traits::Error> {
+        self.go_on()?;
+        self.inner.stream_last(messages, tools, events).await
+    }
+}
+
+impl<T> WhileAllowed<'_, T> {
+    fn go_on(&self) -> Result<(), crate::traits::Error> {
+        if (self.go_on)() {
+            return Ok(());
+        }
+        Err(crate::traits::Error {
+            kind: ErrorKind::Other,
+            message: STOPPED.to_owned(),
+        })
+    }
+}
+
 /// The user's switch for the thread read `read_tool` (R-14b), for a Draft and a summary alike:
 /// Off or forbidden refuses with "Reading mail is off"; Ask answers `Confirm` (the card asks
 /// first); Read answers `Run`.

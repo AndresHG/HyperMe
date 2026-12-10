@@ -832,7 +832,7 @@ mod tests {
     fn ac6a_577_a_finished_draft_parks_and_comes_back_after_the_dictation() {
         let runtime = include_str!("runtime.rs");
         let arm = body(runtime, "fn arm_command_card(");
-        let delivered = arm.find("draft_writes.delivered(").expect("delivered once");
+        let delivered = arm.find("draft_writes.arrives(").expect("delivered once");
         let ready = arm.find("pill::on_ready(").expect("on_ready");
         assert!(delivered < ready && ready < arm.find("if shared.busy").unwrap());
         assert!(arm.contains("park(app, &mut shared, step, parked, false)"));
@@ -852,40 +852,6 @@ mod tests {
         // Its show needs the restore still to be this one, so a consumed one shows nothing.
         let squash = |text: &str| text.split_whitespace().collect::<String>();
         assert!(squash(restore).contains(".is_some_and(|(restoring,_)|*restoring==serial)"));
-    }
-
-    /// Issue 639 AC-4 (spec 577 R-15b): every save of Settings → Connectors runs the may-draft
-    /// check, and the runtime hands its real slots to `end_drafts` (held by the running tests in
-    /// `mail_draft`) and drops what it ended. The runtime cannot be built in a test, so this
-    /// wiring is read from the source.
-    #[test]
-    fn issue639_ac4_a_connector_save_ends_drafts_that_may_no_longer_be() {
-        let connectors = include_str!("connectors.rs");
-        assert!(body(connectors, "fn save(").contains("crate::mail_draft::drafts_changed(app);"));
-        let mail = include_str!("mail_draft.rs");
-        let changed = body(mail, "    pub fn drafts_changed(");
-        assert!(changed.contains("crate::runtime::end_drafts_of(app"));
-        assert!(changed.contains("draft::may_draft(&registry, accounts, account)"));
-        let runtime = include_str!("runtime.rs");
-        let end = body(runtime, "pub fn end_drafts_of(");
-        for wired in [
-            "crate::mail_draft::end_drafts(",
-            "command: &mut s.command",
-            "parked: &mut s.parked_draft",
-            "restoring: &mut s.restoring",
-            "writes: &mut s.draft_writes",
-            "buffer: &mut s.draft_buffer",
-            "writing_shown(&shared)",
-            "parked_changed(app, &shared, false)",
-            "crate::voice_commands::dropped(app, step)",
-            "shared.generation == generation && writing_shown(shared)",
-            "settle_for(app, Some(serial))",
-        ] {
-            assert!(end.contains(wired), "{wired}");
-        }
-        // Both Draft writes record their account, so a write in flight can be ended.
-        assert!(mail.contains("crate::runtime::draft_asked(app, &target.account)"));
-        assert!(mail.contains("crate::runtime::draft_write_begins(app, &target.account)"));
     }
 
     /// Spec 577 AC-14 (R-15c): closing "Writing a draft…" cancels its write and drops a result

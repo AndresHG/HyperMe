@@ -286,6 +286,17 @@ impl DraftWrites {
         wanted
     }
 
+    /// A card arrives carrying `write`, the id of the Draft write it is the result of, if any
+    /// (W2, R-15c, issue 639): a write's result shows only while that write is still wanted, so
+    /// one whose writing state closed or whose account's drafts went off is dropped.
+    pub fn arrives(&mut self, write: Option<std::num::NonZeroU64>) -> Arrival {
+        match write {
+            None => Arrival::NotAWrite,
+            Some(id) if self.delivered(id.get()) => Arrival::Wanted,
+            Some(_) => Arrival::Dropped,
+        }
+    }
+
     /// The account of the write in flight, if one is.
     pub fn writing_for(&self) -> Option<&str> {
         self.writing.and(self.account.as_deref())
@@ -309,6 +320,17 @@ impl DraftWrites {
         self.account = None;
         std::mem::take(&mut self.behind)
     }
+}
+
+/// What becomes of a card as it arrives ([`DraftWrites::arrives`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrival {
+    /// Not a Draft write's result: it goes on as any card.
+    NotAWrite,
+    /// The result of the write in flight: it shows or parks.
+    Wanted,
+    /// The result of a write no longer wanted: it is dropped and nothing shows.
+    Dropped,
 }
 
 /// The account of an open Draft held by `step`: its preview, "Read this thread?", Retry, or a
@@ -1021,9 +1043,17 @@ mod app {
             },
             None => inputs,
         };
-        let ready = draft::prepare(&caller, &model, pull, inputs)
-            .await
-            .map_err(Prepare::Error)?;
+        // Drafts switched off for this account while it is written stop it at its next step
+        // (issue 639): no more mail is read and nothing more goes to the model.
+        let go_on = || may_draft_now(app, &target.account);
+        let ready = draft::prepare(
+            &draft::WhileAllowed::new(&caller, &go_on),
+            &draft::WhileAllowed::new(&model, &go_on),
+            pull,
+            inputs,
+        )
+        .await
+        .map_err(Prepare::Error)?;
         Ok((place.entry.connector.clone(), ready))
     }
 
@@ -1078,6 +1108,36 @@ mod app {
         crate::runtime::end_drafts_of(app, |account| {
             draft::may_draft(&registry, accounts, account)
         });
+    }
+
+    /// Whether `account` may still draft, from the settings as they are now (issue 639): the
+    /// Draft's write asks it at each step, and Save right before Gmail is called and when
+    /// Gmail's approval is answered.
+    fn may_draft_now(app: &AppHandle, account: &str) -> bool {
+        match (
+            crate::runtime::config(app),
+            crate::tasks::connector_registry(app),
+        ) {
+            (Ok(config), Ok(registry)) => {
+                draft::may_draft(&registry, &config.connectors.accounts, account)
+            }
+            _ => false,
+        }
+    }
+
+    /// Save's [`may_draft_now`], with the card's words when it says no.
+    fn still_saving(app: &AppHandle, account: &str) -> hyperme_providers::actions::StillAllowed {
+        let (app, account) = (app.clone(), account.to_owned());
+        Arc::new(move || {
+            if may_draft_now(&app, &account) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Drafts are off for {}: nothing was saved",
+                    label_of(&account)
+                ))
+            }
+        })
     }
 
     /// The main key or button of a Draft's card.
@@ -1172,6 +1232,7 @@ mod app {
             &hyperme_providers::actions::Pressed,
             approver,
             DRAFT_WRITE_LIMIT,
+            still_saving(app, &card.target.account),
         )
         .await;
         let (outcome, said) = said_after(said, &end);
@@ -1217,6 +1278,7 @@ mod app {
 
     /// The one write after ↵ (R-20), under its own `draft_write` trace with its outcome and
     /// kind (R-33); a failure is logged by its kind alone, never the server's words (R-30).
+    #[allow(clippy::too_many_arguments)]
     pub async fn write_draft<C: hyperme_providers::actions::Confirmer + Sync>(
         server: &hyperme_providers::mcp::RemoteServer,
         connector: &hyperme_core::registry::Connector,
@@ -1225,6 +1287,7 @@ mod app {
         confirmer: &C,
         approver: Arc<dyn Approver>,
         limit: Duration,
+        still: hyperme_providers::actions::StillAllowed,
     ) -> Result<hyperme_providers::actions::DraftEnd, hyperme_providers::actions::ActionError> {
         use hyperme_providers::actions::{DraftEnd, run_draft};
         // The root times the write by its own life and has no child spans, so the write runs
@@ -1243,6 +1306,7 @@ mod app {
             confirmer,
             approver,
             limit,
+            still,
         )
         .await;
         match &end {
@@ -2032,12 +2096,29 @@ mod tests {
                     ended.writing_closes, shown,
                     "the writing state closes when it shows"
                 );
-                assert!(!slots.writes.delivered(id), "its result is discarded");
+                assert_eq!(
+                    slots.writes.arrives(std::num::NonZeroU64::new(id)),
+                    Arrival::Dropped,
+                    "its result is discarded when it comes"
+                );
                 assert!(
                     slots.writes.request(false, false, WORK).is_ok(),
                     "a new Draft may start"
                 );
             }
+        }
+
+        /// Issue 639 AC-2 (W2): with drafts still on for its account, a write's result arrives
+        /// wanted, once; a card that is no write's result is never dropped.
+        #[test]
+        fn issue639_ac2_a_write_of_another_account_arrives() {
+            let mut slots = Slots::new();
+            let id = slots.writes.request(false, false, WORK).expect("starts");
+            slots.end(true);
+            let id = std::num::NonZeroU64::new(id);
+            assert_eq!(slots.writes.arrives(id), Arrival::Wanted);
+            assert_eq!(slots.writes.arrives(id), Arrival::Dropped, "delivered once");
+            assert_eq!(slots.writes.arrives(None), Arrival::NotAWrite);
         }
 
         /// Issue 639 AC-2: a Draft of another account stays wherever it is (panel, slot, in flight),

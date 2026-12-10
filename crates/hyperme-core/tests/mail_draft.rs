@@ -1095,3 +1095,53 @@ fn issue654_ac3_commentary_is_caught_and_replies_pass() {
         );
     }
 }
+
+/// Issue 639 (spec 577 R-15b): a Draft being written stops at its next step once drafts go off
+/// for its account. Off before the read: Gmail is not asked and no model is asked.
+#[tokio::test]
+async fn issue639_drafts_off_before_the_read_reads_nothing() {
+    let gmail = Thread(alex_thread(), Mutex::new(0));
+    let fake = model("x");
+    let off = || false;
+    let error = draft::prepare(
+        &draft::WhileAllowed::new(&gmail, &off),
+        &draft::WhileAllowed::new(&fake, &off),
+        &mail_pull(),
+        inputs(&[]),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(*gmail.1.lock().unwrap(), 0, "no read");
+    assert!(fake.seen.lock().unwrap().is_empty(), "no model");
+    assert_eq!(error, PrepareError::Read);
+}
+
+/// Issue 639 (spec 577 R-15b): drafts switched off while the thread is read: the mail read is
+/// not sent to the model.
+#[tokio::test]
+async fn issue639_drafts_off_during_the_read_asks_no_model() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct SwitchedOffWhileReading<'a>(Thread, &'a AtomicBool);
+    impl ToolCaller for SwitchedOffWhileReading<'_> {
+        async fn call(&self, s: &str, tool: &str, a: Value) -> Result<Value, sync::SyncError> {
+            let read = self.0.call(s, tool, a).await;
+            self.1.store(false, Ordering::SeqCst);
+            read
+        }
+    }
+    let on = AtomicBool::new(true);
+    let gmail = SwitchedOffWhileReading(Thread(alex_thread(), Mutex::new(0)), &on);
+    let fake = model("x");
+    let go_on = || on.load(Ordering::SeqCst);
+    let error = draft::prepare(
+        &draft::WhileAllowed::new(&gmail, &go_on),
+        &draft::WhileAllowed::new(&fake, &go_on),
+        &mail_pull(),
+        inputs(&[]),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(*gmail.0.1.lock().unwrap(), 1, "the read ran");
+    assert!(fake.seen.lock().unwrap().is_empty(), "no model");
+    assert!(matches!(error, PrepareError::Model(..)), "{error:?}");
+}
