@@ -187,6 +187,12 @@ fn open_store(service: &'static str) -> Result<Keychain, Failure> {
     Ok(Keychain::new(service))
 }
 
+/// The Keychain store `main` hands a subcommand: the one place a store is built, so a test
+/// can hold each subcommand to this tool's own service.
+fn store_for(cmd: &Cmd) -> Result<Keychain, Failure> {
+    open_store(service_for(cmd))
+}
+
 /// The two addresses the tool is run with.
 struct Env {
     test_account: Option<String>,
@@ -875,7 +881,7 @@ async fn main() {
         },
         _ => None,
     };
-    let result = match open_store(service_for(&cmd)) {
+    let result = match store_for(&cmd) {
         Ok(store) => {
             run(
                 &cmd,
@@ -1114,7 +1120,11 @@ mod tests {
     async fn ac1_seed_adds_marked_unread_inbox_mail_and_guestless_events() {
         let rig = Rig::new(TEST).await.signed_in().await;
         let consent = &rig.oauth.authorize_queries()[0];
-        assert_eq!(consent["scope"], SCOPES.join(" "));
+        assert_eq!(
+            consent["scope"],
+            "https://www.googleapis.com/auth/gmail.modify \
+             https://www.googleapis.com/auth/calendar.events"
+        );
         assert_eq!(consent["login_hint"], TEST);
 
         rig.run(Cmd::Seed { dry_run: false }).await.expect("seed");
@@ -1490,7 +1500,11 @@ mod tests {
             Cmd::Clean { dry_run: true },
         ] {
             assert_eq!(service_for(&cmd), "ai.hyperme.test-seeder", "{cmd:?}");
-            assert_eq!(open_store(service_for(&cmd)).unwrap().service(), SERVICE);
+            assert_eq!(
+                store_for(&cmd).unwrap().service(),
+                "ai.hyperme.test-seeder",
+                "{cmd:?}"
+            );
         }
         for app in [
             "ai.hyperme.connector",
@@ -1502,6 +1516,41 @@ mod tests {
                 Failure::Refused("not this tool's keychain service"),
                 "{app}"
             );
+        }
+    }
+
+    /// `gmail.modify` covers sending in Google's own words, so the scopes are pinned: never
+    /// the send or full mail scope, and none of the app preset's mail or calendar-read scopes
+    /// (`calendar.events` is the app's optional add-events scope too, by the plan's choice).
+    #[test]
+    fn ac7_the_seeder_asks_for_no_send_or_full_mail_scope_nor_the_apps_mail_scopes() {
+        assert_eq!(
+            SCOPES,
+            [
+                "https://www.googleapis.com/auth/gmail.modify",
+                "https://www.googleapis.com/auth/calendar.events",
+            ]
+        );
+        let registry = hyperme_core::registry::Registry::load(None, &[]).expect("presets");
+        let google = registry
+            .connectors()
+            .iter()
+            .find(|c| c.id == "google")
+            .expect("the google preset");
+        let mut refused: Vec<String> = vec![
+            "https://www.googleapis.com/auth/gmail.send".to_owned(),
+            "https://mail.google.com/".to_owned(),
+        ];
+        for id in ["gmail", "calendar"] {
+            let server = google.server(id).expect(id);
+            refused.extend(server.scopes.iter().cloned());
+            if id == "gmail" {
+                refused.extend(server.optional_scopes.values().flatten().cloned());
+            }
+        }
+        assert!(refused.contains(&"https://www.googleapis.com/auth/gmail.readonly".to_owned()));
+        for scope in SCOPES {
+            assert!(!refused.iter().any(|r| r == scope), "{scope}");
         }
     }
 
