@@ -24,7 +24,7 @@ root=$(cd "$here/.." && pwd -P)
 target=$(cd "$target" && pwd -P)
 
 reads=$(mktemp)
-trap 'rm -f "$reads" "$reads.bad" "$reads.all" "$reads.real" "$reads.index"' EXIT
+trap 'rm -f "$reads" "$reads.bad" "$reads.all" "$reads.real" "$reads.index" "$reads.rel" "$reads.tracked" "$reads.cased"' EXIT
 
 # Every dependency of every rule, one a line: drop the rule's target, undo `\ ` escapes.
 # shellcheck disable=SC2016  # the dollar signs are Perl's
@@ -77,17 +77,26 @@ perl -0 -ne 'chomp; print "$1\n" if /^120000 \S+ \d+\t(.*)$/s' "$reads.index" |
     fi
   done > "$reads.bad"
 
+# Each repository path in the letter case git keeps (issue 816): on a Mac's case-insensitive disk
+# rustc and realpath keep the case as written, so `DOCS/x.md` would pass for code although it is
+# docs/x.md. A path git does not track keeps its own case.
 while IFS= read -r path; do
   case "$path" in
     "$target"/*) continue ;;
-    "$root"/*) relative=${path#"$root"/} ;;
+    "$root"/*) printf '%s\n' "${path#"$root"/}" ;;
     *) continue ;;
   esac
+done < "$reads.real" > "$reads.rel"
+# shellcheck disable=SC2016  # the dollar signs are Perl's
+perl -0 -ne 'chomp; print "$1\n" if /^\d+ \S+ \d+\t(.*)$/s' "$reads.index" > "$reads.tracked"
+awk 'NR == FNR { k = tolower($0); if (!(k in kept)) kept[k] = $0; next }
+  { k = tolower($0); print ((k in kept) ? kept[k] : $0) }' "$reads.tracked" "$reads.rel" > "$reads.cased"
+while IFS= read -r relative; do
   if [ "$(printf '%s\n' "$relative" | sh "$here/ci-docs-only.sh")" != true ]; then
     echo "ci-build-reads: the build read $relative, which scripts/ci-docs-only.sh treats as documentation" >&2
     echo bad
   fi
-done < "$reads.real" >> "$reads.bad"
+done < "$reads.cased" >> "$reads.bad"
 bad=0
 [ ! -s "$reads.bad" ] || bad=1
 seen=$(grep -c "^$root/" "$reads.real" || true)

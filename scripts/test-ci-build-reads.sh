@@ -61,6 +61,22 @@ check "an env-dep line is not a path (711, review 5)" 0 "" \
 # env-dep:CARGO_PKG_NAME=hyperme-core"
 check "a relative path to nothing fails: the wrong folder (711, review 5)" 1 "docs/no such file.md names nothing from here" \
   "$t: docs/no\\ such\\ file.md crates/hyperme-core/src/lib.rs"
+# Issue 816 (plan T-2, AC-8): on a Mac's case-insensitive disk a path written in another letter
+# case names the same file. It is judged by the case git keeps, so `DOCS/PRD.md` is docs/PRD.md
+# and fails; on Linux the same path names nothing, which fails as the wrong folder.
+if [ "$(uname -s)" = Darwin ]; then
+  check "a document in another letter case fails on the Mac (816)" 1 \
+    "the build read docs/PRD.md, which scripts/ci-docs-only.sh treats as documentation" \
+    "$t: crates/hyperme-core/src/lib.rs DOCS/PRD.md"
+  check "an absolute path to a document in another letter case fails on the Mac (816)" 1 \
+    "the build read README.md" \
+    "$t: $root/readme.MD"
+  check "code in another letter case is still code on the Mac (816)" 0 "" \
+    "$t: CRATES/hyperme-core/src/lib.rs"
+else
+  check "a document in another letter case names nothing on Linux (816)" 1 "DOCS/PRD.md names nothing from here" \
+    "$t: crates/hyperme-core/src/lib.rs DOCS/PRD.md"
+fi
 check "an absolute path to nothing is skipped (711, review 5)" 0 "" \
   "$t: $root/target/gone.rs crates/hyperme-core/src/lib.rs"
 # Run from another folder than cargo's, the relative paths name nothing: it fails.
