@@ -612,11 +612,6 @@ fn run(o: &Options) -> Result<(), String> {
             ))
         }
     };
-    // The input chosen and the words returned come from one branch of `replay_through`; if
-    // they ever disagree, no report is written (review of PR 801).
-    if (input != Input::Frames) != through.is_some() {
-        return Err("the replay did not go through the input that was asked for".to_owned());
-    }
     if let Some(through) = &through {
         eprintln!("Speech went {through}.");
     }
@@ -637,10 +632,11 @@ fn run(o: &Options) -> Result<(), String> {
     let keep = keep(
         speech,
         saved.is_none(),
+        input,
         through.as_deref(),
         &results,
         &set.gold,
-    );
+    )?;
     let rows = summarise(&results, &set.gold, &set.names);
     println!("\n{}", table(&rows));
 
@@ -863,16 +859,22 @@ struct Keep {
 
 /// A late input's transcripts lack their first words: they are kept neither for `--reuse-raw`
 /// nor as drafts of gold, and the results file says the input was late. A live run through
-/// today's frames keeps both, as before; a cleanup-only replay keeps no raw file.
+/// today's frames keeps both, as before; a cleanup-only replay keeps no raw file. The input
+/// asked for and the words `replay_through` returned must agree, or nothing is kept and no
+/// report is written (reviews of PR 801).
 fn keep(
     speech: String,
     live: bool,
+    input: Input,
     through: Option<&str>,
     results: &[Replayed],
     gold: &BTreeMap<String, String>,
-) -> Keep {
+) -> Result<Keep, String> {
+    if (input != Input::Frames) != through.is_some() {
+        return Err("the replay did not go through the input that was asked for".to_owned());
+    }
     let full = through.is_none();
-    Keep {
+    Ok(Keep {
         speech: through.map_or(speech.clone(), |t| format!("{speech}, {t}")),
         raw: (live && full).then(|| {
             results
@@ -889,7 +891,7 @@ fn keep(
         } else {
             BTreeMap::new()
         },
-    }
+    })
 }
 
 #[cfg(test)]
@@ -953,30 +955,63 @@ mod tests {
         };
         let provider = "stand-in `model`".to_owned();
 
-        let today = keep(provider.clone(), true, None, &results, &gold);
+        let today = keep(provider.clone(), true, Input::Frames, None, &results, &gold);
         assert_eq!(
             today,
-            Keep {
+            Ok(Keep {
                 speech: provider.clone(),
                 raw: Some(texts(&[("a", "raw a"), ("b", "raw b")])),
                 drafts: texts(&[("b", "Text b.")]),
-            }
+            })
         );
+        let today = today.unwrap();
 
         let words = "each sample through the replay microphone: one input whose audio starts \
                      300 ms late";
-        let late = keep(provider.clone(), true, Some(words), &results, &gold);
-        assert_eq!(
-            late,
-            Keep {
-                speech: format!("{provider}, {words}"),
-                raw: None,
-                drafts: BTreeMap::new(),
-            }
+        // Words with no late input, or a late input with no words, keep nothing.
+        assert!(
+            keep(
+                provider.clone(),
+                true,
+                Input::Frames,
+                Some(words),
+                &results,
+                &gold
+            )
+            .is_err()
         );
+        #[cfg(feature = "input-delay")]
+        {
+            let late_input = Input::from_option(Some(300)).unwrap();
+            assert!(keep(provider.clone(), true, late_input, None, &results, &gold).is_err());
+            let late = keep(
+                provider.clone(),
+                true,
+                late_input,
+                Some(words),
+                &results,
+                &gold,
+            );
+            assert_eq!(
+                late,
+                Ok(Keep {
+                    speech: format!("{provider}, {words}"),
+                    raw: None,
+                    drafts: BTreeMap::new(),
+                })
+            );
+        }
 
         // A cleanup-only replay writes no raw file of its own, and drafts as before.
-        let reused = keep(provider.clone(), false, None, &results, &gold);
+        let reused = keep(
+            provider.clone(),
+            false,
+            Input::Frames,
+            None,
+            &results,
+            &gold,
+        )
+        .unwrap();
         assert_eq!(reused.raw, None);
         assert_eq!(reused.drafts, today.drafts);
     }
