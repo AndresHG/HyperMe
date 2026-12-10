@@ -925,9 +925,10 @@ fn reads_without_writing_beside_a_writer() {
 /// A report read while the app writes in a loop neither blocks the writer nor fails it, and the
 /// report itself reads (exit 0, 1 or 3, never 2). The writer waits for a lock as the app's does
 /// (2 s, `trace_store::connect`), and no write may take 500 ms: a lock the report held for longer
-/// than a moment would show. Any WAL reader, the app's own included, takes the write lock for
-/// microseconds when it catches the shared index's header mid-update (SQLite's `walIndexReadHdr`),
-/// so a writer with no wait at all fails now and then; one with the app's wait never does.
+/// than a moment would show. A reader with a writable `-shm` takes the write lock for
+/// microseconds when it catches the shared index's header mid-update (SQLite's `walIndexReadHdr`);
+/// this one opens the `-shm` read-only and never does, and a read of it that catches the header
+/// mid-update is made again (`budgets::read_store`).
 #[test]
 fn a_report_while_the_app_writes() {
     let dir = temp_dir("while-writing");
@@ -1125,4 +1126,200 @@ fn days_follow_the_utc_offset() {
     assert_eq!(period(&local, "2024-10-10")["dictations"], 0);
     assert_eq!(period(&local, "2024-10-11")["dictations"], 20);
     assert_eq!(local["window"]["utc_offset_min"], 60);
+}
+
+// The `-shm` while the app runs (coordinator's decision on PR 837, for #754): the reader opens
+// it read-only (`readonly_shm=1`). The app's writer runs in another process, as it does on the
+// Mac: within one process SQLite shares one `-shm` mapping per file, so a writer in the same
+// process would hide what the reader does. The other process is this test binary again, run as
+// `writer_in_another_process` with the store's folder in `WRITER_DIR`, using the same bundled
+// SQLite as the report.
+
+const WRITER_DIR: &str = "HYPERME_BUDGETS_WRITER_DIR";
+
+/// The app's writer, in a process of its own. Without `WRITER_DIR` this test does nothing. With
+/// it, it opens the store with the trace store's own writer, says `READY`, and then reads
+/// commands: `write <first minute> <count>` writes that many pasted dictations on day D+7, then
+/// one history row, and says `OK`; `crash` ends the process at once, as a crash of the app would, leaving the `-wal`
+/// and `-shm` behind.
+#[test]
+fn writer_in_another_process() {
+    use std::io::BufRead;
+    let Some(dir) = std::env::var_os(WRITER_DIR) else {
+        return;
+    };
+    let made = Made::new(Path::new(&dir));
+    // The same file also holds the dictation history, written by a connection of its own that
+    // does not read afterwards; its writes leave the newest frames past every read mark, so a
+    // reader that could would set one.
+    let history = Connection::open(Path::new(&dir).join("history.sqlite3")).unwrap();
+    history
+        .execute_batch("CREATE TABLE IF NOT EXISTS history_stand_in (x INTEGER)")
+        .unwrap();
+    println!("READY");
+    for line in std::io::stdin().lock().lines() {
+        let line = line.unwrap();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["write", first, count] => {
+                let (first, count): (i64, i64) = (first.parse().unwrap(), count.parse().unwrap());
+                for i in 0..count {
+                    made.write(&Dictation::pasted(60, 400).trace(), at(D + 7, first + i));
+                }
+                history
+                    .execute("INSERT INTO history_stand_in VALUES (1)", [])
+                    .unwrap();
+                println!("OK");
+            }
+            ["crash"] => std::process::abort(),
+            _ => panic!("unknown command"),
+        }
+    }
+}
+
+/// The parent's end of [`writer_in_another_process`].
+struct OtherWriter {
+    child: std::process::Child,
+    commands: std::process::ChildStdin,
+    answers: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+}
+
+impl OtherWriter {
+    fn start(dir: &Path) -> OtherWriter {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "writer_in_another_process",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(WRITER_DIR, dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let commands = child.stdin.take().unwrap();
+        let answers =
+            std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+        let mut writer = OtherWriter {
+            child,
+            commands,
+            answers,
+        };
+        writer.wait_for("READY");
+        writer
+    }
+
+    fn wait_for(&mut self, word: &str) {
+        for line in self.answers.by_ref() {
+            // libtest writes "test writer_in_another_process ... " before the test runs, with
+            // no line break, so the first word shares its line.
+            if line.unwrap().trim_end().ends_with(word) {
+                return;
+            }
+        }
+        panic!("the writer process ended before {word}");
+    }
+
+    fn write(&mut self, first_minute: i64, count: i64) {
+        use std::io::Write;
+        writeln!(self.commands, "write {first_minute} {count}").unwrap();
+        self.commands.flush().unwrap();
+        self.wait_for("OK");
+    }
+
+    fn crash(mut self) {
+        use std::io::Write;
+        writeln!(self.commands, "crash").unwrap();
+        self.commands.flush().unwrap();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for OtherWriter {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The store, its `-wal` and its `-shm`, byte for byte.
+fn three_files(path: &Path) -> [Vec<u8>; 3] {
+    ["", "-wal", "-shm"].map(|suffix| {
+        std::fs::read(format!("{}{suffix}", path.display()))
+            .unwrap_or_else(|e| panic!("reading {suffix}: {e}"))
+    })
+}
+
+fn assert_unchanged(before: &[Vec<u8>; 3], path: &Path, what: &str) {
+    let after = three_files(path);
+    for (i, name) in ["the store", "the -wal", "the -shm"].iter().enumerate() {
+        assert!(before[i] == after[i], "{what}: {name} changed");
+    }
+}
+
+/// AC-16 with the app running in another process: a full report leaves the store, the `-wal`
+/// and the `-shm` byte for byte as they were, and reads the newest rows; twice, with the writer
+/// writing between the reports. Without `readonly_shm=1` each read sets a read mark in the
+/// `-shm` (4 bytes). `readonly_shm` is a URI option of SQLite's Unix VFS that sqlite.org/uri.html
+/// does not list: if the bundled SQLite ever ignores it, this `-shm` check is the test that fails.
+#[test]
+fn a_report_beside_another_process_changes_no_file() {
+    let dir = temp_dir("other-process");
+    let path = dir.join("history.sqlite3");
+    let mut writer = OtherWriter::start(&dir);
+    writer.write(1, 25);
+    for (newest, expected) in [(0, 25), (100, 30)] {
+        if newest > 0 {
+            writer.write(newest, 5);
+        }
+        let before = three_files(&path);
+        let (out, json) = report(&path, &[]);
+        assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+        assert_eq!(
+            measure(&json, "window", "key_down")["count"],
+            expected,
+            "the newest rows were not read"
+        );
+        assert_unchanged(&before, &path, "a report beside a writer");
+    }
+}
+
+/// The cost of a read-only `-shm`: when no read mark in it fits, the reader cannot set one, so
+/// the report could not read (exit 2, red), and nothing changed. It never falls back to a mode
+/// that writes. The test leaves the made-up store's marks unusable (all "not used"), with the
+/// writer open and its last frames not yet checkpointed.
+#[test]
+fn no_read_mark_is_could_not_read() {
+    let dir = temp_dir("no-read-mark");
+    let path = dir.join("history.sqlite3");
+    let mut writer = OtherWriter::start(&dir);
+    writer.write(1, 25);
+    let shm = PathBuf::from(format!("{}-shm", path.display()));
+    let mut index = std::fs::read(&shm).unwrap();
+    // Read marks 1 to 4, at bytes 104 to 119 of the WAL index (sqlite.org/walformat.html, 2.1).
+    index[104..120].fill(0xff);
+    std::fs::write(&shm, &index).unwrap();
+    let before = three_files(&path);
+    let (out, json) = report(&path, &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
+    assert_eq!(json["verdict"], "could_not_read");
+    assert_unchanged(&before, &path, "a report with no read mark");
+    drop(writer);
+}
+
+/// After a crash of the app (the `-wal` and `-shm` left, no process holding them), the reader
+/// reads the WAL into its own memory: the newest rows are read and no file is rebuilt or changed.
+#[test]
+fn after_a_crash_nothing_is_rebuilt() {
+    let dir = temp_dir("after-crash");
+    let path = dir.join("history.sqlite3");
+    let mut writer = OtherWriter::start(&dir);
+    writer.write(1, 25);
+    writer.crash();
+    let before = three_files(&path);
+    let (out, json) = report(&path, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert_eq!(measure(&json, "window", "key_down")["count"], 25);
+    assert_unchanged(&before, &path, "a report after a crash");
 }

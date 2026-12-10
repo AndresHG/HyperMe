@@ -695,15 +695,27 @@ fn read_store<T>(
     path: &Path,
     mut read: impl FnMut(&TraceReader) -> Result<T, String>,
 ) -> Result<T, String> {
-    for _ in 0..3 {
+    // A read whose `-shm` is read-only can fail for a moment while the app writes: it cannot
+    // repair a header it caught mid-update (SQLite's SQLITE_READONLY_RECOVERY) or set a read
+    // mark. It is made again, always the same way and never in a mode that writes, a few times
+    // 50 ms apart; one that still fails is "could not read".
+    let mut last = "traces: the store changed during every read".to_owned();
+    for attempt in 0..READ_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let reader = TraceReader::open_read_only(path).map_err(|e| e.message)?;
-        let value = read(&reader)?;
-        if reader.still_valid() {
-            return Ok(value);
+        match read(&reader) {
+            Ok(value) if reader.still_valid() => return Ok(value),
+            Ok(_) => last = "traces: the store changed during every read".to_owned(),
+            Err(e) => last = e,
         }
     }
-    Err("traces: the store changed during every read".to_owned())
+    Err(last)
 }
+
+/// How many times a read is made before the report says it could not read.
+const READ_ATTEMPTS: usize = 5;
 
 /// What was read: every trace's facts from `since_ms` on, or why there is nothing to read.
 enum Read {
@@ -1298,6 +1310,38 @@ mod tests {
         .unwrap();
         assert_eq!(got, 2);
         drop(writer);
+    }
+
+    /// A read that fails for a moment (a read-only `-shm` beside a writer) is made again, and
+    /// one that keeps failing ends after a few tries as "could not read", with its own reason.
+    #[test]
+    fn a_failed_read_is_made_again_a_few_times() {
+        let dir =
+            std::env::temp_dir().join(format!("hyperme-budgets-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.sqlite3");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (x);")
+            .unwrap();
+        let calls = Cell::new(0);
+        let got = read_store(&path, |_| {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 {
+                Err("traces: attempt to write a readonly database".to_owned())
+            } else {
+                Ok(calls.get())
+            }
+        });
+        assert_eq!(got, Ok(3));
+        calls.set(0);
+        let got: Result<(), String> = read_store(&path, |_| {
+            calls.set(calls.get() + 1);
+            Err("traces: no read mark".to_owned())
+        });
+        assert_eq!(got, Err("traces: no read mark".to_owned()));
+        assert_eq!(calls.get(), READ_ATTEMPTS);
     }
 
     /// The same when the writer starts, writes and quits during the read (review of PR 837):

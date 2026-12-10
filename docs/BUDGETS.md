@@ -37,17 +37,21 @@ hyperme-quality budgets --check latest.json
   flags and `query_only`, and never runs the store's set-up, writer or retention:
   - while the app runs (a `-wal` and `-shm` are beside the store) it opens read-only and reads
     the WAL, which holds the newest traces. A read-only connection never checkpoints, so neither
-    the store nor the WAL is written. Like every WAL reader, the app's own included, it does write
-    to the `-shm`, which is shared memory and holds no data: it sets a read mark there, it may take
-    the write lock for microseconds when it catches the index's header mid-update (the app's
-    writer waits up to 2 s for it), and after a crash with the app not running it may rebuild the
-    index there. A write took under 500 ms in every run of `a_report_while_the_app_writes`. When
-    the app quits while a report is reading, the report's connection closes last; being
-    read-only, it neither checkpoints nor deletes the `-wal` (sqlite.org/walformat.html, 1.4 and
-    2.3.2), held by `a_reader_closing_last_leaves_the_store_and_its_wal`. Whether the read mark
-    in the `-shm` is acceptable, or the reader should also open the `-shm` read-only
-    (`readonly_shm=1`, a URI option of SQLite's Unix VFS that uri.html does not list), is the
-    coordinator's decision before the first read of the real store;
+    the store nor the WAL is written. It also opens the `-shm` read-only (`readonly_shm=1`, the
+    coordinator's decision on PR 837), so it writes nothing there either: no read mark, no repair
+    of a header caught mid-update, and no rebuild after a crash, when it reads the WAL into its
+    own memory instead. Its cost: a read that finds no read mark it can use, or a header caught
+    mid-update, fails. Such a read is made again up to five times, 50 ms apart, the same way and
+    never in a mode that writes; if it still fails the report says it could not read (exit 2,
+    red). `readonly_shm` is not in sqlite.org/uri.html's list: it is a URI option of SQLite's Unix
+    VFS, read in `os_unix.c` (`unixOpenSharedMemory`) and in the WAL code of `sqlite3.c`
+    (`walIndexReadHdr`, `walTryBeginRead`) of the bundled SQLite 3.54.1 (`libsqlite3-sys`
+    0.40.0). `a_report_beside_another_process_changes_no_file`, with the app's writer in another
+    process, fails if a later SQLite ignores it; `no_read_mark_is_could_not_read` and
+    `after_a_crash_nothing_is_rebuilt` hold the cost and the crash case. When the app quits while
+    a report is reading, the report's connection closes last; being read-only, it neither
+    checkpoints nor deletes the `-wal` (sqlite.org/walformat.html, 1.4 and 2.3.2), held by
+    `a_reader_closing_last_leaves_the_store_and_its_wal`;
   - when the app is not running (no `-wal`) a read-only open would leave an empty `-wal` and a
     32 KB `-shm` beside the store (SQLite's "Read-Only Databases", sqlite.org/wal.html; seen on
     SQLite 3.54), so it opens with `immutable=1`, which takes no lock and creates no file
