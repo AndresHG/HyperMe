@@ -1,0 +1,96 @@
+name: App start
+
+# Issue 848 (spec 671, layer 2, first piece): builds the dev app (`scripts/bundle-macos.sh
+# --dev`), starts it for real on a hosted Mac that has never seen HyperMe, and checks it from
+# outside (scripts/rig-app-start.sh): alive 30 s with no crash report, its own data folder and
+# nothing under the installed app's names, the walkthrough and the bubble on screen, its page
+# drawn, no permission prompt, no packet of its own on any interface, a clean exit on a quit
+# request with no helper left.
+#
+# Runs three ways: called by ci.yml on every pull request with code (under the CI gate, which
+# turns a cancelled or wrongly skipped run red), nightly on master, and by hand. A run in which a
+# check did not run is red.
+#
+# Nothing here can publish or sign for real: `contents: read`, no secret, ad-hoc signing (the
+# runner has no identity and HYPERME_LOCAL_IDENTITY is emptied), and the dev bundle, which
+# bundle-macos.sh refuses to give a release identity or put in an Applications folder.
+#
+# Not covered, because a runner cannot: a microphone, the dictation key, real permission
+# dialogs, provider keys and sign-ins, the installed app's updater, and runs longer than 30 s.
+
+on:
+  workflow_call:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  start:
+    name: Start the dev app (macos-26)
+    # The image the probe read (docs/results/2026-12-09-rig-probe.md): a bundle started with
+    # `open` has no permission, and the job's shell may read and capture other windows.
+    runs-on: macos-26
+    timeout-minutes: 45
+    # `shell: bash` runs with `-eo pipefail`; the default `bash -e` would let `| tee` hide a red
+    # check script.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+
+      # The app's build script builds its pages with Vite.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: app-start
+
+      - name: Build the dev app
+        env:
+          HYPERME_LOCAL_IDENTITY: ""
+        run: |
+          start=$(date +%s)
+          scripts/bundle-macos.sh --dev --dest "$RUNNER_TEMP/dev-app"
+          echo "Build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Start it and check it from outside
+        run: |
+          start=$(date +%s)
+          echo "$start" > "$RUNNER_TEMP/checks-start"
+          bash scripts/rig-app-start.sh "$RUNNER_TEMP/dev-app/HyperMe Dev.app" "$RUNNER_TEMP/evidence" \
+            | tee "$RUNNER_TEMP/checks.txt"
+
+      # Also on a red run, which is when the list matters.
+      - name: Summary
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/checks-start" ] || { echo "The checks never started." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          echo "Checks: $(( $(date +%s) - $(cat "$RUNNER_TEMP/checks-start") )) s" >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; sed -n '/^Checks (issue 848):/,$p' "$RUNNER_TEMP/checks.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # Always: a green run's window list and screenshot are what a reviewer checks it by; on a
+      # red or cancelled run they are the evidence.
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-start-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7

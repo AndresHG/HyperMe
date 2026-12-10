@@ -47,6 +47,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   nada." The three gaps he was shown: driving the built app end to end (spec 671 slices 6 to
   8), the look of the native app (slice 4), and a read-only check of each connector and
   provider against the real service, since tests use fakes. Its list is frozen when it starts.
+  The list is [the test-system plan](../plans/2026-12-10-test-system.md) (draft, 10 December
+  2026): thirteen threads, "robust" as questions R-1 to R-7 a machine answers, where each
+  thing runs (hosted runners first; his Mac only when he is away; no second user and no virtual
+  Mac by default), what is cut, and the audit that seeds twenty-one faults.
   At the end of 0.3.1 he also gets an independent audit of how we build against his list:
   behaviour tests, the right APIs, good practice, well-kept libraries, modular code, reuse.
 - What reaches the owner is already tested (owner, 9 December 2026: "estas cosas tienen que
@@ -97,9 +101,16 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   so such a test must cross processes). Its output is numbers and fixed words only, built from a
   struct that holds nothing else. Red, too few, not measured (red) and no data (never green) are
   four states; the store's queries are now functions over a connection, shared by `TraceStore`
-  and the reader. The thresholds are spec 7.4's starting values, marked not agreed, until the
-  coordinator's one read of the owner's 30 days (step 3); the nightly's install is the
-  coordinator's too (step 5). Q-2 and Q-3 were answered "A" (spec section 12), so no card was
+  and the reader. The thresholds are agreed from the coordinator's one read of the owner's 30
+  days (step 3, 10 December 2026; [results](../results/2026-12-10-budgets-30-days.md), the rules
+  and the red days in [BUDGETS.md](../BUDGETS.md)): spec 7.4's starting values, each kept, since
+  a line is what the product should hold and the days that miss it stay red (8 of 10 counted
+  days red on key-down, [#860](https://github.com/AndresHG/hyperme/issues/860); cards red,
+  [#861](https://github.com/AndresHG/hyperme/issues/861), decision card
+  [#862](https://github.com/AndresHG/hyperme/issues/862)). `budgets::recorded_days_keep_their_colours`
+  rebuilds the table and holds each day's colour and reasons; `each_threshold_is_red_alone`
+  holds every line of every rule at and one step over it. The nightly's install is the
+  coordinator's (step 5). Q-2 and Q-3 were answered "A" (spec section 12), so no card was
   needed. `scripts/measure-commands.sh` and `measure-questions.sh` take their rows from the report
   (`--each`); `measure-voice-edits.sh` stays on the timing log, whose read path, first token and
   selection read the report does not hold. Voice edits are left out of release to text and
@@ -289,6 +300,27 @@ Permissions); how the app itself should say so is
 grant by bundle ID and code requirement (the privacy-preferences MDM payload), so the two apps are
 two entries; what System Settings names a row, and what the TCC database held, nobody reads.
 
+**The app start on a clean Mac** ([#848](https://github.com/AndresHG/hyperme/issues/848), the
+first piece of layer 2 of [how we test](../research/2026-12-10-how-we-test.md)):
+`.github/workflows/app-start.yml` builds the dev app on `macos-26`, starts it with `open` and
+`HYPERME_WALKTHROUGH=1` (so it inherits no grant of the shell and opens the walkthrough as a new
+user's first start does), and `scripts/rig-app-start.sh` checks it from outside: alive 30 s with
+no crash report, `HyperMe Dev` created and nothing under the installed app's names in `~/Library`,
+the walkthrough and the bubble on screen (window server list, read by the job's shell, which the
+image allows to read window names), the walkthrough's capture not blank, no window of another
+process (a permission prompt), no packet of the app or its WebKit helpers on any interface
+(`tcpdump -i pktap,all -k`, which names each packet's process, with a positive control of the
+script's own request), an exit within 15 s of a quit Apple Event with no helper left, and no crash
+report (waited for 60 s: ReportCrash takes about 30 s to write the app's; a program that crashes on
+purpose first proves the runner writes reports at all). Known fault #855 (the morning card's event
+tap raises a system prompt at first start) is pinned by its two exact prompt names. Each
+check writes one line; one that did not run is red. It runs on every pull request with code (not
+only app paths: the core and providers run at start too) as the `app-start` job of `ci.yml`,
+under the CI gate, which reads a cancelled run (no runner acquired) as red; nightly on master;
+and by hand. Not covered: a microphone, the dictation key, real permission dialogs, keys and
+sign-ins, the installed app's updater, runs longer than 30 s. `~/Library/Logs/HyperMe` is
+reported, not failed, until #843. Slice 6 of spec 671 (the rig build) is still next.
+
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
 
@@ -375,6 +407,11 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   (design 10.3), Swift runs judged per test bundle, and marking a page report run with
   `--ignore-snapshots`, whose image comparisons did not run though the test passed
   ([#764](https://github.com/AndresHG/hyperme/issues/764)).
+- Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
+  slowest one in ten (spec 27 AC-15), now that the owner put accuracy before speed for commands
+  on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default
+  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input waits on spec 671 slice 2b
+  (AC-18), which puts the kind on the trace ([#860](https://github.com/AndresHG/hyperme/issues/860)).
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
@@ -392,7 +429,7 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 | --- | --- | --- |
 | Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
 | Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
-| Key-down, release to text, card, first word, replaced | spec 671 section 7.4, thresholds not agreed yet | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
+| Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 | One run of the checks | no target set yet. Before 8 December 2026: median 9.6 min, 90th percentile 19.3 min. After, slowest job with a warm cache: 6.9 min (was 15.3); a documentation-only pull request: about 40 s (was 14 to 46 min) | GitHub, [results](../results/2026-12-08-build-and-check-speed.md) |
 

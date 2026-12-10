@@ -51,6 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
+      - run: shellcheck -x scripts/rig-app-start.sh
       - run: sh scripts/test-signing.sh
       - run: sh rig/probe/test-guard.sh
       - run: sh scripts/test-ci-docs-only.sh
@@ -500,6 +501,15 @@ jobs:
           HYPERME_SWIFT_HYPER_SPIKE: "1"
         run: swift test
 
+  # Issue 848: the built dev app started for real on a clean hosted Mac and checked from outside
+  # (.github/workflows/app-start.yml, which also runs nightly). On every pull request with code,
+  # not only those touching the app: a change in the core or the providers can crash it at start.
+  app-start:
+    name: App start
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
+    uses: ./.github/workflows/app-start.yml
+
   # The one check that says whether this run is good to merge on: it always runs, and passes only
   # when every job above either passed or was skipped because the change is documentation only.
   # A failed, cancelled or wrongly skipped job fails it (issue 672). The Security workflow's
@@ -507,7 +517,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [plan, lint-workflows, scripts, pages, rust-linux, rust-macos, swift-macos]
+    needs: [plan, lint-workflows, scripts, pages, rust-linux, rust-macos, swift-macos, app-start]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

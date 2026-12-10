@@ -8,7 +8,9 @@
 #   - the Mac Rust job passed (code, the Mac, and not already passed on this content by the
 #     merged pull request's run; issue 721) or was skipped (otherwise),
 #   - the Swift job passed (code, the Mac, and a change that can affect the Swift package) or
-#     was skipped (otherwise; issue 708).
+#     was skipped (otherwise; issue 708),
+#   - the app start passed (code and the Mac) or was skipped (otherwise; issue 848). A cancelled
+#     run, as when no Mac runner was acquired, is red: the app was never started.
 #
 # A failed or cancelled job, a job skipped although it had to run, and a job that ran although
 # it had to be skipped all exit 1 (issues 672, 678, 708 and 721). Needs jq.
@@ -66,4 +68,6 @@ done
   || fail "code=$code, mac=$mac and rust_mac=$rust_mac, so rust-macos must be '$want_rust_mac'; it is '$(result rust-macos)'."
 [ "$(result swift-macos)" = "$want_swift" ] \
   || fail "code=$code, mac=$mac and swift=$swift, so swift-macos must be '$want_swift'; it is '$(result swift-macos)'."
+[ "$(result app-start)" = "$want_mac" ] \
+  || fail "code=$code and mac=$mac, so app-start must be '$want_mac'; it is '$(result app-start)'."
 echo "Good to merge on: code=$code, mac=$mac, swift=$swift, rust_mac=$rust_mac."

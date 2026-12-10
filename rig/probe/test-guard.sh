@@ -52,4 +52,19 @@ else
   esac
 fi
 
+# Issue 848: scripts/rig-app-start.sh starts an app, asks it to quit and runs tcpdump with sudo;
+# here, with the variables set but not on a runner, it refuses before any of that (exit 2). The
+# folder it is given must not be created: nothing ran.
+scratch=$(mktemp -d)
+code=0
+out=$(env -i GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted PATH="$PATH" HOME="$scratch" \
+  bash "$here/../../scripts/rig-app-start.sh" "$scratch/none.app" "$scratch/evidence" 2>&1) || code=$?
+if [ "$code" = 2 ] && [ ! -e "$scratch/evidence" ] && case "$out" in REFUSED:*) true ;; *) false ;; esac; then
+  echo "ok scripts/rig-app-start.sh refuses off a hosted runner and starts nothing"
+else
+  echo "not ok scripts/rig-app-start.sh off a hosted runner: exit $code, said: $out"
+  failures=$((failures + 1))
+fi
+rm -rf "$scratch"
+
 [ "$failures" -eq 0 ]
