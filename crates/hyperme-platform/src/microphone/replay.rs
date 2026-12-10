@@ -449,6 +449,15 @@ impl ReplayBackend {
         self.world.live().len()
     }
 
+    /// Streams playing now, on any device.
+    pub fn playing(&self) -> usize {
+        self.world
+            .live()
+            .iter()
+            .filter(|s| matches!(*lock(&s.play), Play::Playing { .. }))
+            .count()
+    }
+
     /// Streams on `device` that are playing now: while one is, a headset is held in its call
     /// profile and the user's music drops to call quality (#723 AC-11).
     pub fn playing_on(&self, device: usize) -> usize {
@@ -673,9 +682,9 @@ impl InputBackend for ReplayBackend {
             .collect()
     }
 
-    /// A device that went away stays the default until a change says otherwise, as on a Mac.
-    /// As macOS: when the default input is no longer listed, the system's default moves to
-    /// another listed input, or there is none (#723 AC-9).
+    /// As on a Mac: a device that went away stays the default while it is still listed; once
+    /// it is not, the system's default moves to another listed input, or there is none (#723
+    /// AC-9).
     fn default_input(&self) -> Option<ReplayDevice> {
         let default = self.default_now();
         let n = self.world.scenario.inputs.len();
@@ -1643,6 +1652,130 @@ mod tests {
             );
             rig.backend.advance(Duration::from_secs(5));
             assert_eq!(rig.backend.playing_on(1), 0, "between, switch on: {on}");
+        }
+    }
+
+    /// #723 AC-11 (costly failure 3): after the stop nothing plays, so no headset is held in
+    /// its call profile, in each case that builds a stream mid-dictation: a move away from a
+    /// deaf microphone, a rescue with the lid closed, a format change; and a start stopped at
+    /// once. Each fails if the stop skips its pause.
+    #[test]
+    fn nothing_plays_after_the_stop_in_any_bluetooth_case() {
+        let deaf_move = {
+            let mut scenario = Scenario::new(
+                long_clip(),
+                vec![deaf_built_in(), Device::measured_headset()],
+            );
+            scenario.default = 1;
+            scenario
+        };
+        let lid_rescue = {
+            let mut headset = Device::measured_headset();
+            headset.gone_at = Some(Duration::from_millis(1_400));
+            headset.listed_after_gone = Duration::from_millis(500);
+            let mut usb = Device::built_in();
+            usb.name = "usb".into();
+            usb.kind = InputKind::Usb;
+            let mut scenario = Scenario::new(long_clip(), vec![Device::built_in(), headset, usb]);
+            scenario.default = 1;
+            scenario.lid_closed = true;
+            scenario
+        };
+        let format_change = {
+            let mut built_in = Device::built_in();
+            built_in.format_change = Some((Duration::from_millis(1_250), 44_100, 2));
+            Scenario::new(long_clip(), vec![built_in])
+        };
+        let mut playing = Vec::new();
+        for (case, scenario, devices) in [
+            ("deaf move", deaf_move, vec![0, 1]),
+            ("lid-closed rescue", lid_rescue, vec![1, 2]),
+            ("format change", format_change, vec![0]),
+        ] {
+            let mut rig = Rig::prepared(scenario);
+            assert_eq!(recorded_from(&mut rig).1, devices, "{case}");
+            let after = rig.backend.playing();
+            rig.backend.advance(Duration::from_secs(5));
+            if (after, rig.backend.playing()) != (0, 0) {
+                playing.push(case);
+            }
+        }
+        let mut rig = Rig::prepared(macbook_with_headset());
+        rig.settings.bluetooth.set(false);
+        rig.backend.key_down();
+        rig.mic.start().unwrap();
+        assert_eq!(rig.backend.playing_on(1), 1, "the headset records");
+        rig.mic.stop();
+        let after = rig.backend.playing();
+        rig.backend.advance(Duration::from_secs(5));
+        if (after, rig.backend.playing()) != (0, 0) {
+            playing.push("a start stopped at once");
+        }
+        assert!(
+            playing.is_empty(),
+            "still playing after the stop: {playing:?}"
+        );
+    }
+
+    /// #723 AC-2: a microphone the user picked by name is never left, even when it gives only
+    /// digital zeros, and never skipped on a later dictation: the silence check is only for a
+    /// microphone HyperMe chose in place of the headset.
+    #[test]
+    fn a_microphone_picked_by_name_is_never_left_for_silence() {
+        // First preference (its kept stream is reused), and second behind one that is not
+        // connected (it goes through the choice of a listed input).
+        for preferred in [vec!["built-in"], vec!["desk", "built-in"]] {
+            let mut scenario = Scenario::new(
+                long_clip(),
+                vec![deaf_built_in(), Device::measured_headset()],
+            );
+            scenario.default = 1;
+            let preferred: Vec<String> = preferred.into_iter().map(String::from).collect();
+            let mut rig = Rig::with_preference(scenario, preferred.clone());
+            assert!(rig.mic.prepare(true));
+            rig.backend.advance(Duration::from_secs(1));
+            let opens = rig.backend.opens();
+            for dictation in 1..=3 {
+                assert_eq!(
+                    recorded_from(&mut rig).1,
+                    vec![0],
+                    "{preferred:?}, dictation {dictation}"
+                );
+            }
+            // Never listened to: a move would reopen it by name, so the device alone cannot
+            // tell.
+            assert_eq!(rig.backend.spawned("hyperme-mic-deaf"), 0, "{preferred:?}");
+            assert_eq!(rig.backend.opens(), opens, "{preferred:?}: opened again");
+        }
+    }
+
+    /// #723 AC-2, the rule's false positives written down (the owner's decision is #832): a
+    /// chosen microphone whose input volume is at 0 gives digital zeros, and is left for the
+    /// headset as a deaf one is.
+    #[test]
+    fn a_microphone_at_input_volume_zero_is_left_as_deaf() {
+        let mut at_zero = Device::built_in();
+        at_zero.zeros_after_play = Duration::from_secs(3_600);
+        let mut scenario = Scenario::new(long_clip(), vec![at_zero, Device::measured_headset()]);
+        scenario.default = 1;
+        let mut rig = Rig::prepared(scenario);
+        assert_eq!(recorded_from(&mut rig).1, vec![0, 1]);
+        assert_eq!(recorded_from(&mut rig).1, vec![1], "skipped after");
+    }
+
+    /// #723 AC-2, the window's edge: a chosen microphone that starts with digital zeros (a
+    /// display's microphone opening, say) keeps the dictation when sound comes inside the
+    /// 300 ms window (290 ms of zeros), and is left when the zeros fill it (300 ms).
+    #[test]
+    fn leading_zeros_inside_the_window_keep_the_microphone() {
+        for (zeros_ms, devices) in [(290, vec![0]), (300, vec![0, 1])] {
+            let mut starts_late = Device::built_in();
+            starts_late.zeros_after_play = Duration::from_millis(zeros_ms);
+            let mut scenario =
+                Scenario::new(long_clip(), vec![starts_late, Device::measured_headset()]);
+            scenario.default = 1;
+            let mut rig = Rig::prepared(scenario);
+            assert_eq!(recorded_from(&mut rig).1, devices, "{zeros_ms} ms of zeros");
         }
     }
 

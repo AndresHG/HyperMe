@@ -460,11 +460,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
             shared.mute.clone(),
         )
     };
-    // An open Settings page shows each change of microphone at once (#723 AC-5).
-    let settings_page = app.clone();
-    last_microphone.on_change(move || {
-        crate::home::refresh(&settings_page, MICROPHONE_REFRESH);
-    });
+    tell_settings_of_each_microphone(app, &last_microphone);
     microphones
         .preference
         .set(config.dictation.microphones.clone());
@@ -673,6 +669,17 @@ pub fn set_built_in_with_bluetooth(app: &AppHandle, on: bool) {
 }
 
 /// The microphone the last dictation recorded from, for Settings (#645, AC-6).
+/// An open Settings page shows each change of microphone at once (#723 AC-5).
+fn tell_settings_of_each_microphone<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    last: &hyperme_platform::microphone::LastUsed,
+) {
+    let settings_page = app.clone();
+    last.on_change(move || {
+        crate::home::refresh(&settings_page, MICROPHONE_REFRESH);
+    });
+}
+
 pub fn last_microphone(app: &AppHandle) -> Option<String> {
     lock(app).last_microphone.get()
 }
@@ -4281,5 +4288,31 @@ mod tests {
         }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
+    }
+
+    /// #723 AC-5: each change of the microphone in use tells an open Settings page, through
+    /// Home's refresh event with the microphone's target; the same microphone again tells
+    /// nothing.
+    #[test]
+    fn a_change_of_microphone_tells_the_settings_page() {
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = heard.clone();
+        app.listen_any("home://refresh", move |event| {
+            sink.lock().unwrap().push(event.payload().to_owned());
+        });
+        let last = hyperme_platform::microphone::LastUsed::default();
+        super::tell_settings_of_each_microphone(app.handle(), &last);
+        last.set("built-in".into());
+        last.set("built-in".into());
+        last.set("headset".into());
+        assert_eq!(
+            *heard.lock().unwrap(),
+            vec!["\"microphone\"", "\"microphone\""]
+        );
     }
 }

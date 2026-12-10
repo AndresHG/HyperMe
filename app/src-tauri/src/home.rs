@@ -735,7 +735,7 @@ mod window {
     }
 
     /// Makes the open page reload a block or a section (R-22). For other modules.
-    pub fn refresh(app: &AppHandle, target: &str) {
+    pub fn refresh<R: tauri::Runtime>(app: &AppHandle<R>, target: &str) {
         let _ = events::HomeRefresh(target.to_string()).emit_to(app, HOME);
     }
 
