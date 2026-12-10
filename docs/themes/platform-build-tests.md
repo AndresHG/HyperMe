@@ -47,6 +47,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   nada." The three gaps he was shown: driving the built app end to end (spec 671 slices 6 to
   8), the look of the native app (slice 4), and a read-only check of each connector and
   provider against the real service, since tests use fakes. Its list is frozen when it starts.
+  The list is [the test-system plan](../plans/2026-12-10-test-system.md) (draft, 10 December
+  2026): thirteen threads, "robust" as questions R-1 to R-7 a machine answers, where each
+  thing runs (hosted runners first; his Mac only when he is away; no second user and no virtual
+  Mac by default), what is cut, and the audit that seeds twenty faults.
   At the end of 0.3.1 he also gets an independent audit of how we build against his list:
   behaviour tests, the right APIs, good practice, well-kept libraries, modular code, reuse.
 - What reaches the owner is already tested (owner, 9 December 2026: "estas cosas tienen que

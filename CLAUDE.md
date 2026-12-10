@@ -29,6 +29,10 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   4 December 2026: 0.2 is the default), waves of sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
 - `docs/plans/2026-12-09-v0-3-1.md`: the frozen list of 0.3.1: each item with its criteria and
   the automatic check for each, what needs a person, and the order of work (owner, 9 December 2026)
+- `docs/plans/2026-12-10-test-system.md`: the frozen list of the test system, the version after
+  0.3.1 and before the owner's feedback list: what "robust" means as checks a machine answers,
+  thirteen threads with criteria and checks, where each runs, what is cut, the owner's decisions
+  and the audit (draft, 10 December 2026)
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
   spec, the 0.3 preview switch (removed on 8 December 2026: 0.3 is the default), the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
