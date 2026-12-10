@@ -144,6 +144,9 @@ EARS form. "The app" is HyperMe on macOS.
   open task with neither a day nor a due date stays in Today after the day it arrived, until it is
   done or dropped, in the last group, oldest first; it does not count roll-overs (R-13 and R-14
   stay for dated tasks). Before this, it left Today the next day and was in no list.
+  Clarified 10 December 2026 (#740, no new behaviour): this holds whatever the task's arrival
+  day, one after today included (the Mac's zone moved west after it came in), which was in no
+  list before.
 - R-22. Items that arrive during the day shall not produce a card or a sound. The only nudges in
   the day are the ones the PRD allows: a few minutes before a meeting (default 2 minutes), and
   when a task with a due time is due (default 10 minutes before).
