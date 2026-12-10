@@ -235,6 +235,28 @@ place that execs the installed binary by its own path, and a hard link to or a p
 `target/` build placed in an `.app` outside the test places, which counts as installed: the rule
 judges where a program is, never where it came from.
 
+**The dev app** ([#841](https://github.com/AndresHG/hyperme/issues/841)) is the test copy as an
+application of its own, so desktop tools can click in it and macOS keeps its grants apart:
+`scripts/bundle-macos.sh --dev --dest <scratch folder>` builds `HyperMe Dev.app`, identifier
+`org.hyperme.HyperMe.dev`, name "HyperMe Dev", no `hyperme://`, signed by the same local rules
+under its own identifier. `--dev` refuses no `--dest`, a `--dest` at or under `~/Applications` or
+`/Applications` (any spelling, link or case), `--register-scheme` and `--identity`. The app also
+judges itself by the identifier in its Info.plist (`install::kind_of_launch`): any identifier but
+`org.hyperme.HyperMe` is the dev app, a test copy wherever it runs, `~/Applications` included; an
+Info.plist that is missing or unreadable changes nothing, so the installed app never flips. It
+takes every test-copy rule above (data folder `HyperMe Dev`, no updater, no relaunch, connector
+tokens under `ai.hyperme.connector.dev`), keeps provider keys of its own under keychain service
+`HyperMe Dev` (writable; it never names the owner's `HyperMe` item, so it never reads, migrates or
+rewrites his keys and causes no keychain prompt for them), and starts no global key listener
+(dictation key, command key, quick-sheet shortcut) unless started with
+`open --env HYPERME_DEV_KEYS=1` (default of card [#842](https://github.com/AndresHG/hyperme/issues/842)).
+Its first run asks for its own Microphone, Accessibility and Input Monitoring once; the numbered steps are
+in the pull request for #841. The normal bundle's Info.plist is held byte for byte to
+`app/src-tauri/tests/fixtures/bundle-plist/` (master d88ec96); never regenerate those fixtures from
+the script. Still shared with the installed app by every test copy, the dev app included: the log
+folder `~/Library/Logs/HyperMe` (warnings, crash files, permissions log;
+[#843](https://github.com/AndresHG/hyperme/issues/843)).
+
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
 

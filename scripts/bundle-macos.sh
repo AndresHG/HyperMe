@@ -3,7 +3,7 @@
 # its own rows in System Settings > Privacy & Security instead of borrowing the terminal's.
 #
 #   scripts/bundle-macos.sh [--dest DIR] [--no-build] [--identity NAME] [--register-scheme]
-#                           [--print-plist]
+#                           [--print-plist] [--dev] [--binary FILE]
 #
 # Signs with the local identity scripts/signing.sh picks, best first: HYPERME_LOCAL_IDENTITY,
 # then "Apple Development: ..." (its Team ID gives the app a stable keychain partition, so the
@@ -20,6 +20,13 @@
 # ~/Applications) or when --register-scheme asks, as scripts/release-macos.sh does. A test copy
 # built with --dest elsewhere leaves it out, so Launch Services never sends the owner's
 # hyperme:// links to that copy. --print-plist prints the Info.plist and stops, for the tests.
+#
+# --dev builds the test copy as an application of its own (#841): "HyperMe Dev.app" in the
+# folder --dest names, with the identifier org.hyperme.HyperMe.dev and the name "HyperMe Dev",
+# signed by the same local rules. macOS gives it permission rows of its own; the app treats it as
+# a test copy wherever it runs (app/src-tauri/src/install.rs). It needs --dest, and refuses
+# ~/Applications, /Applications, --register-scheme and --identity, so it can never stand in for
+# the installed app. --binary bundles FILE instead of building target/release/hyperme.
 set -eu
 
 dest="$HOME/Applications"
@@ -27,16 +34,64 @@ build=1
 release_identity=""
 register_scheme=0
 print_plist=0
+dev=0
+dest_given=0
+binary=target/release/hyperme
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dest) dest="$2"; shift 2 ;;
+    --dest) dest="$2"; dest_given=1; shift 2 ;;
     --no-build) build=0; shift ;;
     --identity) release_identity="$2"; shift 2 ;;
     --register-scheme) register_scheme=1; shift ;;
     --print-plist) print_plist=1; build=0; shift ;;
+    --dev) dev=1; shift ;;
+    --binary) binary="$2"; build=0; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+# Where $1 really is, for a folder that may not exist yet: its nearest existing folder with links
+# and ".." resolved, then the rest as written. A link whose target does not exist yet is followed
+# too, so a link to a missing ~/Applications still reads as ~/Applications.
+real_dir() {
+  _rest=""
+  _dir=$1
+  _hops=0
+  while [ ! -d "$_dir" ]; do
+    if [ -L "$_dir" ] && [ "$_hops" -lt 40 ]; then
+      _hops=$((_hops + 1))
+      _to=$(readlink "$_dir")
+      case "$_to" in /*) _dir=$_to ;; *) _dir="$(dirname "$_dir")/$_to" ;; esac
+      continue
+    fi
+    case "$(basename "$_dir")" in
+      .) _dir=$(dirname "$_dir") ;;
+      # "missing/..": mkdir would make "missing", then step back out of it.
+      ..) _dir=$(dirname "$(dirname "$_dir")") ;;
+      *) _rest="/$(basename "$_dir")$_rest"; _dir=$(dirname "$_dir") ;;
+    esac
+  done
+  printf '%s%s\n' "$(cd "$_dir" && pwd -P)" "$_rest"
+}
+
+if [ "$dev" = 1 ]; then
+  refuse() { echo "--dev: $1" >&2; exit 2; }
+  [ "$dest_given" = 1 ] || refuse "give --dest DIR, a scratch folder (never ~/Applications)"
+  [ "$register_scheme" = 0 ] || refuse "the dev app never declares hyperme:// (no --register-scheme)"
+  [ -z "$release_identity" ] || refuse "the dev app is never a release (no --identity)"
+  # A ".." below a folder that does not exist yet cannot be resolved before mkdir creates it.
+  case "/$dest/" in */../*) refuse "give --dest without \"..\"" ;; esac
+  case "$dest" in /*) ;; *) dest="$PWD/$dest" ;; esac
+  # Compared in lower case: APFS ignores case, so /APPLICATIONS is /Applications.
+  lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+  real_dest=$(lower "$(real_dir "$dest")")
+  for apps in "$HOME/Applications" /Applications; do
+    real_apps=$(lower "$(real_dir "$apps")")
+    case "$real_dest/" in
+      "$real_apps"/*) refuse "$dest is in $apps; build the dev app into a scratch folder" ;;
+    esac
+  done
+fi
 
 case "$dest" in
   "$HOME/Applications" | "$HOME/Applications/") register_scheme=1 ;;
@@ -53,6 +108,13 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 # can always be traced: defaults read ~/Applications/HyperMe.app/Contents/Info HyperMeGitCommit
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] && commit="$commit-dirty"
+
+name=HyperMe
+identifier=org.hyperme.HyperMe
+if [ "$dev" = 1 ]; then
+  name="HyperMe Dev"
+  identifier=org.hyperme.HyperMe.dev
+fi
 
 url_types=""
 if [ "$register_scheme" = 1 ]; then
@@ -71,9 +133,9 @@ info_plist() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>HyperMe</string>
-  <key>CFBundleDisplayName</key><string>HyperMe</string>
-  <key>CFBundleIdentifier</key><string>org.hyperme.HyperMe</string>
+  <key>CFBundleName</key><string>$name</string>
+  <key>CFBundleDisplayName</key><string>$name</string>
+  <key>CFBundleIdentifier</key><string>$identifier</string>
   <key>CFBundleExecutable</key><string>hyperme</string>
   <key>CFBundleIconFile</key><string>HyperMe</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -94,12 +156,12 @@ if [ "$print_plist" = 1 ]; then
   exit 0
 fi
 
-app="$dest/HyperMe.app"
+app="$dest/$name.app"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-bundle="$stage/HyperMe.app"
+bundle="$stage/$name.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-cp target/release/hyperme "$bundle/Contents/MacOS/hyperme"
+cp "$binary" "$bundle/Contents/MacOS/hyperme"
 
 # The icon, from the app's PNG, with macOS's own tools.
 set_dir="$stage/HyperMe.iconset"
@@ -116,15 +178,15 @@ info_plist > "$bundle/Contents/Info.plist"
 
 local_identity=$(local_signing_identity)
 if [ -n "$release_identity" ]; then
-  codesign --force --sign "$release_identity" --identifier org.hyperme.HyperMe \
+  codesign --force --sign "$release_identity" --identifier "$identifier" \
     --options runtime --timestamp --entitlements app/src-tauri/entitlements.plist "$bundle"
   signed="with \"$release_identity\" (hardened runtime)"
 elif [ -n "$local_identity" ]; then
-  codesign --force --sign "$local_identity" --identifier org.hyperme.HyperMe "$bundle"
+  codesign --force --sign "$local_identity" --identifier "$identifier" "$bundle"
   signed="with \"$local_identity\""
   [ "$local_identity" = "HyperMe Local Signing" ] && signed="$signed (grants survive rebuilds)"
 else
-  codesign --force --sign - --identifier org.hyperme.HyperMe "$bundle"
+  codesign --force --sign - --identifier "$identifier" "$bundle"
   signed="ad-hoc (run scripts/create-signing-identity.sh once so grants survive rebuilds)"
 fi
 codesign --verify --strict "$bundle"
@@ -139,10 +201,13 @@ esac
 
 mkdir -p "$dest"
 if pgrep -f "$app/Contents/MacOS/hyperme" >/dev/null; then
-  echo "Quit HyperMe first (menu-bar icon > Quit HyperMe)." >&2
+  echo "Quit $name first (menu-bar icon > Quit $name)." >&2
   exit 1
 fi
 rm -rf "$app"
 mv "$bundle" "$app"
 echo "Installed $app (commit $commit), signed $signed; $keychain_note."
 echo "Start it with: open \"$app\""
+if [ "$dev" = 1 ]; then
+  echo "It listens to no global key; to test the keys: open --env HYPERME_DEV_KEYS=1 \"$app\""
+fi

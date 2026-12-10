@@ -1,0 +1,252 @@
+//! `scripts/bundle-macos.sh --dev` makes the test copy an application of its own,
+//! `HyperMe Dev.app` (#841), and leaves the normal bundle exactly as it was. Every run here sets
+//! `HOME` to a scratch folder, so `~/Applications` is never the real one, and signs ad hoc
+//! (`HYPERME_LOCAL_IDENTITY=-`), so no run touches the keychain.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A scratch folder of its own for one test, removed afterwards; it stands in for `HOME`.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("hyperme-841-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // The real path, so the script's own resolving and ours agree.
+        Self(std::fs::canonicalize(&dir).unwrap())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs the bundle script with `args`, `HOME` set to `home`, signing ad hoc.
+fn script(home: &Path, args: &[&str]) -> Output {
+    Command::new("sh")
+        .arg(root().join("scripts/bundle-macos.sh"))
+        .args(args)
+        .env("HOME", home)
+        .env("HYPERME_LOCAL_IDENTITY", "-")
+        .output()
+        .unwrap()
+}
+
+/// The Info.plist the script prints for `args`.
+fn printed(home: &Path, args: &[&str]) -> String {
+    let out = script(home, &[&["--print-plist"], args].concat());
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// `text` with the version and commit, which change with every release and commit, written as
+/// the fixtures write them.
+fn normalised(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let placeholder = if line.contains("<key>CFBundleShortVersionString</key>")
+            || line.contains("<key>CFBundleVersion</key>")
+        {
+            Some("@VERSION@")
+        } else if line.contains("<key>HyperMeGitCommit</key>") {
+            Some("@COMMIT@")
+        } else {
+            None
+        };
+        match placeholder.and_then(|p| line.split_once("<string>").map(|(head, _)| (head, p))) {
+            Some((head, p)) => {
+                out.push_str(&format!("{head}<string>{p}</string>"));
+                if line.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// The plist master d88ec96 printed, before `--dev` (`tests/fixtures/bundle-plist`).
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/bundle-plist/{name}")),
+    )
+    .unwrap()
+}
+
+/// #841 AC-3, the costly direction: without `--dev`, the Info.plist of the installed app, of a
+/// test copy built elsewhere, and of a release is byte for byte what it was.
+#[test]
+fn the_normal_plists_are_byte_for_byte_what_they_were() {
+    let home = Scratch::new("plist");
+    let apps = home.0.join("Applications");
+    for (args, name) in [
+        (vec![], "installed.plist"),
+        (vec!["--dest", apps.to_str().unwrap()], "installed.plist"),
+        (vec!["--dest", "/tmp/somewhere"], "elsewhere.plist"),
+        (
+            vec!["--dest", "/tmp/somewhere", "--register-scheme"],
+            "release.plist",
+        ),
+    ] {
+        assert_eq!(
+            normalised(&printed(&home.0, &args)),
+            fixture(name),
+            "{args:?}"
+        );
+    }
+}
+
+/// #841 AC-1 and AC-3: the dev plist differs from a normal test copy's only in its name,
+/// display name and identifier, and declares no `hyperme://`.
+#[test]
+fn the_dev_plist_differs_only_in_its_name_and_identifier() {
+    let home = Scratch::new("dev-plist");
+    let dev = normalised(&printed(&home.0, &["--dev", "--dest", "/tmp/somewhere"]));
+    let normal = fixture("elsewhere.plist");
+    let (dev_lines, normal_lines): (Vec<&str>, Vec<&str>) =
+        (dev.lines().collect(), normal.lines().collect());
+    assert_eq!(dev_lines.len(), normal_lines.len(), "{dev}");
+    let changed: Vec<&str> = dev_lines
+        .iter()
+        .zip(&normal_lines)
+        .filter(|(d, n)| d != n)
+        .map(|(d, _)| d.trim())
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            "<key>CFBundleName</key><string>HyperMe Dev</string>",
+            "<key>CFBundleDisplayName</key><string>HyperMe Dev</string>",
+            "<key>CFBundleIdentifier</key><string>org.hyperme.HyperMe.dev</string>",
+        ]
+    );
+    assert!(!dev.contains("CFBundleURLTypes"), "{dev}");
+}
+
+/// The script refused `args` as `--dev` refuses, before doing anything.
+fn assert_refused(out: &Output, args: &[&str]) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    assert!(stderr.starts_with("--dev: "), "{args:?}: {stderr}");
+}
+
+/// #841 AC-2: `--dev` never stands in for the installed app. It is refused without `--dest`,
+/// with a `--dest` at or under `~/Applications` in any spelling (a trailing slash, a folder below,
+/// another case, a link to it, a `..`), with `--register-scheme` and with `--identity`; and
+/// nothing is created. These runs are real builds, not `--print-plist`, into the scratch home,
+/// so a refusal that stopped working would show as a bundle there.
+#[test]
+fn the_dev_mode_refuses_to_stand_in_for_the_installed_app() {
+    let home = Scratch::new("refuse");
+    let h = home.0.to_str().unwrap();
+    std::fs::create_dir_all(home.0.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(home.0.join("Applications"), home.0.join("apps-link")).unwrap();
+    let cases: Vec<Vec<String>> = vec![
+        vec![],
+        vec!["--dest".into(), format!("{h}/Applications")],
+        vec!["--dest".into(), format!("{h}/Applications/")],
+        vec!["--dest".into(), format!("{h}/Applications/sub")],
+        vec!["--dest".into(), format!("{h}/APPLICATIONS")],
+        vec!["--dest".into(), format!("{h}/apps-link/sub")],
+        vec!["--dest".into(), format!("{h}/elsewhere/../Applications")],
+        vec![
+            "--dest".into(),
+            format!("{h}/elsewhere"),
+            "--register-scheme".into(),
+        ],
+        vec![
+            "--dest".into(),
+            format!("{h}/elsewhere"),
+            "--identity".into(),
+            "-".into(),
+        ],
+    ];
+    for case in &cases {
+        let args: Vec<&str> = ["--dev", "--binary", "/usr/bin/true"]
+            .into_iter()
+            .chain(case.iter().map(String::as_str))
+            .collect();
+        assert_refused(&script(&home.0, &args), &args);
+    }
+    assert!(
+        !home.0.join("Applications").exists(),
+        "a refused run created it"
+    );
+    assert_eq!(
+        std::fs::read_dir(home.0.join("elsewhere")).unwrap().count(),
+        0,
+        "a refused run built into elsewhere"
+    );
+    // /Applications itself: asked to print only, so a broken refusal still writes nothing there.
+    for dest in ["/Applications", "/Applications/sub", "/applications/sub"] {
+        let args = ["--print-plist", "--dev", "--dest", dest];
+        assert_refused(&script(&home.0, &args), &args);
+    }
+}
+
+/// What `codesign` says the bundle at `app` is signed as.
+#[cfg(target_os = "macos")]
+fn signed_identifier(app: &Path) -> String {
+    let out = Command::new("codesign")
+        .args(["-d", "--verbose=2"])
+        .arg(app)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .find_map(|l| l.strip_prefix("Identifier="))
+        .unwrap_or_else(|| panic!("{out:?}"))
+        .to_owned()
+}
+
+/// #841 AC-1, AC-3 and AC-4 end to end: the dev build is `HyperMe Dev.app`, signed under its own
+/// identifier, and the app reads it as the dev app; the normal build beside it is `HyperMe.app`,
+/// signed under the installed identifier, with the plist it always had.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_dev_bundle_is_an_app_of_its_own_and_the_normal_one_is_unchanged() {
+    use crate::install::{INSTALLED_IDENTIFIER, Kind, identifier_of, kind_of_launch};
+    let home = Scratch::new("build");
+    let dest = home.0.join("scratch");
+    let dest = dest.to_str().unwrap();
+
+    let out = script(
+        &home.0,
+        &["--dev", "--binary", "/usr/bin/true", "--dest", dest],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let dev = home.0.join("scratch/HyperMe Dev.app");
+    assert_eq!(signed_identifier(&dev), "org.hyperme.HyperMe.dev");
+    let exe = dev.join("Contents/MacOS/hyperme");
+    assert_eq!(
+        identifier_of(&exe).as_deref(),
+        Some("org.hyperme.HyperMe.dev")
+    );
+    assert_eq!(kind_of_launch(&exe), Kind::DevApp);
+    assert!(!home.0.join("scratch/HyperMe.app").exists());
+
+    let out = script(&home.0, &["--binary", "/usr/bin/true", "--dest", dest]);
+    assert!(out.status.success(), "{out:?}");
+    let normal = home.0.join("scratch/HyperMe.app");
+    assert_eq!(signed_identifier(&normal), INSTALLED_IDENTIFIER);
+    let plist = std::fs::read_to_string(normal.join("Contents/Info.plist")).unwrap();
+    assert_eq!(normalised(&plist), fixture("elsewhere.plist"));
+    // A normal bundle in a scratch folder is still a test copy, by its place.
+    assert_eq!(
+        kind_of_launch(&normal.join("Contents/MacOS/hyperme")),
+        Kind::TestCopy
+    );
+}

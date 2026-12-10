@@ -1,0 +1,5 @@
+The Info.plist `scripts/bundle-macos.sh --print-plist` printed at master d88ec96, before `--dev`
+existed (#841), for the installed app (`installed.plist`), a test copy built elsewhere
+(`elsewhere.plist`) and a release (`release.plist`, `--register-scheme`). The version and commit
+are `@VERSION@` and `@COMMIT@`. `src/dev_bundle_tests.rs` holds the script's normal output to
+these bytes, so the installed app keeps its identity: never regenerate them from the script.

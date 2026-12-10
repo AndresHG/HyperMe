@@ -1748,6 +1748,7 @@ dependencies = [
  "hyperme-devtrace",
  "hyperme-platform",
  "hyperme-providers",
+ "plist",
  "rmcp",
  "serde",
  "serde_json",

@@ -958,18 +958,31 @@ pub fn key_set(
     Ok(())
 }
 
-/// The provider keychain (service "HyperMe") for a copy that is, or is not, a test copy. A test
-/// copy shares the installed app's keys so it can dictate, but only reads them: the Keychain
-/// keeps every key in one item, rewritten whole on each change, so a test copy that saved or
-/// moved a key could replace the owner's (issue 522).
-pub fn provider_keychain_for(test_copy: bool) -> KeychainStore {
+/// The provider keychain service of the dev app, `HyperMe Dev.app` (#841).
+const DEV_APP_PROVIDER_SERVICE: &str = "HyperMe Dev";
+
+/// The provider keychain for a kind of copy. The installed app's is service "HyperMe". A test
+/// copy by its place shares the installed app's keys so it can dictate, but only reads them: the
+/// Keychain keeps every key in one item, rewritten whole on each change, so a test copy that
+/// saved or moved a key could replace the owner's (issue 522). The dev app has keys of its own,
+/// under [`DEV_APP_PROVIDER_SERVICE`], that it saves: it never names the installed app's item,
+/// so it can never read, move or rewrite the owner's keys (#841).
+pub fn provider_keychain_for(kind: crate::install::Kind) -> KeychainStore {
+    use crate::install::Kind;
+    if kind == Kind::DevApp {
+        return KeychainStore::with_service(DEV_APP_PROVIDER_SERVICE);
+    }
     let store = KeychainStore::default();
-    if test_copy { store.read_only() } else { store }
+    if kind.is_test_copy() {
+        store.read_only()
+    } else {
+        store
+    }
 }
 
-/// This process's provider keychain: read-only in a test copy.
+/// This process's provider keychain: read-only in a test copy, its own in the dev app.
 pub fn provider_keychain() -> KeychainStore {
-    provider_keychain_for(crate::install::running_test_copy())
+    provider_keychain_for(crate::install::running_kind())
 }
 
 /// Stores the key, then tells a waiting walkthrough to test it (U-12).
@@ -1292,7 +1305,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tauri::Listener;
 
-        let store = super::provider_keychain_for(true);
+        let store = super::provider_keychain_for(crate::install::Kind::TestCopy);
         assert!(store.is_read_only());
         let app = tauri::test::mock_app();
         crate::bindings::events().mount_events(app.handle());
@@ -1308,12 +1321,42 @@ mod tests {
         assert_eq!(heard.load(Ordering::SeqCst), 0);
     }
 
+    /// #841 AC-6: the dev app's provider keys are its own item, which it saves; it never names
+    /// the installed app's service. The installed app and a test copy by its place keep
+    /// "HyperMe", writable and read-only.
+    #[test]
+    fn the_dev_app_keeps_provider_keys_of_its_own() {
+        use crate::install::{Kind, forced};
+        let dev = super::provider_keychain_for(Kind::DevApp);
+        assert_eq!(dev.service(), "HyperMe Dev");
+        assert!(!dev.is_read_only());
+        let installed = super::provider_keychain_for(Kind::Installed);
+        assert_eq!(installed.service(), "HyperMe");
+        assert!(!installed.is_read_only());
+        let copy = super::provider_keychain_for(Kind::TestCopy);
+        assert_eq!(copy.service(), "HyperMe");
+        assert!(copy.is_read_only());
+        assert_ne!(dev.service(), installed.service());
+
+        // This process's store follows its kind.
+        for (kind, service, read_only) in [
+            (Kind::DevApp, "HyperMe Dev", false),
+            (Kind::TestCopy, "HyperMe", true),
+            (Kind::Installed, "HyperMe", false),
+        ] {
+            let _forced = forced::kind(kind);
+            let store = super::provider_keychain();
+            assert_eq!(store.service(), service, "{kind:?}");
+            assert_eq!(store.is_read_only(), read_only, "{kind:?}");
+        }
+    }
+
     /// Issue 522 (a), the other direction: the installed app's provider keychain saves keys.
     /// Every provider keychain in the app goes through `provider_keychain`, so no reader or
     /// writer can skip the test-copy rule.
     #[test]
     fn only_the_installed_app_writes_provider_keys() {
-        assert!(!super::provider_keychain_for(false).is_read_only());
+        assert!(!super::provider_keychain_for(crate::install::Kind::Installed).is_read_only());
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut stack = vec![src];
         while let Some(dir) = stack.pop() {

@@ -1511,6 +1511,11 @@ mod tests {
             let _forced = crate::install::forced::test_copy(true);
             assert_eq!(connector_keychain().service(), "ai.hyperme.connector.dev");
         }
+        {
+            // #841 AC-5: the dev app's tokens stay out of the installed app's service.
+            let _forced = crate::install::forced::kind(crate::install::Kind::DevApp);
+            assert_eq!(connector_keychain().service(), "ai.hyperme.connector.dev");
+        }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(connector_keychain().service(), "ai.hyperme.connector");
     }

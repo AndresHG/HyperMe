@@ -448,10 +448,17 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     };
     #[cfg(not(feature = "gate391"))]
     let hotkey_events = events.clone();
-    let hotkey = HotkeyListener::start(&config.dictation.hotkey, hotkey_events.clone())
-        .map_err(|e| e.message)?;
-    let command_hotkey = command_key_listener(&config, &hotkey_events);
-    let sheet_hotkey = sheet_shortcut_listener(app, &config);
+    let keys = global_key_listeners(|| {
+        let hotkey = HotkeyListener::start(&config.dictation.hotkey, hotkey_events.clone())
+            .map_err(|e| e.message)?;
+        let command_hotkey = command_key_listener(&config, &hotkey_events);
+        let sheet_hotkey = sheet_shortcut_listener(app, &config);
+        Ok((hotkey, command_hotkey, sheet_hotkey))
+    })?;
+    let (hotkey, command_hotkey, sheet_hotkey) = match keys {
+        Some((hotkey, command, sheet)) => (Some(hotkey), command, sheet),
+        None => (None, None, None),
+    };
     let (microphones, last_microphone, mute) = {
         let shared = lock(app);
         (
@@ -542,12 +549,36 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     }
     let mut shared = lock(app);
     shared.events = Some(events);
-    shared._hotkey = Some(hotkey);
+    shared._hotkey = hotkey;
     shared._command_hotkey = command_hotkey;
     shared._sheet_hotkey = sheet_hotkey;
     shared.providers = Some(switch);
     shared.dictionary = Some(dictionary_updates);
     Ok(())
+}
+
+/// The switch that lets the dev app listen to the global keys (#841, card #842).
+const DEV_KEYS_SWITCH: &str = "HYPERME_DEV_KEYS";
+
+/// Whether a copy of `kind` listens to the dictation key, the command key and the quick-sheet
+/// shortcut, with [`DEV_KEYS_SWITCH`] set to `switch`. The dev app (`HyperMe Dev.app`) hears none
+/// of them unless started with `HYPERME_DEV_KEYS=1`, so a press meant for the installed app,
+/// running beside it, never records or pastes twice (#841 AC-7; default of card #842). The
+/// installed app and a test copy by its place listen as before.
+fn listens_to_global_keys(kind: crate::install::Kind, switch: Option<&std::ffi::OsStr>) -> bool {
+    kind != crate::install::Kind::DevApp || switch == Some(std::ffi::OsStr::new("1"))
+}
+
+/// The global key listeners `start` makes, or none, without calling it, where this process
+/// must not listen ([`listens_to_global_keys`]).
+fn global_key_listeners<L>(start: impl FnOnce() -> Result<L, String>) -> Result<Option<L>, String> {
+    let switch = std::env::var_os(DEV_KEYS_SWITCH);
+    if listens_to_global_keys(crate::install::running_kind(), switch.as_deref()) {
+        start().map(Some)
+    } else {
+        tracing::info!("the dev app listens to no global key; start it with {DEV_KEYS_SWITCH}=1");
+        Ok(None)
+    }
 }
 
 /// The optional command key (spec 27, R-26): only with a key set. Its key-down starts a dictation routed as a command without the name; its key-up ends it like the
@@ -4356,8 +4387,51 @@ mod tests {
             let _forced = crate::install::forced::test_copy(true);
             assert_eq!(data_dir_in(support.clone()), support.join("HyperMe Dev"));
         }
+        {
+            // #841 AC-5: the dev app too.
+            let _forced = crate::install::forced::kind(crate::install::Kind::DevApp);
+            assert_eq!(data_dir_in(support.clone()), support.join("HyperMe Dev"));
+        }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
+    }
+
+    /// #841 AC-7: only the dev app's switch decides, and only for the dev app: it listens with
+    /// `HYPERME_DEV_KEYS=1` and with nothing else; the installed app and a test copy by its place
+    /// always listen.
+    #[test]
+    fn only_the_dev_app_needs_its_switch_to_listen_to_the_keys() {
+        use crate::install::Kind;
+        use std::ffi::OsStr;
+        for switch in [None, Some(OsStr::new("1")), Some(OsStr::new("0"))] {
+            assert!(
+                listens_to_global_keys(Kind::Installed, switch),
+                "{switch:?}"
+            );
+            assert!(listens_to_global_keys(Kind::TestCopy, switch), "{switch:?}");
+        }
+        assert!(!listens_to_global_keys(Kind::DevApp, None));
+        assert!(!listens_to_global_keys(Kind::DevApp, Some(OsStr::new("0"))));
+        assert!(!listens_to_global_keys(Kind::DevApp, Some(OsStr::new(""))));
+        assert!(listens_to_global_keys(Kind::DevApp, Some(OsStr::new("1"))));
+    }
+
+    /// #841 AC-7: the dev app (no switch in the test's environment) starts no listener at all;
+    /// the installed app and a test copy by its place start them.
+    #[test]
+    fn the_dev_app_starts_no_global_key_listener() {
+        use crate::install::{Kind, forced};
+        assert!(std::env::var_os(DEV_KEYS_SWITCH).is_none());
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            let keys: Option<()> =
+                global_key_listeners(|| panic!("the dev app started a key listener")).unwrap();
+            assert!(keys.is_none());
+        }
+        for kind in [Kind::Installed, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            assert_eq!(global_key_listeners(|| Ok(7)), Ok(Some(7)), "{kind:?}");
+        }
     }
 
     /// #723, #832: a dictation that moved closes with the sheet or a card on the panel: the
