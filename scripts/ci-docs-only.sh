@@ -19,6 +19,9 @@ while IFS= read -r path || [ -n "$path" ]; do
     # Documents the build reads. scripts/test-ci-docs-only.sh fails when a Rust file compiles in
     # a document that is not listed here.
     docs/config-rollback.md) code=true ;;
+    # Rust is code wherever it sits: `include!` and `#[path]` can reach it in any folder
+    # (issue 711).
+    *.rs) code=true ;;
     # Documentation folders: nothing in them is built, linted or run by a check.
     docs/* | specs/* | .claude/*) ;;
     # Every other folder is code, its Markdown included.
