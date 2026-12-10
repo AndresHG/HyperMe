@@ -21,6 +21,10 @@ permissions:
   actions: write
   contents: read
 
+# One run of this workflow at a time per CI run: a second would find the re-run under way and fail.
+concurrency:
+  group: rerun-cancelled-${{ github.event.workflow_run.id || inputs.run_id }}
+
 jobs:
   rerun:
     name: Re-run a Mac job cancelled before a runner took it

@@ -215,6 +215,14 @@ fresh; run 923 1; newest 923; jobs 923 1
 answer 923
 expect 1 "" "a finished run with no job and no reason"
 
+# T-2 AC-7: a job's name holding a line break cannot pass for a Mac job that never ran (the
+# security review of PR 876): with only the gate failed, nothing is re-run.
+fresh; run 924 1; newest 924; green_rest
+job 'ok\nunrun\tRust (macOS)' success "GitHub Actions 6" 3 ubuntu-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 924 1
+answer 924
+expect 0 "" "a job name with a line break in it"
+
 # T-2 AC-7: nothing cancelled, nothing re-run.
 fresh; run 910 1; newest 910; green_rest
 job "Rust (macOS)" success "GitHub Actions 4" 22 macos-latest; jobs 910 1
@@ -267,6 +275,7 @@ else
   grep -q 'workflows: \[CI\]' "$workflow" || fail "rerun-cancelled.yml does not follow CI"
   grep -q 'types: \[completed\]' "$workflow" || fail "rerun-cancelled.yml does not wait for CI to finish"
   grep -q 'workflow_dispatch:' "$workflow" || fail "rerun-cancelled.yml cannot be started by hand"
+  grep -q '^concurrency:' "$workflow" || fail "rerun-cancelled.yml lets two of its runs act on one CI run at once"
   # shellcheck disable=SC2016 # the workflow's own text, not this shell's variable
   grep -qF 'sh scripts/ci-rerun-cancelled.sh "$RUN_ID"' "$workflow" \
     || fail "rerun-cancelled.yml does not hand the run id to the script through the environment"

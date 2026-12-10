@@ -58,13 +58,14 @@ jobs=$("$GH" api --paginate "repos/$repo/actions/runs/$id/attempts/$attempt/jobs
   || broken "the jobs of run $id, attempt $attempt, cannot be read"
 # Each job: `unrun` (a Mac job cancelled with no runner and no step), `ok` (passed, skipped or
 # neutral), `gate` (the CI gate failed: it judges the jobs it needs, and `--failed` re-runs it
-# after them) or `other`, then its name. Pages of the list come as separate objects.
+# after them) or `other`, then its name, with any tab or line break made a space so that no
+# name can pass for a line of its own. Pages of the list come as separate objects.
 kinds=$(printf '%s' "$jobs" | jq -r -s '.[].jobs[]
   | (if (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then "ok"
      elif (.conclusion == "cancelled" and ((.runner_name // "") == "") and ((.steps // []) | length) == 0
            and any(.labels[]?; test("macos"))) then "unrun"
      elif (.name == "CI gate" and .conclusion == "failure") then "gate"
-     else "other" end) + "\t" + .name') \
+     else "other" end) + "\t" + (.name | gsub("[\t\n\r]"; " "))') \
   || broken "the jobs of run $id are not what was expected"
 if [ -z "$kinds" ]; then
   case "$conclusion" in
