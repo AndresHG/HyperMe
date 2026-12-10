@@ -378,7 +378,10 @@ once by itself, when CI finishes: only a Mac job cancelled with no runner and no
 the run's first attempt, only in the newest CI run of its branch, and never beside another
 failure (the CI gate aside, which fails on it). A second cancel fails that workflow with the
 job named, and the CI run stays red. It holds `actions: write` and no secret, and runs only the
-default branch's script. Try it on a recorded run with its script and a `gh` that only prints
+default branch's script. Two limits: a run someone cancelled by hand while its Mac jobs still
+waited looks the same and is re-run (Mac minutes only, never a green); and whether GitHub starts
+it again when the re-run, made with the workflow's own token, finishes is not known until the
+first real case, so a second cancel may show only as CI's red gate. Try it on a recorded run with its script and a `gh` that only prints
 `run rerun`: `GH=<that gh> REPO=AndresHG/HyperMe sh scripts/ci-rerun-cancelled.sh <run id>`. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
 labels do not, is observed from the queued jobs on 8 December 2026, not checked against
 GitHub's documentation; the Intel labels test another architecture than the one we ship.

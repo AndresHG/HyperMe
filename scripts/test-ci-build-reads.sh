@@ -71,6 +71,9 @@ if [ "$(uname -s)" = Darwin ]; then
   check "an absolute path to a document in another letter case fails on the Mac (816)" 1 \
     "the build read README.md" \
     "$t: $root/readme.MD"
+  check "a document under the repository's folder in another letter case fails on the Mac (816)" 1 \
+    "the build read docs/PRD.md" \
+    "$t: $(printf '%s' "$root" | tr '[:lower:]' '[:upper:]')/docs/PRD.md"
   check "code in another letter case is still code on the Mac (816)" 0 "" \
     "$t: CRATES/hyperme-core/src/lib.rs"
 else

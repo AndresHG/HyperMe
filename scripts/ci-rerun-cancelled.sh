@@ -36,7 +36,7 @@ broken() {
 }
 
 run=$("$GH" api "repos/$repo/actions/runs/$id") || broken "run $id cannot be read"
-fields=$(printf '%s' "$run" | jq -r '[.path, .status, (.run_attempt | tostring), .head_branch, .html_url, (.repository.full_name // "")] | join("\n")') \
+fields=$(printf '%s' "$run" | jq -r '[.path, .status, (.run_attempt | tostring), .head_branch, .html_url, (.repository.full_name // ""), (.conclusion // "")] | join("\n")') \
   || broken "run $id is not what was expected"
 path=$(printf '%s\n' "$fields" | sed -n 1p)
 state=$(printf '%s\n' "$fields" | sed -n 2p)
@@ -44,6 +44,7 @@ attempt=$(printf '%s\n' "$fields" | sed -n 3p)
 branch=$(printf '%s\n' "$fields" | sed -n 4p)
 url=$(printf '%s\n' "$fields" | sed -n 5p)
 owner=$(printf '%s\n' "$fields" | sed -n 6p)
+conclusion=$(printf '%s\n' "$fields" | sed -n 7p)
 
 [ "$owner" = "$repo" ] || broken "run $id is a run of '$owner', not of $repo"
 [ "$path" = .github/workflows/ci.yml ] || broken "run $id is a run of '$path', not of CI"
@@ -65,7 +66,15 @@ kinds=$(printf '%s' "$jobs" | jq -r -s '.[].jobs[]
      elif (.name == "CI gate" and .conclusion == "failure") then "gate"
      else "other" end) + "\t" + .name') \
   || broken "the jobs of run $id are not what was expected"
-[ -n "$kinds" ] || broken "run $id has no jobs"
+if [ -z "$kinds" ]; then
+  case "$conclusion" in
+    startup_failure | action_required)
+      echo "ci-rerun-cancelled: run $id started no job ($conclusion); nothing to re-run."
+      exit 0
+      ;;
+  esac
+  broken "run $id has no jobs"
+fi
 
 # names <kind>: the names of the jobs of that kind, joined by "; " (a job's name may hold commas).
 names() { printf '%s\n' "$kinds" | awk -F '\t' -v k="$1" '$1 == k { printf "%s%s", sep, $2; sep = "; " }'; }
@@ -82,18 +91,24 @@ if [ -n "$other" ]; then
 fi
 
 encoded=$(printf '%s' "$branch" | jq -sRr @uri)
-newest=$("$GH" api "repos/$repo/actions/workflows/ci.yml/runs?branch=$encoded&per_page=1") \
-  || broken "the newest CI run of '$branch' cannot be read"
-newest_id=$(printf '%s' "$newest" | jq -r '.workflow_runs[0].id // empty') \
-  || broken "the newest CI run of '$branch' is not what was expected"
-if [ "$newest_id" != "$id" ]; then
-  echo "ci-rerun-cancelled: run $newest_id is newer than run $id on '$branch'; nothing to re-run."
-  exit 0
-fi
+# still_newest: exits when a newer CI run of the branch exists. Asked again right before the
+# re-run, since a re-run of an older run would cancel a newer one (CI cancels in progress).
+still_newest() {
+  newest=$("$GH" api "repos/$repo/actions/workflows/ci.yml/runs?branch=$encoded&per_page=1") \
+    || broken "the newest CI run of '$branch' cannot be read"
+  newest_id=$(printf '%s' "$newest" | jq -r '.workflow_runs[0].id // empty') \
+    || broken "the newest CI run of '$branch' is not what was expected"
+  if [ "$newest_id" != "$id" ]; then
+    echo "ci-rerun-cancelled: run $newest_id is newer than run $id on '$branch'; nothing to re-run."
+    exit 0
+  fi
+}
+still_newest
 
 if [ "$attempt" -gt 1 ]; then
-  echo "::error::$unrun cancelled before a runner took it again, in attempt $attempt of run $id; it is not re-run, and the run stays red: $url"
+  echo "::error::$unrun cancelled before a runner took it, in attempt $attempt of run $id (an attempt after the first is never re-run); the run stays red: $url"
   exit 1
 fi
+still_newest
 "$GH" run rerun "$id" --failed --repo "$repo" || broken "GitHub refused to re-run run $id"
 echo "ci-rerun-cancelled: re-ran $unrun of run $id (cancelled before a runner took it): $url"

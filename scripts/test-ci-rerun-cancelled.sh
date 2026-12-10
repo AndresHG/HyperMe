@@ -37,6 +37,9 @@ shift
 [ "$1" != --paginate ] || shift
 file=$FAKE_API/$(printf '%s' "$1" | tr '/?&=' '____')
 [ -f "$file" ] || { echo "gh: not found: $1" >&2; exit 1; }
+# <file>.then: what a second read prints (a push came in between).
+if [ -f "$file.then" ] && [ -f "$file.read" ]; then cat "$file.then"; exit 0; fi
+: > "$file.read"
 cat "$file"
 EOF
 chmod +x "$work/gh"
@@ -49,12 +52,14 @@ fresh() {
   mkdir "$api"
   jobs_list=
 }
-# run <id> <attempt> [status] [path] [branch] [repository]: the run as GitHub describes it.
+# run <id> <attempt> [status] [path] [branch] [repository] [conclusion]: the run as GitHub
+# describes it.
 run() {
   jq -n --argjson id "$1" --argjson attempt "$2" --arg status "${3:-completed}" \
     --arg path "${4:-.github/workflows/ci.yml}" --arg branch "${5:-feature/one}" --arg repo "${6:-owner/name}" \
-    '{id: $id, run_attempt: $attempt, status: $status, path: $path, head_branch: $branch,
-      repository: {full_name: $repo}, html_url: "https://example.invalid/runs/\($id)"}' \
+    --arg conclusion "${7:-failure}" \
+    '{id: $id, run_attempt: $attempt, status: $status, conclusion: $conclusion, path: $path,
+      head_branch: $branch, repository: {full_name: $repo}, html_url: "https://example.invalid/runs/\($id)"}' \
     > "$api/repos_owner_name_actions_runs_$1"
 }
 # newest <id> [encoded branch]: the newest CI run of that branch.
@@ -190,6 +195,26 @@ job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 918 1
 answer 918
 expect 1 "" "a run of another repository" "someone/fork"
 
+# T-2 AC-7: a push between the look-up and the re-run: the older run is not re-run (its re-run
+# would cancel the newer one).
+fresh; run 919 1; newest 919; green_rest
+job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 919 1
+printf '{"workflow_runs":[{"id":%s}]}' 920 > "$api/repos_owner_name_actions_workflows_ci.yml_runs_branch_feature%2Fone_per_page_1.then"
+answer 919
+expect 0 "" "a push just before the re-run" "920"
+
+# T-2 AC-7: a run that started no job (a broken workflow file, or a fork's run waiting for
+# approval) has nothing to re-run, and is not this workflow's failure.
+fresh; run 921 1 completed .github/workflows/ci.yml feature/one owner/name startup_failure; newest 921; jobs 921 1
+answer 921
+expect 0 "" "a run that started no job"
+fresh; run 922 1 completed .github/workflows/ci.yml feature/one owner/name action_required; newest 922; jobs 922 1
+answer 922
+expect 0 "" "a run waiting for approval"
+fresh; run 923 1; newest 923; jobs 923 1
+answer 923
+expect 1 "" "a finished run with no job and no reason"
+
 # T-2 AC-7: nothing cancelled, nothing re-run.
 fresh; run 910 1; newest 910; green_rest
 job "Rust (macOS)" success "GitHub Actions 4" 22 macos-latest; jobs 910 1
@@ -238,6 +263,7 @@ else
   ! grep -q 'secrets\.' "$workflow" || fail "rerun-cancelled.yml names a secret"
   ! grep -q 'ref:' "$workflow" || fail "rerun-cancelled.yml checks out another ref than the default branch"
   grep -q 'persist-credentials: false' "$workflow" || fail "rerun-cancelled.yml leaves the token in the checkout"
+  ! grep -E 'uses: [^ ]+@' "$workflow" | grep -vqE '@[0-9a-f]{40}( |$)' || fail "rerun-cancelled.yml uses an action by a tag, not a commit"
   grep -q 'workflows: \[CI\]' "$workflow" || fail "rerun-cancelled.yml does not follow CI"
   grep -q 'types: \[completed\]' "$workflow" || fail "rerun-cancelled.yml does not wait for CI to finish"
   grep -q 'workflow_dispatch:' "$workflow" || fail "rerun-cancelled.yml cannot be started by hand"

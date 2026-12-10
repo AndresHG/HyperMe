@@ -27,7 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      # Pinned to a commit (v4 on 10 December 2026), not a tag that can move: this job can re-run jobs.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - run: sh scripts/ci-rerun-cancelled.sh "$RUN_ID"
