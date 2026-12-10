@@ -153,8 +153,10 @@ mod tests {
     }
 
     /// A folder of its own for one test, removed afterwards.
+    #[cfg(target_os = "macos")]
     struct Scratch(PathBuf);
 
+    #[cfg(target_os = "macos")]
     impl Scratch {
         fn under(base: &Path, name: &str) -> Self {
             use std::sync::atomic::{AtomicU32, Ordering};
@@ -175,6 +177,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
