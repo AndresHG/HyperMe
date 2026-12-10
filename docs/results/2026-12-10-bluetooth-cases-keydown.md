@@ -2,7 +2,7 @@
 
 The output of `cargo test -p hyperme-platform key_down_to_recording_in_each_bluetooth_case --
 --nocapture` (spec 671's replay microphone, `crates/hyperme-platform/src/microphone/replay.rs`).
-The test asserts each number, so a change to the capture policy that moves one fails it.
+The test asserts each number within 10 ms (recording) and 30 ms (first sound), so a change to the capture policy that moves one by more fails it.
 
 These are **modelled** numbers, not a measurement on hardware. The rig adds the costs we measured
 before to its clock: opening a stream 95 ms (#441, 90 to 100 ms), `play` on the Mac's own

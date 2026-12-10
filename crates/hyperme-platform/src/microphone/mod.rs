@@ -511,7 +511,8 @@ impl<B: InputBackend> Core<B> {
             };
             // Device names are not dictation content, so they are safe to log.
             tracing::warn!("microphone: {} hears nothing; leaving it", built.name);
-            // Without an id it cannot be remembered, but this dictation still leaves it.
+            // Only an input with an id is ever redirected to (its kind is learnt by id), so a
+            // listened-to stream always has one.
             if let Some(id) = built.id.clone() {
                 *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, lid));
             }

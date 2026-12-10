@@ -674,8 +674,15 @@ impl InputBackend for ReplayBackend {
     }
 
     /// A device that went away stays the default until a change says otherwise, as on a Mac.
+    /// As macOS: when the default input is no longer listed, the system's default moves to
+    /// another listed input, or there is none (#723 AC-9).
     fn default_input(&self) -> Option<ReplayDevice> {
-        Some(ReplayDevice(self.default_now()))
+        let default = self.default_now();
+        let n = self.world.scenario.inputs.len();
+        std::iter::once(default)
+            .chain(0..n)
+            .find(|&i| self.world.listed(i))
+            .map(ReplayDevice)
     }
 
     fn name(&self, device: &ReplayDevice) -> String {
@@ -1586,7 +1593,8 @@ mod tests {
         assert_eq!(rig.backend.pending_jobs(), 0);
         assert_eq!(rig.backend.live_streams(), 0);
         rig.backend.key_down();
-        assert!(rig.mic.start().is_err(), "a start with no microphone");
+        let error = rig.mic.start().expect_err("a start with no microphone");
+        assert_eq!(error.message, "no microphone found");
         rig.mic.stop();
         rig.backend.advance(Duration::from_secs(1));
         assert_eq!(rig.backend.pending_jobs(), 0);
@@ -1657,12 +1665,12 @@ mod tests {
         assert_eq!(
             rig.backend.lists() - lists,
             1,
-            "one device list per notification"
+            "one device list for the whole burst"
         );
         assert_eq!(
             rig.backend.spawned("hyperme-mic-learn") - jobs,
             1,
-            "one learning job per notification"
+            "one learning job for the whole burst"
         );
         assert_eq!(recorded_from(&mut rig).1, vec![0]);
     }
@@ -1671,7 +1679,7 @@ mod tests {
     /// each Bluetooth case, on the rig's modelled costs (opening 95 ms, `play` 45 ms on the Mac's
     /// own microphone, the measured headset's 830 ms late start, a 5 ms device list). The numbers
     /// in docs/results/2026-12-10-bluetooth-cases-keydown.md are this test's output
-    /// (`cargo test -p hyperme-platform bluetooth_cases -- --nocapture`).
+    /// (`cargo test -p hyperme-platform key_down_to_recording_in_each_bluetooth_case -- --nocapture`).
     #[test]
     fn key_down_to_recording_in_each_bluetooth_case() {
         let display = || Device {
