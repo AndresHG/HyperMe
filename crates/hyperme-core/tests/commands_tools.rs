@@ -698,3 +698,32 @@ fn everyday_phrases_reach_their_route() {
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
+
+/// Issue 868, AC-3: words that name an action by the shipped keywords (a to-do, a ticket, an
+/// event) are told apart from a question or a mail summary, so a router that fails on them
+/// says nothing was done instead of handing them to Chat; a question still goes to Chat
+/// (issue 722, AC-1).
+#[test]
+fn issue868_words_that_name_an_action_are_told_from_a_question() {
+    let config = hyperme_core::config::Config::default();
+    let table = hyperme_core::commands::keywords::KeywordTable::new(&config.commands.keywords);
+    let registry = ToolRegistry::built_in().with_mail();
+    for acts in [
+        "add buy oat milk to my list",
+        "remind me to call the bank tomorrow",
+        "create a ticket in Linear: the export button is grey",
+        "put lunch with the team on my calendar",
+        "apunta comprar leche",
+    ] {
+        assert!(table.acts_said(&registry, acts), "{acts:?}");
+    }
+    for asks in [
+        "can you explain X?",
+        "what is on today?",
+        "¿qué tengo hoy?",
+        "summarize the email from the bank",
+        "tell me a joke",
+    ] {
+        assert!(!table.acts_said(&registry, asks), "{asks:?}");
+    }
+}

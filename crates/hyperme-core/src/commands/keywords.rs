@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::tools::ToolRegistry;
+use super::tools::{ToolClass, ToolRegistry};
 use crate::dictionary;
 
 /// One row of `[[commands.keywords]]`.
@@ -193,6 +193,27 @@ impl KeywordTable {
     /// The rows whose keywords are in `command`, whatever tools the registry has: what the
     /// words say, before any connector is asked (spec 27, R-5).
     pub fn rows_said(&self, command: &str) -> Vec<&str> {
+        self.said(command)
+            .into_iter()
+            .map(|row| row.command.as_str())
+            .collect()
+    }
+
+    /// Whether `command` names an action by its keywords: a row said in it lists a tool that
+    /// changes something, by the classes in `registry`, a tool it lacks counting as one (an
+    /// outside tool not offered now). Only the question and summary rows read. A router that
+    /// failed on such words shows that nothing was done, never Chat (issue 868).
+    pub fn acts_said(&self, registry: &ToolRegistry, command: &str) -> bool {
+        self.said(command).iter().any(|row| {
+            row.tools.iter().any(|pattern| {
+                let mut tools = registry.matching(pattern).peekable();
+                tools.peek().is_none() || tools.any(|tool| tool.class != ToolClass::Read)
+            })
+        })
+    }
+
+    /// The rows whose keywords are in `command`, an `opens` row only when it opens it.
+    fn said(&self, command: &str) -> Vec<&KeywordRow> {
         let said = words(command);
         let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
         self.rows
@@ -202,7 +223,7 @@ impl KeywordTable {
                     .iter()
                     .any(|k| find(k, &said, &folded).is_some_and(|f| !row.opens || f.start == 0))
             })
-            .map(|(row, _)| row.command.as_str())
+            .map(|(row, _)| row)
             .collect()
     }
 

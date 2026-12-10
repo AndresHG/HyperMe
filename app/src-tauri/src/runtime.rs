@@ -104,8 +104,9 @@ struct Shared {
     /// A voice command's first step, and its card when it has one, run or shown once the
     /// dictation is idle.
     command_pending: Option<(crate::voice_commands::Step, Option<pill::CommandView>)>,
-    /// The voice-command models, built once per provider change on the cleanup host (spec 27).
-    command_models: Option<Arc<any::CommandModels>>,
+    /// The voice-command models, built once per provider change on the cleanup host (spec 27),
+    /// or why they could not be, as a command's card says it (issue 868).
+    command_models: Result<Arc<any::CommandModels>, String>,
     /// The preferred microphones (#221) and the Bluetooth switch (#645), which Settings
     /// changes; a change reaches the next dictation.
     microphones: hyperme_platform::microphone::MicSettings,
@@ -313,7 +314,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         fallback_notice: None,
         command: pill::CommandSlot::default(),
         command_pending: None,
-        command_models: None,
+        command_models: Err(crate::voice_commands::NO_PROVIDERS.to_owned()),
         edited: None,
         microphones: Default::default(),
         last_microphone: Default::default(),
@@ -2538,26 +2539,27 @@ pub fn set_command(
     }
 }
 
-/// The voice-command models for the providers in use, if they could be built.
-pub fn command_models(app: &AppHandle) -> Option<Arc<any::CommandModels>> {
+/// The voice-command models for the providers in use, or why they could not be built, in the
+/// words a command's card shows (issue 868).
+pub fn command_models(app: &AppHandle) -> Result<Arc<any::CommandModels>, String> {
     lock(app).command_models.clone()
 }
 
 /// Builds the voice-command models for `providers` (spec 27): on the cleanup host, so the
 /// classifier and a Commands model on the same provider share its warm connection. Done when the
-/// providers are built, never per command; `None` when they cannot be (a missing key), and
-/// commands then say so.
+/// providers are built, never per command; when they cannot be (the Commands model's key
+/// missing, with no fallback to stand in), commands then say why (issue 868).
 fn build_command_models(
     config: &Config,
     providers: &Providers<any::Speech, any::Cleanup>,
-) -> Option<Arc<any::CommandModels>> {
+) -> Result<Arc<any::CommandModels>, String> {
     any::command_models(
         config,
         &crate::settings::provider_keychain(),
         &providers.cleanup,
     )
-    .ok()
     .map(Arc::new)
+    .map_err(|error| crate::voice_commands::no_commands_model(error.kind))
 }
 
 /// Holds `step` for a new card and shows it: the card carries the serial its answers need.

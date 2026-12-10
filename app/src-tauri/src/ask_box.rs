@@ -142,7 +142,10 @@ pub fn sheet_ask_dictate(app: AppHandle, cancel: bool) -> Result<bool, String> {
 /// `chat://progress`. Text that starts with the name goes through the command router with the
 /// name taken off (AC-5): a command shows its card, which closes the sheet and gives the keyboard
 /// back. Words that come to no card (a question, no command, a router that failed or ran past
-/// the deadline) are asked in Chat without the name, never shown as an error (issue 722).
+/// the deadline on words that name no action) are asked in Chat without the name, never shown as
+/// an error (issue 722). A router that failed on words that name an action ("add …") shows a
+/// card that says it was not done and why, and Chat never gets them: it cannot do it and might
+/// say it did (issue 868, `voice_commands::typed`).
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn sheet_ask(
@@ -166,8 +169,10 @@ pub async fn sheet_ask(
 }
 
 /// The card the router's answer for the box shows, if any: words it reads as a question, and a
-/// router that failed or ran past the deadline, show none, and Chat answers them (issue 722,
-/// AC-1). The failure is in the command's trace (`voice_commands::typed_end`).
+/// router that failed or ran past the deadline on words that name no action, show none, and Chat
+/// answers them (issue 722, AC-1). The failure is in the command's trace
+/// (`voice_commands::typed_end`). One on words that name an action comes as its "Not done"
+/// card (issue 868).
 fn card_of(
     typed: crate::voice_commands::Typed,
 ) -> Option<(
@@ -453,5 +458,18 @@ mod tests {
         assert!(card_of(Typed::Failed("Took too long".into())).is_none());
         assert!(card_of(Typed::Failed("Groq: offline".into())).is_none());
         assert!(card_of(Typed::Chat).is_none());
+    }
+
+    /// Issue 868, AC-2: the "Not done" card a router that failed on an action comes to is shown
+    /// from the box, so [`ask_with`] never asks Chat for those words.
+    #[test]
+    fn issue868_a_not_done_card_is_shown_from_the_box() {
+        let typed = crate::voice_commands::typed_not_done("HyperMe, add milk", "No key");
+        let (_, card) = card_of(typed).expect("the card is shown");
+        let card = card.expect("with its view");
+        assert_eq!(
+            (card.title.as_str(), card.lines.as_slice()),
+            ("Not done", &["No key".to_owned()][..])
+        );
     }
 }
