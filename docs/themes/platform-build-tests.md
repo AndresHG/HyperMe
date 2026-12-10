@@ -257,7 +257,10 @@ no test copy of either kind (a build by its place, or the dev app) starts a glob
 holds a card's Enter and Esc unless started with `HYPERME_DEV_KEYS=1` (`runtime::listens_to_global_keys`
 and the `KeysSwitch` tap; card [#842](https://github.com/AndresHG/hyperme/issues/842)'s default,
 [#845](https://github.com/AndresHG/hyperme/issues/845)); measuring scripts tap the key inside the app
-(`HYPERME_PERF_TAPS`), which no listener gates. Every script that launches a copy exports
+(`HYPERME_PERF_TAPS`), which no listener gates. So an idle measurement of a test copy
+(`measure-idle.sh`, `gate-391.sh`'s idle windows, T-9) leaves out the three listen-only event taps
+the installed app runs: compare only builds that both contain T-1, and read an absolute idle number
+as slightly under the installed app's. Every script that launches a copy exports
 `HYPERME_REQUIRE_TEST_COPY=1` (and passes it with `open --env`, as `open` hands over no shell
 variable), and an installed copy started with it exits with status 3 before its crash hook, data
 folder, keychain or log is touched ([#820](https://github.com/AndresHG/hyperme/issues/820);
