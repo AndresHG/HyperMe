@@ -32,7 +32,7 @@ by `scripts/version-gate.sh` (item T-12), on the release candidate's commit; R-7
 
 | # | Question | Answered by | Red when |
 | --- | --- | --- | --- |
-| R-1 | Is every "needs a person" step of this version either run green by a machine on the release candidate, or listed with its reason? | `version-gate.sh steps` over the version's steps file, T-4's results and the ledger's reports | a step with neither a green machine result on that commit nor a reason code from spec 671 section 6 (P1 to P7, M; the ledger's closed list in `scripts/rig-ledger.sh`) |
+| R-1 | Is every "needs a person" step of this version either run green by a machine on the release candidate, or listed with its reason? | `version-gate.sh steps` over the version's steps file, T-4's results and the ledger's reports | a step with neither a green machine result on that commit nor a reason code P1 to P7 from spec 671 section 6 (the ledger's closed list in `scripts/rig-ledger.sh`); an M step (a machine on his Mac) or a `[mac]` step counts only with a green result on that commit |
 | R-2 | Does every bug the owner found in this version have a check, inside the same version? | `version-gate.sh ledger` over `docs/results/sittings-ledger.md`, whose "check added" column holds exact test names after T-12 AC-2 | a "Found by the owner" row of this version whose test names are absent from the tree or did not run green on that commit |
 | R-3 | Did every nightly run, and is each green or reported? | `version-gate.sh nightly` (also the coordinator's morning report) | a nightly job whose newest run is older than 60 hours (two missed nights; one missed night, 36 hours, is shown "late", not red), or a red newest run with no open tracking issue |
 | R-4 | Has every provider whose code changed since the last release had a real-provider check on a commit at or after that change? | `version-gate.sh providers` over the candidate record (below) and `scripts/provider-files.txt`, which names the provider files (`speechmatics.rs`, `openai_rt.rs`, `llm/`, `cleanup.rs`, `chat.rs`, `commands.rs`, `any.rs` and the like) apart from the connector files (`mcp.rs`, `oauth*`, `actions.rs`, `setup.rs`) | a listed provider file changed after the newest recorded check, or a file under `crates/hyperme-providers/src/` that the list does not classify |
@@ -80,7 +80,7 @@ What 10 December taught, and where this plan answers it:
 
 ## 3. The closed list
 
-Thirteen threads, T-1 to T-13, about eighteen pull requests (T-3 three; T-1, T-2, T-6 and T-7 two each), at the top of "about a dozen threads"; if it runs long, T-12's mutation run (AC-4, AC-5, with audit fault 19) and T-9 AC-4 are cut first. Each owns its area of code alone while it runs. A thread with two
+Thirteen threads, T-1 to T-13, about nineteen pull requests (T-3 three; T-1, T-2, T-6 and T-7 two each; T-9 one or two), at the top of "about a dozen threads"; if it runs long, T-12's mutation run (AC-4, AC-5, with audit fault 19) and T-9 AC-4 are cut first. Each owns its area of code alone while it runs. A thread with two
 or more pull requests opens them in order. Sizes as in `CONTRIBUTING.md`. "Runner" means a free
 standard hosted runner; the repository is public, so their minutes cost 0 USD
 ([spec 671 section 9](../../specs/671-test-rig/spec.md)). Queue time is extra and not bounded.
@@ -111,7 +111,7 @@ log paths, `walkthrough.rs`, `home.rs`, `permission_notice.rs`, `connectors` lin
 `crates/hyperme-platform/src/crash.rs`, `crates/hyperme-platform/src/card_keys/macos.rs`, and
 for AC-4 the scripts that launch a copy (`measure-idle.sh`, `gate-391.sh`, `budget-nightly.sh`,
 `replay-suite.sh`, `keydown-turns.sh` and any other that starts one); then
-`scripts/bundle-macos.sh`, `app/src-tauri/tests/dev_bundle_tests.rs`.
+`scripts/bundle-macos.sh`, `app/src-tauri/src/dev_bundle_tests.rs`.
 
 **Costly failure:** a test copy writes into, reads or acts for the owner's installed app.
 
@@ -206,7 +206,7 @@ app, whose path stays MCP (the architect pass's answer, recorded here).
 | 2 | It runs only when the signed-in address equals `HYPERME_TEST_ACCOUNT` and is not in `HYPERME_OWNER_ACCOUNTS`; it refuses when either is unset or empty | Rust tests: another address, an unset deny list, an empty deny list, each refused before any mailbox call |
 | 3 | `clean` moves only marked items to the test account's trash (Gmail empties it after 30 days) and deletes only marked events; it never revokes a grant ([mail theme](../themes/mail-calendar-connectors.md): a live check never revokes) | Rust test with a fake mailbox holding marked and unmarked items |
 | 4 | Its output is counts and yes or no only, never an id, subject or sender | Rust test on the output over planted words |
-| 5 | Its token is its own grant under `ai.hyperme.test-seeder`, on his Mac, or a GitHub secret on a scheduled or hand-started job on `master`, never on a pull request (decision 3); the example refuses the services `ai.hyperme.connector` and `ai.hyperme.connector.dev` | Rust test on the service constant and the refusal; workflow guard test: no `pull_request` trigger and a check of `github.ref` |
+| 5 | The seeder's token is its own grant under `ai.hyperme.test-seeder`, on his Mac, or a GitHub secret on a scheduled or hand-started job on `master`, never on a pull request (decision 3); the `seed` and `clean` subcommands refuse the services `ai.hyperme.connector` and `ai.hyperme.connector.dev`; the `check` subcommand (PR 2) reads only `ai.hyperme.connector.dev`, never `ai.hyperme.connector`, and never writes a refreshed token back into that item | one Rust test per subcommand on the service it may open; workflow guard test: no `pull_request` trigger and a check of `github.ref` |
 | 6 | The app's preset never gains `gmail.modify`, `gmail.send` or full mail scope | `registry.rs` (exists); the reviewer confirms no preset change |
 
 **PR 2, connector checks (Google now).** A real draft and a real event are created, read back
@@ -254,8 +254,10 @@ report) and its test; the steps-file tag format, which this thread owns, in `spe
 **What it does.** It reads the version's steps file (for 0.3.1,
 `docs/results/0-3-1-hands-on-steps.md`, being written by its own thread). Each step carries one
 tag: `[run: <check>]` (a test, e2e or live check that already proves it; the ledger reads its
-result), `[mac: <step>]` (run by the agent on the dev app on his Mac), or `[person: <code>]`
-with a code from spec 671 section 6 (P1 to P7, M), the closed list the ledger already uses.
+result), `[mac: <step>]` (run by the agent on the dev app on his Mac), `[m: <script>]` (a
+script run unattended on his Mac, spec 671's M), or `[person: <code>]` with a code P1 to P7 from
+spec 671 section 6, the closed list the ledger already uses. Only `[person]` steps may stand
+without a green result.
 `hands-on.sh plan` prints which steps run where and, for steps that dictate, the count of
 dictations and their estimated cost; `hands-on.sh start` starts the dev app and records the pid
 it started; the agent runs the `[mac]` steps on the dev app with the test account and the seeded
@@ -272,7 +274,7 @@ providers, which are paid: those steps run only on the owner's yes with the coun
 
 | AC | Criterion | Check |
 | --- | --- | --- |
-| 1 | `plan` refuses a steps file with a step that has no tag, or a `[person]` code outside spec 671 section 6 | `test-hands-on.sh` over a made-up steps file |
+| 1 | `plan` refuses a steps file with a step that has no tag, or a `[person]` code outside P1 to P7 (M is a `[m]` step, never a reason) | `test-hands-on.sh` over a made-up steps file |
 | 2 | `report` writes a table per step: verdict, where it ran, the commit, the evidence path; a step with no screenshot or no verdict is "not run", never passed | `test-hands-on.sh` with a made-up evidence folder |
 | 3 | `[run]` steps take their verdict from the ledger (T-2) for the same commit, not from the agent | `test-hands-on.sh` with a stubbed ledger |
 | 4 | `start` refuses `HYPERME_DEV_KEYS=1` while a process with the installed bundle's identifier runs, refuses any bundle whose identifier is not `org.hyperme.HyperMe.dev`, and stops only the pid it recorded | `test-hands-on.sh` with stubbed process listings and a stand-in bundle |
@@ -362,9 +364,9 @@ merge. `idle-compare.sh` runs dev-app builds on his Mac and is not one of AC-27'
 | --- | --- | --- |
 | 1 | The change that raised idle CPU is named: bisect between 763f3cc and `master` **on a hosted runner** (a hand-started workflow, three rounds a side, release builds started from the job's shell), numbers to `docs/results/`. No build older than T-1 runs on his Mac: those builds write his log folder (#843) and may hear his keys. If the runner's spread hides a difference of the size #839 shows (0.01% against 0.2 to 0.3%), the bisect runs on his Mac only on builds with T-1's log and key fixes applied to each point | the results file with the run links |
 | 2 | After the fix, idle CPU is under 0.05% and the footprint moves under 1 MB between two runs of the same build | `idle-compare.sh` on his Mac, three rounds a side |
-| 3 | `idle-compare.sh <before> <after>` runs two dev-app builds in turns, 600 s each, and is red when CPU or footprint is worse beyond the measured spread | `test-idle-compare.sh` with stand-in samples |
+| 3 | `idle-compare.sh <before> <after>` runs two dev-app builds in turns, 600 s each, and is red when CPU or footprint is worse beyond the measured spread; it refuses any bundle whose identifier is not `org.hyperme.HyperMe.dev`, and any build without T-1 | `test-idle-compare.sh` with stand-in samples and a stand-in bundle of each kind |
 | 4 | On a runner, three runs of the same rig build give a spread that is written down; if the spread is under 0.1% CPU, a runner job compares each pull request that touches `app/src-tauri/src` or `crates/hyperme-platform` with `master`; if not, the runner check is cut and the candidate check (AC-5) carries it alone | the results file of the three runs; the job, or a line in this plan saying it was cut |
-| 5 | Each release candidate is compared with the previous release on his Mac when he is away, before it reaches him | `version-gate.sh release` reads the result for that commit (R-5) |
+| 5 | Each release candidate is compared on his Mac, when he is away and before it reaches him, with a baseline that is a dev-app bundle (`bundle-macos.sh --dev`): the previous release's commit rebuilt with T-1's fixes applied, or, until a release contains T-1, `master` at T-1's merge. A published build never runs on his Mac | `version-gate.sh release` reads the result for that commit (R-5) |
 
 **Needs a person:** none; his Mac's time while he is away. **Cost:** about 40 minutes of his Mac
 per comparison; runner minutes about 35 per run if AC-4 keeps it. **Depends on:** T-1 (dev-app
@@ -431,7 +433,7 @@ parses no test report itself.
 
 | AC | Criterion | Check |
 | --- | --- | --- |
-| 1 | `version-gate.sh` answers R-1 to R-6 for a commit, one line each, and exits 1 on any red | `test-version-gate.sh` with a made-up steps file, ledger, nightly list and candidate record, one red case per question |
+| 1 | `version-gate.sh` answers R-1 to R-6 for a commit, one line each, and exits 1 on any red | `test-version-gate.sh` with a made-up steps file, ledger, nightly list and candidate record, one red case per question, and for R-1 a red case of an `[m]` or `[mac]` step with no green result |
 | 2 | The sittings ledger's "check added" column holds one or more exact test names in code spans; the existing rows are rewritten so; R-2 fails a row of the version whose test is absent from the tree or did not run green on the commit | the same test, with a row naming a test that does not exist and a row in prose |
 | 3 | `morning-report.sh` prints every nightly job's last run and age, the budget nightly's `--check`, and every open tracking issue; older than 36 hours is "late", older than 60 hours is red (R-3) | `test-morning-report.sh` with stubbed `gh` answers |
 | 4 | `mutants.yml` runs `cargo mutants --in-diff` for a pull request's diff on Linux and uploads the surviving mutants; it is not a merge check | one run on a past pull request linked in its own pull request |
@@ -462,7 +464,7 @@ Issues [#808](https://github.com/AndresHG/hyperme/issues/808) and
 | Hosted runner, every pull request | unit, engine, page, render, the look (T-5), end to end (T-6), the fake's shapes against the recorded live ones (T-3 AC-9), upgrade fixtures (T-8 AC-2) | free, clean, no owner data; the probe showed a binary started from the job's shell inherits the runner's grants ([results](../results/2026-12-09-rig-probe.md)) |
 | Hosted runner, nightly on `master` | the live job and soak (T-7), connector checks with the test account (T-3) | free; secrets only for scheduled or hand-started jobs on `master` (decision 3) |
 | Hosted runner, before a release and on matching changes | update test (T-8), release rehearsal (T-10), `mutants.yml` (T-12), the upgrade fixtures' making (T-8 AC-1) and the idle bisect (T-9 AC-1) | needs release assets, long runs, or builds that must never run on his Mac; free |
-| The owner's Mac, when he is away | the hands-on runner on the dev app (T-4), idle comparisons of builds that contain T-1 (T-9), the budget nightly (slice 2, already approved) | his Mac is the only one with his hardware and the dev app's own grants; synthetic input lands wherever the focus is and stops when he uses the Mac (lesson a), so only when the coordinator has written that he is away; steps that use the dictation key only while his HyperMe is closed (T-4 AC-4) |
+| The owner's Mac, when he is away | the hands-on runner on the dev app (T-4), idle comparisons of builds that contain T-1 (T-9), the budget nightly (slice 2, already approved; installed after T-1 merges) | his Mac is the only one with his hardware and the dev app's own grants; synthetic input lands wherever the focus is and stops when he uses the Mac (lesson a), so only when the coordinator has written that he is away; steps that use the dictation key only while his HyperMe is closed (T-4 AC-4) |
 | The owner's Mac, in his terminal | provider checks (T-3 PR 3) on his yes and cost | his keys stay in his keychain (default in section 6) |
 | A second macOS user on his Mac | nothing, by default | see below |
 | A virtual Mac | nothing, by default (decision 5: decided later) | see below |
@@ -507,7 +509,7 @@ signer or the updater.
 | [#836](https://github.com/AndresHG/hyperme/issues/836) item 2 | product wording and a Retry | the next product patch |
 | [#842](https://github.com/AndresHG/hyperme/issues/842) | a decision card, already built as its default; no thread | section 6, veto |
 | [#815](https://github.com/AndresHG/hyperme/issues/815) | a measurement, no code | the coordinator runs it (T-2 notes it) |
-| GitHub and Linear test accounts in the connector checks | the accounts do not exist yet; T-3 AC-9 leaves their entries ready | when the owner creates them (section 6) |
+| GitHub and Linear test accounts in the connector checks | the accounts do not exist yet; T-3 AC-11 leaves their entries ready | when the owner creates them (section 6) |
 | A real headset in any automated run | no runner has one; emulating Bluetooth is "not worth it" in the research | the owner's fifteen minutes (P1, P6) |
 | XCUITest for the whole app, an AI judge of screenshots as a gate, self-hosted Mac runners, paid VM services | "not worth it for one person" ([research](../research/2026-12-10-how-we-test.md)) | not planned |
 | Periodic paid provider calls | the owner's decision 4 | never, until he says otherwise |
@@ -583,7 +585,7 @@ secret is needed. Fault 9 is run on his Mac, while he is away, on dev-app builds
 
 - **AC-A1** Faults 2, 3, 4, 7, 11, 13, 16 and 20 (the owner's data, outside writes, isolation and
   false greens) are each caught: 8 of 8.
-- **AC-A2** At least 19 of the 21 are caught, each by the layer the table names or a lower one.
+- **AC-A2** All but at most two of the faults kept are caught (19 of 21; 18 of 20 if the mutation run and fault 19 are cut), each by the layer the table names or a lower one.
 - **AC-A3** No seeded fault leaves any check green that should have read it (a false pass), and no
   check goes red on the clean commit before the seeding.
 - **AC-A4** Every miss gets an issue and a check in this version, and the audit runs that fault
@@ -606,8 +608,12 @@ before it end; a thread that waits on another starts when that one merges.
 | then | the audit (section 7); then the version's own release candidate through `version-gate.sh` | proof before the feedback list |
 
 Outside threads this plan waits on: the dev app's first-run fix and the 0.3.1 steps file (both
-under way), slice 2's steps 3 and 5 (the coordinator), and the separate Google Cloud project of
-decision 2.
+under way), slice 2's steps 3 and 5 (the coordinator; step 5, the nightly on his Mac, after T-1
+merges), and the separate Google Cloud project of decision 2.
+
+T-4 is in wave 1 so it is written beside the pieces it uses; it merges after T-1, T-2 and T-3
+PR 1, so wave 1 has three writers on code and one on its own new files. T-9's fix and T-11 both
+may touch `runtime.rs`: T-9's fix goes first if both are ready, and T-11 rebases on it.
 
 ## Findings and answers
 
@@ -641,3 +647,13 @@ answers are in the sections above. A = architect, C = critic.
 | C follow-ups: fault 9's layer; T-3 crate coverage; T-3 cost unmeasured | fault 9 runs on his Mac (M); T-3 is an example of an existing crate; the cost is marked an unmeasured estimate |
 
 Questions the architect named for the owner are in section 6, item 3.
+
+**The clean-context review** (FIX FIRST, 4 findings and 5 follow-ups, on cc1e0d6), R = review:
+
+| Finding | Answer |
+| --- | --- |
+| R1: the idle baseline "the previous release" is a published build, older than T-1, on his Mac | T-9 AC-5: the baseline is a dev-app bundle of the previous release's commit with T-1's fixes, or `master` at T-1's merge; AC-3 refuses any other bundle and any build without T-1 |
+| R2: T-3 AC-5 refused `.dev` while PR 2's check uses it | AC-5 split by subcommand: `seed` and `clean` refuse both app services; `check` reads only `.dev` and never writes a token back; one test each |
+| R3: an M step passed R-1 as a "reason" | R-1 accepts only P1 to P7; M steps are `[m]` steps and need a green result, like `[mac]`; T-4 AC-1 and T-12 AC-1 hold it |
+| R4: two wrong references | T-3 AC-11 in section 5; `app/src-tauri/src/dev_bundle_tests.rs` in T-1 |
+| R follow-ups: the pull-request count; AC-A2 if the mutation run is cut; the budget nightly before T-1; T-9's fix and T-11 on `runtime.rs`; T-4 in wave 1 | about nineteen; AC-A2 restated; the nightly installed after T-1; T-9's fix first, T-11 rebases; one line in section 8 |
