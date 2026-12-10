@@ -770,6 +770,16 @@ def fresh(path, info):
         return False
 
 
+def committed(path):
+    """True when a file inside the repository is tracked by git and unchanged from HEAD."""
+    if not inside(path, REPO):
+        return False
+    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(REPO))
+    git = ["git", "-C", REPO]
+    tracked = subprocess.run(git + ["ls-files", "--error-unmatch", "--", rel], capture_output=True).returncode == 0
+    return tracked and subprocess.run(git + ["diff", "--quiet", "HEAD", "--", rel], capture_output=True).returncode == 0
+
+
 def record(run, sid, verdict, opts):
     info, steps, blocks, _ = open_run(run)
     st = step_of(steps, sid)
@@ -790,6 +800,9 @@ def record(run, sid, verdict, opts):
             die("evidence inside the repository is only a numbers file under docs/results/")
         if not fresh(evidence, info):
             die(f"{evidence} is older than the build under test: an [m] step counts only with a result written on this build")
+        if committed(evidence):
+            die(f"{evidence} is a file git has as committed: an [m] step counts only with a result written on this build "
+                "(checkout and rebase give committed files a new time)")
         evidence = os.path.realpath(evidence)
     append(run, "records.txt", [sid, verdict, reason, evidence, now_ms()])
     print(f"{sid} {verdict}" + (f" ({reason})" if reason != "-" else ""))

@@ -614,6 +614,23 @@ verdict "AC-4 a menu step while the installed app runs is not run" M-1 "not run 
 drop '^902	'
 sh "$ho" stop --run "$R8" > /dev/null
 
+# A numbers file git has as committed is never fresh evidence: checkout gives it a new time.
+G="$W/repo"
+mkdir -p "$G/scripts" "$G/docs/results"
+cp "$ho" "$G/scripts/hands-on.sh"
+echo "numbers of another commit" > "$G/docs/results/old-numbers.md"
+git -C "$G" init -q
+git -C "$G" add -A
+git -C "$G" -c user.name=t -c user.email=t@example.invalid commit -q -m made-up
+touch "$G/docs/results/old-numbers.md"
+sh "$G/scripts/hands-on.sh" start --run "$W/run9" --steps "$STEPS" --bundle "$DEV" --skip-paid > /dev/null
+code "AC-2 record refuses a committed numbers file as evidence" 2 sh "$G/scripts/hands-on.sh" record --run "$W/run9" K-1 passed --evidence "$G/docs/results/old-numbers.md"
+echo "numbers of this build" > "$G/docs/results/new-numbers.md"
+code "AC-2 record takes a numbers file written on this build" 0 sh "$G/scripts/hands-on.sh" record --run "$W/run9" K-1 passed --evidence "$G/docs/results/new-numbers.md"
+echo "changed" >> "$G/docs/results/old-numbers.md"
+code "AC-2 record takes a committed file changed on this build" 0 sh "$G/scripts/hands-on.sh" record --run "$W/run9" K-1 passed --evidence "$G/docs/results/old-numbers.md"
+sh "$G/scripts/hands-on.sh" stop --run "$W/run9" > /dev/null
+
 # ------------------------------------------------------------------ AC-11: reset
 
 INST="$HOME/Library/Application Support/HyperMe"
