@@ -129,8 +129,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `lint`, `macos`) and the app start's verdict (`app-start`, one case per check). Each folder's
   `commit` file names the merge commit the job tested, then the pull request's head; a report is
   read for either, and a page report naming the merge commit only when its folder names the head.
-  `sh scripts/rig-ledger.sh --from-ci <head> specs/<n>-<slug>` downloads the newest finished CI
-  run's reports of that commit into `target/rig-reports-ci/<sha>/` (emptied first) and judges
+  `sh scripts/rig-ledger.sh --from-ci <head> specs/<n>-<slug>` downloads the newest finished run of this repository's own
+  CI (not a fork's run of the same commit, nor another workflow) and its reports of that commit into `target/rig-reports-ci/<sha>/` (emptied first) and judges
   them with the same rules; `--steps … --from-ci <build>` does the same for the owner's list.
   A page report counts an image comparison only when it says it compared images
   (`config.metadata.snapshots: compared`, written by the page config): the Linux job passes

@@ -1002,26 +1002,34 @@ def from_ci(commit, root):
             print(f"rig-ledger: could not ask GitHub ({' '.join(args[:2])}): {err[0] if err else type(e).__name__}", file=sys.stderr)
             sys.exit(1)
 
-    try:
-        runs = json.loads(ask(["run", "list", "--commit", full, "--workflow", "ci.yml", "--limit", "50",
-                               "--json", "databaseId,status,conclusion,createdAt,event,attempt"]) or "[]")
-    except ValueError:
-        print("rig-ledger: GitHub's list of runs is not JSON", file=sys.stderr)
+    # The repository is named in every call, and only its own CI runs count: a fork's pull
+    # request can run CI on the same commit, and another workflow can share its name.
+    repo = ask(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        print(f"rig-ledger: GitHub named no repository for this checkout ('{repo}')", file=sys.stderr)
         sys.exit(1)
-    done = sorted((r for r in runs if r.get("status") == "completed"), key=lambda r: str(r.get("createdAt")))
+    try:
+        listed = json.loads(ask(["api", f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={full}&per_page=100"]) or "{}")
+        runs = [r for r in listed.get("workflow_runs", [])
+                if r.get("path") == ".github/workflows/ci.yml"
+                and str((r.get("head_repository") or {}).get("full_name") or "").lower() == repo.lower()]
+    except (ValueError, AttributeError):
+        print("rig-ledger: GitHub's list of runs is not what was expected", file=sys.stderr)
+        sys.exit(1)
+    done = sorted((r for r in runs if r.get("status") == "completed"), key=lambda r: str(r.get("created_at")))
     if not done:
         print(f"rig-ledger: no finished CI run of {short(full)} ({len(runs)} not finished)", file=sys.stderr)
         sys.exit(1)
     run = done[-1]
-    rid = str(run["databaseId"])
-    notes = [f"CI run {rid} ({run.get('event')}, attempt {run.get('attempt')}, {run.get('conclusion')}) "
+    rid = str(run["id"])
+    notes = [f"CI run {rid} ({run.get('event')}, attempt {run.get('run_attempt')}, {run.get('conclusion')}) "
              f"of {short(full)}, the newest finished of {len(runs)}"]
-    if any(str(r.get("createdAt")) > str(run.get("createdAt")) for r in runs if r.get("status") != "completed"):
+    if any(str(r.get("created_at")) > str(run.get("created_at")) for r in runs if r.get("status") != "completed"):
         notes.append("a newer CI run of this commit has not finished; its reports are not read")
     dest = os.path.join(root, "target", "rig-reports-ci", full)
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
-    listed = ask(["api", "--paginate", f"repos/{{owner}}/{{repo}}/actions/runs/{rid}/artifacts",
+    listed = ask(["api", "--paginate", f"repos/{repo}/actions/runs/{rid}/artifacts",
                   "--jq", ".artifacts[] | {name, expired}"])
     got = []
     for line in listed.splitlines():
@@ -1039,7 +1047,7 @@ def from_ci(commit, root):
         if a.get("expired"):
             notes.append(f"artifact '{name}' has expired (kept 14 days): its tests are not run")
             continue
-        ask(["run", "download", rid, "--name", name, "--dir", os.path.join(dest, runner)])
+        ask(["run", "download", rid, "--repo", repo, "--name", name, "--dir", os.path.join(dest, runner)])
         got.append(runner)
     notes.append(f"reports of {len(got)} runner(s): {', '.join(got) or 'none'}")
     # A pull request's jobs ran on its merge commit, which a clone rarely has: page tests and
