@@ -1326,7 +1326,7 @@ test('setup-names-wait-for-this-copy', async ({ page }) => {
 test('onboarding-permissions-lead-waits-for-this-copy', async ({ page }) => {
   await page.addInitScript(() => { window.__mockOverrides = { this_copy: () => new Promise(() => {}) }; });
   await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
-  await expect(page.locator('[data-step="permissions"] .perm').first()).toBeVisible();
+  await expect(page.locator('#im-state')).toBeVisible();
   await expect(page.locator('#host-note')).toHaveText('');
 });
 

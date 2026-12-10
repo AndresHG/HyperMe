@@ -1132,7 +1132,7 @@ const ASKING_CALLS: [(&str, AskingCall); 2] = [
     ("input-monitoring", permissions::request_input_monitoring),
 ];
 
-fn asking_call(page: &str) -> Option<fn() -> bool> {
+fn asking_call(page: &str) -> Option<AskingCall> {
     ASKING_CALLS
         .iter()
         .find(|(name, _)| *name == page)
@@ -1145,7 +1145,7 @@ fn asking_call(page: &str) -> Option<fn() -> bool> {
 /// page and found no "HyperMe Dev" row. The call is about the calling process only, so the
 /// installed app's row is never touched. The installed app and a test copy by its place open the
 /// page only, as before.
-fn permission_page(page: &str, ask: impl FnOnce(fn() -> bool)) -> Result<&'static str, String> {
+fn permission_page(page: &str, ask: impl FnOnce(AskingCall)) -> Result<&'static str, String> {
     let url = permissions::settings_url(page)
         .ok_or_else(|| format!("{page} is not something Settings opens"))?;
     if crate::install::running_kind() == crate::install::Kind::DevApp
@@ -1163,7 +1163,7 @@ fn permission_page(page: &str, ask: impl FnOnce(fn() -> bool)) -> Result<&'stati
 fn open_target(
     what: &str,
     config: impl FnOnce() -> PathBuf,
-    ask: impl FnOnce(fn() -> bool),
+    ask: impl FnOnce(AskingCall),
 ) -> Result<Option<String>, String> {
     if what == "config" {
         return Ok(Some(config().display().to_string()));
@@ -1176,7 +1176,7 @@ fn open_target(
 }
 
 /// Runs one of macOS's asking calls. Its answer is not needed: the pages poll the checks.
-fn run_asking_call(call: fn() -> bool) {
+fn run_asking_call(call: AskingCall) {
     let _ = call();
 }
 
@@ -1439,7 +1439,7 @@ mod tests {
     use serde_json::json;
 
     /// The asking call `ask` was given, by name, or `None`.
-    fn asked(call: Option<fn() -> bool>) -> Option<&'static str> {
+    fn asked(call: Option<AskingCall>) -> Option<&'static str> {
         call.map(|call| {
             ASKING_CALLS
                 .iter()
