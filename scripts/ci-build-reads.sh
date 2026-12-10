@@ -24,7 +24,7 @@ root=$(cd "$here/.." && pwd -P)
 target=$(cd "$target" && pwd -P)
 
 reads=$(mktemp)
-trap 'rm -f "$reads" "$reads.bad" "$reads.all" "$reads.real"' EXIT
+trap 'rm -f "$reads" "$reads.bad" "$reads.all" "$reads.real" "$reads.index"' EXIT
 
 # Every dependency of every rule, one a line: drop the rule's target, undo `\ ` escapes.
 # shellcheck disable=SC2016  # the dollar signs are Perl's
@@ -42,30 +42,41 @@ if [ "$rules" -eq 0 ]; then
   exit 1
 fi
 
-# Each file twice: as written (absolute, `.` and `..` folded, links not followed) and as its real
-# path (links followed). A file is documentation if either is: a link under docs/ to a code file
-# could otherwise be repointed by a documentation-only change (the verifier of PR 802). A relative
-# path is from here. rustc lists only files that existed and writes this workspace's own
-# relative to it, so a relative path that names nothing means the check runs in the wrong
-# folder: it fails, rather than passing on files it cannot see. An absolute one that names
-# nothing (a generated file since removed) is skipped.
+# Each file as its real path: a relative one is from here, and `..` and links resolved. A link
+# at a documentation path fails on its own (below), so where a path leads is all that is left
+# to judge. rustc lists only files that existed and writes this workspace's own relative to it,
+# so a relative path that names nothing means the check runs in the wrong folder: it fails,
+# rather than passing on files it cannot see. An absolute one that names nothing (a generated
+# file since removed) is skipped.
 # shellcheck disable=SC2016  # the dollar signs are Perl's
-if ! perl -MCwd=realpath,getcwd -ne '
+if ! perl -MCwd=realpath -ne '
   chomp; next if $_ eq "";
   my $p = realpath($_);
-  if (defined $p && -f $p) {
-    my @out;
-    for (split m{/}, (m{^/} ? $_ : getcwd() . "/$_")) {
-      next if $_ eq "" || $_ eq ".";
-      if ($_ eq "..") { pop @out } else { push @out, $_ }
-    }
-    print "/" . join("/", @out) . "\n$p\n";
-  }
+  if (defined $p && -f $p) { print "$p\n" }
   elsif (!m{^/}) { print STDERR "ci-build-reads: $_ names nothing from here; run this where cargo ran\n"; $bad = 1 }
   END { exit $bad }' "$reads" > "$reads.all"; then
   exit 1
 fi
 sort -u "$reads.all" > "$reads.real"
+
+# Links git keeps at a documentation path. A build can read through one (directly, in a chain
+# of links, through a linked folder), where the real path does not name it, and a
+# documentation-only change could repoint it. Git keeps no folders, so a link is the only way a
+# documentation path can stand for something else: any one fails, read or not (the reviewer of
+# PR 802). None exists today.
+if ! git -C "$root" ls-files -s -z > "$reads.index"; then
+  echo "ci-build-reads: cannot list the links in $root; the check fails rather than miss one" >&2
+  exit 1
+fi
+# shellcheck disable=SC2016  # the dollar signs are Perl's
+perl -0 -ne 'chomp; print "$1\n" if /^120000 \S+ \d+\t(.*)$/s' "$reads.index" |
+  while IFS= read -r link; do
+    if [ "$(printf '%s\n' "$link" | sh "$here/ci-docs-only.sh")" != true ]; then
+      echo "ci-build-reads: a link at $link, which scripts/ci-docs-only.sh treats as documentation; documentation must be plain files" >&2
+      echo bad
+    fi
+  done > "$reads.bad"
+
 while IFS= read -r path; do
   case "$path" in
     "$target"/*) continue ;;
@@ -76,7 +87,7 @@ while IFS= read -r path; do
     echo "ci-build-reads: the build read $relative, which scripts/ci-docs-only.sh treats as documentation" >&2
     echo bad
   fi
-done < "$reads.real" > "$reads.bad"
+done < "$reads.real" >> "$reads.bad"
 bad=0
 [ ! -s "$reads.bad" ] || bad=1
 seen=$(grep -c "^$root/" "$reads.real" || true)

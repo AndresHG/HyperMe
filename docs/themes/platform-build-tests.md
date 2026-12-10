@@ -125,6 +125,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
   image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
   request that touches the package; a pull request that skipped the job does not see it.
+  Pull requests restore the Mac caches `master` saves, and `master` now runs its Mac jobs less
+  often, so a pull request may start from an older Mac cache and build more. The Rust Mac job's
+  time before the change is in `docs/results/2026-12-10-ci-mac-times.md`; compare against it
+  after a few days of merges ([#815](https://github.com/AndresHG/hyperme/issues/815)).
   The documentation-only guard fails safe: every `include!`, `include_str`, `include_bytes`
   and `path` attribute must be one plain shape (a plain string, no escape, no line break) or the
   guard fails, and every `.rs` file is code wherever it sits

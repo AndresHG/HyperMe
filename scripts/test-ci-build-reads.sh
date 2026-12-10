@@ -84,21 +84,20 @@ if out=$(cd "$root" && sh "$here/ci-build-reads.sh" "$work/target" "$work/start"
   failures=$((failures + 1))
 fi
 
-# Links (the verifier of PR 802): a file is documentation if it is, as written or where it
-# leads. A link under docs/ to a code file would otherwise pass, and a later documentation-only
-# change could repoint it. These cases run in a small made-up repository.
+# Links (the verifier and the reviewer of PR 802): a link at a documentation path can be
+# repointed by a documentation-only change, so any link git keeps at such a path fails, read or
+# not, and a file is documentation if it is as written or where it leads. Each case runs in a
+# small made-up repository of its own, with its links made by <setup>.
 fake="$work/repo"
-mkdir -p "$fake/scripts" "$fake/docs" "$fake/crates/x/src"
-cp "$here/ci-build-reads.sh" "$here/ci-docs-only.sh" "$fake/scripts/"
-: > "$fake/crates/x/src/lib.rs"
-echo code > "$fake/crates/x/src/data.txt"
-echo doc > "$fake/docs/real.md"
-ln -s ../crates/x/src/data.txt "$fake/docs/link.md"
-ln -s ../../../docs/real.md "$fake/crates/x/src/doc_link.txt"
-ln -s data.txt "$fake/crates/x/src/code_link.txt"
-# linked <name> <expected exit> <words expected, or nothing> <dependencies>
+# linked <name> <expected exit> <words expected, or nothing> <dependencies> <setup>
 linked() {
-  rm -rf "$fake/target" && mkdir -p "$fake/target/debug/deps"
+  rm -rf "$fake"
+  mkdir -p "$fake/scripts" "$fake/docs" "$fake/crates/x/src" "$fake/target/debug/deps"
+  cp "$here/ci-build-reads.sh" "$here/ci-docs-only.sh" "$fake/scripts/"
+  : > "$fake/crates/x/src/lib.rs"
+  echo code > "$fake/crates/x/src/data.txt"
+  echo doc > "$fake/docs/real.md"
+  (cd "$fake" && git init -q && eval "$5" && { git add -A 2> /dev/null || :; })
   printf '%s\n' "$fake/target/debug/deps/x.d: $4" > "$fake/target/debug/deps/x.d"
   got=0
   out=$(cd "$fake" && sh scripts/ci-build-reads.sh target "$work/start" 2>&1) || got=$?
@@ -111,13 +110,28 @@ linked() {
   fi
 }
 linked "a link under docs/ to a code file, read by the build, fails (711, verifier)" 1 \
-  "the build read docs/link.md" "crates/x/src/lib.rs docs/link.md"
+  "docs/link.md" "crates/x/src/lib.rs docs/link.md" \
+  "ln -s ../crates/x/src/data.txt docs/link.md"
 linked "the same link reached through .. fails (711, verifier)" 1 \
-  "the build read docs/link.md" "crates/x/src/../../../docs/link.md crates/x/src/lib.rs"
+  "docs/link.md" "crates/x/src/../../../docs/link.md crates/x/src/lib.rs" \
+  "ln -s ../crates/x/src/data.txt docs/link.md"
+linked "a link under docs/ midway in a chain of file links fails (711, review 7)" 1 \
+  "a link at docs/hop.txt" "crates/x/src/lib.rs crates/x/src/inc.txt" \
+  "ln -s ../crates/x/src/data.txt docs/hop.txt && ln -s ../../../docs/hop.txt crates/x/src/inc.txt"
+linked "a linked folder under docs/ midway fails (711, review 7)" 1 \
+  "a link at docs/d" "crates/x/src/lib.rs crates/l/data.txt" \
+  "ln -s ../crates/x/src docs/d && ln -s ../docs/d crates/l"
+linked "a link under docs/ the build did not read still fails (711, review 7)" 1 \
+  "a link at docs/link.md" "crates/x/src/lib.rs" \
+  "ln -s ../crates/x/src/data.txt docs/link.md"
 linked "a link in code to a document fails (711, verifier)" 1 \
-  "the build read docs/real.md" "crates/x/src/lib.rs crates/x/src/doc_link.txt"
-linked "a link in code to code passes (711, verifier)" 0 "" \
-  "crates/x/src/lib.rs crates/x/src/code_link.txt"
+  "the build read docs/real.md" "crates/x/src/lib.rs crates/x/src/doc_link.txt" \
+  "ln -s ../../../docs/real.md crates/x/src/doc_link.txt"
+linked "a link in code to code passes (711, verifier)" 0 \
+  "2 files of the repository" "crates/x/src/lib.rs crates/x/src/code_link.txt" \
+  "ln -s data.txt crates/x/src/code_link.txt"
+linked "a folder that is not a git repository fails: its links cannot be listed (711, review 7)" 1 \
+  "cannot list" "crates/x/src/lib.rs" "rm -rf .git"
 
 # The wiring: both Rust jobs mark the start before the cache is restored, and run the check as
 # their last step, so every compile of the job is seen; the Mac job checks spikes/flowbench too.
