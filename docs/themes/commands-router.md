@@ -58,6 +58,15 @@ Not here: the tools a command calls on a connector
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse
   ([#596](https://github.com/AndresHG/hyperme/issues/596)).
+- A card answer's stream acts only on its own card: it keeps the `pill::CardAt` its last show took
+  and acts on the panel only through the `chats::AnswerPanel` gates (update while it holds the
+  slot, note and close while its card is still on screen), never with a bare generation. Closing
+  or replacing the answer card stops only an answer that streams into the card, never one the Chat
+  page took the slot for. A Done card refused keeps its turn as cancelled. Cards and hides are
+  painted to the page only if no later show or hide has painted (`pill::paint_in_order`). With
+  Keep chats off a card closing takes its thread only when every turn in it a card made, the page
+  asks in it nothing and no other card of it shows (`chats::card_thread_gone`)
+  ([#707](https://github.com/AndresHG/hyperme/issues/707)).
 
 ## Open questions
 
@@ -69,6 +78,9 @@ Not here: the tools a command calls on a connector
   (the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, by button: "Aprobar la lista (Recomendado)"). Fixed in
   [#763](https://github.com/AndresHG/hyperme/pull/763); the card's wording is default and veto
   ([#759](https://github.com/AndresHG/hyperme/issues/759)).
+- Switching Keep chats off deletes every chat but the last one asked in, even one an answer card
+  shows: default and veto, the code left as it is
+  ([#813](https://github.com/AndresHG/hyperme/issues/813)).
 - Proper nouns such as "Linear" and "Hyper" are still misheard
   ([dictation-speech.md](dictation-speech.md)): on the owner's feedback list, not to be built
   until he triggers it.
