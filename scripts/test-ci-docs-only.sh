@@ -81,7 +81,8 @@ resolve() {
     case "$rest" in */*) rest=${rest#*/} ;; *) rest= ;; esac
     case "$part" in
       "" | .) ;;
-      ..) case "$out" in */*) out=${out%/*} ;; *) out= ;; esac ;;
+      # Above the root, `..` stays, so the caller can refuse the path (issue 711).
+      ..) case "$out" in "" | .. | ../*) out=${out:+$out/}.. ;; */*) out=${out%/*} ;; *) out= ;; esac ;;
       *) out=${out:+$out/}$part ;;
     esac
   done
@@ -95,8 +96,8 @@ resolve() {
 #   file<TAB>unreadable<TAB>text       anything else
 #
 # It fails safe (issue 711). A broad search finds every `include!`, `include_str` and
-# `include_bytes` (with or without `!`, any spacing, any bracket; a `use` that renames one too)
-# and every `path` attribute, `cfg_attr` included. Each must be the narrow shape: the macro, `!`,
+# `include_bytes` (with or without `!`, any spacing or comment before `!`, any bracket; a `use`
+# that names or renames one too) and every `path` attribute, `cfg_attr` included. Each must be the narrow shape: the macro, `!`,
 # a bracket, a plain string, the closing bracket (spaces allowed between them); or
 # `#[path = "plain"]`. A plain string has no `\` and no line break, which could change where it
 # points (issue 711, AC-2). Anything else is unreadable and fails, rather than this check
@@ -106,7 +107,7 @@ rust_uses() {
   # shellcheck disable=SC2016  # the dollar signs are Perl's
   xargs -0 perl -0777 -ne '
     my $plain = qr/"([^"\\\n]*)"/;
-    while (/\binclude(?:_str|_bytes)?\b(?=\s*!)|\binclude_(?:str|bytes)\b|#\s*!?\s*\[\s*(?:path\b|cfg_attr\b[^\]]*\bpath\b)/g) {
+    while (/\binclude(?:_str|_bytes)?\b(?=(?:\s|\/\*.*?\*\/|\/\/[^\n]*\n)*!)|\binclude_(?:str|bytes)\b|(?:::|[{,])\s*include\b|#\s*!?\s*\[\s*(?:path\b|cfg_attr\b(?:[^\]"]|"[^"]*")*?\bpath\b)/gs) {
       my $at = $-[0];
       pos = $at;
       if (/\G(include(?:_str|_bytes)?)\s*!\s*[(\[{]\s*$plain\s*[)\]}]/) {
@@ -125,8 +126,12 @@ rust_uses() {
 
 # include_problems: the same input; prints one line for each use that is unreadable or that
 # compiles in a file scripts/ci-docs-only.sh reads as documentation. Nothing printed is a pass.
-# A `#[path]` must name a `.rs` file, which the rule reads as code wherever it is: its folder
-# changes inside an inline `mod {}` block, which a text search cannot follow.
+# A `#[path]` or `include!` must name a `.rs` file, which the rule reads as code wherever it is
+# and which this check reads in turn: a `#[path]` folder changes inside an inline `mod {}` block,
+# which a text search cannot follow. An `include_str!` or `include_bytes!` path must be a file in
+# the repository, found from the source file's folder: rustc resolves a path in a macro from
+# where the macro is called, so a path read from the wrong folder almost always names nothing.
+# A path above the repository, or an absolute one, is refused.
 include_problems() {
   tab=$(printf '\t')
   rust_uses | while IFS="$tab" read -r source how kind relative; do
@@ -134,15 +139,24 @@ include_problems() {
       echo "not a plain string: $source: $kind${relative:+ $relative}"
       continue
     fi
-    case "$kind" in
-      path)
-        case "$relative" in
-          *.rs) ;;
-          *) echo "not a plain string: $source: #[path] names $relative, not a .rs file" ;;
-        esac
+    case "$kind $relative" in
+      "path "*.rs) continue ;;
+      "include "*.rs) ;;
+      path* | "include "*)
+        echo "not a plain string: $source: $kind names $relative, not a .rs file"
         continue ;;
     esac
+    case "$relative" in
+      /*) echo "not a plain string: $source: $kind names an absolute path, $relative"; continue ;;
+    esac
     path=$(resolve "$(dirname "$source")" "$relative")
+    case "$path" in
+      .. | ../*) echo "not a plain string: $source: $kind climbs above the repository: $relative"; continue ;;
+    esac
+    if [ ! -f "$path" ]; then
+      echo "not in the repository: $source: $kind names $relative, which is not a file at $path"
+      continue
+    fi
     if [ "$(printf '%s\n' "$path" | sh "$classify")" != true ]; then
       echo "documentation compiled in: $source compiles in $path"
     fi
@@ -173,6 +187,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 mkdir -p "$work/crates/x/src"
+# The files the cases point at exist, as an include's target must (issue 711).
+for f in crates/y/src/page.svelte crates/y/src/a_component_with_a_long_name.svelte \
+  crates/y/fixtures/long_name.bin crates/y/a.toml crates/y/src/generated.rs docs/PRD.md \
+  docs/config-rollback.md docs/generated.txt docs/snippets/example.rs README.md \
+  specs/27-voice-commands/spec.md specs/x/table.txt; do
+  mkdir -p "$work/$(dirname "$f")"
+  : > "$work/$f"
+done
 # guard <name> <words expected in the problem, or nothing for a pass> <Rust source>
 guard() {
   printf '%s\n' "$3" > "$work/crates/x/src/case.rs"
@@ -246,11 +268,11 @@ guard "a line break inside the string (711, AC-2)" "not a plain string: crates/x
 PRD.md");'
 guard "an escaped quote (711, AC-2)" "not a plain string" 'const A: &str = include_str!("../../y/a\"b.txt");'
 # Issue 711, AC-3: include! is resolved like include_str!; #[path] must name Rust.
-guard "include! at a document (711, AC-3)" "documentation compiled in: crates/x/src/case.rs compiles in docs/generated.txt" 'include!("../../../docs/generated.txt");'
+guard "include! at a document (711, AC-3)" "not a plain string: crates/x/src/case.rs: include names ../../../docs/generated.txt, not a .rs file" 'include!("../../../docs/generated.txt");'
 guard "include! at Rust under docs (711, AC-3)" "" 'include!("../../../docs/snippets/example.rs");'
 guard "include! at code (711, AC-3)" "" 'include!("../../y/src/generated.rs");'
 guard "include! of generated code, unreadable (711, AC-3)" "not a plain string" 'include!(concat!(env!("OUT_DIR"), "/x.rs"));'
-guard "include! with a space (711, AC-3)" "documentation compiled in" 'include! ("../../../specs/x/table.txt");'
+guard "include! with a space, not Rust (711, AC-3)" "not a .rs file" 'include! ("../../../specs/x/table.txt");'
 guard "#[path] at Rust under docs (711, AC-3)" "" '#[path = "../../../docs/snippets/example.rs"]
 mod example;'
 guard "#[path] at Rust in the crate (711, AC-3)" "" '#[path = "unix/mod.rs"] mod imp;'
@@ -259,12 +281,28 @@ mod example;'
 guard "#[path] in cfg_attr (711, AC-3)" "not a plain string" '#[cfg_attr(unix, path = "../../../docs/snippets/example.rs")]
 mod example;'
 guard "#[path] with an escape (711, AC-3)" "not a plain string" '#[path = "..\x2f../docs/m.rs"] mod m;'
+# Review of 711: a bare `include`, renamed or with a comment before `!`.
+guard "a renamed bare include (711, review)" "not a plain string" 'use std::include as inc;
+inc!("../../../docs/generated.txt");'
+guard "a bare include named by its path (711, review)" "not a plain string" 'use std::include;'
+guard "a bare include in braces (711, review)" "not a plain string" 'use core::{include as inc};'
+guard "a block comment before the bang (711, review)" "not a plain string" 'include /* x */ !("../../../docs/snippets/example.rs");'
+guard "a line comment before the bang (711, review)" "not a plain string" 'include // x
+!("../../../docs/snippets/example.rs");'
+guard "cfg_attr with a bracket in a string (711, review)" "not a plain string" '#[cfg_attr(feature = "a]", path = "../../../docs/m.rs")] mod m;'
+# Review of 711: a path read from the wrong folder, above the root or absolute.
+guard "a path to nothing (711, review)" "not in the repository: crates/x/src/case.rs: include_str names ../docs/PRD.md" 'const A: &str = include_str!("../docs/PRD.md");'
+guard "a path above the repository (711, review)" "climbs above the repository" 'const A: &str = include_str!("../../../../HyperMe/docs/PRD.md");'
+guard "an absolute path (711, review)" "an absolute path" 'const A: &[u8] = include_bytes!("/etc/hosts");'
+guard "include! of a missing Rust file (711, review)" "not in the repository" 'include!("../../y/src/missing.rs");'
 
 # The resolver itself.
 [ "$(resolve crates/hyperme-core/tests ../../../docs/config-rollback.md)" = docs/config-rollback.md ] \
   || { echo "FAIL: resolve does not climb folders" >&2; failures=$((failures + 1)); }
 [ "$(resolve app/src-tauri/src ./x/../y.md)" = app/src-tauri/src/y.md ] \
   || { echo "FAIL: resolve does not handle . and .." >&2; failures=$((failures + 1)); }
+[ "$(resolve crates/x ../../../a/b.md)" = ../a/b.md ] \
+  || { echo "FAIL: resolve hides a climb above the root" >&2; failures=$((failures + 1)); }
 
 # Issue 732, AC-1: a documentation-only pull request skips the Rust jobs, where the quarantine
 # list is checked, so the plan checks it for such a pull request: an expired entry turns the
