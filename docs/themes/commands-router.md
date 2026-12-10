@@ -79,8 +79,8 @@ Not here: the tools a command calls on a connector
 - A ticket whose words name a tracker that cannot take it ("in Linear" with Linear not connected,
   signed out or with tickets off) says so on a card and saves nothing; it never falls through to
   a to-do or to another tracker. For that the router is offered `create_ticket`, with no tracker
-  ready, when the words name a tracker or say a ticket word, and the plan refuses before anything
-  else. With none named and none connected the card says "No
+  ready, when the words say a ticket word (a tracker is only ever named beside one, "a ticket in
+  Linear"), and the plan refuses before anything else. With none named and none connected the card says "No
   tracker is connected" / "Connect GitHub or Linear in Settings → Connectors"
   ([#869](https://github.com/AndresHG/hyperme/issues/869) amends 748's AC-4, which had the router
   decide among the other rows: the to-do of the whole sentence). Ticket words beside another

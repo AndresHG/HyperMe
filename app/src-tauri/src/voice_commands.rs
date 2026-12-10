@@ -1173,8 +1173,8 @@ fn ready_connectors(
 }
 
 /// The tools offered to the router for `words` (R-27, spec 232 R-24): tickets on the accounts
-/// in `ready` (or, with none ready, to be refused on a card when the words name a tracker or say
-/// a ticket word: #748, #869), the mail tools (spec 381; a
+/// in `ready` (or, with none ready, to be refused on a card when the words say a ticket word:
+/// #748, #869), the mail tools (spec 381; a
 /// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
 /// events; those switched off in Settings never.
 fn command_tools(
@@ -1191,7 +1191,6 @@ fn command_tools(
                 connectors,
                 &config.connectors,
                 ready,
-                words,
                 &table.rows_said(words),
             )
             .with_events(connectors, &config.connectors),

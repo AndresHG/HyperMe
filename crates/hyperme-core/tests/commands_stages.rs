@@ -762,7 +762,6 @@ mod tracker_not_ready {
                 &registry,
                 &config.connectors,
                 &ready,
-                words,
                 &table.rows_said(words),
             ),
             table: table.clone(),

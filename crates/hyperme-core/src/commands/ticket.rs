@@ -550,20 +550,19 @@ pub fn plan_said(
 pub const TICKET_ROW: &str = "ticket";
 
 impl ToolRegistry {
-    /// [`ToolRegistry::with_tickets`] for a command said as `words`, whose keywords name the
-    /// rows `rows_said` (#748): with no tracker account ready, `create_ticket` is offered anyway
-    /// when a tracker is named in the words, when one is set up in `all` with its sign-in gone,
-    /// or when the words say a ticket word (#869), so the router reads ticket words as a ticket
-    /// and its plan says why none can be made, rather than the words ending as a to-do. Words
-    /// that also name another row ("add a ticket for …", "remind me about the issue with …")
-    /// go to the classifier, as they do with a tracker connected; words with no ticket word are
-    /// not offered it. Never sends anything: [`plan_said`] refuses it.
+    /// [`ToolRegistry::with_tickets`] for a command whose keywords name the rows `rows_said`
+    /// (#748): with no tracker account ready, `create_ticket` is offered anyway when one is set
+    /// up in `all` with its sign-in gone, or when the words say a ticket word (#869; a tracker
+    /// named, "a ticket in Linear", always comes with one), so the router reads ticket words as
+    /// a ticket and its plan says why none can be made, rather than the words ending as a to-do.
+    /// Words that also name another row ("add a ticket for …", "remind me about the issue with
+    /// …") go to the classifier, as they do with a tracker connected; words with no ticket word
+    /// are not offered it. Never sends anything: [`plan_said`] refuses it.
     pub fn with_tickets_said(
         self,
         registry: &Registry,
         all: &Connectors,
         ready: &Connectors,
-        words: &str,
         rows_said: &[&str],
     ) -> ToolRegistry {
         if !trackers(registry, ready).is_empty() {
@@ -572,10 +571,10 @@ impl ToolRegistry {
         if !trackers(registry, all).is_empty() {
             return self.with_tickets(registry, all);
         }
-        // Offered when a tracker is named (#748) or a ticket word is said (#869), so the words
-        // are refused on a card ("… is not connected", "No tracker is connected") and never
-        // become a to-do of the whole sentence without the router weighing the ticket row.
-        if trackers_said(registry, words, false).is_empty() && !rows_said.contains(&TICKET_ROW) {
+        // Offered when a ticket word is said (#748, #869), so the words are refused on a card
+        // ("… is not connected", "No tracker is connected") and never become a to-do of the
+        // whole sentence without the router weighing the ticket row.
+        if !rows_said.contains(&TICKET_ROW) {
             return self;
         }
         self.with_built_in_outside(
