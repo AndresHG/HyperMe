@@ -124,3 +124,4 @@ Average idle CPU of all processes: **$cpu_avg%**. AC-19: under 100 MB and under 
 printf '%s' "$report"
 [ -n "$out" ] && printf '%s' "$report" > "$out"
 exit 0
+# Throwaway change for issue 708: a code change outside the Swift package.
