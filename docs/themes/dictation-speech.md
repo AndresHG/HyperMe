@@ -98,7 +98,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [#636](https://github.com/AndresHG/hyperme/issues/636)). An answer a content filter stopped on
   stage 3's required call is an invalid answer, refused after one retry and never handed to the
   fallback; elsewhere it fails naming the provider and model (R-1d). A command's network error
-  says "the commands host", as the failure card did in 0.2. Removing `[models.commands]` stops
+  says "could not reach the commands host". 0.2.0 and 0.3.0 said "the tasks host"; the coordinator
+  decided the change of words on 10 December 2026 as a default, open to the owner's veto, because
+  it names what failed. Removing `[models.commands]` stops
   at the first blank line or commented header after its last setting.
 - A paid run on the owner's key needs his yes
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
