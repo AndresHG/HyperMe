@@ -922,13 +922,16 @@ fn reads_without_writing_beside_a_writer() {
     drop(writer);
 }
 
-/// A report read while the app writes in a loop neither blocks the writer nor fails it, and the
-/// report itself reads (exit 0, 1 or 3, never 2). The writer waits for a lock as the app's does
-/// (2 s, `trace_store::connect`), and no write may take 500 ms: a lock the report held for longer
-/// than a moment would show. A reader with a writable `-shm` takes the write lock for
-/// microseconds when it catches the shared index's header mid-update (SQLite's `walIndexReadHdr`);
-/// this one opens the `-shm` read-only and never does, and a read of it that catches the header
-/// mid-update is made again (`budgets::read_store`).
+/// A report read while the app writes in a loop neither fails the writer nor stalls it, and the
+/// report itself reads (exit 0, 1 or 3, never 2). The writer commits every 2 ms, hundreds of
+/// times a second (the app writes a few rows per dictation), and waits for a lock as the app's
+/// does (2 s, `trace_store::connect`). No write may take 1.5 s, which stays inside that wait: a
+/// lock the report held for longer than a moment would show. (Writes of 500 to 900 ms were seen
+/// under a full parallel test run, before and after the `-shm` was made read-only.) When a
+/// reader finds the index's header mid-update it takes the write slot for a moment, exclusive
+/// with a writable `-shm` and shared with a read-only one (SQLite's `walIndexReadHdr`); either
+/// way the writer waits microseconds. A read-only `-shm` cannot repair the header, so that read
+/// fails and is made again (`budgets::read_store`).
 #[test]
 fn a_report_while_the_app_writes() {
     let dir = temp_dir("while-writing");
@@ -963,6 +966,7 @@ fn a_report_while_the_app_writes() {
                     Err(e) => failures.push(e.to_string()),
                 }
                 slowest = slowest.max(started.elapsed());
+                std::thread::sleep(Duration::from_millis(2));
             }
             (writes, slowest, failures)
         })
@@ -980,7 +984,7 @@ fn a_report_while_the_app_writes() {
     assert!(failures.is_empty(), "the writer failed: {failures:?}");
     assert!(writes > 10, "only {writes} writes");
     assert!(
-        slowest < Duration::from_millis(500),
+        slowest < Duration::from_millis(1500),
         "a write took {slowest:?}"
     );
 }
@@ -1296,14 +1300,21 @@ fn no_read_mark_is_could_not_read() {
     let mut writer = OtherWriter::start(&dir);
     writer.write(1, 25);
     let shm = PathBuf::from(format!("{}-shm", path.display()));
-    let mut index = std::fs::read(&shm).unwrap();
-    // Read marks 1 to 4, at bytes 104 to 119 of the WAL index (sqlite.org/walformat.html, 2.1).
-    index[104..120].fill(0xff);
-    std::fs::write(&shm, &index).unwrap();
+    // Read marks 1 to 4, at bytes 104 to 119 of the WAL index (sqlite.org/walformat.html, 2.1),
+    // written in place: the idle writer has the file mapped, so it is not truncated.
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = std::fs::OpenOptions::new().write(true).open(&shm).unwrap();
+        file.seek(SeekFrom::Start(104)).unwrap();
+        file.write_all(&[0xff; 16]).unwrap();
+    }
     let before = three_files(&path);
     let (out, json) = report(&path, &[]);
     assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
     assert_eq!(json["verdict"], "could_not_read");
+    // SQLite's own reason, SQLITE_READONLY_CANTINIT: a read-only `-shm` could not set a mark.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("readonly database"), "{stderr}");
     assert_unchanged(&before, &path, "a report with no read mark");
     drop(writer);
 }

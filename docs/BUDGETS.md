@@ -40,10 +40,12 @@ hyperme-quality budgets --check latest.json
     the store nor the WAL is written. It also opens the `-shm` read-only (`readonly_shm=1`, the
     coordinator's decision on PR 837), so it writes nothing there either: no read mark, no repair
     of a header caught mid-update, and no rebuild after a crash, when it reads the WAL into its
-    own memory instead. Its cost: a read that finds no read mark it can use, or a header caught
-    mid-update, fails. Such a read is made again up to five times, 50 ms apart, the same way and
-    never in a mode that writes; if it still fails the report says it could not read (exit 2,
-    red). `readonly_shm` is not in sqlite.org/uri.html's list: it is a URI option of SQLite's Unix
+    own memory instead. It still takes locks there as every reader does, among them a shared
+    lock on the write slot for a moment when it finds the header mid-update. Its cost: a read
+    that finds no read mark it can use fails, and so does one that finds the header mid-update
+    after the writer has let go. Each read is one read transaction; a failed one is made again
+    up to ten times, 20 ms more apart each time, read-only every time; if it still fails the
+    report says it could not read (exit 2, red). `readonly_shm` is not in sqlite.org/uri.html's list: it is a URI option of SQLite's Unix
     VFS, read in `os_unix.c` (`unixOpenSharedMemory`) and in the WAL code of `sqlite3.c`
     (`walIndexReadHdr`, `walTryBeginRead`) of the bundled SQLite 3.54.1 (`libsqlite3-sys`
     0.40.0). `a_report_beside_another_process_changes_no_file`, with the app's writer in another

@@ -81,17 +81,18 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   writer or retention). With the app running it reads the WAL under the usual shared locks; with
   no `-wal` beside the store it opens `immutable=1`, because a plain read-only open leaves an empty
   `-wal` and a 32 KB `-shm` behind (seen on SQLite 3.54), and reads again if a `-wal` appears
-  or the store's length or change time moves meanwhile. It never copies the store. Before the
-  `-shm` was opened read-only, a reader could hold the write lock for microseconds (SQLite's
-  `walIndexReadHdr`), so a test writer with no busy wait failed about 1 run in 20; the test's
-  writer waits as the app's does (2 s). A renamed
+  or the store's length or change time moves meanwhile. It never copies the store. A reader that
+  finds the index's header mid-update takes the write slot for microseconds (SQLite's
+  `walIndexReadHdr`: exclusive with a writable `-shm`, shared with a read-only one), so a test
+  writer with no busy wait failed about 1 run in 20; the test's writer waits as the app's does
+  (2 s). A renamed
   root span (20 traces of a root core does not declare) is red, not "no data", and a nightly
   whose report died writes "could not read" even if an old result was left behind. A reader that closes after the app has quit (it closes last) neither checkpoints nor deletes the
   `-wal`; with the read-only flag or `mode=ro` alone SQLite still opens it read-only, so only
   removing both makes a reader that writes. With the app running it also opens the `-shm`
-  read-only (`readonly_shm=1`, coordinator's decision): no file beside the store changes; a read
-  that cannot get a read mark, or catches the header mid-update, is made again up to five times
-  and then is "could not read". The option is not in uri.html; a test with the writer in another
+  read-only (`readonly_shm=1`, coordinator's decision): no file beside the store changes; each
+  read is one read transaction, and one that cannot get a read mark or cannot repair a header it
+  caught mid-update is made again up to ten times and then is "could not read". The option is not in uri.html; a test with the writer in another
   process fails if SQLite ever ignores it (within one process SQLite shares one `-shm` mapping,
   so such a test must cross processes). Its output is numbers and fixed words only, built from a
   struct that holds nothing else. Red, too few, not measured (red) and no data (never green) are

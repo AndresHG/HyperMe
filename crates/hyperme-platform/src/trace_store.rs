@@ -431,6 +431,23 @@ impl TraceReader {
         })
     }
 
+    /// Starts one read transaction, so the queries that follow read one snapshot and meet a
+    /// writer's commit once rather than once each. It writes nothing; end it with
+    /// [`TraceReader::end_read`].
+    pub fn begin_read(&self) -> Result<(), Error> {
+        self.db
+            .execute_batch("BEGIN DEFERRED;")
+            .map_err(|e| error(format!("starting a read: {e}")))
+    }
+
+    /// Ends the read started by [`TraceReader::begin_read`]. A read-only transaction ends
+    /// without writing anything.
+    pub fn end_read(&self) -> Result<(), Error> {
+        self.db
+            .execute_batch("COMMIT;")
+            .map_err(|e| error(format!("ending a read: {e}")))
+    }
+
     /// Whether what was read still stands: `false` when the store was read without locks (no
     /// `-wal` at the open) and a writer has since started, or has started, written and quit (the
     /// main file changed). Read again then.
