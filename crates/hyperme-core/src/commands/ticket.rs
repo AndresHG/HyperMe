@@ -546,17 +546,24 @@ pub fn plan_said(
     plan_with(args, registry, ready, last_used, Some(words))
 }
 
+/// The keyword row of tickets (`[[commands.keywords]]`, `command = "ticket"`).
+pub const TICKET_ROW: &str = "ticket";
+
 impl ToolRegistry {
-    /// [`ToolRegistry::with_tickets`] for a command (#748): with no tracker
-    /// account ready, `create_ticket` is offered anyway, whether a tracker is named in the
-    /// words, set up in `all` with its sign-in gone, or neither (#869), so the router reads the
+    /// [`ToolRegistry::with_tickets`] for a command said as `words`, whose keywords name the
+    /// rows `rows_said` (#748): with no tracker account ready, `create_ticket` is offered anyway
+    /// when a tracker is named in the words, when one is set up in `all` with its sign-in gone,
+    /// or when the ticket row is the only row the words name (#869), so the router reads the
     /// words as a ticket and its plan says why none can be made, rather than the words ending
-    /// as a to-do. Never sends anything: [`plan_said`] refuses it.
+    /// as a to-do. Words that also name another row ("remind me about the issue with the
+    /// boiler") keep their way. Never sends anything: [`plan_said`] refuses it.
     pub fn with_tickets_said(
         self,
         registry: &Registry,
         all: &Connectors,
         ready: &Connectors,
+        words: &str,
+        rows_said: &[&str],
     ) -> ToolRegistry {
         if !trackers(registry, ready).is_empty() {
             return self.with_tickets(registry, ready);
@@ -564,9 +571,12 @@ impl ToolRegistry {
         if !trackers(registry, all).is_empty() {
             return self.with_tickets(registry, all);
         }
-        // No tracker named either (#869): still offered, so ticket words are refused on a card
-        // ("No tracker is connected") and never become another command, such as a to-do of the
-        // whole sentence.
+        // No tracker named, but the words name tickets alone (#869): offered, so they are
+        // refused on a card ("No tracker is connected") and never become a to-do of the whole
+        // sentence.
+        if trackers_said(registry, words, false).is_empty() && rows_said != [TICKET_ROW] {
+            return self;
+        }
         self.with_built_in_outside(
             CREATE_TICKET,
             "Create a ticket (an issue) in the user's tracker.",

@@ -2282,8 +2282,8 @@ test('pill-command-not-done', async ({ page }) => {
     ['Not done', 'Took too long', null],
     // A provider's own words stay in the steps (review B of PR 872); before the providers
     // are built.
-    ['Not done', 'Why is on the Commands page in Home', null],
-    ['Commands have no keys', 'Add them in Settings → AI models', null],
+    ['Not done', 'See why on the Commands page in Home', null],
+    ['No AI model has a key', 'Add one in Settings → AI models', null],
   ];
   for (const [title, line, shot] of cards) {
     await page.evaluate((c) => window.__mockEmit('card', {

@@ -756,13 +756,16 @@ mod tracker_not_ready {
             hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
         let out = |id: &str| signed_out.contains(&id);
         let ready = ticket::signed_in(&config.connectors, &out);
+        let table = KeywordTable::new(&config.commands.keywords);
         let world = World {
             registry: ToolRegistry::built_in().with_tickets_said(
                 &registry,
                 &config.connectors,
                 &ready,
+                words,
+                &table.rows_said(words),
             ),
-            table: KeywordTable::new(&config.commands.keywords),
+            table: table.clone(),
         };
         let classifier = classified.map_or_else(Fake::default, Fake::classifying);
         let fields = Fake::answering(vec![answer]);
@@ -1387,6 +1390,25 @@ mod older_config_file {
             (
                 shipped.to_owned() + GITHUB,
                 "add a task: buy the concert tickets",
+            ),
+            // A ticket word as the keyword spells it, beside a tasks word, with no tracker
+            // (round 2 of review): the ticket tool is not offered, so the tasks row hits.
+            (
+                shipped.to_owned(),
+                "add a task: buy a ticket for the concert",
+            ),
+            (
+                shipped.to_owned(),
+                "remind me about the issue with the boiler",
+            ),
+            (
+                file_of_29_november(),
+                "remind me to raise the issue with Sam",
+            ),
+            (shipped.to_owned(), "recuérdame la incidencia del banco"),
+            (
+                shipped.to_owned(),
+                "add report the bug to the landlord to my list",
             ),
         ] {
             let (came, asked) = run_on(

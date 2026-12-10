@@ -878,10 +878,10 @@ fn reason_card(message: &str) -> (&'static str, &'static str) {
 
 /// [`NO_PROVIDERS`] on a card.
 const NO_PROVIDERS_CARD: (&str, &str) =
-    ("Commands have no keys", "Add them in Settings → AI models");
+    ("No AI model has a key", "Add one in Settings → AI models");
 
 /// The line of a "Not done" card for a failure whose own words stay in its steps.
-const ELSEWHERE: &str = "Why is on the Commands page in Home";
+const ELSEWHERE: &str = "See why on the Commands page in Home";
 
 /// The title of the card a typed command that could not run shows (issue 868).
 const NOT_DONE: &str = "Not done";
@@ -954,7 +954,7 @@ async fn work_out_in(
         .map_err(|e| e.to_string())?
     };
     let connectors = connectors?;
-    let registry = command_tools(&connectors, &config, &ready, in_mail);
+    let registry = command_tools(&connectors, &config, &ready, in_mail, &command.text);
     let registry = if mail_only {
         crate::mail_summary::mail_only(registry)
     } else {
@@ -1172,8 +1172,9 @@ fn ready_connectors(
     }
 }
 
-/// The tools offered to the router (R-27, spec 232 R-24): tickets on the accounts in `ready`
-/// (or, with none ready, to be refused on a card: #748, #869), the mail tools (spec 381; a
+/// The tools offered to the router for `words` (R-27, spec 232 R-24): tickets on the accounts
+/// in `ready` (or, with none ready, to be refused on a card when the words name a tracker or
+/// tickets alone: #748, #869), the mail tools (spec 381; a
 /// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
 /// events; those switched off in Settings never.
 fn command_tools(
@@ -1181,10 +1182,13 @@ fn command_tools(
     config: &hyperme_core::config::Config,
     ready: &hyperme_core::config::Connectors,
     in_mail: Option<&crate::mail_summary::InMail>,
+    words: &str,
 ) -> ToolRegistry {
+    let table = KeywordTable::new(&config.commands.keywords);
+    let rows_said = table.rows_said(words);
     crate::mail_summary::with_tools(
         ToolRegistry::built_in()
-            .with_tickets_said(connectors, &config.connectors, ready)
+            .with_tickets_said(connectors, &config.connectors, ready, words, &rows_said)
             .with_events(connectors, &config.connectors),
         in_mail,
     )
@@ -2416,14 +2420,14 @@ mod tests {
             card(raw),
             (
                 "Not done".to_owned(),
-                vec!["Why is on the Commands page in Home".to_owned()]
+                vec!["See why on the Commands page in Home".to_owned()]
             )
         );
         assert_eq!(
             card(NO_PROVIDERS),
             (
-                "Commands have no keys".to_owned(),
-                vec!["Add them in Settings → AI models".to_owned()]
+                "No AI model has a key".to_owned(),
+                vec!["Add one in Settings → AI models".to_owned()]
             )
         );
         assert!(matches!(
@@ -3491,7 +3495,7 @@ mod tests {
                 .unwrap();
         let registry =
             hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
-        let tools = command_tools(&registry, &config, &config.connectors, None);
+        let tools = command_tools(&registry, &config, &config.connectors, None, "");
         let names: Vec<String> = tools.tools().iter().map(|t| t.name.clone()).collect();
         assert!(names.iter().any(|n| n == CREATE_EVENT), "{names:?}");
         assert!(!names.iter().any(|n| n == "google__create_event"));
@@ -3499,6 +3503,32 @@ mod tests {
         assert!(matches!(
             table.stage1(&tools, "put lunch with Sam on my calendar on Thursday at one"),
             Stage1::Hit { ref command, .. } if command == "event"
+        ));
+    }
+
+    /// Issue 869, AC-1 and AC-3: with no tracker, the router is offered the ticket tool for
+    /// words that name tickets alone ("create a ticket for the export button", to be refused on
+    /// its card), and not for a to-do that holds a ticket word, which stays a to-do by its
+    /// keywords.
+    #[test]
+    fn issue869_with_no_tracker_ticket_words_alone_get_the_ticket_tool() {
+        let config = hyperme_core::config::Config::default();
+        let registry =
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+        let table = KeywordTable::new(&config.commands.keywords);
+        let alone = "create a ticket for the export button";
+        let tools = command_tools(&registry, &config, &config.connectors, None, alone);
+        assert!(tools.get(CREATE_TICKET).is_some());
+        assert!(matches!(
+            table.stage1(&tools, alone),
+            Stage1::Hit { ref command, .. } if command == "ticket"
+        ));
+        let task = "remind me to raise the issue with Sam";
+        let tools = command_tools(&registry, &config, &config.connectors, None, task);
+        assert!(tools.get(CREATE_TICKET).is_none());
+        assert!(matches!(
+            table.stage1(&tools, task),
+            Stage1::Hit { ref command, .. } if command == "tasks"
         ));
     }
 

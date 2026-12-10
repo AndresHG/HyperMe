@@ -49,7 +49,9 @@ Not here: the tools a command calls on a connector
   one line), and Chat never gets them. Chat cannot act and said it had ("Added "buy oat milk" to
   your list."). Words that read as a question still go to Chat, never as an error: a question
   word that opens them ("how do I add a filter?", "¿qué tengo pendiente hoy?") makes them one,
-  whatever action words follow, so "Hyper, when you can, add milk" goes to Chat too. When the model for commands has no key, the cleanup fallback, if one
+  whatever action words follow, so "Hyper, when you can, add milk" goes to Chat too, while a
+  question with no question word first and an action word in it ("should I move the 3 pm?") gets
+  the card. A config that cannot be read counts every typed text as an action. When the model for commands has no key, the cleanup fallback, if one
   is set, fills commands in, as Settings says ("If this model fails, the language model's
   fallback answers").
 - A dictation that begins with "HyperMe" is said to Hyper, comma or not, as one that begins with
@@ -76,11 +78,13 @@ Not here: the tools a command calls on a connector
   `hyperme_core::commands::route::route`; never a second parser (#617).
 - A ticket whose words name a tracker that cannot take it ("in Linear" with Linear not connected,
   signed out or with tickets off) says so on a card and saves nothing; it never falls through to
-  a to-do or to another tracker. For that the router is offered `create_ticket` whenever no
-  tracker is ready, named or not, and the plan refuses before anything else. With none named and
-  none connected the card says "No tracker is connected" / "Connect GitHub or Linear in Settings →
-  Connectors" ([#869](https://github.com/AndresHG/hyperme/issues/869) amends 748's AC-4, which had
-  the router decide among the other rows: the to-do of the whole sentence)
+  a to-do or to another tracker. For that the router is offered `create_ticket`, with no tracker
+  ready, when the words name a tracker or name tickets alone (the ticket row the only row said),
+  and the plan refuses before anything else. With none named and none connected the card says "No
+  tracker is connected" / "Connect GitHub or Linear in Settings → Connectors"
+  ([#869](https://github.com/AndresHG/hyperme/issues/869) amends 748's AC-4, which had the router
+  decide among the other rows: the to-do of the whole sentence). A to-do that holds a ticket word
+  ("remind me to raise the issue with Sam") is not offered it and stays a to-do by its keywords
   (`ticket::plan_said`). An account the mirror sync marked "sign in again" takes no ticket at all;
   the command path reads that mark from the account status store, never the Keychain
   ([#748](https://github.com/AndresHG/hyperme/issues/748)).
