@@ -298,6 +298,11 @@ pub mod mac {
         }
     }
 
+    /// Whether to watch at launch, for this process's test-copy verdict.
+    pub(super) fn should_watch_now(walkthrough_opened: bool) -> bool {
+        super::should_watch(walkthrough_opened, crate::install::running_test_copy())
+    }
+
     /// The card rises on its own (spec 391, R-30), held while the sheet is open.
     pub fn rise(app: &AppHandle, card: AlertView) {
         crate::runtime::rise_on_its_own(app, Card::Alert(card), OwnCard::alert(CARD_KEY));
@@ -306,7 +311,7 @@ pub mod mac {
     /// At launch, after the walkthrough decided: nothing when it opened (it shows the same
     /// permissions, and a test copy never opens it unless asked) or in a test copy (AC-8).
     pub fn start(app: &AppHandle, walkthrough_opened: bool) {
-        if !super::should_watch(walkthrough_opened, crate::install::running_test_copy()) {
+        if !should_watch_now(walkthrough_opened) {
             return;
         }
         let app = app.clone();
@@ -323,6 +328,20 @@ pub mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #788 AC-6: at launch the notice follows the process's test-copy verdict: a test copy never
+    /// watches, the installed app does when the walkthrough did not open.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_notice_at_launch_follows_the_test_copy_verdict() {
+        {
+            let _forced = crate::install::forced::test_copy(true);
+            assert!(!mac::should_watch_now(false));
+        }
+        let _forced = crate::install::forced::test_copy(false);
+        assert!(mac::should_watch_now(false));
+        assert!(!mac::should_watch_now(true));
+    }
 
     fn granted() -> Reading {
         Reading {

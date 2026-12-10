@@ -184,10 +184,24 @@ sitting, 8 December 2026). A test copy that updates itself and restarts can clos
 copy, because both share one bundle id: see the trap of
 [#750](https://github.com/AndresHG/hyperme/issues/750) in
 [mail-calendar-connectors.md](mail-calendar-connectors.md). Whether a copy is a test copy is judged from its path
-(`install::is_test_copy`). On macOS that is the path as launched, so a symlink or a `..` path can
-change the verdict ([#788](https://github.com/AndresHG/hyperme/issues/788)). A script that starts
-copies resolves the path first and launches the resolved one, as `scripts/keydown-turns.sh` does;
-`scripts/test-copy-paths.txt` holds the table both rules are tested on.
+(`install::is_test_copy_launch`), once per process: on the path as launched and on where it really
+is (links and `..` followed), and either one looking like a test place, or a path that cannot be
+followed, makes it a test copy ([#788](https://github.com/AndresHG/hyperme/issues/788); the owner's
+card [#819](https://github.com/AndresHG/hyperme/issues/819)). The installed app started the normal
+way from an ordinary folder is at the path it was started by, so it stays installed. Known cases
+where an installed app would count itself a test copy: its bundle, or a folder on its way (the home
+folder too), is a link into a folder named `target`, into `/tmp` or into `/var/folders/…/T/<name>`;
+or the real path is not valid UTF-8 or not inside an `.app`. None matches the owner's install. The
+verdict is kept in one module static from the first ask, so a bundle moved while the app runs
+cannot flip it (a test holds the static). Every place that takes the verdict
+(data folder, the two keychains, the walkthrough, the permission notice) asks
+`install::running_test_copy`, and a test forces the verdict each way to hold each place. A script
+that starts copies resolves the path first and launches the resolved one, as
+`scripts/keydown-turns.sh` does; `scripts/test-copy-paths.txt` holds the table both text rules are
+tested on. Not closed ([#820](https://github.com/AndresHG/hyperme/issues/820)): a compiled launcher in a test
+place that execs the installed binary by its own path, and a hard link to or a plain copy of a
+`target/` build placed in an `.app` outside the test places, which counts as installed: the rule
+judges where a program is, never where it came from.
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.

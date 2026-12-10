@@ -221,12 +221,15 @@ pub fn config(app: &AppHandle) -> Result<Arc<Config>, ConfigError> {
 
 /// A test copy started from a build folder uses `HyperMe Dev` instead (`install.rs`).
 pub fn data_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .data_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(crate::install::data_folder_name(
-            crate::install::running_test_copy(),
-        ))
+    data_dir_in(app.path().data_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// This process's data folder under `support` (`~/Library/Application Support`), named by the
+/// test-copy verdict.
+fn data_dir_in(support: PathBuf) -> PathBuf {
+    support.join(crate::install::data_folder_name(
+        crate::install::running_test_copy(),
+    ))
 }
 
 /// The timing log (R-30): `~/Library/Logs/HyperMe/timing.tsv`, the app's log folder. Written
@@ -4203,5 +4206,23 @@ impl History for SharedHistory {
         language: Option<&str>,
     ) -> Result<(), Error> {
         self.inner().store()?.replace_text(id, text, language)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #788 AC-6: the data folder follows the process's test-copy verdict, so a test copy never
+    /// opens the owner's `HyperMe` folder and the installed app always does.
+    #[test]
+    fn the_data_folder_follows_the_test_copy_verdict() {
+        let support = PathBuf::from("/Users/me/Library/Application Support");
+        {
+            let _forced = crate::install::forced::test_copy(true);
+            assert_eq!(data_dir_in(support.clone()), support.join("HyperMe Dev"));
+        }
+        let _forced = crate::install::forced::test_copy(false);
+        assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
     }
 }
