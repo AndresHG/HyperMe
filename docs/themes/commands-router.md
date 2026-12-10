@@ -35,6 +35,11 @@ Not here: the tools a command calls on a connector
   text that starts with the name ("Hyper, …", the same check as dictation) runs as a command
   (owner, 8 December 2026, [#617](https://github.com/AndresHG/hyperme/issues/617)). The Chat
   page's own typed path and the mail chat still go through the router.
+- Typed text after the name that comes to no card (a question, no command, a router that failed
+  or ran past its limit) goes to Chat without the name, never as an error: "Yes, fall back to
+  Chat". "Hyper, …" and "HyperMe, …", typed or spoken, both start a command: "Yes, both names"
+  (owner, 8 December 2026, by button, [#722](https://github.com/AndresHG/hyperme/issues/722)).
+  "Hyper me" heard as two words is not the name.
 
 ## Rules
 

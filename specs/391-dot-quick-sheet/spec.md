@@ -294,7 +294,10 @@ proposal yet). 0.3 adds mail drafts.
   thread on the Chat tab, without calling the command router; only text that starts with the name
   ("Hyper, …", the same check as dictation, spec 27) goes through the router, and a command shows
   its card from the sheet (owner, 8 December 2026, issue 617; this replaces "every typed text
-  through the router as if spoken after the name"); holding Fn while the box has the cursor puts the dictated words in the
+  through the router as if spoken after the name"). Words after the name that come to no card
+  (a question, no command, a router that failed or ran past its limit) go to Chat as a question
+  with the name taken off, never as an error, and leave no failed command row (owner, 8 December
+  2026, issue 722: "Yes, fall back to Chat"); holding Fn while the box has the cursor puts the dictated words in the
   box instead of pasting them elsewhere (spec 271, R-10).
   ↵ while a dictation into the box is listening (started by the microphone or held with the key)
   ends it, as a second click on the microphone does: its words land in the box when they are
