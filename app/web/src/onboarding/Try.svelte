@@ -1,12 +1,17 @@
 <script lang="ts">
-  // A first dictation into the box, with its time from key release.
-  import { onDestroy, onMount } from 'svelte';
+  // A first dictation into the box, with its time from key release. A copy that does not listen
+  // to the dictation key (the dev app without HYPERME_DEV_KEYS=1) shows one line instead, and
+  // Rust lets Done light up without a dictation (#849 AC-1, card #850).
+  import { onDestroy, onMount, tick } from 'svelte';
   import { commands, on } from '../lib/ipc';
+  import { thisCopy } from '../lib/this-copy';
   import Status, { type Tone } from './Status.svelte';
 
   let { pasted }: { pasted: () => void } = $props();
 
-  let box: HTMLTextAreaElement;
+  // Unknown until Rust answers: neither the box nor the line shows before then.
+  let listens = $state<boolean | null>(null);
+  let box = $state<HTMLTextAreaElement>();
   let tone = $state<Tone>('');
   let text = $state('');
 
@@ -17,8 +22,11 @@
   });
   onMount(async () => {
     try {
+      listens = (await thisCopy()).listens_to_keys;
+      if (!listens) return;
       await commands.onboardingTry();
-      box.focus();
+      await tick();
+      box?.focus();
     } catch (e) {
       tone = 'bad';
       text = String(e);
@@ -29,8 +37,12 @@
 
 <section class="screen" data-step="try">
   <h1>Try it</h1>
-  <p class="lead">Click in the box, hold <kbd>fn</kbd> and say anything. Let go when you are done.</p>
-  <textarea bind:this={box} id="try-box" placeholder="Your words appear here"></textarea>
+  {#if listens === false}
+    <p class="lead" id="try-no-key">This test copy doesn't listen to the dictation key, so there is nothing to try here.</p>
+  {:else if listens}
+    <p class="lead">Click in the box, hold <kbd>fn</kbd> and say anything. Let go when you are done.</p>
+    <textarea bind:this={box} id="try-box" placeholder="Your words appear here"></textarea>
+  {/if}
   <div class="result"><Status id="try-state" large {tone} {text} /></div>
 </section>
 

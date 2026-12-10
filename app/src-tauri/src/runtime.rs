@@ -569,11 +569,19 @@ fn listens_to_global_keys(kind: crate::install::Kind, switch: Option<&std::ffi::
     kind != crate::install::Kind::DevApp || switch == Some(std::ffi::OsStr::new("1"))
 }
 
+/// Whether this process listens to the global keys ([`listens_to_global_keys`] for its kind and
+/// its environment). The walkthrough's Try it step asks it too (#849 AC-1).
+pub fn listens_to_global_keys_now() -> bool {
+    listens_to_global_keys(
+        crate::install::running_kind(),
+        std::env::var_os(DEV_KEYS_SWITCH).as_deref(),
+    )
+}
+
 /// The global key listeners `start` makes, or none, without calling it, where this process
 /// must not listen ([`listens_to_global_keys`]).
 fn global_key_listeners<L>(start: impl FnOnce() -> Result<L, String>) -> Result<Option<L>, String> {
-    let switch = std::env::var_os(DEV_KEYS_SWITCH);
-    if listens_to_global_keys(crate::install::running_kind(), switch.as_deref()) {
+    if listens_to_global_keys_now() {
         start().map(Some)
     } else {
         tracing::info!("the dev app listens to no global key; start it with {DEV_KEYS_SWITCH}=1");

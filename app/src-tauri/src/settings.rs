@@ -1122,6 +1122,32 @@ pub fn commands_tool_set(app: AppHandle, name: String, on: bool) -> Result<(), S
     })
 }
 
+/// The System Settings page `page` opens. Before the Accessibility or Input Monitoring page, the
+/// dev app makes macOS's asking call (`ask`), the one that adds this app's own row to the list,
+/// on every click, not only the first (#849 AC-5): on its first run the owner opened the page and
+/// found no "HyperMe Dev" row. The call is about the calling process only, so the installed app's
+/// row is never touched. The installed app and a test copy by its place open the page only, as
+/// before.
+fn permission_page(page: &str, ask: impl FnOnce(&str)) -> Result<&'static str, String> {
+    let url = permissions::settings_url(page)
+        .ok_or_else(|| format!("{page} is not something Settings opens"))?;
+    if crate::install::running_kind() == crate::install::Kind::DevApp
+        && matches!(page, "accessibility" | "input-monitoring")
+    {
+        ask(page);
+    }
+    Ok(url)
+}
+
+/// macOS's asking call for a permission page ([`permission_page`]).
+fn ask_macos(page: &str) {
+    let _ = if page == "accessibility" {
+        permissions::request_accessibility()
+    } else {
+        permissions::request_input_monitoring()
+    };
+}
+
 /// Opens a System Settings page or the config file.
 #[tauri::command]
 #[specta::specta]
@@ -1138,9 +1164,7 @@ pub fn settings_open(app: AppHandle, what: String) -> Result<(), String> {
             permissions::request_input_monitoring();
             return Ok(());
         }
-        permission => permissions::settings_url(permission)
-            .ok_or_else(|| format!("{permission} is not something Settings opens"))?
-            .to_owned(),
+        permission => permission_page(permission, ask_macos)?.to_owned(),
     };
     std::process::Command::new("open")
         .arg(target)
@@ -1389,8 +1413,48 @@ mod tests {
     }
 
     use super::*;
+
     use hyperme_core::config::Modifier;
     use serde_json::json;
+
+    /// #849 AC-5: the dev app asks macOS before it opens the Accessibility or Input Monitoring
+    /// page, on every click; any other page, and every other copy, only opens; a page Settings
+    /// does not know asks nothing.
+    #[test]
+    fn only_the_dev_app_asks_before_opening_a_permission_page() {
+        use crate::install::{Kind, forced};
+        let opened = |page: &str| {
+            let mut asked = Vec::new();
+            let url = permission_page(page, |what| asked.push(what.to_owned()));
+            (url, asked)
+        };
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            for page in ["accessibility", "input-monitoring"] {
+                assert_eq!(
+                    opened(page),
+                    (
+                        Ok(permissions::settings_url(page).unwrap()),
+                        vec![page.to_owned()]
+                    )
+                );
+            }
+            assert_eq!(opened("microphone").1, Vec::<String>::new());
+            let (url, asked) = opened("camera");
+            assert!(url.is_err());
+            assert!(asked.is_empty());
+        }
+        for kind in [Kind::Installed, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            for page in ["accessibility", "input-monitoring", "microphone"] {
+                assert_eq!(
+                    opened(page),
+                    (Ok(permissions::settings_url(page).unwrap()), vec![]),
+                    "{kind:?}"
+                );
+            }
+        }
+    }
 
     /// R-24: values from the page become TOML the config accepts.
     #[test]

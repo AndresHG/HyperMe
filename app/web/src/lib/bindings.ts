@@ -627,6 +627,7 @@ export const commands = {
 	 */
 	onboardingRelaunch: (step: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("onboarding_relaunch", { step }, options),
 	onboardingDone: (options?: InvokeOptions) => __TAURI_INVOKE<void>("onboarding_done", undefined, options),
+	thisCopy: (options?: InvokeOptions) => __TAURI_INVOKE<ThisCopy>("this_copy", undefined, options),
 };
 
 /** Events */
@@ -3132,6 +3133,16 @@ export type TaskRowView = {
 	marks: string[],
 	stale: boolean,
 	rolled: number,
+};
+
+/**
+ *  What the pages need to know about this copy: its name as macOS shows it, for every text that
+ *  tells the person which app to pick (#849 AC-3), and whether it listens to the dictation key,
+ *  for the Try it step (#849 AC-1). Asked by the walkthrough and by Settings → Setup check.
+ */
+export type ThisCopy = {
+	name: string,
+	listens_to_keys: boolean,
 };
 
 /**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */

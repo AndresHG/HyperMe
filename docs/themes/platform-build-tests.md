@@ -266,6 +266,25 @@ the script. Still shared with the installed app by every test copy, the dev app 
 folder `~/Library/Logs/HyperMe` (warnings, crash files, permissions log;
 [#843](https://github.com/AndresHG/hyperme/issues/843)).
 
+**The dev app's first run** ([#849](https://github.com/AndresHG/hyperme/issues/849), after the
+owner's run of 10 December 2026). Its name comes from one place, `install::app_name` ("HyperMe
+Dev"; "HyperMe" for the installed app and a test copy by its place), and every text that tells the
+person which app to find in System Settings (the walkthrough's permission and microphone steps,
+Settings → Setup check), and the walkthrough and Home window titles, take it from there; the
+installed app's texts are held unchanged by the page tests. Without `HYPERME_DEV_KEYS=1` its Try
+it step says it does not listen to the dictation key and Done is ready (card
+[#850](https://github.com/AndresHG/hyperme/issues/850)). It reads Input Monitoring from macOS's
+own answer only (`CGPreflightListenEventAccess`), never from a tap that can be created: a tap can be
+created with Accessibility alone and while no key arrives (#692), which showed "Allowed" with no
+Input Monitoring row and hid the button that asks. Every "Open Settings"/"Open" for Accessibility or
+Input Monitoring in the dev app first makes macOS's asking call, the one that adds its own row.
+There is no "walkthrough done" mark: the walkthrough opens at launch when a permission or key is
+missing or a resume file names a screen; a test copy, the dev app included, opens it at launch only
+with `HYPERME_WALKTHROUGH`. `HYPERME_NO_WALKTHROUGH=1` writes and removes nothing; closing the
+window removes the resume file (next time it starts at Welcome); ⌘Q keeps it. Apple identifies a
+grant by bundle ID and code requirement (the privacy-preferences MDM payload), so the two apps are
+two entries; what System Settings names a row, and what the TCC database held, nobody reads.
+
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
 

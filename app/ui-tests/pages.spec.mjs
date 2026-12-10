@@ -1238,6 +1238,75 @@ test('onboarding', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// #849: the walkthrough names the copy macOS lists. The installed app's texts are exactly as
+// before (AC-3); the dev app says "HyperMe Dev" wherever the person must find it.
+const DEV_COPY = { name: 'HyperMe Dev', listens_to_keys: false };
+
+test('onboarding-permissions-installed-texts', async ({ page }) => {
+  await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
+  await expect(page.locator('#host-note')).toHaveText('Click Allow on each row, then switch HyperMe on in the list that opens. Each row turns green by itself.');
+  await page.locator('[data-step="permissions"] button', { hasText: 'Allow' }).click();
+  const hint = page.locator('#relaunch-row');
+  await expect(hint).toContainText('An older copy of HyperMe holds the switch: select HyperMe in the list, remove it with −, then relaunch and click Allow again.');
+  await expect(hint.getByRole('button')).toHaveText('Relaunch HyperMe');
+});
+
+test('onboarding-permissions-dev', async ({ page }) => {
+  await page.addInitScript((copy) => { window.__mockOverrides = { this_copy: copy }; }, DEV_COPY);
+  await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
+  await expect(page.locator('#host-note')).toHaveText('Click Allow on each row, then switch HyperMe Dev on in the list that opens. Each row turns green by itself.');
+  await page.locator('[data-step="permissions"] button', { hasText: 'Allow' }).click();
+  const hint = page.locator('#relaunch-row');
+  await expect(hint).toContainText('An older copy of HyperMe Dev holds the switch: select HyperMe Dev in the list');
+  await expect(hint.getByRole('button')).toHaveText('Relaunch HyperMe Dev');
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('onboarding-permissions-dev.png');
+});
+
+test('onboarding-microphone-names-this-copy', async ({ page }) => {
+  await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
+  await expect(page.locator('[data-step="microphone"] .lead')).toHaveText('Say a few words. If macOS asks whether HyperMe can use the microphone, allow it.');
+  await page.addInitScript((copy) => { window.__mockOverrides = { this_copy: copy }; }, DEV_COPY);
+  await page.reload();
+  await expect(page.locator('[data-step="microphone"] .lead')).toHaveText('Say a few words. If macOS asks whether HyperMe Dev can use the microphone, allow it.');
+});
+
+// #849 AC-1: a copy that listens to the dictation key keeps the box and starts the dictation; one
+// that does not (the dev app without its switch) shows one line, no box, and starts nothing.
+test('onboarding-try-installed', async ({ page }) => {
+  await open(page, 'onboarding.html#try', { width: 640, height: 620 });
+  await expect(page.locator('#try-box')).toBeVisible();
+  await expect(page.locator('#try-no-key')).toHaveCount(0);
+  await expect(page.locator('[data-step="try"] .lead')).toHaveText('Click in the box, hold fn and say anything. Let go when you are done.');
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('onboarding_try');
+});
+
+test('onboarding-try-dev', async ({ page }) => {
+  await page.addInitScript((copy) => { window.__mockOverrides = { this_copy: copy }; }, DEV_COPY);
+  await open(page, 'onboarding.html#try', { width: 640, height: 620 });
+  await expect(page.locator('#try-no-key')).toHaveText("This test copy doesn't listen to the dictation key, so there is nothing to try here.");
+  await expect(page.locator('#try-box')).toHaveCount(0);
+  await expect(page.locator('#next')).toHaveText('Done');
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('onboarding_try');
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('onboarding-try-dev.png');
+});
+
+// #849 AC-3: Setup check names the dev app where the person must find it.
+test('setup-permission-missing-dev', async ({ page }) => {
+  await page.addInitScript((copy) => {
+    window.__mockOverrides = { this_copy: copy };
+    window.__mockSettingsPatch = { setup: { accessibility: false, input_monitoring: true, microphone_blocked: true, host_app: null } };
+  }, DEV_COPY);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  const hint = page.locator('#setup #reopen-row');
+  await expect(hint).toContainText('An older copy of HyperMe Dev holds the switch: in System Settings, select HyperMe Dev in the list, remove it with −, then reopen HyperMe Dev and turn it on again.');
+  await expect(hint.getByRole('button')).toHaveText('Reopen HyperMe Dev');
+  await expect(page.locator('#setup .row[data-words^="microphone"]')).toContainText('Turned off for HyperMe Dev in System Settings.');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
 // The shared controls (app/web/src/lib/ui), in a gallery built only for these checks.
 for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['controls-sheet', '?sheet']]) {
   test(name, async ({ page }) => {

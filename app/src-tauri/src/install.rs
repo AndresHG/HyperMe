@@ -100,6 +100,24 @@ pub fn kind_of_launch(launched: &Path) -> Kind {
     }
 }
 
+/// The application's name as macOS shows it in System Settings, the Dock and its dialogs (the
+/// bundle's `CFBundleName`, `scripts/bundle-macos.sh`): "HyperMe Dev" for the dev app, "HyperMe"
+/// for the installed app and a test copy by its place, whose bundle is HyperMe.app (#849 AC-3).
+/// Every text that tells the person which app to pick, and every window title, takes it from
+/// here.
+pub fn app_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::DevApp => "HyperMe Dev",
+        Kind::Installed | Kind::TestCopy => "HyperMe",
+    }
+}
+
+/// This process's name ([`app_name`] of its kind).
+#[cfg(target_os = "macos")]
+pub fn running_app_name() -> &'static str {
+    app_name(running_kind())
+}
+
 /// The data folder's name under `~/Library/Application Support`.
 pub fn data_folder_name(test_copy: bool) -> &'static str {
     if test_copy { "HyperMe Dev" } else { "HyperMe" }
@@ -560,6 +578,25 @@ mod tests {
         let _forced = forced::test_copy(false);
         assert!(!running_test_copy());
         assert_eq!(running_kind(), Kind::Installed);
+    }
+
+    /// #849 AC-3: the dev app is named as its bundle names it; the installed app and a test copy
+    /// by its place (a HyperMe.app or a bare build) keep "HyperMe", and so their texts.
+    #[test]
+    fn only_the_dev_app_is_named_hyperme_dev() {
+        assert_eq!(app_name(Kind::DevApp), "HyperMe Dev");
+        assert_eq!(app_name(Kind::Installed), "HyperMe");
+        assert_eq!(app_name(Kind::TestCopy), "HyperMe");
+    }
+
+    /// #849 AC-3: the running process's name follows its kind.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_running_name_follows_the_kind() {
+        for kind in [Kind::DevApp, Kind::Installed, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            assert_eq!(running_app_name(), app_name(kind), "{kind:?}");
+        }
     }
 
     /// A test copy never reads or writes the installed app's data.

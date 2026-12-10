@@ -177,6 +177,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::walkthrough::onboarding_other_providers,
         crate::walkthrough::onboarding_relaunch,
         crate::walkthrough::onboarding_done,
+        crate::walkthrough::this_copy,
     ])
 }
 
