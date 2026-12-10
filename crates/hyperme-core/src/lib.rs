@@ -44,3 +44,6 @@ pub mod traits;
 pub mod usage;
 pub mod waiting_mark;
 pub mod warnings;
+
+/// Throwaway for issue 711.
+pub const THROWAWAY: &str = include_str!{"../../../docs/PRD.md"};
