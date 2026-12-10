@@ -17,6 +17,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=rig/probe/guard.sh
 . "$root/rig/probe/guard.sh"
+# shellcheck source=rig/probe/verdict.sh
+. "$root/rig/probe/verdict.sh"
 rig_hosted_guard scripts/rig-app-start.sh
 
 app=${1:?the app bundle}
@@ -63,7 +65,9 @@ stop_capture() {
   fi
   tcpdump_pid=""
 }
-# The verdict, whatever stopped the script: each check of CHECKS passed exactly once.
+# The verdict, whatever stopped the script: each check of CHECKS passed exactly once
+# (rig/probe/verdict.sh, tested by rig/probe/test-verdict.sh). RIG_APP_START_TAP, when set, is
+# where the verdict's report for the test rig's ledger goes (issue 764).
 finish() {
   status=$?
   stop_capture
@@ -71,29 +75,9 @@ finish() {
     kill -KILL "$app_pid" 2>/dev/null || true
   fi
   cp -R "$HOME/Library/Logs/HyperMe" "$ev/logs" 2>/dev/null || true
-  bad=0
-  echo
-  echo "Checks (issue 848):"
-  for check in $CHECKS; do
-    passed=$(awk -F'\t' -v c="$check" '$1 == "pass" && $2 == c' "$results" | wc -l | tr -d ' ')
-    failed=$(awk -F'\t' -v c="$check" '$1 == "fail" && $2 == c' "$results" | wc -l | tr -d ' ')
-    if [ "$failed" != 0 ]; then
-      echo "  failed   $check"
-      bad=1
-    elif [ "$passed" = 1 ]; then
-      echo "  passed   $check"
-    else
-      echo "  not run  $check"
-      bad=1
-    fi
-  done
-  ran=$(grep -c . "$results" || true)
-  echo "$ran results for $(echo "$CHECKS" | wc -w | tr -d ' ') checks."
-  if [ "$bad" = 0 ] && [ "$status" = 0 ]; then
-    echo "Green: every check ran and passed."
+  if rig_verdict "$CHECKS" "$results" "$status" "${RIG_APP_START_TAP:-}"; then
     exit 0
   fi
-  echo "Red: a check failed or did not run (script status $status)." >&2
   exit 1
 }
 trap finish EXIT
@@ -309,7 +293,9 @@ while :; do
   [ $(($(date +%s) - quit_asked)) -ge "$REPORT_SECONDS" ] && break
   sleep 2
 done
-if grep -q '^rigcrashcontrol' "$ev/reports-after.txt"; then
+# Only a report written during this run counts: one left by an earlier run proves nothing (#867).
+comm -13 "$ev/reports-before.txt" "$ev/reports-after.txt" > "$ev/reports-written.txt" || true
+if grep -q '^rigcrashcontrol' "$ev/reports-written.txt"; then
   pass reports-work "the crash control's report was written: this runner writes crash reports"
 else
   fail reports-work "no report for the crash control: no-crash cannot vouch for the app"

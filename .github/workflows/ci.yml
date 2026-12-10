@@ -23,6 +23,9 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
   NEXTEST_VERSION: "0.9.152"
+  # The commit a pull request's run was made from; every job tests its merge commit (GITHUB_SHA).
+  # Both go in each report folder's `commit` file (scripts/rig-ledger.sh --ci-folder, issue 764).
+  RIG_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   lint-workflows:
@@ -38,8 +41,21 @@ jobs:
       - name: spec tags
         run: |
           shellcheck scripts/rig-ledger.sh scripts/test-rig-ledger.sh
-          sh scripts/test-rig-ledger.sh
+          sh scripts/rig-ledger.sh --ci-folder lint
+          sh scripts/rig-ledger.sh --record-shell scripts/test-rig-ledger.sh --runner lint
           sh scripts/rig-ledger.sh --check-tags
+
+      # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
+      # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-lint
+          path: target/rig-reports/lint
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
 
   # scripts/clean-builds.sh deletes folders on the owner's Mac, so its rules are
   # tested on every pull request (docs/CLEANUP.md).
@@ -50,23 +66,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
+      # Every test script below runs through the ledger's recorder, which keeps its output and
+      # exit code as a report for this run (issue 764) and ends with the script's own exit code.
+      - run: sh scripts/rig-ledger.sh --ci-folder scripts-linux
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh
       - run: shellcheck -x scripts/rig-app-start.sh
-      - run: sh scripts/test-signing.sh
-      - run: sh rig/probe/test-guard.sh
-      - run: sh scripts/test-ci-docs-only.sh
-      - run: sh scripts/test-ci-gate.sh
-      - run: sh scripts/test-ci-swift.sh
-      - run: sh scripts/test-ci-master-mac.sh
-      - run: sh scripts/test-ci-quarantine.sh
-      - run: sh scripts/test-ci-build-reads.sh
-      - run: bash scripts/test-clean-builds.sh
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-signing.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-guard.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-docs-only.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-gate.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-swift.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-master-mac.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-quarantine.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-build-reads.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-clean-builds.sh --runner scripts-linux
+      # Issue 867: the app-start run's verdict, on made-up results (the start script runs only on
+      # a hosted Mac).
+      - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-verdict.sh --runner scripts-linux
       - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
         run: |
           shellcheck scripts/replay-suite.sh scripts/release-symbols.sh scripts/test-release-symbols.sh \
             scripts/keydown-turns.sh scripts/test-keydown-turns.sh
-          sh scripts/test-release-symbols.sh
-          sh scripts/test-keydown-turns.sh
+          sh scripts/rig-ledger.sh --record-shell scripts/test-release-symbols.sh --runner scripts-linux
+          sh scripts/rig-ledger.sh --record-shell scripts/test-keydown-turns.sh --runner scripts-linux
+
+      # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
+      # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-scripts-linux
+          path: target/rig-reports/scripts-linux
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
 
   # The page behaviour tests (app/ui-tests, Playwright in WebKit) against the built pages and the
   # stand-in for Tauri's API. Linux runs every check except the image comparisons, which are
@@ -105,9 +139,27 @@ jobs:
           npm ci --prefix app/web --no-audit --no-fund
           npm ci --prefix app/ui-tests --no-audit --no-fund
 
+      # The page config writes its JSON report to target/rig-reports/$RIG_RUNNER/ (issue 764).
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder pages
+
       - name: Behaviour tests
         working-directory: app/ui-tests
+        env:
+          RIG_RUNNER: pages
         run: npm run test:behaviour
+
+      # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
+      # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-pages
+          path: target/rig-reports/pages
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
 
       - name: Keep the failures' context
         if: failure()
@@ -311,11 +363,24 @@ jobs:
           sh scripts/ci-quarantine.sh check
           echo "exclude=$(sh scripts/ci-quarantine.sh exclude linux)" | tee -a "$GITHUB_OUTPUT"
 
+      - name: Report folder for the ledger (issue 764)
+        if: matrix.crate == '.'
+        run: sh scripts/rig-ledger.sh --ci-folder linux
+
       - name: Test
         # Tests never call a paid API: they use local fakes and test servers,
         # so CI needs no keys. scripts/release-macos.sh runs the same command (issue 733).
+        # nextest's `ci` profile writes a JUnit report (.config/nextest.toml), kept for the ledger
+        # by the next step whether the tests passed or not.
+        id: tests
         if: matrix.crate == '.'
+        env:
+          NEXTEST_PROFILE: ci
         run: sh scripts/ci-quarantine.sh run linux
+
+      - name: Keep the test report (issue 764)
+        if: always() && steps.tests.outcome != 'skipped' && matrix.crate == '.'
+        run: cp target/nextest/ci/junit.xml target/rig-reports/linux/tests.junit.xml
 
       - name: Test
         # spikes/flowbench has its own lockfile, and the quarantine list does not cover it.
@@ -345,9 +410,14 @@ jobs:
         # also built by every test build (`cfg(test)`), but the binary's branch that calls it is
         # compiled only with the feature: linted and its tests run here, with the feature on.
         if: matrix.crate == '.'
+        env:
+          NEXTEST_PROFILE: ci
         run: |
           cargo clippy -p hyperme-quality --all-targets --features input-delay --locked -- -D warnings
-          cargo nextest run -p hyperme-quality --features input-delay --locked --no-fail-fast -E 'kind(bin) | test(/^replay::tests::/)'
+          status=0
+          cargo nextest run -p hyperme-quality --features input-delay --locked --no-fail-fast -E 'kind(bin) | test(/^replay::tests::/)' || status=$?
+          cp target/nextest/ci/junit.xml target/rig-reports/linux/harness-input-delay.junit.xml
+          exit "$status"
 
       - name: Developer trace exports (spec 182, AC-9)
         # The exports are tested with their features on, against a local OTLP receiver; the
@@ -357,18 +427,35 @@ jobs:
         if: matrix.crate == '.'
         env:
           EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
+          NEXTEST_PROFILE: ci
         run: |
           cargo clippy -p hyperme-devtrace --all-targets --features otel,trace-chrome --locked -- -D warnings
-          cargo nextest run -p hyperme-devtrace --features otel,trace-chrome --locked --no-fail-fast ${EXCLUDE:+-E "not ($EXCLUDE)"}
+          status=0
+          cargo nextest run -p hyperme-devtrace --features otel,trace-chrome --locked --no-fail-fast ${EXCLUDE:+-E "not ($EXCLUDE)"} || status=$?
+          cp target/nextest/ci/junit.xml target/rig-reports/linux/devtrace.junit.xml
+          [ "$status" = 0 ] || exit "$status"
           if cargo tree -p hyperme-app -e normal --target all --locked | grep -E 'opentelemetry|tracing-chrome'; then
             echo "A release build must not contain the developer trace exports" >&2
             exit 1
           fi
 
+      # spikes/flowbench's tests are not kept: it has no nextest profile of its own, and no spec
+      # names its tests.
+      - name: Keep the reports for the ledger
+        if: always() && matrix.crate == '.'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-linux
+          path: target/rig-reports/linux
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
       - name: Files the build read (issue 711)
         # Last, so every compile of the job is seen: a document the build reads would let a
         # documentation-only pull request skip this job and break master; rustc lists what it read.
         run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
+
 
   # What only a Mac can check (issue 678): Clippy and the tests again, because the code behind
   # `cfg(target_os = "macos")` is compiled nowhere else, and the gate's measuring build. Format,
@@ -419,8 +506,19 @@ jobs:
           sh scripts/ci-quarantine.sh check
           echo "exclude=$(sh scripts/ci-quarantine.sh exclude macos)" | tee -a "$GITHUB_OUTPUT"
 
+      - name: Report folder for the ledger (issue 764)
+        run: sh scripts/rig-ledger.sh --ci-folder macos
+
       - name: Test
+        # As on Linux: nextest's `ci` profile writes a JUnit report, kept by the next step.
+        id: tests
+        env:
+          NEXTEST_PROFILE: ci
         run: sh scripts/ci-quarantine.sh run macos
+
+      - name: Keep the test report (issue 764)
+        if: always() && steps.tests.outcome != 'skipped'
+        run: cp target/nextest/ci/junit.xml target/rig-reports/macos/tests.junit.xml
 
       - name: Quarantined tests (report only)
         if: steps.quarantine.outputs.exclude != ''
@@ -431,7 +529,7 @@ jobs:
 
       - name: The nightly budget report (spec 671, AC-17)
         # footprint exists only on macOS. Uses the harness binary the tests built.
-        run: sh scripts/test-budget-nightly.sh
+        run: sh scripts/rig-ledger.sh --record-shell scripts/test-budget-nightly.sh --runner macos
 
       - name: Release guard, the binary (spec 671, AC-6)
         # The app binary with the release's features holds no replay symbol. The app links the
@@ -459,6 +557,18 @@ jobs:
         working-directory: spikes/flowbench
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
+      # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-macos
+          path: target/rig-reports/macos
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
       - name: Files the build read (issue 711)
         # Last, so every compile of the job is seen, spikes/flowbench's too (its own target).
         run: |
@@ -474,8 +584,16 @@ jobs:
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.swift == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
+    # `shell: bash` runs with `-eo pipefail`: `swift test | tee` keeps swift's exit code.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+
+      # Outside the checkout, which is emptied below (issue 764).
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder swift-macos --reports "$RUNNER_TEMP/rig-reports"
 
       # The plan skips this job for changes outside the package (scripts/ci-swift.sh), which is
       # right only while the package reads nothing outside its folder. Testing a copy of the
@@ -490,7 +608,7 @@ jobs:
       - name: Native bubble (spec 391, AC-20)
         # The panel's flags, events, clicks, drags and commands.
         working-directory: ${{ runner.temp }}/HyperMeBubble
-        run: swift test
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
 
       - name: Native bubble, measuring build (spec 391, AC-23)
         # The same tests compiled as the gate's measuring build (`HYPER_SPIKE`, which
@@ -499,7 +617,19 @@ jobs:
         working-directory: ${{ runner.temp }}/HyperMeBubble
         env:
           HYPERME_SWIFT_HYPER_SPIKE: "1"
-        run: swift test
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
+
+      # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
+      # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-swift-macos
+          path: ${{ runner.temp }}/rig-reports/swift-macos
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
 
   # Issue 848: the built dev app started for real on a clean hosted Mac and checked from outside
   # (.github/workflows/app-start.yml, which also runs nightly). On every pull request with code,

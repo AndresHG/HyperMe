@@ -121,6 +121,26 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   use (`--steps`). New specs tag every criterion; the CI step `spec tags` holds that. The specs
   that predate it are listed in `specs/tags-not-checked.txt`, a file and not a reading of git
   history, because CI checks out one commit.
+- CI's reports reach the ledger (item T-2 of [the test-system plan](../plans/2026-12-10-test-system.md),
+  [#764](https://github.com/AndresHG/hyperme/issues/764)). Each job keeps its reports as an
+  artifact `rig-reports-<runner>`, 14 days, also on a red run: nextest's JUnit (`linux`,
+  `macos`; nextest's `ci` profile), the page tests' JSON (`pages`), `swift test`'s output
+  (`swift-macos`), every test script run through `rig-ledger.sh --record-shell` (`scripts-linux`,
+  `lint`, `macos`) and the app start's verdict (`app-start`, one case per check). Each folder's
+  `commit` file names the merge commit the job tested, then the pull request's head; a report is
+  read for either, and a page report naming the merge commit only when its folder names the head.
+  `sh scripts/rig-ledger.sh --from-ci <head> specs/<n>-<slug>` downloads the newest finished CI
+  run's reports of that commit into `target/rig-reports-ci/<sha>/` (emptied first) and judges
+  them with the same rules; `--steps … --from-ci <build>` does the same for the owner's list.
+  A page report counts an image comparison only when it says it compared images
+  (`config.metadata.snapshots: compared`, written by the page config): the Linux job passes
+  `--ignore-snapshots`, so a page test whose file shows a snapshot matcher, directly or through a
+  helper of the file or of a local module, reads "not run" there; behaviour-only tests count. A
+  Swift case counts only when its test bundle finished. A P1 or P2 step whose machine half is a
+  script (`machine: scripts/x.sh`) takes its steps from `sh scripts/x.sh --steps` (`step: …` and
+  `see: …` lines), only when the script passed on the build and the checkout is that build.
+  A test script that prints no `ok <case>` line has nothing a tag can name: its record keeps its
+  exit code only, and a tag on it reads "not run".
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -177,8 +197,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   read (`scripts/ci-build-reads.sh`) and fail on any file the rule treats as documentation, so a
   macro, attribute or Cargo setting the text search misses is still caught when the code that
   adds it is built. It runs as each Rust job's last step, so every compile of the job is seen,
-  and fails if it resolves nothing. The shape list is the fast path; the backstop is the
-  guarantee. A file counts as documentation if it is, as written or where a link leads. Known
+  and fails if it resolves nothing. The shape list is the fast path; the guarantee is the
+  backstop and the text guard together: on a Mac, a wrongly cased path (`DOCS/x.md`) in code
+  only the Mac compiles passes the backstop, and only the text guard, run on Linux, refuses it
+  ([#816](https://github.com/AndresHG/hyperme/issues/816)). A file counts as documentation if it is, as written or where a link leads. Known
   limits: code no CI job compiles (another platform, a feature not built), doc tests (rustdoc
   writes no list), and what a build script, a proc macro or a test reads while it runs (a build
   script that reads a document without `rerun-if-changed` is seen nowhere); none of these reads
@@ -291,7 +313,9 @@ script's own request), an exit within 15 s of a quit Apple Event with no helper 
 report (waited for 60 s: ReportCrash takes about 30 s to write the app's; a program that crashes on
 purpose first proves the runner writes reports at all). Known fault #855 (the morning card's event
 tap raises a system prompt at first start) is pinned by its two exact prompt names. Each
-check writes one line; one that did not run is red. It runs on every pull request with code (not
+check writes one line; one that did not run is red. The verdict is `rig/probe/verdict.sh`,
+tested on made-up results by `rig/probe/test-verdict.sh` ([#867](https://github.com/AndresHG/hyperme/issues/867)),
+and only a crash report written during the run proves the runner writes them. It runs on every pull request with code (not
 only app paths: the core and providers run at start too) as the `app-start` job of `ci.yml`,
 under the CI gate, which reads a cancelled run (no runner acquired) as red; nightly on master;
 and by hand. Not covered: a microphone, the dictation key, real permission dialogs, keys and
@@ -377,13 +401,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   open: whether idle memory on a runner is steady enough to hold a before-and-after check
   (two debug measurements, main process only: 0.36 and 0.67 MB), and whether the system-wide
   Accessibility element answers there (asking it for the focused app failed).
-- The ledger reads only reports someone put in `target/rig-reports/`: CI does not yet upload
-  its test reports (nextest JUnit, the Playwright JSON, the shell scripts' output), so on CI
-  results it has nothing to read until it does. CI tests a pull request's merge commit, so its
-  reports name that commit, not the head. Also left: a P1 or P2 script's own `--steps`
-  (design 10.3), Swift runs judged per test bundle, and marking a page report run with
-  `--ignore-snapshots`, whose image comparisons did not run though the test passed
-  ([#764](https://github.com/AndresHG/hyperme/issues/764)).
+- Most test scripts print no `ok <case>` line yet, so a tag can name none of their cases
+  (decisions, "CI's reports reach the ledger"); scripts gain cases as specs tag them.
 - Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
   slowest one in ten (spec 27 AC-15), now that the owner put accuracy before speed for commands
   on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default

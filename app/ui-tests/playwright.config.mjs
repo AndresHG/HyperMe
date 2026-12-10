@@ -33,7 +33,9 @@ export default defineConfig({
   testDir: '.',
   fullyParallel: true,
   reporter: [['list'], ['json', { outputFile: rigReport }]],
-  metadata: { commit: commit() },
+  // Whether this run compared images: `--ignore-snapshots` passes every `toHaveScreenshot` without
+  // making it, so the ledger counts no image check of a run that does not say `compared`.
+  metadata: { commit: commit(), snapshots: process.argv.includes('--ignore-snapshots') ? 'ignored' : 'compared' },
   snapshotPathTemplate: '{testDir}/approved/{arg}-{projectName}{ext}',
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled' } },
   use: {
