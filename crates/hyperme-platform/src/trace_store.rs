@@ -271,124 +271,25 @@ impl TraceStore {
 
     /// The trace of one history item, if it has one (R-10).
     pub fn trace_for(&self, history_id: i64) -> Result<Option<StoredTrace>, Error> {
-        let db = self.reader()?;
-        let row = db.query_row(
-            "SELECT id, started_ms, outcome, speech_provider, speech_model, cleanup_provider,
-                    cleanup_model, cleanup_level
-             FROM trace WHERE history_id = ?1 ORDER BY id DESC LIMIT 1",
-            params![history_id],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    labels_from(r, 3)?,
-                ))
-            },
-        );
-        let (id, started_ms, outcome, labels) = match row {
-            Ok(found) => found,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
-            Err(e) => return Err(error(e)),
-        };
-        let spans = spans_of(&db, id)?;
-        Ok(Some(StoredTrace {
-            history_id: Some(history_id),
-            started_ms,
-            outcome,
-            labels,
-            spans,
-        }))
+        trace_for(&self.reader()?, history_id)
     }
 
     /// The trace with this key (`trace_key` on its root), if it was kept: a command log row's
     /// own trace, whatever its history id points at now (review of PR 365).
     pub fn trace_by_key(&self, key: i64) -> Result<Option<StoredTrace>, Error> {
-        let db = self.reader()?;
-        let row = db.query_row(
-            "SELECT id, history_id, started_ms, outcome, speech_provider, speech_model,
-                    cleanup_provider, cleanup_model, cleanup_level
-             FROM trace WHERE trace_key = ?1 ORDER BY id DESC LIMIT 1",
-            params![key],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                    labels_from(r, 4)?,
-                ))
-            },
-        );
-        let (id, history_id, started_ms, outcome, labels) = match row {
-            Ok(found) => found,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
-            Err(e) => return Err(error(e)),
-        };
-        Ok(Some(StoredTrace {
-            history_id,
-            started_ms,
-            outcome,
-            labels,
-            spans: spans_of(&db, id)?,
-        }))
+        trace_by_key(&self.reader()?, key)
     }
 
     /// The traces started at or after `since_ms`, newest first, at most `limit` (spec 200 R-2 to
     /// R-4). Diagnostics reads a week with one call.
     pub fn traces_since(&self, since_ms: i64, limit: usize) -> Result<Vec<StoredTrace>, Error> {
-        let db = self.reader()?;
-        let mut query = db
-            .prepare(
-                "SELECT id, history_id, started_ms, outcome, speech_provider, speech_model,
-                        cleanup_provider, cleanup_model, cleanup_level
-                 FROM trace WHERE started_ms >= ?1 ORDER BY started_ms DESC, id DESC LIMIT ?2",
-            )
-            .map_err(error)?;
-        let heads = query
-            .query_map(params![since_ms, limit as i64], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                    labels_from(r, 4)?,
-                ))
-            })
-            .map_err(error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(error)?;
-        heads
-            .into_iter()
-            .map(|(id, history_id, started_ms, outcome, labels)| {
-                Ok(StoredTrace {
-                    history_id,
-                    started_ms,
-                    outcome,
-                    labels,
-                    spans: spans_of(&db, id)?,
-                })
-            })
-            .collect()
+        traces_since(&self.reader()?, since_ms, limit)
     }
 
     /// How many traces started at or after `since_ms` ended with each outcome, by outcome name
     /// (spec 200 R-4). Counts every trace, past any limit of [`TraceStore::traces_since`].
     pub fn outcome_counts(&self, since_ms: i64) -> Result<Vec<(String, usize)>, Error> {
-        let db = self.reader()?;
-        let mut query = db
-            .prepare(
-                "SELECT outcome, COUNT(*) FROM trace WHERE started_ms >= ?1
-                 GROUP BY outcome ORDER BY outcome",
-            )
-            .map_err(error)?;
-        query
-            .query_map(params![since_ms], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
-            })
-            .map_err(error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(error)
+        outcome_counts(&self.reader()?, since_ms)
     }
 
     /// The median and p90 of each stage over the traces started at or after `since_ms`, by
@@ -396,64 +297,357 @@ impl TraceStore {
     /// `cleanup`, `insert`, and `total` (key release, or a retry's start, to text ready) for
     /// pasted dictations.
     pub fn stage_percentiles(&self, since_ms: i64) -> Result<Vec<StageStat>, Error> {
-        let db = self.reader()?;
-        let mut query = db
-            .prepare(
-                "SELECT s.name, s.duration_us, t.speech_provider, t.speech_model,
-                        t.cleanup_provider, t.cleanup_model
-                 FROM span s JOIN trace t ON t.id = s.trace_id
-                 WHERE t.started_ms >= ?1 AND s.name IN ('mic_start', 'speech', 'cleanup', 'insert')",
-            )
-            .map_err(error)?;
-        let rows = query
-            .query_map(params![since_ms], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)? as u64,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                ))
-            })
-            .map_err(error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(error)?;
-        let mut groups: std::collections::BTreeMap<
-            (String, Option<String>, Option<String>),
-            Vec<u64>,
-        > = Default::default();
-        for (stage, us, sp, sm, cp, cm) in rows {
-            let (provider, model) = match stage.as_str() {
-                "speech" => (sp, sm),
-                "cleanup" => (cp, cm),
-                _ => (None, None),
-            };
-            groups.entry((stage, provider, model)).or_default().push(us);
-        }
-        Ok(groups
-            .into_iter()
-            .map(|((stage, provider, model), mut values)| {
-                values.sort_unstable();
-                StageStat {
-                    stage,
-                    provider,
-                    model,
-                    count: values.len(),
-                    p50_us: percentile(&values, 50),
-                    p90_us: percentile(&values, 90),
-                }
-            })
-            .collect())
+        stage_percentiles(&self.reader()?, since_ms)
     }
 
     /// How many traces the store holds.
     pub fn count(&self) -> Result<usize, Error> {
-        let db = self.reader()?;
-        db.query_row("SELECT COUNT(*) FROM trace", [], |r| r.get::<_, i64>(0))
-            .map(|n| n as usize)
-            .map_err(error)
+        count(&self.reader()?)
     }
+}
+
+/// A reader of a trace store that cannot write (spec 671, R-18): the budget report's way in to
+/// the owner's store. It sets no journal mode, creates no table, starts no writer and applies no
+/// retention; it offers the store's queries and nothing else.
+///
+/// How it opens, so that nothing beside the store is created or written (spec 671 slice 2):
+///
+/// - With a `-wal` file beside the store (the app is running, or stopped without closing it),
+///   it opens with `SQLITE_OPEN_READ_ONLY`. Recent traces may be only in the WAL, so the WAL
+///   must be read, and that needs the wal-index (`-shm`): a reader takes shared locks on it as
+///   every reader does. A read-only connection never checkpoints, so it never writes the store
+///   or the WAL (sqlite.org/wal.html, "3.2 Application-Initiated Checkpoints": a checkpoint runs
+///   on a writable connection). If the `-wal` is there and the `-shm` is not, opening would
+///   create the `-shm`, so it refuses instead.
+/// - With no `-wal`, every committed row is in the main file. A read-only open would then create
+///   an empty `-wal` and a 32 KB `-shm` beside the store and leave them there, since a read-only
+///   last connection cannot checkpoint and delete them (sqlite.org/wal.html, "5. Read-Only
+///   Databases": the files "can be created" when the folder is writable; seen on SQLite 3.54).
+///   So it opens with `immutable=1`, which takes no lock and creates no file
+///   (sqlite.org/uri.html: SQLite "skips all file locking and change detection"). If a writer
+///   starts during the read, its rows go to a new WAL and reach the main file only at a
+///   checkpoint; a read that sees a `-wal` appear is thrown away by [`TraceReader::still_valid`].
+///
+/// It never copies the store, which also holds dictation texts.
+pub struct TraceReader {
+    db: Connection,
+    wal: PathBuf,
+    immutable: bool,
+}
+
+impl fmt::Debug for TraceReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TraceReader")
+            .field("immutable", &self.immutable)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `path` as an SQLite URI (sqlite.org/uri.html): every byte outside the unreserved set and `/`
+/// is percent-encoded, so a folder such as `Application Support` or a `#` or `?` in a name reads
+/// as part of the path.
+fn file_uri(path: &Path) -> Result<String, Error> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| error("opening read-only: the path is not UTF-8"))?;
+    let mut uri = String::from("file:");
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                uri.push(byte as char);
+            }
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    Ok(uri)
+}
+
+/// The file SQLite keeps beside `path` with this suffix (`-wal`, `-shm`).
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+impl TraceReader {
+    /// Opens the store at `path` so that it cannot be written (see [`TraceReader`]). Fails if the
+    /// file is missing; never creates it.
+    pub fn open_read_only(path: &Path) -> Result<Self, Error> {
+        use rusqlite::OpenFlags;
+        if !path.is_file() {
+            return Err(error("opening read-only: no store at that path"));
+        }
+        let wal = beside(path, "-wal");
+        let immutable = !wal.exists();
+        if !immutable && !beside(path, "-shm").exists() {
+            return Err(error(
+                "opening read-only: a -wal file without its -shm; opening would create one",
+            ));
+        }
+        let uri = format!(
+            "{}?mode=ro{}",
+            file_uri(path)?,
+            if immutable { "&immutable=1" } else { "" }
+        );
+        let db = Connection::open_with_flags(
+            uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_URI
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| error(format!("opening read-only: {e}")))?;
+        // Belt and braces: even a statement that slipped through could not change the file.
+        db.execute_batch("PRAGMA query_only = ON;")
+            .map_err(|e| error(format!("opening read-only: {e}")))?;
+        db.busy_timeout(std::time::Duration::from_secs(2))
+            .map_err(|e| error(format!("opening read-only: {e}")))?;
+        Ok(TraceReader { db, wal, immutable })
+    }
+
+    /// Whether what was read still stands: `false` when the store was read without locks (no
+    /// `-wal` at the open) and a writer has since started. Read again then.
+    pub fn still_valid(&self) -> bool {
+        !self.immutable || !self.wal.exists()
+    }
+
+    /// Whether the store has the tables and columns these queries read: `false` for a file of
+    /// another kind or of a schema these queries do not know.
+    pub fn has_trace_tables(&self) -> Result<bool, Error> {
+        const NEEDED: &[(&str, &[&str])] = &[
+            (
+                "trace",
+                &[
+                    "id",
+                    "history_id",
+                    "kind",
+                    "started_ms",
+                    "duration_us",
+                    "outcome",
+                    "speech_provider",
+                    "speech_model",
+                    "cleanup_provider",
+                    "cleanup_model",
+                    "cleanup_level",
+                ],
+            ),
+            (
+                "span",
+                &[
+                    "trace_id",
+                    "idx",
+                    "parent",
+                    "name",
+                    "start_us",
+                    "duration_us",
+                    "fields",
+                    "events",
+                ],
+            ),
+        ];
+        for (table, columns) in NEEDED {
+            let mut query = self
+                .db
+                .prepare("SELECT name FROM pragma_table_info(?1)")
+                .map_err(error)?;
+            let have = query
+                .query_map(params![table], |r| r.get::<_, String>(0))
+                .map_err(error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(error)?;
+            if columns.iter().any(|c| !have.iter().any(|h| h == c)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// As [`TraceStore::traces_since`]; `usize::MAX` reads every trace.
+    pub fn traces_since(&self, since_ms: i64, limit: usize) -> Result<Vec<StoredTrace>, Error> {
+        traces_since(&self.db, since_ms, limit)
+    }
+
+    /// As [`TraceStore::outcome_counts`].
+    pub fn outcome_counts(&self, since_ms: i64) -> Result<Vec<(String, usize)>, Error> {
+        outcome_counts(&self.db, since_ms)
+    }
+
+    /// As [`TraceStore::stage_percentiles`].
+    pub fn stage_percentiles(&self, since_ms: i64) -> Result<Vec<StageStat>, Error> {
+        stage_percentiles(&self.db, since_ms)
+    }
+
+    /// As [`TraceStore::count`].
+    pub fn count(&self) -> Result<usize, Error> {
+        count(&self.db)
+    }
+}
+
+/// The trace of one history item, newest if several (R-10).
+fn trace_for(db: &Connection, history_id: i64) -> Result<Option<StoredTrace>, Error> {
+    let row = db.query_row(
+        "SELECT id, started_ms, outcome, speech_provider, speech_model, cleanup_provider,
+                cleanup_model, cleanup_level
+         FROM trace WHERE history_id = ?1 ORDER BY id DESC LIMIT 1",
+        params![history_id],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                labels_from(r, 3)?,
+            ))
+        },
+    );
+    let (id, started_ms, outcome, labels) = match row {
+        Ok(found) => found,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        Err(e) => return Err(error(e)),
+    };
+    let spans = spans_of(db, id)?;
+    Ok(Some(StoredTrace {
+        history_id: Some(history_id),
+        started_ms,
+        outcome,
+        labels,
+        spans,
+    }))
+}
+
+fn trace_by_key(db: &Connection, key: i64) -> Result<Option<StoredTrace>, Error> {
+    let row = db.query_row(
+        "SELECT id, history_id, started_ms, outcome, speech_provider, speech_model,
+                cleanup_provider, cleanup_model, cleanup_level
+         FROM trace WHERE trace_key = ?1 ORDER BY id DESC LIMIT 1",
+        params![key],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                labels_from(r, 4)?,
+            ))
+        },
+    );
+    let (id, history_id, started_ms, outcome, labels) = match row {
+        Ok(found) => found,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        Err(e) => return Err(error(e)),
+    };
+    Ok(Some(StoredTrace {
+        history_id,
+        started_ms,
+        outcome,
+        labels,
+        spans: spans_of(db, id)?,
+    }))
+}
+
+fn traces_since(db: &Connection, since_ms: i64, limit: usize) -> Result<Vec<StoredTrace>, Error> {
+    let mut query = db
+        .prepare(
+            "SELECT id, history_id, started_ms, outcome, speech_provider, speech_model,
+                    cleanup_provider, cleanup_model, cleanup_level
+             FROM trace WHERE started_ms >= ?1 ORDER BY started_ms DESC, id DESC LIMIT ?2",
+        )
+        .map_err(error)?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let heads = query
+        .query_map(params![since_ms, limit], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                labels_from(r, 4)?,
+            ))
+        })
+        .map_err(error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(error)?;
+    heads
+        .into_iter()
+        .map(|(id, history_id, started_ms, outcome, labels)| {
+            Ok(StoredTrace {
+                history_id,
+                started_ms,
+                outcome,
+                labels,
+                spans: spans_of(db, id)?,
+            })
+        })
+        .collect()
+}
+
+fn outcome_counts(db: &Connection, since_ms: i64) -> Result<Vec<(String, usize)>, Error> {
+    let mut query = db
+        .prepare(
+            "SELECT outcome, COUNT(*) FROM trace WHERE started_ms >= ?1
+             GROUP BY outcome ORDER BY outcome",
+        )
+        .map_err(error)?;
+    query
+        .query_map(params![since_ms], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+        })
+        .map_err(error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(error)
+}
+
+fn stage_percentiles(db: &Connection, since_ms: i64) -> Result<Vec<StageStat>, Error> {
+    let mut query = db
+        .prepare(
+            "SELECT s.name, s.duration_us, t.speech_provider, t.speech_model,
+                    t.cleanup_provider, t.cleanup_model
+             FROM span s JOIN trace t ON t.id = s.trace_id
+             WHERE t.started_ms >= ?1 AND s.name IN ('mic_start', 'speech', 'cleanup', 'insert')",
+        )
+        .map_err(error)?;
+    let rows = query
+        .query_map(params![since_ms], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)? as u64,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .map_err(error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(error)?;
+    let mut groups: std::collections::BTreeMap<(String, Option<String>, Option<String>), Vec<u64>> =
+        Default::default();
+    for (stage, us, sp, sm, cp, cm) in rows {
+        let (provider, model) = match stage.as_str() {
+            "speech" => (sp, sm),
+            "cleanup" => (cp, cm),
+            _ => (None, None),
+        };
+        groups.entry((stage, provider, model)).or_default().push(us);
+    }
+    Ok(groups
+        .into_iter()
+        .map(|((stage, provider, model), mut values)| {
+            values.sort_unstable();
+            StageStat {
+                stage,
+                provider,
+                model,
+                count: values.len(),
+                p50_us: percentile(&values, 50),
+                p90_us: percentile(&values, 90),
+            }
+        })
+        .collect())
+}
+
+fn count(db: &Connection) -> Result<usize, Error> {
+    db.query_row("SELECT COUNT(*) FROM trace", [], |r| r.get::<_, i64>(0))
+        .map(|n| n as usize)
+        .map_err(error)
 }
 
 /// The spans of one trace, its root first.
@@ -572,8 +766,8 @@ impl StoredTrace {
     }
 }
 
-/// The nearest-rank percentile of sorted values.
-fn percentile(sorted: &[u64], p: usize) -> u64 {
+/// The nearest-rank percentile of sorted values (the budget report uses the same).
+pub fn percentile(sorted: &[u64], p: usize) -> u64 {
     if sorted.is_empty() {
         return 0;
     }
@@ -740,4 +934,111 @@ fn retain(db: &Connection, now: i64, settings: TraceSettings) -> Result<(), Erro
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "hyperme-trace-reader-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A store with one row, made by the store's own schema code, and every connection closed.
+    fn made_up_store(dir: &Path) -> PathBuf {
+        let path = dir.join("history.sqlite3");
+        let db = connect(&path).unwrap();
+        db.execute(
+            "INSERT INTO trace (kind, started_ms, duration_us, outcome) VALUES ('dictation', 1, 2, 'pasted')",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        path
+    }
+
+    fn tries_to_write(reader: &TraceReader, path: &Path) {
+        let before = std::fs::read(path).unwrap();
+        for statement in [
+            "DELETE FROM trace",
+            "INSERT INTO trace (kind, started_ms, duration_us, outcome) VALUES ('x', 1, 1, 'x')",
+            "CREATE TABLE more (x)",
+        ] {
+            let result = reader.db.execute_batch(statement);
+            assert!(result.is_err(), "{statement} was allowed");
+        }
+        // A journal mode change is answered, not refused, on an immutable file; it must not reach
+        // the file.
+        let _ = reader.db.execute_batch("PRAGMA journal_mode = DELETE");
+        assert_eq!(reader.count().unwrap(), 1);
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    /// Spec 671 R-18 (AC-16): with no `-wal` beside the store, a statement that would write fails
+    /// and nothing is created beside it.
+    #[test]
+    fn a_reader_cannot_write_a_closed_store() {
+        let dir = store_dir("closed");
+        let path = made_up_store(&dir);
+        assert!(!beside(&path, "-wal").exists());
+        let reader = TraceReader::open_read_only(&path).unwrap();
+        assert!(reader.immutable);
+        tries_to_write(&reader, &path);
+        drop(reader);
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec![std::ffi::OsString::from("history.sqlite3")]);
+    }
+
+    /// Spec 671 R-18 (AC-16): while a writer holds the store open (its `-wal` and `-shm` are
+    /// there), a statement that would write fails too.
+    #[test]
+    fn a_reader_cannot_write_a_store_in_use() {
+        let dir = store_dir("in-use");
+        let path = made_up_store(&dir);
+        let writer = connect(&path).unwrap();
+        assert!(beside(&path, "-wal").exists());
+        let reader = TraceReader::open_read_only(&path).unwrap();
+        assert!(!reader.immutable);
+        tries_to_write(&reader, &path);
+        drop(writer);
+    }
+
+    /// A `-wal` without its `-shm`: opening would create the `-shm`, so the reader refuses.
+    #[test]
+    fn a_wal_without_its_index_is_refused() {
+        let dir = store_dir("no-shm");
+        let path = made_up_store(&dir);
+        std::fs::write(beside(&path, "-wal"), b"").unwrap();
+        assert!(TraceReader::open_read_only(&path).is_err());
+        assert!(!beside(&path, "-shm").exists());
+    }
+
+    /// A missing store is an error and is never created.
+    #[test]
+    fn a_missing_store_is_not_created() {
+        let dir = store_dir("missing");
+        let path = dir.join("history.sqlite3");
+        assert!(TraceReader::open_read_only(&path).is_err());
+        assert!(!path.exists());
+    }
+
+    /// A path with a space, a `#` and a `?` opens the file it names.
+    #[test]
+    fn a_path_with_odd_characters_opens() {
+        let dir = store_dir("odd").join("Application Support #1 ?x %20");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = made_up_store(&dir);
+        let reader = TraceReader::open_read_only(&path).unwrap();
+        assert_eq!(reader.count().unwrap(), 1);
+    }
 }

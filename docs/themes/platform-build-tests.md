@@ -75,6 +75,22 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `release_build::no_replay_in_a_workspace_build` (the feature tree of a workspace build without
   dev-dependencies). Without the feature `--input-delay-ms` is refused, never ignored. CI's
   Linux job lints and runs the harness with the feature on, so its code is compiled somewhere.
+- The budget report (spec 671, slice 2, [#754](https://github.com/AndresHG/hyperme/issues/754);
+  [BUDGETS.md](../BUDGETS.md)): `hyperme-quality budgets` reads the trace store through
+  `TraceReader::open_read_only`, which cannot write (read-only flags and `query_only`; no schema,
+  writer or retention). With the app running it reads the WAL under the usual shared locks; with
+  no `-wal` beside the store it opens `immutable=1`, because a plain read-only open leaves an empty
+  `-wal` and a 32 KB `-shm` behind (seen on SQLite 3.54), and reads again if a `-wal` appears
+  meanwhile. It never copies the store. Its output is numbers and fixed words only, built from a
+  struct that holds nothing else. Red, too few, not measured (red) and no data (never green) are
+  four states; the store's queries are now functions over a connection, shared by `TraceStore`
+  and the reader. The thresholds are spec 7.4's starting values, marked not agreed, until the
+  coordinator's one read of the owner's 30 days (step 3); the nightly's install is the
+  coordinator's too (step 5). Q-2 and Q-3 were answered "A" (spec section 12), so no card was
+  needed. `scripts/measure-commands.sh` and `measure-questions.sh` take their rows from the report
+  (`--each`); `measure-voice-edits.sh` stays on the timing log, whose read path, first token and
+  selection read the report does not hold. Voice edits are left out of release to text and
+  measured as release to replaced.
 - The ledger (spec 671, slice 3, [#755](https://github.com/AndresHG/hyperme/issues/755)):
   `scripts/rig-ledger.sh` prints, per criterion of a spec, what a machine proved on one commit,
   and writes the owner's hands-on steps only from page tests that passed on the build he will
@@ -313,13 +329,15 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Idle memory | under 100 MB | `scripts/measure-idle.sh` |
-| Idle CPU | near 0% | `scripts/measure-idle.sh` |
+| Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
+| Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
+| Key-down, release to text, card, first word, replaced | spec 671 section 7.4, thresholds not agreed yet | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
+| The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 | One run of the checks | no target set yet. Before 8 December 2026: median 9.6 min, 90th percentile 19.3 min. After, slowest job with a warm cache: 6.9 min (was 15.3); a documentation-only pull request: about 40 s (was 14 to 46 min) | GitHub, [results](../results/2026-12-08-build-and-check-speed.md) |
 
 ## Links
 
-- [CONTRIBUTING.md](../../CONTRIBUTING.md), [CLEANUP.md](../CLEANUP.md),
+- [CONTRIBUTING.md](../../CONTRIBUTING.md), [CLEANUP.md](../CLEANUP.md), [BUDGETS.md](../BUDGETS.md),
   [RELEASING.md](../RELEASING.md), [RELEASES.md](../RELEASES.md), `deny.toml`,
   `.github/workflows/`, `scripts/`.
 - The gates: [`.claude/agents/`](../../.claude/agents). The decision queue:

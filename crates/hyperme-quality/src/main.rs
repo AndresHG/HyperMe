@@ -33,6 +33,7 @@ usage:
                        [--summaries 10] [--pace-ms N] [--network TEXT] [--out FILE] [--dry-run]
                        [--judge-model MODEL [--judge-provider ID] [--judge-price IN,OUT]]
   hyperme-quality mic-start --help   (how late the microphone starts; spec 671, AC-8)
+  hyperme-quality budgets --help     (the speed budgets from the trace store, read-only; spec 671)
 
 `mail` reads no config unless --config names one: it never opens the app's data folder.
 --input-delay-ms N plays each sample through a replay input that starts N ms late (spec 671,
@@ -53,6 +54,8 @@ fn main() -> ExitCode {
         Some("edit") => not_run(&args[1..]).and_then(|o| edit(&o)),
         Some("mail") => not_run(&args[1..]).and_then(|o| mail(&o)),
         Some("mic-start") => hyperme_quality::micstart::main(&args[1..]),
+        // Its own exit codes: 0 green, 1 red, 2 could not read, 3 no data (spec 671, design 4.1).
+        Some("budgets") => return hyperme_quality::budgets::main(&args[1..]),
         _ => Err(USAGE.to_owned()),
     };
     match result {

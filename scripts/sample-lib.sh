@@ -1,0 +1,40 @@
+#!/bin/sh
+# Sampling of HyperMe's processes, shared by scripts/measure-idle.sh and scripts/budget-nightly.sh
+# (spec 671, design 4.5). Source it; it defines functions only and runs nothing. Each function
+# reads process information and sends the processes nothing. macOS only.
+#
+#   hm_webkit_pids              every WebKit process now, one pid per line, sorted
+#   hm_footprint_kib PID        the physical footprint of one process in KiB (what Activity
+#                               Monitor shows as Memory); empty if it cannot be read
+#   hm_cpu_seconds PID...       the processor time the processes have used so far, in seconds
+#   hm_responsible_pids PID     the WebKit helpers macOS holds PID responsible for, one per line
+#                               (an app's web view runs in XPC helpers launchd starts, so they are
+#                               not its children; scripts/responsible-pid.swift asks macOS)
+
+hm_webkit_pids() { pgrep -f 'com.apple.WebKit' | sort; }
+
+hm_footprint_kib() {
+  footprint -p "$1" 2>/dev/null | awk '/Footprint:/ {
+    v=$0; sub(/.*Footprint: /, "", v); split(v, a, " ");
+    n=a[1]; u=a[2]; if (u=="MB") n*=1024; else if (u=="GB") n*=1048576; else if (u=="B") n/=1024;
+    printf "%d", n; exit }'
+}
+
+# ps prints cumulative time as [[dd-]hh:]mm:ss.ss.
+hm_cpu_seconds() {
+  [ $# -gt 0 ] || { echo 0; return; }
+  ps -o time= -p "$(echo "$@" | tr ' ' ',')" 2>/dev/null | awk '
+    { t = $1; d = 0
+      if (index(t, "-")) { split(t, p, "-"); d = p[1]; t = p[2] }
+      n = split(t, f, ":"); s = 0
+      for (i = 1; i <= n; i++) s = s * 60 + f[i]
+      total += s + d * 86400 }
+    END { printf "%.2f", total + 0 }'
+}
+
+hm_responsible_pids() {
+  helpers=$(hm_webkit_pids | tr '\n' ' ')
+  [ -n "$helpers" ] || return 0
+  # shellcheck disable=SC2086 # one argument per pid
+  swift "$(dirname "$0")/responsible-pid.swift" $helpers 2>/dev/null | awk -v app="$1" '$2 == app { print $1 }'
+}

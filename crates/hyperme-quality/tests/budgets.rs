@@ -1,0 +1,1021 @@
+//! The budget report (specs/671-test-rig, slice 2, AC-13 to AC-16; design.md section 4): every
+//! store here is made up, in a fresh folder, written by the trace store's own writer. No test
+//! opens a real store. Most tests run the built command, as the nightly does.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::time::{Duration, Instant};
+
+use hyperme_core::config::Retention;
+use hyperme_core::trace::{FieldValue, FinishedSpan, FinishedTrace, TraceSink};
+use hyperme_platform::trace_store::{TraceSettings, TraceStore};
+use rusqlite::Connection;
+use serde_json::Value;
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Day 20000 is 2024-10-04 (UTC).
+const D: i64 = 20_000;
+/// The report's "now": three hours into day D+8, so the 7-day window is D+1 to D+7.
+const NOW_MS: i64 = (D + 8) * DAY_MS + 3 * 60 * 60 * 1000;
+const MS: u64 = 1000;
+
+fn tool() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_hyperme-quality"))
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("budgets")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A made-up store, written by the store's own writer on a clock the test sets per trace.
+struct Made {
+    path: PathBuf,
+    store: Option<Arc<TraceStore>>,
+    clock: Arc<AtomicI64>,
+}
+
+impl Made {
+    fn new(dir: &Path) -> Made {
+        let path = dir.join("history.sqlite3");
+        let clock = Arc::new(AtomicI64::new(D * DAY_MS));
+        let now = clock.clone();
+        // History on with unlimited days: nothing is deleted by age, so old rows stay (AC-16).
+        let settings = TraceSettings {
+            keep: true,
+            history: true,
+            retention: Retention::Unlimited,
+        };
+        let store =
+            TraceStore::open_with_clock(&path, settings, move || now.load(Ordering::SeqCst))
+                .unwrap();
+        Made {
+            path,
+            store: Some(Arc::new(store)),
+            clock,
+        }
+    }
+
+    /// Writes `trace` so that it ends at `end_ms` (its start is `end_ms` less its length).
+    fn write(&self, trace: &FinishedTrace, end_ms: i64) {
+        self.clock.store(end_ms, Ordering::SeqCst);
+        self.store.as_ref().unwrap().finished(trace);
+        self.store.as_ref().unwrap().flush();
+    }
+
+    /// Closes the writer and waits until SQLite has folded the WAL into the main file, as when
+    /// the app has quit.
+    fn close(mut self) -> PathBuf {
+        let store = self.store.take().unwrap();
+        store.flush();
+        drop(store);
+        let wal = PathBuf::from(format!("{}-wal", self.path.display()));
+        let started = Instant::now();
+        while wal.exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!wal.exists(), "the writer did not close");
+        self.path.clone()
+    }
+}
+
+fn span(name: &'static str, start_us: u64, duration_us: u64) -> FinishedSpan {
+    FinishedSpan {
+        name,
+        parent: Some(0),
+        start_us,
+        duration_us,
+        fields: Vec::new(),
+        events: Vec::new(),
+    }
+}
+
+fn root(kind: &'static str, duration_us: u64, outcome: &'static str) -> FinishedSpan {
+    FinishedSpan {
+        name: kind,
+        parent: None,
+        start_us: 0,
+        duration_us,
+        fields: vec![("outcome", FieldValue::Name(outcome.to_owned()))],
+        events: Vec::new(),
+    }
+}
+
+/// A dictation: key-down to the first frame `key_down`, release at `release`, `insert` starting
+/// `to_text` after release and lasting 20 ms.
+#[derive(Clone)]
+struct Dictation {
+    key_down: Option<u64>,
+    mic_name: &'static str,
+    no_audio: bool,
+    release: u64,
+    to_text: u64,
+    outcome: &'static str,
+    edit: bool,
+}
+
+impl Dictation {
+    fn pasted(key_down_ms: u64, to_text_ms: u64) -> Dictation {
+        Dictation {
+            key_down: Some(key_down_ms * MS),
+            mic_name: "mic_start",
+            no_audio: false,
+            release: 3000 * MS,
+            to_text: to_text_ms * MS,
+            outcome: "pasted",
+            edit: false,
+        }
+    }
+
+    fn trace(&self) -> FinishedTrace {
+        let insert_start = self.release + self.to_text;
+        let insert_len = 20 * MS;
+        let mut root = root("dictation", insert_start + insert_len + MS, self.outcome);
+        if self.edit {
+            root.fields
+                .push(("edit_read", FieldValue::Name("ax".to_owned())));
+        }
+        let mut spans = vec![root];
+        if let Some(key_down) = self.key_down {
+            let mut mic = span(self.mic_name, 0, key_down);
+            if self.no_audio {
+                mic.fields.push(("no_audio", FieldValue::Bool(true)));
+            }
+            spans.push(mic);
+        }
+        spans.push(span("capture", MS, self.release - MS));
+        spans.push(span("speech", self.release, self.to_text / 2));
+        spans.push(span("insert", insert_start, insert_len));
+        FinishedTrace { spans }
+    }
+}
+
+/// A spoken command: release at 3 s, the card `card_ms` after release.
+fn command(card_ms: u64) -> FinishedTrace {
+    let release = 3000 * MS;
+    FinishedTrace {
+        spans: vec![
+            root("dictation", release + card_ms * MS, "acted"),
+            span("capture", MS, release - MS),
+        ],
+    }
+}
+
+/// Writes one spoken question whose first word comes `first_word_ms` after the key release of
+/// the dictation that asked it; the dictation ends at `at_ms`.
+fn question(made: &Made, at_ms: i64, first_word_ms: u64) {
+    let release = 3000 * MS;
+    let asked = FinishedTrace {
+        spans: vec![
+            root("dictation", release + 200 * MS, "answered"),
+            span("capture", MS, release - MS),
+        ],
+    };
+    made.write(&asked, at_ms);
+    // The dictation started at `at_ms - 3200` and released at `at_ms - 200`. The question starts
+    // 100 ms after the dictation ends and lasts 4 s.
+    let released_ms = at_ms - 200;
+    let q_start = at_ms + 100;
+    let first_us = (released_ms + first_word_ms as i64 - q_start) as u64 * MS;
+    let mut answer = span("answer", 50 * MS, 3900 * MS);
+    answer.events.push(("first_token", first_us));
+    let q = FinishedTrace {
+        spans: vec![root("question", 4000 * MS, "answered"), answer],
+    };
+    made.write(&q, q_start + 4000);
+}
+
+/// The moment `n` minutes into day `day`.
+fn at(day: i64, minute: i64) -> i64 {
+    day * DAY_MS + minute * 60 * 1000
+}
+
+fn run(args: &[&str]) -> Output {
+    tool().arg("budgets").args(args).output().unwrap()
+}
+
+fn report(path: &Path, extra: &[&str]) -> (Output, Value) {
+    let json = path.with_extension("result.json");
+    let _ = std::fs::remove_file(&json);
+    let mut args = vec![
+        "--db".to_owned(),
+        path.display().to_string(),
+        "--now-ms".to_owned(),
+        NOW_MS.to_string(),
+        "--json".to_owned(),
+        json.display().to_string(),
+    ];
+    args.extend(extra.iter().map(|s| (*s).to_owned()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run(&args);
+    let value = std::fs::read_to_string(&json)
+        .map(|text| serde_json::from_str(&text).unwrap())
+        .unwrap_or(Value::Null);
+    (out, value)
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn period<'a>(json: &'a Value, name: &str) -> &'a Value {
+    json["periods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap_or_else(|| panic!("no period {name} in {json}"))
+}
+
+fn measure<'a>(json: &'a Value, name: &str, id: &str) -> &'a Value {
+    &period(json, name)["measures"][id]
+}
+
+/// The four numbers of one measure: count, median, 90th percentile, share over 150 ms.
+fn numbers(m: &Value) -> (u64, u64, u64, Option<f64>) {
+    (
+        m["count"].as_u64().unwrap(),
+        m["p50_ms"].as_u64().unwrap(),
+        m["p90_ms"].as_u64().unwrap(),
+        m["over_150_pct"].as_f64(),
+    )
+}
+
+/// The made-up week of AC-13. Day A (D+5): 20 dictations with key-down 10 to 200 ms and release
+/// to text 100 to 2000 ms, 10 commands with cards at 100 to 1000 ms, 10 spoken questions with a
+/// first word at 1000 to 1900 ms. Day B (D+6): 20 dictations at 50 ms and 500 ms, and 10 voice
+/// edits replaced 300 to 1200 ms after release (no microphone span: they leave key-down alone).
+fn the_week(dir: &Path) -> PathBuf {
+    let made = Made::new(dir);
+    let (a, b) = (D + 5, D + 6);
+    for i in 1..=20u64 {
+        made.write(&Dictation::pasted(10 * i, 100 * i).trace(), at(a, i as i64));
+        made.write(&Dictation::pasted(50, 500).trace(), at(b, i as i64));
+    }
+    for i in 1..=10u64 {
+        made.write(&command(100 * i), at(a, 100 + i as i64));
+        question(&made, at(a, 200 + 2 * i as i64), 900 + 100 * i);
+        // Replaced is the end of `insert` after release: `to_text` plus 20 ms of insert, so
+        // 300 to 1200 ms.
+        let edit = Dictation {
+            key_down: None,
+            edit: true,
+            to_text: (180 + 100 * i) * MS,
+            ..Dictation::pasted(0, 0)
+        };
+        made.write(&edit.trace(), at(b, 100 + i as i64));
+    }
+    made.close()
+}
+
+/// AC-13: each measure's median and 90th percentile, per day and over the window, equal the
+/// table computed by hand (nearest rank, as the trace store's own percentiles).
+#[test]
+fn numbers_match_the_table() {
+    let dir = temp_dir("numbers");
+    let path = the_week(&dir);
+    let (out, json) = report(&path, &[]);
+    assert!(out.status.code().is_some(), "{out:?}");
+
+    // Day A: key-down 10..200 ms, ranks 10 and 18; 160 to 200 are over 150 ms.
+    assert_eq!(
+        numbers(measure(&json, "2024-10-09", "key_down")),
+        (20, 100, 180, Some(25.0))
+    );
+    assert_eq!(
+        numbers(measure(&json, "2024-10-09", "release_to_text")),
+        (20, 1000, 1800, None)
+    );
+    assert_eq!(
+        numbers(measure(&json, "2024-10-09", "release_to_card")),
+        (10, 500, 900, None)
+    );
+    assert_eq!(
+        numbers(measure(&json, "2024-10-09", "first_word")),
+        (10, 1400, 1800, None)
+    );
+    // Day B.
+    assert_eq!(
+        numbers(measure(&json, "2024-10-10", "key_down")),
+        (20, 50, 50, Some(0.0))
+    );
+    assert_eq!(
+        numbers(measure(&json, "2024-10-10", "release_to_replaced")),
+        (10, 700, 1100, None)
+    );
+    // The window: 40 key-downs, 21 of them at 50 ms, ranks 20 and 36; 5 of 40 over 150 ms.
+    assert_eq!(
+        numbers(measure(&json, "window", "key_down")),
+        (40, 50, 160, Some(12.5))
+    );
+    // Voice edits are measured apart, not as release to text.
+    assert_eq!(
+        numbers(measure(&json, "window", "release_to_text")),
+        (40, 500, 1600, None)
+    );
+    assert_eq!(
+        numbers(measure(&json, "window", "release_to_replaced")),
+        (10, 700, 1100, None)
+    );
+    // Day A is red on key-down (25% over 150 ms, median 100 ms is not over 100 ms), and the
+    // window names it as the first red day (R-19).
+    assert_eq!(measure(&json, "2024-10-09", "key_down")["status"], "red");
+    assert_eq!(measure(&json, "window", "key_down")["status"], "red");
+    assert_eq!(measure(&json, "window", "key_down")["since"], "2024-10-09");
+    assert_eq!(json["verdict"], "red");
+    assert_eq!(out.status.code(), Some(1));
+    let text = stdout(&out);
+    assert!(
+        text.contains(
+            "Key-down to recording: red, 12.5% over 150 ms (threshold 5.0%), since 2024-10-09"
+        ),
+        "{text}"
+    );
+}
+
+/// AC-13: a measure with fewer dictations than its minimum is "too few", never red, however slow;
+/// and a report with nothing judged is "no data", not green.
+#[test]
+fn too_few_is_not_red() {
+    let dir = temp_dir("too-few");
+    let made = Made::new(&dir);
+    for i in 1..=19 {
+        made.write(&Dictation::pasted(900, 5000).trace(), at(D + 7, i));
+    }
+    for i in 1..=9 {
+        made.write(&command(9000), at(D + 7, 100 + i));
+    }
+    let path = made.close();
+    let (out, json) = report(&path, &[]);
+    for id in ["key_down", "release_to_text", "release_to_card"] {
+        assert_eq!(measure(&json, "window", id)["status"], "too_few", "{id}");
+        assert_eq!(
+            measure(&json, "2024-10-11", id)["status"],
+            "too_few",
+            "{id}"
+        );
+    }
+    assert_eq!(json["verdict"], "no_data");
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stdout(&out).contains("Verdict: no data"));
+}
+
+/// `--require` makes "too few" for that measure count as failed (the live job).
+#[test]
+fn a_required_measure_with_too_few_fails() {
+    let dir = temp_dir("require");
+    let made = Made::new(&dir);
+    for i in 1..=5 {
+        made.write(&Dictation::pasted(60, 400).trace(), at(D + 7, i));
+    }
+    let path = made.close();
+    let (out, json) = report(&path, &["--require", "key_down"]);
+    assert_eq!(json["verdict"], "red");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).contains("Key-down to recording: too few, and it is required"));
+    let (out, _) = report(&path, &["--require", "no_such_measure"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+/// AC-14: 50 dictation traces whose microphone span carries another name: key-down was not
+/// measured, and that is red.
+#[test]
+fn nothing_to_measure_is_red() {
+    let dir = temp_dir("renamed");
+    let made = Made::new(&dir);
+    for i in 1..=50 {
+        let d = Dictation {
+            mic_name: "mic_open",
+            ..Dictation::pasted(60, 400)
+        };
+        made.write(&d.trace(), at(D + 7, i));
+    }
+    let path = made.close();
+    let (out, json) = report(&path, &[]);
+    assert_eq!(
+        measure(&json, "window", "key_down")["status"],
+        "not_measured"
+    );
+    assert_eq!(
+        measure(&json, "2024-10-11", "key_down")["status"],
+        "not_measured"
+    );
+    assert_eq!(json["verdict"], "red");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stdout(&out).contains("Key-down to recording: not measured"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+/// Traces missing a stage: 25 pasted dictations with no `insert` span cannot be measured for
+/// release to text, and that is red, never a quiet green.
+#[test]
+fn traces_missing_a_stage_are_not_measured() {
+    let dir = temp_dir("no-insert");
+    let made = Made::new(&dir);
+    for i in 1..=25 {
+        let mut trace = Dictation::pasted(60, 400).trace();
+        trace.spans.retain(|s| s.name != "insert");
+        made.write(&trace, at(D + 7, i));
+    }
+    let path = made.close();
+    let (out, json) = report(&path, &[]);
+    assert_eq!(measure(&json, "window", "key_down")["status"], "ok");
+    assert_eq!(
+        measure(&json, "window", "release_to_text")["status"],
+        "not_measured"
+    );
+    assert_eq!(json["verdict"], "red");
+    assert_eq!(out.status.code(), Some(1));
+}
+
+/// A store with its tables and no trace (Keep timing traces off, or a new install), a window
+/// with no dictation (the traces are older), and a file of another schema each read as "no
+/// data", never green.
+#[test]
+fn nothing_read_is_no_data() {
+    let dir = temp_dir("empty");
+    let empty = Made::new(&dir).close();
+    let (out, json) = report(&empty, &[]);
+    assert_eq!(json["verdict"], "no_data");
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stdout(&out).contains("no dictation in the window"));
+
+    let dir = temp_dir("old-only");
+    let made = Made::new(&dir);
+    for i in 1..=30 {
+        made.write(&Dictation::pasted(60, 400).trace(), at(D - 3, i));
+    }
+    let old = made.close();
+    let (out, json) = report(&old, &[]);
+    assert_eq!(json["verdict"], "no_data");
+    assert_eq!(out.status.code(), Some(3));
+
+    let dir = temp_dir("other-schema");
+    let other = dir.join("history.sqlite3");
+    let db = Connection::open(&other).unwrap();
+    db.execute_batch(
+        "CREATE TABLE trace (id INTEGER PRIMARY KEY, started INTEGER, what TEXT);
+         INSERT INTO trace (started, what) VALUES (1, 'x');",
+    )
+    .unwrap();
+    drop(db);
+    let (out, json) = report(&other, &[]);
+    assert_eq!(json["verdict"], "no_data");
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stdout(&out).contains("not a trace store this report knows"));
+}
+
+/// A file that cannot be read at all exits 2, and writes no green result.
+#[test]
+fn an_unreadable_store_exits_two() {
+    let dir = temp_dir("unreadable");
+    let path = dir.join("history.sqlite3");
+    std::fs::write(&path, b"this is not a database file at all, not even close").unwrap();
+    let (out, json) = report(&path, &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        json.is_null() || json["verdict"] == "could_not_read",
+        "{json}"
+    );
+    let (out, _) = report(&dir.join("missing.sqlite3"), &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!dir.join("missing.sqlite3").exists());
+}
+
+/// A healthy week is green, and green says so.
+#[test]
+fn a_good_week_is_green() {
+    let dir = temp_dir("green");
+    let made = Made::new(&dir);
+    for day in D + 1..=D + 7 {
+        for i in 1..=25 {
+            made.write(&Dictation::pasted(60 + i as u64, 400).trace(), at(day, i));
+        }
+    }
+    let path = made.close();
+    let (out, json) = report(&path, &[]);
+    assert_eq!(json["verdict"], "green", "{}", stdout(&out));
+    assert_eq!(out.status.code(), Some(0));
+    assert!(stdout(&out).contains("Verdict: green"));
+    assert_eq!(json["thresholds_agreed"], false);
+    assert!(stdout(&out).contains("not agreed"));
+}
+
+/// The last day alone is red even when the week is not (#645's days were 30% and 60%).
+#[test]
+fn a_red_last_day_is_red() {
+    let dir = temp_dir("last-day");
+    let made = Made::new(&dir);
+    for day in D + 1..=D + 6 {
+        for i in 1..=40 {
+            made.write(&Dictation::pasted(60, 400).trace(), at(day, i));
+        }
+    }
+    for i in 1..=20 {
+        // 6 of 20 over 150 ms: 30%.
+        let key_down = if i <= 6 { 300 } else { 60 };
+        made.write(&Dictation::pasted(key_down, 400).trace(), at(D + 7, i));
+    }
+    let path = made.close();
+    let (out, json) = report(&path, &[]);
+    assert_eq!(measure(&json, "window", "key_down")["status"], "ok");
+    assert_eq!(measure(&json, "2024-10-11", "key_down")["status"], "red");
+    assert_eq!(json["verdict"], "red");
+    assert_eq!(out.status.code(), Some(1));
+}
+
+/// A dictation released before any audio came is counted in key-down with its full length, and
+/// shown as its own count.
+#[test]
+fn no_audio_counts_with_its_length() {
+    let dir = temp_dir("no-audio");
+    let made = Made::new(&dir);
+    for i in 1..=20u64 {
+        let d = Dictation {
+            no_audio: i <= 2,
+            ..Dictation::pasted(if i <= 2 { 2500 } else { 60 }, 400)
+        };
+        made.write(&d.trace(), at(D + 7, i as i64));
+    }
+    let path = made.close();
+    let (_, json) = report(&path, &[]);
+    let m = measure(&json, "window", "key_down");
+    assert_eq!(m["count"], 20);
+    assert_eq!(m["no_audio"], 2);
+    assert_eq!(m["p90_ms"], 60);
+    assert_eq!(m["over_150_pct"], 10.0);
+}
+
+/// Idle memory and processor time, when the nightly sampled them: over budget is red; not
+/// sampled is neither red nor green.
+#[test]
+fn idle_samples_are_judged() {
+    let dir = temp_dir("idle");
+    let made = Made::new(&dir);
+    for i in 1..=25 {
+        made.write(&Dictation::pasted(60, 400).trace(), at(D + 7, i));
+    }
+    let path = made.close();
+    let (out, json) = report(
+        &path,
+        &["--idle-memory-kib", "153600", "--idle-cpu-percent", "0.1"],
+    );
+    assert_eq!(json["idle"]["memory"]["status"], "red");
+    assert_eq!(json["idle"]["cpu"]["status"], "ok");
+    assert_eq!(json["verdict"], "red");
+    assert_eq!(out.status.code(), Some(1));
+    let (out, json) = report(&path, &[]);
+    assert_eq!(json["idle"]["memory"]["status"], "not_sampled");
+    assert_eq!(json["verdict"], "green", "{}", stdout(&out));
+}
+
+/// `--no-counts` gives the table that may be published (spec Q-2): speeds and shares per day and
+/// whether the day had enough dictations, never how many.
+#[test]
+fn no_counts_holds_no_count() {
+    let dir = temp_dir("no-counts");
+    let path = the_week(&dir);
+    let (out, json) = report(&path, &["--no-counts", "--days", "30"]);
+    let text = serde_json::to_string(&json).unwrap();
+    assert!(!text.contains("\"count\""), "{text}");
+    assert!(!text.contains("\"dictations\""), "{text}");
+    assert!(!text.contains("\"outcomes\""), "{text}");
+    assert_eq!(period(&json, "2024-10-09")["enough"], true);
+    assert_eq!(period(&json, "2024-10-08")["enough"], false);
+    assert_eq!(json["periods"].as_array().unwrap().len(), 31);
+    let md = stdout(&out);
+    assert!(!md.contains("| 20 |"), "{md}");
+    assert!(!md.contains("Dictations"), "{md}");
+}
+
+/// Strings planted in every place a store can hold one: provider and model labels, declared and
+/// undeclared span fields, span names, an outcome, the history's own dictation texts.
+const MARKERS: &[&str] = &[
+    "ZQXWORDS dictated sentence",
+    "ZQXAPP Slack",
+    "ZQXDEVICE AirPods",
+    "ZQXTITLE window",
+    "ZQXMODEL",
+    "ZQXSPAN",
+    "ZQXOUTCOME",
+];
+
+fn marked_store(dir: &Path, enough: bool) -> PathBuf {
+    let made = Made::new(dir);
+    made.store
+        .as_ref()
+        .unwrap()
+        .set_labels(hyperme_platform::trace_store::Labels {
+            speech_provider: MARKERS[4].to_owned(),
+            speech_model: MARKERS[4].to_owned(),
+            cleanup_provider: MARKERS[4].to_owned(),
+            cleanup_model: MARKERS[4].to_owned(),
+            cleanup_level: MARKERS[4].to_owned(),
+        });
+    let n = if enough { 30 } else { 4 };
+    for i in 1..=n {
+        let mut trace = Dictation::pasted(60 + i as u64 * 7, 400).trace();
+        let r = &mut trace.spans[0];
+        r.fields
+            .push(("language", FieldValue::Name(MARKERS[0].to_owned())));
+        r.fields
+            .push(("speech_via", FieldValue::Name(MARKERS[1].to_owned())));
+        r.fields
+            .push(("app_name", FieldValue::Name(MARKERS[1].to_owned())));
+        r.fields
+            .push(("window_title", FieldValue::Name(MARKERS[3].to_owned())));
+        trace.spans[1]
+            .fields
+            .push(("device", FieldValue::Name(MARKERS[2].to_owned())));
+        trace.spans.push(span("ZQXSPAN", 10, 10));
+        made.write(&trace, at(D + 7, i));
+    }
+    let mut odd = command(400);
+    odd.spans[0].fields = vec![("outcome", FieldValue::Name(MARKERS[6].to_owned()))];
+    made.write(&odd, at(D + 7, 500));
+    let path = made.close();
+    // The history's own table, in the same file, with text.
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE dictations (id INTEGER PRIMARY KEY, text TEXT, app TEXT);")
+        .unwrap();
+    for marker in MARKERS {
+        db.execute(
+            "INSERT INTO dictations (text, app) VALUES (?1, ?1)",
+            [marker],
+        )
+        .unwrap();
+    }
+    drop(db);
+    path
+}
+
+fn assert_no_marker(text: &str, what: &str) {
+    let upper = text.to_uppercase();
+    assert!(
+        !upper.contains("ZQX"),
+        "{what} holds a planted string:\n{text}"
+    );
+}
+
+/// AC-15: on stores full of made-up words, app names, device names and window titles, nothing of
+/// them appears on standard output, standard error, the report file or the JSON file; on a full
+/// store, a thin one, and with `--each`.
+#[test]
+fn numbers_only() {
+    for enough in [true, false] {
+        let dir = temp_dir(if enough { "markers" } else { "markers-thin" });
+        let path = marked_store(&dir, enough);
+        let md = dir.join("report.md");
+        let (out, json) = report(&path, &["--out", md.to_str().unwrap()]);
+        assert!(out.status.code() != Some(2), "{out:?}");
+        assert_no_marker(&stdout(&out), "stdout");
+        assert_no_marker(&String::from_utf8_lossy(&out.stderr), "stderr");
+        assert_no_marker(&std::fs::read_to_string(&md).unwrap(), "the report file");
+        assert_no_marker(&serde_json::to_string(&json).unwrap(), "the JSON file");
+        for id in [
+            "key_down",
+            "release_to_text",
+            "release_to_card",
+            "first_word",
+        ] {
+            let out = run(&[
+                "--db",
+                path.to_str().unwrap(),
+                "--since-ms",
+                "0",
+                "--now-ms",
+                &NOW_MS.to_string(),
+                "--each",
+                id,
+            ]);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert_no_marker(&stdout(&out), "--each");
+            assert_no_marker(&String::from_utf8_lossy(&out.stderr), "--each stderr");
+        }
+    }
+}
+
+/// The main file's bytes and modification time, both tables' row counts, and the names of the
+/// files in its folder.
+fn snapshot(path: &Path) -> (Vec<u8>, std::time::SystemTime, i64, i64, Vec<String>) {
+    let bytes = std::fs::read(path).unwrap();
+    let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+    // Immutable: a plain read-only open would itself leave a `-wal` and `-shm` beside the store.
+    let uri = format!(
+        "file:{}?immutable=1",
+        path.display()
+            .to_string()
+            .replace('%', "%25")
+            .replace(' ', "%20")
+            .replace('#', "%23")
+            .replace('?', "%3F")
+    );
+    let db = Connection::open_with_flags(
+        uri,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap();
+    let traces = db
+        .query_row("SELECT COUNT(*) FROM trace", [], |r| r.get(0))
+        .unwrap();
+    let spans = db
+        .query_row("SELECT COUNT(*) FROM span", [], |r| r.get(0))
+        .unwrap();
+    drop(db);
+    (bytes, modified, traces, spans, folder(path))
+}
+
+fn folder(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("history.sqlite3"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// A store as AC-16 asks: traces older than every retention window, traces whose history item is
+/// gone, and the history's table, in a folder whose name has a space, as the owner's has.
+fn store_for_writing_checks(name: &str) -> PathBuf {
+    let dir = temp_dir(name).join("Application Support");
+    std::fs::create_dir_all(&dir).unwrap();
+    let made = Made::new(&dir);
+    let with_history = |id: u64| {
+        let mut t = Dictation::pasted(60, 400).trace();
+        t.spans[0].fields.push(("history_id", FieldValue::U64(id)));
+        t
+    };
+    for i in 1..=30 {
+        made.write(&with_history(i as u64), at(D - 400, i));
+        made.write(&with_history(1000 + i as u64), at(D + 7, i));
+    }
+    let path = made.close();
+    // History items 1 to 5 only: the rest of the traces point at items that are gone, which the
+    // store's own retention would delete.
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE dictations (id INTEGER PRIMARY KEY, text TEXT);
+         INSERT INTO dictations (id, text) VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');",
+    )
+    .unwrap();
+    drop(db);
+    path
+}
+
+/// AC-16, no other connection: after a full report the main file's bytes, its modification time,
+/// both row counts and the folder's files are what they were: no `-wal` or `-shm` is left.
+#[test]
+fn reads_without_writing() {
+    let path = store_for_writing_checks("no-writes");
+    let before = snapshot(&path);
+    assert_eq!(before.4, vec!["history.sqlite3".to_owned()]);
+    assert_eq!((before.2, before.3), (60, 60 * 5));
+    for extra in [&[][..], &["--days", "30"], &["--no-counts"]] {
+        let (out, json) = report(&path, extra);
+        assert_eq!(out.status.code(), Some(0), "{out:?} {json}");
+    }
+    let out = run(&[
+        "--db",
+        path.to_str().unwrap(),
+        "--since-ms",
+        "0",
+        "--each",
+        "key_down",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(snapshot(&path), before);
+}
+
+/// AC-16, while another connection holds the store open for writing and writes nothing during
+/// the run: the main file, the WAL, the row counts and the folder are unchanged.
+#[test]
+fn reads_without_writing_beside_a_writer() {
+    let path = store_for_writing_checks("beside-writer");
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch("PRAGMA journal_mode = WAL; BEGIN; INSERT INTO dictations (id, text) VALUES (6, 'f'); COMMIT;")
+        .unwrap();
+    let wal = PathBuf::from(format!("{}-wal", path.display()));
+    let before = snapshot(&path);
+    let wal_before = std::fs::read(&wal).unwrap();
+    assert!(!wal_before.is_empty(), "the writer's row is in the WAL");
+    assert_eq!(before.4.len(), 3, "{:?}", before.4);
+    let (out, json) = report(&path, &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?} {json}");
+    assert_eq!(snapshot(&path), before);
+    assert_eq!(std::fs::read(&wal).unwrap(), wal_before);
+    drop(writer);
+}
+
+/// A report read while the app writes in a loop neither blocks the writer nor fails it, and the
+/// report itself reads (exit 0, 1 or 3, never 2). The writer has no busy wait: a lock held by
+/// the report would fail its insert at once.
+#[test]
+fn a_report_while_the_app_writes() {
+    let dir = temp_dir("while-writing");
+    let made = Made::new(&dir);
+    for i in 1..=30 {
+        made.write(&Dictation::pasted(60, 400).trace(), at(D + 7, i));
+    }
+    let path = made.close();
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let path = path.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+            db.busy_timeout(Duration::ZERO).unwrap();
+            let (mut writes, mut slowest) = (0u64, Duration::ZERO);
+            let mut failures = Vec::new();
+            while !stop.load(Ordering::SeqCst) {
+                let started = Instant::now();
+                let result = db.execute_batch(&format!(
+                    "BEGIN IMMEDIATE;
+                     INSERT INTO trace (kind, started_ms, duration_us, outcome)
+                       VALUES ('dictation', {}, 1000, 'pasted');
+                     INSERT INTO span (trace_id, idx, parent, name, start_us, duration_us, fields, events)
+                       VALUES (last_insert_rowid(), 0, NULL, 'dictation', 0, 1000, '{{}}', '{{}}');
+                     COMMIT;",
+                    at(D + 7, 600)
+                ));
+                match result {
+                    Ok(()) => writes += 1,
+                    Err(e) => failures.push(e.to_string()),
+                }
+                slowest = slowest.max(started.elapsed());
+            }
+            (writes, slowest, failures)
+        })
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    for _ in 0..5 {
+        let (out, json) = report(&path, &[]);
+        assert!(
+            matches!(out.status.code(), Some(0 | 1 | 3)),
+            "{out:?} {json}"
+        );
+    }
+    stop.store(true, Ordering::SeqCst);
+    let (writes, slowest, failures) = writer.join().unwrap();
+    assert!(failures.is_empty(), "the writer failed: {failures:?}");
+    assert!(writes > 10, "only {writes} writes");
+    assert!(
+        slowest < Duration::from_millis(500),
+        "a write took {slowest:?}"
+    );
+}
+
+/// Design section 12: under 10 s on a store of 10,000 traces.
+#[test]
+fn a_large_store_is_read_in_time() {
+    let dir = temp_dir("large");
+    let made = Made::new(&dir);
+    let path = made.close();
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("BEGIN").unwrap();
+    for i in 0..10_000i64 {
+        let started = at(D + 1 + i % 7, i % 1000);
+        db.execute(
+            "INSERT INTO trace (kind, started_ms, duration_us, outcome) VALUES ('dictation', ?1, 4000000, 'pasted')",
+            [started],
+        )
+        .unwrap();
+        let id = db.last_insert_rowid();
+        for (idx, (name, start, len)) in [
+            ("dictation", 0, 4_000_000),
+            ("mic_start", 0, 60_000),
+            ("capture", 1000, 2_999_000),
+            ("speech", 3_000_000, 200_000),
+            ("insert", 3_400_000, 20_000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            db.execute(
+                "INSERT INTO span (trace_id, idx, parent, name, start_us, duration_us, fields, events)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '{}', '{}')",
+                rusqlite::params![id, idx as i64, if idx == 0 { None } else { Some(0) }, name, start, len],
+            )
+            .unwrap();
+        }
+    }
+    db.execute_batch("COMMIT").unwrap();
+    drop(db);
+    let started = Instant::now();
+    let (out, json) = report(&path, &[]);
+    let took = started.elapsed();
+    assert_eq!(json["verdict"], "green", "{out:?}");
+    assert!(took < Duration::from_secs(10), "took {took:?}");
+}
+
+/// `--check` on the nightly's `latest.json`: red for a red result, for a result that could not
+/// read, and for one older than 36 hours; "no data" is neither green nor red; green only when
+/// green and fresh.
+#[test]
+fn the_check_of_latest() {
+    let dir = temp_dir("check");
+    let latest = dir.join("latest.json");
+    let check = |verdict: &str, age_hours: i64| {
+        let written = NOW_MS - age_hours * 60 * 60 * 1000;
+        std::fs::write(
+            &latest,
+            format!("{{\"verdict\":\"{verdict}\",\"generated_ms\":{written}}}"),
+        )
+        .unwrap();
+        let out = run(&[
+            "--check",
+            latest.to_str().unwrap(),
+            "--now-ms",
+            &NOW_MS.to_string(),
+        ]);
+        (out.status.code(), stdout(&out))
+    };
+    assert_eq!(check("green", 10).0, Some(0));
+    assert_eq!(check("red", 10).0, Some(1));
+    assert_eq!(check("could_not_read", 10).0, Some(1));
+    let (code, text) = check("green", 37);
+    assert_eq!(code, Some(1));
+    assert!(text.contains("older than 36 hours"), "{text}");
+    assert_eq!(check("no_data", 10).0, Some(3));
+    assert_eq!(check("no_data", 40).0, Some(1));
+    assert_eq!(check("something else", 1).0, Some(1));
+    std::fs::write(&latest, "not json").unwrap();
+    let out = run(&["--check", latest.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let out = run(&["--check", dir.join("missing.json").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+/// `--each` prints one line per row of a measure since a moment, numbers only, for the measure
+/// scripts.
+#[test]
+fn each_lists_the_rows() {
+    let dir = temp_dir("each");
+    let path = the_week(&dir);
+    let since = at(D + 5, 0).to_string();
+    let out = run(&[
+        "--db",
+        path.to_str().unwrap(),
+        "--since-ms",
+        &since,
+        "--each",
+        "release_to_card",
+    ]);
+    let lines: Vec<String> = stdout(&out).lines().map(str::to_owned).collect();
+    let expected: Vec<String> = (1..=10).map(|i| (100 * i).to_string()).collect();
+    assert_eq!(lines, expected);
+    let out = run(&[
+        "--db",
+        path.to_str().unwrap(),
+        "--since-ms",
+        &since,
+        "--each",
+        "first_word",
+    ]);
+    let lines: BTreeMap<usize, String> = stdout(&out)
+        .lines()
+        .map(str::to_owned)
+        .enumerate()
+        .collect();
+    assert_eq!(lines.len(), 10);
+    assert_eq!(lines[&0], "answered 1000");
+}
+
+/// Days are the owner's local days (`--utc-offset`, which the nightly takes from `date +%z`), and
+/// the window holds whole days before today only: a dictation at 23:30 UTC belongs to the next
+/// day at UTC+01:00, and one made today is not read yet.
+#[test]
+fn days_follow_the_utc_offset() {
+    let dir = temp_dir("offset");
+    let made = Made::new(&dir);
+    for i in 1..=20 {
+        // 23:30 UTC on D+6 plus up to 20 s: 00:30 on D+7 at UTC+01:00.
+        made.write(
+            &Dictation::pasted(60, 400).trace(),
+            at(D + 6, 23 * 60 + 30) + i * 1000,
+        );
+        // Today (D+8), before the report's "now".
+        made.write(&Dictation::pasted(60, 400).trace(), at(D + 8, i));
+    }
+    let path = made.close();
+    let (_, utc) = report(&path, &[]);
+    assert_eq!(period(&utc, "2024-10-10")["dictations"], 20);
+    assert_eq!(period(&utc, "2024-10-11")["dictations"], 0);
+    assert_eq!(period(&utc, "window")["dictations"], 20);
+    let (_, local) = report(&path, &["--utc-offset", "+0100"]);
+    assert_eq!(period(&local, "2024-10-10")["dictations"], 0);
+    assert_eq!(period(&local, "2024-10-11")["dictations"], 20);
+    assert_eq!(local["window"]["utc_offset_min"], 60);
+}
