@@ -30,6 +30,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # As in ci.yml: the pull request's head, beside the merge commit the run tests (issue 764).
+  RIG_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   start:
@@ -70,7 +72,14 @@ jobs:
           scripts/bundle-macos.sh --dev --dest "$RUNNER_TEMP/dev-app"
           echo "Build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The verdict's report for the test rig's ledger: one case per check, and the run's verdict
+      # as its exit line (rig/probe/verdict.sh, issue 764).
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder app-start
+
       - name: Start it and check it from outside
+        env:
+          RIG_APP_START_TAP: ${{ github.workspace }}/target/rig-reports/app-start/scripts__rig-app-start.sh.tap
         run: |
           start=$(date +%s)
           echo "$start" > "$RUNNER_TEMP/checks-start"
@@ -94,3 +103,14 @@ jobs:
           name: app-start-evidence
           path: ${{ runner.temp }}/evidence
           retention-days: 7
+
+      # Also on a red run: the ledger reads a failed check as failed, never as missing.
+      - name: Keep the report for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-app-start
+          path: target/rig-reports/app-start
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

@@ -10,22 +10,32 @@
 #   sh scripts/rig-ledger.sh --steps specs/<n>-<slug> --build <sha>   # the owner's list
 #   sh scripts/rig-ledger.sh --check-tags                         # every new spec's AC-n is tagged
 #   sh scripts/rig-ledger.sh --record-shell scripts/test-x.sh     # run a shell test, keep its report
+#   sh scripts/rig-ledger.sh --from-ci <sha> specs/<n>-<slug>     # the ledger from CI's reports
+#   sh scripts/rig-ledger.sh --ci-folder <runner>                 # in CI: a runner's report folder
 #
 # Options: --reports <dir> (default target/rig-reports), --root <dir> (default this repository),
 # --no-github (do not ask GitHub about `job:` tags; they are then "not run"), --runner <name>
 # (for --record-shell, default local).
 #
 # Reports sit in <reports>/<runner>/, one folder per machine that ran tests, each with a file
-# `commit` holding the commit they ran on and optionally a file `run` naming the run. A report is
-# read only when its commit is the one asked for. Kinds, by file name (design.md 10.2):
+# `commit` holding the commit they ran on and optionally a file `run` naming the run. In CI the
+# commit file has two lines on a pull request: the merge commit every job tests, then the pull
+# request's head it was made from (issue 764); a folder counts for either. A report is read only
+# when its commit is the one asked for. Kinds, by file name (design.md 10.2):
 #   *.cargo.txt        output of `cargo test`
 #   *.junit.xml        nextest's JUnit file
 #   *.swift.txt        output of `swift test`
 #   *.playwright.json  Playwright's JSON report; the suite's short name is the part before the
-#                      first dot, and only its own `config.metadata.commit` counts
+#                      first dot, and only its own `config.metadata.commit` counts. Unless its
+#                      `config.metadata.snapshots` says `compared`, a test that compares images
+#                      (read from its file at that commit) is not run, never passed
 #   *.tap              a shell test or the live job: `# <name>` first, then `ok <case>`,
 #                      `not ok <case>` or `ok <case> # SKIP` (or `# TODO`: not run), and
 #                      `# exit <code>` last
+#
+# --from-ci <sha> downloads the `rig-reports-<runner>` artifacts of the newest finished CI run of
+# that commit (a pull request's head, or a commit of master) into target/rig-reports-ci/<sha>/,
+# then judges them as above, for that commit.
 #
 # Exit codes: 0 when every line is passed, pins, needs a person or needs his Mac (for --steps:
 # when no step is left out); 1 otherwise; 2 for a wrong call.
@@ -35,8 +45,34 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
+
+# --ci-folder <runner> [--reports <dir>]: in a CI job, before any report is written, the runner's
+# folder with its `commit` file (the commit the job tests, GITHUB_SHA; then RIG_HEAD, the pull
+# request's head, when it differs) and its `run` file. Plain shell: the page job's container has
+# no python3.
+if [ "${1:-}" = --ci-folder ]; then
+  runner=${2:?--ci-folder needs a runner name}
+  reports=$root/target/rig-reports
+  [ "${3:-}" = --reports ] && reports=${4:?--reports needs a folder}
+  case "$runner" in
+    *[!A-Za-z0-9._-]* | .* | '') echo "rig-ledger: runner '$runner' is not a plain name" >&2; exit 2 ;;
+  esac
+  sha=${GITHUB_SHA:-}
+  head=${RIG_HEAD:-$sha}
+  for c in "$sha" "$head"; do
+    if ! printf '%s' "$c" | grep -Eq '^[0-9a-f]{40}$'; then
+      echo "rig-ledger: --ci-folder needs GITHUB_SHA and RIG_HEAD as full commits, got '$c'" >&2
+      exit 2
+    fi
+  done
+  mkdir -p "$reports/$runner"
+  if [ "$head" = "$sha" ]; then echo "$sha"; else printf '%s\n%s\n' "$sha" "$head"; fi > "$reports/$runner/commit"
+  echo "run ${GITHUB_RUN_ID:-?} attempt ${GITHUB_RUN_ATTEMPT:-?}" > "$reports/$runner/run"
+  echo "rig-ledger: $reports/$runner for $(tr '\n' ' ' < "$reports/$runner/commit")"
+  exit 0
+fi
 exec python3 - "$root" "$@" <<'PY'
-import glob, json, os, re, shlex, subprocess, sys
+import glob, json, os, re, shlex, shutil, subprocess, sys
 import xml.etree.ElementTree as ET
 
 REPO = sys.argv[1]
@@ -126,7 +162,9 @@ def check_names(value):
 # ---------------------------------------------------------------- reports
 
 def short(sha):
-    return sha[:7]
+    """Seven characters of a commit, and any mark after it: `<sha>-dirty` stays `1111111-dirty`."""
+    head, dash, tail = sha.strip().partition("-")
+    return head[:7] + dash + tail
 
 
 def same_commit(a, b):
@@ -137,6 +175,14 @@ def same_commit(a, b):
         return False
     n = min(len(a), len(b))
     return n >= 7 and a[:n] == b[:n]
+
+
+def folder_commits(folder):
+    """The commits a report folder names, the tested one first (a merge commit, then its head)."""
+    path = os.path.join(folder, "commit")
+    if not os.path.isfile(path):
+        return []
+    return [l.split()[0] for l in open(path, encoding="utf-8") if l.split()]
 
 
 def binary_prefix(binary):
@@ -161,6 +207,7 @@ class Results:
         self.steps = {}
         self.step_errors = set()
         self.tap_script = {}  # full name of a TAP case -> the script (or `live`) that printed it
+        self.merges = set()  # merge commits whose folders were read for the commit asked for
         self.notes = []
 
     def add(self, name, runner, status, where, steps=None, texts=None):
@@ -230,36 +277,152 @@ def read_junit(path, runner, where, res):
 
 
 def read_swift(path, runner, where, res):
-    pending, finished = [], False
+    """A case counts only when the test bundle it ran in finished: `Test Suite '<x>.xctest' passed`
+    or `failed` after it. A bundle that crashed never prints that line, so its cases are failed,
+    whatever the other bundles did. Output with no bundle lines at all needs `All tests` or
+    `Selected tests` to finish."""
+    pending, open_suites, done = [], [], set()
     for line in open(path, encoding="utf-8", errors="replace"):
+        m = re.search(r"Test Suite '([^']+)' (started|passed|failed)", line)
+        if m:
+            name, what = m.group(1), m.group(2)
+            if what == "started":
+                open_suites.append(name)
+            else:
+                done.add(name)
+                if name in open_suites:
+                    del open_suites[len(open_suites) - 1 - open_suites[::-1].index(name)]
+            continue
         m = re.search(r"Test Case '(?:-\[)?(?:[\w]+\.)?(\w+)[ ./](\w+)\]?' (passed|failed|skipped)", line)
         if m:
-            pending.append((m.group(1) + "::" + m.group(2), m.group(3)))
-        if re.search(r"Test Suite '(All tests|Selected tests|[^']+\.xctest)' (passed|failed)", line):
-            finished = True
-    for name, status in pending:
-        res.add(name, runner, status if finished else "failed",
-                where if finished else f"{where}, the run did not finish")
+            bundle = next((s for s in reversed(open_suites) if s.endswith(".xctest")), None)
+            pending.append((m.group(1) + "::" + m.group(2), m.group(3), bundle))
+    for name, status, bundle in pending:
+        finished = bundle in done if bundle else bool(done & {"All tests", "Selected tests"})
+        why = f"the test bundle {bundle} did not finish" if bundle else "the run did not finish"
+        res.add(name, runner, status if finished else "failed", where if finished else f"{where}, {why}")
 
 
-def read_playwright(path, runner, where, res, folder_commit, want):
+IMAGE_RE = re.compile(r"\b(toHaveScreenshot|toMatchSnapshot|toMatchAriaSnapshot)\b")
+# A definition at any depth names a helper; only one at the start of a line ends a test's lines,
+# because a test's own `const` sits indented inside it.
+DEF_RE = re.compile(r"^(\s*)(?:export\s+)?(?:async\s+function\s+|function\s+|(?:const|let|var)\s+)(\w+)\b")
+IMPORT_RE = re.compile(r"import\s+([^;]*?)\s+from\s+['\"](\.{1,2}/[^'\"]+)['\"]")
+
+
+def git_show(root, commit, path):
+    """The text of a file at a commit, or None."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit or ""):
+        return None
+    proc = subprocess.run(["git", "-C", root, "show", f"{commit}:{path}"], capture_output=True, text=True)
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def image_specs(data, commit, root):
+    """{(file, line)} of the page tests that compare images, read from their files at the
+    report's own commit; None when a file cannot be read there. Over-reads on purpose: a test
+    counts when its lines (from its own start to the next test's) use a snapshot matcher, or call
+    a function of the file, or one imported from a local module, that does."""
+    cfg = data.get("config") or {}
+    parts = [p for p in str(cfg.get("rootDir") or "").split("/") if p]
+    starts = {}
+
+    def walk(suite):
+        for spec in suite.get("specs", []):
+            f = spec.get("file") or suite.get("file") or ""
+            starts.setdefault(f, set()).add(int(spec.get("line") or 0))
+        for child in suite.get("suites", []):
+            walk(child)
+
+    for top in data.get("suites", []):
+        walk(top)
+    out = set()
+    for f, lines_ in starts.items():
+        src, where = None, None
+        for k in range(len(parts), -1, -1):  # the longest tail of rootDir under which git has it
+            cand = "/".join(parts[len(parts) - k:] + [f])
+            src = git_show(root, commit, cand)
+            if src is not None:
+                where = cand
+                break
+        if src is None or 0 in lines_:
+            return None
+        lines = src.splitlines()
+        helpers = set()
+        for names, mod in IMPORT_RE.findall(src):
+            text = git_show(root, commit, os.path.normpath(os.path.join(os.path.dirname(where), mod)))
+            if text is None or IMAGE_RE.search(text):
+                helpers |= set(re.findall(r"\w+", names)) - {"as", "default"}
+        found = [(i, m) for i, l in enumerate(lines) if (m := DEF_RE.match(l))]
+        defs = [(i, m.group(2)) for i, m in found]
+        bounds = sorted({i for i, m in found if not m.group(1)} | {n - 1 for n in lines_})
+
+        def segment(i):
+            nxt = [b for b in bounds if b > i]
+            return "\n".join(lines[i:nxt[0] if nxt else len(lines)])
+
+        def body(i, indent):
+            """A definition's lines: up to the next line as little indented that is not a closer."""
+            j = i + 1
+            while j < len(lines):
+                l = lines[j]
+                if l.strip() and len(l) - len(l.lstrip()) <= len(indent) and l.strip()[0] not in "})]":
+                    break
+                j += 1
+            return "\n".join(lines[i:j])
+
+        bodies = {i: body(i, m.group(1)) for i, m in found}
+        changed = True
+        while changed:  # a function that calls one that compares, and so on
+            changed = False
+            for i, name in defs:
+                seg = bodies[i]
+                if name not in helpers and (IMAGE_RE.search(seg) or any(re.search(rf"\b{re.escape(h)}\s*\(", seg) for h in helpers)):
+                    helpers.add(name)
+                    changed = True
+        for n in lines_:
+            seg = segment(n - 1)
+            if IMAGE_RE.search(seg) or any(re.search(rf"\b{re.escape(h)}\s*\(", seg) for h in helpers):
+                out.add((f, n))
+    return out
+
+
+def read_playwright(path, runner, where, res, commits, want, root):
     try:
         data = json.load(open(path, encoding="utf-8"))
     except (ValueError, OSError) as e:
         res.notes.append(f"{path}: not read, it is not whole JSON ({e})")
         return
     # Only the report's own commit counts: a report with none (written by a run that could not
-    # ask git, or before the config recorded it) is never taken for the folder's commit.
-    commit = str(((data.get("config") or {}).get("metadata") or {}).get("commit") or "")
+    # ask git, or before the config recorded it) is never taken for the folder's commit. A CI
+    # report names the merge commit it ran on; it is read for the pull request's head only when
+    # its folder says that merge commit was made from that head.
+    meta = (data.get("config") or {}).get("metadata") or {}
+    commit = str(meta.get("commit") or "")
+    via = ""
     if not same_commit(commit, want):
-        res.notes.append(f"{path}: not read, it ran on {short(commit) or 'no known commit'}, not {short(want)}")
-        return
+        if (commits and same_commit(commit, commits[0])
+                and any(same_commit(c, want) for c in commits[1:])):
+            via = f", the merge commit of {short(want)}"
+        else:
+            res.notes.append(f"{path}: not read, it ran on {short(commit) or 'no known commit'}, not {short(want)}")
+            return
     update = str((data.get("config") or {}).get("updateSnapshots") or "")
     if update in ("all", "changed"):
         res.notes.append(f"{path}: not read, it ran with --update-snapshots ({update}): its image checks compared nothing")
         return
+    # `--ignore-snapshots` (the Linux page job) passes every image comparison without making it.
+    snapshots = str(meta.get("snapshots") or "")
+    images = set()
+    if snapshots != "compared":
+        images = image_specs(data, commit, root)
+        mode = "ignored" if snapshots == "ignored" else "not known to have been compared"
+        if images is None:
+            res.notes.append(f"{path}: its snapshots were {mode}, and its test files cannot be read at "
+                             f"{short(commit)}: no test of it counts as passed")
+        image_note = f"its image comparison did not run (snapshots {mode})"
     suite_name = os.path.basename(path).split(".")[0]
-    where = f"{where}, {short(commit)}"
+    where = f"{where}, {short(commit)}{via}"
 
     def failed_step(steps):
         return any(st.get("error") or failed_step(st.get("steps", [])) for st in steps)
@@ -283,6 +446,12 @@ def read_playwright(path, runner, where, res, folder_commit, want):
                     status = "passed"
                 else:
                     status = "failed"  # unexpected, or a test marked to fail: never a pass
+                if status == "passed" and snapshots != "compared" and (
+                        images is None or (spec.get("file") or suite.get("file") or "", int(spec.get("line") or 0)) in images):
+                    status = "skipped"
+                    t_where = f"{where}, {t.get('projectName') or 'default'}, {image_note}"
+                else:
+                    t_where = f"{where}, {t.get('projectName') or 'default'}"
                 results = t.get("results") or [{}]
                 last = results[-1]
                 notes = last.get("annotations") or t.get("annotations") or []
@@ -294,7 +463,7 @@ def read_playwright(path, runner, where, res, folder_commit, want):
                     steps = None  # a step that failed inside the test is never handed to the owner
                     res.step_errors.add(name)
                 texts = [a.get("description", "") for a in notes if a.get("type") == "see"]
-                res.add(name, runner, status, f"{where}, {t.get('projectName') or 'default'}", steps, texts)
+                res.add(name, runner, status, t_where, steps, texts)
         for child in suite.get("suites", []):
             walk(child, titles + [child.get("title", "")])
 
@@ -350,7 +519,7 @@ def read_tap(path, runner, where, res):
             res.add(prefix + "::" + case, runner, status, where)
 
 
-def gather(reports, want):
+def gather(reports, want, root):
     res = Results()
     if not os.path.isdir(reports):
         res.notes.append(f"no reports at {reports}")
@@ -359,20 +528,24 @@ def gather(reports, want):
         folder = os.path.join(reports, runner)
         if not os.path.isdir(folder):
             continue
-        commit_file = os.path.join(folder, "commit")
-        commit = open(commit_file).read().strip() if os.path.isfile(commit_file) else ""
+        commits = folder_commits(folder)
         run_file = os.path.join(folder, "run")
         run = open(run_file).read().strip() if os.path.isfile(run_file) else ""
-        where = f"{runner}{', ' + run if run else ''}, {short(commit) or 'no commit'}"
+        hit = next((i for i, c in enumerate(commits) if same_commit(c, want)), None)
+        tested = commits[0] if commits else ""
+        where = f"{runner}{', ' + run if run else ''}, {short(tested) or 'no commit'}"
+        if hit:  # the folder ran on a merge commit made from the commit asked for
+            where += f", the merge commit of {short(commits[hit])}"
+            res.merges.add(tested)
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
             if name in ("commit", "run") or not os.path.isfile(path):
                 continue
             if name.endswith(".playwright.json"):
-                read_playwright(path, runner, f"{runner}{', ' + run if run else ''}", res, commit, want)
+                read_playwright(path, runner, f"{runner}{', ' + run if run else ''}", res, commits, want, root)
                 continue
-            if not same_commit(commit, want):
-                res.notes.append(f"{runner}/{name}: not read, it ran on {short(commit) or 'no known commit'}, not {short(want)}")
+            if hit is None:
+                res.notes.append(f"{runner}/{name}: not read, it ran on {short(tested) or 'no known commit'}, not {short(want)}")
                 continue
             if name.endswith(".cargo.txt"):
                 read_cargo(path, runner, where, res)
@@ -499,11 +672,12 @@ def record_line(value, root):
     return "not run", f"record '{path}': no such file"
 
 
-def ledger(spec_dir, reports, commit, root, github):
+def ledger(spec_dir, reports, commit, root, github, notes=()):
     spec = os.path.join(spec_dir, "spec.md")
     if not os.path.isfile(spec):
         die(f"no spec.md in {spec_dir}")
-    res = gather(reports, commit)
+    res = gather(reports, commit, root)
+    res.notes[:0] = list(notes)
     quar = quarantine()
     gh_cache = {"off": not github}
     rows, bad = [], 0
@@ -594,15 +768,69 @@ def blocks(path):
     return out
 
 
-def steps(spec_dir, reports, build):
+def interpreter(script):
+    """The shell a script asks for on its first line: bash for `#!/bin/bash` or `env bash`."""
+    try:
+        first = open(script, encoding="utf-8", errors="replace").readline()
+    except OSError:
+        return "sh"
+    return "bash" if re.match(r"#!.*\bbash\b", first) else "sh"
+
+
+def script_steps(ac, script, res, quar, build, root):
+    """([steps], [texts]) that a P1 or P2 script prints with `--steps`, or why it is not ready.
+    The script must have passed on the build, and its steps are read from the checkout only when
+    that is the build, with nothing uncommitted: the words are those of the script that ran."""
+    status, ev = check_line(script, res, quar)
+    if status != "passed":
+        return f"{ac}: its script '{script}' {status} on {short(build)} ({ev})"
+    head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
+        head += "-dirty"
+    if not same_commit(head, build):
+        return (f"{ac}: the steps of '{script}' are read from the checkout, which is at "
+                f"{short(head) or 'no commit'}, not {short(build)}: check out {short(build)}")
+    # A record read through a merge commit ran the script as it is there: the checkout's words
+    # count only when the script is the same in it.
+    for m in sorted(res.merges):
+        if subprocess.run(["git", "-C", root, "cat-file", "-e", m + "^{commit}"], capture_output=True).returncode:
+            return (f"{ac}: '{script}' ran in the merge commit {short(m)}, which this checkout does not have: "
+                    f"its steps cannot be read from the code that ran")
+        if subprocess.run(["git", "-C", root, "diff", "--quiet", head, m, "--", script], capture_output=True).returncode:
+            return f"{ac}: '{script}' at {short(build)} differs from the one that ran in the merge commit {short(m)}"
+    path = os.path.join(root, script)
+    proc = subprocess.run([interpreter(path), path, "--steps"], capture_output=True, text=True, cwd=root)
+    if proc.returncode != 0:
+        return f"{ac}: '{script} --steps' ended with exit {proc.returncode}"
+    acts, texts = [], []
+    for line in proc.stdout.splitlines():
+        if not line.strip():
+            continue
+        m = re.fullmatch(r"(step|see):\s*(\S.*?)\s*", line)
+        if not m:
+            return f"{ac}: '{script} --steps' printed a line that is neither 'step: ...' nor 'see: ...': {line.strip()[:60]}"
+        (acts if m.group(1) == "step" else texts).append(m.group(2))
+    if not acts:
+        return f"{ac}: '{script} --steps' printed no step"
+    if not texts:
+        return f"{ac}: '{script} --steps' printed no text to see"
+    return acts, texts
+
+
+def steps(spec_dir, reports, build, root, notes=()):
     path = os.path.join(spec_dir, "live-check.md")
     if not os.path.isfile(path):
         die(f"no live-check.md in {spec_dir}")
-    res = gather(reports, build)
+    res = gather(reports, build, root)
     other = None  # the same reports, read for any commit, to say where a missing test did run
     quar = quarantine()
     ready, not_ready = [], []
-    for b in blocks(path):
+    found_blocks = blocks(path)
+    if not found_blocks:
+        # Prose steps the ledger cannot read are never taken for "nothing to do" (issue 764).
+        not_ready.append(f"{os.path.relpath(path, root) if path.startswith(root) else path} holds no "
+                         "'### AC-n' block: its steps, if any, cannot be read")
+    for b in found_blocks:
         ac, reason, machine = b["ac"], b.get("reason", ""), b.get("machine", "")
         if b.get("bad"):
             not_ready.append(f"'### {ac}': a block's heading must be one criterion's id, such as AC-3 or AC-3a")
@@ -612,6 +840,20 @@ def steps(spec_dir, reports, build):
             continue
         if not machine:
             not_ready.append(f"{ac}: names no test as its machine half")
+            continue
+        if machine.endswith(".sh"):
+            # P1 and P2: the machine half is a shell script (design 10.3). It passed on the build
+            # (every case, with the ledger's own crashed-script rule), and prints its own steps.
+            got = script_steps(ac, machine, res, quar, build, root)
+            if isinstance(got, str):
+                not_ready.append(got)
+                continue
+            acts, texts = got
+            try:
+                minutes = max(1, int(b.get("minutes") or 1))
+            except ValueError:
+                minutes = 1
+            ready.append((ac, reason, machine, acts, texts, b.get("differs", ""), minutes))
             continue
         found, _ = matches(machine, res)
         if len(found) > 1:
@@ -627,10 +869,11 @@ def steps(spec_dir, reports, build):
                         except (ValueError, KeyError, TypeError, OSError):
                             continue
                         other.setdefault(c, []).append(p)
-                    cf = os.path.join(reports, runner, "commit")
-                    if os.path.isfile(cf):
-                        other.setdefault(open(cf).read().strip(), []).append(runner)
-            elsewhere = sorted({short(c) for c in other if not same_commit(c, build)})
+                    for c in folder_commits(os.path.join(reports, runner)) or [""]:
+                        other.setdefault(c, []).append(runner)
+            elsewhere = sorted({short(c) for c in other if c and not same_commit(c, build)})
+            if "" in other:
+                elsewhere.append("reports of no known commit")
             more = f" (reports exist for {', '.join(elsewhere)})" if elsewhere else ""
             not_ready.append(f"{ac}: its test '{machine}' did not run on {short(build)}{more}")
             continue
@@ -653,6 +896,8 @@ def steps(spec_dir, reports, build):
         except ValueError:
             minutes = 1
         ready.append((ac, reason, found[0], acts, texts, b.get("differs", ""), minutes))
+    for n_ in notes:
+        print(f"note: {n_}")
     total = sum(r[6] for r in ready)
     n = len(ready)
     print(f"Build {build}: {n} step{'s' if n != 1 else ''}, about {total} minute{'s' if total != 1 else ''}")
@@ -711,20 +956,23 @@ def record_shell(script, reports, runner, root):
     commit = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
         commit += "-dirty"  # never read as the commit: what ran is not what was committed
-    commit_file = os.path.join(reports, runner, "commit")
-    others = [n for n in os.listdir(os.path.join(reports, runner))
-              if n not in ("commit", "run") and not n.endswith(".playwright.json")]
+    folder = os.path.join(reports, runner)
+    commit_file = os.path.join(folder, "commit")
+    others = [n for n in os.listdir(folder) if n not in ("commit", "run") and not n.endswith(".playwright.json")]
     if others and not os.path.isfile(commit_file):
-        die(f"{os.path.join(reports, runner)} holds reports of no known commit; use a fresh reports folder")
-    if os.path.isfile(commit_file) and not same_commit(open(commit_file).read(), commit):
+        die(f"{folder} holds reports of no known commit; use a fresh reports folder")
+    named = folder_commits(folder)
+    if named and not same_commit(named[0], commit):
+        # The first line is the commit the folder's reports ran on (in CI, written by --ci-folder).
         die(f"{commit_file} names another commit; use a fresh reports folder for {short(commit)}")
-    with open(commit_file, "w") as f:
-        f.write(commit + "\n")
-    proc = subprocess.run(["sh", script], capture_output=True, text=True)
+    if not named:
+        with open(commit_file, "w") as f:
+            f.write(commit + "\n")
+    proc = subprocess.run([interpreter(script), script], capture_output=True, text=True)
     sys.stdout.write(proc.stdout)
     sys.stderr.write(proc.stderr)
     name = os.path.relpath(os.path.abspath(script), root)
-    out = os.path.join(reports, runner, name.replace("/", "__") + ".tap")
+    out = os.path.join(folder, name.replace("/", "__") + ".tap")
     with open(out, "w") as f:
         f.write(f"# {name}\n{proc.stdout}")
         if not proc.stdout.endswith("\n") and proc.stdout:
@@ -733,14 +981,90 @@ def record_shell(script, reports, runner, root):
     return proc.returncode
 
 
+# ---------------------------------------------------------------- CI's reports (issue 764)
+
+def from_ci(commit, root):
+    """Downloads the report artifacts of the newest finished CI run of a commit; returns (folder,
+    notes). Exits 1 when GitHub cannot be asked or has no finished run."""
+    full = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "--quiet", commit + "^{commit}"],
+                          capture_output=True, text=True).stdout.strip()
+    if not full:
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            die(f"--from-ci needs a commit this checkout knows, or its full 40 characters: '{commit}'")
+        full = commit
+    gh = shlex.split(os.environ.get("RIG_LEDGER_GH") or "gh")
+
+    def ask(args):
+        try:
+            return subprocess.run(gh + args, capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError) as e:
+            err = (getattr(e, "stderr", "") or str(e)).strip().splitlines()
+            print(f"rig-ledger: could not ask GitHub ({' '.join(args[:2])}): {err[0] if err else type(e).__name__}", file=sys.stderr)
+            sys.exit(1)
+
+    try:
+        runs = json.loads(ask(["run", "list", "--commit", full, "--workflow", "ci.yml", "--limit", "50",
+                               "--json", "databaseId,status,conclusion,createdAt,event,attempt"]) or "[]")
+    except ValueError:
+        print("rig-ledger: GitHub's list of runs is not JSON", file=sys.stderr)
+        sys.exit(1)
+    done = sorted((r for r in runs if r.get("status") == "completed"), key=lambda r: str(r.get("createdAt")))
+    if not done:
+        print(f"rig-ledger: no finished CI run of {short(full)} ({len(runs)} not finished)", file=sys.stderr)
+        sys.exit(1)
+    run = done[-1]
+    rid = str(run["databaseId"])
+    notes = [f"CI run {rid} ({run.get('event')}, attempt {run.get('attempt')}, {run.get('conclusion')}) "
+             f"of {short(full)}, the newest finished of {len(runs)}"]
+    if any(str(r.get("createdAt")) > str(run.get("createdAt")) for r in runs if r.get("status") != "completed"):
+        notes.append("a newer CI run of this commit has not finished; its reports are not read")
+    dest = os.path.join(root, "target", "rig-reports-ci", full)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    listed = ask(["api", "--paginate", f"repos/{{owner}}/{{repo}}/actions/runs/{rid}/artifacts",
+                  "--jq", ".artifacts[] | {name, expired}"])
+    got = []
+    for line in listed.splitlines():
+        try:
+            a = json.loads(line)
+        except ValueError:
+            continue
+        name = str(a.get("name") or "")
+        if not name.startswith("rig-reports-"):
+            continue
+        runner = name[len("rig-reports-"):]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", runner):
+            notes.append(f"artifact '{name}' not read: its runner is not a plain name")
+            continue
+        if a.get("expired"):
+            notes.append(f"artifact '{name}' has expired (kept 14 days): its tests are not run")
+            continue
+        ask(["run", "download", rid, "--name", name, "--dir", os.path.join(dest, runner)])
+        got.append(runner)
+    notes.append(f"reports of {len(got)} runner(s): {', '.join(got) or 'none'}")
+    # A pull request's jobs ran on its merge commit, which a clone rarely has: page tests and
+    # script steps are read at it, so it is fetched (GitHub serves it by its hash).
+    merges = {c for r in got for c in folder_commits(os.path.join(dest, r))[:1]
+              if re.fullmatch(r"[0-9a-f]{40}", c) and c != full}
+    for m in sorted(merges):
+        if subprocess.run(["git", "-C", root, "cat-file", "-e", m + "^{commit}"], capture_output=True).returncode == 0:
+            continue
+        if subprocess.run(["git", "-C", root, "fetch", "--quiet", "--no-tags", "origin", m],
+                          capture_output=True).returncode:
+            notes.append(f"the merge commit {short(m)} could not be fetched: page tests and script steps "
+                         f"that ran on it are not read")
+    return dest, notes
+
+
 # ---------------------------------------------------------------- the call
 
 def main():
-    opts = {"reports": None, "root": REPO, "commit": None, "build": None, "runner": "local", "github": True}
+    opts = {"reports": None, "root": REPO, "commit": None, "build": None, "runner": "local", "github": True,
+            "from-ci": None}
     mode, target = "ledger", None
     it = iter(ARGS)
     for a in it:
-        if a in ("--reports", "--root", "--commit", "--build", "--runner"):
+        if a in ("--reports", "--root", "--commit", "--build", "--runner", "--from-ci"):
             try:
                 opts[a[2:]] = next(it)
             except StopIteration:
@@ -768,15 +1092,23 @@ def main():
     if not target:
         die("name a spec folder, such as specs/671-test-rig")
     spec_dir = os.path.abspath(target)
+    notes = []
+    if opts["from-ci"]:
+        if opts["reports"] or opts["commit"]:
+            die("--from-ci reads CI's reports for its own commit: no --reports or --commit with it")
+        if mode == "steps" and opts["build"] and not same_commit(opts["build"], opts["from-ci"]):
+            die("--from-ci and --build name different commits")
+        reports, notes = from_ci(opts["from-ci"], root)
+        opts["commit"] = opts["build"] = os.path.basename(reports)
     if mode == "steps":
         if not opts["build"]:
             die("--steps needs --build <commit>: the commit of the build the owner will use")
-        return steps(spec_dir, reports, opts["build"])
+        return steps(spec_dir, reports, opts["build"], root, notes)
     commit = opts["commit"] or subprocess.run(["git", "-C", root, "rev-parse", "HEAD"],
                                               capture_output=True, text=True).stdout.strip()
     if not commit:
         die("no commit: pass --commit <sha>")
-    return ledger(spec_dir, reports, commit, root, opts["github"])
+    return ledger(spec_dir, reports, commit, root, opts["github"], notes)
 
 
 sys.exit(main())
