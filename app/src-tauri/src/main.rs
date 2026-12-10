@@ -122,11 +122,29 @@ pub(crate) fn crash_files(home: &std::path::Path) -> hyperme_platform::crash::Lo
     )
 }
 
-/// The crash files the crash hook writes: [`crash_files`] under `install::home`, none without a
-/// home folder.
+/// This process's crash files, which the crash hook writes and Report a problem reads:
+/// [`crash_files`] under `install::home`, none without a home folder.
 #[cfg(target_os = "macos")]
-fn crash_hook_files() -> Option<hyperme_platform::crash::LocalCrashFiles> {
+pub(crate) fn own_crash_files() -> Option<hyperme_platform::crash::LocalCrashFiles> {
     install::home().map(|home| crash_files(&home))
+}
+
+/// The head of `main` (#820 AC-4): [`begin`] with the variable read through `var` and the crash
+/// hook as its first step; refused, a line on standard error and `exit` with
+/// [`install::REFUSED_EXIT`]. `main` passes the environment and `std::process::exit`.
+#[cfg(target_os = "macos")]
+fn begin_or_exit(
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    first: impl FnOnce(),
+    exit: impl FnOnce(i32),
+) {
+    if !begin(var(install::REQUIRE_TEST_COPY).as_deref(), first) {
+        eprintln!(
+            "HyperMe: {} is set, so a test script started this; the installed app does not start for one.",
+            install::REQUIRE_TEST_COPY
+        );
+        exit(install::REFUSED_EXIT);
+    }
 }
 
 /// The first steps of every start, in this order (#820 AC-4): the verdict, and a refusal when
@@ -148,9 +166,16 @@ fn begin(require: Option<&std::ffi::OsStr>, first: impl FnOnce()) -> bool {
 /// notice of R-25 in the menu.
 #[cfg(target_os = "macos")]
 fn install_crash_hook() {
-    let Some(files) = crash_hook_files() else {
-        return;
-    };
+    if let Some(folder) = start_crash_folder() {
+        folder.install();
+    }
+}
+
+/// The crash hook's steps before it installs (R-23, R-25): this process's crash folder pruned
+/// and its notice taken; the folder the hook then writes to, none without a home folder.
+#[cfg(target_os = "macos")]
+fn start_crash_folder() -> Option<hyperme_platform::crash::CrashFolder> {
+    let files = own_crash_files()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -158,7 +183,7 @@ fn install_crash_hook() {
     if files.folder().take_notice() {
         CRASHED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    files.folder().clone().install();
+    Some(files.folder().clone())
 }
 
 /// HyperMe crashed before this start (spec 200, R-25).
@@ -198,16 +223,11 @@ fn activate_at_launch() -> bool {
 
 fn main() {
     #[cfg(target_os = "macos")]
-    if !begin(
-        std::env::var_os(install::REQUIRE_TEST_COPY).as_deref(),
+    begin_or_exit(
+        |name| std::env::var_os(name),
         install_crash_hook,
-    ) {
-        eprintln!(
-            "HyperMe: {} is set, so a test script started this; the installed app does not start for one.",
-            install::REQUIRE_TEST_COPY
-        );
-        std::process::exit(install::REFUSED_EXIT);
-    }
+        |code| std::process::exit(code),
+    );
     let builder = tauri::Builder::default();
     // The commands and events, typed for the pages (spec 257, R-8).
     #[cfg(target_os = "macos")]
@@ -645,23 +665,59 @@ mod tests {
         }
     }
 
-    /// #843 AC-1, the wiring: the crash hook's files are under this process's home folder, in
-    /// its log folder.
+    /// #843 AC-1, AC-6, the wiring: the crash hook's start steps, run over an empty home, leave
+    /// it empty and name this process's log folder as the one it writes to; Report a problem
+    /// reads the same files (`own_crash_files`).
     #[cfg(target_os = "macos")]
     #[test]
     fn the_crash_hook_writes_to_the_log_folder() {
+        use crate::install::scratch_home::Home;
         use crate::install::{Kind, forced};
-        let home = std::path::Path::new("/Users/someone");
-        let _home = forced::home(home);
-        for (kind, folder) in [(Kind::DevApp, "HyperMe Dev"), (Kind::Installed, "HyperMe")] {
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
+            let home = Home::new("crash-hook");
+            let _home = forced::home(home.path());
             let _forced = forced::kind(kind);
-            let files = super::crash_hook_files().expect("a home folder");
-            assert_eq!(
-                files.folder().dir(),
-                home.join("Library/Logs").join(folder).join("crashes"),
-                "{kind:?}"
-            );
+            let crashes = home
+                .path()
+                .join("Library/Logs")
+                .join(folder)
+                .join("crashes");
+            let started = super::start_crash_folder().expect("a home folder");
+            assert_eq!(started.dir(), crashes, "{kind:?}");
+            assert_eq!(home.created(), Vec::<String>::new(), "{kind:?}");
+            let read = super::own_crash_files().expect("a home folder");
+            assert_eq!(read.folder().dir(), crashes, "{kind:?}");
         }
+    }
+
+    /// #820 AC-4, the head of `main`: the installed app started with the app's own variable set
+    /// reads it by that name, exits with status 3, and never runs the crash hook; without it
+    /// (a normal start) it goes on to the hook and never exits.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mains_head_refuses_a_test_script_and_lets_a_normal_start_through() {
+        use crate::install::{Kind, REQUIRE_TEST_COPY, forced};
+        let _forced = forced::kind(Kind::Installed);
+        let set = |name: &str| (name == REQUIRE_TEST_COPY).then(|| "1".into());
+        let mut exited = None;
+        super::begin_or_exit(
+            set,
+            || panic!("the crash hook ran before the refusal"),
+            |code| exited = Some(code),
+        );
+        assert_eq!(exited, Some(3));
+
+        let mut ran = false;
+        super::begin_or_exit(
+            |_| None,
+            || ran = true,
+            |code| panic!("a normal start exited with {code}"),
+        );
+        assert!(ran);
     }
 
     /// #130: launching HyperMe must not take focus from the app in front. Tauri activates the

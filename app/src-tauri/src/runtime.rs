@@ -448,8 +448,9 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let (events, events_rx) = mpsc::channel(1024);
     // The microphone's frames pass through a task that feeds the level meter.
     let (mic_tx, mic_rx) = mpsc::channel(1024);
-    // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy: it keeps its
-    // key listeners, so idle costs compare with 0.1, but sends the presses of both keys nowhere.
+    // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy and sends the
+    // presses of both keys nowhere. Since T-1 a test copy starts no key listener unless started
+    // with `HYPERME_DEV_KEYS=1`, so its idle costs leave out the listeners' event taps.
     #[cfg(feature = "gate391")]
     let hotkey_events = if crate::gate391::on() {
         mpsc::channel(1).0

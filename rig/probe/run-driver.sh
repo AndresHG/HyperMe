@@ -11,6 +11,8 @@
 # client would; no Node. Then starts the same binary three times, idle, and reads `footprint` after
 # 60 s each time.
 set -uo pipefail
+# An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
+export HYPERME_REQUIRE_TEST_COPY=1
 
 # shellcheck source=rig/probe/guard.sh
 . "$(dirname "$0")/guard.sh"

@@ -1,29 +1,57 @@
-//! Every script under `scripts/` that launches a copy of HyperMe sets
-//! `HYPERME_REQUIRE_TEST_COPY=1`, so an installed HyperMe it reaches by any path refuses to
-//! start (#820, T-1 AC-4). A script started through `open` passes it with `--env`, since `open`
-//! hands the app none of the shell's variables.
+//! Every script under `scripts/` and `rig/` that launches a copy of HyperMe sets the variable the
+//! app reads, `install::REQUIRE_TEST_COPY`, so an installed HyperMe it reaches by any path refuses
+//! to start (#820, T-1 AC-4). A script started through `open` passes it with `--env`, since
+//! `open` hands the app none of the shell's variables.
 
 use std::path::{Path, PathBuf};
 
-fn scripts() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts")
+use crate::install::REQUIRE_TEST_COPY;
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-const EXPORT: &str = "export HYPERME_REQUIRE_TEST_COPY=1";
-const OPEN_ENV: &str = "--env HYPERME_REQUIRE_TEST_COPY=1";
+/// The line that exports the app's own variable, as the scripts must write it.
+fn export() -> String {
+    format!("export {REQUIRE_TEST_COPY}=1")
+}
 
-/// A line that runs a copy of the app: its path variable (`"$app"`, `"$exe"`) as the command,
-/// sent to the background or its output redirected, as every launching script does.
+/// What an `open` that starts the app must pass.
+fn open_env() -> String {
+    format!("--env {REQUIRE_TEST_COPY}=1")
+}
+
+/// The ways a script names the app it starts.
+const APP_WORDS: [&str; 6] = [
+    "\"$app\"",
+    "\"${app}\"",
+    "\"$exe\"",
+    "\"${exe}\"",
+    "\"$bin\"",
+    "\"${bin}\"",
+];
+
+/// A line that runs a copy of the app: the app's path as the command, after any `VAR=value`
+/// words and `env`, `exec` or `nohup`; the app's path followed by its output redirected; or a
+/// line with the app's path sent to the background.
 fn runs_the_app(line: &str) -> bool {
-    ["\"$app\"", "\"$exe\""].iter().any(|var| {
+    let command = line
+        .split_whitespace()
+        .find(|word| !word.contains('=') && !matches!(*word, "env" | "exec" | "nohup"));
+    if command.is_some_and(|word| APP_WORDS.contains(&word)) {
+        return true;
+    }
+    let backgrounded = line.ends_with('&') && !line.ends_with("&&");
+    APP_WORDS.iter().any(|var| {
         line.match_indices(var).any(|(at, _)| {
             let rest = line[at + var.len()..].trim_start();
-            rest.starts_with('>') || rest.starts_with('&')
+            rest.starts_with('>') || rest.starts_with('&') || backgrounded
         })
     })
 }
 
-/// A line that starts the app with `open` (a bundle by its path).
+/// A line that starts the app with `open`: a bundle by its path, or the app by name (`-a`) or
+/// bundle identifier (`-b`).
 fn opens_the_app(line: &str) -> bool {
     let words: Vec<&str> = line.split_whitespace().collect();
     let starts_open = words.iter().enumerate().any(|(i, word)| {
@@ -32,7 +60,11 @@ fn opens_the_app(line: &str) -> bool {
                 || words[i - 1].ends_with(';')
                 || matches!(words[i - 1], "&&" | "||" | "|" | "then" | "do" | "("))
     });
-    starts_open && (line.contains("\"$app\"") || line.contains(".app"))
+    let names_app = APP_WORDS.iter().any(|var| line.contains(var))
+        || line.contains(".app")
+        || line.contains("HyperMe")
+        || line.contains("org.hyperme");
+    starts_open && names_app
 }
 
 /// The lines of `text` that are commands: not comments, and not text shown to a person.
@@ -42,9 +74,8 @@ fn commands(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Whether a script's text launches a copy of the app.
-fn launches_a_copy(text: &str) -> bool {
-    commands(text).any(|line| runs_the_app(line) || opens_the_app(line))
+fn launches(line: &str) -> bool {
+    runs_the_app(line) || opens_the_app(line)
 }
 
 /// AC-4: the rule finds a launch however a script writes it, and nothing that only names the app.
@@ -54,11 +85,19 @@ fn the_rule_tells_a_launch_from_a_mention() {
         r#"HYPERME_NO_WALKTHROUGH=1 "$app" >/dev/null 2>&1 &"#,
         r#"  HYPERME_PERF_TAPS="$taps" "$app" >/dev/null 2>&1 &"#,
         r#""$app" &"#,
+        r#""$app" 2>/dev/null &"#,
+        r#""$app" --flag &"#,
+        r#""$app""#,
+        r#"exec "$app""#,
+        r#"env A=1 "${app}" &"#,
+        r#"nohup "$bin" &"#,
         r#"open -n --env HYPERME_WALKTHROUGH=1 "$app""#,
         r#"open "$HOME/x/HyperMe Dev.app""#,
         r#"sleep 1; open -n "$app""#,
+        r#"open -a "HyperMe Dev""#,
+        r#"open -b org.hyperme.HyperMe.dev"#,
     ] {
-        assert!(launches_a_copy(line), "{line}");
+        assert!(launches(line), "{line}");
     }
     for line in [
         r#"[ -x "$app" ] || exit 1"#,
@@ -66,48 +105,70 @@ fn the_rule_tells_a_launch_from_a_mention() {
         r#"nm "$app" 2>/dev/null | grep -q HyperSpike"#,
         r#"sign_test_binary "$app" || true"#,
         r#"  $1=="first sample" && open { printf "%.1f\n", $2 }"#,
-        r#"echo "to test the keys: open --env HYPERME_DEV_KEYS=1 \"$app\"""#,
-        r#"# open -n "$app" &"#,
+        r#"app="target/release/hyperme""#,
     ] {
-        assert!(!launches_a_copy(line), "{line}");
+        assert!(!launches(line), "{line}");
+    }
+    assert!(
+        commands(r#"echo "to test the keys: open --env HYPERME_DEV_KEYS=1 \"$app\"""#)
+            .next()
+            .is_none()
+    );
+    assert!(commands(r#"# open -n "$app" &"#).next().is_none());
+}
+
+/// The shell scripts under `dir`, its subfolders included.
+fn shell_scripts(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            shell_scripts(&path, out);
+        } else if path.extension().is_some_and(|e| e == "sh") {
+            out.push(path);
+        }
     }
 }
 
-/// AC-4, the costly case: every script that launches a copy exports the variable, and every
-/// `open` that starts one passes it. The scripts known to launch one on 10 December 2026 are
-/// found by the rule, so a rule that finds nothing cannot pass.
+/// AC-4, the costly case: every script that launches a copy exports the app's own variable
+/// before its first launch, and every `open` that starts one passes it. The scripts known to
+/// launch one are found by the rule, so a rule that finds nothing cannot pass.
 #[test]
 fn every_launching_script_requires_a_test_copy() {
+    let root = repository();
+    let mut scripts = Vec::new();
+    shell_scripts(&root.join("scripts"), &mut scripts);
+    shell_scripts(&root.join("rig"), &mut scripts);
     let mut launching = Vec::new();
-    for entry in std::fs::read_dir(scripts()).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "sh") {
-            continue;
-        }
+    for path in scripts {
         let text = std::fs::read_to_string(&path).unwrap();
-        if !launches_a_copy(&text) {
+        let lines: Vec<&str> = commands(&text).collect();
+        let Some(first) = lines.iter().position(|line| launches(line)) else {
             continue;
-        }
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        };
+        let name = path.strip_prefix(&root).unwrap().display().to_string();
+        let exported = lines.iter().position(|line| *line == export());
         assert!(
-            commands(&text).any(|line| line == EXPORT),
-            "{name} launches a copy without `{EXPORT}`"
+            exported.is_some_and(|at| at < first),
+            "{name} launches a copy without `{}` before it",
+            export()
         );
-        for line in commands(&text).filter(|line| opens_the_app(line)) {
+        for line in lines.iter().filter(|line| opens_the_app(line)) {
             assert!(
-                line.contains(OPEN_ENV),
-                "{name}: `open` without `{OPEN_ENV}`: {line}"
+                line.contains(&open_env()),
+                "{name}: `open` without `{}`: {line}",
+                open_env()
             );
         }
         launching.push(name);
     }
     for known in [
-        "measure-idle.sh",
-        "keydown-turns.sh",
-        "gate-391.sh",
-        "measure-pill.sh",
-        "hyper-spike.sh",
-        "rig-app-start.sh",
+        "scripts/measure-idle.sh",
+        "scripts/keydown-turns.sh",
+        "scripts/gate-391.sh",
+        "scripts/measure-pill.sh",
+        "scripts/hyper-spike.sh",
+        "scripts/rig-app-start.sh",
+        "rig/probe/run-driver.sh",
     ] {
         assert!(
             launching.iter().any(|n| n == known),
