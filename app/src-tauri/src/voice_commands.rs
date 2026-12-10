@@ -446,31 +446,32 @@ impl Drop for Pending {
     }
 }
 
-async fn run(app: AppHandle, command: Command) -> Ran {
-    let dropped_app = app.clone();
+async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
+    let dropped = host.clone();
     let mut pending = Pending::new(Said::of(&command), move |said, end| {
-        ended(&dropped_app, end, said, None);
+        dropped.ended(end, said);
     });
-    let result = work_out(&app, &command, &mut pending.said).await;
+    let result = work_out(&host, &command, &mut pending.said).await;
     pending.disarm();
     let said = &pending.said;
     match spoken(result, &command, said) {
         Ok((step, card)) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
-                ended(&app, End::Failed, said, None);
+                host.ended(End::Failed, said);
             }
-            crate::runtime::set_command(&app, step, card);
+            host.set_command(step, card);
             Ran::Taken
         }
         Err(Handed::Question) => Ran::Question,
+        // Its message is the pill's reason (issue 868: "Commands have no key: …").
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
                 End::TooLong
             } else {
                 End::Failed
             };
-            ended(&app, end, said, None);
+            host.ended(end, said);
             Ran::Failed(message)
         }
     }
@@ -582,8 +583,8 @@ fn typed_command(text: &str) -> Command {
 /// A notice is the end of its command, with its row, as for a voice command; a router that
 /// failed or ran past the deadline leaves no row, since the box asks Chat instead (issue 722).
 /// Nothing is written here.
-pub async fn typed(app: &AppHandle, text: &str) -> Typed {
-    typed_from(app, text, None, TypedIn::Sheet).await
+pub async fn typed<H: CommandHost>(host: &H, text: &str) -> Typed {
+    typed_from(host, text, None, TypedIn::Sheet).await
 }
 
 /// [`typed`], from a mail thread in Chat when `in_mail` is given (spec 381 R-23b): the router
@@ -647,8 +648,8 @@ impl TypedIn {
     }
 }
 
-async fn typed_from(
-    app: &AppHandle,
+async fn typed_from<H: CommandHost>(
+    host: &H,
     text: &str,
     in_mail: Option<&crate::mail_summary::InMail>,
     place: TypedIn,
@@ -665,11 +666,11 @@ async fn typed_from(
     let root = hyperme_core::trace::typed_command();
     let found = {
         use tracing::Instrument;
-        work_out_in(app, &command, &mut said, in_mail, mail_only)
+        work_out_in(host, &command, &mut said, in_mail, mail_only)
             .instrument(root.clone())
             .await
     };
-    let config = crate::runtime::config(app).ok();
+    let config = host.config().ok();
     let (typed, end, outcome, error_kind) =
         typed_outcome(config.as_deref(), place, found, &mut said, text);
     root.record("outcome", outcome);
@@ -678,7 +679,7 @@ async fn typed_from(
     }
     drop(root);
     if let Some(end) = end {
-        ended(app, end, &said, None);
+        host.ended(end, &said);
     }
     typed
 }
@@ -897,7 +898,7 @@ fn read_by(keyed: bool, by_fallback: bool, stand_in: bool) -> &'static str {
     }
 }
 
-enum Handed {
+pub(crate) enum Handed {
     Question,
     Failed(String),
 }
@@ -908,50 +909,171 @@ impl From<String> for Handed {
     }
 }
 
+/// What a command comes to: its step and first card, `None` to paste it as a dictation.
+type Found = Result<Option<(Step, Option<CommandView>)>, Handed>;
+
+/// What the router reads from the app and does through it (issue 868, verifier of PR 872):
+/// behind this, a test drives [`work_out_in`], [`typed`] and a dictated command ([`run`]) with
+/// a stand-in, so the failure a missing key gives and the reason shown are held by tests.
+pub(crate) trait CommandHost: Clone + Send + Sync + 'static {
+    type Model: hyperme_core::commands::stages::CommandModel + Send + Sync + 'static;
+    type Models: StageModels<Self::Model> + Send + Sync + 'static;
+    fn config(&self) -> Result<Arc<hyperme_core::config::Config>, String>;
+    /// The models built when the providers were (review of PR 355), or why they could not be.
+    fn command_models(&self) -> Result<Arc<Self::Models>, String>;
+    /// Blocking reads, off the engine's task: the dictionary's prompt line (`cap` long at most),
+    /// the connector presets and the accounts ready for a command.
+    fn read_blocking(
+        &self,
+        config: &hyperme_core::config::Config,
+        cap: usize,
+    ) -> (
+        String,
+        Result<hyperme_core::registry::Registry, String>,
+        hyperme_core::config::Connectors,
+    );
+    fn day_rules(&self, config: &hyperme_core::config::Config) -> hyperme_core::tasks::DayRules;
+    /// The mail thread of the answer card on screen (spec 381 R-23).
+    fn in_mail(&self) -> Option<crate::mail_summary::InMail>;
+    /// #476: opens the similar-search session for a ticket.
+    fn warm_search(&self, words: String);
+    /// Plans what the router understood, with the stores and connectors it needs.
+    fn act<'a>(&'a self, acting: Acting<'a>) -> impl Future<Output = Found> + Send + 'a;
+    /// Ends a command with its row.
+    fn ended(&self, end: End, said: &Said);
+    /// Shows a dictated command's card.
+    fn set_command(&self, step: Step, card: Option<CommandView>);
+}
+
+/// The models of stages 2 and 3, with the fallback.
+pub(crate) trait StageModels<M> {
+    fn classifier(&self) -> &M;
+    fn fields(&self) -> &M;
+    fn fallback(&self) -> Option<&M>;
+    /// `fields` stands in for a Commands model that could not be built (issue 868).
+    fn fields_by_fallback(&self) -> bool;
+}
+
+impl StageModels<hyperme_providers::commands::StageModel>
+    for hyperme_providers::any::CommandModels
+{
+    fn classifier(&self) -> &hyperme_providers::commands::StageModel {
+        &self.classifier
+    }
+    fn fields(&self) -> &hyperme_providers::commands::StageModel {
+        &self.fields
+    }
+    fn fallback(&self) -> Option<&hyperme_providers::commands::StageModel> {
+        self.fallback.as_ref()
+    }
+    fn fields_by_fallback(&self) -> bool {
+        self.fields_by_fallback
+    }
+}
+
+/// What the router understood, to plan through the app ([`CommandHost::act`]).
+pub(crate) struct Acting<'a> {
+    pub act: Act<'a>,
+    pub said: &'a mut Said,
+    pub command: &'a Command,
+    pub config: &'a hyperme_core::config::Config,
+    pub connectors: &'a hyperme_core::registry::Registry,
+    pub ready: &'a hyperme_core::config::Connectors,
+    pub in_mail: Option<&'a crate::mail_summary::InMail>,
+    pub now_ms: i64,
+    pub today: time::Date,
+}
+
+pub(crate) enum Act<'a> {
+    /// R-22: offline, a task command saves the words.
+    OfflineTask,
+    /// A tool call, read as [`Said::called`] says.
+    Call {
+        call: hyperme_core::commands::tools::ValidCall<'a>,
+        dates: Vec<hyperme_core::commands::dates::CheckedDate>,
+        sure: bool,
+    },
+}
+
+impl CommandHost for AppHandle {
+    type Model = hyperme_providers::commands::StageModel;
+    type Models = hyperme_providers::any::CommandModels;
+    fn config(&self) -> Result<Arc<hyperme_core::config::Config>, String> {
+        crate::runtime::config(self).map_err(|e| e.to_string())
+    }
+    fn command_models(&self) -> Result<Arc<Self::Models>, String> {
+        crate::runtime::command_models(self)
+    }
+    fn read_blocking(
+        &self,
+        config: &hyperme_core::config::Config,
+        cap: usize,
+    ) -> (
+        String,
+        Result<hyperme_core::registry::Registry, String>,
+        hyperme_core::config::Connectors,
+    ) {
+        (
+            crate::dictionary::current(self).prompt_line(cap),
+            crate::tasks::connector_registry(self),
+            ready_connectors(self, config),
+        )
+    }
+    fn day_rules(&self, config: &hyperme_core::config::Config) -> hyperme_core::tasks::DayRules {
+        crate::tasks::command_rules(self, config)
+    }
+    fn in_mail(&self) -> Option<crate::mail_summary::InMail> {
+        crate::mail_summary::open_in_mail(self)
+    }
+    fn warm_search(&self, words: String) {
+        crate::tasks::warm_search(self, words);
+    }
+    fn act<'a>(&'a self, acting: Acting<'a>) -> impl Future<Output = Found> + Send + 'a {
+        act_on(self, acting)
+    }
+    fn ended(&self, end: End, said: &Said) {
+        ended(self, end, said, None);
+    }
+    fn set_command(&self, step: Step, card: Option<CommandView>) {
+        crate::runtime::set_command(self, step, card);
+    }
+}
+
 /// What `command` is: the step and its first card, `None` to paste it as a dictation. It only
 /// decides; nothing is written here (review of PR 355).
 /// `said` gathers what the command log keeps of it as it is understood.
-async fn work_out(
-    app: &AppHandle,
-    command: &Command,
-    said: &mut Said,
-) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
+async fn work_out<H: CommandHost>(host: &H, command: &Command, said: &mut Said) -> Found {
     // Spec 381 R-23: a follow-up spoken while a mail thread's answer card is open.
-    let in_mail = crate::mail_summary::open_in_mail(app);
-    work_out_in(app, command, said, in_mail.as_ref(), false).await
+    let in_mail = host.in_mail();
+    work_out_in(host, command, said, in_mail.as_ref(), false).await
 }
 
 /// [`work_out`], in the mail thread `in_mail` when given (spec 381 R-23, R-23b); `mail_only`:
 /// typed in Chat, offered only the mail command (issue 644, AC-3).
-async fn work_out_in(
-    app: &AppHandle,
+async fn work_out_in<H: CommandHost>(
+    host: &H,
     command: &Command,
     said: &mut Said,
     in_mail: Option<&crate::mail_summary::InMail>,
     mail_only: bool,
-) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
+) -> Found {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
 
-    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    let config = host.config()?;
     // Built once per provider change, on the cleanup host (review of PR 355): no keychain read
-    // and no new connection here.
-    let models = crate::runtime::command_models(app)?;
+    // and no new connection here. Why they could not be built is the command's failure (issue
+    // 868: "Commands have no key: …").
+    let models = host.command_models()?;
     // The dictionary store and the presets are read off the engine's task.
     let cap = config.dictation.dictionary_prompt_cap as usize;
     let (dictionary, connectors, ready) = {
-        let app = app.clone();
+        let host = host.clone();
         let config = config.clone();
-        tokio::task::spawn_blocking(move || {
-            (
-                crate::dictionary::current(&app).prompt_line(cap),
-                crate::tasks::connector_registry(&app),
-                ready_connectors(&app, &config),
-            )
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(move || host.read_blocking(&config, cap))
+            .await
+            .map_err(|e| e.to_string())?
     };
     let connectors = connectors?;
     let registry = command_tools(&connectors, &config, &ready, in_mail, &command.text);
@@ -966,7 +1088,7 @@ async fn work_out_in(
     let context = Context {
         now: time::PrimitiveDateTime::new(local.date(), local.time()),
         // Spec 92, Day start: at 00:25 "tomorrow" is the date the clock already shows.
-        rules: crate::tasks::command_rules(app, &config),
+        rules: host.day_rules(&config),
         time_zone: hyperme_platform::presence::zone_name(),
         app: command.app.clone(),
         dictionary,
@@ -975,9 +1097,9 @@ async fn work_out_in(
     let stages = Stages {
         registry: &registry,
         table: &table,
-        classifier: &models.classifier,
-        fields: &models.fields,
-        fallback: models.fallback.as_ref(),
+        classifier: models.classifier(),
+        fields: models.fields(),
+        fallback: models.fallback(),
         deadline: Duration::from_millis(config.commands.deadline_ms),
     };
     let row = match table.stage1(&registry, &command.text) {
@@ -993,35 +1115,27 @@ async fn work_out_in(
     // router calls `noted` once.
     let noted = |tools: &[String], sure: bool| {
         if warms_search(tools, sure) {
-            crate::tasks::warm_search(app, command.text.clone());
+            host.warm_search(command.text.clone());
         }
     };
-    match stages
+    let act = match stages
         .understand_noting(&command.text, &context, &noted)
         .await
     {
         Understood::Paste => {
             said.steps
                 .push("Read as dictation, not a command".to_owned());
-            Ok(None)
+            return Ok(None);
         }
         Understood::Refused(_) => {
             said.steps
                 .push("The Commands model's answer was refused".to_owned());
-            Ok(None)
+            return Ok(None);
         }
-        Understood::TooLong => Err(Handed::Failed(TOO_LONG.to_owned())),
+        Understood::TooLong => return Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
         Understood::Failed(error) if error.kind == ErrorKind::Network && tasks_row => {
-            crate::tasks::task_store(app)?;
-            let task = task_actions::offline(&command.text, now_ms, today);
-            said.tool = "add_tasks".to_owned();
-            said.label = label_of("add_tasks");
-            said.steps
-                .push("Offline: saved the words as a task to check the date".to_owned());
-            said.field = Some(task.title.clone());
-            let said = said.clone();
-            Ok(Some((Step::Offline { task, said }, None)))
+            Act::OfflineTask
         }
         // Spec 232 R-31: offline, an event command saves nothing to send later.
         Understood::Failed(error)
@@ -1032,9 +1146,9 @@ async fn work_out_in(
             said.steps
                 .push("Offline: the event was not added".to_owned());
             let (step, card) = crate::event_card::offline(said.clone());
-            Ok(Some((step, Some(card))))
+            return Ok(Some((step, Some(card))));
         }
-        Understood::Failed(error) => Err(Handed::Failed(error.message)),
+        Understood::Failed(error) => return Err(Handed::Failed(error.message)),
         Understood::Call {
             call,
             dates,
@@ -1042,117 +1156,159 @@ async fn work_out_in(
             by_fallback,
         } => {
             // Issue 868: the fallback may stand in for a Commands model with no key.
-            let how = read_by(tasks_row || sure, by_fallback, models.fields_by_fallback);
+            let how = read_by(tasks_row || sure, by_fallback, models.fields_by_fallback());
             *said = said.clone().called(&call, how);
+            if matches!(call.tool.name.as_str(), "answer" | "today") {
+                return Err(Handed::Question);
+            }
+            Act::Call { call, dates, sure }
+        }
+    };
+    host.act(Acting {
+        act,
+        said,
+        command,
+        config: &config,
+        connectors: &connectors,
+        ready: &ready,
+        in_mail,
+        now_ms,
+        today,
+    })
+    .await
+}
+
+/// [`CommandHost::act`] for the app: the stores, the connectors and the mail behind a call.
+async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
+    let Acting {
+        act,
+        said,
+        command,
+        config,
+        connectors,
+        ready,
+        in_mail,
+        now_ms,
+        today,
+    } = acting;
+    let (call, dates, sure) = match act {
+        Act::OfflineTask => {
+            crate::tasks::task_store(app)?;
+            let task = task_actions::offline(&command.text, now_ms, today);
+            said.tool = "add_tasks".to_owned();
+            said.label = label_of("add_tasks");
+            said.steps
+                .push("Offline: saved the words as a task to check the date".to_owned());
+            said.field = Some(task.title.clone());
             let said = said.clone();
-            match call.tool.name.as_str() {
-                "answer" | "today" => Err(Handed::Question),
-                CREATE_TICKET => {
-                    // Spec 382 R-16b: the last tracker used, read only with two trackers
-                    // connected, so with GitHub alone the history is never read (R-16a).
-                    let last = if ticket::routes_by_last_used(&connectors, &ready) {
-                        let app = app.clone();
-                        tokio::task::spawn_blocking(move || {
-                            crate::runtime::with_history(&app, |h| {
-                                h.last_ticket_account(CREATE_TICKET)
-                            })
-                            .ok()
-                            .flatten()
-                        })
-                        .await
+            return Ok(Some((Step::Offline { task, said }, None)));
+        }
+        Act::Call { call, dates, sure } => (call, dates, sure),
+    };
+    let said = said.clone();
+    match call.tool.name.as_str() {
+        CREATE_TICKET => {
+            // Spec 382 R-16b: the last tracker used, read only with two trackers
+            // connected, so with GitHub alone the history is never read (R-16a).
+            let last = if ticket::routes_by_last_used(connectors, ready) {
+                let app = app.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::runtime::with_history(&app, |h| h.last_ticket_account(CREATE_TICKET))
                         .ok()
                         .flatten()
-                    } else {
-                        None
-                    };
-                    // #748: a tracker named in the words that cannot take the ticket is said
-                    // on the card, never planned; a tracker or team counts as named only when
-                    // the words hold it.
-                    match ticket::plan_said(
-                        &call.arguments,
-                        &connectors,
-                        &config.connectors,
-                        &ready,
-                        last.as_deref(),
-                        &said.text,
-                    ) {
-                        Ok(plan) => {
-                            let card = ticket_card(&plan, &said);
-                            Ok(Some((Step::Ticket { plan, said }, Some(card))))
-                        }
-                        Err(why) => {
-                            let (title, line) = why.card();
-                            let (step, card) = notice_for(Some(&said), &title, &line);
-                            Ok(Some((step, Some(card))))
-                        }
-                    }
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            // #748: a tracker named in the words that cannot take the ticket is said
+            // on the card, never planned; a tracker or team counts as named only when
+            // the words hold it.
+            match ticket::plan_said(
+                &call.arguments,
+                connectors,
+                &config.connectors,
+                ready,
+                last.as_deref(),
+                &said.text,
+            ) {
+                Ok(plan) => {
+                    let card = ticket_card(&plan, &said);
+                    Ok(Some((Step::Ticket { plan, said }, Some(card))))
                 }
-                CREATE_EVENT => {
-                    let (step, card) = crate::event_card::planned(
-                        app,
-                        call.arguments.clone(),
-                        said,
-                        connectors.clone(),
-                        config.connectors.clone(),
-                        crate::tasks::command_rules(app, &config),
-                    )
-                    .await;
+                Err(why) => {
+                    let (title, line) = why.card();
+                    let (step, card) = notice_for(Some(&said), &title, &line);
                     Ok(Some((step, Some(card))))
                 }
-                "add_tasks" | "update_task" | "finish_task" => {
-                    let store = crate::tasks::task_store(app)?;
-                    // Synchronous SQLite: off the engine's task (review of PR 355).
-                    let open = tokio::task::spawn_blocking(move || store.open_now())
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .map_err(|e| e.to_string())?;
-                    match task_actions::plan(&call, &dates, &open) {
-                        Err(PlanError::NoTask(name)) => {
-                            let line = format!("No open task matches \u{201c}{name}\u{201d}");
-                            let (step, card) = notice_for(Some(&said), "No task", &line);
-                            Ok(Some((step, Some(card))))
-                        }
-                        Err(PlanError::TooMany { said: name, count }) => {
-                            let line = format!(
-                                "{count} open tasks match \u{201c}{name}\u{201d}: say a little more"
-                            );
-                            let (step, card) = notice_for(Some(&said), "Which task?", &line);
-                            Ok(Some((step, Some(card))))
-                        }
-                        Err(PlanError::NotATaskTool(_)) => Ok(None),
-                        Ok(plan) if !plan.questions.is_empty() => {
-                            let card = choose_card(&plan, &said);
-                            Ok(Some((Step::Choose { plan, said }, Some(card))))
-                        }
-                        Ok(plan) if !sure => {
-                            let card = confirm_card(&plan, &open);
-                            Ok(Some((Step::Confirm { plan, said }, Some(card))))
-                        }
-                        Ok(plan) => {
-                            let lines = describe(&plan.change, &open);
-                            let title = done_title(&plan.change);
-                            Ok(Some((
-                                Step::Apply {
-                                    plan,
-                                    said,
-                                    title,
-                                    lines,
-                                },
-                                None,
-                            )))
-                        }
-                    }
-                }
-                hyperme_core::mail::summary::SUMMARIZE_MAIL => Ok(Some(
-                    crate::mail_summary::route(app, &call.arguments, &said).await,
-                )),
-                hyperme_core::mail::summary::DRAFT_REPLY => {
-                    Ok(in_mail.map(|m| crate::mail_summary::draft_step(app, m, &said)))
-                }
-                // Connector tools other than tickets wait for later slices.
-                _ => Ok(None),
             }
         }
+        CREATE_EVENT => {
+            let (step, card) = crate::event_card::planned(
+                app,
+                call.arguments.clone(),
+                said,
+                connectors.clone(),
+                config.connectors.clone(),
+                crate::tasks::command_rules(app, config),
+            )
+            .await;
+            Ok(Some((step, Some(card))))
+        }
+        "add_tasks" | "update_task" | "finish_task" => {
+            let store = crate::tasks::task_store(app)?;
+            // Synchronous SQLite: off the engine's task (review of PR 355).
+            let open = tokio::task::spawn_blocking(move || store.open_now())
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            match task_actions::plan(&call, &dates, &open) {
+                Err(PlanError::NoTask(name)) => {
+                    let line = format!("No open task matches \u{201c}{name}\u{201d}");
+                    let (step, card) = notice_for(Some(&said), "No task", &line);
+                    Ok(Some((step, Some(card))))
+                }
+                Err(PlanError::TooMany { said: name, count }) => {
+                    let line = format!(
+                        "{count} open tasks match \u{201c}{name}\u{201d}: say a little more"
+                    );
+                    let (step, card) = notice_for(Some(&said), "Which task?", &line);
+                    Ok(Some((step, Some(card))))
+                }
+                Err(PlanError::NotATaskTool(_)) => Ok(None),
+                Ok(plan) if !plan.questions.is_empty() => {
+                    let card = choose_card(&plan, &said);
+                    Ok(Some((Step::Choose { plan, said }, Some(card))))
+                }
+                Ok(plan) if !sure => {
+                    let card = confirm_card(&plan, &open);
+                    Ok(Some((Step::Confirm { plan, said }, Some(card))))
+                }
+                Ok(plan) => {
+                    let lines = describe(&plan.change, &open);
+                    let title = done_title(&plan.change);
+                    Ok(Some((
+                        Step::Apply {
+                            plan,
+                            said,
+                            title,
+                            lines,
+                        },
+                        None,
+                    )))
+                }
+            }
+        }
+        hyperme_core::mail::summary::SUMMARIZE_MAIL => Ok(Some(
+            crate::mail_summary::route(app, &call.arguments, &said).await,
+        )),
+        hyperme_core::mail::summary::DRAFT_REPLY => {
+            Ok(in_mail.map(|m| crate::mail_summary::draft_step(app, m, &said)))
+        }
+        // Connector tools other than tickets wait for later slices.
+        _ => Ok(None),
     }
 }
 
@@ -2444,6 +2600,61 @@ mod tests {
         ));
     }
 
+    /// Issue 868, AC-1 (verifier of PR 872), through a dictated command's own way ([`run`]): a
+    /// Commands model that could not be built for its missing key ends the command failed, with
+    /// its row, and the pill's reason says so and where to add one.
+    #[tokio::test]
+    async fn issue868_a_dictated_command_with_no_commands_model_says_why_on_the_pill() {
+        let host = stand_in::Host::new(Err(no_commands_model(ErrorKind::Auth)));
+        let ran = run(host.clone(), typed_command("add buy oat milk to my list")).await;
+        assert_eq!(
+            ran,
+            Ran::Failed(
+                "Commands have no key: add one in Settings → AI models → Voice commands".to_owned()
+            )
+        );
+        let ended: Vec<End> = host.ended.lock().unwrap().iter().map(|e| e.0).collect();
+        assert_eq!(ended, [End::Failed]);
+        assert!(host.shown.lock().unwrap().is_empty());
+    }
+
+    /// Issue 868, AC-1 (verifier of PR 872), through [`work_out`]: fields read by the fallback
+    /// standing in for the Commands model say so in the command's steps; read by the Commands
+    /// model, they say that. A dictated command ([`run`]) shows the card it comes to.
+    #[tokio::test]
+    async fn issue868_the_stand_in_is_named_in_a_command_s_steps() {
+        use hyperme_core::commands::stages::ModelAnswer;
+        use hyperme_core::commands::tools::ToolCall;
+        for (by_fallback, how) in [
+            (true, "Read by the fallback model"),
+            (false, "Read by its keywords and the Commands model"),
+        ] {
+            let answer = ModelAnswer::Calls(vec![ToolCall {
+                name: "add_tasks".to_owned(),
+                arguments: serde_json::json!({"tasks": [{"title": "Buy oat milk"}]}),
+            }]);
+            let host = stand_in::Host::new(Ok(stand_in::Models {
+                fields: stand_in::Model(Some(answer)),
+                fields_by_fallback: by_fallback,
+            }));
+            let command = typed_command("add buy oat milk to my list");
+            let mut said = Said::of(&command);
+            assert!(matches!(
+                work_out(&host, &command, &mut said).await,
+                Ok(None)
+            ));
+            assert_eq!(
+                host.acted.lock().unwrap()[0].last().map(String::as_str),
+                Some(how)
+            );
+            // Dictated, the command it comes to shows its card (here the stand-in plans
+            // nothing, so the "didn't understand" card).
+            assert_eq!(run(host.clone(), command).await, Ran::Taken);
+            assert_eq!(host.acted.lock().unwrap().len(), 2);
+            assert_eq!(host.shown.lock().unwrap().len(), 1);
+        }
+    }
+
     /// Issue 868, AC-1: a command whose fields the fallback read, standing in for a Commands
     /// model that could not be built, says so in its steps, as one read after a failure does.
     #[test]
@@ -3639,5 +3850,128 @@ mod tests {
             ]
         );
         assert_eq!(done_title(&change), "Added");
+    }
+}
+
+/// A stand-in for the app behind [`CommandHost`] (verifier of PR 872): a config, the models or
+/// why they could not be built, and a record of what the router did through it. No store, no
+/// window, no provider.
+#[cfg(test)]
+pub(crate) mod stand_in {
+    use std::sync::{Arc, Mutex};
+
+    use hyperme_core::commands::stages::{CommandModel, ModelAnswer};
+    use hyperme_core::commands::tools::Tool;
+    use hyperme_core::traits::{Error, ErrorKind};
+
+    use super::{Acting, CommandHost, CommandView, End, Found, Said, StageModels, Step};
+
+    /// A model that answers stage 3 with `call`, and fails stage 2.
+    pub struct Model(pub Option<ModelAnswer>);
+
+    impl CommandModel for Model {
+        async fn classify(&self, _: &str, _: &str) -> Result<String, Error> {
+            Err(Error {
+                kind: ErrorKind::Other,
+                message: "no classifier here".to_owned(),
+            })
+        }
+        async fn call_tool(&self, _: &str, _: &str, _: &[&Tool]) -> Result<ModelAnswer, Error> {
+            self.0.clone().ok_or(Error {
+                kind: ErrorKind::Other,
+                message: "no answer here".to_owned(),
+            })
+        }
+    }
+
+    pub struct Models {
+        pub fields: Model,
+        pub fields_by_fallback: bool,
+    }
+
+    impl StageModels<Model> for Models {
+        fn classifier(&self) -> &Model {
+            &self.fields
+        }
+        fn fields(&self) -> &Model {
+            &self.fields
+        }
+        fn fallback(&self) -> Option<&Model> {
+            None
+        }
+        fn fields_by_fallback(&self) -> bool {
+            self.fields_by_fallback
+        }
+    }
+
+    /// Each command ended, with its steps.
+    pub type Ended = Arc<Mutex<Vec<(End, Vec<String>)>>>;
+
+    #[derive(Clone)]
+    pub struct Host {
+        pub config: Arc<hyperme_core::config::Config>,
+        pub models: Result<Arc<Models>, String>,
+        /// Each command ended here, with its steps.
+        pub ended: Ended,
+        /// Each dictated card shown, by its title.
+        pub shown: Arc<Mutex<Vec<Option<String>>>>,
+        /// The steps of each command planned ([`CommandHost::act`]); nothing is planned here.
+        pub acted: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    impl Host {
+        pub fn new(models: Result<Models, String>) -> Host {
+            Host {
+                config: Arc::new(hyperme_core::config::Config::default()),
+                models: models.map(Arc::new),
+                ended: Arc::default(),
+                shown: Arc::default(),
+                acted: Arc::default(),
+            }
+        }
+    }
+
+    impl CommandHost for Host {
+        type Model = Model;
+        type Models = Models;
+        fn config(&self) -> Result<Arc<hyperme_core::config::Config>, String> {
+            Ok(self.config.clone())
+        }
+        fn command_models(&self) -> Result<Arc<Models>, String> {
+            self.models.clone()
+        }
+        fn read_blocking(
+            &self,
+            config: &hyperme_core::config::Config,
+            _cap: usize,
+        ) -> (
+            String,
+            Result<hyperme_core::registry::Registry, String>,
+            hyperme_core::config::Connectors,
+        ) {
+            (
+                String::new(),
+                hyperme_core::connector_settings::registry(None, &config.connectors)
+                    .map_err(|e| e.to_string()),
+                config.connectors.clone(),
+            )
+        }
+        fn day_rules(&self, _: &hyperme_core::config::Config) -> hyperme_core::tasks::DayRules {
+            hyperme_core::tasks::DayRules::default()
+        }
+        fn in_mail(&self) -> Option<crate::mail_summary::InMail> {
+            None
+        }
+        fn warm_search(&self, _: String) {}
+        async fn act<'a>(&'a self, acting: Acting<'a>) -> Found {
+            self.acted.lock().unwrap().push(acting.said.steps.clone());
+            Ok(None)
+        }
+        fn ended(&self, end: End, said: &Said) {
+            self.ended.lock().unwrap().push((end, said.steps.clone()));
+        }
+        fn set_command(&self, _: Step, card: Option<CommandView>) {
+            self.shown.lock().unwrap().push(card.map(|c| c.title));
+        }
     }
 }
