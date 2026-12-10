@@ -715,9 +715,10 @@ fn ac30_cleanup_words_keep_their_meaning_on_each_protocol() {
             cleanup_wire(Protocol::AnthropicMessages, sonnet, word),
             ReasoningWire::BetweenTools
         );
+        // #641 i5: a model outside the catalogue gets no thinking field, which it cannot refuse.
         assert_eq!(
             cleanup_wire(Protocol::AnthropicMessages, None, word),
-            ReasoningWire::Disabled
+            ReasoningWire::Omit
         );
     }
     let always_thinks = ModelEntry {

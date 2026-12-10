@@ -12,8 +12,10 @@
 //!   `max_output_tokens`, `stream`.
 //! - `store: false` on every request (R-61), so OpenAI keeps nothing; reasoning then comes back
 //!   only as `encrypted_content` on `reasoning` items. `include: ["reasoning.encrypted_content"]`
-//!   is sent as R-14 asks, except on stage 3's required call, which is never a tool loop and
-//!   sends `parallel_tool_calls: false` instead (spec 27, R-10; issue #547). The reasoning guide
+//!   is sent as R-14 asks, only on a request that passes reasoning back in a tool loop (Chat and
+//!   email: `Request::pass_back_reasoning`); cleanup, the classifier and stage 3 send none
+//!   (issue #641). The create reference (checked 10 December 2026) lists it: "Includes an
+//!   encrypted version of reasoning tokens in reasoning item outputs." The reasoning guide
 //!   says `include` is now a legacy value the API still accepts and no longer requires. The
 //!   guide: "pass back the reasoning items returned with the
 //!   function calls along with the tool outputs", so a reasoning item goes back in `input` as it
@@ -133,8 +135,8 @@ impl OpenAiResponses {
             "input": input,
             "store": false,
         });
-        // A required call is never a tool loop, so it has no thinking to pass back (R-14).
-        if request.tool_choice != ToolChoice::Required {
+        // Only a tool loop passes thinking back (R-14); nothing else asks for it (issue #641).
+        if request.pass_back_reasoning {
             body["include"] = json!(["reasoning.encrypted_content"]);
         }
         if !request.system.is_empty() {

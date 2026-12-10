@@ -104,6 +104,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   at the first blank line or commented header after its last setting.
 - A paid run on the owner's key needs his yes
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
+- Cleanup pastes text only from an answer that reached its end
+  ([#641](https://github.com/AndresHG/hyperme/issues/641)). An answer cut by the length limit,
+  a content filter or a refusal is a cleanup error on every protocol, so the raw transcript is
+  pasted and a voice edit keeps the selection. Reasoning the model returns is passed back only on
+  multi-turn requests (`Request::pass_back_reasoning`, set by Chat); cleanup, edits and the
+  classifier never ask for it. The reasoning word "off" sends no thinking field on Anthropic
+  Messages unless the model lists "off"; a fallback model with no levels sends no reasoning.
 
 ## Open questions
 
@@ -143,7 +150,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [research](../research/2026-12-01-streaming-cleanup.md)).
 - Long dictations on Speechmatics, and Enhanced with the dictionary
   ([research](../research/2026-11-30-speech-providers.md)).
-- Provider follow-ups: [#641](https://github.com/AndresHG/hyperme/issues/641), a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
+- Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 
 ## Budgets

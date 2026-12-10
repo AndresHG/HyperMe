@@ -29,7 +29,8 @@ time = { workspace = true, features = ["parsing", "macros"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
+# net and io-util: the local server of tests/cleanup_stops.rs (issue #641). Test builds only.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "test-util", "time"] }
 # The replay microphone, for the engine-level replay test (spec 671, design.md 3.4). Test builds
 # only: a dev-dependency's features never reach the app's build.
 hyperme-platform = { path = "../hyperme-platform", features = ["replay"] }

@@ -199,6 +199,7 @@ fn test_request() -> Request<'static> {
         max_output_tokens: None,
         stream: false,
         usage: true,
+        pass_back_reasoning: false,
         role: ROLE,
     }
 }
@@ -380,6 +381,8 @@ impl AnswersModel {
             max_output_tokens: None,
             stream: true,
             usage: true,
+            // A tool loop passes the thinking back with its calls (R-14).
+            pass_back_reasoning: true,
             role: ROLE,
         };
         let mut forward = |event: Event| {

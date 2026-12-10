@@ -70,6 +70,7 @@ fn request() -> Request<'static> {
         max_output_tokens: None,
         stream: true,
         usage: true,
+        pass_back_reasoning: true,
         role: "tasks",
     }
 }
