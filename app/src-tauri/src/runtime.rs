@@ -965,8 +965,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 // An answer card the dictation replaced, not continued: closed now (R-20).
                 let follow_up = lock(&app).follow_up.take();
                 if let Some(thread) = follow_up {
-                    let _ = with_history_mut(&app, |h| h.card_closed(thread));
-                    crate::mail_summary::prune(&app);
+                    card_thread_gone(&app, thread);
                 }
                 let edited = lock(&app).edited.take();
                 if let Some(text) = edited {
@@ -1667,8 +1666,7 @@ fn show_card_as(
     // Spec 271, R-20: with Keep chats off its thread goes with the card (its stream stopped
     // above).
     if let Some((thread, _)) = answer_gone {
-        let _ = with_history_mut(app, |h| h.card_closed(thread));
-        crate::mail_summary::prune(app);
+        card_thread_gone(app, thread);
     }
     own_left(app, replaced_own.as_ref());
     if sheet_ended {
@@ -2046,6 +2044,17 @@ fn set_card_frame(app: &AppHandle, frame: hyperme_core::geometry::Rect) {
         let _ = window.set_size(Size::Logical(LogicalSize::new(frame.width, frame.height)));
         let _ = window.set_position(Position::Logical(LogicalPosition::new(frame.x, frame.y)));
     }
+}
+
+/// An answer card of `thread` has gone (spec 271, R-20): with Keep chats off its thread goes
+/// with it, unless the Chat page's answer streams in that thread now (#707), in which case the
+/// page lets it go when it leaves the thread (`chats::chat_close`).
+fn card_thread_gone(app: &AppHandle, thread: i64) {
+    if crate::chats::page_asks_in(thread) {
+        return;
+    }
+    let _ = with_history_mut(app, |h| h.card_closed(thread));
+    crate::mail_summary::prune(app);
 }
 
 /// The generation of the last card painted to the page (#707), for [`pill::paint_in_order`].
@@ -2945,8 +2954,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card (its stream
     // stopped above).
     if let Some(pill::AnswerLeaves::Closed { thread }) = closed {
-        let _ = with_history_mut(app, |h| h.card_closed(thread));
-        crate::mail_summary::prune(app);
+        card_thread_gone(app, thread);
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);

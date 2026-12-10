@@ -661,25 +661,40 @@ pub(crate) struct Slot {
     current: Option<std::sync::Arc<tokio::sync::Notify>>,
     /// The answer holding the slot streams into the answer card, not the Chat page (#707).
     card: bool,
+    /// The thread the Chat page's answer is in, when the page holds the slot and asked in a
+    /// thread it had open (#707).
+    page_thread: Option<i64>,
 }
 
 impl Slot {
-    /// Cancels the answer in flight, if any, and holds the slot for a new one in the Chat page.
-    pub(crate) fn take(&mut self) -> std::sync::Arc<tokio::sync::Notify> {
-        self.take_as(false)
+    /// Cancels the answer in flight, if any, and holds the slot for the Chat page's answer in
+    /// `thread` (`None`: a new thread).
+    pub(crate) fn take_page(&mut self, thread: Option<i64>) -> std::sync::Arc<tokio::sync::Notify> {
+        self.take_as(false, thread)
     }
 
-    /// [`Slot::take`], for an answer that streams into the answer card.
+    /// [`Slot::take_page`], for an answer that streams into the answer card.
     pub(crate) fn take_card(&mut self) -> std::sync::Arc<tokio::sync::Notify> {
-        self.take_as(true)
+        self.take_as(true, None)
     }
 
-    fn take_as(&mut self, card: bool) -> std::sync::Arc<tokio::sync::Notify> {
+    fn take_as(
+        &mut self,
+        card: bool,
+        page_thread: Option<i64>,
+    ) -> std::sync::Arc<tokio::sync::Notify> {
         self.cancel();
         let mine = std::sync::Arc::new(tokio::sync::Notify::new());
         self.current = Some(mine.clone());
         self.card = card;
+        self.page_thread = page_thread;
         mine
+    }
+
+    /// Whether the Chat page's answer streams in `thread` now (#707): an answer card of that
+    /// thread closing must not take the thread, and the page's turn in it, away.
+    pub(crate) fn page_asks_in(&self, thread: i64) -> bool {
+        self.current.is_some() && !self.card && self.page_thread == Some(thread)
     }
 
     /// Cancels the answer in flight, if any.
@@ -720,6 +735,7 @@ impl Slot {
 static IN_FLIGHT: std::sync::Mutex<Slot> = std::sync::Mutex::new(Slot {
     current: None,
     card: false,
+    page_thread: None,
 });
 
 fn slot() -> std::sync::MutexGuard<'static, Slot> {
@@ -812,6 +828,11 @@ pub fn cancel_answer() {
 /// stops, kept as cancelled; one the Chat page streams goes on (#707).
 pub fn cancel_card_answer() {
     slot().cancel_card();
+}
+
+/// Whether the Chat page's answer streams in `thread` now (#707).
+pub fn page_asks_in(thread: i64) -> bool {
+    slot().page_asks_in(thread)
 }
 
 /// The app a question was asked in, where ⌘↵ may paste its answer (review of PR 338).
@@ -1086,7 +1107,7 @@ async fn ask_in_page(
     use tauri_specta::Event as _;
     // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
     // still streaming, and the other way round.
-    let cancel = slot().take();
+    let cancel = slot().take_page(thread);
     let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
     let mut text = String::new();
     let answering = answer_any(
@@ -1775,8 +1796,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn one_answer_streams_at_a_time() {
         let mut slot = super::Slot::default();
-        let first = slot.take();
-        let second = slot.take();
+        let first = slot.take_page(None);
+        let second = slot.take_page(None);
         assert!(
             tokio::time::timeout(Duration::from_millis(10), first.notified())
                 .await
@@ -1799,7 +1820,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_refused_card_cancels_no_answer() {
         let slot = Mutex::new(super::Slot::default());
-        let newer = slot.lock().unwrap().take();
+        let newer = slot.lock().unwrap().take_page(None);
         let holds_newer = || {
             slot.lock()
                 .unwrap()
@@ -1838,7 +1859,7 @@ mod tests {
     async fn the_slot_is_taken_under_the_lock_that_shows_the_card() {
         // `card` stands for the panel's lock (`Shared`), the one every path takes first.
         let (slot, card) = (Mutex::new(super::Slot::default()), Mutex::new(()));
-        let old = slot.lock().unwrap().take();
+        let old = slot.lock().unwrap().take_page(None);
         let mine = super::take_when_shown(&slot, |shown| {
             let on_screen = card.lock().unwrap();
             shown();
@@ -1945,7 +1966,7 @@ mod tests {
     #[tokio::test]
     async fn issue707_page_progress_goes_only_while_its_answer_holds_the_slot() {
         let slot = Mutex::new(super::Slot::default());
-        let page = slot.lock().unwrap().take();
+        let page = slot.lock().unwrap().take_page(None);
         let mut sent = Vec::new();
         assert!(super::while_held(&slot, &page, || sent.push("first")));
         let _card = slot.lock().unwrap().take_card();
@@ -1968,7 +1989,7 @@ mod tests {
             "the card's own answer stops with it"
         );
         let streaming_card = slot.take_card();
-        let page = slot.take();
+        let page = slot.take_page(None);
         assert!(
             tokio::time::timeout(Duration::from_millis(10), streaming_card.notified())
                 .await
@@ -1985,6 +2006,28 @@ mod tests {
         // Stop on the page, or a deleted thread, stops whichever answer streams.
         slot.cancel();
         assert!(!slot.holds(&page));
+    }
+
+    /// #707 (review of PR 807): the page's follow-up in the card's thread cancels the card's
+    /// stream, whose card then closes; with Keep chats off that close must not delete the thread
+    /// the page is answering in. Only the page's own thread, only while its answer holds the slot.
+    #[test]
+    fn issue707_a_closing_card_leaves_the_thread_the_page_asks_in() {
+        let mut slot = super::Slot::default();
+        let _card = slot.take_card();
+        assert!(
+            !slot.page_asks_in(5),
+            "a card's own stream asks in no page thread"
+        );
+        let page = slot.take_page(Some(5));
+        assert!(slot.page_asks_in(5));
+        assert!(!slot.page_asks_in(6));
+        slot.done(&page);
+        assert!(!slot.page_asks_in(5), "the page's answer ended");
+        let _new = slot.take_page(None);
+        assert!(!slot.page_asks_in(5), "a new thread is another thread");
+        let _card = slot.take_card();
+        assert!(!slot.page_asks_in(5));
     }
 
     /// #707, AC-2 and AC-3: a stream closes, and its note lands on, only the card it showed last
@@ -2045,7 +2088,14 @@ mod tests {
         let page = body("async fn ask_in_page(");
         assert!(page.contains("while_held(&IN_FLIGHT, &cancel, || {"));
         // The page's answer holds the slot as the page's, so a card closing never stops it.
-        assert!(page.contains("let cancel = slot().take();"));
+        assert!(page.contains("let cancel = slot().take_page(thread);"));
+        // An answer card's thread goes with its card only while the page asks in no other turn
+        // of it: every place that lets a card's thread go asks first.
+        let runtime = include_str!("runtime.rs");
+        assert_eq!(runtime.matches("h.card_closed(").count(), 1);
+        let gone = &runtime[runtime.find("fn card_thread_gone(").expect("one place")..];
+        let gone = &gone[..gone.find("\n}\n").unwrap()];
+        assert!(gone.find("page_asks_in(thread)").unwrap() < gone.find("h.card_closed(").unwrap());
         let runtime = include_str!("runtime.rs");
         let card = &runtime[runtime.find("fn show_card_as(").unwrap()..];
         let card = &card[..card.find("\n}\n").unwrap()];
