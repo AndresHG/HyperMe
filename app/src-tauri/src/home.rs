@@ -581,7 +581,7 @@ mod window {
 
     /// How HyperMe ends once History's question is answered (#375): a quit (the menus' Quit), or
     /// a restart (Settings' Restart, and the restart into an installed update, AC-7, AC-8).
-    #[derive(Clone, Copy, Debug, Default, Serialize, specta::Type)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
     #[serde(rename_all = "lowercase")]
     pub enum End {
         #[default]
@@ -617,10 +617,41 @@ mod window {
         state(app).correction_changed = false;
     }
 
+    /// How this process really ends: a test copy never restarts, only quits (#750). A restart
+    /// goes through LaunchServices (`open -n` on the bundle), which shares the bundle id with the
+    /// installed app; a test copy hands nothing to it.
+    fn ending_now(how: End) -> End {
+        if crate::install::running_test_copy() {
+            End::Quit
+        } else {
+            how
+        }
+    }
+
+    /// The two ways HyperMe ends; a fake records them in the tests (#750).
+    trait Ender {
+        fn quit(&self);
+        fn restart(&self);
+    }
+
+    impl Ender for AppHandle {
+        fn quit(&self) {
+            self.exit(0);
+        }
+
+        fn restart(&self) {
+            AppHandle::restart(self);
+        }
+    }
+
     fn finish(app: &AppHandle, how: End) {
-        match how {
-            End::Quit => app.exit(0),
-            End::Restart => app.restart(),
+        finish_with(app, how);
+    }
+
+    fn finish_with(ender: &impl Ender, how: End) {
+        match ending_now(how) {
+            End::Quit => ender.quit(),
+            End::Restart => ender.restart(),
         }
     }
 
@@ -1141,6 +1172,40 @@ mod window {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Records how HyperMe was ended.
+        #[derive(Default)]
+        struct Ends(std::cell::RefCell<Vec<&'static str>>);
+
+        impl Ender for Ends {
+            fn quit(&self) {
+                self.0.borrow_mut().push("quit");
+            }
+
+            fn restart(&self) {
+                self.0.borrow_mut().push("restart");
+            }
+        }
+
+        fn ended(how: End) -> Vec<&'static str> {
+            let ends = Ends::default();
+            finish_with(&ends, how);
+            ends.0.into_inner()
+        }
+
+        /// #750 AC-3, AC-4: a test copy's Restart (Settings, after an update, History's Save
+        /// or Discard) only quits it; the installed app restarts as before.
+        #[test]
+        fn a_test_copy_never_restarts_only_quits() {
+            {
+                let _forced = crate::install::forced::test_copy(true);
+                assert_eq!(ended(End::Restart), ["quit"]);
+                assert_eq!(ended(End::Quit), ["quit"]);
+            }
+            let _forced = crate::install::forced::test_copy(false);
+            assert_eq!(ended(End::Restart), ["restart"]);
+            assert_eq!(ended(End::Quit), ["quit"]);
+        }
 
         /// AC-14 (R-24): an item sent to the page holds no audio path, size or key.
         #[test]

@@ -307,15 +307,47 @@ pub fn onboarding_relaunch(app: AppHandle, step: String) -> Result<(), String> {
     if let Some(step) = onboarding::Step::from_name(&step) {
         remember_step(&app, step);
     }
-    // A detached shell waits until this process has gone, then reopens the bundle.
-    std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg("sleep 1; /usr/bin/open -n \"$0\"")
-        .arg(&bundle)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    app.exit(0);
-    Ok(())
+    relaunch_or_quit(&Relauncher { app: &app, bundle })
+}
+
+/// How "Relaunch HyperMe" ends this copy; a fake records it in the tests (#750).
+trait Relaunch {
+    fn quit(&self);
+    fn relaunch(&self) -> Result<(), String>;
+}
+
+struct Relauncher<'a> {
+    app: &'a AppHandle,
+    bundle: std::path::PathBuf,
+}
+
+impl Relaunch for Relauncher<'_> {
+    fn quit(&self) {
+        self.app.exit(0);
+    }
+
+    fn relaunch(&self) -> Result<(), String> {
+        // A detached shell waits until this process has gone, then reopens the bundle.
+        std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("sleep 1; /usr/bin/open -n \"$0\"")
+            .arg(&self.bundle)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        self.app.exit(0);
+        Ok(())
+    }
+}
+
+/// A test copy only quits: it never hands its bundle to LaunchServices, which shares the bundle
+/// id with the installed app (#750). Whoever started it starts it again.
+fn relaunch_or_quit(r: &impl Relaunch) -> Result<(), String> {
+    if crate::install::running_test_copy() {
+        r.quit();
+        Ok(())
+    } else {
+        r.relaunch()
+    }
 }
 
 /// The Try it screen: starts the dictation with the keys just tested.
@@ -426,6 +458,34 @@ pub fn onboarding_done(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #750 AC-3, AC-4: "Relaunch HyperMe" in a test copy only quits it; the installed app
+    /// starts again as before.
+    #[test]
+    fn a_test_copy_never_relaunches_itself() {
+        #[derive(Default)]
+        struct Ends(std::cell::RefCell<Vec<&'static str>>);
+        impl Relaunch for Ends {
+            fn quit(&self) {
+                self.0.borrow_mut().push("quit");
+            }
+            fn relaunch(&self) -> Result<(), String> {
+                self.0.borrow_mut().push("relaunch");
+                Ok(())
+            }
+        }
+        let ended = || {
+            let ends = Ends::default();
+            relaunch_or_quit(&ends).unwrap();
+            ends.0.into_inner()
+        };
+        {
+            let _forced = crate::install::forced::test_copy(true);
+            assert_eq!(ended(), ["quit"]);
+        }
+        let _forced = crate::install::forced::test_copy(false);
+        assert_eq!(ended(), ["relaunch"]);
+    }
 
     /// #788 AC-6: at launch the walkthrough follows the process's test-copy verdict: a test copy
     /// opens it only when asked, the installed app opens it when setup is unfinished.

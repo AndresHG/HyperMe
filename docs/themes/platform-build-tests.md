@@ -180,18 +180,27 @@ key as his app, so it records and pastes beside it
 and macOS then shows a keychain password prompt (a new build's signature is new to the
 keychain). So a fresh build is never started as a test copy unless he is at the Mac and has
 been told first; he clicks Allow, not Always Allow, and no session clicks it (owner's 0.3.0
-sitting, 8 December 2026). A test copy that updates itself and restarts can close his installed
-copy, because both share one bundle id: see the trap of
-[#750](https://github.com/AndresHG/hyperme/issues/750) in
-[mail-calendar-connectors.md](mail-calendar-connectors.md). Whether a copy is a test copy is judged from its path
+sitting, 8 December 2026). A test copy that updated itself and restarted closed his installed
+copy, as both share one bundle id ([#750](https://github.com/AndresHG/hyperme/issues/750)). So a
+test copy never registers the updater (`updater::menu_item`), its menu line says updates are off,
+and its Restart (Settings, after an update) and the walkthrough's Relaunch only quit it: it hands
+nothing to LaunchServices, and whoever started it starts it again. Each call site is held by a test
+that forces the verdict both ways (the real menu item and plugin through Tauri's mock runtime; the
+restart and relaunch through a fake that records quit, restart or relaunch). Two exposures stay
+outside the code: any launch of a copy registers its bundle under `org.hyperme.HyperMe` with
+LaunchServices, and a test copy made by `ditto` of a release bundle declares the `hyperme://`
+scheme (`scripts/bundle-macos.sh` declares it only for `~/Applications` or `--register-scheme`), so
+a `hyperme://` link can reach either copy. Test copies should not declare it; stripping it and
+ignoring links in a test copy is [#835](https://github.com/AndresHG/hyperme/issues/835). Whether a copy is a test copy is judged from its path
 (`install::is_test_copy_launch`), once per process: on the path as launched and on where it really
 is (links and `..` followed), and either one looking like a test place, or a path that cannot be
 followed, makes it a test copy ([#788](https://github.com/AndresHG/hyperme/issues/788); the owner's
 card [#819](https://github.com/AndresHG/hyperme/issues/819)). The installed app started the normal
 way from an ordinary folder is at the path it was started by, so it stays installed. Known cases
-where an installed app would count itself a test copy: its bundle, or a folder on its way (the home
-folder too), is a link into a folder named `target`, into `/tmp` or into `/var/folders/…/T/<name>`;
-or the real path is not valid UTF-8 or not inside an `.app`. None matches the owner's install. The
+where an installed app would count itself a test copy: its real path (as written or behind a link,
+the home folder's included) has a folder named `target`, is under `/tmp`, or is under
+`/var/folders/…/T/<name>` with `<name>` other than `AppTranslocation`; or the real path is not
+valid UTF-8 or not inside an `.app`. None matches the owner's install. The
 verdict is kept in one module static from the first ask, so a bundle moved while the app runs
 cannot flip it (a test holds the static). Every place that takes the verdict
 (data folder, the two keychains, the walkthrough, the permission notice) asks
