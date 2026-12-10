@@ -224,9 +224,12 @@ awk -F'\t' 'FILENAME == ARGV[1] { own[$1] = 1; next } FILENAME == ARGV[2] { seen
 awk -F'\t' '!($3 == "Control Center" && $10 ~ /^Item-[0-9]+$/)' "$ev/windows-foreign.tsv" > "$ev/windows-new.tsv"
 # Known faults, each pinned to its issue: owner and window name, then the issue. A pinned window
 # is reported, not failed; any other window of another process is red.
-known=$'universalAccessAuthWarn\tAccessibility Access (Events)\t#855\nuniversalAccessAuthWarn\tKeystroke Receiving\t#855'
-unknown=$(awk -F'\t' -v known="$known" 'BEGIN { n = split(known, k, "\n"); for (i = 1; i <= n; i++) { split(k[i], f, "\t"); pin[f[1] "\t" f[2]] = f[3] } }
-  { key = $3 "\t" $10; if (key in pin) print "known " pin[key] ": " $3 ", \"" $10 "\"" > "/dev/stderr"; else print $3 ": " $10 }' "$ev/windows-new.tsv")
+printf '%s\t%s\t%s\n' \
+  universalAccessAuthWarn "Accessibility Access (Events)" "#855" \
+  universalAccessAuthWarn "Keystroke Receiving" "#855" > "$ev/known-windows.tsv"
+unknown=$(awk -F'\t' 'FILENAME == ARGV[1] { pin[$1 "\t" $2] = $3; next }
+  { key = $3 "\t" $10; if (key in pin) print "known " pin[key] ": " $3 ", \"" $10 "\"" > "/dev/stderr"; else print $3 ": " $10 }' \
+  "$ev/known-windows.tsv" "$ev/windows-new.tsv")
 if [ -n "$unknown" ]; then
   fail no-prompt "windows of other processes appeared: $(echo "$unknown" | tr '\n' ';')"
 else
