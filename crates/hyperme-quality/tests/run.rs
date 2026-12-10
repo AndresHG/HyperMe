@@ -58,7 +58,12 @@ fn config() -> String {
         );
         text = text.replace(from, to);
     }
-    text + PROVIDERS
+    let text = text + PROVIDERS;
+    // Only the cleanup's key is looked up, and the environment has it. A fallback in a later
+    // default config would look up its own key, from the keychain on macOS: never in this test.
+    let parsed = hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+    assert!(parsed.speech_fallback().is_none() && parsed.cleanup_fallback().is_none());
+    text
 }
 
 fn fixture(name: &str) -> String {

@@ -1249,6 +1249,7 @@ mod tests {
     async fn an_earlier_transcript_is_never_the_next_samples_raw_text() {
         let (samples, apps) = (three_samples(), BTreeMap::new());
         for input in [Input::Frames, Input::Late(Duration::from_millis(300))] {
+            let mut paths = std::collections::BTreeSet::new();
             for _ in 0..24 {
                 let speech = Numbered::new(super::AFTER_KEY_UP, |n| n > 1);
                 let run =
@@ -1256,9 +1257,20 @@ mod tests {
                 let (results, _) = tokio::time::timeout(Duration::from_secs(600), run)
                     .await
                     .expect("the run ended");
-                assert!(results[1].outcome.is_err(), "{input:?}: {:?}", results[1]);
+                let why = results[1].outcome.clone().unwrap_err();
+                paths.insert(if why.contains("still working") {
+                    "busy"
+                } else {
+                    "race"
+                });
+                assert!(
+                    why.contains("still working") || why.contains("session 2 lost"),
+                    "{input:?}: {why}"
+                );
                 assert_eq!(results[1].raw, None, "{input:?}: {:?}", results[1]);
             }
+            // Both orders came up, so the race was reached, not only the busy engine.
+            assert_eq!(paths.len(), 2, "{input:?}: only {paths:?}");
         }
     }
 
@@ -1272,6 +1284,7 @@ mod tests {
     async fn an_earlier_failure_leaves_the_engine_free_for_the_sample_after() {
         let (samples, apps) = (three_samples(), BTreeMap::new());
         for input in [Input::Frames, Input::Late(Duration::from_millis(300))] {
+            let mut paths = std::collections::BTreeSet::new();
             for _ in 0..24 {
                 let speech = Numbered::new(super::AFTER_KEY_UP, |n| n == 1);
                 let run =
@@ -1279,10 +1292,21 @@ mod tests {
                 let (results, _) = tokio::time::timeout(Duration::from_secs(600), run)
                     .await
                     .expect("the run ended");
-                assert!(results[1].outcome.is_err(), "{input:?}: {:?}", results[1]);
+                let why = results[1].outcome.clone().unwrap_err();
+                paths.insert(if why.contains("still working") {
+                    "busy"
+                } else {
+                    "race"
+                });
+                assert!(
+                    why.contains("still working") || why.contains("session 1 lost"),
+                    "{input:?}: {why}"
+                );
                 assert_eq!(results[1].raw, None, "{input:?}: {:?}", results[1]);
                 assert!(results[2].outcome.is_ok(), "{input:?}: {:?}", results[2]);
             }
+            // Both orders came up, so the race was reached, not only the busy engine.
+            assert_eq!(paths.len(), 2, "{input:?}: only {paths:?}");
         }
     }
 
