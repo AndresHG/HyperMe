@@ -727,3 +727,42 @@ fn issue868_words_that_name_an_action_are_told_from_a_question() {
         assert!(!table.acts_said(&registry, asks), "{asks:?}");
     }
 }
+
+/// Issue 869, AC-2: a file's own keyword rows and words stay as written, and the shipped ones
+/// are added to them: a word the user added to the tasks row and a row of their own both still
+/// match, and the tasks row keeps every shipped word and tool.
+#[test]
+fn issue869_a_files_own_rows_stay_and_the_shipped_ones_are_added() {
+    let text = DEFAULT_CONFIG.replacen(
+        "words = [\n  \"remind\",",
+        "words = [\n  \"jot down\", \"remind\",",
+        1,
+    ) + "\n[[commands.keywords]]\ncommand = \"groceries\"\ndescription = \"the shopping list\"\n\
+         words = [\"shopping list\"]\ntools = [\"add_tasks\"]\n";
+    assert_ne!(
+        text,
+        DEFAULT_CONFIG.to_owned() + "\n",
+        "the tasks row moved: update this test"
+    );
+    let config = Config::parse(&text, Path::new("config.toml")).unwrap();
+    let rows = &config.commands.keywords;
+    let shipped = Config::default().commands.keywords;
+    let tasks = rows.iter().find(|r| r.command == "tasks").unwrap();
+    let shipped_tasks = shipped.iter().find(|r| r.command == "tasks").unwrap();
+    assert_eq!(tasks.words[0], "jot down");
+    assert!(shipped_tasks.words.iter().all(|w| tasks.words.contains(w)));
+    assert_eq!(tasks.tools, shipped_tasks.tools);
+    assert_eq!(rows.len(), shipped.len() + 1);
+    let table = KeywordTable::new(rows);
+    let registry = ToolRegistry::built_in();
+    for (said, row) in [
+        ("jot down call the bank", "tasks"),
+        ("put eggs on the shopping list", "groceries"),
+    ] {
+        assert!(table.rows_said(said).contains(&row), "{said}");
+    }
+    assert!(matches!(
+        table.stage1(&registry, "jot down call the bank"),
+        Stage1::Hit { command, .. } if command == "tasks"
+    ));
+}

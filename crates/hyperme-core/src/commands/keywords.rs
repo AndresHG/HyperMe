@@ -31,6 +31,33 @@ pub struct KeywordRow {
     pub opens: bool,
 }
 
+/// The keyword table of a config file with the shipped rows in it (issue 869). The first run
+/// copies the whole shipped file, keyword rows included, so an older file keeps the rows of the
+/// build that wrote it: a tool or a row shipped since (the built-in ticket tool, the event
+/// rows) would never be reached. So each shipped row applies: one the file has gets the
+/// shipped words and tools it lacks, after its own; one it lacks is added. Rows of the file's
+/// own stay as written, and so do a row's description and `opens`. A tool is stopped by
+/// switching it off (`commands.off`), never by leaving it out of a row.
+pub fn with_shipped(mut mine: Vec<KeywordRow>, shipped: &[KeywordRow]) -> Vec<KeywordRow> {
+    fn add(to: &mut Vec<String>, from: &[String]) {
+        for item in from {
+            if !to.contains(item) {
+                to.push(item.clone());
+            }
+        }
+    }
+    for row in shipped {
+        match mine.iter_mut().find(|r| r.command == row.command) {
+            Some(own) => {
+                add(&mut own.words, &row.words);
+                add(&mut own.tools, &row.tools);
+            }
+            None => mine.push(row.clone()),
+        }
+    }
+    mine
+}
+
 /// How sure stage 1 is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confidence {

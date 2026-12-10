@@ -40,6 +40,15 @@ Not here: the tools a command calls on a connector
   Chat". "Hyper, …" and "HyperMe, …", typed or spoken, both start a command: "Yes, both names"
   (owner, 8 December 2026, by button, [#722](https://github.com/AndresHG/hyperme/issues/722)).
   "Hyper me" heard as two words is not the name.
+- Amended by [#868](https://github.com/AndresHG/hyperme/issues/868) (the coordinator's default,
+  decision card #DECISION_CARD, default and veto): a router that failed or ran past its limit on typed words that
+  name an action by the keywords ("add …", "remind …", a ticket, an event) shows a card that says
+  why and where to fix it ("Commands have no key" / "Add one in Settings → AI models → Voice
+  commands"; "Not done" / "Took too long"), and Chat never gets them. Chat cannot act and said
+  it had ("Added "buy oat milk" to your list."). Words that read as a question still go to
+  Chat, never as an error. When the model for commands has no key, the cleanup fallback, if one
+  is set, fills commands in, as Settings says ("If this model fails, the language model's
+  fallback answers").
 - A dictation that begins with "HyperMe" is said to Hyper, comma or not, as one that begins with
   "Hyper" always was ("HyperMe is ready to ship" too). When no command is found in the words
   after it, the "didn't understand" card offers Paste as text, and the dictation stays in
@@ -69,6 +78,15 @@ Not here: the tools a command calls on a connector
   (`ticket::plan_said`). An account the mirror sync marked "sign in again" takes no ticket at all;
   the command path reads that mark from the account status store, never the Keychain
   ([#748](https://github.com/AndresHG/hyperme/issues/748)).
+- The keyword rows the app ships always apply. The first run copies the whole shipped config,
+  rows included, so an older file keeps the rows of the build that wrote it. A file of
+  29 November 2026 had a ticket row without the built-in ticket tool, so "create a ticket in
+  Linear" became a to-do ([#869](https://github.com/AndresHG/hyperme/issues/869)). Parsing now
+  adds the shipped rows, words and tools to the file's own (`keywords::with_shipped`). A tool
+  is stopped with `commands.off`, never by editing a row.
+- A Chat answer is never a command's result. Chat's instructions already say "You cannot change
+  anything: never say you did", and the model still claimed an action (#868). No prompt line
+  is relied on: words that name an action are kept away from Chat.
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse

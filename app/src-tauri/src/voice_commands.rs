@@ -742,7 +742,8 @@ fn acts_in(config: Option<&hyperme_core::config::Config>, text: &str) -> bool {
 fn for_box(typed: Typed, not_done: bool, said: &Said) -> Typed {
     match typed {
         Typed::Failed(message) if not_done => {
-            let (step, card) = notice_for(Some(said), NOT_DONE, &message);
+            let (title, line) = reason_card(&message);
+            let (step, card) = notice_for(Some(said), title, &line);
             Typed::Card(Box::new(step), Some(card))
         }
         other => other,
@@ -843,17 +844,45 @@ const TOO_LONG: &str = "Took too long";
 /// Why commands cannot run before the providers are built (no speech or cleanup key yet).
 pub const NO_PROVIDERS: &str = "Commands need the speech and cleanup keys; add them in Settings";
 
-/// Where the model for commands is set, for the lines that say it cannot run.
-const COMMANDS_PAGE: &str = "Settings → AI models → Voice commands";
+/// Why commands cannot run: the card's title and line, as the ticket refusals put them (the
+/// problem, then where to fix it; #748), each short enough for a card's one unwrapped line.
+const NO_KEY: (&str, &str) = (
+    "Commands have no key",
+    "Add one in Settings → AI models → Voice commands",
+);
+const NOT_SET_UP: (&str, &str) = (
+    "Commands could not start",
+    "Check Settings → AI models → Voice commands",
+);
+
+/// A reason as one line, for the pill of a dictated command: "Commands have no key: add one in
+/// Settings → AI models → Voice commands".
+fn one_line((title, line): (&str, &str)) -> String {
+    let mut chars = line.chars();
+    let first = chars.next().map(|c| c.to_lowercase().collect::<String>());
+    format!("{title}: {}{}", first.unwrap_or_default(), chars.as_str())
+}
 
 /// Why the models for commands could not be built, by the error's kind alone (its message may
-/// name the provider's account), as the card and the pill say it (issue 868): its key missing,
+/// name the provider's account), as the pill and the card say it (issue 868): its key missing,
 /// or anything else that kept it from being set up.
 pub fn no_commands_model(kind: ErrorKind) -> String {
     match kind {
-        ErrorKind::Auth => format!("The model for commands has no key: {COMMANDS_PAGE}"),
-        _ => format!("The model for commands could not be set up: {COMMANDS_PAGE}"),
+        ErrorKind::Auth => one_line(NO_KEY),
+        _ => one_line(NOT_SET_UP),
     }
+}
+
+/// The card's title and line for a typed command that failed with `message`: a reason of
+/// [`no_commands_model`] as its own title and line, any other failure (the deadline, the
+/// provider's) under "Not done".
+fn reason_card(message: &str) -> (&'static str, String) {
+    [NO_KEY, NOT_SET_UP]
+        .into_iter()
+        .find(|&reason| one_line(reason) == message)
+        .map_or((NOT_DONE, message.to_owned()), |(title, line)| {
+            (title, line.to_owned())
+        })
 }
 
 /// The title of the card a typed command that could not run shows (issue 868).
@@ -2306,9 +2335,11 @@ mod tests {
         };
         let ((typed, end, outcome, kind), steps) =
             run("add buy oat milk to my list", Some(&config));
-        assert!(
-            matches!(&typed, Typed::Card(_, Some(view)) if view.title == "Not done" && view.lines == [why.clone()])
-        );
+        assert!(matches!(
+            &typed,
+            Typed::Card(_, Some(view)) if view.title == "Commands have no key"
+                && view.lines == ["Add one in Settings → AI models → Voice commands"]
+        ));
         assert_eq!(
             (end, outcome, kind),
             (Some(End::Failed), "failed", Some("router"))
@@ -2330,33 +2361,49 @@ mod tests {
         );
     }
 
-    /// Issue 868, AC-2: the box gets a card titled "Not done" whose line says why (the model
-    /// for commands has no key, and where to set it), with Paste as text for the typed words;
-    /// anything else reaches the box as it came.
+    /// Issue 868, AC-2: the box gets a card that says why commands could not run and where to
+    /// fix it, as the ticket refusals do (the problem as the title, the fix as the line), with
+    /// Paste as text for the typed words; another failure (the deadline, the provider's own) is
+    /// "Not done" with its words; anything else reaches the box as it came. A dictated command
+    /// shows the same reason on one line.
     #[test]
-    fn issue868_the_box_gets_a_not_done_card_that_says_why() {
+    fn issue868_the_box_gets_a_card_that_says_why_it_was_not_done() {
         let mut typed_said = said(None);
         typed_said.pid = None;
-        let why = no_commands_model(ErrorKind::Auth);
+        let card =
+            |message: &str| match for_box(Typed::Failed(message.to_owned()), true, &typed_said) {
+                Typed::Card(step, Some(view)) => {
+                    assert!(matches!(*step, Step::Notice(Some(_))));
+                    assert_eq!(view.second.as_deref(), Some("Paste as text"));
+                    (view.title, view.lines)
+                }
+                _ => panic!("a not-done failure shows a card"),
+            };
+        let no_key = no_commands_model(ErrorKind::Auth);
         assert_eq!(
-            why,
-            "The model for commands has no key: Settings → AI models → Voice commands"
+            no_key,
+            "Commands have no key: add one in Settings → AI models → Voice commands"
         );
         assert_eq!(
-            no_commands_model(ErrorKind::Other),
-            "The model for commands could not be set up: Settings → AI models → Voice commands"
+            card(&no_key),
+            (
+                "Commands have no key".to_owned(),
+                vec!["Add one in Settings → AI models → Voice commands".to_owned()]
+            )
         );
-        let Typed::Card(step, Some(view)) = for_box(Typed::Failed(why.clone()), true, &typed_said)
-        else {
-            panic!("a not-done failure shows a card");
-        };
-        assert!(matches!(*step, Step::Notice(Some(_))));
-        assert_eq!(view.title, "Not done");
-        assert_eq!(view.lines, [why.clone()]);
-        assert_eq!(view.second.as_deref(), Some("Paste as text"));
+        assert_eq!(
+            card(&no_commands_model(ErrorKind::Other)),
+            (
+                "Commands could not start".to_owned(),
+                vec!["Check Settings → AI models → Voice commands".to_owned()]
+            )
+        );
+        for other in [TOO_LONG, "Groq: offline"] {
+            assert_eq!(card(other), ("Not done".to_owned(), vec![other.to_owned()]));
+        }
         assert!(matches!(
-            for_box(Typed::Failed(why.clone()), false, &typed_said),
-            Typed::Failed(m) if m == why
+            for_box(Typed::Failed(no_key.clone()), false, &typed_said),
+            Typed::Failed(m) if m == no_key
         ));
         assert!(matches!(
             for_box(Typed::Chat, true, &typed_said),

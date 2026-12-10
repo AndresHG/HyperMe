@@ -724,7 +724,7 @@ mod tracker_not_ready {
 
     /// What a command came to: the tool the router chose, and the plan when it was a ticket.
     #[derive(Debug)]
-    enum Came {
+    pub(crate) enum Came {
         Ticket(Box<Result<TicketPlan, TicketError>>),
         Other(String),
         Nothing(#[allow(dead_code)] String),
@@ -740,7 +740,18 @@ mod tracker_not_ready {
         answer: Result<ModelAnswer, Error>,
     ) -> (Came, Vec<Asked>) {
         let text = hyperme_core::config::DEFAULT_CONFIG.to_owned() + extra;
-        let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+        run_on(&text, signed_out, words, classified, answer).await
+    }
+
+    /// [`run`] on the config file `text`.
+    pub(crate) async fn run_on(
+        text: &str,
+        signed_out: &[&str],
+        words: &str,
+        classified: Option<&str>,
+        answer: Result<ModelAnswer, Error>,
+    ) -> (Came, Vec<Asked>) {
+        let config = Config::parse(text, std::path::Path::new("config.toml")).unwrap();
         let registry =
             hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
         let out = |id: &str| signed_out.contains(&id);
@@ -1214,5 +1225,148 @@ mod tracker_not_ready {
             asked[0].tools.is_empty(),
             "the classifier was asked: {asked:?}"
         );
+    }
+}
+
+// Issue 869: the first run copies the whole default config into the user's file, keyword rows
+// included, so a file written by an older build keeps that build's rows. One written on 29
+// November 2026 before the built-in ticket tool (1d1c880) has a ticket row without
+// `create_ticket`: stage 1 dropped the row, the classifier saw only the other rows, and "create
+// a ticket in Linear: …" with no tracker became a to-do. The shipped rows now always apply.
+mod older_config_file {
+    use super::tracker_not_ready::{Came, run_on};
+    use super::*;
+
+    /// The config file a build of 29 November 2026 wrote (bf302f7): the shipped file with that
+    /// build's ticket row, and without the rows shipped since (events, mail, mail replies).
+    fn file_of_29_november() -> String {
+        let shipped = hyperme_core::config::DEFAULT_CONFIG;
+        let old_row = shipped.replace(
+            "tools = [\"create_ticket\", \"*__create_issue\"]",
+            "tools = [\"*__create_issue\", \"*__issue_write\"]",
+        );
+        assert_ne!(
+            old_row, shipped,
+            "the shipped ticket row moved: update this test"
+        );
+        let mut file = String::new();
+        for (i, part) in old_row.split("[[commands.keywords]]").enumerate() {
+            let command = part
+                .lines()
+                .find_map(|l| l.strip_prefix("command = "))
+                .unwrap_or_default();
+            if i > 0 && ["\"event\"", "\"mail\"", "\"draft_reply\""].contains(&command) {
+                // The row's own lines go; whatever section follows it stays.
+                let rest = part.find("\n[").map_or("", |at| &part[at..]);
+                file.push_str(rest);
+                continue;
+            }
+            if i > 0 {
+                file.push_str("[[commands.keywords]]");
+            }
+            file.push_str(part);
+        }
+        file
+    }
+
+    /// Issue 869, AC-1 (issue 748 AC-1, AC-4): with that file and no tracker connected, "create
+    /// a ticket in Linear: …" and "… in GitHub: …" reach the ticket tool by its keyword, never
+    /// the to-do tool, and are refused as not connected; with no tracker named the ticket row
+    /// still wins over the to-dos.
+    #[tokio::test]
+    async fn issue869_an_older_file_still_routes_a_ticket_to_the_not_connected_card() {
+        let file = file_of_29_november();
+        let config = Config::parse(&file, std::path::Path::new("config.toml")).unwrap();
+        let table = KeywordTable::new(&config.commands.keywords);
+        for row in ["event", "mail", "draft_reply"] {
+            assert!(
+                config.commands.keywords.iter().any(|r| r.command == row),
+                "the shipped {row} row reaches the older file"
+            );
+        }
+        for (words, tracker) in [
+            (
+                "create a ticket in Linear: the export button is grey",
+                "Linear",
+            ),
+            (
+                "create a ticket in GitHub: the export button is grey",
+                "GitHub",
+            ),
+        ] {
+            let (came, asked) = run_on(
+                &file,
+                &[],
+                words,
+                Some("tasks"),
+                call("create_ticket", json!({"title": "Export button is grey"})),
+            )
+            .await;
+            assert_eq!(asked.len(), 1, "keyword hit, no classifier: {asked:?}");
+            assert!(!asked[0].tools.contains(&"add_tasks".to_owned()), "{words}");
+            match came {
+                Came::Ticket(plan) => assert_eq!(
+                    plan.unwrap_err().card().0,
+                    format!("{tracker} is not connected"),
+                    "{words}"
+                ),
+                other => panic!("{words}: {other:?}"),
+            }
+        }
+        let registry = ToolRegistry::built_in();
+        assert!(
+            matches!(
+                table.stage1(&registry, "create a ticket for the export button"),
+                hyperme_core::commands::keywords::Stage1::Miss { .. }
+            ),
+            "no tracker named or connected: the router decides as before (748 AC-4)"
+        );
+    }
+
+    /// Issue 869, AC-3 (the costly failure on the other side): a to-do that mentions tickets
+    /// is still a to-do by its keywords, with an older file or the shipped one, with no tracker
+    /// or with GitHub connected: the ticket tool is never offered for it.
+    #[tokio::test]
+    async fn issue869_a_task_about_concert_tickets_is_still_a_task() {
+        const GITHUB: &str = "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                              default_repo = \"octo-org/rocket\"\n";
+        let shipped = hyperme_core::config::DEFAULT_CONFIG;
+        for (file, words) in [
+            (file_of_29_november(), "add a task: buy the concert tickets"),
+            (shipped.to_owned(), "add a task: buy the concert tickets"),
+            (
+                shipped.to_owned() + GITHUB,
+                "add a task: buy the concert tickets",
+            ),
+            (
+                shipped.to_owned(),
+                "add a task: buy a ticket for the concert",
+            ),
+        ] {
+            let (came, asked) = run_on(
+                &file,
+                &[],
+                words,
+                None,
+                call(
+                    "add_tasks",
+                    json!({"tasks": [{"title": "Buy the concert tickets"}]}),
+                ),
+            )
+            .await;
+            assert_eq!(
+                asked.len(),
+                1,
+                "keyword hit, no classifier: {words}: {asked:?}"
+            );
+            assert!(
+                !asked[0].tools.contains(&"create_ticket".to_owned()),
+                "{words}"
+            );
+            assert!(
+                matches!(&came, Came::Other(tool) if tool == "add_tasks"),
+                "{words}: {came:?}"
+            );
+        }
     }
 }

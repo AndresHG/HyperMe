@@ -225,6 +225,27 @@ fn defaults() -> &'static Config {
     DEFAULTS.get_or_init(Config::default)
 }
 
+/// The keyword rows the shipped file holds, read from its text alone, since [`defaults`] is
+/// itself a parse that applies them (issue 869).
+fn shipped_keywords() -> &'static [crate::commands::keywords::KeywordRow] {
+    #[derive(serde::Deserialize)]
+    struct File {
+        commands: Commands,
+    }
+    #[derive(serde::Deserialize)]
+    struct Commands {
+        keywords: Vec<crate::commands::keywords::KeywordRow>,
+    }
+    static ROWS: std::sync::OnceLock<Vec<crate::commands::keywords::KeywordRow>> =
+        std::sync::OnceLock::new();
+    ROWS.get_or_init(|| {
+        toml::from_str::<File>(DEFAULT_CONFIG)
+            .expect("the built-in default config is valid")
+            .commands
+            .keywords
+    })
+}
+
 /// Why the config could not be loaded. Every variant names the file.
 #[derive(Debug)]
 pub enum ConfigError {
@@ -398,6 +419,11 @@ impl Config {
         let mine = std::mem::take(&mut config.providers);
         config.providers = built_in_providers().clone();
         config.providers.extend(mine);
+        // Issue 869: an older file's keyword rows get what has shipped since.
+        config.commands.keywords = crate::commands::keywords::with_shipped(
+            std::mem::take(&mut config.commands.keywords),
+            shipped_keywords(),
+        );
         config.validate(path)?;
         config.resolve_from_catalogue();
         Ok(config)

@@ -570,7 +570,10 @@ export const commands = {
 	 *  `chat://progress`. Text that starts with the name goes through the command router with the
 	 *  name taken off (AC-5): a command shows its card, which closes the sheet and gives the keyboard
 	 *  back. Words that come to no card (a question, no command, a router that failed or ran past
-	 *  the deadline) are asked in Chat without the name, never shown as an error (issue 722).
+	 *  the deadline on words that name no action) are asked in Chat without the name, never shown as
+	 *  an error (issue 722). A router that failed on words that name an action ("add …") shows a
+	 *  card that says it was not done and why, and Chat never gets them: it cannot do it and might
+	 *  say it did (issue 868, `voice_commands::typed`).
 	 */
 	sheetAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SheetAsked>("sheet_ask", { thread, text }, options),
 	/**
