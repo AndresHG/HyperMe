@@ -5,3 +5,9 @@
 # into a warning; without this it would hold the job until its time limit and turn it red.
 [profile.quarantine]
 slow-timeout = { period = "60s", terminate-after = 2 }
+
+# The profile CI's test steps run with (NEXTEST_PROFILE=ci in .github/workflows/ci.yml): the same
+# as the default, plus a JUnit report at target/nextest/ci/junit.xml, which CI keeps for the test
+# rig's ledger (scripts/rig-ledger.sh --from-ci, issue 764).
+[profile.ci.junit]
+path = "junit.xml"

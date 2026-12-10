@@ -17,7 +17,7 @@ use hyperme_core::config::{CleanupLevel, Config};
 use hyperme_core::dictation::Settings;
 use hyperme_core::dictionary::Dictionary;
 use hyperme_providers::cleanup::prompt_version;
-use hyperme_quality::replay::{Input, Replayed, replay_raw, replay_through};
+use hyperme_quality::replay::{Input, Replayed, STAND_IN, StandIn, replay_raw, replay_through};
 use hyperme_quality::report::{gold_draft, markdown, summarise, table, texts};
 use hyperme_quality::set::{self, Lang};
 
@@ -593,26 +593,40 @@ fn run(o: &Options) -> Result<(), String> {
             (results, None)
         }
         None => {
-            // The same path the app builds its speech provider with, so any speech protocol in
-            // the catalogue can be replayed (specs/96, slice 8).
-            let speech =
-                hyperme_providers::any::speech_with_fallback(&config, &EnvOrKeychain(&config))
-                    .map_err(|e| e.message)?;
             eprintln!(
                 "Replaying {} samples ({:.0} s of audio, in real time) from {}",
                 set.samples.len(),
                 audio_s,
                 set.dir.display()
             );
-            runtime.block_on(replay_through(
-                &speech,
-                &cleanup,
-                settings,
-                &set.samples,
-                &set.apps,
-                input,
-                |r| eprintln!("{}", line(r)),
-            ))
+            let each = |r: &Replayed| eprintln!("{}", line(r));
+            if config.speech.provider == STAND_IN {
+                // The harness's own stand-in, for its tests (T-13, #817): no key, no network.
+                runtime.block_on(replay_through(
+                    &StandIn,
+                    &cleanup,
+                    settings,
+                    &set.samples,
+                    &set.apps,
+                    input,
+                    each,
+                ))
+            } else {
+                // The same path the app builds its speech provider with, so any speech protocol
+                // in the catalogue can be replayed (specs/96, slice 8).
+                let speech =
+                    hyperme_providers::any::speech_with_fallback(&config, &EnvOrKeychain(&config))
+                        .map_err(|e| e.message)?;
+                runtime.block_on(replay_through(
+                    &speech,
+                    &cleanup,
+                    settings,
+                    &set.samples,
+                    &set.apps,
+                    input,
+                    each,
+                ))
+            }
         }
     };
     if let Some(through) = &through {

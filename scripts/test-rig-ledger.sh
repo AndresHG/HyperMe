@@ -148,7 +148,7 @@ EOF
 
 # Playwright JSON (the real report's shape), linux, on the commit under test.
 cat > "$R/linux/pages.playwright.json" << EOF
-{"config": {"metadata": {"commit": "$C"}},
+{"config": {"metadata": {"commit": "$C", "snapshots": "compared"}},
  "suites": [{"title": "pages.spec.mjs", "file": "pages.spec.mjs", "specs": [
   {"title": "home opens once", "tests": [
     {"projectName": "light", "status": "expected", "expectedStatus": "passed", "annotations": [], "results": [{"status": "passed", "steps": [], "annotations": []}]},
@@ -159,7 +159,7 @@ cat > "$R/linux/pages.playwright.json" << EOF
 EOF
 # Playwright JSON whose own commit is another one, in a folder that says the commit under test.
 cat > "$R/linux/stale.playwright.json" << EOF
-{"config": {"metadata": {"commit": "$D"}},
+{"config": {"metadata": {"commit": "$D", "snapshots": "compared"}},
  "suites": [{"title": "stale.spec.mjs", "specs": [
   {"title": "from an old build", "tests": [
     {"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
@@ -246,21 +246,21 @@ EOF
 printf '# exit 0\n' >> "$R/linux/scripts__test-tap.sh.tap"
 # A Playwright report with no commit of its own, in a folder whose commit is the one asked for.
 cat > "$R/linux/nocommit.playwright.json" << 'EOF'
-{"config": {"metadata": {"commit": ""}},
+{"config": {"metadata": {"commit": "", "snapshots": "compared"}},
  "suites": [{"title": "n.spec.mjs", "specs": [
   {"title": "no commit of its own", "tests": [
     {"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
 EOF
 # A page report written while images were being updated (`npm run update`).
 cat > "$R/linux/updated.playwright.json" << EOF
-{"config": {"metadata": {"commit": "$C"}, "updateSnapshots": "all"},
+{"config": {"metadata": {"commit": "$C", "snapshots": "compared"}, "updateSnapshots": "all"},
  "suites": [{"title": "u.spec.mjs", "specs": [
   {"title": "looks right", "tests": [
     {"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
 EOF
 # Two page tests of one name in one report (two files, same title).
 cat > "$R/linux/twice.playwright.json" << EOF
-{"config": {"metadata": {"commit": "$C"}},
+{"config": {"metadata": {"commit": "$C", "snapshots": "compared"}},
  "suites": [
   {"title": "a.spec.mjs", "specs": [{"title": "opens", "tests": [{"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]},
   {"title": "b.spec.mjs", "specs": [{"title": "opens", "tests": [{"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
@@ -535,7 +535,7 @@ see_json() {
   printf ']'
 }
 {
-  printf '{"config": {"metadata": {"commit": "%s"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$C"
+  printf '{"config": {"metadata": {"commit": "%s", "snapshots": "compared"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$C"
   pw_test "the draft opens beside Hyper" expected passed passed \
     '[{"title": "With a mail thread open in Waiting, click Draft", "steps": [{"title": "inner detail"}]}, {"title": "Press Enter"}]' \
     "$(see_json "step:With a mail thread open in Waiting, click Draft" "Reply to" "Save draft" "step:Press Enter")"
@@ -560,12 +560,12 @@ see_json() {
   printf ']}]}\n'
 } > "$P/linux/pages.playwright.json"
 {
-  printf '{"config": {"metadata": {"commit": "%s"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$C"
+  printf '{"config": {"metadata": {"commit": "%s", "snapshots": "compared"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$C"
   pw_test "split across runners" unexpected passed failed '[{"title": "STEP OF A SPLIT TEST"}]' '[]'
   printf ']}]}\n'
 } > "$P/macos/pages.playwright.json"
 {
-  printf '{"config": {"metadata": {"commit": "%s"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$D"
+  printf '{"config": {"metadata": {"commit": "%s", "snapshots": "compared"}}, "suites": [{"title": "pages.spec.mjs", "specs": [' "$D"
   pw_test "only on the old build" expected passed passed '[{"title": "STEP FROM ANOTHER COMMIT"}]' "$(see_json "step:STEP FROM ANOTHER COMMIT" "TEXT FROM ANOTHER COMMIT")"
   printf ']}]}\n'
 } > "$P/old/pages.playwright.json"
@@ -729,6 +729,408 @@ listed=$(grep -v '^#' "$root/specs/tags-not-checked.txt" | grep . | sort | tr '\
 # shellcheck disable=SC2086 # split on purpose: one name a word
 want=$(printf '%s\n' $frozen | sort | tr '\n' ' ' | sed 's/ $//')
 if [ "$listed" = "$want" ]; then ok "AC-21 the list of older specs never grows"; else not_ok "AC-21 the list of older specs never grows"; echo "#   specs/tags-not-checked.txt differs from the 24 frozen names"; fi
+
+# ------------------------------------------------------------------ T-2: CI's reports (issue 764)
+# Plan docs/plans/2026-12-10-test-system.md, item T-2, AC-1 to AC-6. The costly mistake is the
+# same: a "passed" for a check that did not run.
+
+M=3333333ccccccccccccccccccccccccccccccccc   # a pull request's merge commit, the one CI tests
+H=4444444ddddddddddddddddddddddddddddddddd   # the pull request's head it was made from
+
+# T-2 AC-1: the folder a CI job writes (--ci-folder), then its reports, read for the head.
+CI="$work/ci-set"
+status=0
+GITHUB_SHA=$M RIG_HEAD=$H GITHUB_RUN_ID=777 GITHUB_RUN_ATTEMPT=2 \
+  sh "$ledger" --ci-folder macos --reports "$CI" > "$work/ci-folder.out" 2>&1 || status=$?
+if [ "$status" -eq 0 ] && [ "$(cat "$CI/macos/commit")" = "$(printf '%s\n%s' "$M" "$H")" ]; then
+  ok "T-2 AC-1 a CI folder names the merge commit, then the head"
+else
+  not_ok "T-2 AC-1 a CI folder names the merge commit, then the head"; sed 's/^/#   /' "$work/ci-folder.out" "$CI/macos/commit"
+fi
+has "T-2 AC-1 a CI folder names its run and attempt" "$CI/macos/run" "run 777 attempt 2"
+GITHUB_SHA=$M RIG_HEAD=$M sh "$ledger" --ci-folder linux --reports "$CI" > /dev/null 2>&1 || true
+if [ "$(cat "$CI/linux/commit")" = "$M" ]; then ok "T-2 AC-1 a push names its one commit once"; else not_ok "T-2 AC-1 a push names its one commit once"; fi
+status=0
+GITHUB_SHA="" RIG_HEAD=$H sh "$ledger" --ci-folder bad --reports "$CI" > /dev/null 2>&1 || status=$?
+if [ "$status" -eq 2 ] && [ ! -e "$CI/bad" ]; then ok "T-2 AC-1 no folder without the commit it tests"; else not_ok "T-2 AC-1 no folder without the commit it tests"; fi
+status=0
+GITHUB_SHA=$M sh "$ledger" --ci-folder ../up --reports "$CI" > /dev/null 2>&1 || status=$?
+if [ "$status" -eq 2 ]; then ok "T-2 AC-1 a runner name is a plain name"; else not_ok "T-2 AC-1 a runner name is a plain name"; fi
+
+# The shapes CI uploads, as downloaded: JUnit and Swift on macos, a page report naming the merge
+# commit, a shell script's record.
+cat > "$CI/macos/tests.junit.xml" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run"><testsuite name="hyperme-ci" tests="1" failures="0">
+  <testcase name="seam::tests::from_ci" classname="hyperme-ci" time="0.01"/>
+</testsuite></testsuites>
+EOF
+cat > "$CI/macos/bubble.swift.txt" << 'EOF'
+Test Suite 'All tests' started at 2026-12-10 10:00:00.000.
+Test Suite 'HyperMeBubblePackageTests.xctest' started at 2026-12-10 10:00:00.000.
+Test Case '-[HyperMeBubbleTests.CiTests testFromCi]' passed (0.010 seconds).
+Test Suite 'HyperMeBubblePackageTests.xctest' passed at 2026-12-10 10:00:00.100.
+Test Suite 'All tests' passed at 2026-12-10 10:00:00.100.
+EOF
+mkdir -p "$CI/pages"
+printf '%s\n%s\n' "$M" "$H" > "$CI/pages/commit"
+cat > "$CI/pages/pages.playwright.json" << EOF
+{"config": {"metadata": {"commit": "$M", "snapshots": "compared"}},
+ "suites": [{"title": "pages.spec.mjs", "specs": [
+  {"title": "ci page", "tests": [{"projectName": "light", "status": "expected", "expectedStatus": "passed", "results": [{"status": "passed", "steps": []}]}]}]}]}
+EOF
+printf '# scripts/test-ci-demo.sh\nok from ci\n# exit 0\n' > "$CI/linux/scripts__test-ci-demo.sh.tap"
+printf '%s\n%s\n' "$M" "$H" > "$CI/linux/commit"
+mkdir -p "$work/repo/specs/2-ci"
+cat > "$work/repo/specs/2-ci/spec.md" << 'EOF'
+- **AC-1** JUnit from CI. `[check: seam::from_ci]`
+- **AC-2** Swift from CI. `[check: CiTests::testFromCi]`
+- **AC-3** A page from CI, run on the merge commit. `[check: pages::ci page]`
+- **AC-4** A shell script from CI. `[check: scripts/test-ci-demo.sh]`
+EOF
+for want in "$H" "$M"; do
+  status=0
+  sh "$ledger" --root "$work/repo" --reports "$CI" --commit "$want" --no-github "$work/repo/specs/2-ci" > "$work/ci.out" 2>&1 || status=$?
+  if [ "$status" -eq 0 ] && [ "$(grep -c ' passed ' "$work/ci.out")" -eq 4 ]; then
+    ok "T-2 AC-1 a downloaded set is read for $(printf '%.7s' "$want")"
+  else
+    not_ok "T-2 AC-1 a downloaded set is read for $(printf '%.7s' "$want")"; sed 's/^/#   /' "$work/ci.out"
+  fi
+done
+sh "$ledger" --root "$work/repo" --reports "$CI" --commit "$H" --no-github "$work/repo/specs/2-ci" > "$work/ci.out" 2>&1 || true
+has "T-2 AC-1 a result read for the head says it ran on the merge commit" "$work/ci.out" "macos, run 777 attempt 2, 3333333, the merge commit of 4444444"
+status=0
+sh "$ledger" --root "$work/repo" --reports "$CI" --commit "$D" --no-github "$work/repo/specs/2-ci" > "$work/ci-other.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && [ "$(grep -c ' not run ' "$work/ci-other.out")" -eq 4 ]; then ok "T-2 AC-1 a downloaded set is not read for another commit"; else not_ok "T-2 AC-1 a downloaded set is not read for another commit"; sed 's/^/#   /' "$work/ci-other.out"; fi
+# A page report of the merge commit in a folder that does not say it was made from the head.
+mkdir -p "$work/ci-loose/pages"
+echo "$M" > "$work/ci-loose/pages/commit"
+cp "$CI/pages/pages.playwright.json" "$work/ci-loose/pages/"
+sh "$ledger" --root "$work/repo" --reports "$work/ci-loose" --commit "$H" --no-github "$work/repo/specs/2-ci" > "$work/ci-loose.out" 2>&1 || true
+expect "T-2 AC-1 a merge commit's page report needs its folder to name the head" "$work/ci-loose.out" AC-3 "not run"
+
+# T-2 AC-2: --from-ci, with a stand-in for gh and the set above as the run's artifacts.
+cp -R "$CI" "$work/artifacts"
+cat > "$work/gh-ci" << EOF
+#!/bin/sh
+echo "\$*" >> "$work/gh-ci.log"
+case "\$1 \$2" in
+  "run list") cat << 'JSON'
+[{"databaseId": 900, "status": "completed", "conclusion": "failure", "createdAt": "2026-12-10T09:00:00Z", "event": "pull_request", "attempt": 1},
+ {"databaseId": 901, "status": "completed", "conclusion": "success", "createdAt": "2026-12-10T10:00:00Z", "event": "pull_request", "attempt": 2},
+ {"databaseId": 902, "status": "in_progress", "conclusion": "", "createdAt": "2026-12-10T11:00:00Z", "event": "pull_request", "attempt": 1}]
+JSON
+  ;;
+  "api --paginate")
+    case "\$3" in
+      */runs/901/artifacts) printf '%s\n' '{"name":"rig-reports-macos","expired":false}' '{"name":"rig-reports-linux","expired":false}' '{"name":"rig-reports-pages","expired":false}' '{"name":"rig-reports-swift-macos","expired":true}' '{"name":"tested-tree-abc","expired":false}' '{"name":"rig-reports-../x","expired":false}' ;;
+      *) exit 1 ;;
+    esac ;;
+  "run download")
+    [ "\$3" = 901 ] || exit 1
+    name=\$5; dir=\$7
+    mkdir -p "\$dir" && cp -R "$work/artifacts/\${name#rig-reports-}/." "\$dir/" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$work/gh-ci"
+mkdir -p "$work/repo/target/rig-reports-ci/$H/stale"
+echo "$H" > "$work/repo/target/rig-reports-ci/$H/stale/commit"
+printf '# scripts/test-left-over.sh\nok left over\n# exit 0\n' > "$work/repo/target/rig-reports-ci/$H/stale/x.tap"
+cat >> "$work/repo/specs/2-ci/spec.md" << 'EOF'
+- **AC-5** Only in a folder left from an earlier download. `[check: scripts/test-left-over.sh]`
+EOF
+status=0
+RIG_LEDGER_GH="$work/gh-ci" sh "$ledger" --root "$work/repo" --from-ci "$H" --no-github "$work/repo/specs/2-ci" > "$work/from-ci.out" 2>&1 || status=$?
+expect "T-2 AC-2 JUnit fetched from CI" "$work/from-ci.out" AC-1 "passed"
+expect "T-2 AC-2 Swift fetched from CI" "$work/from-ci.out" AC-2 "passed"
+expect "T-2 AC-2 a page fetched from CI" "$work/from-ci.out" AC-3 "passed"
+expect "T-2 AC-2 a shell record fetched from CI" "$work/from-ci.out" AC-4 "passed"
+expect "T-2 AC-2 a folder left from an earlier download is not read" "$work/from-ci.out" AC-5 "not run"
+has "T-2 AC-2 the newest finished run is read" "$work/from-ci.out" "CI run 901 (pull_request, attempt 2, success)"
+has "T-2 AC-2 a newer run not finished is noted" "$work/from-ci.out" "a newer CI run of this commit has not finished"
+has "T-2 AC-2 an expired artifact is named" "$work/from-ci.out" "artifact 'rig-reports-swift-macos' has expired"
+has "T-2 AC-2 a runner name that climbs is refused" "$work/from-ci.out" "artifact 'rig-reports-../x' not read"
+lacks "T-2 AC-2 an older run is never downloaded" "$work/gh-ci.log" "run download 900"
+has "T-2 AC-2 a merge commit that cannot be fetched is said so" "$work/from-ci.out" "the merge commit $(printf '%.7s' "$M") could not be fetched"
+lacks "T-2 AC-2 another kind of artifact is never downloaded" "$work/gh-ci.log" "tested-tree"
+if [ "$status" -eq 1 ]; then ok "T-2 AC-2 exits 1 when a line is not passed"; else not_ok "T-2 AC-2 exits 1 when a line is not passed"; echo "#   exit $status"; fi
+status=0
+RIG_LEDGER_GH="$work/gh" sh "$ledger" --root "$work/repo" --from-ci "$D" --no-github "$work/repo/specs/2-ci" > "$work/from-ci-none.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && grep -q "no finished CI run" "$work/from-ci-none.out"; then ok "T-2 AC-2 a commit with no finished run is said so"; else not_ok "T-2 AC-2 a commit with no finished run is said so"; sed 's/^/#   /' "$work/from-ci-none.out"; fi
+status=0
+RIG_LEDGER_GH=false sh "$ledger" --root "$work/repo" --from-ci "$H" "$work/repo/specs/2-ci" > "$work/from-ci-down.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && grep -q "could not ask GitHub" "$work/from-ci-down.out"; then ok "T-2 AC-2 GitHub out of reach is said so"; else not_ok "T-2 AC-2 GitHub out of reach is said so"; sed 's/^/#   /' "$work/from-ci-down.out"; fi
+status=0
+sh "$ledger" --root "$work/repo" --from-ci "$H" --reports "$CI" "$work/repo/specs/2-ci" > /dev/null 2>&1 || status=$?
+if [ "$status" -eq 2 ]; then ok "T-2 AC-2 --from-ci takes no other reports folder"; else not_ok "T-2 AC-2 --from-ci takes no other reports folder"; fi
+
+# T-2 AC-3: a page report run with --ignore-snapshots. The page tests' file is read at the
+# report's commit, from a repository made here.
+G="$work/git"
+mkdir -p "$G/app/ui-tests" "$G/specs/3-look"
+cat > "$G/app/ui-tests/look.mjs" << 'EOF'
+import { expect } from '@playwright/test';
+export async function look(page, name) { await expect(page).toHaveScreenshot(name); }
+EOF
+cat > "$G/app/ui-tests/pages.spec.mjs" << 'EOF'
+import { expect, test } from '@playwright/test';
+import { look } from './look.mjs';
+
+async function shoot(page) {
+  await expect(page).toHaveScreenshot('x.png');
+}
+async function twice(page) {
+  await shoot(page);
+}
+
+test('behaviour only', async ({ page }) => {
+  await expect(page.getByText('Hi')).toBeVisible();
+});
+
+test('compares directly', async ({ page }) => {
+  await expect(page).toHaveScreenshot('a.png');
+});
+
+test('through a helper', async ({ page }) => {
+  await twice(page);
+});
+
+test('through an import', async ({ page }) => {
+  await look(page, 'b.png');
+});
+
+for (const name of ['one', 'two']) {
+  test(`loop ${name}`, async ({ page }) => {
+    await expect(page).toHaveScreenshot(`${name}.png`);
+  });
+}
+
+test('broken image test', async ({ page }) => {
+  await expect(page).toHaveScreenshot('c.png');
+});
+
+test('a local first', async ({ page }) => {
+  const row = page.getByRole('row');
+  await expect(row).toBeVisible();
+  await expect(page).toHaveScreenshot('d.png');
+});
+
+test.describe('group', () => {
+  const peek = async (page) => {
+    await expect(page).toHaveScreenshot('e.png');
+  };
+  test('nested helper', async ({ page }) => {
+    await peek(page);
+  });
+});
+EOF
+# A file of the same name at the repository's root, with no image in it: never read for the page tests.
+printf "import { test } from '@playwright/test';\n" > "$G/pages.spec.mjs"
+git -C "$G" init -q && git -C "$G" add -A && git -C "$G" -c user.name=t -c user.email=t@example.invalid commit -qm look
+L=$(git -C "$G" rev-parse HEAD)
+spec_line() { grep -n "test(.$1" "$G/app/ui-tests/pages.spec.mjs" | head -1 | cut -d: -f1; }
+look_report() { # <commit> <snapshots or "">
+  meta="\"commit\": \"$1\""
+  [ -n "$2" ] && meta="$meta, \"snapshots\": \"$2\""
+  printf '{"config": {"rootDir": "/__w/hyperme/hyperme/app/ui-tests", "metadata": {%s}}, "suites": [{"title": "pages.spec.mjs", "file": "pages.spec.mjs", "specs": [' "$meta"
+  sep=""
+  for t in "behaviour only" "compares directly" "through a helper" "through an import" "loop one" "loop two" "broken image test" "a local first" "nested helper"; do
+    case "$t" in loop*) l=$(spec_line 'loop') ;; *) l=$(spec_line "$t") ;; esac
+    st=expected; rs=passed
+    [ "$t" = "broken image test" ] && st=unexpected && rs=failed
+    printf '%s{"title": "%s", "file": "pages.spec.mjs", "line": %s, "tests": [{"projectName": "light", "status": "%s", "expectedStatus": "passed", "results": [{"status": "%s", "steps": []}]}]}' "$sep" "$t" "$l" "$st" "$rs"
+    sep=", "
+  done
+  printf ']}]}\n'
+}
+cat > "$G/specs/3-look/spec.md" << 'EOF'
+- **AC-1** `[check: pages::behaviour only]`
+- **AC-2** `[check: pages::compares directly]`
+- **AC-3** `[check: pages::through a helper]`
+- **AC-4** `[check: pages::through an import]`
+- **AC-5** `[check: pages::loop two]`
+- **AC-6** `[check: pages::broken image test]`
+- **AC-7** `[check: pages::a local first]`
+- **AC-8** `[check: pages::nested helper]`
+EOF
+for mode in ignored compared none unread; do
+  mkdir -p "$work/look-$mode/linux"
+  echo "$L" > "$work/look-$mode/linux/commit"
+  case "$mode" in
+    none) look_report "$L" "" ;;
+    unread) look_report "$L" "ignored" | sed "s|/__w/hyperme/hyperme/app/ui-tests|/nowhere|; s|pages.spec.mjs\"|gone.spec.mjs\"|g" ;;
+    *) look_report "$L" "$mode" ;;
+  esac > "$work/look-$mode/linux/pages.playwright.json"
+  sh "$ledger" --root "$G" --reports "$work/look-$mode" --commit "$L" --no-github "$G/specs/3-look" > "$work/look-$mode.out" 2>&1 || true
+done
+expect "T-2 AC-3 ignored: a test that compares no image keeps its pass" "$work/look-ignored.out" AC-1 "passed"
+expect "T-2 AC-3 ignored: a direct image comparison is not run" "$work/look-ignored.out" AC-2 "not run"
+has "T-2 AC-3 ignored: the reason is given" "$work/look-ignored.out" "its image comparison did not run (snapshots ignored)"
+expect "T-2 AC-3 ignored: a comparison two helpers down is not run" "$work/look-ignored.out" AC-3 "not run"
+expect "T-2 AC-3 ignored: a comparison in an imported helper is not run" "$work/look-ignored.out" AC-4 "not run"
+expect "T-2 AC-3 ignored: a test made in a loop is not run" "$work/look-ignored.out" AC-5 "not run"
+expect "T-2 AC-3 ignored: a failed test stays failed" "$work/look-ignored.out" AC-6 "failed"
+expect "T-2 AC-3 ignored: a comparison after a local const is not run" "$work/look-ignored.out" AC-7 "not run"
+expect "T-2 AC-3 ignored: a comparison in a helper inside a group is not run" "$work/look-ignored.out" AC-8 "not run"
+expect "T-2 AC-3 compared: an image comparison passes" "$work/look-compared.out" AC-2 "passed"
+expect "T-2 AC-3 compared: through an import passes" "$work/look-compared.out" AC-4 "passed"
+expect "T-2 AC-3 a report that does not say it compared: not run" "$work/look-none.out" AC-2 "not run"
+expect "T-2 AC-3 a report that does not say it compared: behaviour passes" "$work/look-none.out" AC-1 "passed"
+expect "T-2 AC-3 ignored and its file unreadable: even behaviour is not run" "$work/look-unread.out" AC-1 "not run"
+has "T-2 AC-3 ignored and its file unreadable: said so" "$work/look-unread.out" "its test files cannot be read at"
+
+# T-2 AC-4: Swift judged per test bundle. One bundle finished; the next crashed after a pass.
+SW="$work/swift"
+mkdir -p "$SW/macos"
+echo "$C" > "$SW/macos/commit"
+cat > "$SW/macos/two.swift.txt" << 'EOF'
+Test Suite 'All tests' started at 2026-12-10 10:00:00.000.
+Test Suite 'FirstPackageTests.xctest' started at 2026-12-10 10:00:00.000.
+Test Suite 'KeptTests' started at 2026-12-10 10:00:00.000.
+Test Case '-[FirstTests.KeptTests testKept]' passed (0.010 seconds).
+Test Suite 'KeptTests' passed at 2026-12-10 10:00:00.100.
+Test Suite 'FirstPackageTests.xctest' passed at 2026-12-10 10:00:00.100.
+Test Suite 'SecondPackageTests.xctest' started at 2026-12-10 10:00:00.200.
+Test Suite 'CrashTests' started at 2026-12-10 10:00:00.200.
+Test Case '-[SecondTests.CrashTests testBeforeCrash]' passed (0.010 seconds).
+Test Suite 'CrashTests' passed at 2026-12-10 10:00:00.300.
+Test Case '-[SecondTests.CrashTests testCrashes]' started.
+Fatal error: Unexpectedly found nil
+EOF
+cat > "$work/repo/specs/2-ci/spec.md" << 'EOF'
+- **AC-1** `[check: KeptTests::testKept]`
+- **AC-2** `[check: CrashTests::testBeforeCrash]`
+EOF
+sh "$ledger" --root "$work/repo" --reports "$SW" --commit "$C" --no-github "$work/repo/specs/2-ci" > "$work/swift.out" 2>&1 || true
+expect "T-2 AC-4 a case of a bundle that finished passes" "$work/swift.out" AC-1 "passed"
+expect "T-2 AC-4 a passed case of a bundle that crashed is failed" "$work/swift.out" AC-2 "failed"
+has "T-2 AC-4 the bundle that did not finish is named" "$work/swift.out" "the test bundle SecondPackageTests.xctest did not finish"
+
+# T-2 AC-5: a -dirty build, an empty commit, and prose steps (#764's comments).
+DT="$work/t2-dirty"
+mkdir -p "$DT/local" "$DT/blank"
+echo "$C-dirty" > "$DT/local/commit"
+cp "$R/linux/core.cargo.txt" "$DT/local/"
+: > "$DT/blank/commit"
+cp "$R/linux/core.cargo.txt" "$DT/blank/"
+cat > "$work/repo/specs/2-ci/spec.md" << 'EOF'
+- **AC-1** `[check: store::keeps_order]`
+EOF
+sh "$ledger" --root "$work/repo" --reports "$DT" --commit "$C" --no-github "$work/repo/specs/2-ci" > "$work/dirty.out" 2>&1 || true
+has "T-2 AC-5 a -dirty report says it ran on a dirty build" "$work/dirty.out" "local/core.cargo.txt: not read, it ran on 1111111-dirty, not 1111111"
+expect "T-2 AC-5 a -dirty report is not read" "$work/dirty.out" AC-1 "not run"
+printf '### AC-1\nreason: P4\nmachine: store::keeps_order\n' > "$work/repo/specs/2-ci/live-check.md"
+sh "$ledger" --root "$work/repo" --reports "$DT" --steps "$work/repo/specs/2-ci" --build "$C" > "$work/dirty-steps.out" 2>&1 || true
+has "T-2 AC-5 steps name a dirty build and a report with no commit" "$work/dirty-steps.out" "(reports exist for 1111111-dirty, reports of no known commit)"
+lacks "T-2 AC-5 no empty commit in the list" "$work/dirty-steps.out" "exist for ,"
+printf '# Live check\n\n1. Open Home and press the key.\n2. You should see it.\n' > "$work/repo/specs/2-ci/live-check.md"
+status=0
+sh "$ledger" --root "$work/repo" --reports "$DT" --steps "$work/repo/specs/2-ci" --build "$C" > "$work/prose.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && grep -q "holds no '### AC-n' block: its steps, if any, cannot be read" "$work/prose.out"; then
+  ok "T-2 AC-5 prose steps the ledger cannot read are not ready"
+else
+  not_ok "T-2 AC-5 prose steps the ledger cannot read are not ready"; sed 's/^/#   /' "$work/prose.out"
+fi
+
+# T-2 AC-6: a P1 or P2 script prints its own steps with --steps, and the ledger uses them. A
+# repository made here holds a stand-in script; its record is made at the commit checked out.
+S="$work/stand"
+mkdir -p "$S/scripts" "$S/specs/4-head"
+cat > "$S/scripts/test-headset.sh" << 'EOF'
+#!/bin/bash
+# Run by bash, never by sh (which is bash in POSIX mode on a Mac).
+{ [ -n "${BASH_VERSION:-}" ] && ! shopt -qo posix; } || { echo "not ok run by bash"; exit 1; }
+if [[ "${1:-}" == --steps ]]; then
+  echo "step: Put the headset on and connect it"
+  echo "step: Hold the key and say the test sentence"
+  echo "see: The pill shows Recording"
+  exit 0
+fi
+echo "ok measured the start"
+EOF
+cat > "$S/scripts/test-junk.sh" << 'EOF'
+#!/bin/sh
+[ "${1:-}" = --steps ] && { echo "Do this, then that."; exit 0; }
+echo "ok fine"
+EOF
+cat > "$S/specs/4-head/live-check.md" << 'EOF'
+### AC-1
+reason: P1
+machine: scripts/test-headset.sh
+differs: with your own headset
+
+### AC-2
+reason: P2
+machine: scripts/test-junk.sh
+
+### AC-3
+reason: P2
+machine: scripts/test-never-ran.sh
+EOF
+printf '/target/\n' > "$S/.gitignore"
+git -C "$S" init -q && git -C "$S" add -A && git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qm stand
+B=$(git -C "$S" rev-parse HEAD)
+status=0
+sh "$ledger" --root "$S" --runner local --record-shell "$S/scripts/test-headset.sh" > "$work/rec.out" 2>&1 || status=$?
+if [ "$status" -eq 0 ] && grep -qx "ok measured the start" "$S/target/rig-reports/local/scripts__test-headset.sh.tap"; then
+  ok "T-2 AC-6 a bash script is recorded with bash"
+else
+  not_ok "T-2 AC-6 a bash script is recorded with bash"; sed 's/^/#   /' "$work/rec.out"
+fi
+sh "$ledger" --root "$S" --runner local --record-shell "$S/scripts/test-junk.sh" > /dev/null 2>&1 || true
+sh "$ledger" --root "$S" --steps "$S/specs/4-head" --build "$B" > "$work/script-steps.out" 2>&1 || true
+has "T-2 AC-6 the script's own steps, in its order" "$work/script-steps.out" "   - Put the headset on and connect it"
+has "T-2 AC-6 the script's second step" "$work/script-steps.out" "   - Hold the key and say the test sentence"
+has "T-2 AC-6 what to see comes from the script" "$work/script-steps.out" 'You should see: "The pill shows Recording"'
+has "T-2 AC-6 the machine half is the script" "$work/script-steps.out" "Machine half: scripts/test-headset.sh, passed on"
+has "T-2 AC-6 a script whose --steps prints anything else is not ready" "$work/script-steps.out" "- AC-2: 'scripts/test-junk.sh --steps' printed a line that is neither"
+has "T-2 AC-6 a script that never ran is not ready" "$work/script-steps.out" "- AC-3: its script 'scripts/test-never-ran.sh' not run"
+# The same record, but the script ended with exit 1 after its cases: the crashed-script rule.
+sed -i.bak 's/^# exit 0$/# exit 1/' "$S/target/rig-reports/local/scripts__test-headset.sh.tap"
+sh "$ledger" --root "$S" --steps "$S/specs/4-head" --build "$B" > "$work/script-crashed.out" 2>&1 || true
+has "T-2 AC-6 a script that failed after its cases is not ready" "$work/script-crashed.out" "- AC-1: its script 'scripts/test-headset.sh' failed"
+lacks "T-2 AC-6 nothing from a script that failed" "$work/script-crashed.out" "Put the headset on"
+mv "$S/target/rig-reports/local/scripts__test-headset.sh.tap.bak" "$S/target/rig-reports/local/scripts__test-headset.sh.tap"
+# The checkout moved on: the script's words may no longer be the ones that ran.
+echo more >> "$S/specs/4-head/live-check.md"
+sh "$ledger" --root "$S" --steps "$S/specs/4-head" --build "$B" > "$work/script-moved.out" 2>&1 || true
+has "T-2 AC-6 steps are read only from the build's own checkout" "$work/script-moved.out" "the steps of 'scripts/test-headset.sh' are read from the checkout, which is at $(printf '%.7s' "$B")-dirty"
+lacks "T-2 AC-6 nothing from another checkout" "$work/script-moved.out" "Put the headset on"
+git -C "$S" checkout -q -- specs
+# A script's record that came through a merge commit: its steps are read from the build only
+# when the script there is the same as in the merge commit that ran (the review of PR 875).
+base=$(git -C "$S" symbolic-ref --short HEAD)
+git -C "$S" checkout -q -b later
+sed -i.bak 's/Put the headset on and connect it/Words that changed on master/' "$S/scripts/test-headset.sh" && rm "$S/scripts/test-headset.sh.bak"
+git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qam "script changed"
+MC=$(git -C "$S" rev-parse HEAD)
+git -C "$S" checkout -q -b other "$B"
+echo note > "$S/other.txt" && git -C "$S" add other.txt
+git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qm "another file"
+MS=$(git -C "$S" rev-parse HEAD)
+git -C "$S" checkout -q "$base"
+for m in changed same unknown; do
+  mkdir -p "$work/via-$m/linux"
+  case "$m" in changed) mc=$MC ;; same) mc=$MS ;; unknown) mc=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ;; esac
+  printf '%s\n%s\n' "$mc" "$B" > "$work/via-$m/linux/commit"
+  cp "$S/target/rig-reports/local/scripts__test-headset.sh.tap" "$work/via-$m/linux/"
+  sh "$ledger" --root "$S" --reports "$work/via-$m" --steps "$S/specs/4-head" --build "$B" > "$work/via-$m.out" 2>&1 || true
+done
+has "T-2 AC-6 a script changed in the merge commit that ran is not ready" "$work/via-changed.out" "differs from the one that ran in the merge commit"
+lacks "T-2 AC-6 no words from a script that did not run" "$work/via-changed.out" "Put the headset on"
+has "T-2 AC-6 the same script in the merge commit gives its steps" "$work/via-same.out" "   - Put the headset on and connect it"
+has "T-2 AC-6 a merge commit this checkout lacks is not ready" "$work/via-unknown.out" "which this checkout does not have"
+lacks "T-2 AC-6 no words without the merge commit" "$work/via-unknown.out" "Put the headset on"
+# Recording into a CI folder keeps its two lines (merge commit, then head) and checks the first.
+mkdir -p "$work/stand-ci/linux"
+printf '%s\n%s\n' "$B" "$H" > "$work/stand-ci/linux/commit"
+sh "$ledger" --root "$S" --reports "$work/stand-ci" --runner linux --record-shell "$S/scripts/test-junk.sh" > /dev/null 2>&1 || true
+if [ "$(cat "$work/stand-ci/linux/commit")" = "$(printf '%s\n%s' "$B" "$H")" ] && [ -s "$work/stand-ci/linux/scripts__test-junk.sh.tap" ]; then ok "T-2 AC-1 a record keeps the CI folder's two commits"; else not_ok "T-2 AC-1 a record keeps the CI folder's two commits"; fi
+printf '%s\n%s\n' "$D" "$B" > "$work/stand-ci/linux/commit"
+status=0
+sh "$ledger" --root "$S" --reports "$work/stand-ci" --runner linux --record-shell "$S/scripts/test-junk.sh" > /dev/null 2>&1 || status=$?
+if [ "$status" -eq 2 ]; then ok "T-2 AC-1 a record refuses a folder whose tested commit is another"; else not_ok "T-2 AC-1 a record refuses a folder whose tested commit is another"; fi
 
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed" >&2

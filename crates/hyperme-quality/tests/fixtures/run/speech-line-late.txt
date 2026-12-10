@@ -1,0 +1,1 @@
+| Speech | stand-in `audio-length`, each sample through the replay microphone: one input whose audio starts 300 ms late (spec 671, AC-10), not the real microphone |
