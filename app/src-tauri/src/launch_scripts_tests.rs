@@ -91,6 +91,7 @@ fn the_rule_tells_a_launch_from_a_mention() {
         r#"exec "$app""#,
         r#"env A=1 "${app}" &"#,
         r#"nohup "$bin" &"#,
+        r#"cd "$dir" && "$app" --flag &"#,
         r#"open -n --env HYPERME_WALKTHROUGH=1 "$app""#,
         r#"open "$HOME/x/HyperMe Dev.app""#,
         r#"sleep 1; open -n "$app""#,
@@ -129,6 +130,42 @@ fn shell_scripts(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Whether a script's text launches a copy (`Some`), and if so whether it requires a test copy:
+/// the export before its first launch, and `--env` on every `open` that starts the app.
+fn launch_check(text: &str) -> Option<Result<(), String>> {
+    let lines: Vec<&str> = commands(text).collect();
+    let first = lines.iter().position(|line| launches(line))?;
+    let exported = lines.iter().position(|line| *line == export());
+    if !exported.is_some_and(|at| at < first) {
+        return Some(Err(format!("no `{}` before the first launch", export())));
+    }
+    if let Some(line) = lines
+        .iter()
+        .find(|line| opens_the_app(line) && !line.contains(&open_env()))
+    {
+        return Some(Err(format!("`open` without `{}`: {line}", open_env())));
+    }
+    Some(Ok(()))
+}
+
+/// AC-4: the check refuses a script that exports too late or not at all, or opens the app
+/// without passing the variable, and passes one that does both right.
+#[test]
+fn the_check_needs_the_export_first_and_on_every_open() {
+    let good = format!(
+        "set -eu\n{}\n\"$app\" &\nopen -n {} \"$app\"\n",
+        export(),
+        open_env()
+    );
+    assert_eq!(launch_check(&good), Some(Ok(())));
+    let late = format!("set -eu\n\"$app\" &\n{}\n", export());
+    assert!(matches!(launch_check(&late), Some(Err(_))));
+    assert!(matches!(launch_check("\"$app\" &\n"), Some(Err(_))));
+    let bare_open = format!("{}\nopen -n \"$app\"\n", export());
+    assert!(matches!(launch_check(&bare_open), Some(Err(_))));
+    assert_eq!(launch_check("[ -x \"$app\" ] || exit 1\n"), None);
+}
+
 /// AC-4, the costly case: every script that launches a copy exports the app's own variable
 /// before its first launch, and every `open` that starts one passes it. The scripts known to
 /// launch one are found by the rule, so a rule that finds nothing cannot pass.
@@ -141,23 +178,12 @@ fn every_launching_script_requires_a_test_copy() {
     let mut launching = Vec::new();
     for path in scripts {
         let text = std::fs::read_to_string(&path).unwrap();
-        let lines: Vec<&str> = commands(&text).collect();
-        let Some(first) = lines.iter().position(|line| launches(line)) else {
+        let Some(check) = launch_check(&text) else {
             continue;
         };
         let name = path.strip_prefix(&root).unwrap().display().to_string();
-        let exported = lines.iter().position(|line| *line == export());
-        assert!(
-            exported.is_some_and(|at| at < first),
-            "{name} launches a copy without `{}` before it",
-            export()
-        );
-        for line in lines.iter().filter(|line| opens_the_app(line)) {
-            assert!(
-                line.contains(&open_env()),
-                "{name}: `open` without `{}`: {line}",
-                open_env()
-            );
+        if let Err(why) = check {
+            panic!("{name} launches a copy: {why}");
         }
         launching.push(name);
     }
