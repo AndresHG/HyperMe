@@ -113,6 +113,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   as an artifact, and `scripts/ci-master-mac.sh` looks it up; anything unsure runs the job. The
   Linux jobs and the gate still run on every merge ([#721](https://github.com/AndresHG/hyperme/issues/721),
   card [#800](https://github.com/AndresHG/hyperme/issues/800), default and veto).
+  A job the pull request skipped is never vouched for: when a pull request that did not need the
+  Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
+  image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
+  request that touches the package; a pull request that skipped the job does not see it.
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
