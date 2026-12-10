@@ -167,8 +167,9 @@ want_upload="      - name: Record the tree this run tests (issue 721)
         with:
           name: tested-tree-\${{ steps.code.outputs.tree }}
           path: \${{ runner.temp }}/tested-tree
-          retention-days: 14
-          if-no-files-found: error"
+          retention-days: 2
+          if-no-files-found: error
+          overwrite: true"
 [ "$upload" = "$want_upload" ] || fail "AC-1: the upload step is not exactly '$want_upload': $upload"
 # shellcheck disable=SC2016
 printf '%s\n' "$code_step" | grep -qF 'echo "tree=$(git rev-parse '"'"'HEAD^{tree}'"'"')" | tee -a "$GITHUB_OUTPUT"' \

@@ -198,14 +198,17 @@ jobs:
           echo "tree=$(git rev-parse 'HEAD^{tree}')" | tee -a "$GITHUB_OUTPUT"
 
       # What a push to master looks up (scripts/ci-master-mac.sh): the content this run tests.
+      # Kept two days: the Rust toolchain and the Mac image move, so an older green run is not
+      # taken as a check of today's build. Overwritten when the plan is run again.
       - name: Record the tree this run tests (issue 721)
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: tested-tree-${{ steps.code.outputs.tree }}
           path: ${{ runner.temp }}/tested-tree
-          retention-days: 14
+          retention-days: 2
           if-no-files-found: error
+          overwrite: true
 
       # The Rust jobs check the quarantine list, but a documentation-only pull request skips them;
       # an expired or malformed entry fails the plan instead, and the CI gate with it (issue 732).
