@@ -460,7 +460,10 @@ where
             let outcome = match &feed {
                 Feed::Frames => dictate(&events, &mut statuses, &sample.pcm).await,
                 #[cfg(any(test, feature = "input-delay"))]
-                Feed::Late(late) => late.dictate(&events, &mut statuses, &sample.pcm).await,
+                Feed::Late(late) => {
+                    late.dictate(&events, &mut statuses, &sample.pcm, &seen)
+                        .await
+                }
                 Feed::Saved(raw, pace) => match raw.get(&sample.name) {
                     Some(text) => {
                         if sent > 0 {
@@ -593,15 +596,7 @@ mod late {
     use tokio::sync::mpsc;
     use tokio::time::{MissedTickBehavior, interval, timeout};
 
-    use super::{AFTER_KEY_UP, outcome};
-
-    /// How a sample's key-down went.
-    enum Started {
-        Recording,
-        /// The engine is still busy with a sample before.
-        Busy,
-        No(String),
-    }
+    use super::{AFTER_KEY_UP, Seen, Shared, outcome, with};
     use crate::set::SAMPLE_RATE;
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -617,6 +612,14 @@ mod late {
     const TO_RECORDING: Duration = Duration::from_secs(10);
 
     type Slot = Arc<Mutex<Option<Capture<ReplayBackend>>>>;
+
+    /// How a sample's key-down went.
+    enum Started {
+        Recording,
+        /// The engine is still busy with a sample before.
+        Busy,
+        No(String),
+    }
 
     /// The engine's microphone: the current sample's capture policy.
     pub(super) struct LateMicrophone(Slot);
@@ -674,6 +677,7 @@ mod late {
             events: &mpsc::Sender<Event>,
             statuses: &mut mpsc::UnboundedReceiver<Status>,
             pcm: &[i16],
+            seen: &Shared,
         ) -> Result<bool, String> {
             let closed = |_| "the engine stopped".to_owned();
             let air = Clip::recorded(pcm, SAMPLE_RATE);
@@ -727,6 +731,14 @@ mod late {
                         }
                     })
                     .await;
+                    // The earlier sample's late transcript, paste and timings are not this
+                    // sample's (review of PR 801): only this sample's app stays.
+                    with(seen, |s| {
+                        *s = Seen {
+                            app: s.app.take(),
+                            ..Seen::default()
+                        };
+                    });
                     return Err("still working on the sample before".to_owned());
                 }
                 Err(_) => {
@@ -910,6 +922,9 @@ mod tests {
         assert!(first.contains("no result"), "{first}");
         let second = results[1].outcome.as_ref().unwrap_err();
         assert!(second.contains("still working"), "{second}");
+        // What the earlier sample left once it ended late is not this sample's: a transcript
+        // here would be scored against this sample's corrected text.
+        assert_eq!(results[1].raw, None);
         assert!(results[2].outcome.is_ok(), "{:?}", results[2]);
     }
 
