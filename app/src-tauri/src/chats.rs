@@ -309,7 +309,7 @@ async fn answer_any(
     from: Option<hyperme_core::traits::DictationId>,
     model: Option<&str>,
     summary: Option<crate::mail_summary::Asked>,
-    on_thread: impl FnOnce(i64),
+    on_thread: impl FnOnce(TurnKept),
     on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
     // Spec 381 R-23a: every way to ask in a thread tied to a mail thread (typed, spoken,
@@ -353,6 +353,13 @@ fn thread_message(message: &str) -> String {
     }
 }
 
+/// A question's turn once it is kept: its thread and the turn itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TurnKept {
+    pub thread: i64,
+    pub turn: i64,
+}
+
 /// A turn being answered. Dropped before it is settled, as when the card is closed while the
 /// answer streams, it is kept as cancelled (R-23), never left waiting.
 struct Pending<'a, T: Threads> {
@@ -385,7 +392,7 @@ pub(crate) async fn run_question<T, M, R>(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     runner: &R,
-    on_thread: impl FnOnce(i64),
+    on_thread: impl FnOnce(TurnKept),
     on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String>
 where
@@ -412,7 +419,7 @@ pub(crate) async fn run_turn<T, M, R>(
     from: Option<hyperme_core::traits::DictationId>,
     runner: &R,
     mail: Option<MailTurn<'_>>,
-    on_thread: impl FnOnce(i64),
+    on_thread: impl FnOnce(TurnKept),
     mut on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String>
 where
@@ -436,7 +443,7 @@ where
             return Err(why);
         }
     }
-    on_thread(thread);
+    on_thread(TurnKept { thread, turn });
     let mut pending = Pending {
         threads,
         turn,
@@ -652,14 +659,26 @@ pub enum Spoken {
 #[derive(Debug, Default)]
 pub(crate) struct Slot {
     current: Option<std::sync::Arc<tokio::sync::Notify>>,
+    /// The answer holding the slot streams into the answer card, not the Chat page (#707).
+    card: bool,
 }
 
 impl Slot {
-    /// Cancels the answer in flight, if any, and holds the slot for a new one.
+    /// Cancels the answer in flight, if any, and holds the slot for a new one in the Chat page.
     pub(crate) fn take(&mut self) -> std::sync::Arc<tokio::sync::Notify> {
+        self.take_as(false)
+    }
+
+    /// [`Slot::take`], for an answer that streams into the answer card.
+    pub(crate) fn take_card(&mut self) -> std::sync::Arc<tokio::sync::Notify> {
+        self.take_as(true)
+    }
+
+    fn take_as(&mut self, card: bool) -> std::sync::Arc<tokio::sync::Notify> {
         self.cancel();
         let mine = std::sync::Arc::new(tokio::sync::Notify::new());
         self.current = Some(mine.clone());
+        self.card = card;
         mine
     }
 
@@ -667,6 +686,15 @@ impl Slot {
     pub(crate) fn cancel(&mut self) {
         if let Some(previous) = self.current.take() {
             previous.notify_one();
+        }
+    }
+
+    /// The answer card closed or was replaced: cancels the answer in flight only when it streams
+    /// into the card. An answer the Chat page took the slot for streams on (#707): the card that
+    /// closed was not its own.
+    pub(crate) fn cancel_card(&mut self) {
+        if self.card {
+            self.cancel();
         }
     }
 
@@ -689,7 +717,10 @@ impl Slot {
     }
 }
 
-static IN_FLIGHT: std::sync::Mutex<Slot> = std::sync::Mutex::new(Slot { current: None });
+static IN_FLIGHT: std::sync::Mutex<Slot> = std::sync::Mutex::new(Slot {
+    current: None,
+    card: false,
+});
 
 fn slot() -> std::sync::MutexGuard<'static, Slot> {
     IN_FLIGHT
@@ -711,7 +742,7 @@ fn take_when_shown(
         mine = Some(
             slot.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take(),
+                .take_card(),
         );
     });
     mine.filter(|_| shown)
@@ -721,23 +752,66 @@ fn take_when_shown(
 /// checked under the lock that shows it (#596). Returns whether `mine` held the slot then: a
 /// card closed or replaced cancels its answer under that lock, while "Open in Chat" takes the
 /// card away and lets the answer stream on.
+/// The panel's generation it showed at goes to `on_card` (#707).
 fn show_while_held(
     app: &AppHandle,
     card: crate::pill::Card,
     mine: &std::sync::Arc<tokio::sync::Notify>,
+    on_card: &std::sync::atomic::AtomicU64,
 ) -> bool {
     let mut held = false;
-    crate::runtime::show_answer_update(app, card, || {
-        held = slot().holds(mine);
-        held
-    });
+    crate::runtime::show_answer_update(
+        app,
+        card,
+        || {
+            held = slot().holds(mine);
+            held
+        },
+        |generation| on_card.store(generation, std::sync::atomic::Ordering::Relaxed),
+    );
     held
 }
 
-/// The answer card closed, or a dictation replaced it: an answer still streaming stops, kept
-/// as cancelled.
+/// Runs `send` only while `mine` holds the slot, under the slot's lock (#707): an answer another
+/// took the slot from sends nothing more. Returns whether it sent.
+fn while_held(
+    slot: &std::sync::Mutex<Slot>,
+    mine: &std::sync::Arc<tokio::sync::Notify>,
+    send: impl FnOnce(),
+) -> bool {
+    let slot = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let held = slot.holds(mine);
+    if held {
+        send();
+    }
+    held
+}
+
+/// How a card answer ends once its last card was offered (#707): a Done card refused because a
+/// close or another answer took the slot just as the answer came counts as stopped, and its
+/// turn, kept as answered a moment before, is kept as cancelled, as a close a moment earlier
+/// would have left it. A failure stays kept as it failed.
+fn after_last_card<T: Threads>(threads: &T, turn: i64, held: bool, spoken: Spoken) -> Spoken {
+    if held {
+        return spoken;
+    }
+    if spoken == Spoken::Answered {
+        let _ = threads.failed(turn, "Cancelled");
+    }
+    Spoken::Cancelled
+}
+
+/// Stops the answer streaming, whichever: the page left, or a thread is being deleted.
 pub fn cancel_answer() {
     slot().cancel();
+}
+
+/// The answer card closed, or another card replaced it: an answer still streaming into the card
+/// stops, kept as cancelled; one the Chat page streams goes on (#707).
+pub fn cancel_card_answer() {
+    slot().cancel_card();
 }
 
 /// The app a question was asked in, where ⌘↵ may paste its answer (review of PR 338).
@@ -812,17 +886,20 @@ pub async fn ask_in_thread(app: &AppHandle, thread: i64, question: &str) -> Resu
         .map(|(thread, _)| thread)
 }
 
-/// Closes an unfinished answer card when the question is dropped (Esc to the engine, or its
-/// backstop), so it never sits on "Thinking…" (review of PR 338).
+/// Closes its own unfinished answer card when the question is dropped (Esc to the engine, or its
+/// backstop), so it never sits on "Thinking…" (review of PR 338). Only the card it showed
+/// last (`on_card`, the panel's generation then), never a newer answer's (#707).
 struct CloseIfDropped<'a> {
     app: &'a AppHandle,
+    on_card: &'a std::sync::atomic::AtomicU64,
     armed: bool,
 }
 
 impl Drop for CloseIfDropped<'_> {
     fn drop(&mut self) {
         if self.armed {
-            crate::runtime::dismiss_unfinished_answer(self.app);
+            let generation = self.on_card.load(std::sync::atomic::Ordering::Relaxed);
+            crate::runtime::dismiss_unfinished_answer(self.app, generation);
         }
     }
 }
@@ -838,20 +915,32 @@ async fn stream_into_card(
     except: Option<i64>,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
-    kept: &hyperme_core::commands::questions::Kept,
+    kept_question: &hyperme_core::commands::questions::Kept,
     summary: Option<crate::mail_summary::Asked>,
     serial: Option<u64>,
 ) -> Result<Spoken, String> {
     use crate::pill::{AnswerState, answer_card};
     use hyperme_core::chat::AnswerOutcome;
-    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
     let shown = AtomicI64::new(thread.unwrap_or(0));
+    let turn = AtomicI64::new(0);
+    // The panel's generation when this answer's card last showed: its card is the one on screen
+    // only while nothing has shown since (#707).
+    let on_card = AtomicU64::new(0);
     let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
     // The key's card is checked under the lock that shows the Thinking card, and the answer in
     // flight is cancelled only once it has shown (#582): a refused ⌘R changes nothing.
-    let Some(cancel) = take_when_shown(&IN_FLIGHT, |shown| {
-        crate::runtime::show_question_card_for(app, card(AnswerState::Thinking), serial, shown)
+    let Some(cancel) = take_when_shown(&IN_FLIGHT, |taken| {
+        crate::runtime::show_question_card_for(
+            app,
+            card(AnswerState::Thinking),
+            serial,
+            &mut |generation| {
+                on_card.store(generation, Ordering::Relaxed);
+                taken();
+            },
+        )
     }) else {
         return Err("No answer is showing".to_owned());
     };
@@ -859,7 +948,11 @@ async fn stream_into_card(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
-    let mut guard = CloseIfDropped { app, armed: true };
+    let mut guard = CloseIfDropped {
+        app,
+        on_card: &on_card,
+        armed: true,
+    };
     let mut text = String::new();
     let answering = answer_any(
         app,
@@ -870,24 +963,32 @@ async fn stream_into_card(
         None,
         summary,
         // The thread holds the question (and the dictation's audio) from here on.
-        |t| {
-            shown.store(t, Ordering::Relaxed);
-            kept.set();
+        |kept| {
+            shown.store(kept.thread, Ordering::Relaxed);
+            turn.store(kept.turn, Ordering::Relaxed);
+            kept_question.set();
             // The card learns its thread at once, so ⌘O opens it rather than the newest (spec
             // 391, R-29). The thread is known before the first word.
-            let _ = show_while_held(app, card(AnswerState::Thinking), &cancel);
+            let _ = show_while_held(app, card(AnswerState::Thinking), &cancel, &on_card);
         },
         |piece| {
             text.push_str(piece);
-            let _ = show_while_held(app, card(AnswerState::Streaming(text.clone())), &cancel);
+            let _ = show_while_held(
+                app,
+                card(AnswerState::Streaming(text.clone())),
+                &cancel,
+                &on_card,
+            );
         },
     );
     // Closing the card, or another answer taking the slot, drops this one, which keeps the turn
-    // as cancelled (R-23).
+    // as cancelled (R-23). Its card, if still its own (the Chat page or Stop took the slot), does
+    // not stay on Thinking or Streaming (#707); a card closed or replaced has gone already.
     let result = tokio::select! {
         result = answering => result,
         () = cancel.notified() => {
             guard.armed = false;
+            crate::runtime::dismiss_unfinished_answer(app, on_card.load(Ordering::Relaxed));
             return Ok(Spoken::Cancelled);
         }
     };
@@ -910,12 +1011,14 @@ async fn stream_into_card(
         }
     };
     // Shown only while this answer holds the slot, then the slot is freed (#596). A card closed
-    // or replaced just as the answer came has cancelled it: the answer counts as stopped, so ⌘R
-    // never swaps the thread's answer after its card was closed.
-    let held = show_while_held(app, card(state), &cancel);
+    // or replaced just as the answer came has cancelled it: the answer counts as stopped, and
+    // its turn is kept as cancelled (#707), so ⌘R never swaps the thread's answer after its card
+    // was closed.
+    let held = show_while_held(app, card(state), &cancel, &on_card);
     slot().done(&cancel);
-    if !held {
-        return Ok(Spoken::Cancelled);
+    let spoken = after_last_card(app, turn.load(Ordering::Relaxed), held, spoken);
+    if spoken == Spoken::Cancelled {
+        return Ok(spoken);
     }
     // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
     // thread, reads the finished turn.
@@ -994,7 +1097,7 @@ async fn ask_in_page(
         None,
         model,
         summary,
-        |t| shown.store(t, std::sync::atomic::Ordering::Relaxed),
+        |kept| shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed),
         |piece| {
             text.push_str(piece);
             let progress = crate::events::ChatProgress(
@@ -1002,9 +1105,11 @@ async fn ask_in_page(
                 text.clone(),
             );
             // Home's Chat, and the quick sheet's Chat tab when asked from its box (spec 391,
-            // R-23).
-            let _ = progress.clone().emit_to(app, crate::PILL);
-            let _ = progress.emit_to(app, crate::home::HOME);
+            // R-23); only while this answer holds the slot (#707).
+            while_held(&IN_FLIGHT, &cancel, || {
+                let _ = progress.clone().emit_to(app, crate::PILL);
+                let _ = progress.emit_to(app, crate::home::HOME);
+            });
         },
     );
     let result = tokio::select! {
@@ -1177,8 +1282,16 @@ fn answer_on_screen(
     app: &AppHandle,
     serial: Option<u64>,
 ) -> Result<crate::pill::AnswerView, String> {
-    match crate::runtime::card_for(app, serial) {
-        Some(crate::pill::Card::Answer(view)) => Ok(view),
+    answer_on_screen_at(app, serial).map(|(view, _)| view)
+}
+
+/// [`answer_on_screen`], with the panel's generation it was read at (#707).
+fn answer_on_screen_at(
+    app: &AppHandle,
+    serial: Option<u64>,
+) -> Result<(crate::pill::AnswerView, u64), String> {
+    match crate::runtime::card_at(app, serial) {
+        Some((crate::pill::Card::Answer(view), generation)) => Ok((view, generation)),
         _ => Err("No answer is showing".to_owned()),
     }
 }
@@ -1226,7 +1339,7 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
 /// ⌘↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
 pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     use hyperme_core::traits::Inserter;
-    let view = answer_on_screen(&app, serial)?;
+    let (view, generation) = answer_on_screen_at(&app, serial)?;
     let text = match (&view.failed, view.done) {
         (Some(_), _) => view.title.clone(),
         (None, true) => view.text.clone(),
@@ -1241,17 +1354,14 @@ pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<
     let secure = hyperme_platform::card_keys::macos::secure_input_on();
     if !paste_allowed(target, front, secure) {
         inserter().copy(&text).await.map_err(|e| e.message)?;
-        // Only onto the card the answer came from: after the copy's wait, a key's card may have
-        // been replaced (#545).
-        if crate::runtime::card_for(&app, serial).is_none() {
-            return Ok(());
-        }
+        // Only onto the card the answer came from, checked under the lock that shows the note:
+        // after the copy's wait the card may have been replaced or closed (#545, #707).
         let note = if secure {
             "Copied, not pasted: a password field has focus"
         } else {
             "Copied, not pasted: another app is in front"
         };
-        crate::runtime::show_question_card(&app, crate::pill::with_note(&view, note), true);
+        crate::runtime::show_answer_note(&app, crate::pill::with_note(&view, note), generation);
         return Ok(());
     }
     // A key whose card has gone pastes nothing (#545).
@@ -1618,7 +1728,7 @@ mod tests {
             "Capital of Peru?",
             None,
             &NoTools,
-            |t| log.borrow_mut().push(format!("thread {t}")),
+            |t| log.borrow_mut().push(format!("thread {}", t.thread)),
             |piece| log.borrow_mut().push(format!("text {piece}")),
         ))
         .unwrap();
@@ -1769,15 +1879,183 @@ mod tests {
         };
         let card = body("fn show_card_as(");
         let unlocked = card.find("\n    };\n").expect("the lock's block ends");
-        assert!(card.find("shown();").expect("shown runs") < unlocked);
+        assert!(card.find("shown(shared.generation);").expect("shown runs") < unlocked);
         for head in ["fn show_card_as(", "fn show_when(", "fn hide_as("] {
             let body = body(head);
             let unlocked = body.find("\n    };\n").expect("the lock's block ends");
             assert!(
-                !body[unlocked..].contains("cancel_answer"),
+                !body[unlocked..].contains("cancel_answer")
+                    && !body[unlocked..].contains("cancel_card_answer"),
                 "{head} cancels after its lock"
             );
+            // #707: a card closed or replaced stops only an answer that streams into the card.
+            assert!(
+                !body.contains("chats::cancel_answer()"),
+                "{head} stops the Chat page's answer"
+            );
         }
+    }
+
+    /// #707, AC-1: a Done card refused because a close or another answer took the slot just as
+    /// the answer came counts as stopped, and the turn kept as answered a moment before is kept
+    /// as cancelled; a Done card shown leaves it answered; a failure stays as it failed.
+    #[test]
+    fn issue707_a_done_card_refused_keeps_the_turn_cancelled() {
+        use super::Spoken;
+        use hyperme_platform::history::TurnState;
+        let threads = store("issue707-late-close");
+        let (thread, late) = threads.ask(None, "when is the dentist?", None).unwrap();
+        threads.answered(late, "Tuesday at 10", "m").unwrap();
+        let spoken = super::after_last_card(&threads, late, false, Spoken::Answered);
+        assert_eq!(spoken, Spoken::Cancelled);
+        let (_, shown) = threads.ask(Some(thread), "and the address?", None).unwrap();
+        threads.answered(shown, "Main Street 1", "m").unwrap();
+        let spoken = super::after_last_card(&threads, shown, true, Spoken::Answered);
+        assert_eq!(spoken, Spoken::Answered);
+        let (_, failed) = threads.ask(Some(thread), "and the phone?", None).unwrap();
+        threads.failed(failed, "Took too long").unwrap();
+        let spoken = super::after_last_card(
+            &threads,
+            failed,
+            false,
+            Spoken::Failed("Took too long".into()),
+        );
+        assert_eq!(spoken, Spoken::Cancelled);
+        let turns = threads.lock().unwrap().turns(thread).unwrap();
+        let state = |id: i64| {
+            let t = turns.iter().find(|t| t.id == id).unwrap();
+            (t.state, t.answer.clone(), t.message.clone())
+        };
+        assert_eq!(
+            state(late),
+            (TurnState::Failed, None, Some("Cancelled".to_owned()))
+        );
+        assert_eq!(
+            state(shown),
+            (TurnState::Answered, Some("Main Street 1".to_owned()), None)
+        );
+        assert_eq!(
+            state(failed),
+            (TurnState::Failed, None, Some("Took too long".to_owned()))
+        );
+    }
+
+    /// #707, AC-2: a Chat page answer sends its progress only while it holds the slot, checked
+    /// under the slot's lock: once another answer took it, not one more update.
+    #[tokio::test]
+    async fn issue707_page_progress_goes_only_while_its_answer_holds_the_slot() {
+        let slot = Mutex::new(super::Slot::default());
+        let page = slot.lock().unwrap().take();
+        let mut sent = Vec::new();
+        assert!(super::while_held(&slot, &page, || sent.push("first")));
+        let _card = slot.lock().unwrap().take_card();
+        assert!(!super::while_held(&slot, &page, || sent.push("late")));
+        assert_eq!(sent, ["first"]);
+    }
+
+    /// #707, AC-3: closing or replacing the answer card stops an answer streaming into the card,
+    /// but never one the Chat page took the slot for: the card that closed (a stream the page
+    /// cancelled, its card left on Thinking) was not that answer's.
+    #[tokio::test(start_paused = true)]
+    async fn issue707_closing_the_card_never_stops_the_pages_answer() {
+        let mut slot = super::Slot::default();
+        let card = slot.take_card();
+        slot.cancel_card();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), card.notified())
+                .await
+                .is_ok(),
+            "the card's own answer stops with it"
+        );
+        let streaming_card = slot.take_card();
+        let page = slot.take();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), streaming_card.notified())
+                .await
+                .is_ok(),
+            "the page's question cancelled the card's stream"
+        );
+        slot.cancel_card();
+        assert!(slot.holds(&page), "the page's answer streams on");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), page.notified())
+                .await
+                .is_err()
+        );
+        // Stop on the page, or a deleted thread, stops whichever answer streams.
+        slot.cancel();
+        assert!(!slot.holds(&page));
+    }
+
+    /// #707, AC-2 and AC-3: a stream closes, and its note lands on, only the card it showed last
+    /// (the panel's generation then), and closes it only while it still waits for its answer:
+    /// never a newer answer's card, nor a finished one.
+    #[test]
+    fn issue707_a_stream_acts_only_on_its_own_card() {
+        use crate::pill::{AnswerState, answer_card, own_unfinished_answer, still_on_screen};
+        let thinking = answer_card(3, "when is the dentist?", AnswerState::Thinking);
+        let streaming = answer_card(
+            3,
+            "when is the dentist?",
+            AnswerState::Streaming("Tue".into()),
+        );
+        let done = answer_card(
+            3,
+            "when is the dentist?",
+            AnswerState::Done("Tuesday".into()),
+        );
+        let failed = answer_card(
+            3,
+            "when is the dentist?",
+            AnswerState::Failed("No key".into()),
+        );
+        assert!(own_unfinished_answer(Some(&thinking), 7, 7));
+        assert!(own_unfinished_answer(Some(&streaming), 7, 7));
+        // The same words in the same thread, asked again: a newer card, not this stream's.
+        assert!(!own_unfinished_answer(Some(&thinking), 8, 7));
+        assert!(!own_unfinished_answer(Some(&done), 7, 7));
+        assert!(!own_unfinished_answer(Some(&failed), 7, 7));
+        assert!(!own_unfinished_answer(None, 7, 7));
+        assert!(still_on_screen(7, 7));
+        assert!(!still_on_screen(8, 7));
+    }
+
+    /// #707: the panel's side of the tests above. A stream cancelled with its card still its own
+    /// closes it; the drop guard closes only its own card; the note shows through the gated show,
+    /// never ungated; page progress goes through the slot's gate.
+    #[test]
+    fn issue707_each_path_acts_through_its_gate() {
+        let chats = include_str!("chats.rs");
+        let body = |head: &str| {
+            let body = &chats[chats.find(head).expect(head)..];
+            &body[..body.find("\n}\n").expect("end of fn")]
+        };
+        let stream = body("async fn stream_into_card(");
+        let cancelled = &stream[stream
+            .find("() = cancel.notified() => {")
+            .expect("cancel arm")..];
+        let cancelled = &cancelled[..cancelled.find("}").expect("arm ends")];
+        assert!(cancelled.contains("dismiss_unfinished_answer(app, on_card.load("));
+        assert!(stream.contains("after_last_card(app, turn.load("));
+        let guard = body("impl Drop for CloseIfDropped");
+        assert!(guard.contains("dismiss_unfinished_answer(self.app, generation)"));
+        let paste = body("pub(crate) async fn paste_answer(");
+        assert!(paste.contains("show_answer_note(&app"));
+        assert!(!paste.contains("show_question_card("));
+        let page = body("async fn ask_in_page(");
+        assert!(page.contains("while_held(&IN_FLIGHT, &cancel, || {"));
+        // The page's answer holds the slot as the page's, so a card closing never stops it.
+        assert!(page.contains("let cancel = slot().take();"));
+        let runtime = include_str!("runtime.rs");
+        let card = &runtime[runtime.find("fn show_card_as(").unwrap()..];
+        let card = &card[..card.find("\n}\n").unwrap()];
+        let paint = card
+            .find("paint_in_order(&PAINTED, generation")
+            .expect("paint gate");
+        let emit = card
+            .find("events::Card(card.clone()).emit_to")
+            .expect("emit");
+        assert!(paint < emit && card.matches("events::Card(").count() == 1);
     }
 
     /// Review of PR 338: ⌘↵ pastes only into the app the question came from, never with secure

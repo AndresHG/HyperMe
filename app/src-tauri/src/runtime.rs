@@ -1256,7 +1256,7 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         // An answer still streaming stops with its card, under this lock, so it can never stop
         // an answer whose card shows after it (review of PR 338; #596).
         if unfinished {
-            crate::chats::cancel_answer();
+            crate::chats::cancel_card_answer();
         }
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
@@ -1374,7 +1374,7 @@ fn place_current(app: &AppHandle) {
 /// R-18) replaces only a card still on screen. A dictation in progress is never interrupted;
 /// the day stays in Home's Today. Unanswered, it shrinks back into the dot.
 pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, false, None, |_| true, || {});
+    show_card_as(app, card, update, false, None, |_| true, |_| {});
 }
 
 /// A card that rises on its own (spec 391, R-30): held while the sheet is open, ringing the
@@ -1384,7 +1384,7 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
     let mark = own.clone();
     // Held (the sheet is open) or refused (a dictation records): it waits as its mark. The
     // decision and `Shared::own` are taken under the lock that shows the card (review of PR 535).
-    if show_card_as(app, card, false, false, Some(own), |_| true, || {}) != CardFate::Shown {
+    if show_card_as(app, card, false, false, Some(own), |_| true, |_| {}) != CardFate::Shown {
         own_left(app, Some(&mark));
     }
 }
@@ -1419,7 +1419,7 @@ pub fn replace_own_card(app: &AppHandle, key: &str, card: pill::Card) {
         false,
         None,
         |shared| shared.own.as_ref().is_some_and(|own| own.key == key),
-        || {},
+        |_| {},
     );
 }
 
@@ -1496,25 +1496,46 @@ fn rise_held_when_free(app: &AppHandle) {
 /// A card of the question in progress (spec 271, R-1, R-6): its answer or the day card. It shows
 /// during the dictation that asked, and the engine's closing pill does not replace it.
 pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, true, None, |_| true, || {});
+    show_card_as(app, card, update, true, None, |_| true, |_| {});
 }
 
 /// An update of a question's answer card, shown only while `holds` (its answer still holds the
 /// one answer slot), checked under the lock that shows it (#596): an answer another took the
-/// slot from never writes over the new card.
-pub fn show_answer_update(app: &AppHandle, card: pill::Card, holds: impl FnOnce() -> bool) {
-    show_card_as(app, card, true, true, None, |_| holds(), || {});
+/// slot from never writes over the new card. `shown` gets the panel's generation once it shows
+/// (#707).
+pub fn show_answer_update(
+    app: &AppHandle,
+    card: pill::Card,
+    holds: impl FnOnce() -> bool,
+    shown: impl FnOnce(u64),
+) {
+    show_card_as(app, card, true, true, None, |_| holds(), shown);
+}
+
+/// "Copied, not pasted" under the answer card that was on screen at `generation` (#707): shown
+/// only while nothing has shown since, checked under the lock that shows it, so the note never
+/// lands on a newer answer's card.
+pub fn show_answer_note(app: &AppHandle, card: pill::Card, generation: u64) -> bool {
+    show_card_as(
+        app,
+        card,
+        true,
+        true,
+        None,
+        |shared| pill::still_on_screen(shared.generation, generation),
+        |_| {},
+    ) == CardFate::Shown
 }
 
 /// A question's new card in place of the card `serial` (a key's, #582): shown only while that
 /// card is still the one on screen, checked under the lock that shows it; with `None` (a click,
 /// a new question) as `show_question_card` shows it. `shown` runs under that lock once the card
-/// has shown (#596). Returns whether it showed.
+/// has shown (#596), with the panel's generation (#707). Returns whether it showed.
 pub fn show_question_card_for(
     app: &AppHandle,
     card: pill::Card,
     serial: Option<u64>,
-    shown: &mut dyn FnMut(),
+    shown: &mut dyn FnMut(u64),
 ) -> bool {
     show_card_as(
         app,
@@ -1531,7 +1552,7 @@ pub fn show_question_card_for(
 /// held instead (R-53), and once shown it is the card that leaves a mark if not answered.
 /// `may`: shown only when it holds for what is on the panel, checked under the lock that shows
 /// it, as for `show_when` (#582). `shown`: run under that lock once the card is on the panel
-/// (#596); it must not take that lock.
+/// (#596), with the panel's generation the card took (#707); it must not take that lock.
 fn show_card_as(
     app: &AppHandle,
     card: pill::Card,
@@ -1539,7 +1560,7 @@ fn show_card_as(
     question: bool,
     own: Option<pill::OwnCard>,
     may: impl FnOnce(&Shared) -> bool,
-    shown: impl FnOnce(),
+    shown: impl FnOnce(u64),
 ) -> CardFate {
     let generation = {
         let mut shared = lock(app);
@@ -1626,11 +1647,11 @@ fn show_card_as(
             take_step(app, &mut shared, Some(called))
         };
         shared.card.show(card.clone(), update);
-        shown();
+        shown(shared.generation);
         // Spec 271, R-23: an answer still streaming for the answer card this one replaced stops
         // under this lock, so it can never stop an answer whose card shows after it (#596).
         if let Some((_, true)) = answer_gone {
-            crate::chats::cancel_answer();
+            crate::chats::cancel_card_answer();
         }
         let keyboard_back = had_key && !panel_may_become_key();
         (
@@ -1670,8 +1691,15 @@ fn show_card_as(
     {
         return CardFate::Refused;
     }
-    place_card(app, &card);
-    let _ = events::Card(card.clone()).emit_to(app, PILL);
+    // Painted only if no later show has painted yet, in the order the shows took the lock
+    // (#707): a show that lost the race to the page paints nothing, the later one being there.
+    let frame = card_frame_for(app, &card);
+    pill::paint_in_order(&PAINTED, generation, || {
+        if let Some(frame) = frame {
+            set_card_frame(app, frame);
+        }
+        let _ = events::Card(card.clone()).emit_to(app, PILL);
+    });
     if !update {
         hold_card_keys(app);
     }
@@ -1923,16 +1951,26 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 
-/// Closes the answer card when it is still waiting for its answer: the question was dropped
-/// (Esc to the engine, or its backstop) (review of PR 338).
-pub fn dismiss_unfinished_answer(app: &AppHandle) {
-    let unfinished = matches!(
-        lock(app).card.card(),
-        Some(pill::Card::Answer(view)) if pill::answer_unfinished(view)
-    );
-    if unfinished {
-        settle(app);
-    }
+/// Closes the answer card that showed at `generation` while it still waits for its answer,
+/// checked under the lock that closes it: its question was dropped (Esc to the engine, or its
+/// backstop; review of PR 338), or its stream was cancelled from the Chat page (#707). Never a
+/// newer card, nor a finished one.
+pub fn dismiss_unfinished_answer(app: &AppHandle, generation: u64) {
+    settle_when(app, |shared| {
+        pill::own_unfinished_answer(shared.card.card(), shared.generation, generation)
+    });
+}
+
+/// The card on screen, for an answer, with the panel's generation it was read at (#707): what
+/// acts on it later acts only while that generation stands. With a key's `serial`, only while
+/// that card is still the one on screen (#545).
+pub fn card_at(app: &AppHandle, serial: Option<u64>) -> Option<(pill::Card, u64)> {
+    let shared = lock(app);
+    shared
+        .card
+        .card()
+        .filter(|_| shared.card.answers(serial))
+        .map(|card| (card.clone(), shared.generation))
 }
 
 /// The thread of the answer card a question would continue, without taking it (spec 381 R-23):
@@ -1990,15 +2028,28 @@ fn screen(
 /// Sizes and places the panel for `card` (spec 577 R-1, R-4, R-17): a draft panel state at the
 /// sheet's frame, any other card at its size beside the bubble ([`pill::card_frame`]).
 fn place_card(app: &AppHandle, card: &pill::Card) {
-    let Some((place, area)) = screen(app) else {
-        return;
-    };
-    let frame = pill::card_frame(card, place, area);
+    if let Some(frame) = card_frame_for(app, card) {
+        set_card_frame(app, frame);
+    }
+}
+
+/// Where `card` goes on screen. It asks the main thread for the screens, so it never runs under
+/// a lock the main thread may wait on.
+fn card_frame_for(app: &AppHandle, card: &pill::Card) -> Option<hyperme_core::geometry::Rect> {
+    let (place, area) = screen(app)?;
+    Some(pill::card_frame(card, place, area))
+}
+
+/// Sizes and places the pill's window: setters only, which never wait for the main thread.
+fn set_card_frame(app: &AppHandle, frame: hyperme_core::geometry::Rect) {
     if let Some(window) = app.get_webview_window(PILL) {
         let _ = window.set_size(Size::Logical(LogicalSize::new(frame.width, frame.height)));
         let _ = window.set_position(Position::Logical(LogicalPosition::new(frame.x, frame.y)));
     }
 }
+
+/// The generation of the last card painted to the page (#707), for [`pill::paint_in_order`].
+static PAINTED: Mutex<u64> = Mutex::new(0);
 
 /// The main screen's usable area in logical points, if it is known.
 fn primary_work_area(app: &AppHandle) -> Option<geometry::Rect> {
@@ -2035,17 +2086,6 @@ pub fn card_room(app: &AppHandle) -> Option<f64> {
 #[specta::specta]
 pub fn pill_card(app: AppHandle) -> Option<pill::Card> {
     lock(&app).card.card().cloned()
-}
-
-/// The card on screen, for an answer: with a key's `serial`, only while that card is still the
-/// one on screen (#545).
-pub fn card_for(app: &AppHandle, serial: Option<u64>) -> Option<pill::Card> {
-    let shared = lock(app);
-    shared
-        .card
-        .card()
-        .filter(|_| shared.card.answers(serial))
-        .cloned()
 }
 
 /// "Open Today" on the card: Home at Today, and the card goes back into the dot (R-19).
@@ -2878,7 +2918,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         // under this lock, so it can never stop an answer whose card shows after it (#596).
         let closed = pill::answer_leaves(closed.as_ref(), false);
         if unfinished || closed.is_some() {
-            crate::chats::cancel_answer();
+            crate::chats::cancel_card_answer();
         }
         (
             closed,
@@ -3018,7 +3058,8 @@ fn after_kept_panel(app: &AppHandle) -> bool {
                         Some(_) => writing_shown(shared),
                     }
             };
-            let shown = show_card_as(app, card, false, false, None, free, || {}) == CardFate::Shown;
+            let shown =
+                show_card_as(app, card, false, false, None, free, |_| {}) == CardFate::Shown;
             let refused = {
                 let mut shared = lock(app);
                 let mine = shared

@@ -1544,6 +1544,40 @@ pub fn answer_unfinished(view: &AnswerView) -> bool {
     !view.done && view.failed.is_none()
 }
 
+/// Whether the card that showed at panel generation `mine` is still the one on screen, the panel
+/// being at `now` (#707): every show and every close moves the generation on, under the panel's
+/// lock, so a later card or none has taken its place when they differ.
+pub fn still_on_screen(now: u64, mine: u64) -> bool {
+    now == mine
+}
+
+/// Whether `on_screen` is the answer card that showed at `mine`, still waiting for its answer
+/// (#707): only then may its stream close it.
+pub fn own_unfinished_answer(on_screen: Option<&Card>, now: u64, mine: u64) -> bool {
+    still_on_screen(now, mine)
+        && matches!(on_screen, Some(Card::Answer(view)) if answer_unfinished(view))
+}
+
+/// Paints the card shown at `generation` unless a later show has painted already (#707): the
+/// shows take their generations in order under the panel's lock, and paint under `painted`, so
+/// the page gets them in that order and an older card never paints over a newer one. Returns
+/// whether it painted.
+pub fn paint_in_order(
+    painted: &std::sync::Mutex<u64>,
+    generation: u64,
+    paint: impl FnOnce(),
+) -> bool {
+    let mut last = painted
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if generation < *last {
+        return false;
+    }
+    *last = generation;
+    paint();
+    true
+}
+
 /// The same answer card with a note under it (review of PR 338).
 pub fn with_note(view: &AnswerView, note: &str) -> Card {
     Card::Answer(AnswerView {
@@ -4184,5 +4218,40 @@ mod own_card_tests {
             "Today was seen"
         );
         assert!(held_rises::<usize>(Vec::new(), 0, all, all).is_none());
+    }
+    /// #707, AC-4: a show paints only if no later show has painted, so two shows reach the page
+    /// in the order they took the panel's lock, from two threads in either order.
+    #[test]
+    fn issue707_shows_paint_in_the_order_they_were_made() {
+        use std::sync::{Arc, Mutex};
+        let painted = Mutex::new(0);
+        let mut page = Vec::new();
+        assert!(super::paint_in_order(&painted, 2, || page.push(2)));
+        assert!(!super::paint_in_order(&painted, 1, || page.push(1)));
+        // An update of the same card shown again at its own generation still paints.
+        assert!(super::paint_in_order(&painted, 2, || page.push(2)));
+        assert!(super::paint_in_order(&painted, 3, || page.push(3)));
+        assert_eq!(page, [2, 2, 3]);
+        for _ in 0..200 {
+            let painted = Arc::new(Mutex::new(0));
+            let page = Arc::new(Mutex::new(Vec::new()));
+            let shows: Vec<_> = [1u64, 2]
+                .into_iter()
+                .map(|generation| {
+                    let (painted, page) = (painted.clone(), page.clone());
+                    std::thread::spawn(move || {
+                        super::paint_in_order(&painted, generation, || {
+                            page.lock().unwrap().push(generation)
+                        });
+                    })
+                })
+                .collect();
+            for show in shows {
+                show.join().unwrap();
+            }
+            let page = page.lock().unwrap();
+            assert_eq!(page.last(), Some(&2), "the newer card is the last painted");
+            assert!(page.windows(2).all(|w| w[0] < w[1]), "{page:?}");
+        }
     }
 }

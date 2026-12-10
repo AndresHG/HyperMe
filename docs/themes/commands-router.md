@@ -58,6 +58,12 @@ Not here: the tools a command calls on a connector
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse
   ([#596](https://github.com/AndresHG/hyperme/issues/596)).
+- A card answer's stream acts only on its own card: the card is the one on screen only while the
+  panel's generation is still the one its last show took (read under the panel's lock). Closing or
+  replacing the answer card stops only an answer that streams into the card, never one the Chat
+  page took the slot for. A Done card refused keeps its turn as cancelled. Cards are painted to the
+  page only if no later show has painted (`pill::paint_in_order`)
+  ([#707](https://github.com/AndresHG/hyperme/issues/707)).
 
 ## Open questions
 

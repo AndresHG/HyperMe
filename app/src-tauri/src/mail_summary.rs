@@ -782,7 +782,7 @@ mod app {
         from: Option<hyperme_core::traits::DictationId>,
         model: Option<&str>,
         asked: Asked,
-        on_thread: impl FnOnce(i64),
+        on_thread: impl FnOnce(crate::chats::TurnKept),
         on_text: impl FnMut(&str),
     ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
         let (mail, kind, tie, approve_new) = match asked {
@@ -822,11 +822,11 @@ mod app {
             from,
             &hyperme_core::chat::NoTools,
             Some(turn),
-            |t| {
+            |kept| {
                 if approve_new {
-                    approve(t, &approved_mail);
+                    approve(kept.thread, &approved_mail);
                 }
-                on_thread(t);
+                on_thread(kept);
             },
             on_text,
         )
