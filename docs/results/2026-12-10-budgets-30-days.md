@@ -5,8 +5,8 @@ whole days, numbers only: per day, whether the day had enough dictations to coun
 90th percentile of each measure, and key-down's share over 150 ms. Never how many dictations
 (`--no-counts`, as the owner allowed in spec Q-2).
 
-- Date of the run: 10 December 2026, in the coordinator's slot, on the owner's yes given that
-  day ("Sí, léelas": numbers only, the table may go to `docs/results/`).
+- Date of the run: 10 December 2026, in the coordinator's slot, on the owner's yes given by
+  button that day (numbers only; the table may go to `docs/results/`).
 - Machine: MacBookPro18,3.
 - Tool: `hyperme-quality`, release build at commit `46a5388` (master).
 - Command, as in [`docs/BUDGETS.md`](../BUDGETS.md):

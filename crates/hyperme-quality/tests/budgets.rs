@@ -772,6 +772,22 @@ fn no_counts_holds_no_count() {
     assert!(!md.contains("Dictations"), "{md}");
 }
 
+/// AC-11: a day "had enough dictations to count" from 20 dictations on, and not at 19.
+#[test]
+fn enough_is_twenty_dictations() {
+    let dir = temp_dir("enough");
+    let made = Made::new(&dir);
+    for i in 1..=19 {
+        made.write(&Dictation::pasted(60, 400).trace(), at(D + 6, i));
+    }
+    for i in 1..=20 {
+        made.write(&Dictation::pasted(60, 400).trace(), at(D + 7, i));
+    }
+    let (_, json) = report(&made.close(), &["--no-counts"]);
+    assert_eq!(period(&json, "2024-10-10")["enough"], false);
+    assert_eq!(period(&json, "2024-10-11")["enough"], true);
+}
+
 /// The results file of the owner's last 30 days (spec 671 AC-11), as published.
 const RECORDED: &str = include_str!("../../../docs/results/2026-12-10-budgets-30-days.md");
 
@@ -1018,14 +1034,7 @@ fn the_recorded_days(dir: &Path) -> PathBuf {
             minute += 1;
         }
         if let Some(replaced) = d.replaced {
-            // Replaced is `to_text` plus 20 ms of insert.
-            let edit = Dictation {
-                key_down: None,
-                edit: true,
-                to_text: (replaced - 20) * MS,
-                ..Dictation::pasted(0, 0)
-            };
-            made.write(&edit.trace(), at(day, minute));
+            write_row(&made, "release_to_replaced", replaced, at(day, minute));
         }
     }
     made.close()

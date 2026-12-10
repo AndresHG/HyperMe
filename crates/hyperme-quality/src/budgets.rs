@@ -126,7 +126,7 @@ const OWNERS_30_DAYS: &str = "docs/results/2026-12-10-budgets-30-days.md";
 ///   look like that microphone alone (0.0% and 3.7%) from the days mixed with the slow starts
 ///   (6.7% to 72.4%). Red on 8 of the 10 days that counted.
 /// - release to text: the product's budget (median under 800 ms) and spec 25 AC-10's 90th
-///   percentile; every day held them (medians 458 to 740 ms, 90th at most 1127 ms).
+///   percentile; every counted day held them (medians 458 to 740 ms, 90th at most 1127 ms).
 /// - card: spec 27 AC-15's values, kept until the owner says what fast enough is for a card;
 ///   the days miss them (window median 1585 ms, 90th 2532 ms).
 /// - first word and voice edits: too few to judge; the spec's values stay.

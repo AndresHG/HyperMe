@@ -123,7 +123,7 @@ which builds a store from the table and checks each day's numbers, colour and re
 | 4 December | key-down 57.1% over 150 ms, median 161 ms |
 | 5 December | key-down 6.7% over 150 ms |
 | 6 December | key-down 30.2% over 150 ms |
-| 7 December | key-down 57.4% over 150 ms, median 194 ms; command card median 1553 ms |
+| 7 December | key-down 57.4% over 150 ms, median 194 ms; command card median 1553 ms, and its 90th percentile over 1.5 s |
 | 8 December | key-down 21.5% over 150 ms |
 
 Green: 29 November and 9 December. Every other day had too few dictations to count ("no data").
