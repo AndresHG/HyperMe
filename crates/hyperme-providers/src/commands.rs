@@ -20,7 +20,11 @@ use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request, Too
 use hyperme_core::traits::Error;
 
 use crate::chat::ChatHost;
-use crate::llm::{AnyModel, REFUSED_CALL};
+use crate::llm::{AnyModel, FILTERED, REFUSED_CALL};
+
+/// What a command's requests are for, in a network error: "could not reach the commands host",
+/// the words the failure card showed before spec 560's slice 2 (issue #636).
+const ROLE: &str = "commands";
 
 /// Tokens a model's answers reported, added up since it was built: what a command costs
 /// (issue #547, AC-3). Never on the dictation path; the bench reads it.
@@ -56,8 +60,10 @@ impl Meter {
 struct Answer {
     text: String,
     calls: Vec<(String, serde_json::Value)>,
-    /// The host refused the call against the tool's schema.
+    /// The host refused the call against the tool's schema, or its content filter stopped it.
     refused: bool,
+    /// The request forced a call (the client's word, [`LanguageModel::forces_call`]).
+    forced: bool,
 }
 
 /// A model for stage 2 or stage 3, with what it sends for reasoning (spec 560, R-11 to R-11c).
@@ -105,7 +111,7 @@ impl StageModel {
     /// Opens the connection ahead of time (R-34). Needed only when this host is not cleanup's,
     /// which the cleanup warm-up on key-down already opens.
     pub async fn warm(&self) -> Result<(), Error> {
-        self.model.warm().await
+        self.host().warm(ROLE, self.model()).await
     }
 
     /// One request with `user`'s words, read whole, its tokens counted.
@@ -126,16 +132,21 @@ impl StageModel {
             max_output_tokens: None,
             stream: false,
             usage: true,
-            role: crate::llm::ROLE,
+            role: ROLE,
         };
-        let mut answer = Answer::default();
+        let mut answer = Answer {
+            forced: self.model.forces_call(&request),
+            ..Answer::default()
+        };
         let mut read = |event: Event| match event {
             Event::Text(text) => answer.text.push_str(&text),
             Event::ToolCall {
                 name, arguments, ..
             } => answer.calls.push((name, arguments)),
             Event::Usage { input, output } => self.usage.add(input, output),
-            Event::End(End::Other(reason)) if reason == REFUSED_CALL => answer.refused = true,
+            Event::End(End::Other(reason)) if reason == REFUSED_CALL || reason == FILTERED => {
+                answer.refused = true;
+            }
             Event::Reasoning(_) | Event::End(_) => {}
         };
         self.model.stream(&request, &mut read).await?;
@@ -166,10 +177,10 @@ impl CommandModel for StageModel {
             }
             calls.push(ToolCall { name, arguments });
         }
-        // Words instead of a call. On Responses and Messages (where the model chooses when it
-        // thinks) that is invalid and asked again once, as #547 built them; on chat completions,
-        // whose `required` always calls, no call is refused as no call, as before.
-        if calls.is_empty() && !matches!(self.model, AnyModel::Chat(_)) {
+        // Words instead of a call. Where the client could not force the call (Messages while the
+        // model thinks) that is invalid and asked again once, as #547 built it; where it forced
+        // one, no call is refused as no call (spec 560, R-4: the client says, not its protocol).
+        if calls.is_empty() && !answer.forced {
             return Ok(ModelAnswer::Invalid);
         }
         Ok(ModelAnswer::Calls(calls))

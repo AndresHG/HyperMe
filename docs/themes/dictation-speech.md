@@ -93,6 +93,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   missing, one card on Hyper names it, Setup check shows the same truth, and the reading repeats
   every 2 s until it is back; a key seen by a probe tap (started only then) also counts as back.
   The walkthrough keeps its looser check, which must turn green after a grant made while it runs.
+- Provider layer (spec 560): whether a request forces a tool call is the client's answer
+  (`LanguageModel::forces_call`), never a match on the protocol in a task (R-4,
+  [#636](https://github.com/AndresHG/hyperme/issues/636)). An answer a content filter stopped on
+  stage 3's required call is an invalid answer, refused after one retry and never handed to the
+  fallback; elsewhere it fails naming the provider and model (R-1d). A command's network error
+  says "the commands host", as the failure card did in 0.2. Removing `[models.commands]` stops
+  at the first blank line or commented header after its last setting.
 - A paid run on the owner's key needs his yes
   ([platform-build-tests.md](platform-build-tests.md), "Rules").
 
@@ -134,7 +141,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [research](../research/2026-12-01-streaming-cleanup.md)).
 - Long dictations on Speechmatics, and Enhanced with the dictionary
   ([research](../research/2026-11-30-speech-providers.md)).
-- Provider follow-ups: [#641](https://github.com/AndresHG/hyperme/issues/641), [#636](https://github.com/AndresHG/hyperme/issues/636), a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
+- Provider follow-ups: [#641](https://github.com/AndresHG/hyperme/issues/641), a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 
 ## Budgets

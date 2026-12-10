@@ -44,7 +44,9 @@ use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Request, Too
 use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
-use super::{arguments, read_events, reported, send, stopped, test_request, unsendable, whole};
+use super::{
+    FILTERED, arguments, read_events, reported, send, stopped, test_request, unsendable, whole,
+};
 use crate::chat::ChatHost;
 
 /// A model behind the Responses API.
@@ -195,6 +197,15 @@ impl OpenAiResponses {
         }
     }
 
+    /// Whether `response` is a required call its content filter stopped: an answer with no call,
+    /// which stage 3 refuses, not a failure for the fallback (spec 27, "the fallback is for a
+    /// failing provider, never for a bad answer"; issue #636). Elsewhere R-1d holds: an error.
+    fn filtered_call(&self, request: &Request<'_>, response: &Value) -> bool {
+        request.tool_choice == ToolChoice::Required
+            && response["status"] == "incomplete"
+            && response["incomplete_details"]["reason"] == FILTERED
+    }
+
     /// The error of a failed or cut-off response, or `None` for one that completed (R-1d).
     fn unfinished(&self, response: &Value) -> Option<Error> {
         match response["status"].as_str() {
@@ -242,6 +253,11 @@ impl LanguageModel for OpenAiResponses {
         let response = send(&self.host, request.role, "responses", &body, &self.model).await?;
         if !request.stream {
             let answer = whole(&self.host, request.role, response).await?;
+            if self.filtered_call(request, &answer) {
+                on_event(usage(&answer["usage"]));
+                on_event(Event::End(End::Other(FILTERED.to_owned())));
+                return Ok(());
+            }
             if let Some(error) = self.unfinished(&answer) {
                 return Err(error);
             }
@@ -280,6 +296,11 @@ impl LanguageModel for OpenAiResponses {
                     on_event(Event::End(if called { End::ToolUse } else { End::Stop }));
                     return Ok(true);
                 }
+                "response.incomplete" if self.filtered_call(request, &event["response"]) => {
+                    on_event(usage(&event["response"]["usage"]));
+                    on_event(Event::End(End::Other(FILTERED.to_owned())));
+                    return Ok(true);
+                }
                 "response.failed" | "response.incomplete" => {
                     return Err(self.unfinished(&event["response"]).unwrap_or_else(|| {
                         stopped(&self.host, &self.model, "the response did not complete")
@@ -294,6 +315,11 @@ impl LanguageModel for OpenAiResponses {
             Ok(false)
         })
         .await
+    }
+
+    fn forces_call(&self, request: &Request<'_>) -> bool {
+        // `tool_choice: "required"` is sent with tools, and the API enforces it.
+        request.tool_choice == ToolChoice::Required && !request.tools.is_empty()
     }
 
     async fn warm(&self) -> Result<(), Error> {

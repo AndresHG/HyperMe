@@ -233,9 +233,21 @@ pub fn command_models(
     } else {
         fields_model(config, &task, keys)?
     };
+    // A fallback that cannot be built is skipped, and said in the log by its provider and the
+    // error's kind alone: the message may hold what the user typed (R-8; issue #636).
     let fallback = config
         .cleanup_fallback()
-        .and_then(|f| fallback_model(config, &f, keys).ok());
+        .and_then(|f| match fallback_model(config, &f, keys) {
+            Ok(model) => Some(model),
+            Err(error) => {
+                tracing::warn!(
+                    provider = %f.provider,
+                    kind = ?error.kind,
+                    "the commands fallback was not built; commands run without one"
+                );
+                None
+            }
+        });
     // The classifier sends cleanup's own reasoning to its model on its warm host (C-8).
     let classifier = StageModel::new(
         cleanup.inner().with_model(cleanup.model()),

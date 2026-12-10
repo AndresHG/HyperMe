@@ -26,6 +26,9 @@ sha2 = "0.11.0"
 rmcp = { version = "3.12.0", default-features = false, features = ["client", "reqwest-native-tls", "transport-streamable-http-client-reqwest"] }
 # The request counter's day (connectors::RequestLog).
 time.workspace = true
+# One log line for a commands fallback that cannot be built (issue #636). Already in the tree
+# through hyperme-core, which logs the same way; MIT.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [features]
 # Lets a discovered sign-in (oauth/discovery.rs) use plain http:// to a loopback IP, for the fake
@@ -45,8 +48,7 @@ hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 http-body-util = "0.1.5"
 # Spec 560 AC-15: a test captures every span field and log line of a Chat answer, to show its
-# thinking never reaches them. Both already in the tree through hyperme-core; MIT.
-tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# thinking never reaches them. Already in the tree through hyperme-core; MIT.
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
 [lints]

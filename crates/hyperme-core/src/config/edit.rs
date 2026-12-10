@@ -331,6 +331,22 @@ fn drop_if_default(text: String, task: Task) -> Result<String, ConfigError> {
     let Some((start, end)) = section_body(&lines, &task.section()) else {
         return Ok(text);
     };
+    // The section ends at the first blank line or commented header after its last setting: a
+    // block uncommented in place is followed by commented ones that belong to what comes next
+    // (issue #636).
+    let last = (start..end)
+        .rev()
+        .find(|&i| setting(&lines[i]))
+        .unwrap_or(start);
+    let end = (last + 1..end)
+        .find(|&i| {
+            let line = lines[i].trim();
+            line.is_empty()
+                || line
+                    .strip_prefix('#')
+                    .is_some_and(|r| r.trim_start().starts_with('['))
+        })
+        .unwrap_or(end);
     // The header, and the settings under it, set or commented out; other comments stay, as they
     // may speak of what follows.
     let kept: Vec<String> = lines
@@ -349,6 +365,12 @@ fn drop_if_default(text: String, task: Task) -> Result<String, ConfigError> {
     let out = joined(&lines, &text);
     Config::parse(&out, path)?;
     Ok(out)
+}
+
+/// Whether `line` sets a bare key, not commented out.
+fn setting(line: &str) -> bool {
+    let line = line.trim();
+    !line.starts_with('#') && line.split_once('=').is_some_and(|(key, _)| bare_key(key))
 }
 
 /// Whether `key` is a TOML bare key, as a setting's line starts with one.

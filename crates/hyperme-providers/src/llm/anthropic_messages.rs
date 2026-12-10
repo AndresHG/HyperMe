@@ -167,7 +167,7 @@ impl AnthropicMessages {
             // forces one; one that thinks lets the model choose, and stage 3 asks again once
             // when it calls none (spec 27, R-10; R-15). Either way, one call at most.
             match request.tool_choice {
-                ToolChoice::Required if request.reasoning == ReasoningWire::Disabled => {
+                ToolChoice::Required if self.forces_call(request) => {
                     body["tool_choice"] = json!({"type": "any", "disable_parallel_tool_use": true});
                 }
                 ToolChoice::Required => {
@@ -340,6 +340,13 @@ impl LanguageModel for AnthropicMessages {
             Ok(false)
         })
         .await
+    }
+
+    fn forces_call(&self, request: &Request<'_>) -> bool {
+        // A forced tool (`{type: "any"}`) only for a request that does not think.
+        request.tool_choice == ToolChoice::Required
+            && request.reasoning == ReasoningWire::Disabled
+            && !request.tools.is_empty()
     }
 
     async fn warm(&self) -> Result<(), Error> {
