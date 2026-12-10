@@ -1498,53 +1498,64 @@ pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
     show_card_as(app, card, update, true, None, |_| true, |_| {});
 }
 
-/// An update of a question's answer card, shown only while `holds` (its answer still holds the
-/// one answer slot), checked under the lock that shows it (#596): an answer another took the
-/// slot from never writes over the new card. `shown` gets the panel's generation once it shows
-/// (#707).
-pub fn show_answer_update(
-    app: &AppHandle,
-    card: pill::Card,
-    holds: impl FnOnce() -> bool,
-    shown: impl FnOnce(u64),
-) {
-    show_card_as(app, card, true, true, None, |_| holds(), shown);
+impl crate::chats::PanelNow for Shared {
+    fn card(&self) -> Option<&pill::Card> {
+        self.card.card()
+    }
+    fn generation(&self) -> u64 {
+        self.generation
+    }
 }
 
-/// "Copied, not pasted" under the answer card that was on screen at `generation` (#707): shown
-/// only while nothing has shown since, checked under the lock that shows it, so the note never
-/// lands on a newer answer's card.
-pub fn show_answer_note(app: &AppHandle, card: pill::Card, generation: u64) -> bool {
-    show_card_as(
-        app,
-        card,
-        true,
-        true,
-        None,
-        |shared| pill::still_on_screen(shared.generation, generation),
-        |_| {},
-    ) == CardFate::Shown
-}
+/// The app's panel for an answer card's stream (#707): each call is one show or close, under the
+/// panel's lock, with the gate `chats` gives it. Nothing is decided here.
+impl crate::chats::AnswerPanel for AppHandle {
+    fn show_new(
+        &self,
+        card: pill::Card,
+        serial: Option<u64>,
+        shown: &mut dyn FnMut(pill::CardAt),
+    ) -> bool {
+        show_card_as(
+            self,
+            card,
+            false,
+            true,
+            None,
+            |s| s.card.answers(serial),
+            |generation| shown(pill::CardAt::at(generation)),
+        ) == CardFate::Shown
+    }
 
-/// A question's new card in place of the card `serial` (a key's, #582): shown only while that
-/// card is still the one on screen, checked under the lock that shows it; with `None` (a click,
-/// a new question) as `show_question_card` shows it. `shown` runs under that lock once the card
-/// has shown (#596), with the panel's generation (#707). Returns whether it showed.
-pub fn show_question_card_for(
-    app: &AppHandle,
-    card: pill::Card,
-    serial: Option<u64>,
-    shown: &mut dyn FnMut(u64),
-) -> bool {
-    show_card_as(
-        app,
-        card,
-        false,
-        true,
-        None,
-        |s| s.card.answers(serial),
-        shown,
-    ) == CardFate::Shown
+    fn show_update(
+        &self,
+        card: pill::Card,
+        may: &mut dyn FnMut(&dyn crate::chats::PanelNow) -> bool,
+        shown: &mut dyn FnMut(pill::CardAt),
+    ) -> bool {
+        show_card_as(
+            self,
+            card,
+            true,
+            true,
+            None,
+            |s| may(s),
+            |generation| shown(pill::CardAt::at(generation)),
+        ) == CardFate::Shown
+    }
+
+    fn close_when(&self, may: &mut dyn FnMut(&dyn crate::chats::PanelNow) -> bool) {
+        settle_when(self, |s| may(s));
+    }
+
+    fn card_at(&self, serial: Option<u64>) -> Option<(pill::Card, pill::CardAt)> {
+        let shared = lock(self);
+        shared
+            .card
+            .card()
+            .filter(|_| shared.card.answers(serial))
+            .map(|card| (card.clone(), pill::CardAt::at(shared.generation)))
+    }
 }
 
 /// Shows a card. `own`: it rose on its own (spec 391, R-30), so while the sheet is open it is
@@ -1949,28 +1960,6 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 
-/// Closes the answer card that showed at `generation` while it still waits for its answer,
-/// checked under the lock that closes it: its question was dropped (Esc to the engine, or its
-/// backstop; review of PR 338), or its stream was cancelled from the Chat page (#707). Never a
-/// newer card, nor a finished one.
-pub fn dismiss_unfinished_answer(app: &AppHandle, generation: u64) {
-    settle_when(app, |shared| {
-        pill::own_unfinished_answer(shared.card.card(), shared.generation, generation)
-    });
-}
-
-/// The card on screen, for an answer, with the panel's generation it was read at (#707): what
-/// acts on it later acts only while that generation stands. With a key's `serial`, only while
-/// that card is still the one on screen (#545).
-pub fn card_at(app: &AppHandle, serial: Option<u64>) -> Option<(pill::Card, u64)> {
-    let shared = lock(app);
-    shared
-        .card
-        .card()
-        .filter(|_| shared.card.answers(serial))
-        .map(|card| (card.clone(), shared.generation))
-}
-
 /// The thread of the answer card a question would continue, without taking it (spec 381 R-23):
 /// the router asks whether a follow-up is in a mail thread.
 pub fn shown_answer_thread(app: &AppHandle) -> Option<i64> {
@@ -2046,14 +2035,16 @@ fn set_card_frame(app: &AppHandle, frame: hyperme_core::geometry::Rect) {
     }
 }
 
-/// An answer card of `thread` has gone (spec 271, R-20): with Keep chats off its thread goes
-/// with it, unless the Chat page's answer streams in that thread now (#707), in which case the
-/// page lets it go when it leaves the thread (`chats::chat_close`).
+/// An answer card of `thread` has gone (spec 271, R-20): with Keep chats off its thread may go
+/// with it, as `chats::card_thread_gone` decides (#707).
 fn card_thread_gone(app: &AppHandle, thread: i64) {
-    if crate::chats::page_asks_in(thread) {
-        return;
-    }
-    let _ = with_history_mut(app, |h| h.card_closed(thread));
+    let on_screen = match lock(app).card.card() {
+        Some(pill::Card::Answer(view)) => Some(view.thread),
+        _ => None,
+    };
+    let _ = with_history_mut(app, |h| {
+        crate::chats::card_thread_gone(h, thread, on_screen)
+    });
     crate::mail_summary::prune(app);
 }
 
@@ -2906,13 +2897,14 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
 /// what is on it, so a card leaves as under a pill state ([`card_replaced`]); otherwise the card
 /// is closed (spec 271, R-20).
 fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -> bool {
-    let (closed, dropped, keyboard_back, sheet_ended, own) = {
+    let (closed, dropped, keyboard_back, sheet_ended, own, generation) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return false;
         }
         let own = shared.own.take();
         shared.generation += 1;
+        let generation = shared.generation;
         let had_key = panel_may_become_key();
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
@@ -2935,6 +2927,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             had_key && !panel_may_become_key(),
             sheet_ended,
             own,
+            generation,
         )
     };
     // A card that rose on its own and left without an answer: its mark (spec 391, R-31).
@@ -2956,8 +2949,12 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     if let Some(pill::AnswerLeaves::Closed { thread }) = closed {
         card_thread_gone(app, thread);
     }
-    // The page stops drawing the voice, so nothing runs while the pill is hidden.
-    let _ = events::PillHidden.emit_to(app, PILL);
+    // The page stops drawing the voice, so nothing runs while the pill is hidden. In the order
+    // the shows and hides took the panel's lock (#707): a card shown after this hide is never
+    // hidden by it, nor painted over by a card shown before it.
+    pill::paint_in_order(&PAINTED, generation, || {
+        let _ = events::PillHidden.emit_to(app, PILL);
+    });
     if crate::native_bubble::mac::active() {
         // Spec 391, R-52: the empty panel stays on screen, at the pill's size beside the bubble,
         // so no invisible card-sized window is left and the next pill shows at once.

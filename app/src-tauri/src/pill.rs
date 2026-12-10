@@ -1544,18 +1544,29 @@ pub fn answer_unfinished(view: &AnswerView) -> bool {
     !view.done && view.failed.is_none()
 }
 
-/// Whether the card that showed at panel generation `mine` is still the one on screen, the panel
-/// being at `now` (#707): every show and every close moves the generation on, under the panel's
-/// lock, so a later card or none has taken its place when they differ.
-pub fn still_on_screen(now: u64, mine: u64) -> bool {
-    now == mine
+/// The card that showed at one generation of the panel (#707): every show and every close moves
+/// the generation on, under the panel's lock, so a later card or none has taken its place once
+/// the generation differs. A stream keeps the one its card took, and acts on the panel only
+/// through it: never a bare number another card's could be passed for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CardAt(u64);
+
+impl CardAt {
+    /// The card that showed when the panel took `generation`.
+    pub fn at(generation: u64) -> Self {
+        CardAt(generation)
+    }
+
+    /// Whether that card is still the one on screen, the panel being at `now`.
+    pub fn on_screen(self, now: u64) -> bool {
+        self.0 == now
+    }
 }
 
-/// Whether `on_screen` is the answer card that showed at `mine`, still waiting for its answer
-/// (#707): only then may its stream close it.
-pub fn own_unfinished_answer(on_screen: Option<&Card>, now: u64, mine: u64) -> bool {
-    still_on_screen(now, mine)
-        && matches!(on_screen, Some(Card::Answer(view)) if answer_unfinished(view))
+/// Whether `on_screen` is the answer card that showed at `mine`, still waiting for its answer,
+/// the panel being at `now` (#707): only then may its stream close it.
+pub fn own_unfinished_answer(on_screen: Option<&Card>, now: u64, mine: CardAt) -> bool {
+    mine.on_screen(now) && matches!(on_screen, Some(Card::Answer(view)) if answer_unfinished(view))
 }
 
 /// Paints the card shown at `generation` unless a later show has painted already (#707): the
@@ -4224,7 +4235,7 @@ mod own_card_tests {
     /// never a newer answer's card, nor a finished one.
     #[test]
     fn issue707_a_stream_acts_only_on_its_own_card() {
-        use super::{AnswerState, answer_card, own_unfinished_answer, still_on_screen};
+        use super::{AnswerState, CardAt, answer_card, own_unfinished_answer};
         let thinking = answer_card(3, "when is the dentist?", AnswerState::Thinking);
         let streaming = answer_card(
             3,
@@ -4241,15 +4252,15 @@ mod own_card_tests {
             "when is the dentist?",
             AnswerState::Failed("No key".into()),
         );
-        assert!(own_unfinished_answer(Some(&thinking), 7, 7));
-        assert!(own_unfinished_answer(Some(&streaming), 7, 7));
+        assert!(own_unfinished_answer(Some(&thinking), 7, CardAt::at(7)));
+        assert!(own_unfinished_answer(Some(&streaming), 7, CardAt::at(7)));
         // The same words in the same thread, asked again: a newer card, not this stream's.
-        assert!(!own_unfinished_answer(Some(&thinking), 8, 7));
-        assert!(!own_unfinished_answer(Some(&done), 7, 7));
-        assert!(!own_unfinished_answer(Some(&failed), 7, 7));
-        assert!(!own_unfinished_answer(None, 7, 7));
-        assert!(still_on_screen(7, 7));
-        assert!(!still_on_screen(8, 7));
+        assert!(!own_unfinished_answer(Some(&thinking), 8, CardAt::at(7)));
+        assert!(!own_unfinished_answer(Some(&done), 7, CardAt::at(7)));
+        assert!(!own_unfinished_answer(Some(&failed), 7, CardAt::at(7)));
+        assert!(!own_unfinished_answer(None, 7, CardAt::at(7)));
+        assert!(CardAt::at(7).on_screen(7));
+        assert!(!CardAt::at(7).on_screen(8));
     }
 
     /// #707, AC-4: a show paints only if no later show has painted, so two shows reach the page
