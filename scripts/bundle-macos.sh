@@ -50,10 +50,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# Where $1 really is, for a folder that may not exist yet: its nearest existing folder with links
-# and ".." resolved, then the rest as written. A link whose target does not exist yet is followed
-# too, so a link to a missing ~/Applications still reads as ~/Applications.
-real_dir() {
+# Splits the folder $1, which may not exist yet, into its nearest existing folder ($_dir) and the
+# rest as written ($_rest). A link whose target does not exist yet is followed, so a link to a
+# missing ~/Applications still leads there; "missing/.." steps back as mkdir would.
+split_dir() {
   _rest=""
   _dir=$1
   _hops=0
@@ -66,12 +66,67 @@ real_dir() {
     fi
     case "$(basename "$_dir")" in
       .) _dir=$(dirname "$_dir") ;;
-      # "missing/..": mkdir would make "missing", then step back out of it.
       ..) _dir=$(dirname "$(dirname "$_dir")") ;;
       *) _rest="/$(basename "$_dir")$_rest"; _dir=$(dirname "$_dir") ;;
     esac
   done
-  printf '%s%s\n' "$(cd "$_dir" && pwd -P)" "$_rest"
+}
+
+# A folder's identity: its device and inode, the same for every spelling of it (a link, "//",
+# /Volumes/<startup disk>, the /System/Volumes/Data firmlink, another case).
+folder_id() { stat -c %d:%i "$1" 2>/dev/null || stat -f %d:%i "$1"; }
+lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# The key of folder $1: the identity of its nearest existing folder, then the rest in lower case
+# (APFS ignores case), so a folder that does not exist yet still has one key for all spellings.
+folder_key() {
+  split_dir "$1"
+  printf '%s%s\n' "$(folder_id "$_dir")" "$(lower "$_rest")"
+}
+
+# Whether folder $1 is folder $2 or inside it, by key: each folder above $1, existing or not to be.
+inside() {
+  _want=$(folder_key "$2")
+  split_dir "$1"
+  _id=$(folder_id "$_dir")
+  _path=$(lower "$_rest")
+  while :; do
+    [ "$_id$_path" = "$_want" ] && return 0
+    [ -z "$_path" ] && break
+    _path=$(dirname "$_path")
+    [ "$_path" = / ] && _path=""
+  done
+  _up=$(cd "$_dir" && pwd -P)
+  while [ "$_up" != / ] && [ "$_up" != // ]; do
+    _up=$(dirname "$_up")
+    [ "$(folder_id "$_up")" = "$_want" ] && return 0
+  done
+  return 1
+}
+
+# The user's home folder from the user database, not $HOME, which a session may have changed.
+user_home() {
+  dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' ||
+    true
+  getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6 || true
+}
+
+# Whether $1 is in ~/Applications (by $HOME or by the user database) or /Applications; prints
+# which. One folder per line, so a home folder with spaces stays whole.
+in_applications() {
+  _list=$(printf '%s/Applications\n/Applications\n' "$HOME"; user_home | sed 's|$|/Applications|')
+  _ifs=$IFS
+  IFS='
+'
+  for _apps in $_list; do
+    IFS=$_ifs
+    if inside "$1" "$_apps"; then
+      echo "$_apps"
+      return 0
+    fi
+  done
+  IFS=$_ifs
+  return 1
 }
 
 if [ "$dev" = 1 ]; then
@@ -82,15 +137,17 @@ if [ "$dev" = 1 ]; then
   # A ".." below a folder that does not exist yet cannot be resolved before mkdir creates it.
   case "/$dest/" in */../*) refuse "give --dest without \"..\"" ;; esac
   case "$dest" in /*) ;; *) dest="$PWD/$dest" ;; esac
-  # Compared in lower case: APFS ignores case, so /APPLICATIONS is /Applications.
-  lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
-  real_dest=$(lower "$(real_dir "$dest")")
-  for apps in "$HOME/Applications" /Applications; do
-    real_apps=$(lower "$(real_dir "$apps")")
-    case "$real_dest/" in
-      "$real_apps"/*) refuse "$dest is in $apps; build the dev app into a scratch folder" ;;
-    esac
-  done
+  if apps=$(in_applications "$dest"); then
+    refuse "$dest is in $apps; build the dev app into a scratch folder"
+  fi
+fi
+# --binary is for test bundles: never one that could replace the installed app.
+if [ "$binary" != target/release/hyperme ] && [ "$print_plist" = 0 ]; then
+  case "$dest" in /*) ;; *) dest="$PWD/$dest" ;; esac
+  if apps=$(in_applications "$dest"); then
+    echo "--binary: $dest is in $apps; bundle a given binary into a scratch folder only" >&2
+    exit 2
+  fi
 fi
 
 case "$dest" in

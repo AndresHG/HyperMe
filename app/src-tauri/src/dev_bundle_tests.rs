@@ -205,6 +205,109 @@ fn the_dev_mode_refuses_to_stand_in_for_the_installed_app() {
     }
 }
 
+/// #841 AC-2, the spellings macOS adds (the first review): `//`, the startup disk under
+/// `/Volumes`, and the `/System/Volumes/Data` firmlink all name the same folder, so the script
+/// compares folders by device and inode, not by text. `~/Applications` runs are real builds into
+/// the scratch home, existing or not yet made; `/Applications` runs only print.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_dev_mode_refuses_every_macos_spelling_of_the_applications_folders() {
+    let home = Scratch::new("spellings");
+    let h = home.0.to_str().unwrap();
+    let mut system: Vec<String> = vec![
+        "//Applications".into(),
+        "/System/Volumes/Data/Applications".into(),
+        "/System/Volumes/Data/Applications/sub".into(),
+        // Folders that exist inside it: found by the folders above them.
+        "/Applications/Utilities".into(),
+        "/System/Volumes/Data/Applications/Utilities".into(),
+    ];
+    // The startup disk is a link to `/` under `/Volumes`, whatever its name.
+    for entry in std::fs::read_dir("/Volumes").unwrap().flatten() {
+        if std::fs::canonicalize(entry.path()).is_ok_and(|p| p == Path::new("/")) {
+            system.push(format!("{}/Applications", entry.path().display()));
+        }
+    }
+    for dest in &system {
+        let args = ["--print-plist", "--dev", "--dest", dest];
+        assert_refused(&script(&home.0, &args), &args);
+    }
+    let homes = [
+        format!("//{h}/Applications"),
+        format!("/System/Volumes/Data{h}/Applications/sub"),
+        format!("/System/Volumes/Data{h}/APPLICATIONS"),
+    ];
+    for made in [false, true] {
+        if made {
+            std::fs::create_dir_all(home.0.join("Applications/sub")).unwrap();
+        }
+        for dest in &homes {
+            let args = ["--dev", "--binary", "/usr/bin/true", "--dest", dest];
+            assert_refused(&script(&home.0, &args), &args);
+        }
+    }
+    let left: Vec<_> = std::fs::read_dir(home.0.join("Applications"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["sub"], "a refused run built into ~/Applications");
+    assert_eq!(
+        std::fs::read_dir(home.0.join("Applications/sub"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+/// #841 AC-2, the second review: a session that changed `HOME` still cannot build the dev app
+/// into the user's own `~/Applications`, which the script reads from the user database. Printed
+/// only, so a broken refusal still writes nothing there.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_dev_mode_refuses_the_real_home_whatever_home_says() {
+    let scratch = Scratch::new("real-home");
+    let out = Command::new("id").arg("-un").output().unwrap();
+    let user = String::from_utf8(out.stdout).unwrap();
+    let out = Command::new("dscl")
+        .args([
+            ".",
+            "-read",
+            &format!("/Users/{}", user.trim()),
+            "NFSHomeDirectory",
+        ])
+        .output()
+        .unwrap();
+    let real = String::from_utf8(out.stdout).unwrap();
+    let real = real.trim().strip_prefix("NFSHomeDirectory: ").unwrap();
+    assert_ne!(Path::new(real), scratch.0);
+    let dest = format!("{real}/Applications/sub");
+    let args = ["--print-plist", "--dev", "--dest", &dest];
+    assert_refused(&script(&scratch.0, &args), &args);
+}
+
+/// #841, the first review's nit: `--binary` (the tests' stand-in binary) never bundles into
+/// `~/Applications`, the default destination, so it can never replace the installed app.
+#[test]
+fn a_given_binary_is_never_bundled_into_the_applications_folders() {
+    let home = Scratch::new("binary");
+    let apps = home.0.join("Applications");
+    for args in [
+        vec!["--binary", "/usr/bin/true"],
+        vec![
+            "--binary",
+            "/usr/bin/true",
+            "--dest",
+            apps.to_str().unwrap(),
+        ],
+    ] {
+        let out = script(&home.0, &args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(stderr.starts_with("--binary: "), "{args:?}: {stderr}");
+    }
+    assert!(!apps.exists(), "a refused run created it");
+}
+
 /// What `codesign` says the bundle at `app` is signed as.
 #[cfg(target_os = "macos")]
 fn signed_identifier(app: &Path) -> String {

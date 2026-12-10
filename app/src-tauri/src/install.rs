@@ -58,15 +58,20 @@ pub enum Kind {
 
 impl Kind {
     /// Whether this copy keeps away from the installed app's data, keys and updates.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn is_test_copy(self) -> bool {
         self != Kind::Installed
     }
 }
 
 /// The `CFBundleIdentifier` in the Info.plist of the bundle `executable` is in; `None` for a bare
-/// binary, or a plist that cannot be read or names none.
+/// binary, or a plist that cannot be read or names none. The bundle is found whatever the case of
+/// its `.app/Contents/MacOS/` (APFS ignores case), so a renamed `HyperMe Dev.APP` still names
+/// its identifier; this can only make a copy the dev app, never the installed one.
 pub fn identifier_of(executable: &Path) -> Option<String> {
-    let bundle = crate::onboarding::bundle_of(executable)?;
+    let text = executable.to_str()?;
+    let end = text.to_ascii_lowercase().find(".app/contents/macos/")?;
+    let bundle = Path::new(&text[..end + ".app".len()]);
     let value = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;
     let id = value
         .as_dictionary()?
@@ -449,6 +454,7 @@ mod tests {
     }
 
     /// The dev app's identifier, as `scripts/bundle-macos.sh --dev` writes it.
+    #[cfg(target_os = "macos")]
     const DEV: &str = "org.hyperme.HyperMe.dev";
 
     /// #841 AC-4, the costly case: a dev bundle someone put in an installed place (the stand-in
@@ -471,6 +477,9 @@ mod tests {
         // Any identifier but the installed app's: a renamed or hand-made copy is no installed app.
         let other = apps.bundle("Other.app", "org.example.Something");
         assert_eq!(kind_of_launch(&other), Kind::DevApp);
+        // A bundle renamed in another case (the second review): still read by its identifier.
+        let shouted = apps.bundle("Shouted Dev.APP", DEV);
+        assert_eq!(kind_of_launch(&shouted), Kind::DevApp);
     }
 
     /// #841 AC-4: the dev app in a test place, and a link in an installed place leading to it,

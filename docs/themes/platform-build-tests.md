@@ -240,7 +240,10 @@ application of its own, so desktop tools can click in it and macOS keeps its gra
 `scripts/bundle-macos.sh --dev --dest <scratch folder>` builds `HyperMe Dev.app`, identifier
 `org.hyperme.HyperMe.dev`, name "HyperMe Dev", no `hyperme://`, signed by the same local rules
 under its own identifier. `--dev` refuses no `--dest`, a `--dest` at or under `~/Applications` or
-`/Applications` (any spelling, link or case), `--register-scheme` and `--identity`. The app also
+`/Applications` (folders compared by device and inode, so `//`, the startup disk under `/Volumes`,
+the `/System/Volumes/Data` firmlink, a link or another case are the same folder; `~/Applications`
+by `$HOME` and by the user database), `--register-scheme` and `--identity`; `--binary` (the tests'
+stand-in binary) never bundles into either folder. The app also
 judges itself by the identifier in its Info.plist (`install::kind_of_launch`): any identifier but
 `org.hyperme.HyperMe` is the dev app, a test copy wherever it runs, `~/Applications` included; an
 Info.plist that is missing or unreadable changes nothing, so the installed app never flips. It
