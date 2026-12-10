@@ -17,7 +17,7 @@ use hyperme_core::config::{CleanupLevel, Config};
 use hyperme_core::dictation::Settings;
 use hyperme_core::dictionary::Dictionary;
 use hyperme_providers::cleanup::prompt_version;
-use hyperme_quality::replay::{Replayed, replay, replay_raw};
+use hyperme_quality::replay::{Input, Replayed, replay_raw, replay_through};
 use hyperme_quality::report::{gold_draft, markdown, summarise, table, texts};
 use hyperme_quality::set::{self, Lang};
 
@@ -25,7 +25,7 @@ const USAGE: &str = "\
 usage:
   hyperme-quality run --set DIR [--names FILE] [--dictionary FILE] [--only es-01,en-02]
                       [--level light] [--prompt v4] [--deadline-ms N] [--config FILE] [--network TEXT]
-                      [--reuse-raw FILE [--pace-ms N]] [--out FILE | --no-results]
+                      [--reuse-raw FILE [--pace-ms N]] [--input-delay-ms N] [--out FILE | --no-results]
   hyperme-quality import --set DIR [--history DIR] [--days N]
   hyperme-quality edit --set DIR [--only ID,ID] [--config FILE] [--app NAME] [--network TEXT]
                        [--out FILE]
@@ -35,6 +35,8 @@ usage:
   hyperme-quality mic-start --help   (how late the microphone starts; spec 671, AC-8)
 
 `mail` reads no config unless --config names one: it never opens the app's data folder.
+--input-delay-ms N plays each sample through a replay input that starts N ms late (spec 671,
+AC-10); it needs `cargo run -p hyperme-quality --features input-delay -- run ...`.
 --judge-model scores each answer with that model (on the answers provider, or
 --judge-provider) against a rubric; --judge-price is its US dollars per million tokens.
 
@@ -47,9 +49,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("run") => Options::parse(&args[1..]).and_then(|o| run(&o)),
-        Some("import") => Options::parse(&args[1..]).and_then(|o| import(&o)),
-        Some("edit") => Options::parse(&args[1..]).and_then(|o| edit(&o)),
-        Some("mail") => Options::parse(&args[1..]).and_then(|o| mail(&o)),
+        Some("import") => not_run(&args[1..]).and_then(|o| import(&o)),
+        Some("edit") => not_run(&args[1..]).and_then(|o| edit(&o)),
+        Some("mail") => not_run(&args[1..]).and_then(|o| mail(&o)),
         Some("mic-start") => hyperme_quality::micstart::main(&args[1..]),
         _ => Err(USAGE.to_owned()),
     };
@@ -69,6 +71,7 @@ struct Options {
     dictionary: Option<PathBuf>,
     reuse_raw: Option<PathBuf>,
     pace_ms: Option<u64>,
+    input_delay_ms: Option<u64>,
     only: Vec<String>,
     prompt: Option<String>,
     level: Option<CleanupLevel>,
@@ -108,6 +111,7 @@ impl Options {
                 "--dictionary" => o.dictionary = Some(value()?.into()),
                 "--reuse-raw" => o.reuse_raw = Some(value()?.into()),
                 "--pace-ms" => o.pace_ms = Some(number(value()?)?),
+                "--input-delay-ms" => o.input_delay_ms = Some(number(value()?)?),
                 "--only" => {
                     o.only = value()?.split(',').map(|s| s.trim().to_owned()).collect();
                 }
@@ -495,10 +499,29 @@ fn mail(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// The options of a subcommand other than `run`, which plays no dictation audio: a late input
+/// asked of it is refused, never ignored.
+fn not_run(args: &[String]) -> Result<Options, String> {
+    let o = Options::parse(args)?;
+    if o.input_delay_ms.is_some() {
+        return Err("--input-delay-ms applies to `run` only".to_owned());
+    }
+    Ok(o)
+}
+
 fn run(o: &Options) -> Result<(), String> {
+    // Before any key is read: a delay that cannot be had is refused here.
+    let input = Input::from_option(o.input_delay_ms)?;
     let dir = o.set()?;
     set::check_location(dir)?;
     let set = set::load(dir, &o.only, o.names.as_deref())?;
+    if input != Input::Frames && (o.reuse_raw.is_some() || set.text_only) {
+        return Err(
+            "--input-delay-ms plays the samples' audio through a late input: a cleanup-only \
+             replay (--reuse-raw, or a text set) has none"
+                .to_owned(),
+        );
+    }
     let (mut config, config_from) = config(o.config.as_deref())?;
     if let Some(level) = o.level {
         config.cleanup.level = level;
@@ -546,7 +569,8 @@ fn run(o: &Options) -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|e| format!("starting the runtime: {e}"))?;
-    let results = match &saved {
+    // What the speech went through, in the results file's words: from the replay that ran.
+    let (results, through) = match &saved {
         Some(raw) => {
             eprintln!(
                 "Cleaning {} saved transcripts (cleanup only) from {}",
@@ -554,7 +578,7 @@ fn run(o: &Options) -> Result<(), String> {
                 set.dir.display()
             );
             let pace = Duration::from_millis(o.pace_ms.unwrap_or(0));
-            runtime.block_on(replay_raw(
+            let results = runtime.block_on(replay_raw(
                 &cleanup,
                 settings,
                 &set.samples,
@@ -562,7 +586,8 @@ fn run(o: &Options) -> Result<(), String> {
                 raw,
                 pace,
                 |r| eprintln!("{}", line(r)),
-            ))
+            ));
+            (results, None)
         }
         None => {
             // The same path the app builds its speech provider with, so any speech protocol in
@@ -576,19 +601,42 @@ fn run(o: &Options) -> Result<(), String> {
                 audio_s,
                 set.dir.display()
             );
-            runtime.block_on(replay(
+            runtime.block_on(replay_through(
                 &speech,
                 &cleanup,
                 settings,
                 &set.samples,
                 &set.apps,
-                |r| {
-                    eprintln!("{}", line(r));
-                },
+                input,
+                |r| eprintln!("{}", line(r)),
             ))
         }
     };
+    if let Some(through) = &through {
+        eprintln!("Speech went {through}.");
+    }
 
+    let speech = match &reuse_raw {
+        Some(path) => format!(
+            "not called: raw transcripts reused from `{}` (an earlier live run), \
+             cleanup only{}",
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned()
+            ),
+            o.pace_ms
+                .map_or(String::new(), |ms| format!(", {ms} ms between samples"))
+        ),
+        None => format!("{} `{}`", config.speech.provider, config.speech.model),
+    };
+    let keep = keep(
+        speech,
+        saved.is_none(),
+        input,
+        through.as_deref(),
+        &results,
+        &set.gold,
+    )?;
     let rows = summarise(&results, &set.gold, &set.names);
     println!("\n{}", table(&rows));
 
@@ -613,22 +661,7 @@ fn run(o: &Options) -> Result<(), String> {
             "Network",
             o.network.clone().unwrap_or_else(|| "not stated".to_owned()),
         ),
-        (
-            "Speech",
-            match &reuse_raw {
-                Some(path) => format!(
-                    "not called: raw transcripts reused from `{}` (an earlier live run), \
-                     cleanup only{}",
-                    path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned()
-                    ),
-                    o.pace_ms
-                        .map_or(String::new(), |ms| format!(", {ms} ms between samples"))
-                ),
-                None => format!("{} `{}`", config.speech.provider, config.speech.model),
-            },
-        ),
+        ("Speech", keep.speech.clone()),
         (
             "Cleanup",
             format!(
@@ -697,26 +730,18 @@ fn run(o: &Options) -> Result<(), String> {
     )
     .map_err(|e| format!("writing {}: {e}", texts_path.display()))?;
     eprintln!("Texts (private): {}", texts_path.display());
-    // A live run's raw transcripts, for cleanup-only replays with --reuse-raw.
-    if saved.is_none() {
-        let raw: BTreeMap<String, String> = results
-            .iter()
-            .filter_map(|r| r.raw.clone().map(|raw| (r.sample.clone(), raw)))
-            .collect();
+    // A live run's raw transcripts, for cleanup-only replays with --reuse-raw. A late input's
+    // transcripts lack their first words, so they are kept neither for --reuse-raw nor as
+    // drafts of gold (review of PR 801).
+    if let Some(raw) = &keep.raw {
         let raw_path = unused(&set.dir, &format!("raw-{date}"), "json");
-        set::write_raw(&raw_path, &raw)?;
+        set::write_raw(&raw_path, raw)?;
         eprintln!(
             "Raw transcripts (private), for --reuse-raw: {}",
             raw_path.display()
         );
     }
-    let missing: BTreeMap<String, String> =
-        serde_json::from_str::<BTreeMap<String, String>>(&gold_draft(&results))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(name, _)| !set.gold.contains_key(name))
-            .collect();
-    let drafted = set::add_to_draft(&set.dir, &missing)?;
+    let drafted = set::add_to_draft(&set.dir, &keep.drafts)?;
     if drafted > 0 {
         eprintln!(
             "{drafted} samples have no corrected text yet: added to {}. Correct them and move \
@@ -817,4 +842,177 @@ fn import(o: &Options) -> Result<(), String> {
         done.skipped
     );
     Ok(())
+}
+
+/// What a run keeps of its replay, decided from the input that fed the engine (spec 671, AC-10;
+/// verifier's finding on PR 801): `run()` only writes it.
+#[derive(Debug, PartialEq, Eq)]
+struct Keep {
+    /// The results file's Speech line: the provider, then the input when it was not today's
+    /// frames.
+    speech: String,
+    /// The raw transcripts for `--reuse-raw`, when written.
+    raw: Option<BTreeMap<String, String>>,
+    /// The pasted texts added to `gold-draft.json`.
+    drafts: BTreeMap<String, String>,
+}
+
+/// A late input's transcripts lack their first words: they are kept neither for `--reuse-raw`
+/// nor as drafts of gold, and the results file says the input was late. A live run through
+/// today's frames keeps both, as before; a cleanup-only replay keeps no raw file. The input
+/// asked for and the words `replay_through` returned must agree, or nothing is kept and no
+/// report is written (reviews of PR 801).
+fn keep(
+    speech: String,
+    live: bool,
+    input: Input,
+    through: Option<&str>,
+    results: &[Replayed],
+    gold: &BTreeMap<String, String>,
+) -> Result<Keep, String> {
+    if (input != Input::Frames) != through.is_some() {
+        return Err("the replay did not go through the input that was asked for".to_owned());
+    }
+    let full = through.is_none();
+    Ok(Keep {
+        speech: through.map_or(speech.clone(), |t| format!("{speech}, {t}")),
+        raw: (live && full).then(|| {
+            results
+                .iter()
+                .filter_map(|r| r.raw.clone().map(|raw| (r.sample.clone(), raw)))
+                .collect()
+        }),
+        drafts: if full {
+            serde_json::from_str::<BTreeMap<String, String>>(&gold_draft(results))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(name, _)| !gold.contains_key(name))
+                .collect()
+        } else {
+            BTreeMap::new()
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// Spec 671 AC-10 (issue 753): `--input-delay-ms N` is read as N ms; without the replay
+    /// microphone built in it is refused, never ignored, so no run without the late start is
+    /// reported as one with it.
+    #[test]
+    fn an_input_delay_is_read_or_refused() {
+        let o = Options::parse(&args("--set x --input-delay-ms 300")).unwrap();
+        assert_eq!(o.input_delay_ms, Some(300));
+        assert_eq!(Input::from_option(None), Ok(Input::Frames));
+        let delay = Input::from_option(Some(300));
+        if cfg!(feature = "input-delay") {
+            assert_ne!(delay, Ok(Input::Frames));
+            assert!(delay.is_ok(), "{delay:?}");
+        } else {
+            let refused = delay.unwrap_err();
+            assert!(refused.contains("--features input-delay"), "{refused}");
+        }
+        let elsewhere = not_run(&args("--set x --input-delay-ms 300")).unwrap_err();
+        assert!(elsewhere.contains("`run` only"), "{elsewhere}");
+        assert!(not_run(&args("--set x")).is_ok());
+    }
+
+    /// Spec 671 AC-10 (verifier's finding on PR 801): a late run's results file says it was
+    /// late, and its transcripts, which lack their first words, reach neither `raw-<date>.json`
+    /// nor `gold-draft.json`; a run through today's frames keeps both exactly as before.
+    #[test]
+    fn a_late_run_is_named_and_keeps_no_transcripts() {
+        use hyperme_quality::replay::Pasted;
+        let replayed = |sample: &str, raw: &str, text: &str| Replayed {
+            sample: sample.to_owned(),
+            lang: None,
+            raw: Some(raw.to_owned()),
+            outcome: Ok(Pasted {
+                text: text.to_owned(),
+                fallback: false,
+                why: None,
+                stt_ms: 1,
+                first_ms: None,
+                total_ms: 2,
+            }),
+        };
+        let results = [
+            replayed("a", "raw a", "Text a."),
+            replayed("b", "raw b", "Text b."),
+        ];
+        let gold = BTreeMap::from([("a".to_owned(), "Gold a.".to_owned())]);
+        let texts = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        let provider = "stand-in `model`".to_owned();
+
+        let today = keep(provider.clone(), true, Input::Frames, None, &results, &gold);
+        assert_eq!(
+            today,
+            Ok(Keep {
+                speech: provider.clone(),
+                raw: Some(texts(&[("a", "raw a"), ("b", "raw b")])),
+                drafts: texts(&[("b", "Text b.")]),
+            })
+        );
+        let today = today.unwrap();
+
+        let words = "each sample through the replay microphone: one input whose audio starts \
+                     300 ms late";
+        // Words with no late input, or a late input with no words, keep nothing.
+        assert!(
+            keep(
+                provider.clone(),
+                true,
+                Input::Frames,
+                Some(words),
+                &results,
+                &gold
+            )
+            .is_err()
+        );
+        #[cfg(feature = "input-delay")]
+        {
+            let late_input = Input::from_option(Some(300)).unwrap();
+            assert!(keep(provider.clone(), true, late_input, None, &results, &gold).is_err());
+            let late = keep(
+                provider.clone(),
+                true,
+                late_input,
+                Some(words),
+                &results,
+                &gold,
+            );
+            assert_eq!(
+                late,
+                Ok(Keep {
+                    speech: format!("{provider}, {words}"),
+                    raw: None,
+                    drafts: BTreeMap::new(),
+                })
+            );
+        }
+
+        // A cleanup-only replay writes no raw file of its own, and drafts as before.
+        let reused = keep(
+            provider.clone(),
+            false,
+            Input::Frames,
+            None,
+            &results,
+            &gold,
+        )
+        .unwrap();
+        assert_eq!(reused.raw, None);
+        assert_eq!(reused.drafts, today.drafts);
+    }
 }

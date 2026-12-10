@@ -165,3 +165,46 @@ fn no_rig_in_a_release() {
         );
     }
 }
+
+/// Spec 671 AC-6 for slice 1b (issue 753): `hyperme-quality`'s `input-delay` feature turns the
+/// replay microphone on. A workspace-wide build (`cargo build --release` at the root) unifies
+/// the features of every member, so if that feature, or any member's normal dependency on
+/// `replay`, were on by default, the app built that way would hold the replay microphone. The
+/// feature tree of such a build, without dev-dependencies (tests turn `replay` on, and are no
+/// release), names no `replay` and no `rig`.
+#[test]
+fn no_replay_in_a_workspace_build() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args([
+            "tree",
+            "--locked",
+            "--workspace",
+            "--target",
+            "all",
+            "-e",
+            "features,normal,build",
+            "-i",
+            "hyperme-platform",
+            "--prefix",
+            "none",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let tree = String::from_utf8(out.stdout).unwrap();
+    // The harness is in the build, so an empty or failed listing cannot pass.
+    assert!(
+        tree.contains(r#"hyperme-quality feature "default""#),
+        "the workspace feature tree of hyperme-platform does not show hyperme-quality, so it was \
+         not read; stdout: {tree:?}; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for line in tree.lines() {
+        assert!(
+            !line.contains(r#"feature "replay""#) && !line.contains(r#"feature "rig""#),
+            "a workspace build turns on a test feature: {line}"
+        );
+    }
+}

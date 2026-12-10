@@ -67,6 +67,7 @@ and `GROQ_API_KEY` (the provider name in capitals, then `_API_KEY`) take precede
 | `--dictionary FILE` | A dictionary in the text format (`Zentrix: zen trix`), applied as in the app: substituted in the raw transcript and named in the cleanup prompt. Without it, no dictionary: the app's own dictionary store is not read |
 | `--reuse-raw FILE` | Cleanup only: reuse the raw transcripts of an earlier run (below) |
 | `--pace-ms N` | With `--reuse-raw`: wait this long between samples, for a provider's free-tier rate limit |
+| `--input-delay-ms N` | Each sample plays through the replay microphone, the app's capture policy over one input whose audio starts N ms late (spec 671, AC-10): the engine gets the sample less its first N ms. Needs `--features input-delay`; refused without it, and with `--reuse-raw`. The results file says so on its Speech line |
 | `--config FILE` | Another config than the app's |
 | `--network TEXT` | Written into the results file, such as `wired` or `Wi-Fi` |
 | `--out FILE` | Where the results file goes; `--no-results` writes none |

@@ -4,6 +4,8 @@
 //! for the room, so quiet air is never a run of zeros, and has a place on the timeline at every
 //! moment, so a test can tell where on the air any 10 ms of delivered audio came from (#702).
 
+use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The pitch of each word, far enough apart to tell at 16 and 24 kHz. Each is a whole number of
@@ -63,6 +65,38 @@ pub struct Clip {
     pub words: Vec<Word>,
     /// When the key goes up.
     pub key_up_ms: u32,
+    /// Recorded audio played in place of the words and the room (`Clip::recorded`).
+    recording: Option<Recording>,
+}
+
+/// A saved sample as the air (spec 671 slice 1b, issue 753): the quality harness plays it
+/// through the replay device.
+#[derive(Clone, PartialEq)]
+struct Recording {
+    rate: u32,
+    pcm: Arc<[i16]>,
+}
+
+impl fmt::Debug for Recording {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Recording")
+            .field("rate", &self.rate)
+            .field("samples", &self.pcm.len())
+            .finish()
+    }
+}
+
+impl Recording {
+    /// The sample nearest to `t` seconds, scaled as the pipeline expects: its conversion
+    /// (`* i16::MAX`, clamped to -1..1, then towards zero) gives back every value but
+    /// `i16::MIN`, which comes back as `-i16::MAX`. Nothing outside the recording.
+    fn at(&self, t: f64) -> f32 {
+        let index = (t * f64::from(self.rate)).round();
+        if index < 0.0 || index >= self.pcm.len() as f64 {
+            return 0.0;
+        }
+        f32::from(self.pcm[index as usize]) / f32::from(i16::MAX)
+    }
 }
 
 /// A stretch of a word that was heard, on the delivered audio's own timeline.
@@ -99,7 +133,25 @@ impl Clip {
             .max()
             .unwrap_or(0)
             + 200;
-        Clip { words, key_up_ms }
+        Clip {
+            words,
+            key_up_ms,
+            recording: None,
+        }
+    }
+
+    /// A recorded sample (mono, `rate` Hz) as the air from key-down, with no words or room: a
+    /// device at the same rate delivers it sample for sample. The key goes up where it ends.
+    pub fn recorded(pcm: &[i16], rate: u32) -> Clip {
+        let key_up_ms = (pcm.len() as u64 * 1000).div_ceil(u64::from(rate)) as u32;
+        Clip {
+            words: Vec::new(),
+            key_up_ms,
+            recording: Some(Recording {
+                rate,
+                pcm: pcm.into(),
+            }),
+        }
     }
 
     /// The #645 case: 80 ms of quiet, then word 1 ("Hyper") from 80 to 380 ms, then words 2 to
@@ -135,8 +187,12 @@ impl Clip {
         }
     }
 
-    /// The air at `t` seconds from key-down; before key-down, only the room.
+    /// The air at `t` seconds from key-down; before key-down, only the room. A recording has no
+    /// room: before key-down and after its end, nothing.
     pub fn at(&self, t: f64) -> f32 {
+        if let Some(recording) = &self.recording {
+            return recording.at(t);
+        }
         (room(t) + self.words_at(t)) as f32
     }
 
@@ -659,6 +715,25 @@ fn stretches(pcm: &[i16], rate: u32, clip: &Clip) -> Vec<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 671 AC-10 (issue 753): a recorded sample played as the air comes back sample for
+    /// sample through the pipeline's own conversion at its own rate, as nothing before key-down
+    /// or after its end, and its key goes up where it ends.
+    #[test]
+    fn a_recording_plays_back_its_own_samples() {
+        let pcm: Vec<i16> = (0..2_400)
+            .map(|n| ((n * 37) % 65_535 - 32_767) as i16)
+            .chain([i16::MAX, -i16::MAX, 0, 1, -1])
+            .collect();
+        let clipped = Clip::recorded(&[i16::MIN], 24_000).render(24_000);
+        assert_eq!(clipped[0], -i16::MAX, "the pipeline's own floor");
+        let clip = Clip::recorded(&pcm, 24_000);
+        assert_eq!(clip.key_up_ms, 101, "2405 samples are 100.2 ms");
+        assert!(clip.words.is_empty());
+        assert_eq!(clip.render(24_000)[..pcm.len()], pcm[..]);
+        assert_eq!(clip.at(-1.0 / 24_000.0), 0.0);
+        assert_eq!(clip.at(pcm.len() as f64 / 24_000.0), 0.0);
+    }
 
     /// Spec 671 AC-5, design.md 3.3: the detector finds each word of a generated clip, in order,
     /// for its whole length, within the detector's window.
