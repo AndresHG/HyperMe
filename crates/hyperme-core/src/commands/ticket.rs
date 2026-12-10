@@ -398,7 +398,9 @@ const FILLER_WORDS: [&str; 9] = [
 ];
 /// "A Linear ticket": an article, the name, then a ticket word.
 const A_WORDS: [&str; 4] = ["a", "an", "un", "una"];
-const TICKET_WORDS: [&str; 4] = ["ticket", "issue", "bug", "incidencia"];
+/// The words that say a ticket. Each is a keyword of the shipped ticket row, so a tracker named
+/// beside one always brings the ticket row in (#869; a test holds the two lists together).
+pub const TICKET_WORDS: [&str; 4] = ["ticket", "issue", "bug", "incidencia"];
 /// The most filler words between the ticket word and "in".
 const MAX_FILLER: usize = 2;
 /// Words after a tracker's name that end where the ticket goes ("in Linear for the crash").

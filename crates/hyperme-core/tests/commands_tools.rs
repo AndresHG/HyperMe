@@ -792,3 +792,20 @@ fn issue869_a_row_named_with_spaces_is_still_that_row() {
         .count();
     assert_eq!(tasks, 1);
 }
+
+/// Issue 869 (round 4 of review of PR 872): every word that can send a ticket to a tracker is a
+/// keyword of the shipped ticket row, so "a ticket in Linear" with no tracker always brings the
+/// ticket row in and is refused, never a to-do.
+#[test]
+fn issue869_ticket_words_are_keywords_of_the_ticket_row() {
+    let config = Config::default();
+    let row = config
+        .commands
+        .keywords
+        .iter()
+        .find(|r| r.command == hyperme_core::commands::ticket::TICKET_ROW)
+        .expect("the ticket row ships");
+    for word in hyperme_core::commands::ticket::TICKET_WORDS {
+        assert!(row.words.iter().any(|w| w == word), "{word}");
+    }
+}
