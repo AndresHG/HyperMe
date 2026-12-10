@@ -415,3 +415,40 @@ async fn i6_an_unreachable_commands_host_says_commands() {
         error.message
     );
 }
+
+/// Issue #636, i2, from its review: chat completions' `finish_reason: content_filter` is an
+/// invalid answer on stage 3, even with a call in it: asked again once, then refused, as on
+/// Responses; never handed to the fallback.
+#[tokio::test]
+async fn i2_a_filtered_chat_answer_is_invalid() {
+    let body = json!({"choices": [{"index": 0, "message": {
+        "role": "assistant",
+        "tool_calls": [{"id": "c1", "type": "function",
+            "function": {"name": "add_tasks", "arguments": "{\"tasks\":[{\"title\":\"x\"}]}"}}],
+    }, "finish_reason": "content_filter"}]});
+    let (base, requests) = serve(
+        models(),
+        answer("200 OK", "application/json", &body.to_string()),
+    )
+    .await;
+    let (spare, spare_requests) = serve(
+        models(),
+        tool_call("add_tasks", r#"{"tasks":[{"title":"y"}]}"#),
+    )
+    .await;
+    let fields = model(&base);
+    let fallback = model(&spare);
+    let w = world();
+    let understood = Stages {
+        fallback: Some(&fallback),
+        ..stages(&w, &fields, &fields)
+    }
+    .understand("remind me to call the dentist", &context())
+    .await;
+    assert!(
+        matches!(understood, Understood::Refused(Refusal::Malformed)),
+        "{understood:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert!(spare_requests.lock().unwrap().is_empty());
+}

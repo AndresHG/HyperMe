@@ -916,3 +916,47 @@ fn i4_a_fallback_that_cannot_be_built_is_logged_without_the_key() {
         assert!(!log.contains(sentinel), "{log}");
     }
 }
+
+/// Issue #636, i2, from its review: a streamed required call stopped by the content filter
+/// ends with the filter's reason, not an error, as the whole answer does.
+#[tokio::test]
+async fn i2_a_streamed_filtered_required_call_ends_with_the_filter() {
+    use hyperme_core::llm::{End, Event, LanguageModel, Message, Output, Request, ToolChoice};
+    let stream = [
+        json!({"type": "response.created", "response": {"status": "in_progress"}}),
+        json!({"type": "response.incomplete", "response": {"status": "incomplete",
+            "incomplete_details": {"reason": "content_filter"},
+            "usage": {"input_tokens": 10, "output_tokens": 0}}}),
+    ]
+    .iter()
+    .map(|e| format!("data: {e}\n\n"))
+    .collect::<String>();
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &stream)).await;
+    let model = OpenAiResponses::new("openai-responses", &base, "gpt-6-luna", KEY).unwrap();
+    let w = world();
+    let tools: Vec<_> = ["add_tasks"]
+        .iter()
+        .filter_map(|n| w.registry.get(n))
+        .collect();
+    let request = Request {
+        system: "s".to_owned(),
+        messages: vec![Message::User("u".to_owned())],
+        tools: &tools,
+        tool_choice: ToolChoice::Required,
+        output: Output::Text,
+        reasoning: effort("low"),
+        max_output_tokens: None,
+        stream: true,
+        usage: true,
+        role: "commands",
+    };
+    let mut events = Vec::new();
+    model
+        .stream(&request, &mut |e| events.push(e))
+        .await
+        .unwrap();
+    assert_eq!(
+        events.last(),
+        Some(&Event::End(End::Other("content_filter".to_owned())))
+    );
+}
