@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh
       - run: sh scripts/test-signing.sh
       - run: sh rig/probe/test-guard.sh
       - run: sh scripts/test-ci-docs-only.sh
@@ -58,6 +58,7 @@ jobs:
       - run: sh scripts/test-ci-swift.sh
       - run: sh scripts/test-ci-master-mac.sh
       - run: sh scripts/test-ci-quarantine.sh
+      - run: sh scripts/test-ci-build-reads.sh
       - run: bash scripts/test-clean-builds.sh
       - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
         run: |
@@ -256,6 +257,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The build's start, before any cache is restored: scripts/ci-build-reads.sh reads only
+      # what this job compiled (issue 711).
+      - run: touch "$RUNNER_TEMP/build-start"
+
       - name: Install system headers (cpal, Tauri)
         working-directory: .
         run: >
@@ -323,6 +328,11 @@ jobs:
         if: steps.quarantine.outputs.exclude != ''
         run: sh scripts/ci-quarantine.sh report linux
 
+      - name: Files the build read (issue 711)
+        # A document the build reads would let a documentation-only pull request skip this job
+        # and break master; rustc lists every file it read.
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
+
       - name: Replay suite under 10 s (spec 671, AC-5)
         # The replay microphone's tests run on a made-up clock; timed after the build.
         if: matrix.crate == '.'
@@ -372,6 +382,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The build's start, before any cache is restored: scripts/ci-build-reads.sh reads only
+      # what this job compiled (issue 711).
+      - run: touch "$RUNNER_TEMP/build-start"
+
       # llvm-tools: swift-rs promotes the native bubble's C functions with its llvm-objcopy,
       # which Xcode 27 leaves internal (spec 391, design.md).
       - uses: dtolnay/rust-toolchain@stable
@@ -410,6 +424,11 @@ jobs:
       - name: Quarantined tests (report only)
         if: steps.quarantine.outputs.exclude != ''
         run: sh scripts/ci-quarantine.sh report macos
+
+      - name: Files the build read (issue 711)
+        # A document the build reads would let a documentation-only pull request skip this job
+        # and break master; rustc lists every file it read.
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
 
       - name: Replay suite under 10 s (spec 671, AC-5)
         run: sh scripts/replay-suite.sh

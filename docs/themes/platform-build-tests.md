@@ -129,9 +129,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   and `path` attribute must be one plain shape (a plain string, no escape, no line break) or the
   guard fails, and every `.rs` file is code wherever it sits
   ([#711](https://github.com/AndresHG/hyperme/issues/711)). It searches a copy with comments
-  and literals blanked. Known limits: a path inside a `macro_rules!` read from where the macro is
-  used, and macros from other crates that read files (`include_dir!`, `rust-embed`,
-  `sqlx::migrate!`), which the tree does not use.
+  and literals blanked. Behind it, both Rust jobs read rustc's own list of the files each compile
+  read (`scripts/ci-build-reads.sh`) and fail on any file the rule treats as documentation, so a
+  macro, attribute or Cargo setting the text search misses is still caught when the code that
+  adds it is built. Known limits: code no CI job compiles (another platform, a feature not
+  built), and what a build script reads; the tree has neither reading documents today.
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
