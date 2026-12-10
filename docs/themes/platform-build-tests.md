@@ -85,7 +85,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   reader it may hold the write lock for microseconds (SQLite's `walIndexReadHdr`), so a test
   writer must wait as the app's does (2 s); one with no wait failed about 1 run in 20. A renamed
   root span (20 traces of a root core does not declare) is red, not "no data", and a nightly
-  whose report died writes "could not read" even if an old result was left behind. Its output is numbers and fixed words only, built from a
+  whose report died writes "could not read" even if an old result was left behind. A reader that closes after the app has quit (it closes last) neither checkpoints nor deletes the
+  `-wal`; with the read-only flag or `mode=ro` alone SQLite still opens it read-only, so only
+  removing both makes a reader that writes. Whether to open the `-shm` read-only too
+  (`readonly_shm=1`) is the coordinator's call. Its output is numbers and fixed words only, built from a
   struct that holds nothing else. Red, too few, not measured (red) and no data (never green) are
   four states; the store's queries are now functions over a connection, shared by `TraceStore`
   and the reader. The thresholds are spec 7.4's starting values, marked not agreed, until the

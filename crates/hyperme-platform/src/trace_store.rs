@@ -1030,6 +1030,53 @@ mod tests {
         drop(writer);
     }
 
+    /// AC-16, the reader closing last (verifier of PR 837): the app writes and quits while a
+    /// report is still reading, so the report's connection is the last one to close. A connection
+    /// that could write would then checkpoint into the main file and delete the `-wal`; the
+    /// reader must leave both as they are.
+    #[test]
+    fn a_reader_closing_last_leaves_the_store_and_its_wal() {
+        let dir = store_dir("closes-last");
+        let path = made_up_store(&dir);
+        let writer = connect(&path).unwrap();
+        let reader = TraceReader::open_read_only(&path).unwrap();
+        assert!(!reader.immutable);
+        // SQLite's own answer: the connection cannot write (sqlite3_db_readonly).
+        assert!(reader.db.is_readonly(rusqlite::MAIN_DB).unwrap());
+        assert_eq!(reader.count().unwrap(), 1);
+        writer
+            .execute(
+                "INSERT INTO trace (kind, started_ms, duration_us, outcome) VALUES ('dictation', 3, 4, 'pasted')",
+                [],
+            )
+            .unwrap();
+        drop(writer);
+        let wal = beside(&path, "-wal");
+        assert!(
+            wal.exists(),
+            "the writer folded its WAL while the reader was open"
+        );
+        let main = (
+            std::fs::read(&path).unwrap(),
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+        );
+        let wal_bytes = std::fs::read(&wal).unwrap();
+        assert_eq!(reader.count().unwrap(), 2, "the reader reads the WAL");
+        drop(reader);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            main.0,
+            "the main file changed"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            main.1,
+            "the main file's change time moved"
+        );
+        assert!(wal.exists(), "the -wal was deleted");
+        assert_eq!(std::fs::read(&wal).unwrap(), wal_bytes, "the -wal changed");
+    }
+
     /// A `-wal` without its `-shm`: opening would create the `-shm`, so the reader refuses.
     #[test]
     fn a_wal_without_its_index_is_refused() {

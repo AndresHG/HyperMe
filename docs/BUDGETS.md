@@ -41,7 +41,13 @@ hyperme-quality budgets --check latest.json
     to the `-shm`, which is shared memory and holds no data: it sets a read mark there, it may take
     the write lock for microseconds when it catches the index's header mid-update (the app's
     writer waits up to 2 s for it), and after a crash with the app not running it may rebuild the
-    index there. A write took under 500 ms in every run of `a_report_while_the_app_writes`;
+    index there. A write took under 500 ms in every run of `a_report_while_the_app_writes`. When
+    the app quits while a report is reading, the report's connection closes last; being
+    read-only, it neither checkpoints nor deletes the `-wal` (sqlite.org/walformat.html, 1.4 and
+    2.3.2), held by `a_reader_closing_last_leaves_the_store_and_its_wal`. Whether the read mark
+    in the `-shm` is acceptable, or the reader should also open the `-shm` read-only
+    (`readonly_shm=1`, a URI option of SQLite's Unix VFS that uri.html does not list), is the
+    coordinator's decision before the first read of the real store;
   - when the app is not running (no `-wal`) a read-only open would leave an empty `-wal` and a
     32 KB `-shm` beside the store (SQLite's "Read-Only Databases", sqlite.org/wal.html; seen on
     SQLite 3.54), so it opens with `immutable=1`, which takes no lock and creates no file

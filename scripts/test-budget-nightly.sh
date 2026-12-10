@@ -39,8 +39,9 @@ now_ms=$(( $(date +%s) * 1000 ))
 yesterday=$((now_ms - 86400000))
 
 # A stand-in store: the columns the report reads, 25 dictations with key-down $2 ms, 3 commands
-# and one spoken question.
+# and one spoken question, around $3 (yesterday by default).
 store() {
+  base="${3:-$yesterday}"
   sqlite3 "$1" "
   CREATE TABLE trace (id INTEGER PRIMARY KEY, history_id INTEGER, kind TEXT NOT NULL,
     started_ms INTEGER NOT NULL, duration_us INTEGER NOT NULL, outcome TEXT NOT NULL,
@@ -51,19 +52,19 @@ store() {
     fields TEXT NOT NULL, events TEXT NOT NULL, PRIMARY KEY (trace_id, idx));
   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 25)
   INSERT INTO trace (id, kind, started_ms, duration_us, outcome)
-    SELECT i, 'dictation', $yesterday - i * 60000, 3500000, 'pasted' FROM n;
+    SELECT i, 'dictation', $base - i * 60000, 3500000, 'pasted' FROM n;
   INSERT INTO span SELECT id, 0, NULL, 'dictation', 0, 3500000, '{}', '{}' FROM trace;
   INSERT INTO span SELECT id, 1, 0, 'mic_start', 0, $2 * 1000, '{}', '{}' FROM trace;
   INSERT INTO span SELECT id, 2, 0, 'capture', 1000, 2999000, '{}', '{}' FROM trace;
   INSERT INTO span SELECT id, 3, 0, 'insert', 3400000, 20000, '{}', '{}' FROM trace;
   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3)
   INSERT INTO trace (id, kind, started_ms, duration_us, outcome)
-    SELECT 100 + i, 'dictation', $yesterday + i * 60000, 3000000 + i * 100000, 'acted' FROM n;
+    SELECT 100 + i, 'dictation', $base + i * 60000, 3000000 + i * 100000, 'acted' FROM n;
   INSERT INTO span SELECT id, 0, NULL, kind, 0, duration_us, '{}', '{}' FROM trace WHERE id > 100;
   INSERT INTO span SELECT id, 1, 0, 'capture', 1000, 2999000, '{}', '{}' FROM trace WHERE id > 100;
   INSERT INTO trace (id, kind, started_ms, duration_us, outcome)
-    VALUES (200, 'dictation', $yesterday + 600000, 3200000, 'answered'),
-           (201, 'question', $yesterday + 603300, 4000000, 'answered');
+    VALUES (200, 'dictation', $base + 600000, 3200000, 'answered'),
+           (201, 'question', $base + 603300, 4000000, 'answered');
   INSERT INTO span SELECT id, 0, NULL, kind, 0, duration_us, '{}', '{}' FROM trace WHERE id >= 200;
   INSERT INTO span VALUES (200, 1, 0, 'capture', 1000, 2999000, '{}', '{}'),
                           (201, 1, 0, 'answer', 50000, 3900000, '{}', '{\"first_token\": 700000}');"
@@ -191,6 +192,22 @@ PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$tool" --out-dir 
 grep -q '"not_sampled"' "$work/away/latest.json" && pass "no app: not sampled" || fail "latest.json: $(cat "$work/away/latest.json")"
 
 # 7. The measure scripts take their rows from the report.
+# 7. The night's boundary follows the Mac's own UTC offset (date +%z), not UTC. Under UTC+14 the
+# dictations are put where that offset and UTC disagree on their day: before UTC's midnight but
+# after UTC+14's (today there, so left out: no data), or, late in the UTC day, after UTC's
+# midnight but before UTC+14's (yesterday there: green). A nightly that ignored the offset would
+# give the other answer.
+day_ms=86400000
+utc_midnight=$((now_ms / day_ms * day_ms))
+if [ $((now_ms - utc_midnight)) -lt $((10 * 3600000)) ]; then
+  store "$work/offset.sqlite3" 60 $((utc_midnight - 6 * 3600000)); expected=no_data
+else
+  store "$work/offset.sqlite3" 60 $((utc_midnight + 5 * 3600000)); expected=green
+fi
+TZ=Pacific/Kiritimati PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$tool" --out-dir "$work/offset" \
+  --db "$work/offset.sqlite3" --app "$work/Not There.app" --sample-seconds 1 2>/dev/null || fail "the nightly failed under UTC+14"
+[ "$(verdict "$work/offset")" = "$expected" ] && pass "the night's boundary follows the UTC offset ($expected)" || fail "under UTC+14 expected $expected: $(cat "$work/offset/latest.json" 2>/dev/null)"
+
 out=$(HYPERME_QUALITY="$tool" sh "$root/scripts/measure-commands.sh" --db "$work/green.sqlite3" --since 0)
 case "$out" in *"| 3 | 200 | 300 |"*) pass "measure-commands.sh reads the report" ;; *) fail "measure-commands.sh: $out" ;; esac
 out=$(HYPERME_QUALITY="$tool" sh "$root/scripts/measure-questions.sh" --db "$work/green.sqlite3" --since 0)

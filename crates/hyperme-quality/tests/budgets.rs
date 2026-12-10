@@ -551,6 +551,51 @@ fn an_unreadable_store_exits_two() {
     assert!(!dir.join("missing.sqlite3").exists());
 }
 
+/// R-19 and AC-13, through the command (verifier of PR 837): each threshold is red on its own.
+/// 20 dictations at 900 ms to text are red on the median alone (90th percentile 900 ms, under
+/// 1200); 16 at 400 ms and 4 at 1500 ms are red on the 90th percentile alone (median 400 ms).
+#[test]
+fn each_threshold_is_red_alone() {
+    for (name, values, reason) in [
+        (
+            "median-alone",
+            [900u64; 20].to_vec(),
+            "median 900 ms (threshold 800 ms)",
+        ),
+        (
+            "p90-alone",
+            [[400u64; 16].as_slice(), [1500u64; 4].as_slice()].concat(),
+            "90th percentile 1500 ms (threshold 1200 ms)",
+        ),
+    ] {
+        let dir = temp_dir(name);
+        let made = Made::new(&dir);
+        for (i, to_text) in values.iter().enumerate() {
+            made.write(
+                &Dictation::pasted(60, *to_text).trace(),
+                at(D + 7, i as i64 + 1),
+            );
+        }
+        let (out, json) = report(&made.close(), &[]);
+        let text = stdout(&out);
+        assert_eq!(json["verdict"], "red", "{name}: {text}");
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        assert!(
+            text.contains(&format!("Key release to cleaned text: red, {reason}")),
+            "{name}: {text}"
+        );
+        let other = if name == "median-alone" {
+            "90th percentile"
+        } else {
+            "median"
+        };
+        assert!(
+            !text.contains(&format!("Key release to cleaned text: red, {other}")),
+            "{name}: {text}"
+        );
+    }
+}
+
 /// A healthy week is green, and green says so.
 #[test]
 fn a_good_week_is_green() {
