@@ -33,6 +33,8 @@ expect true "a reference image" "$package/Tests/HyperReferences/bubble-done-96-d
 expect true "the manifest" "$package/Package.swift"
 expect true "the package's .gitignore" "$package/.gitignore"
 expect true "a new package beside it" crates/hyperme-platform/swift/Other/Package.swift
+expect true "the package with another case (a Mac checkout ignores case)" crates/hyperme-platform/Swift/HyperMeBubble/Tests/HyperMeBubbleTests/X.swift
+expect true "a workflow with another case" .GitHub/workflows/ci.yml
 expect true "a deleted package file, beside Rust" crates/hyperme-core/src/lib.rs "$package/Sources/HyperMeBubble/Old.swift"
 # AC-1: the workflow and the scripts the plan and the gate run.
 expect true "the CI workflow" .github/workflows/ci.yml
@@ -93,6 +95,8 @@ swift_climbs() {
     print "$ARGV uses a .. path\n" if m{"(?:[^"\n]*/)?\.\.(?:/|")};
   '
 }
+[ "$(cd "$root/$package" && git ls-files '*.swift' | wc -l)" -gt 1 ] \
+  || fail "found no Swift files in the package; the climb check would check nothing"
 climbs=$(cd "$root/$package" && git ls-files -z '*.swift' | swift_climbs)
 [ -z "$climbs" ] || fail "a Swift file reaches outside the package: $climbs"
 # The check itself, on files written for it.
@@ -136,6 +140,12 @@ printf '%s\n' "$code_step" | awk '
 # shellcheck disable=SC2016
 printf '%s\n' "$code_step" | grep -q 'echo "swift=$swift" | tee -a "$GITHUB_OUTPUT"' \
   || fail "the code step does not write swift to its outputs"
+[ "$(printf '%s\n' "$plan" | grep -c 'swift=.*GITHUB_OUTPUT')" = 1 ] \
+  || fail "the plan writes swift to its outputs more than once"
+# The list must name both sides of a rename: with rename detection a file moved out of the
+# package is listed only at its new path.
+printf '%s\n' "$code_step" | grep -qxF "            git diff --name-only --no-renames 'HEAD^1' HEAD > \"\$RUNNER_TEMP/changed\"" \
+  || fail "the code step does not list changes with git diff --name-only --no-renames against the first parent"
 # shellcheck disable=SC2016
 printf '%s\n' "$code_step" | grep -q 'case "$swift" in' \
   || fail "the code step does not refuse an answer other than true or false"
@@ -145,20 +155,38 @@ if printf '%s\n' "$plan$swift_job" | grep -q 'continue-on-error'; then
   fail "the plan or the Swift job lets a failed step pass (continue-on-error)"
 fi
 
-# AC-6: every `swift test` runs in a copy of the package outside the checkout.
-printf '%s\n' "$swift_job" | grep -qF "cp -R $package \"\$RUNNER_TEMP/HyperMeBubble\"" \
-  || fail "the Swift job does not copy the package out of the checkout"
-tests=$(printf '%s\n' "$swift_job" | grep -c 'run: swift test' || true)
-in_copy=$(printf '%s\n' "$swift_job" | awk '
-  /^      - / { dir = "" }
-  /working-directory: \$\{\{ runner.temp \}\}\/HyperMeBubble$/ { dir = "copy" }
-  /run: swift test/ { if (dir == "copy") n++ }
-  END { print n + 0 }')
-[ "$tests" -ge 2 ] || fail "the Swift job has $tests swift test steps, expected the plain and the measuring run"
-[ "$tests" = "$in_copy" ] || fail "$in_copy of $tests swift test steps run in the copy"
-if printf '%s\n' "$swift_job" | grep -q "working-directory: $package"; then
-  fail "the Swift job still runs something in the checkout's package folder"
+# AC-6: every `swift test` runs in a copy of the package outside the checkout, and the checkout
+# is emptied first, so neither a relative nor an absolute path reaches the repository. The job's
+# steps must be exactly these, comments and blank lines aside: a `|| true`, a step-level `if:` or
+# a `continue-on-error` would let a red test look green.
+steps=$(printf '%s\n' "$swift_job" | awk '/^    steps:/ { on = 1 } on' | grep -v '^ *#' | sed '/^ *$/d')
+# shellcheck disable=SC2016  # the workflow's own text, not shell
+want_steps='    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the package out of the checkout, then empty the checkout
+        run: |
+          cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+      - name: Native bubble (spec 391, AC-20)
+        working-directory: ${{ runner.temp }}/HyperMeBubble
+        run: swift test
+      - name: Native bubble, measuring build (spec 391, AC-23)
+        working-directory: ${{ runner.temp }}/HyperMeBubble
+        env:
+          HYPERME_SWIFT_HYPER_SPIKE: "1"
+        run: swift test'
+if [ "$steps" != "$want_steps" ]; then
+  fail "the Swift job's steps are not exactly the copy, the emptied checkout and two swift test runs in the copy:"
+  printf '%s\n' "$steps" >&2
 fi
+# Nothing at the job's level may change where or whether the steps run.
+head=$(printf '%s\n' "$swift_job" | awk '/^    steps:/ { exit } 1' | grep -v '^ *#' | sed '/^ *$/d')
+want_head="    name: Native bubble (Swift, macOS)
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.swift == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30"
+[ "$head" = "$want_head" ] || fail "the Swift job's settings are not exactly '$want_head': $head"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed" >&2

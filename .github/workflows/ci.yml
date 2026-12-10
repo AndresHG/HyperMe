@@ -406,8 +406,11 @@ jobs:
       # right only while the package reads nothing outside its folder. Testing a copy of the
       # folder, away from the checkout, makes a read from elsewhere fail here, on the pull
       # request that adds it (issue 708).
-      - name: Copy the package out of the checkout
-        run: cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
+      # The checkout is emptied after the copy, so an absolute path back into it fails too.
+      - name: Copy the package out of the checkout, then empty the checkout
+        run: |
+          cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete
 
       - name: Native bubble (spec 391, AC-20)
         # The panel's flags, events, clicks, drags and commands.

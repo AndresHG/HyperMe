@@ -17,7 +17,9 @@ seen=false
 while IFS= read -r path || [ -n "$path" ]; do
   [ -n "$path" ] || continue
   seen=true
-  case "$path" in
+  # A Mac checkout ignores case, so `Swift/` lands in the package's `swift/` folder.
+  lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
+  case "$lower" in
     # The Swift packages: their sources, tests, reference images and manifests.
     crates/hyperme-platform/swift/*) swift=true ;;
     # The workflows and anything they call; the scripts the plan and the gate run, and their tests.
