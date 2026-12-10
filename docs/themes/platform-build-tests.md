@@ -387,6 +387,11 @@ fixtures the seeder puts there (`examples/test_account.rs`, T-3 PR 1, #856; the 
 `tests/fake_oauth` and `tests/fake_google`, which fails a test on any send, permanent delete or
 unknown route. The hand-run tools in `examples/` share one Keychain helper,
 `examples/support/keychain.rs`, each under a service of its own.
+The connector check (`test_account -- check`, T-3 PR 2, #884) is hand-run for now: a nightly
+that holds a test-account token in GitHub waits for the owner (#881), and its workflow belongs
+to the workflow thread. `tests/fake_shapes.rs` holds the fake MCP answers of
+`tests/fake_mcp/google.rs` to the committed live shapes on every pull request, so a test cannot
+lean on a key Google no longer sends.
 
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).

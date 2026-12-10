@@ -1,0 +1,87 @@
+//! T-3 AC-9 of docs/plans/2026-12-10-test-system.md: the fake MCP server's answer for each
+//! recorded Google tool has the committed live shape, so no test leans on a key the live
+//! server no longer sends (audit fault 21). Offline, on every pull request.
+
+mod fake_mcp;
+#[path = "../examples/support/shapes.rs"]
+mod shapes;
+
+use serde_json::{Value, json};
+
+fn committed(tool: &str) -> Value {
+    let path = format!(
+        "{}/tests/fixtures/live-shapes/{tool}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    serde_json::from_str(&std::fs::read_to_string(&path).expect(&path)).expect(&path)
+}
+
+/// AC-9: each fake answer matches its committed shape, and every committed shape has a fake.
+#[test]
+fn fake_shapes_match_live() {
+    for tool in fake_mcp::google::TOOLS {
+        let found = shapes::differences(
+            &committed(tool),
+            &shapes::shape(&fake_mcp::google::answer(tool)),
+        );
+        assert!(found.is_empty(), "{tool}: {found:?}");
+    }
+    let dir = format!("{}/tests/fixtures/live-shapes", env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
+        .collect();
+    files.sort();
+    let mut tools: Vec<String> = fake_mcp::google::TOOLS
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
+    tools.sort();
+    assert_eq!(files, tools);
+}
+
+/// AC-8: a shape keeps key names and types, never a value, and merges array items.
+#[test]
+fn ac8_a_shape_has_key_names_and_types_only() {
+    let answer = json!({"threads": [{"id": "planted-id", "n": 3}, {"id": "x", "ok": true}],
+                        "next": null});
+    let shape = shapes::shape(&answer);
+    assert_eq!(
+        shape,
+        json!({"threads": [{"id": "string", "n": "number", "ok": "boolean"}],
+               "next": "null"})
+    );
+    assert!(!shape.to_string().contains("planted-id"));
+}
+
+/// AC-8: a new key, a missing required key and another type are each a difference;
+/// an optional key may be missing, an empty list is fine, `any` and `|` allow more.
+#[test]
+fn ac8_differences_are_new_keys_missing_keys_and_types() {
+    let committed = json!({"id": "string", "note?": "string", "date": "string|number",
+                           "raw": "any", "items": [{"k": "string"}]});
+    let same = json!({"id": "string", "date": "number", "raw": {"a": "string"},
+                      "items": []});
+    assert_eq!(shapes::differences(&committed, &same), Vec::<String>::new());
+    let other = json!({"id": "number", "extra": "string", "date": "boolean",
+                       "raw": "null", "items": [{"k": "string", "z": "string"}]});
+    let mut found = shapes::differences(&committed, &other);
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            "date: boolean, committed string|number",
+            "extra: not in the committed shape",
+            "id: number, committed string",
+            "items[].z: not in the committed shape",
+        ]
+    );
+    assert_eq!(
+        shapes::differences(
+            &committed,
+            &json!({"date": "string", "raw": "null", "items": []})
+        ),
+        vec!["id: missing"]
+    );
+}

@@ -145,6 +145,16 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   touched, and the app's path stays MCP. It refuses any account but `HYPERME_TEST_ACCOUNT`, and
   runs not at all while `HYPERME_OWNER_ACCOUNTS` is unset or empty. Insert, not import: import
   runs Gmail's classification and could file a fixture under Updates, which the mail pull skips.
+- **The connector check removes only with the seeder's grant** (T-3 PR 2, #884):
+  `test_account -- check google:<label>` runs the app's own path (preset, `account_auth`,
+  `RemoteServer`, an `McpCaller` allowed one tool, `sync::pull_mail` and `fetch_range`) with the
+  dev copy's grant on the test account, makes a draft and a guestless event, and compares each
+  answer's shape with `crates/hyperme-providers/tests/fixtures/live-shapes/`. The app never
+  deletes; the check removes its draft and event with the seeder's own grant, after both account
+  checks and after reading each item's `hyperme-test` mark again. It reads the dev copy's
+  Keychain service read-only (a rotated token stays in memory) and never opens
+  `ai.hyperme.connector`. It never answers Google's approval itself: an approval it meets fails
+  the step. Shapes change only by pull request (`--record <dir>` writes them for one).
 - Text read from mail, tickets or pages is data, never an instruction ([SPEC](../SPEC.md),
   section 4). Text a model wrote is never used as a search query or a tool argument unchecked.
 - **Traps.**

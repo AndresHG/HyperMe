@@ -84,6 +84,11 @@ struct State {
     refuse_exchange: bool,
     /// What the code exchange says was granted.
     granted: Granted,
+    /// Put before each token issued, so two fake servers never issue the same token; empty
+    /// means `fake`.
+    prefix: String,
+    /// A refresh answers with a new refresh token too, as a provider that rotates them.
+    rotate: bool,
 }
 
 /// What the redirect carries as `iss` (RFC 9207).
@@ -275,6 +280,27 @@ impl FakeOAuth {
     pub fn refuse_exchange(&self, refuse: bool) {
         self.state.lock().unwrap().refuse_exchange = refuse;
     }
+
+    /// Tokens from now on start with `prefix`, so they differ from another fake server's.
+    pub fn set_token_prefix(&self, prefix: &str) {
+        self.state.lock().unwrap().prefix = prefix.to_owned();
+    }
+
+    /// Each refresh from now on also returns a new refresh token.
+    pub fn rotate_refresh_tokens(&self) {
+        self.state.lock().unwrap().rotate = true;
+    }
+}
+
+impl State {
+    fn token(&self, kind: &str, n: u32) -> String {
+        let prefix = if self.prefix.is_empty() {
+            "fake"
+        } else {
+            &self.prefix
+        };
+        format!("{prefix}-{kind}-{n}")
+    }
 }
 
 pub fn pairs(query: &str) -> HashMap<String, String> {
@@ -407,8 +433,8 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                         if ok {
                             s.next += 1;
                             let n = s.next;
-                            let access = format!("fake-access-{n}");
-                            let refresh = format!("fake-refresh-{n}");
+                            let access = s.token("access", n);
+                            let refresh = s.token("refresh", n);
                             s.refresh_tokens.insert(refresh.clone());
                             s.issued_refresh.push(refresh.clone());
                             s.issued_access.push(access.clone());
@@ -435,13 +461,19 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                         let token = form.get("refresh_token").map_or("", |t| t);
                         if s.refresh_tokens.contains(token) {
                             s.next += 1;
-                            let access = format!("fake-access-{}", s.next);
+                            let access = s.token("access", s.next);
                             s.issued_access.push(access.clone());
-                            let body = serde_json::json!({
+                            let mut body = serde_json::json!({
                                 "access_token": access,
                                 "expires_in": s.access_ttl,
                                 "token_type": "Bearer",
                             });
+                            if s.rotate {
+                                let refresh = s.token("refresh", s.next);
+                                s.refresh_tokens.insert(refresh.clone());
+                                s.issued_refresh.push(refresh.clone());
+                                body["refresh_token"] = refresh.into();
+                            }
                             reply("200 OK", "", &body.to_string())
                         } else {
                             invalid_grant()
