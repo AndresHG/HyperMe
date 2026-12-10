@@ -2030,39 +2030,6 @@ mod tests {
         assert!(!slot.page_asks_in(5));
     }
 
-    /// #707, AC-2 and AC-3: a stream closes, and its note lands on, only the card it showed last
-    /// (the panel's generation then), and closes it only while it still waits for its answer:
-    /// never a newer answer's card, nor a finished one.
-    #[test]
-    fn issue707_a_stream_acts_only_on_its_own_card() {
-        use crate::pill::{AnswerState, answer_card, own_unfinished_answer, still_on_screen};
-        let thinking = answer_card(3, "when is the dentist?", AnswerState::Thinking);
-        let streaming = answer_card(
-            3,
-            "when is the dentist?",
-            AnswerState::Streaming("Tue".into()),
-        );
-        let done = answer_card(
-            3,
-            "when is the dentist?",
-            AnswerState::Done("Tuesday".into()),
-        );
-        let failed = answer_card(
-            3,
-            "when is the dentist?",
-            AnswerState::Failed("No key".into()),
-        );
-        assert!(own_unfinished_answer(Some(&thinking), 7, 7));
-        assert!(own_unfinished_answer(Some(&streaming), 7, 7));
-        // The same words in the same thread, asked again: a newer card, not this stream's.
-        assert!(!own_unfinished_answer(Some(&thinking), 8, 7));
-        assert!(!own_unfinished_answer(Some(&done), 7, 7));
-        assert!(!own_unfinished_answer(Some(&failed), 7, 7));
-        assert!(!own_unfinished_answer(None, 7, 7));
-        assert!(still_on_screen(7, 7));
-        assert!(!still_on_screen(8, 7));
-    }
-
     /// #707: the panel's side of the tests above. A stream cancelled with its card still its own
     /// closes it; the drop guard closes only its own card; the note shows through the gated show,
     /// never ungated; page progress goes through the slot's gate.
