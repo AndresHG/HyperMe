@@ -24,7 +24,7 @@ Numbers and issue links only, as everything in `docs/results/`.
 | Version | Found by the owner | Caught before him |
 | --- | --- | --- |
 | 0.3.0 (baseline) | 2 | not counted |
-| 0.3.1 | 0 | 106 |
+| 0.3.1 | 0 | 154 |
 
 ## Found by the owner
 
@@ -60,9 +60,19 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 | 802 (issue 711, the documentation-only guard) | reviews, six rounds and one more after the fix (21, counting each finding named, not each round), and the verifier (1) | 22: the verifier's was a link at a documentation path that the new check followed and passed |
 | 805 (issue 745, a tool set to Off stops its sync) | review | 7: the first was a check that said "works, 0 threads" when it had run nothing |
 | 807 (issue 707, answer cards) | reviews (2) and the verifier (3) | 5: the reviews found, twice, that with Keep chats off a card closing deleted a thread the Chat page was using; the verifier found protections held only by tests that matched source text, and two more ways the same thread was lost |
-| 795, 798, 806, 811 (issues 708, 722, 721 and a quarantine entry) | review and verifier | 0 |
+| 795, 806, 811 (issues 708, 721 and a quarantine entry) | review and verifier | 0 |
+| 798 (issue 722, the ask box and the full name) | review after card 809 | 1: the body's section "Card 809": "A fresh review answered FIX FIRST on 08fc818. R-2 promised the card for typed text too." (Its first two reviews, under "Review", had no FIX FIRST) |
+| 821 (issue 788, the test-copy verdict on the resolved path) | review | 1: "Round 1: FIX FIRST, one finding. F-1", Linux dead code. The verifier passed AC-1 to AC-7 with one gap, closed in the thread; a note on a change the verifier passed is not counted (below) |
+| 822 (issue 639, drafts off for one account) | review (3) and the verifier (6) | 9: "Round 1 … FIX FIRST, three findings" (items 1 to 3), and "Verifier round (NOT VERIFIED at e8828f1)" items 1 to 6 (a draft created after drafts were off, AC-4 held by a source read, the discard on arrival held by no test, the write in flight not stopped, a failed Disconnect left the Draft open, the person steps missing the read and the approval case). Item 7, a test gap of issue 740 filed as #830, is another change's and not counted |
+| 823, 825 (issues 636, 740) | review | 0: "Both answered MERGE. No FIX FIRST findings"; "MERGE, no FIX FIRST" |
+| 824 (issue 723, microphones with Bluetooth headsets) | reviews (2), the design pass (3) and the verifier, two NOT VERIFIED passes (7) | 12: "Round 1 … both FIX FIRST", one must-fix each; "Verifier … NOT VERIFIED", items (1) to (6); the design pass "FIX FIRST, then PASS", findings (1) to (3); "the coordinator's verification (NOT VERIFIED on one hole)", T7. Not counted: round 2's "FIX FIRST on CI alone" (no fault named), round 5's should-fix (both reviews said MERGE), and the verifier's third pass, whose two surviving mutations (T10, T11) the body does not report as NOT VERIFIED |
+| 826 (issue 750, a test copy never updates or relaunches) | verifier | 7: "Verifier, at 8e5a5ed: NOT VERIFIED. Seven edits at the call sites passed every test", each named there. The review had no FIX FIRST |
+| 829 (issue 641, cleanup on every early stop) | verifier | 4: under "The verifier's NOT VERIFIED at 4890692": the gap (a chat stream that closed with no end pasted half a sentence as whole) and the three "Mutations that used to survive" (`stop_sequence`, `pause_turn`, a whole `incomplete`). All four reviews said MERGE |
+| 837 (issue 754, the budget report) | review (2) and the verifier (4) | 6: "Round 1: FIX FIRST", findings 1 and 2, the two marked FIX FIRST (the other ten were nits, kept items or follow-ups); "Verifier: NOT VERIFIED on 7edef05", the survivors M2, B1, B2 and S5. M1 is not counted: the body shows it is an equivalent mutant, not a fault |
+| 840 (issue 754, the `-shm` read-only) | review | 2: "Round 1: FIX FIRST", findings 1 and 2, the two marked FIX FIRST (a test flaky in a new way, wording that said the reader never takes the write lock) |
+| 844 (issue 841, HyperMe Dev.app) | reviews, two rounds | 6: the review table's rows marked FIX FIRST, three in round 1 (the first reviewer's Applications spellings; the second reviewer's Linux clippy and the same spellings) and three in round 2 (`--binary` with `..`, a link to an existing Applications folder, `missing/../..`). Not counted: round 2's row "FIX FIRST: CI green on every check" (no fault named), and the four call sites the coordinator's verifier listed as unheld, sent to #847: the body reports no NOT VERIFIED |
 
 What a verifier noted on a change it passed is not counted here; each such note went back to
 its thread or into an issue ([#764](https://github.com/AndresHG/hyperme/issues/764),
 [#766](https://github.com/AndresHG/hyperme/issues/766), [#784](https://github.com/AndresHG/hyperme/issues/784),
-[#786](https://github.com/AndresHG/hyperme/issues/786)).
+[#786](https://github.com/AndresHG/hyperme/issues/786), [#847](https://github.com/AndresHG/hyperme/issues/847)).
