@@ -27,8 +27,9 @@ hyperme-quality budgets --check latest.json
   stage; or 20 traces in the window whose root span core does not declare) is red. **Too few**
   is not red. **No data** (an empty store, a store of another shape, no dictation in the window,
   too few to judge key-down and release to text) is never green.
-- **The thresholds are the starting values of spec section 7.4, not agreed.** Every report says
-  so until the owner's last 30 days are read (below) and a pull request sets them from that table.
+- **The thresholds are agreed from the owner's last 30 days** (below, "The thresholds, agreed
+  from this table"). Every report names the file they were agreed from; they change only by a
+  pull request that shows which days turn red (spec R-22).
 - **Numbers only.** What it reads from a trace becomes numbers and fixed words at once; no name,
   label, field value or text of the store is printed, written or logged. Held by
   `budgets::numbers_only`, over stores full of planted words, app names, device names and window
@@ -84,13 +85,60 @@ From a release build of the tool (below), with the owner's store opened read-onl
   coordinator's, and the same table on the terminal. Nothing beside the store.
 - **Prints:** per day, whether the day had enough dictations to count, key-down's median, 90th
   percentile and share over 150 ms, and the medians and 90th percentiles of the other measures;
-  never how many dictations (`--no-counts`, as Q-2 allows). Exit 1 (red) is expected: the
+  never how many dictations (`--no-counts`, as Q-2 allows). Exit 1 (red) was expected: the
   starting thresholds were not set from his days.
-- **Then:** the same pull request sets `RULES` in `crates/hyperme-quality/src/budgets.rs` from
+- **Then** (done, below): the same pull request sets `RULES` in `crates/hyperme-quality/src/budgets.rs` from
   that table, sets `THRESHOLDS_AGREED` to `true`, fills each rule's `justified_by` with the file,
   lists the days that turn red and why, and adds `budgets::recorded_days_keep_their_colours`
   (AC-12). The built-in microphone's known miss (about 70 ms in this measure) must sit under the
   median line on a normal day.
+
+## The thresholds, agreed from this table (slice 2, step 3; AC-11, AC-12)
+
+The coordinator read the owner's last 30 days once on 10 December 2026, on his yes given that day
+by button, with the tool built at `46a5388`: [`results/2026-12-10-budgets-30-days.md`](results/2026-12-10-budgets-30-days.md).
+Window 10 November to 9 December; 10 days had enough dictations to count.
+
+A threshold is what the product should hold, not a line drawn above today's worst day so that
+everything turns green. Where the days miss the product's budgets (`CLAUDE.md`, "Budgets") or
+the spec's values, the line stays and the days stay red. Every rule kept spec section 7.4's
+starting value; each rule's `justified_by` in `RULES` names the file.
+
+| Measure | Red when | What the 30 days show | Why this line |
+| --- | --- | --- | --- |
+| Key-down to recording | more than 5% over 150 ms, or median over 100 ms | median 83 ms, 90th 267 ms, 24.7% over 150 ms; red on 8 of the 10 days that counted | The budget is under 50 ms to the first sample. The built-in microphone's known miss, about 70 ms in this measure (#441), sits under the median line on a normal day (medians 68 to 76 ms). The 5% share separates the days that look like that microphone alone (0.0%, 3.7%) from the days mixed with slow starts (6.7% to 72.4%). A lower median line would turn every day red for #441's known cost; a higher share would hide #860. |
+| Key release to cleaned text | median over 800 ms, or 90th over 1200 ms | median 563 ms, 90th 867 ms; every day held (medians 458 to 740 ms, 90th at most 1127 ms on a counted day) | The budget itself (under 800 ms) and spec 25 AC-10. The days hold it with room; not tightened to today's numbers, which would make the line a record of the last month rather than the product's budget. |
+| Release to command card | median over 1.0 s, or 90th over 1.5 s | median 1585 ms, 90th 2532 ms | Spec 27 AC-15. Whether that is still what "fast enough" means for a card is the owner's to say: decision card #862, default this line (red until met). The numbers: #861. |
+| Release to an answer's first word | median over 1.5 s | too few | Spec 271 AC-13, unchanged until there are enough. |
+| Release to replaced, voice edits | median over 1.0 s, or 90th over 1.5 s | too few | Spec 151 AC-17, unchanged until there are enough. |
+
+**The days red under these rules, and why** (held by `budgets::recorded_days_keep_their_colours`,
+which builds a store from the table and checks each day's numbers, colour and reasons):
+
+| Day | Red because |
+| --- | --- |
+| 28 November | key-down 9.0% over 150 ms |
+| 30 November | key-down 72.4% over 150 ms, median 264 ms |
+| 3 December | key-down 40.0% over 150 ms, median 137 ms |
+| 4 December | key-down 57.1% over 150 ms, median 161 ms |
+| 5 December | key-down 6.7% over 150 ms |
+| 6 December | key-down 30.2% over 150 ms |
+| 7 December | key-down 57.4% over 150 ms, median 194 ms; command card median 1553 ms |
+| 8 December | key-down 21.5% over 150 ms |
+
+Green: 29 November and 9 December. Every other day had too few dictations to count ("no data").
+Over the window the report is red on key-down and on cards. The table cannot say on which days
+the cards were enough to count; the test takes 7 December as counted (the window's cards are red
+since that day) and the other card days as too few, which changes no colour.
+
+**The two populations of key-down** (#860). The days split into those with a median near 70 ms
+and few slow starts, and those with a median of 137 to 264 ms and 40% to 72% over 150 ms. They
+probably follow the microphone in use (the built-in one, or a Bluetooth headset), but the traces
+do not record it, so no rule is made per microphone. Slice 2b (the kind of input on the trace,
+AC-18) adds that field; the report can then give key-down per kind of input and show whether the
+slow starts are all one kind, and the rules can be split if the owner wants a line per kind.
+#645's fix shipped in 0.3.0 on 9 December, and 9 December is green; one day is not enough to say
+more. The nightly shows the next days.
 
 ## The nightly on the owner's Mac (slice 2, step 5)
 

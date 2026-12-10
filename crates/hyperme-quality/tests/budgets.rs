@@ -1,4 +1,4 @@
-//! The budget report (specs/671-test-rig, slice 2, AC-13 to AC-16; design.md section 4): every
+//! The budget report (specs/671-test-rig, slice 2, AC-12 to AC-16; design.md section 4): every
 //! store here is made up, in a fresh folder, written by the trace store's own writer. No test
 //! opens a real store. Most tests run the built command, as the nightly does.
 
@@ -350,11 +350,19 @@ fn too_few_is_not_red() {
         made.write(&Dictation::pasted(900, 5000).trace(), at(D + 7, i));
     }
     for i in 1..=9 {
-        made.write(&command(9000), at(D + 7, 100 + i));
+        write_row(&made, "release_to_card", 9000, at(D + 7, 100 + i));
+        write_row(&made, "first_word", 9000, at(D + 7, 200 + 10 * i));
+        write_row(&made, "release_to_replaced", 9000, at(D + 7, 400 + i));
     }
     let path = made.close();
     let (out, json) = report(&path, &[]);
-    for id in ["key_down", "release_to_text", "release_to_card"] {
+    for id in [
+        "key_down",
+        "release_to_text",
+        "release_to_card",
+        "first_word",
+        "release_to_replaced",
+    ] {
         assert_eq!(measure(&json, "window", id)["status"], "too_few", "{id}");
         assert_eq!(
             measure(&json, "2024-10-11", id)["status"],
@@ -551,48 +559,108 @@ fn an_unreadable_store_exits_two() {
     assert!(!dir.join("missing.sqlite3").exists());
 }
 
-/// R-19 and AC-13, through the command (verifier of PR 837): each threshold is red on its own.
-/// 20 dictations at 900 ms to text are red on the median alone (90th percentile 900 ms, under
-/// 1200); 16 at 400 ms and 4 at 1500 ms are red on the 90th percentile alone (median 400 ms).
+/// Writes one row of `measure` worth `ms`, ending at `end_ms`: a dictation for key-down (release
+/// to text 400 ms) and release to text (key-down 60 ms), a command, a spoken question, a voice
+/// edit.
+fn write_row(made: &Made, measure: &str, ms: u64, end_ms: i64) {
+    match measure {
+        "key_down" => made.write(&Dictation::pasted(ms, 400).trace(), end_ms),
+        "release_to_text" => made.write(&Dictation::pasted(60, ms).trace(), end_ms),
+        "release_to_card" => made.write(&command(ms), end_ms),
+        "first_word" => question(made, end_ms, ms),
+        "release_to_replaced" => {
+            // Replaced is `to_text` plus 20 ms of insert.
+            let edit = Dictation {
+                key_down: None,
+                edit: true,
+                to_text: (ms - 20) * MS,
+                ..Dictation::pasted(0, 0)
+            };
+            made.write(&edit.trace(), end_ms);
+        }
+        _ => panic!("no measure {measure}"),
+    }
+}
+
+/// R-19 and AC-13, through the command (verifier of PR 837): each line of every rule is red on its
+/// own one millisecond (or one tenth of a percent) over it, and not red on it. Each store holds
+/// exactly the rule's minimum of rows. Key-down's share counts only rows over 150 ms, not at it.
 #[test]
 fn each_threshold_is_red_alone() {
-    for (name, values, reason) in [
+    let n = |count: usize, ms: u64| vec![ms; count];
+    let cases: Vec<(&str, Vec<u64>, Vec<u64>, &str)> = vec![
         (
-            "median-alone",
-            [900u64; 20].to_vec(),
-            "median 900 ms (threshold 800 ms)",
+            "key_down",
+            n(20, 100),
+            n(20, 101),
+            "median 101 ms (threshold 100 ms)",
         ),
         (
-            "p90-alone",
-            [[400u64; 16].as_slice(), [1500u64; 4].as_slice()].concat(),
-            "90th percentile 1500 ms (threshold 1200 ms)",
+            "key_down",
+            [n(1, 300), n(2, 150), n(17, 60)].concat(),
+            [n(2, 300), n(37, 60)].concat(),
+            "5.1% over 150 ms (threshold 5.0%)",
         ),
-    ] {
-        let dir = temp_dir(name);
-        let made = Made::new(&dir);
-        for (i, to_text) in values.iter().enumerate() {
-            made.write(
-                &Dictation::pasted(60, *to_text).trace(),
-                at(D + 7, i as i64 + 1),
-            );
+        (
+            "release_to_text",
+            n(20, 800),
+            n(20, 801),
+            "median 801 ms (threshold 800 ms)",
+        ),
+        (
+            "release_to_text",
+            [n(16, 400), n(4, 1200)].concat(),
+            [n(16, 400), n(4, 1201)].concat(),
+            "90th percentile 1201 ms (threshold 1200 ms)",
+        ),
+        (
+            "release_to_card",
+            n(10, 1000),
+            n(10, 1001),
+            "median 1001 ms (threshold 1000 ms)",
+        ),
+        (
+            "release_to_card",
+            [n(8, 500), n(2, 1500)].concat(),
+            [n(8, 500), n(2, 1501)].concat(),
+            "90th percentile 1501 ms (threshold 1500 ms)",
+        ),
+        (
+            "first_word",
+            n(10, 1500),
+            n(10, 1501),
+            "median 1501 ms (threshold 1500 ms)",
+        ),
+        (
+            "release_to_replaced",
+            n(10, 1000),
+            n(10, 1001),
+            "median 1001 ms (threshold 1000 ms)",
+        ),
+        (
+            "release_to_replaced",
+            [n(8, 500), n(2, 1500)].concat(),
+            [n(8, 500), n(2, 1501)].concat(),
+            "90th percentile 1501 ms (threshold 1500 ms)",
+        ),
+    ];
+    for (i, (id, on_the_line, over, reason)) in cases.into_iter().enumerate() {
+        for (side, values) in [("on", on_the_line), ("over", over)] {
+            let dir = temp_dir(&format!("line-{i}-{side}"));
+            let made = Made::new(&dir);
+            for (j, ms) in values.iter().enumerate() {
+                write_row(&made, id, *ms, at(D + 7, 10 * j as i64 + 1));
+            }
+            let (out, json) = report(&made.close(), &[]);
+            let m = measure(&json, "window", id);
+            if side == "on" {
+                assert_eq!(m["status"], "ok", "{id} {reason}, on the line: {m}");
+            } else {
+                assert_eq!(m["status"], "red", "{id} {reason}: {m}");
+                assert_eq!(m["reasons"], serde_json::json!([reason]), "{id}: {m}");
+                assert_eq!(out.status.code(), Some(1), "{id} {reason}");
+            }
         }
-        let (out, json) = report(&made.close(), &[]);
-        let text = stdout(&out);
-        assert_eq!(json["verdict"], "red", "{name}: {text}");
-        assert_eq!(out.status.code(), Some(1), "{name}");
-        assert!(
-            text.contains(&format!("Key release to cleaned text: red, {reason}")),
-            "{name}: {text}"
-        );
-        let other = if name == "median-alone" {
-            "90th percentile"
-        } else {
-            "median"
-        };
-        assert!(
-            !text.contains(&format!("Key release to cleaned text: red, {other}")),
-            "{name}: {text}"
-        );
     }
 }
 
@@ -611,8 +679,10 @@ fn a_good_week_is_green() {
     assert_eq!(json["verdict"], "green", "{}", stdout(&out));
     assert_eq!(out.status.code(), Some(0));
     assert!(stdout(&out).contains("Verdict: green"));
-    assert_eq!(json["thresholds_agreed"], false);
-    assert!(stdout(&out).contains("not agreed"));
+    assert_eq!(json["thresholds_agreed"], true);
+    assert!(stdout(&out).contains(
+        "Thresholds: agreed from the owner's last 30 days (docs/results/2026-12-10-budgets-30-days.md)."
+    ));
 }
 
 /// The last day alone is red even when the week is not (#645's days were 30% and 60%).
@@ -700,6 +770,338 @@ fn no_counts_holds_no_count() {
     let md = stdout(&out);
     assert!(!md.contains("| 20 |"), "{md}");
     assert!(!md.contains("Dictations"), "{md}");
+}
+
+/// The results file of the owner's last 30 days (spec 671 AC-11), as published.
+const RECORDED: &str = include_str!("../../../docs/results/2026-12-10-budgets-30-days.md");
+
+/// One day of that file that shows numbers: whether it had enough dictations to count; key-down
+/// median, 90th percentile and share over 150 ms; release to text median and 90th percentile;
+/// and the card, first word and replaced medians ("-" is `None`).
+struct RecordedDay {
+    day: &'static str,
+    enough: bool,
+    key_down: (u64, u64, f64),
+    to_text: (u64, u64),
+    card: Option<u64>,
+    first_word: Option<u64>,
+    replaced: Option<u64>,
+}
+
+/// The days of the results file that show numbers, copied from it. The other days have none.
+const RECORDED_DAYS: &[RecordedDay] = &[
+    RecordedDay {
+        day: "2026-11-27",
+        enough: false,
+        key_down: (190, 308, 61.5),
+        to_text: (595, 1323),
+        card: None,
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-11-28",
+        enough: true,
+        key_down: (71, 120, 9.0),
+        to_text: (580, 1127),
+        card: None,
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-11-29",
+        enough: true,
+        key_down: (68, 117, 3.7),
+        to_text: (458, 605),
+        card: None,
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-11-30",
+        enough: true,
+        key_down: (264, 481, 72.4),
+        to_text: (740, 926),
+        card: None,
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-12-02",
+        enough: false,
+        key_down: (226, 496, 53.8),
+        to_text: (667, 905),
+        card: None,
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-12-03",
+        enough: true,
+        key_down: (137, 276, 40.0),
+        to_text: (620, 1126),
+        card: None,
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-12-04",
+        enough: true,
+        key_down: (161, 421, 57.1),
+        to_text: (588, 1011),
+        card: None,
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-12-05",
+        enough: true,
+        key_down: (71, 138, 6.7),
+        to_text: (534, 774),
+        card: Some(1528),
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-12-06",
+        enough: true,
+        key_down: (90, 288, 30.2),
+        to_text: (567, 827),
+        card: Some(1487),
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-12-07",
+        enough: true,
+        key_down: (194, 284, 57.4),
+        to_text: (520, 931),
+        card: Some(1553),
+        first_word: Some(1261),
+        replaced: Some(560),
+    },
+    RecordedDay {
+        day: "2026-12-08",
+        enough: true,
+        key_down: (76, 238, 21.5),
+        to_text: (519, 794),
+        card: Some(1799),
+        first_word: None,
+        replaced: None,
+    },
+    RecordedDay {
+        day: "2026-12-09",
+        enough: true,
+        key_down: (70, 94, 0.0),
+        to_text: (517, 812),
+        card: Some(2373),
+        first_word: Some(2681),
+        replaced: None,
+    },
+];
+
+/// The days red under the agreed rules and why, as the pull request that agreed them listed them
+/// (BUDGETS.md, "The thresholds, agreed from this table"). Every other day with enough dictations
+/// is green; a day without is "no data".
+const RED_DAYS: &[(&str, &[&str])] = &[
+    (
+        "2026-11-28",
+        &["key_down: 9.0% over 150 ms (threshold 5.0%)"],
+    ),
+    (
+        "2026-11-30",
+        &[
+            "key_down: 72.4% over 150 ms (threshold 5.0%)",
+            "key_down: median 264 ms (threshold 100 ms)",
+        ],
+    ),
+    (
+        "2026-12-03",
+        &[
+            "key_down: 40.0% over 150 ms (threshold 5.0%)",
+            "key_down: median 137 ms (threshold 100 ms)",
+        ],
+    ),
+    (
+        "2026-12-04",
+        &[
+            "key_down: 57.1% over 150 ms (threshold 5.0%)",
+            "key_down: median 161 ms (threshold 100 ms)",
+        ],
+    ),
+    (
+        "2026-12-05",
+        &["key_down: 6.7% over 150 ms (threshold 5.0%)"],
+    ),
+    (
+        "2026-12-06",
+        &["key_down: 30.2% over 150 ms (threshold 5.0%)"],
+    ),
+    (
+        "2026-12-07",
+        &[
+            "key_down: 57.4% over 150 ms (threshold 5.0%)",
+            "key_down: median 194 ms (threshold 100 ms)",
+            "release_to_card: median 1553 ms (threshold 1000 ms)",
+            "release_to_card: 90th percentile 1553 ms (threshold 1500 ms)",
+        ],
+    ),
+    (
+        "2026-12-08",
+        &["key_down: 21.5% over 150 ms (threshold 5.0%)"],
+    ),
+];
+const GREEN_DAYS: &[&str] = &["2026-11-29", "2026-12-09"];
+
+/// The smallest made-up number of rows from `from` on, and how many of them are over 150 ms,
+/// whose share prints as `pct`. The real counts were never read (`--no-counts`).
+fn rows_for_share(pct: f64, from: usize) -> (usize, usize) {
+    for n in from.. {
+        for over in 0..=n {
+            if format!("{:.1}", over as f64 * 100.0 / n as f64) == format!("{pct:.1}") {
+                return (n, over);
+            }
+        }
+    }
+    unreachable!()
+}
+
+/// `n` values, smallest first, whose nearest-rank median is `median` and 90th percentile `p90`;
+/// with `over`, exactly that many of them are over 150 ms.
+fn spread(n: usize, median: u64, p90: u64, over: Option<usize>) -> Vec<u64> {
+    let r50 = (n * 50).div_ceil(100);
+    (1..=n)
+        .map(|i| {
+            let v = if i <= r50 { median } else { p90 };
+            match over {
+                Some(k) if i > n - k => v.max(151),
+                Some(_) => v.min(150),
+                None => v,
+            }
+        })
+        .collect()
+}
+
+/// A store whose days give the numbers of the results file: per day, made-up dictations whose
+/// key-down and release to text have the recorded median, 90th percentile and share; one command,
+/// question or voice edit at the recorded median where the table shows one. Where the table
+/// cannot say whether a day's cards were enough to count: 2026-12-07's were (the window's cards
+/// are red since that day, so they counted and 2026-12-06's did not); 2026-12-09's were not (the
+/// day is green at a median of 2373 ms); 2026-12-05's and 2026-12-08's are taken as too few, which
+/// changes no colour (both days are red on key-down).
+fn the_recorded_days(dir: &Path) -> PathBuf {
+    let made = Made::new(dir);
+    for d in RECORDED_DAYS {
+        let day = DAY_2026_11_10 + day_index(d.day);
+        let (n, over) = if d.enough {
+            rows_for_share(d.key_down.2, 20)
+        } else {
+            rows_for_share(d.key_down.2, 1)
+        };
+        assert!(d.enough == (n >= 20), "{}", d.day);
+        let key_down = spread(n, d.key_down.0, d.key_down.1, Some(over));
+        let to_text = spread(n, d.to_text.0, d.to_text.1, None);
+        let mut minute = 60;
+        for (k, t) in key_down.iter().zip(&to_text) {
+            made.write(&Dictation::pasted(*k, *t).trace(), at(day, minute));
+            minute += 1;
+        }
+        if let Some(card) = d.card {
+            let cards = if d.day == "2026-12-07" { 10 } else { 1 };
+            for _ in 0..cards {
+                made.write(&command(card), at(day, minute));
+                minute += 1;
+            }
+        }
+        if let Some(first_word) = d.first_word {
+            question(&made, at(day, minute), first_word);
+            minute += 1;
+        }
+        if let Some(replaced) = d.replaced {
+            // Replaced is `to_text` plus 20 ms of insert.
+            let edit = Dictation {
+                key_down: None,
+                edit: true,
+                to_text: (replaced - 20) * MS,
+                ..Dictation::pasted(0, 0)
+            };
+            made.write(&edit.trace(), at(day, minute));
+        }
+    }
+    made.close()
+}
+
+/// 2026-11-10, the first day of the recorded window, in days since 1970-01-01.
+const DAY_2026_11_10: i64 = 20_767;
+
+/// The place of `day` in the recorded window, 2026-11-10 being 0.
+fn day_index(day: &str) -> i64 {
+    let (month, d): (i64, i64) = (day[5..7].parse().unwrap(), day[8..10].parse().unwrap());
+    match month {
+        11 => d - 10,
+        12 => 20 + d,
+        _ => panic!("{day} is outside the recorded window"),
+    }
+}
+
+/// The rows of a report's per-day table.
+fn day_rows(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| l.starts_with("| 2026-")).collect()
+}
+
+/// AC-12: on a store built from the recorded table, the report gives each recorded day the
+/// numbers of the results file and the colour the pull request listed, red for the reasons it
+/// listed. Every agreed threshold is in a reason or a colour here, so moving one fails.
+#[test]
+fn recorded_days_keep_their_colours() {
+    let dir = temp_dir("recorded-days");
+    let path = the_recorded_days(&dir);
+    let json_path = dir.join("result.json");
+    // Three hours into 2026-12-10, UTC: the window is 2026-11-10 to 2026-12-09.
+    let now_ms = (DAY_2026_11_10 + 30) * DAY_MS + 3 * 60 * 60 * 1000;
+    let out = run(&[
+        "--db",
+        path.to_str().unwrap(),
+        "--now-ms",
+        &now_ms.to_string(),
+        "--days",
+        "30",
+        "--utc-offset",
+        "+0000",
+        "--no-counts",
+        "--json",
+        json_path.to_str().unwrap(),
+    ]);
+    let text = stdout(&out);
+    let json: Value = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+    assert_eq!(json["thresholds_agreed"], true);
+
+    // Each day's numbers, enough and colour, as in the published file.
+    let (made, recorded) = (day_rows(&text), day_rows(RECORDED));
+    assert_eq!(recorded.len(), 30, "{RECORDED}");
+    assert_eq!(made, recorded, "{text}");
+
+    for row in &made {
+        let day = &row[2..12];
+        let colour = row.trim_end_matches(" |").rsplit("| ").next().unwrap();
+        let mut reasons = Vec::new();
+        for (id, m) in period(&json, day)["measures"].as_object().unwrap() {
+            for r in m["reasons"].as_array().into_iter().flatten() {
+                reasons.push(format!("{id}: {}", r.as_str().unwrap()));
+            }
+        }
+        match RED_DAYS.iter().find(|(d, _)| *d == day) {
+            Some((_, why)) => {
+                assert_eq!(colour, "red", "{day}");
+                assert_eq!(reasons, *why, "{day}");
+            }
+            None if GREEN_DAYS.contains(&day) => {
+                assert_eq!(colour, "green", "{day}");
+                assert!(reasons.is_empty(), "{day}: {reasons:?}");
+            }
+            None => assert_eq!(colour, "no data", "{day}"),
+        }
+    }
 }
 
 /// Strings planted in every place a store can hold one: provider and model labels, declared and
