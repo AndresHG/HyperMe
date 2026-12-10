@@ -285,6 +285,87 @@ fn the_dev_mode_refuses_the_real_home_whatever_home_says() {
     assert_refused(&script(&scratch.0, &args), &args);
 }
 
+/// #841 AC-2, round 2 of both reviews: with a real `~/Applications` (the scratch home's), a link
+/// to it, a folder below the link, and a link whose target climbs back into it through `..` are
+/// all refused, for `--dev` and for `--binary` without `--dev` (which would otherwise write a
+/// `HyperMe.app` under the installed identifier there); so are a `..` in `--binary`'s `--dest` and
+/// the default binary named explicitly. A link that climbs elsewhere is still accepted. Real runs
+/// into the scratch home; a link to `/Applications` is only printed.
+#[test]
+fn links_and_dot_dots_into_an_existing_applications_folder_are_refused() {
+    let home = Scratch::new("links");
+    let h = home.0.to_str().unwrap();
+    let name = home.0.file_name().unwrap().to_str().unwrap();
+    std::fs::create_dir_all(home.0.join("Applications/inside")).unwrap();
+    std::fs::create_dir_all(home.0.join("w")).unwrap();
+    let link = |at: &str, to: &str| std::os::unix::fs::symlink(to, home.0.join(at)).unwrap();
+    link("apps", &format!("{h}/Applications"));
+    link(
+        "climb-new",
+        &format!("missing/../../{name}/Applications/new"),
+    );
+    link("climb-deep", &format!("a/b/../../../{name}/Applications"));
+    link("w/elsewhere", "../missing/../w2");
+    link("sysapps", "/Applications");
+
+    let dests = [
+        format!("{h}/apps"),
+        format!("{h}/apps/"),
+        format!("{h}/apps/x"),
+        format!("{h}/apps/inside"),
+        format!("{h}/climb-new/sub"),
+        format!("{h}/climb-deep"),
+    ];
+    for dest in &dests {
+        for mode in [&["--dev"][..], &[][..]] {
+            let args: Vec<&str> = mode
+                .iter()
+                .copied()
+                .chain(["--binary", "/usr/bin/true", "--dest", dest])
+                .collect();
+            let out = script(&home.0, &args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+            assert!(stderr.contains(" is in "), "{args:?}: {stderr}");
+        }
+    }
+    for args in [
+        vec!["--binary", "/usr/bin/true", "--dest"],
+        vec!["--binary", "target/release/hyperme", "--dest"],
+    ] {
+        let dotdot = format!("{h}/missing/../../{name}/Applications");
+        let plain = format!("{h}/Applications");
+        for (dest, why) in [(dotdot, "without \"..\""), (plain, " is in ")] {
+            let mut args = args.clone();
+            args.push(&dest);
+            let out = script(&home.0, &args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+            assert!(stderr.starts_with("--binary: "), "{stderr}");
+            assert!(stderr.contains(why), "{args:?}: {stderr}");
+        }
+    }
+    for dest in [format!("{h}/sysapps"), format!("{h}/sysapps/x")] {
+        let args = ["--print-plist", "--dev", "--dest", &dest];
+        assert_refused(&script(&home.0, &args), &args);
+    }
+    let elsewhere = format!("{h}/w/elsewhere/x");
+    let args = ["--print-plist", "--dev", "--dest", &elsewhere];
+    assert!(script(&home.0, &args).status.success(), "{args:?}");
+
+    let left: Vec<_> = std::fs::read_dir(home.0.join("Applications"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["inside"], "a refused run built into ~/Applications");
+    assert_eq!(
+        std::fs::read_dir(home.0.join("Applications/inside"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
 /// #841, the first review's nit: `--binary` (the tests' stand-in binary) never bundles into
 /// `~/Applications`, the default destination, so it can never replace the installed app.
 #[test]

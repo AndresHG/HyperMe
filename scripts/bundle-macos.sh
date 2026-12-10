@@ -37,6 +37,7 @@ print_plist=0
 dev=0
 dest_given=0
 binary=target/release/hyperme
+binary_given=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dest) dest="$2"; dest_given=1; shift 2 ;;
@@ -45,18 +46,33 @@ while [ $# -gt 0 ]; do
     --register-scheme) register_scheme=1; shift ;;
     --print-plist) print_plist=1; build=0; shift ;;
     --dev) dev=1; shift ;;
-    --binary) binary="$2"; build=0; shift 2 ;;
+    --binary) binary="$2"; binary_given=1; build=0; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
-# Splits the folder $1, which may not exist yet, into its nearest existing folder ($_dir) and the
-# rest as written ($_rest). A link whose target does not exist yet is followed, so a link to a
-# missing ~/Applications still leads there; "missing/.." steps back as mkdir would.
+# Splits the folder $1, which may not exist yet, into its nearest existing folder ($_dir, links
+# and ".." resolved) and the rest as written ($_rest). Walked from the end: a link whose target
+# does not exist yet is followed, so a link to a missing ~/Applications still leads there; each
+# ".." cancels the name before it, as mkdir -p then the kernel would, and those left over climb
+# from the existing folder. When that climb leads back above names that exist (a link's target
+# "missing/../../x"), it splits again, until the rest starts with a name that does not exist.
 split_dir() {
+  _hops=0
+  _split_once "$1"
+  while [ -n "$_rest" ] && [ "$_hops" -lt 40 ]; do
+    _first=${_rest#/}
+    _first=${_first%%/*}
+    [ -d "$_dir/$_first" ] || [ -L "$_dir/$_first" ] || break
+    _hops=$((_hops + 1))
+    _split_once "$_dir$_rest"
+  done
+}
+
+_split_once() {
   _rest=""
   _dir=$1
-  _hops=0
+  _ups=0
   while [ ! -d "$_dir" ]; do
     if [ -L "$_dir" ] && [ "$_hops" -lt 40 ]; then
       _hops=$((_hops + 1))
@@ -64,17 +80,25 @@ split_dir() {
       case "$_to" in /*) _dir=$_to ;; *) _dir="$(dirname "$_dir")/$_to" ;; esac
       continue
     fi
-    case "$(basename "$_dir")" in
-      .) _dir=$(dirname "$_dir") ;;
-      ..) _dir=$(dirname "$(dirname "$_dir")") ;;
-      *) _rest="/$(basename "$_dir")$_rest"; _dir=$(dirname "$_dir") ;;
+    _name=$(basename "$_dir")
+    _dir=$(dirname "$_dir")
+    case "$_name" in
+      .) ;;
+      ..) _ups=$((_ups + 1)) ;;
+      *) if [ "$_ups" -gt 0 ]; then _ups=$((_ups - 1)); else _rest="/$_name$_rest"; fi ;;
     esac
+  done
+  _dir=$(cd "$_dir" && pwd -P)
+  while [ "$_ups" -gt 0 ]; do
+    _ups=$((_ups - 1))
+    _dir=$(cd "$_dir/.." && pwd -P)
   done
 }
 
 # A folder's identity: its device and inode, the same for every spelling of it (a link, "//",
-# /Volumes/<startup disk>, the /System/Volumes/Data firmlink, another case).
-folder_id() { stat -c %d:%i "$1" 2>/dev/null || stat -f %d:%i "$1"; }
+# /Volumes/<startup disk>, the /System/Volumes/Data firmlink, another case). -L: the folder a
+# link leads to, never the link (split_dir already gives real paths; this is the second layer).
+folder_id() { stat -L -c %d:%i "$1" 2>/dev/null || stat -L -f %d:%i "$1"; }
 lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # The key of folder $1: the identity of its nearest existing folder, then the rest in lower case
@@ -96,8 +120,10 @@ inside() {
     _path=$(dirname "$_path")
     [ "$_path" = / ] && _path=""
   done
-  _up=$(cd "$_dir" && pwd -P)
-  while [ "$_up" != / ] && [ "$_up" != // ]; do
+  # The folders above it ($_dir itself was the first key above).
+  _up=$_dir
+  while :; do
+    case "$_up" in / | //) break ;; esac
     _up=$(dirname "$_up")
     [ "$(folder_id "$_up")" = "$_want" ] && return 0
   done
@@ -118,13 +144,16 @@ in_applications() {
   _ifs=$IFS
   IFS='
 '
+  set -f
   for _apps in $_list; do
     IFS=$_ifs
     if inside "$1" "$_apps"; then
+      set +f
       echo "$_apps"
       return 0
     fi
   done
+  set +f
   IFS=$_ifs
   return 1
 }
@@ -134,18 +163,17 @@ if [ "$dev" = 1 ]; then
   [ "$dest_given" = 1 ] || refuse "give --dest DIR, a scratch folder (never ~/Applications)"
   [ "$register_scheme" = 0 ] || refuse "the dev app never declares hyperme:// (no --register-scheme)"
   [ -z "$release_identity" ] || refuse "the dev app is never a release (no --identity)"
-  # A ".." below a folder that does not exist yet cannot be resolved before mkdir creates it.
-  case "/$dest/" in */../*) refuse "give --dest without \"..\"" ;; esac
-  case "$dest" in /*) ;; *) dest="$PWD/$dest" ;; esac
-  if apps=$(in_applications "$dest"); then
-    refuse "$dest is in $apps; build the dev app into a scratch folder"
-  fi
 fi
-# --binary is for test bundles: never one that could replace the installed app.
-if [ "$binary" != target/release/hyperme ] && [ "$print_plist" = 0 ]; then
+# The dev app and a given binary are test bundles: never into either Applications folder, where
+# they could stand in for or replace the installed app. A relative --dest is taken from the
+# caller's folder, and one with ".." is refused outright.
+if [ "$dev" = 1 ] || { [ "$binary_given" = 1 ] && [ "$print_plist" = 0 ]; }; then
+  mode=--dev
+  [ "$dev" = 1 ] || mode=--binary
+  case "/$dest/" in */../*) echo "$mode: give --dest without \"..\"" >&2; exit 2 ;; esac
   case "$dest" in /*) ;; *) dest="$PWD/$dest" ;; esac
   if apps=$(in_applications "$dest"); then
-    echo "--binary: $dest is in $apps; bundle a given binary into a scratch folder only" >&2
+    echo "$mode: $dest is in $apps; build test bundles into a scratch folder" >&2
     exit 2
   fi
 fi
