@@ -159,23 +159,36 @@ fi
 # AC-6: every `swift test` runs in a copy of the package outside the checkout, and the checkout
 # is emptied first, so neither a relative nor an absolute path reaches the repository. The job's
 # steps must be exactly these, comments and blank lines aside: a `|| true`, a step-level `if:` or
-# a `continue-on-error` would let a red test look green.
+# a `continue-on-error` would let a red test look green. The tests' output is kept for the
+# ledger (issue 764) through `tee`, which the job's `shell: bash` (`-eo pipefail`) cannot hide a
+# failure behind; the folder it goes to is written before the checkout is emptied, outside it.
 steps=$(printf '%s\n' "$swift_job" | awk '/^    steps:/ { on = 1 } on' | grep -v '^ *#' | sed '/^ *$/d')
 # shellcheck disable=SC2016  # the workflow's own text, not shell
 want_steps='    steps:
       - uses: actions/checkout@v4
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder swift-macos --reports "$RUNNER_TEMP/rig-reports"
       - name: Copy the package out of the checkout, then empty the checkout
         run: |
           cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
           find "$GITHUB_WORKSPACE" -mindepth 1 -delete
       - name: Native bubble (spec 391, AC-20)
         working-directory: ${{ runner.temp }}/HyperMeBubble
-        run: swift test
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
       - name: Native bubble, measuring build (spec 391, AC-23)
         working-directory: ${{ runner.temp }}/HyperMeBubble
         env:
           HYPERME_SWIFT_HYPER_SPIKE: "1"
-        run: swift test'
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-swift-macos
+          path: ${{ runner.temp }}/rig-reports/swift-macos
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true'
 if [ "$steps" != "$want_steps" ]; then
   fail "the Swift job's steps are not exactly the copy, the emptied checkout and two swift test runs in the copy:"
   printf '%s\n' "$steps" >&2
@@ -186,7 +199,10 @@ want_head="    name: Native bubble (Swift, macOS)
     needs: plan
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.swift == 'true'
     runs-on: macos-latest
-    timeout-minutes: 30"
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash"
 [ "$head" = "$want_head" ] || fail "the Swift job's settings are not exactly '$want_head': $head"
 
 if [ "$failures" -gt 0 ]; then
