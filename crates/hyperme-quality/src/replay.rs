@@ -591,7 +591,7 @@ mod late {
     use hyperme_platform::microphone::replay::{Device, Late, ReplayBackend, Scenario};
     use hyperme_platform::microphone::{Capture, MicSettings};
     use tokio::sync::mpsc;
-    use tokio::time::{MissedTickBehavior, interval};
+    use tokio::time::{MissedTickBehavior, interval, timeout};
 
     use super::outcome;
     use crate::set::SAMPLE_RATE;
@@ -604,6 +604,9 @@ mod late {
     const BUFFER: Duration = Duration::from_millis(10);
     /// The engine's frame (`frame_samples`): 20 ms.
     const FRAME: Duration = Duration::from_millis(20);
+    /// How long the engine may take from key-down to Recording before the sample counts as
+    /// failed: far longer than any start, so only a stuck engine reaches it.
+    const TO_RECORDING: Duration = Duration::from_secs(10);
 
     type Slot = Arc<Mutex<Option<Capture<ReplayBackend>>>>;
 
@@ -681,22 +684,48 @@ mod late {
             backend.advance(Duration::from_secs(1));
             *lock(&self.slot) = Some(mic);
 
+            // What a sample before this one left unread (it gave up waiting for its result) is
+            // not this sample's.
+            while statuses.try_recv().is_ok() {}
             backend.key_down();
             events.send(Event::KeyDown).await.map_err(closed)?;
-            // The engine starts the microphone before it says Recording.
-            loop {
-                match statuses.recv().await {
-                    Some(Status::Recording) => break,
-                    Some(Status::Failed { message, .. }) => return Err(message),
-                    Some(_) => {}
-                    None => return Err("the engine stopped".to_owned()),
+            // The engine starts the microphone before it says Recording. Anything else ends this
+            // sample, as no recording follows: above all "still working", when the engine is
+            // still busy with a sample that gave up (review of PR 801).
+            let started = timeout(TO_RECORDING, async {
+                loop {
+                    match statuses.recv().await {
+                        Some(Status::Recording) => return Ok(()),
+                        Some(Status::Failed { message, .. }) => return Err(message),
+                        Some(Status::StillWorking) => {
+                            return Err("still working on the sample before".to_owned());
+                        }
+                        Some(Status::SecureInput) => return Err("secure input".to_owned()),
+                        Some(Status::Cancelled | Status::NothingHeard | Status::Idle) => {
+                            return Err("the engine did not record".to_owned());
+                        }
+                        Some(_) => {}
+                        None => return Err("the engine stopped".to_owned()),
+                    }
+                }
+            })
+            .await;
+            match started {
+                Ok(Ok(())) => {}
+                Ok(Err(why)) => return Err(why),
+                Err(_) => {
+                    return Err(format!(
+                        "no recording {} s after key-down",
+                        TO_RECORDING.as_secs()
+                    ));
                 }
             }
             let mut tick = interval(BUFFER);
             tick.set_missed_tick_behavior(MissedTickBehavior::Burst);
-            // To the hold exactly: a frame ends at most a frame past the sample's end, and is
-            // sent when the next buffer comes, so every frame with the sample in it is sent and
-            // no frame of only zeros.
+            // To the hold exactly. The frame holding the sample's end ends at most a frame past
+            // it, and is sent when the next buffer comes (the resampler keeps one sample back
+            // even at equal rates, `hyperme_core::audio::Resampler`), so every frame with the
+            // sample in it is sent, and at most a frame of zeros after it.
             while let Some(left) = hold
                 .checked_sub(backend.since_key_down())
                 .filter(|d| !d.is_zero())
@@ -802,6 +831,64 @@ mod tests {
                 pcm: falling,
             },
         ]
+    }
+
+    /// Opens sessions whose first one never finishes in time: two minutes, past the replay's
+    /// minute after key-up.
+    struct FirstHangs(Arc<Mutex<u32>>);
+
+    struct MaybeHangs(bool);
+
+    impl SpeechProvider for FirstHangs {
+        type Session = MaybeHangs;
+
+        async fn open(&self) -> Result<MaybeHangs, Error> {
+            let mut opened = self.0.lock().unwrap();
+            *opened += 1;
+            Ok(MaybeHangs(*opened == 1))
+        }
+    }
+
+    impl LiveSession for MaybeHangs {
+        async fn send_audio(&mut self, _pcm: &[i16]) -> Result<(), Error> {
+            Ok(())
+        }
+
+        async fn finish(self) -> Result<Transcript, Error> {
+            if self.0 {
+                tokio::time::sleep(Duration::from_secs(120)).await;
+            }
+            Ok(Transcript {
+                text: "one two three four".to_owned(),
+                language: None,
+                via: None,
+            })
+        }
+    }
+
+    /// Spec 671 AC-10, review of PR 801: a sample the engine is still busy with when the next
+    /// one starts fails that next one ("still working"), and the run goes on to its end instead of waiting for a recording that never comes, which would lose the
+    /// whole run's results.
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_engine_fails_the_next_sample_and_the_run_ends() {
+        let samples = samples();
+        let (speech, apps) = (FirstHangs(Arc::default()), BTreeMap::new());
+        let run = replay_with_input_delay(
+            &speech,
+            &Echo,
+            settings(),
+            &samples,
+            &apps,
+            Duration::from_millis(300),
+            |_| {},
+        );
+        let results = tokio::time::timeout(Duration::from_secs(600), run)
+            .await
+            .expect("the run ended");
+        let first = results[0].outcome.as_ref().unwrap_err();
+        assert!(first.contains("no result"), "{first}");
+        let second = results[1].outcome.as_ref().unwrap_err();
+        assert!(second.contains("still working"), "{second}");
     }
 
     /// Spec 671 AC-10 (issue 753): without the option each sample goes to the engine as today, in

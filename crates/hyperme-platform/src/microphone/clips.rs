@@ -87,17 +87,15 @@ impl fmt::Debug for Recording {
 }
 
 impl Recording {
-    /// The sample nearest to `t` seconds, as a value the pipeline's conversion (`* i16::MAX`,
-    /// then towards zero) turns back into the same whole number; nothing outside the recording.
+    /// The sample nearest to `t` seconds, scaled as the pipeline expects: its conversion
+    /// (`* i16::MAX`, clamped to -1..1, then towards zero) gives back every value but
+    /// `i16::MIN`, which comes back as `-i16::MAX`. Nothing outside the recording.
     fn at(&self, t: f64) -> f32 {
         let index = (t * f64::from(self.rate)).round();
         if index < 0.0 || index >= self.pcm.len() as f64 {
             return 0.0;
         }
-        let value = f32::from(self.pcm[index as usize]);
-        // Half a step away from zero, so the truncation lands on `value` itself.
-        let nudged = value + 0.5 * value.signum();
-        nudged / f32::from(i16::MAX)
+        f32::from(self.pcm[index as usize]) / f32::from(i16::MAX)
     }
 }
 
@@ -727,6 +725,8 @@ mod tests {
             .map(|n| ((n * 37) % 65_535 - 32_767) as i16)
             .chain([i16::MAX, -i16::MAX, 0, 1, -1])
             .collect();
+        let clipped = Clip::recorded(&[i16::MIN], 24_000).render(24_000);
+        assert_eq!(clipped[0], -i16::MAX, "the pipeline's own floor");
         let clip = Clip::recorded(&pcm, 24_000);
         assert_eq!(clip.key_up_ms, 101, "2405 samples are 100.2 ms");
         assert!(clip.words.is_empty());

@@ -51,9 +51,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("run") => Options::parse(&args[1..]).and_then(|o| run(&o)),
-        Some("import") => Options::parse(&args[1..]).and_then(|o| import(&o)),
-        Some("edit") => Options::parse(&args[1..]).and_then(|o| edit(&o)),
-        Some("mail") => Options::parse(&args[1..]).and_then(|o| mail(&o)),
+        Some("import") => not_run(&args[1..]).and_then(|o| import(&o)),
+        Some("edit") => not_run(&args[1..]).and_then(|o| edit(&o)),
+        Some("mail") => not_run(&args[1..]).and_then(|o| mail(&o)),
         Some("mic-start") => hyperme_quality::micstart::main(&args[1..]),
         _ => Err(USAGE.to_owned()),
     };
@@ -501,6 +501,16 @@ fn mail(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// The options of a subcommand other than `run`, which plays no dictation audio: a late input
+/// asked of it is refused, never ignored.
+fn not_run(args: &[String]) -> Result<Options, String> {
+    let o = Options::parse(args)?;
+    if o.input_delay_ms.is_some() {
+        return Err("--input-delay-ms applies to `run` only".to_owned());
+    }
+    Ok(o)
+}
+
 /// `--input-delay-ms` as a delay, or why it cannot be had: without the replay microphone it is
 /// refused, never ignored, so a run is never taken for a late start it did not have.
 fn input_delay(ms: Option<u64>) -> Result<Option<Duration>, String> {
@@ -896,5 +906,8 @@ mod tests {
             let refused = delay.unwrap_err();
             assert!(refused.contains("--features input-delay"), "{refused}");
         }
+        let elsewhere = not_run(&args("--set x --input-delay-ms 300")).unwrap_err();
+        assert!(elsewhere.contains("`run` only"), "{elsewhere}");
+        assert!(not_run(&args("--set x")).is_ok());
     }
 }

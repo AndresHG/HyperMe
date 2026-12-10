@@ -335,8 +335,9 @@ jobs:
         run: cargo test --doc --locked
 
       - name: Harness with the late input (spec 671, AC-10)
-        # `hyperme-quality`'s `input-delay` feature is off by default and so compiled by no other
-        # step; its code is linted and its tests run here, with the feature on.
+        # `hyperme-quality`'s `input-delay` feature is off by default. The late input's code is
+        # also built by every test build (`cfg(test)`), but the binary's branch that calls it is
+        # compiled only with the feature: linted and its tests run here, with the feature on.
         if: matrix.crate == '.'
         run: |
           cargo clippy -p hyperme-quality --all-targets --features input-delay --locked -- -D warnings
