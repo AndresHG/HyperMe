@@ -2020,17 +2020,15 @@ pub fn tells_moved(status: &Status) -> bool {
     )
 }
 
-/// The closing pill for `status` with the dictation's move told ([`tells_moved`]).
-pub fn with_moved(status: &Status, change: Change, moved: Option<&Moved>) -> Change {
-    match (change, moved) {
-        (Change::Show(view), Some(moved)) if tells_moved(status) => Change::Show(View {
-            kind: "raw",
-            label: moved_line(moved, *status == Status::NothingHeard),
-            hide_after_ms: Some(4000),
-            retry: view.retry,
-        }),
-        (change, _) => change,
-    }
+/// The words of a dictation's close that tells its move ([`tells_moved`]), for the pill, or for
+/// the sheet's line or a card's waiting message when one of them stays on the panel.
+pub fn moved_view(status: &Status, moved: &Moved) -> Option<View> {
+    tells_moved(status).then(|| View {
+        kind: "raw",
+        label: moved_line(moved, *status == Status::NothingHeard),
+        hide_after_ms: Some(4000),
+        retry: false,
+    })
 }
 
 /// The few words for a move, the same for the move and its first skip: the microphone that gave
@@ -2065,10 +2063,7 @@ mod moved_tests {
     }
 
     fn said(status: &Status, m: &Moved) -> View {
-        match with_moved(status, change_for(status), Some(m)) {
-            Change::Show(view) => view,
-            other => panic!("{other:?}"),
-        }
+        moved_view(status, m).expect("a close that tells the move")
     }
 
     /// #723, #832: a dictation that moved says so on its closing pill, once, in place of
@@ -2102,18 +2097,10 @@ mod moved_tests {
         assert!(width_for(&longest) <= 420.0, "{}", width_for(&longest));
     }
 
-    /// #723, #832: with no move, on a status that is not a dictation's close, or on a close
-    /// that carries its own caveat ("Raw text", "via"), the pill is unchanged.
+    /// #723, #832: a status that is not a dictation's close, or a close that carries its own
+    /// caveat ("Raw text", "via"), does not tell the move.
     #[test]
-    fn without_a_move_the_closing_pill_is_unchanged() {
-        let done = Status::Done {
-            raw: false,
-            via: None,
-        };
-        assert_eq!(
-            with_moved(&done, change_for(&done), None),
-            change_for(&done)
-        );
+    fn only_a_plain_close_tells_the_move() {
         let m = moved(Silent::Mac, false);
         for status in [
             Status::Recording,
@@ -2127,11 +2114,7 @@ mod moved_tests {
                 via: Some("OpenAI".into()),
             },
         ] {
-            assert_eq!(
-                with_moved(&status, change_for(&status), Some(&m)),
-                change_for(&status),
-                "{status:?}"
-            );
+            assert_eq!(moved_view(&status, &m), None, "{status:?}");
         }
     }
 }

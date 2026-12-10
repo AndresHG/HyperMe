@@ -679,17 +679,27 @@ fn tell_settings_of_each_microphone<R: tauri::Runtime>(
     });
 }
 
-/// A dictation's closing pill tells its move away from a silent microphone (#723, the owner's
-/// answer on #832): the move is taken by the close that tells it, so it is said once.
+/// A dictation's close tells its move away from a silent microphone (#723, the owner's answer on
+/// #832): the move is taken by the close that tells it, so it is said once. On the pill when it
+/// shows; otherwise its words are given back for the sheet's line or a card's waiting message.
 fn panel_with_moved(
     status: &Status,
     change: pill::Change,
     last: &hyperme_platform::microphone::LastUsed,
-) -> pill::Change {
+) -> (pill::Change, Option<pill::View>) {
     if !pill::tells_moved(status) {
-        return change;
+        return (change, None);
     }
-    pill::with_moved(status, change, last.take_moved().as_ref())
+    let Some(view) = last
+        .take_moved()
+        .and_then(|moved| pill::moved_view(status, &moved))
+    else {
+        return (change, None);
+    };
+    match change {
+        pill::Change::Show(_) => (pill::Change::Show(view), None),
+        other => (other, Some(view)),
+    }
 }
 
 /// The microphone the last dictation recorded from, for Settings (#645, AC-6).
@@ -1101,21 +1111,26 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             let target = idle_box.unwrap_or(shared.dictation_target);
             let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
-            let change = panel_with_moved(
+            let (change, moved) = panel_with_moved(
                 &status,
                 pill::dictation_panel(&status, kind, hyper_shown),
                 &shared.last_microphone,
             );
             // Q-1 (owner, "Keep it open"): the message of a state with words goes under the
-            // sheet's ask box, or waits for the card on the panel to close.
+            // sheet's ask box, or waits for the card on the panel to close; so does a move (#832).
             let line = (kind_is_sheet && change == Change::Keep)
-                .then(|| {
-                    crate::sheet_panel::sheet_line(&status, target == Target::AskBox, hyper_shown)
+                .then(|| match &moved {
+                    Some(view) => Some(view.label.clone()),
+                    None => crate::sheet_panel::sheet_line(
+                        &status,
+                        target == Target::AskBox,
+                        hyper_shown,
+                    ),
                 })
                 .flatten();
             if kind == Some("card")
                 && change == Change::Keep
-                && let Some(message) = pill::dictation_message(&status)
+                && let Some(message) = moved.or_else(|| pill::dictation_message(&status))
             {
                 shared.card_message = Some(message);
             }
@@ -4307,7 +4322,8 @@ mod tests {
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
     }
 
-    /// #723, #832: the closing pill of a dictation that moved tells it, once; a status that is
+    /// #723, #832: the close of a dictation that moved tells it, once: on the pill, or, when the
+    /// sheet or a card stays on the panel, in its words (review 1 of round 5); a status that is
     /// not its close leaves the move for the close.
     #[test]
     fn the_closing_pill_tells_a_move_once() {
@@ -4329,17 +4345,29 @@ mod tests {
         let recording = pill::change_for(&Status::Recording);
         assert_eq!(
             panel_with_moved(&Status::Recording, recording.clone(), &last),
-            recording
+            (recording, None)
         );
+        let (change, aside) = panel_with_moved(&done, pill::change_for(&done), &last);
         assert_eq!(
-            label(panel_with_moved(&done, pill::change_for(&done), &last)),
-            "Mac mic silent · used headset"
+            (label(change), aside),
+            ("Mac mic silent · used headset".to_owned(), None)
         );
+        let (change, _) = panel_with_moved(&done, pill::change_for(&done), &last);
+        assert_eq!(label(change), "Pasted", "told once");
+        // The sheet or a card stays on the panel (Keep): the words come back for its line.
+        last.tell_moved(Moved {
+            from: Silent::Mac,
+            to: "headset".into(),
+            skipped: true,
+        });
+        let (change, aside) = panel_with_moved(&done, pill::Change::Keep, &last);
+        assert_eq!(change, pill::Change::Keep);
         assert_eq!(
-            label(panel_with_moved(&done, pill::change_for(&done), &last)),
-            "Pasted",
-            "told once"
+            aside.map(|view| view.label).as_deref(),
+            Some("Mac mic silent · used headset"),
+            "told on the sheet or card"
         );
+        assert_eq!(last.take_moved(), None, "taken once");
     }
 
     /// #723 AC-5: each change of the microphone in use tells an open Settings page, through
