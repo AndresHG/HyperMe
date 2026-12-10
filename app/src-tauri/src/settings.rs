@@ -1122,49 +1122,70 @@ pub fn commands_tool_set(app: AppHandle, name: String, on: bool) -> Result<(), S
     })
 }
 
+/// One of macOS's asking calls; it answers whether the permission is already granted.
+type AskingCall = fn() -> bool;
+
+/// macOS's asking call for each permission, the one that adds this app's own row to the list in
+/// System Settings, kept as data so a test holds which call goes with which page (#849 AC-5).
+const ASKING_CALLS: [(&str, AskingCall); 2] = [
+    ("accessibility", permissions::request_accessibility),
+    ("input-monitoring", permissions::request_input_monitoring),
+];
+
+fn asking_call(page: &str) -> Option<fn() -> bool> {
+    ASKING_CALLS
+        .iter()
+        .find(|(name, _)| *name == page)
+        .map(|(_, call)| *call)
+}
+
 /// The System Settings page `page` opens. Before the Accessibility or Input Monitoring page, the
-/// dev app makes macOS's asking call (`ask`), the one that adds this app's own row to the list,
-/// on every click, not only the first (#849 AC-5): on its first run the owner opened the page and
-/// found no "HyperMe Dev" row. The call is about the calling process only, so the installed app's
-/// row is never touched. The installed app and a test copy by its place open the page only, as
-/// before.
-fn permission_page(page: &str, ask: impl FnOnce(&str)) -> Result<&'static str, String> {
+/// dev app makes macOS's asking call (`ask` runs it), the one that adds this app's own row to the
+/// list, on every click, not only the first (#849 AC-5): on its first run the owner opened the
+/// page and found no "HyperMe Dev" row. The call is about the calling process only, so the
+/// installed app's row is never touched. The installed app and a test copy by its place open the
+/// page only, as before.
+fn permission_page(page: &str, ask: impl FnOnce(fn() -> bool)) -> Result<&'static str, String> {
     let url = permissions::settings_url(page)
         .ok_or_else(|| format!("{page} is not something Settings opens"))?;
     if crate::install::running_kind() == crate::install::Kind::DevApp
-        && matches!(page, "accessibility" | "input-monitoring")
+        && let Some(call) = asking_call(page)
     {
-        ask(page);
+        ask(call);
     }
     Ok(url)
 }
 
-/// macOS's asking call for a permission page ([`permission_page`]).
-fn ask_macos(page: &str) {
-    let _ = if page == "accessibility" {
-        permissions::request_accessibility()
-    } else {
-        permissions::request_input_monitoring()
-    };
+/// What [`settings_open`] opens for `what`, or nothing when it only asks macOS: the config file,
+/// macOS's own dialog for `request-<permission>` (which adds the row and has its own "Open System
+/// Settings" button, so the page is not opened as well), or a System Settings page. `ask` runs an
+/// asking call, so a test holds which one is made without a real prompt (#849 AC-5).
+fn open_target(
+    what: &str,
+    config: impl FnOnce() -> PathBuf,
+    ask: impl FnOnce(fn() -> bool),
+) -> Result<Option<String>, String> {
+    if what == "config" {
+        return Ok(Some(config().display().to_string()));
+    }
+    if let Some(call) = what.strip_prefix("request-").and_then(asking_call) {
+        ask(call);
+        return Ok(None);
+    }
+    permission_page(what, ask).map(|url| Some(url.to_owned()))
+}
+
+/// Runs one of macOS's asking calls. Its answer is not needed: the pages poll the checks.
+fn run_asking_call(call: fn() -> bool) {
+    let _ = call();
 }
 
 /// Opens a System Settings page or the config file.
 #[tauri::command]
 #[specta::specta]
 pub fn settings_open(app: AppHandle, what: String) -> Result<(), String> {
-    let target = match what.as_str() {
-        "config" => config_path(&app).display().to_string(),
-        // macOS's own dialog, which adds the row and has its own "Open System Settings"
-        // button, so the page is not opened as well.
-        "request-accessibility" => {
-            permissions::request_accessibility();
-            return Ok(());
-        }
-        "request-input-monitoring" => {
-            permissions::request_input_monitoring();
-            return Ok(());
-        }
-        permission => permission_page(permission, ask_macos)?.to_owned(),
+    let Some(target) = open_target(&what, || config_path(&app), run_asking_call)? else {
+        return Ok(());
     };
     std::process::Command::new("open")
         .arg(target)
@@ -1417,42 +1438,80 @@ mod tests {
     use hyperme_core::config::Modifier;
     use serde_json::json;
 
-    /// #849 AC-5: the dev app asks macOS before it opens the Accessibility or Input Monitoring
-    /// page, on every click; any other page, and every other copy, only opens; a page Settings
-    /// does not know asks nothing.
+    /// The asking call `ask` was given, by name, or `None`.
+    fn asked(call: Option<fn() -> bool>) -> Option<&'static str> {
+        call.map(|call| {
+            ASKING_CALLS
+                .iter()
+                .find(|(_, real)| std::ptr::fn_addr_eq(*real, call))
+                .map_or("another function", |(name, _)| *name)
+        })
+    }
+
+    /// #849 AC-5: each permission is asked with its own macOS call.
+    #[test]
+    fn each_permission_is_asked_with_its_own_call() {
+        assert!(std::ptr::fn_addr_eq(
+            asking_call("accessibility").unwrap(),
+            permissions::request_accessibility as fn() -> bool
+        ));
+        assert!(std::ptr::fn_addr_eq(
+            asking_call("input-monitoring").unwrap(),
+            permissions::request_input_monitoring as fn() -> bool
+        ));
+        assert!(asking_call("microphone").is_none());
+    }
+
+    /// #849 AC-5: in the dev app, Settings asks macOS with the page's own call before it opens
+    /// the Accessibility or Input Monitoring page, on every click; any other page, and every
+    /// other copy, only opens; a page Settings does not know asks nothing. `request-<permission>`
+    /// asks in every copy, as before, and opens nothing.
     #[test]
     fn only_the_dev_app_asks_before_opening_a_permission_page() {
         use crate::install::{Kind, forced};
-        let opened = |page: &str| {
-            let mut asked = Vec::new();
-            let url = permission_page(page, |what| asked.push(what.to_owned()));
-            (url, asked)
+        let opened = |what: &str| {
+            let mut call = None;
+            let target = open_target(
+                what,
+                || PathBuf::from("/config.toml"),
+                |asking| call = Some(asking),
+            );
+            (target, asked(call))
         };
+        let page = |name: &str| Ok(Some(permissions::settings_url(name).unwrap().to_owned()));
         {
             let _forced = forced::kind(Kind::DevApp);
-            for page in ["accessibility", "input-monitoring"] {
-                assert_eq!(
-                    opened(page),
-                    (
-                        Ok(permissions::settings_url(page).unwrap()),
-                        vec![page.to_owned()]
-                    )
-                );
+            for name in ["accessibility", "input-monitoring"] {
+                assert_eq!(opened(name), (page(name), Some(name)));
             }
-            assert_eq!(opened("microphone").1, Vec::<String>::new());
-            let (url, asked) = opened("camera");
-            assert!(url.is_err());
-            assert!(asked.is_empty());
+            assert_eq!(opened("microphone"), (page("microphone"), None));
+            let (target, call) = opened("camera");
+            assert!(target.is_err());
+            assert_eq!(call, None);
         }
         for kind in [Kind::Installed, Kind::TestCopy] {
             let _forced = forced::kind(kind);
-            for page in ["accessibility", "input-monitoring", "microphone"] {
-                assert_eq!(
-                    opened(page),
-                    (Ok(permissions::settings_url(page).unwrap()), vec![]),
-                    "{kind:?}"
-                );
+            for name in ["accessibility", "input-monitoring", "microphone"] {
+                assert_eq!(opened(name), (page(name), None), "{kind:?}");
             }
+        }
+        for kind in [Kind::DevApp, Kind::Installed, Kind::TestCopy] {
+            let _forced = forced::kind(kind);
+            assert_eq!(
+                opened("request-accessibility"),
+                (Ok(None), Some("accessibility")),
+                "{kind:?}"
+            );
+            assert_eq!(
+                opened("request-input-monitoring"),
+                (Ok(None), Some("input-monitoring")),
+                "{kind:?}"
+            );
+            assert_eq!(
+                opened("config"),
+                (Ok(Some("/config.toml".to_owned())), None),
+                "{kind:?}"
+            );
         }
     }
 

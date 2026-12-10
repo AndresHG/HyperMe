@@ -1321,6 +1321,29 @@ test('setup-names-wait-for-this-copy', async ({ page }) => {
   await expect(page.locator('#setup #reopen-row')).toHaveCount(0);
 });
 
+// #849 AC-3 (verifier of PR 853): the permission step's lead says nothing until Rust names the
+// copy, rather than "switch  on" with no name.
+test('onboarding-permissions-lead-waits-for-this-copy', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockOverrides = { this_copy: () => new Promise(() => {}) }; });
+  await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
+  await expect(page.locator('[data-step="permissions"] .perm').first()).toBeVisible();
+  await expect(page.locator('#host-note')).toHaveText('');
+});
+
+// #849 AC-3 (verifier of PR 853): Setup's note for a copy run from a terminal names this copy; the
+// installed app's text is unchanged.
+for (const [label, copy, name] of [['installed', null, 'HyperMe'], ['dev', DEV_COPY, 'HyperMe Dev']]) {
+  test(`setup-host-note-${label}`, async ({ page }) => {
+    await page.addInitScript((copy) => {
+      window.__mockOverrides = copy ? { this_copy: copy } : {};
+      window.__mockSettingsPatch = { setup: { accessibility: true, input_monitoring: true, microphone_blocked: false, host_app: 'Terminal' } };
+    }, copy);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('setup'));
+    await expect(page.locator('#setup #host-note')).toHaveText(`${name} is running from Terminal, so macOS lists Terminal instead of ${name}: turn Terminal on, then quit it (⌘Q) and open it again.`);
+  });
+}
+
 test('this-copy-asks-again-after-a-failure', async ({ page }) => {
   await page.addInitScript(() => {
     let asks = 0;

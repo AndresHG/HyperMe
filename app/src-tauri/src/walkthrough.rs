@@ -252,10 +252,56 @@ fn log_permissions() {
 /// preflight check, or a tap that can be created, since the preflight can lag behind a fresh
 /// grant.
 pub fn input_monitoring() -> bool {
-    input_monitoring_with(
+    let (preflight, tap) = macos_readings();
+    input_monitoring_with(preflight, tap)
+}
+
+/// The preflight check and the tap check, in that order.
+type Readings = (fn() -> bool, fn() -> bool);
+
+/// macOS's two readings of Input Monitoring: the preflight check and a tap that can be created.
+/// Tests give their own through [`forced_readings`], so the path the launch check, the
+/// walkthrough and Setup check take is held with a false preflight and no real tap (#849 AC-4).
+fn macos_readings() -> Readings {
+    #[cfg(test)]
+    if let Some(readings) = forced_readings::get() {
+        return readings;
+    }
+    (
         permissions::input_monitoring,
         hyperme_platform::hotkey::macos::can_listen,
     )
+}
+
+/// Tests force this thread's readings of Input Monitoring (#849 AC-4).
+#[cfg(test)]
+mod forced_readings {
+    use super::Readings;
+    use std::cell::Cell;
+
+    thread_local! {
+        static FORCED: Cell<Option<Readings>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn get() -> Option<Readings> {
+        FORCED.with(Cell::get)
+    }
+
+    /// Until the guard drops, [`super::input_monitoring`] on this thread reads `preflight` and
+    /// `tap` in place of macOS.
+    #[must_use]
+    pub(super) fn readings(preflight: fn() -> bool, tap: fn() -> bool) -> Guard {
+        FORCED.with(|f| f.set(Some((preflight, tap))));
+        Guard
+    }
+
+    pub(super) struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            FORCED.with(|f| f.set(None));
+        }
+    }
 }
 
 /// [`input_monitoring`] with its two readings given. The dev app reads macOS's own answer only
@@ -611,6 +657,48 @@ mod tests {
             assert!(!input_monitoring_with(|| false, || false), "{kind:?}");
             assert!(input_monitoring_with(|| true, || false), "{kind:?}");
         }
+    }
+
+    /// #849 AC-4: the reading the launch check, the walkthrough and Setup check take follows
+    /// macOS's preflight: never "Allowed" in the dev app while the preflight says no, and no tap
+    /// made; the installed app still counts a tap that can be created.
+    #[test]
+    fn input_monitoring_follows_the_preflight_it_is_given() {
+        use crate::install::{Kind, forced};
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            let _no = forced_readings::readings(|| false, || panic!("the dev app made a tap"));
+            assert!(!input_monitoring());
+        }
+        {
+            let _forced = forced::kind(Kind::DevApp);
+            let _yes = forced_readings::readings(|| true, || panic!("the dev app made a tap"));
+            assert!(input_monitoring());
+        }
+        {
+            let _forced = forced::kind(Kind::Installed);
+            let _tap = forced_readings::readings(|| false, || true);
+            assert!(input_monitoring());
+        }
+        {
+            let _forced = forced::kind(Kind::Installed);
+            let _none = forced_readings::readings(|| false, || false);
+            assert!(!input_monitoring());
+        }
+    }
+
+    /// #849 AC-4: outside the tests, the readings are macOS's own preflight and the tap check.
+    #[test]
+    fn input_monitoring_reads_macos_outside_the_tests() {
+        let (preflight, tap) = macos_readings();
+        assert!(std::ptr::fn_addr_eq(
+            preflight,
+            permissions::input_monitoring as fn() -> bool
+        ));
+        assert!(std::ptr::fn_addr_eq(
+            tap,
+            hyperme_platform::hotkey::macos::can_listen as fn() -> bool
+        ));
     }
 
     /// #849 AC-2: the dev app, like a test copy by its place, opens no walkthrough at launch
