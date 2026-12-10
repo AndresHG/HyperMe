@@ -14,7 +14,11 @@ failures=0
 needs() {
   printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s","rust_mac":"%s"}},' "$1" "$2" "$3" "$4" "${RUST_MAC-true}"
   printf '"lint-workflows":{"result":"%s"},"scripts":{"result":"%s"},"pages":{"result":"%s"},' "$5" "$6" "$7"
-  printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"}}' "$8" "$9" "${10}"
+  # The app start (issue 848): $APP_START, or what a good run gives (code and the Mac: success).
+  app_start=skipped
+  [ "$2 $3" = "true true" ] && app_start=success
+  printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"},' "$8" "$9" "${10}"
+  printf '"app-start":{"result":"%s"}}' "${APP_START-$app_start}"
 }
 
 # expect <pass|fail> <name> <the ten values of needs>
@@ -97,6 +101,27 @@ expect_rust fail "already passed, the Swift job failed" false success true true 
 expect_rust fail "no answer on rust_mac" "" success true true true success success success success skipped success  # the job a wrong answer would allow
 expect_rust fail "rust_mac is not true or false" yes success true true true success success success success skipped success  # the job a wrong answer would allow
 
+# Issue 848, AC-7: the app start runs on every pull request with code, on the Mac; a failed,
+# cancelled (an unavailable runner) or skipped run is red, and so is one that ran when skipped.
+expect_app() {
+  want=$1 name=$2 result=$3
+  shift 3
+  if NEEDS=$(APP_START=$result needs "$@") sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$want" ] || { echo "FAIL: $name: expected $want, got $got" >&2; failures=$((failures + 1)); }
+}
+expect_app pass "code: the app start passed" success success true true true success success success success success success
+expect_app fail "code: the app start failed" failure success true true true success success success success success success
+expect_app fail "code: the app start cancelled (no runner)" cancelled success true true true success success success success success success
+expect_app fail "code: the app start skipped" skipped success true true true success success success success success success
+expect_app fail "code: the app start missing" missing success true true true success success success success success success
+expect_app pass "documentation: the app start skipped" skipped success false true true success skipped skipped skipped skipped skipped
+expect_app fail "documentation, but the app start ran" success success false true true success skipped skipped skipped skipped skipped
+expect_app pass "no Mac: the app start skipped" skipped success true false true success success success success skipped skipped
+expect_app fail "no Mac, but the app start ran" success success true false true success success success success skipped skipped
+expect_app fail "no Mac, the app start failed" failure success true false true success success success success skipped skipped
+expect_app pass "already passed on master: the app start still runs" success success true true false success success success success success skipped
+expect_app fail "already passed on master, the app start skipped" skipped success true true false success success success success success skipped
+
 # A job missing from the list the gate waits for.
 if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true","rust_mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
   sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
@@ -111,7 +136,8 @@ fi
 # Every job the gate script reads is one the workflow's gate waits for, and the other way round,
 # so a job added to the workflow cannot be left out of the decision.
 waited=$(sed -n '/^  gate:/,$p' "$root/.github/workflows/ci.yml" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)
-read_by_script="lint-workflows
+read_by_script="app-start
+lint-workflows
 pages
 plan
 rust-linux

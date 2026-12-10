@@ -277,6 +277,27 @@ the script. Still shared with the installed app by every test copy, the dev app 
 folder `~/Library/Logs/HyperMe` (warnings, crash files, permissions log;
 [#843](https://github.com/AndresHG/hyperme/issues/843)).
 
+**The app start on a clean Mac** ([#848](https://github.com/AndresHG/hyperme/issues/848), the
+first piece of layer 2 of [how we test](../research/2026-12-10-how-we-test.md)):
+`.github/workflows/app-start.yml` builds the dev app on `macos-26`, starts it with `open` and
+`HYPERME_WALKTHROUGH=1` (so it inherits no grant of the shell and opens the walkthrough as a new
+user's first start does), and `scripts/rig-app-start.sh` checks it from outside: alive 30 s with
+no crash report, `HyperMe Dev` created and nothing under the installed app's names in `~/Library`,
+the walkthrough and the bubble on screen (window server list, read by the job's shell, which the
+image allows to read window names), the walkthrough's capture not blank, no window of another
+process (a permission prompt), no packet of the app or its WebKit helpers on any interface
+(`tcpdump -i pktap,all -k`, which names each packet's process, with a positive control of the
+script's own request), an exit within 15 s of a quit Apple Event with no helper left, and no crash
+report (waited for 60 s: ReportCrash takes about 30 s to write the app's; a program that crashes on
+purpose first proves the runner writes reports at all). Known fault #855 (the morning card's event
+tap raises a system prompt at first start) is pinned by its two exact prompt names. Each
+check writes one line; one that did not run is red. It runs on every pull request with code (not
+only app paths: the core and providers run at start too) as the `app-start` job of `ci.yml`,
+under the CI gate, which reads a cancelled run (no runner acquired) as red; nightly on master;
+and by hand. Not covered: a microphone, the dictation key, real permission dialogs, keys and
+sign-ins, the installed app's updater, runs longer than 30 s. `~/Library/Logs/HyperMe` is
+reported, not failed, until #843. Slice 6 of spec 671 (the rig build) is still next.
+
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
 
