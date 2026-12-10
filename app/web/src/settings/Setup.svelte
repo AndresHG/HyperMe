@@ -13,7 +13,7 @@
   const host = $derived(v?.setup.host_app);
   // The name to find in System Settings: "HyperMe Dev" in the dev app (#849).
   let name = $state('');
-  thisCopy().then((c) => (name = c.name));
+  thisCopy().then((c) => (name = c.name), () => {});
   // Issue 692: a permission dictation needs is off, for HyperMe.app (a terminal has its own note).
   const off = $derived(v && !host ? [!v.setup.accessibility, !v.setup.input_monitoring, v.setup.microphone_blocked].filter(Boolean).length : 0);
 </script>
@@ -45,7 +45,7 @@
     <span><StateMark mark={v && mark(v.setup.input_monitoring, 'Allowed', 'Not allowed')} /> <button onclick={() => commands.settingsOpen('request-input-monitoring')}>Allow</button> <button onclick={() => commands.settingsOpen('input-monitoring')}>Open</button></span>
   </div>
   <div class="row" data-words="microphone permission">
-    <div class="what">Microphone<small>{v?.setup.microphone_blocked ? `Turned off for ${name} in System Settings.` : 'macOS asks the first time you dictate.'}</small></div>
+    <div class="what">Microphone<small>{v?.setup.microphone_blocked ? (name ? `Turned off for ${name} in System Settings.` : '') : 'macOS asks the first time you dictate.'}</small></div>
     <span>{#if v?.setup.microphone_blocked}<StateMark mark={mark(false, 'Allowed', 'Not allowed')} />{/if} <button onclick={() => commands.settingsOpen('microphone')}>Open</button></span>
   </div>
   <div class="row" data-words="speech key speechmatics">

@@ -281,7 +281,11 @@ Input Monitoring in the dev app first makes macOS's asking call, the one that ad
 There is no "walkthrough done" mark: the walkthrough opens at launch when a permission or key is
 missing or a resume file names a screen; a test copy, the dev app included, opens it at launch only
 with `HYPERME_WALKTHROUGH`. `HYPERME_NO_WALKTHROUGH=1` writes and removes nothing; closing the
-window removes the resume file (next time it starts at Welcome); ⌘Q keeps it. Apple identifies a
+window removes the resume file (next time it starts at Welcome); ⌘Q keeps it. After an Input Monitoring grant
+the dev app may need starting again; its Relaunch only quits (#750) and macOS's "Quit & Reopen"
+starts it without the walkthrough, so start it again with `HYPERME_WALKTHROUGH=1` (it resumes on
+Permissions); how the app itself should say so is
+[#854](https://github.com/AndresHG/hyperme/issues/854). Apple identifies a
 grant by bundle ID and code requirement (the privacy-preferences MDM payload), so the two apps are
 two entries; what System Settings names a row, and what the TCC database held, nobody reads.
 

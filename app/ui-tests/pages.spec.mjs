@@ -1307,6 +1307,31 @@ test('setup-permission-missing-dev', async ({ page }) => {
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
+// #849 AC-3 (reviews of PR 853): until Rust names the copy, no text shows half a sentence with an
+// empty name, in the installed app either; a failed ask is asked again by the next page.
+test('setup-names-wait-for-this-copy', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { this_copy: () => new Promise(() => {}) };
+    window.__mockSettingsPatch = { setup: { accessibility: false, input_monitoring: true, microphone_blocked: true, host_app: null } };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  await expect(page.locator('#setup .row[data-words^="accessibility"]')).toBeVisible();
+  await expect(page.locator('#setup .row[data-words^="microphone"] small')).toHaveText('');
+  await expect(page.locator('#setup #reopen-row')).toHaveCount(0);
+});
+
+test('this-copy-asks-again-after-a-failure', async ({ page }) => {
+  await page.addInitScript(() => {
+    let asks = 0;
+    window.__mockOverrides = { this_copy: () => (++asks === 1 ? Promise.reject(new Error('no answer')) : { name: 'HyperMe Dev', listens_to_keys: false }) };
+  });
+  await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
+  await expect(page.locator('[data-step="microphone"] .lead')).toHaveText('Say a few words.');
+  await page.locator('#next').click();
+  await expect(page.locator('#host-note')).toContainText('switch HyperMe Dev on');
+});
+
 // The shared controls (app/web/src/lib/ui), in a gallery built only for these checks.
 for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['controls-sheet', '?sheet']]) {
   test(name, async ({ page }) => {
@@ -3466,7 +3491,7 @@ for (const [name, setup] of [
     await expect(hint).toContainText('remove it with −');
     expect(await layoutProblems(page, '.settings')).toEqual([]);
     await expect(page).toHaveScreenshot(`setup-permission-missing-${name}.png`);
-    await hint.getByRole('button', { name: 'Reopen HyperMe' }).click();
+    await hint.getByRole('button', { name: 'Reopen HyperMe', exact: true }).click();
     expect(await page.evaluate(() => window.__mockCalls)).toContain('app_restart');
   });
 }

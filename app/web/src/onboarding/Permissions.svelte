@@ -24,7 +24,7 @@
   let visitedSettings = $state(false);
   // The name to find in System Settings: "HyperMe Dev" in the dev app (#849).
   let name = $state('');
-  thisCopy().then((c) => (name = c.name));
+  thisCopy().then((c) => (name = c.name), () => {});
 
   const allowed = (what: What) => (what === 'accessibility' ? perms?.accessibility : perms?.input_monitoring) ?? false;
   const relaunch = $derived(visitedSettings && !!perms && !(perms.accessibility && perms.input_monitoring));

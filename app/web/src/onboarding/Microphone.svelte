@@ -17,7 +17,7 @@
   let working = false;
   // The name macOS's dialog shows: "HyperMe Dev" in the dev app (#849).
   let name = $state('');
-  thisCopy().then((c) => (name = c.name));
+  thisCopy().then((c) => (name = c.name), () => {});
 
   const stop = on('onboarding-level', ([raw, voice]) => {
     const level = raw ?? 0;
