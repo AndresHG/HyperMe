@@ -142,6 +142,44 @@ impl LiveSession for SavedSession {
     }
 }
 
+/// The speech provider id that selects [`StandIn`] in a run's config (T-13, #817). The config's
+/// own catalogue declares the entry, so the app's parser accepts it; the harness then builds the
+/// stand-in instead of a client, and reads no key for speech.
+pub const STAND_IN: &str = "stand-in";
+
+/// A speech provider with no network and no key, for tests of the harness itself (T-13, #817):
+/// its transcript is how much audio it heard, "heard 600 ms", so a clip's raw text names that
+/// clip and a transcript credited to the wrong clip shows.
+#[derive(Debug, Default)]
+pub struct StandIn;
+
+/// One stand-in session: the audio samples it was sent.
+#[derive(Debug)]
+pub struct StandInSession(usize);
+
+impl SpeechProvider for StandIn {
+    type Session = StandInSession;
+
+    async fn open(&self) -> Result<StandInSession, Error> {
+        Ok(StandInSession(0))
+    }
+}
+
+impl LiveSession for StandInSession {
+    async fn send_audio(&mut self, pcm: &[i16]) -> Result<(), Error> {
+        self.0 += pcm.len();
+        Ok(())
+    }
+
+    async fn finish(self) -> Result<Transcript, Error> {
+        Ok(Transcript {
+            text: format!("heard {} ms", self.0 * 1000 / SAMPLE_RATE as usize),
+            language: None,
+            via: None,
+        })
+    }
+}
+
 /// Borrows the real cleanup provider, so the caller keeps it, and keeps its error.
 struct Borrowed<'a, C>(&'a C, Shared);
 
@@ -524,7 +562,7 @@ where
                 };
             });
             let outcome = match &feed {
-                Feed::Frames => dictate(&events, &mut statuses, &sample.pcm).await,
+                Feed::Frames => dictate(&events, &mut statuses, &sample.pcm, &seen).await,
                 #[cfg(any(test, feature = "input-delay"))]
                 Feed::Late(late) => {
                     late.dictate(&events, &mut statuses, &sample.pcm, &seen)
@@ -537,7 +575,7 @@ where
                         }
                         sent += 1;
                         with(&seen, |s| s.saved = Some(text.clone()));
-                        dictate(&events, &mut statuses, &[]).await
+                        dictate(&events, &mut statuses, &[], &seen).await
                     }
                     None => Err("no saved transcript for this sample".to_owned()),
                 },
@@ -585,15 +623,110 @@ where
     }
 }
 
-/// One dictation: key-down, the audio in real time, key-up, then the engine's statuses until it
-/// is idle again. Returns whether the raw transcript was pasted, or why nothing was.
+/// How long the engine may take from key-down to Recording before the sample counts as failed:
+/// far longer than any start, so only a stuck engine reaches it.
+const TO_RECORDING: Duration = Duration::from_secs(10);
+
+/// How a sample's key-down went.
+enum Started {
+    Recording,
+    /// The engine is still busy with a sample before.
+    Busy,
+    No(String),
+}
+
+/// What an earlier sample left in `seen` is not this sample's: only this sample's app and
+/// saved transcript stay, which the drive set for it.
+fn forget_earlier(seen: &Shared) {
+    with(seen, |s| {
+        *s = Seen {
+            app: s.app.take(),
+            saved: s.saved.take(),
+            ..Seen::default()
+        };
+    });
+}
+
+/// Key-down, then the engine's statuses until it records this sample (#808; review of PR 801),
+/// in both paths. What a sample before left unread (it gave up waiting for its result) is
+/// drained first. The engine starts the microphone before it says Recording; a failed start or a
+/// password field ends this sample, with an Esc should the engine record after all. "Still
+/// working" means the engine is busy with a sample that gave up: this one fails, but only once
+/// that one has ended, so the next sample starts on a free engine. Anything else (a late status
+/// of that earlier sample) is not this sample's, and the timeout bounds the wait. Whatever the
+/// earlier sample left in `seen` until Recording, its late transcript included, is forgotten.
+async fn start(
+    events: &mpsc::Sender<Event>,
+    statuses: &mut mpsc::UnboundedReceiver<Status>,
+    seen: &Shared,
+) -> Result<(), String> {
+    // No test of its own (#808, third comment): the drive runs ahead of the engine within a
+    // turn, so nothing lands between a sample giving up and this line, and the loop below
+    // ignores leftovers that are not a start's; the drain only narrows that window further.
+    while statuses.try_recv().is_ok() {}
+    events
+        .send(Event::KeyDown)
+        .await
+        .map_err(|_| "the engine stopped".to_owned())?;
+    let started = timeout(TO_RECORDING, async {
+        loop {
+            match statuses.recv().await {
+                Some(Status::Recording) => return Started::Recording,
+                Some(Status::Failed { message, .. }) => return Started::No(message),
+                Some(Status::SecureInput) => return Started::No("secure input".to_owned()),
+                Some(Status::StillWorking) => return Started::Busy,
+                Some(_) => {}
+                None => return Started::No("the engine stopped".to_owned()),
+            }
+        }
+    })
+    .await;
+    match started {
+        Ok(Started::Recording) => {
+            forget_earlier(seen);
+            Ok(())
+        }
+        Ok(Started::No(why)) => {
+            // The Failed may be an earlier sample's: should the engine then record this key-down,
+            // it cancels rather than record into the next sample (review of PR 801).
+            let _ = events.send(Event::Esc).await;
+            Err(why)
+        }
+        Ok(Started::Busy) => {
+            let _ = timeout(AFTER_KEY_UP, async {
+                while let Some(status) = statuses.recv().await {
+                    if status == Status::Idle {
+                        return;
+                    }
+                }
+            })
+            .await;
+            forget_earlier(seen);
+            Err("still working on the sample before".to_owned())
+        }
+        Err(_) => {
+            // Should the engine start after all, it cancels rather than record into the next
+            // sample's key-down (review of PR 801).
+            let _ = events.send(Event::Esc).await;
+            Err(format!(
+                "no recording {} s after key-down",
+                TO_RECORDING.as_secs()
+            ))
+        }
+    }
+}
+
+/// One dictation: the key-down's [`start`], the audio in real time, key-up, then the engine's
+/// statuses until it is idle again. Returns whether the raw transcript was pasted, or why
+/// nothing was.
 async fn dictate(
     events: &mpsc::Sender<Event>,
     statuses: &mut mpsc::UnboundedReceiver<Status>,
     pcm: &[i16],
+    seen: &Shared,
 ) -> Result<bool, String> {
     let closed = |_| "the engine stopped".to_owned();
-    events.send(Event::KeyDown).await.map_err(closed)?;
+    start(events, statuses, seen).await?;
     let frame = frame_samples(SAMPLE_RATE);
     let mut tick = interval(Duration::from_millis(
         1000 * frame as u64 / u64::from(SAMPLE_RATE),
@@ -660,9 +793,9 @@ mod late {
     use hyperme_platform::microphone::replay::{Device, Late, ReplayBackend, Scenario};
     use hyperme_platform::microphone::{Capture, LastUsed, MicSettings};
     use tokio::sync::mpsc;
-    use tokio::time::{MissedTickBehavior, interval, timeout};
+    use tokio::time::{MissedTickBehavior, interval};
 
-    use super::{AFTER_KEY_UP, Seen, Shared, outcome, with};
+    use super::{Shared, outcome, start};
     use crate::set::SAMPLE_RATE;
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -673,19 +806,7 @@ mod late {
     const BUFFER: Duration = Duration::from_millis(10);
     /// The engine's frame (`frame_samples`): 20 ms.
     const FRAME: Duration = Duration::from_millis(20);
-    /// How long the engine may take from key-down to Recording before the sample counts as
-    /// failed: far longer than any start, so only a stuck engine reaches it.
-    const TO_RECORDING: Duration = Duration::from_secs(10);
-
     type Slot = Arc<Mutex<Option<Capture<ReplayBackend>>>>;
-
-    /// How a sample's key-down went.
-    enum Started {
-        Recording,
-        /// The engine is still busy with a sample before.
-        Busy,
-        No(String),
-    }
 
     /// The engine's microphone: the current sample's capture policy.
     pub(super) struct LateMicrophone(Slot);
@@ -763,61 +884,8 @@ mod late {
             backend.advance(Duration::from_secs(1));
             *lock(&self.slot) = Some(mic);
 
-            // What a sample before this one left unread (it gave up waiting for its result) is
-            // not this sample's.
-            while statuses.try_recv().is_ok() {}
             backend.key_down();
-            events.send(Event::KeyDown).await.map_err(closed)?;
-            // The engine starts the microphone before it says Recording. A failed start or a
-            // password field ends this sample. "Still working" means the engine is busy with a
-            // sample that gave up (review of PR 801): this one fails, but only once that one has
-            // ended, so the next sample starts on a free engine. Anything else (a late status of
-            // that earlier sample) is not this sample's, and the timeout bounds the wait.
-            let started = timeout(TO_RECORDING, async {
-                loop {
-                    match statuses.recv().await {
-                        Some(Status::Recording) => return Started::Recording,
-                        Some(Status::Failed { message, .. }) => return Started::No(message),
-                        Some(Status::SecureInput) => return Started::No("secure input".to_owned()),
-                        Some(Status::StillWorking) => return Started::Busy,
-                        Some(_) => {}
-                        None => return Started::No("the engine stopped".to_owned()),
-                    }
-                }
-            })
-            .await;
-            match started {
-                Ok(Started::Recording) => {}
-                Ok(Started::No(why)) => return Err(why),
-                Ok(Started::Busy) => {
-                    let _ = timeout(AFTER_KEY_UP, async {
-                        while let Some(status) = statuses.recv().await {
-                            if status == Status::Idle {
-                                return;
-                            }
-                        }
-                    })
-                    .await;
-                    // The earlier sample's late transcript, paste and timings are not this
-                    // sample's (review of PR 801): only this sample's app stays.
-                    with(seen, |s| {
-                        *s = Seen {
-                            app: s.app.take(),
-                            ..Seen::default()
-                        };
-                    });
-                    return Err("still working on the sample before".to_owned());
-                }
-                Err(_) => {
-                    // Should the engine start after all, it cancels rather than record into the
-                    // next sample's key-down (review of PR 801).
-                    let _ = events.send(Event::Esc).await;
-                    return Err(format!(
-                        "no recording {} s after key-down",
-                        TO_RECORDING.as_secs()
-                    ));
-                }
-            }
+            start(events, statuses, seen).await?;
             let mut tick = interval(BUFFER);
             tick.set_missed_tick_behavior(MissedTickBehavior::Burst);
             // To the hold exactly. The frame holding the sample's end ends at most a frame past
@@ -1070,6 +1138,152 @@ mod tests {
         // here would be scored against this sample's corrected text.
         assert_eq!(results[1].raw, None);
         assert!(results[2].outcome.is_ok(), "{:?}", results[2]);
+    }
+
+    /// Sessions named by their number: the first one ends `hang` after key-up, past the
+    /// replay's minute; those `fails` names fail instead of giving their transcript.
+    struct Numbered {
+        opened: Arc<Mutex<u32>>,
+        hang: Duration,
+        fails: fn(u32) -> bool,
+    }
+
+    struct NumberedSession {
+        n: u32,
+        hang: Duration,
+        fail: bool,
+    }
+
+    impl Numbered {
+        fn new(hang: Duration, fails: fn(u32) -> bool) -> Numbered {
+            Numbered {
+                opened: Arc::default(),
+                hang,
+                fails,
+            }
+        }
+    }
+
+    impl SpeechProvider for Numbered {
+        type Session = NumberedSession;
+
+        async fn open(&self) -> Result<NumberedSession, Error> {
+            let mut opened = self.opened.lock().unwrap();
+            *opened += 1;
+            Ok(NumberedSession {
+                n: *opened,
+                hang: self.hang,
+                fail: (self.fails)(*opened),
+            })
+        }
+    }
+
+    impl LiveSession for NumberedSession {
+        async fn send_audio(&mut self, _pcm: &[i16]) -> Result<(), Error> {
+            Ok(())
+        }
+
+        async fn finish(self) -> Result<Transcript, Error> {
+            if self.n == 1 {
+                tokio::time::sleep(self.hang).await;
+            }
+            if self.fail {
+                return Err(Error {
+                    kind: hyperme_core::traits::ErrorKind::Network,
+                    message: format!("session {} lost", self.n),
+                });
+            }
+            Ok(Transcript {
+                text: format!("words of session number {}", self.n),
+                language: None,
+                via: None,
+            })
+        }
+    }
+
+    fn three_samples() -> Vec<Sample> {
+        let mut samples = samples();
+        samples.push(Sample {
+            name: "en-02".to_owned(),
+            pcm: (1..=12_000).map(|v| v as i16).collect(),
+        });
+        samples
+    }
+
+    /// T-13 AC-1 (#808), the frames path: a sample the engine is still busy with when the next
+    /// one starts fails that next one ("still working"), whose key-down the engine swallowed;
+    /// the earlier dictation's paste, timings and raw transcript, which come once it ends, are
+    /// never credited to it. The sample after gets its own result, from its own session.
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_engine_fails_the_next_sample_through_frames() {
+        let samples = three_samples();
+        let (speech, apps) = (
+            Numbered::new(Duration::from_secs(90), |_| false),
+            BTreeMap::new(),
+        );
+        let run = replay(&speech, &Echo, settings(), &samples, &apps, |_| {});
+        let results = tokio::time::timeout(Duration::from_secs(600), run)
+            .await
+            .expect("the run ended");
+        let first = results[0].outcome.as_ref().unwrap_err();
+        assert!(first.contains("no result"), "{first}");
+        let second = results[1].outcome.as_ref().unwrap_err();
+        assert!(second.contains("still working"), "{second}");
+        assert_eq!(results[1].raw, None, "the earlier sample's transcript");
+        // The busy engine opened no session for the second sample: the third has the second.
+        let third = results[2]
+            .outcome
+            .as_ref()
+            .expect("the third sample's paste");
+        assert_eq!(third.text, "words of session number 2");
+        assert_eq!(results[2].raw.as_deref(), Some("words of session number 2"));
+    }
+
+    /// T-13 AC-1 (#808, its second comment), in both paths: the earlier sample's transcript
+    /// can land in the very turn the next sample's key-down goes out, so the engine ends that
+    /// dictation and then records the next sample normally. If the next sample's own speech
+    /// then fails, the earlier transcript must not stand as its raw text (it would be scored
+    /// against this sample's corrected text). Which of the engine's two ready events goes first
+    /// is chosen at random, so the run is repeated: one run in two takes this path.
+    #[tokio::test(start_paused = true)]
+    async fn an_earlier_transcript_is_never_the_next_samples_raw_text() {
+        let (samples, apps) = (three_samples(), BTreeMap::new());
+        for input in [Input::Frames, Input::Late(Duration::from_millis(300))] {
+            for _ in 0..24 {
+                let speech = Numbered::new(super::AFTER_KEY_UP, |n| n > 1);
+                let run =
+                    replay_through(&speech, &Echo, settings(), &samples, &apps, input, |_| {});
+                let (results, _) = tokio::time::timeout(Duration::from_secs(600), run)
+                    .await
+                    .expect("the run ended");
+                assert!(results[1].outcome.is_err(), "{input:?}: {:?}", results[1]);
+                assert_eq!(results[1].raw, None, "{input:?}: {:?}", results[1]);
+            }
+        }
+    }
+
+    /// T-13 AC-1 (#808, its third comment), in both paths: the earlier sample's speech can fail
+    /// in the very turn the next sample's key-down goes out, so that Failed reaches the next
+    /// sample's start and fails it, while the engine, free again, records its key-down. That
+    /// recording is cancelled at once: the sample after starts on a free engine and gets its
+    /// own result, rather than failing too. Repeated, as the engine picks between its two
+    /// ready events at random.
+    #[tokio::test(start_paused = true)]
+    async fn an_earlier_failure_leaves_the_engine_free_for_the_sample_after() {
+        let (samples, apps) = (three_samples(), BTreeMap::new());
+        for input in [Input::Frames, Input::Late(Duration::from_millis(300))] {
+            for _ in 0..24 {
+                let speech = Numbered::new(super::AFTER_KEY_UP, |n| n == 1);
+                let run =
+                    replay_through(&speech, &Echo, settings(), &samples, &apps, input, |_| {});
+                let (results, _) = tokio::time::timeout(Duration::from_secs(600), run)
+                    .await
+                    .expect("the run ended");
+                assert!(results[1].outcome.is_err(), "{input:?}: {:?}", results[1]);
+                assert_eq!(results[1].raw, None, "{input:?}: {:?}", results[1]);
+                assert!(results[2].outcome.is_ok(), "{input:?}: {:?}", results[2]);
+            }
+        }
     }
 
     /// Spec 671 AC-10 (issue 753): without the option each sample goes to the engine as today, in

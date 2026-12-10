@@ -93,6 +93,32 @@ prompt, the cleanup deadline and the raw fallback are the app's, and only the cl
 live. `stt_ms` is 0 and `total_ms` is the cleanup alone. The results file says the transcripts
 were reused and from which file. Confirm a winner with one live run.
 
+## The stand-in speech provider (for the harness's own tests)
+
+A config whose `[speech]` provider is `stand-in` replays through the harness's stand-in instead
+of a real client: no key, no network, and no key lookup for speech. Its transcript is the length
+of audio it heard (`heard 600 ms`), so each raw text names its clip. The config's own catalogue
+declares the entry, so the app's parser accepts it:
+
+```toml
+[speech]
+provider = "stand-in"
+model = "audio-length"
+
+[providers.stand-in]
+name = "Stand-in"
+protocol = "speechmatics-rt"
+endpoint = "wss://stand-in.invalid/v2"
+roles = ["speech"]
+key_required = false
+
+[[providers.stand-in.models]]
+id = "audio-length"
+```
+
+`tests/run.rs` runs the built binary this way on made-up clips and compares the files `run`
+writes with `tests/fixtures/run/` (T-13, #817). Its numbers measure nothing about speech.
+
 ## Mail drafts and summaries (spec 381, AC-20 and AC-21)
 
 `sets/mail/threads.json` holds 36 invented threads (18 Spanish, 18 English, five injection
