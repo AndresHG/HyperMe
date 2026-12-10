@@ -1543,6 +1543,7 @@ fn mail_feeds() -> Feeds {
         mail_mirrors: vec!["gmail".into()],
         mail_link: Some("https://mail.google.com/mail/#all/{id}".into()),
         mail_done: Some("SENT".into()),
+        mail_off: false,
     }
 }
 
@@ -1981,4 +1982,117 @@ fn a_look_during_a_read_of_today_keeps_the_dot_off() {
     assert_eq!(dot_after(Ok(false), 4, 4), Some(false));
     assert_eq!(dot_after(Err("store busy".into()), 4, 4), None);
     assert_eq!(dot_after(Ok(true), 4, 5), None, "looked at meanwhile");
+}
+
+// ---- Issue #745: a tool switched Off stops the background sync that uses it ----
+
+/// `google:personal` with the Google tools in `off` switched Off, as Settings saves them.
+fn google_off(
+    off: &[&str],
+) -> (
+    hyperme_core::registry::Registry,
+    hyperme_core::config::Connectors,
+) {
+    let (_, mut connectors) = google_with(&["personal"]);
+    for tool in off {
+        hyperme_core::connector_settings::set_tool(
+            &mut connectors,
+            "google",
+            tool,
+            hyperme_core::registry::ToolAccess::Off,
+        )
+        .unwrap();
+    }
+    let registry = hyperme_core::connector_settings::registry(None, &connectors).unwrap();
+    (registry, connectors)
+}
+
+/// Records every tool called and answers like [`FakeMail`]; refuses nothing, so only the pull
+/// decides what is called.
+#[derive(Default)]
+struct CountingMail(std::sync::Mutex<Vec<String>>);
+
+impl hyperme_core::sync::ToolCaller for CountingMail {
+    async fn call(
+        &self,
+        server: &str,
+        tool: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        self.0.lock().unwrap().push(tool.to_owned());
+        FakeMail(None).call(server, tool, args).await
+    }
+}
+
+/// Issue #745, AC-1 (app part): the pull of a sync job, which runs under any stored job row,
+/// never calls a tool switched Off: with `search_threads` Off it calls nothing on Gmail; with
+/// only `get_thread` Off it lists the inbox and reads no thread. Review's tools follow.
+#[test]
+fn issue745_ac1_a_server_pull_never_calls_an_off_tool() {
+    let store = store("745-pull");
+    let now = local(27, 9, 0);
+    for (off, called, review) in [
+        (&["search_threads"][..], &[][..], &[][..]),
+        (
+            &["get_thread"][..],
+            &["search_threads"][..],
+            &["search_threads"][..],
+        ),
+        (
+            &[][..],
+            &["search_threads"][..],
+            &["search_threads", "get_thread"][..],
+        ),
+    ] {
+        let (registry, _) = google_off(off);
+        let google = registry.get("google").unwrap();
+        let gmail = google.server("gmail").unwrap();
+        let caller = CountingMail::default();
+        block_on(pull_server(
+            &caller,
+            &store,
+            google,
+            gmail,
+            "google:personal",
+            now,
+        ));
+        let calls = caller.0.lock().unwrap().clone();
+        let mut tools = calls.clone();
+        tools.dedup();
+        assert_eq!(tools, called, "off {off:?}: {calls:?}");
+        assert_eq!(review_allowlist(google, gmail), review, "off {off:?}");
+    }
+}
+
+/// Issue #745, AC-3: with `search_threads` switched Off the feeds have no mail job and say mail
+/// is off; the morning card and the "what's on today" answer then say mail is not updating, in
+/// place of the count and the list, and nothing else of the card changes. Calendar still feeds.
+#[test]
+fn issue745_ac3_the_card_and_day_answer_say_mail_is_not_updating() {
+    let (registry, connectors) = google_off(&["search_threads"]);
+    let feeds = server::feeds_of(&registry, &connectors);
+    assert!(feeds.mail.is_empty(), "{feeds:?}");
+    assert!(feeds.mail_off);
+    assert_eq!(feeds.events, ["sync:google-calendar"]);
+
+    let at = local(FRI, 8, 30);
+    let s = setup(mail_store("745-card", at), at, feeds, false);
+    let card = block_on(s.runner.day_card()).unwrap();
+    assert!(card.mail_off);
+    assert_eq!(card.mail, None, "no mail list that no longer changes");
+    let morning = crate::pill::morning_view(&card);
+    assert_eq!(morning.mail.as_deref(), Some(crate::pill::MAIL_OFF));
+    assert!(morning.mail_part.is_none());
+    let text = crate::pill::day_view(&card).text();
+    assert!(text.contains(crate::pill::MAIL_OFF), "{text}");
+    assert!(!text.contains("to answer"), "{text}");
+
+    // Back on: the mail feed returns and the line goes.
+    let (registry, connectors) = google_off(&[]);
+    let feeds = server::feeds_of(&registry, &connectors);
+    assert!(!feeds.mail_off);
+    assert_eq!(feeds.mail, ["sync:google-gmail"]);
+    // Only the thread read Off: mail still updates, so the card says nothing.
+    let (registry, connectors) = google_off(&["get_thread"]);
+    assert!(!server::feeds_of(&registry, &connectors).mail_off);
 }

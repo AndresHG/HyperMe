@@ -222,6 +222,11 @@ pub fn seed(stored: Vec<Job>, builtin: Vec<Job>) -> Vec<Job> {
         })
         .collect();
     for s in stored {
+        // A sync job is made from the config alone (issue #745): a stored one this version no
+        // longer builds (its tool switched Off, its account gone) is not run from its old row.
+        if matches!(s.kind, JobKind::Sync(_)) {
+            continue;
+        }
         if !jobs.iter().any(|j| j.name == s.name) {
             jobs.push(s);
         }

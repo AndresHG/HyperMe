@@ -69,6 +69,8 @@ pub struct Sources {
     /// Mail waiting for you, with a mail feed (spec 381 R-1, R-7); `None` without one is the
     /// two-part card.
     pub mail: Option<MailSource>,
+    /// The mail pull is off because a tool is switched Off in Settings (issue #745).
+    pub mail_off: bool,
 }
 
 /// The mail part's input (spec 381 R-7): the threads waiting, already in
@@ -172,6 +174,8 @@ pub struct MorningCard {
     /// Every thread waiting for you, newest first, with a mail feed (spec 381 R-7); the view
     /// shows as many as fit.
     pub mail: Option<Part<Vec<MailLine>>>,
+    /// Mail is not updating: its pull is off because a tool is switched Off (issue #745, AC-3).
+    pub mail_off: bool,
 }
 
 /// Today from a snapshot (R-10, R-17, R-21).
@@ -281,6 +285,7 @@ pub fn morning(snapshot: &[Task], now: &Now, sources: &Sources) -> MorningCard {
         yesterday: sources.yesterday,
         stale: view.stale,
         mail: sources.mail.as_ref().map(|m| m.waiting.clone()),
+        mail_off: sources.mail_off,
     }
 }
 

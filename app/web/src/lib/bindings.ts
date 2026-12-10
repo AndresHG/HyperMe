@@ -1359,6 +1359,11 @@ export type ConnectorPage_Deserialize = {
 	 *  the switches its sheet opens with.
 	 */
 	sign_in_lines: SignInLine[],
+	/**
+	 *  One line per background sync a tool switched Off stops or narrows, naming the tool, for
+	 *  the servers the account has on (issue #745, AC-2, AC-5).
+	 */
+	sync_off: string[],
 };
 
 /**  One account's or custom server's page. */
@@ -1415,6 +1420,11 @@ export type ConnectorPage_Serialize = {
 	 *  the switches its sheet opens with.
 	 */
 	sign_in_lines: SignInLine[],
+	/**
+	 *  One line per background sync a tool switched Off stops or narrows, naming the tool, for
+	 *  the servers the account has on (issue #745, AC-2, AC-5).
+	 */
+	sync_off: string[],
 };
 
 /**  One row of the list page or of Setup check. */

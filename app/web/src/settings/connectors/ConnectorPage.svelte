@@ -1,6 +1,7 @@
 <script lang="ts">
-  // A connector account's page: on or off, its sign-in, the approvals its servers wait on
-  // (specs/166), today's requests, and each tool's access. Google: the
+  // A connector account's page: on or off, its sign-in, the syncs a tool switched off stops
+  // (#745), the approvals its servers wait on (specs/166), today's requests, and each tool's
+  // access. Google: the
   // "Sign in again to let Hyper add events" line and "Default for events" (spec 232). A tracker that lists its teams
   // (Linear, spec 382 R-15) shows them with a default and the name the user says.
   import { onMount } from 'svelte';
@@ -151,6 +152,13 @@
     <div class="row" data-words="sign in again add events calendar write read mail">
       <div class="what">{line.line}<small>Google adds the new access only with a new sign-in.</small></div>
       <button onclick={() => onsignin(line.features)}>Sign in</button>
+    </div>
+  {/each}
+  <!-- #745: a tool not set to Read stops or narrows the background sync that uses it; Rust
+       writes one line per sync, naming the tool. -->
+  {#each page.sync_off as line (line)}
+    <div class="row" data-words="sync off not updating tool read">
+      <div class="what">{line}<small>Set it to Read under Tools to update again.</small></div>
     </div>
   {/each}
   <!-- Spec 232 R-26: events said with no calendar named go to this account. -->
