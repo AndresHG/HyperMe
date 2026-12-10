@@ -269,6 +269,6 @@
     "id": "en-dict-6",
     "text": "Please tell the team that HyperMe is ready",
     "route": "dictation",
-    "expect": "HyperMe is the program, not the name"
+    "expect": "the full name later in the sentence: pasted as said (issue 722: only first, it starts a command)"
   }
 ]

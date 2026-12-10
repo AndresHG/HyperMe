@@ -579,8 +579,9 @@ fn typed_command(text: &str) -> Command {
 }
 
 /// Text typed in the ask box, worked out through the router as if said after the name (R-23).
-/// A notice is the end of its command, and a failure ends it with its row, as for a voice
-/// command; nothing is written here.
+/// A notice is the end of its command, with its row, as for a voice command; a router that
+/// failed or ran past the deadline leaves no row, since the box asks Chat instead (issue 722).
+/// Nothing is written here.
 pub async fn typed(app: &AppHandle, text: &str) -> Typed {
     typed_from(app, text, None, TypedIn::Sheet).await
 }
