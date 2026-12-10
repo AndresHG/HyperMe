@@ -73,9 +73,16 @@ jobs:
       - name: Start it and check it from outside
         run: |
           start=$(date +%s)
+          echo "$start" > "$RUNNER_TEMP/checks-start"
           bash scripts/rig-app-start.sh "$RUNNER_TEMP/dev-app/HyperMe Dev.app" "$RUNNER_TEMP/evidence" \
             | tee "$RUNNER_TEMP/checks.txt"
-          echo "Checks: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Also on a red run, which is when the list matters.
+      - name: Summary
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/checks-start" ] || { echo "The checks never started." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          echo "Checks: $(( $(date +%s) - $(cat "$RUNNER_TEMP/checks-start") )) s" >> "$GITHUB_STEP_SUMMARY"
           { echo '```'; sed -n '/^Checks (issue 848):/,$p' "$RUNNER_TEMP/checks.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # Always: a green run's window list and screenshot are what a reviewer checks it by; on a

@@ -6,9 +6,10 @@
 //       0), x, y, width, height (points), name. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
-//   swift scripts/rig-windows.swift colours FILE.png
-//       The number of distinct colours in the image: a window whose page never drew is one or two
-//       flat colours.
+//   swift scripts/rig-windows.swift colours FILE.png [SKIP_TOP]
+//       The number of distinct colours in the image, below its top SKIP_TOP points (a window's
+//       title bar; the image's own scale is read from its width against the window's, so give
+//       points): a window whose page never drew is one or two flat colours there.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -38,7 +39,7 @@ func list() {
     }
 }
 
-func colours(_ path: String) {
+func colours(_ path: String, skipTop: Int) {
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
         FileHandle.standardError.write("cannot read \(path)\n".data(using: .utf8)!)
@@ -52,8 +53,10 @@ func colours(_ path: String) {
         exit(1)
     }
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    // A capture of a 640-point window is 640 or 1280 pixels wide: its scale in pixels per point.
+    let scale = max(1, width / 640)
     var seen = Set<UInt32>()
-    var i = 0
+    var i = min(skipTop * scale, height) * width * 4
     while i < pixels.count {
         seen.insert(UInt32(pixels[i]) << 16 | UInt32(pixels[i + 1]) << 8 | UInt32(pixels[i + 2]))
         i += 4
@@ -64,7 +67,8 @@ func colours(_ path: String) {
 let arguments = CommandLine.arguments
 switch arguments.count > 1 ? arguments[1] : "" {
 case "list": list()
-case "colours" where arguments.count == 3: colours(arguments[2])
+case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
+case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
 default:
     FileHandle.standardError.write("usage: rig-windows.swift list | colours FILE.png\n".data(using: .utf8)!)
     exit(2)

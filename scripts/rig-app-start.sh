@@ -25,6 +25,7 @@ ev=${2:?the evidence folder}
 ALIVE_SECONDS=${RIG_ALIVE_SECONDS:-30}
 QUIT_SECONDS=15
 HELPERS_SECONDS=15
+PAGE_COLOURS=64
 
 CHECKS="first-start alive walkthrough-window bubble-window page-drawn no-prompt quit helpers-gone no-crash own-folder installed-names capture-works no-packets"
 
@@ -144,8 +145,10 @@ helpers_file="$ev/helpers.txt"
 : > "$helpers_file"
 sample_helpers() {
   # shellcheck disable=SC2046 # one argument per pid
-  swift "$root/scripts/responsible-pid.swift" $(ps -axo pid=) 2>/dev/null |
-    awk -v app="$app_pid" '$2 == app && $1 != app { print $1 }' >> "$helpers_file" || true
+  if ! swift "$root/scripts/responsible-pid.swift" $(ps -axo pid=) > "$ev/responsible.txt" 2>> "$ev/responsible.err"; then
+    echo "responsible-pid.swift failed; helpers-gone will be red if no helper is ever seen" >&2
+  fi
+  awk -v app="$app_pid" '$2 == app && $1 != app { print $1 }' "$ev/responsible.txt" >> "$helpers_file" || true
   sort -un "$helpers_file" -o "$helpers_file"
 }
 
@@ -192,11 +195,14 @@ else
 fi
 
 if [ -n "$walk" ] && screencapture -x -o -l "$walk" "$ev/walkthrough.png"; then
-  colours=$(swift "$root/scripts/rig-windows.swift" colours "$ev/walkthrough.png")
-  if [ "$colours" -ge 64 ]; then
-    pass page-drawn "the walkthrough's capture has $colours colours"
+  # Below the title bar only: the traffic lights are drawn over the page and have colours of
+  # their own. Threshold from the runs in the pull request for #848: a drawn walkthrough and a
+  # blank page.
+  colours=$(swift "$root/scripts/rig-windows.swift" colours "$ev/walkthrough.png" 80) || colours=0
+  if [ "$colours" -ge "$PAGE_COLOURS" ]; then
+    pass page-drawn "the walkthrough's page, below its title bar, has $colours colours (at least $PAGE_COLOURS)"
   else
-    fail page-drawn "the walkthrough's capture has $colours colours: its page did not draw"
+    fail page-drawn "the walkthrough's page, below its title bar, has $colours colours (under $PAGE_COLOURS): it did not draw"
   fi
 else
   fail page-drawn "no walkthrough window to capture"
@@ -241,8 +247,12 @@ while [ $(($(date +%s) - quit_asked)) -le "$QUIT_SECONDS" ]; do
 done
 wait "$osa" 2>/dev/null || true
 { kill "$watchdog" && wait "$watchdog"; } 2>/dev/null || true
-if [ -n "$gone" ]; then
-  pass quit "exited ${gone} s after the quit request"
+# A Rust panic exits without a crash report, and launchd, not this script, gets the exit status.
+panics=$(cat "$ev/app-stderr.txt" "$ev/app-stdout.txt" 2>/dev/null | grep -c 'panicked at' || true)
+if [ -n "$gone" ] && [ "$panics" != 0 ]; then
+  fail quit "exited ${gone} s after the quit request, but the app panicked: $(grep -h -m1 'panicked at' "$ev/app-stderr.txt" "$ev/app-stdout.txt" 2>/dev/null)"
+elif [ -n "$gone" ]; then
+  pass quit "exited ${gone} s after the quit request, no panic in its output"
 else
   fail quit "still running ${QUIT_SECONDS} s after the quit request: $(tr '\n' ' ' < "$ev/quit.txt")"
   kill -KILL "$app_pid" 2>/dev/null || true
@@ -257,7 +267,12 @@ for _ in $(seq 1 "$HELPERS_SECONDS"); do
   [ -z "$left" ] && break
   sleep 1
 done
-if [ -z "$left" ]; then
+# A drawn web page always has WebKit helpers: none seen means the sampling saw nothing, and then
+# neither this check nor the packet count of the helpers can vouch for anything.
+seen=$(grep -c . "$ev/helpers-at-quit.txt" || true)
+if [ "$seen" = 0 ]; then
+  fail helpers-gone "no helper process of the app was ever seen: the sampling did not work"
+elif [ -z "$left" ]; then
   pass helpers-gone "$(grep -c . "$ev/helpers-at-quit.txt" || true) helper processes, none left"
 else
   fail helpers-gone "still running ${HELPERS_SECONDS} s after the app:$left ($(ps -o comm= -p "${left# }" 2>/dev/null || true))"
