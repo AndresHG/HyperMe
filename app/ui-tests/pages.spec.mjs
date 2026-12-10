@@ -5111,7 +5111,7 @@ test('connector-google-sync-off', async ({ page }) => {
   const lines = account.locator('.row[data-words^="sync off"]');
   await expect(lines).toHaveCount(2);
   await expect(lines.nth(0)).toContainText('Mail is not updating: search_threads is Off.');
-  await expect(lines.nth(0)).toContainText('Set it to Read under Tools to update again.');
+  await expect(lines.nth(0)).toContainText('Set it to Read under Tools.');
   await expect(lines.nth(1)).toContainText('list_events is set to Ask before');
   await expect(page).toHaveScreenshot('connector-google-sync-off.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
@@ -5127,7 +5127,7 @@ test('connector-google-sync-partial', async ({ page }) => {
   const lines = page.locator('#connectors .row[data-words^="sync off"]');
   await expect(lines).toHaveCount(1);
   await expect(lines).toContainText('archived mail may stay in HyperMe: get_thread is Off.');
-  // No line, no row: every tool Read.
+  await expect(page).toHaveScreenshot('connector-google-sync-partial.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
@@ -5139,10 +5139,10 @@ for (const [name, title] of [['pill-card-mail-off', 'Good morning · Wednesday 2
     await page.evaluate((title) => window.__mockEmit('card', {
       kind: 'morning', title, yesterday: null, meetings: '1 meeting · first: Design review, 10:00',
       tasks: [{ title: 'Book the flights', tone: '', mark: '' }, { title: 'Renew the domain', tone: 'due', mark: 'due 12:00' }],
-      footer: '3 more in Today', mail: 'Mail is not updating: a tool is Off in Settings', stale: null, todos_more: null, mail_part: null,
+      footer: '3 more in Today', mail: 'Mail is not updating: check its tools in Settings', stale: null, todos_more: null, mail_part: null,
     }), title);
     const card = page.locator('#card');
-    await expect(card).toContainText('Mail is not updating: a tool is Off in Settings');
+    await expect(card).toContainText('Mail is not updating: check its tools in Settings');
     await expect(card.locator('.mail')).toHaveCount(0);
     // The whole line shows: no ellipsis hides where to look.
     const cut = await card.getByText('Mail is not updating').evaluate((el) => el.scrollWidth > el.clientWidth);

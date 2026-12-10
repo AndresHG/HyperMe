@@ -315,6 +315,7 @@ fn build_view(
                     })
                     .unwrap_or_default(),
                 sync_off: entry
+                    .filter(|a| a.enabled)
                     .map(|a| {
                         let on = setup_core::features_on(connector, a);
                         connector

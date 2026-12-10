@@ -158,7 +158,7 @@
        writes one line per sync, naming the tool. -->
   {#each page.sync_off as line (line)}
     <div class="row" data-words="sync off not updating tool read">
-      <div class="what">{line}<small>Set it to Read under Tools to update again.</small></div>
+      <div class="what">{line}<small>Set it to Read under Tools.</small></div>
     </div>
   {/each}
   <!-- Spec 232 R-26: events said with no calendar named go to this account. -->

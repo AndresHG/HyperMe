@@ -2860,6 +2860,10 @@ fn issue745_linear_me_off_keeps_the_check() {
     assert_eq!(allowed.check_tool.as_deref(), Some("get_issue"));
     assert!(allowed.me.is_none());
     assert!(!allowed.tools().contains(&"get_user".to_owned()));
+    assert_eq!(
+        sync::pull_off(linear, pull).unwrap().line(),
+        "Issues assigned to someone else may stay in HyperMe: get_user is Off."
+    );
     // And the check Off leaves both out.
     cs::set_tool(
         &mut connectors,
@@ -2872,6 +2876,10 @@ fn issue745_linear_me_off_keeps_the_check() {
     let linear = registry.get("linear").unwrap();
     let allowed = sync::allowed_pull(linear, pull).unwrap();
     assert!(allowed.check_tool.is_none() && allowed.me.is_none());
+    assert_eq!(
+        sync::pull_off(linear, pull).unwrap().line(),
+        "Some finished issues may stay in HyperMe: get_issue is Off and get_user is Off."
+    );
 }
 
 /// Issue #745, AC-4: one warning per pull a switched-off tool stops or narrows, with the job,

@@ -120,6 +120,9 @@ pub struct SyncOff {
     /// The whole pull is off (its list tool is Off); otherwise it runs without the check of
     /// missing items.
     pub whole: bool,
+    /// Only the read of who the account is (`me`) is held: missing issues are still checked,
+    /// but not whether they were assigned to someone else.
+    pub me_only: bool,
 }
 
 impl SyncOff {
@@ -139,6 +142,7 @@ impl SyncOff {
             ("events", true) => "Calendar is not updating",
             ("mail", false) => "On a busy inbox, archived mail may stay in HyperMe",
             (_, true) => "Issues are not updating",
+            _ if self.me_only => "Issues assigned to someone else may stay in HyperMe",
             (_, false) => "Some finished issues may stay in HyperMe",
         };
         format!("{what}: {tools}.")
@@ -163,12 +167,18 @@ pub fn pull_off(connector: &Connector, pull: &Pull) -> Option<SyncOff> {
             false,
         ),
     };
+    let me_only = !whole
+        && pull
+            .me
+            .as_ref()
+            .is_some_and(|me| tools.len() == 1 && tools[0].0 == me.tool);
     (!tools.is_empty()).then(|| SyncOff {
         connector: connector.id.clone(),
         server: pull.server.clone(),
         into: pull.into.clone(),
         tools,
         whole,
+        me_only,
     })
 }
 

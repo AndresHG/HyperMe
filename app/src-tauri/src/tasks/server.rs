@@ -459,6 +459,11 @@ pub async fn review(
         .find(|a| a.id() == account)
         .ok_or_else(|| format!("no account {account}"))?;
     let (connector, server) = review_target(&registry, &entry.connector, server_id)?;
+    // Issue #745 (review of PR 805): every pull of the server is stopped by a tool not set to
+    // Read, so nothing is called and the server's state is left as it was.
+    if let Some(line) = not_checked(connector, server) {
+        return Ok(line);
+    }
     let Some(remote) = remote_server(connector, server, account, &store)? else {
         return Err(format!("{server_id} is not a remote server"));
     };
@@ -493,6 +498,33 @@ pub(super) fn review_allowlist(
         }
     }
     tools
+}
+
+/// The line a check or Review shows for a server whose every pull a tool not set to Read stops
+/// (issue #745): "Mail · not checked: search_threads is Off". `None` when some pull runs.
+pub(super) fn not_checked(
+    connector: &hyperme_core::registry::Connector,
+    server: &hyperme_core::registry::Server,
+) -> Option<String> {
+    if !sync::allowed_pulls(connector, &server.id).is_empty() {
+        return None;
+    }
+    let off = connector
+        .pulls
+        .iter()
+        .filter(|p| p.server == server.id)
+        .find_map(|p| sync::pull_off(connector, p))?;
+    let what = server
+        .label
+        .as_deref()
+        .and_then(|l| l.split(':').next())
+        .unwrap_or(&server.id);
+    let (tool, access) = &off.tools[0];
+    let how = match access {
+        hyperme_core::registry::ToolAccess::Off => "Off",
+        _ => "set to Ask before",
+    };
+    Some(format!("{what} · not checked: {tool} is {how}"))
 }
 
 /// The line a check or Review shows for one server (specs/166, AC-13).

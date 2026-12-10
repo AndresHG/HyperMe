@@ -2061,6 +2061,16 @@ fn issue745_ac1_a_server_pull_never_calls_an_off_tool() {
         tools.dedup();
         assert_eq!(tools, called, "off {off:?}: {calls:?}");
         assert_eq!(review_allowlist(google, gmail), review, "off {off:?}");
+        // Review and the sign-in check (review of PR 805): nothing to run is "not checked",
+        // never "works, 0 threads".
+        assert_eq!(
+            server::not_checked(google, gmail).as_deref(),
+            match off {
+                ["search_threads"] => Some("Mail · not checked: search_threads is Off"),
+                _ => None,
+            },
+            "off {off:?}"
+        );
     }
 }
 

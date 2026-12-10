@@ -630,7 +630,7 @@ pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
 
 /// The morning card's and the day answer's line while the mail pull is off because a tool is
 /// switched Off (issue #745, AC-3; words on card #794).
-pub const MAIL_OFF: &str = "Mail is not updating: a tool is Off in Settings";
+pub const MAIL_OFF: &str = "Mail is not updating: check its tools in Settings";
 
 /// 0.2's morning card (spec 92, R-17).
 fn base_view(card: &MorningCard) -> CardView {
