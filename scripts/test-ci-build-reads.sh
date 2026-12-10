@@ -53,9 +53,23 @@ check "a document in a second .d file fails (711, AC-4)" 1 "the build read docs/
 check "the document the rule lists as code passes (711, AC-4)" 0 "" \
   "$t: docs/config-rollback.md"
 check "files outside the repository are not asked about (711, AC-4)" 0 "" \
-  "$t: /etc/hosts $HOME/.cargo/registry/src/x/lib.rs"
-check "a path with an escaped space, to nothing, is skipped (711, AC-4)" 0 "" \
+  "$t: /etc/hosts $HOME/.cargo/registry/src/x/lib.rs crates/hyperme-core/src/lib.rs"
+check "a build that read no file of the repository fails (711, review 5)" 1 "the check saw nothing" \
+  "$t: /etc/hosts"
+check "an env-dep line is not a path (711, review 5)" 0 "" \
+  "$t: crates/hyperme-core/src/lib.rs
+# env-dep:CARGO_PKG_NAME=hyperme-core"
+check "a relative path to nothing fails: the wrong folder (711, review 5)" 1 "docs/no such file.md names nothing from here" \
   "$t: docs/no\\ such\\ file.md crates/hyperme-core/src/lib.rs"
+check "an absolute path to nothing is skipped (711, review 5)" 0 "" \
+  "$t: $root/target/gone.rs crates/hyperme-core/src/lib.rs"
+# Run from another folder than cargo's, the relative paths name nothing: it fails.
+rm -rf "$work/target" && mkdir -p "$work/target/debug/deps"
+printf '%s\n' "$t: crates/hyperme-core/src/lib.rs docs/PRD.md" > "$work/target/debug/deps/x.d"
+if out=$(cd "$root/crates" && sh "$here/ci-build-reads.sh" "$work/target" "$work/start" 2>&1); then
+  echo "FAIL: run from the wrong folder, it passes: $out" >&2
+  failures=$((failures + 1))
+fi
 # A .d file restored from another run's cache is older than the job: not this build.
 rm -rf "$work/target" && mkdir -p "$work/target/debug/deps"
 printf '%s\n' "$t: docs/PRD.md" > "$work/target/debug/deps/old.d"
@@ -70,32 +84,37 @@ if out=$(cd "$root" && sh "$here/ci-build-reads.sh" "$work/target" "$work/start"
   failures=$((failures + 1))
 fi
 
-# The wiring: both Rust jobs mark the start before the cache is restored, and run the check after
-# their tests, with nothing that lets it fail quietly.
+# The wiring: both Rust jobs mark the start before the cache is restored, and run the check as
+# their last step, so every compile of the job is seen; the Mac job checks spikes/flowbench too.
 ci="$root/.github/workflows/ci.yml"
 for job in rust-linux rust-macos; do
-  steps=$(awk -v job="  $job:" '$0 == job { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$ci")
+  steps=$(awk -v job="  $job:" '$0 == job { on = 1; next } on && /^  [a-z#][a-z-]*/ && !/^  #/ { exit } on' "$ci")
   # shellcheck disable=SC2016  # the dollar signs are the workflow's
   mark=$(printf '%s\n' "$steps" | grep -n 'touch "$RUNNER_TEMP/build-start"' | cut -d: -f1 | head -1)
   cache=$(printf '%s\n' "$steps" | grep -n 'Swatinem/rust-cache' | cut -d: -f1 | head -1)
-  test=$(printf '%s\n' "$steps" | grep -n 'ci-quarantine.sh run' | cut -d: -f1 | head -1)
-  # shellcheck disable=SC2016  # the dollar signs are the workflow's
-  run=$(printf '%s\n' "$steps" | grep -n 'sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"$' | cut -d: -f1 | head -1)
   if [ -z "$mark" ] || [ -z "$cache" ] || [ "$mark" -ge "$cache" ]; then
     echo "FAIL: $job does not mark the build's start before the cache is restored" >&2
     failures=$((failures + 1))
   fi
-  if [ -z "$run" ] || [ -z "$test" ] || [ "$run" -le "$test" ]; then
-    echo "FAIL: $job does not run scripts/ci-build-reads.sh after its tests" >&2
-    failures=$((failures + 1))
-  fi
-  block=$(printf '%s\n' "$steps" | awk '/- name: Files the build read/ { on = 1; print; next } on && /^      - / { exit } on')
-  case "$block" in
+  last=$(printf '%s\n' "$steps" | awk '/^      - / { block = "" } { block = block $0 "\n" } END { printf "%s", block }')
+  case "$last" in
+    "      - name: Files the build read (issue 711)"*) ;;
+    *) echo "FAIL: $job's last step is not the build-reads check: $last" >&2; failures=$((failures + 1)) ;;
+  esac
+  # shellcheck disable=SC2016  # the dollar signs are the workflow's
+  want='sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"'
+  printf '%s' "$last" | grep -qF "$want" \
+    || { echo "FAIL: $job's check does not run '$want'" >&2; failures=$((failures + 1)); }
+  case "$last" in
     *continue-on-error* | *"|| true"* | *"if:"*)
-      echo "FAIL: $job lets the build-reads check fail quietly: $block" >&2
+      echo "FAIL: $job lets the build-reads check fail quietly: $last" >&2
       failures=$((failures + 1)) ;;
   esac
 done
+macos=$(awk '$0 == "  rust-macos:" { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$ci")
+# shellcheck disable=SC2016  # the dollar signs are the workflow's
+printf '%s\n' "$macos" | grep -qF 'cd spikes/flowbench && sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"' \
+  || { echo "FAIL: rust-macos does not check what spikes/flowbench's build read" >&2; failures=$((failures + 1)); }
 
 if [ "$failures" -gt 0 ]; then
   echo "ci-build-reads: $failures failed" >&2

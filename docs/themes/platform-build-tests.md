@@ -132,8 +132,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   and literals blanked. Behind it, both Rust jobs read rustc's own list of the files each compile
   read (`scripts/ci-build-reads.sh`) and fail on any file the rule treats as documentation, so a
   macro, attribute or Cargo setting the text search misses is still caught when the code that
-  adds it is built. Known limits: code no CI job compiles (another platform, a feature not
-  built), and what a build script reads; the tree has neither reading documents today.
+  adds it is built. It runs as each Rust job's last step, so every compile of the job is seen,
+  and fails if it resolves nothing. The shape list is the fast path; the backstop is the
+  guarantee. Known limits: code no CI job compiles (another platform, a feature not built), doc
+  tests (rustdoc writes no list), and what a build script, a proc macro or a test reads while it
+  runs; none of these reads a document today.
 - sccache (one compile cache shared by worktrees) was measured on 8 December 2026 and not
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass

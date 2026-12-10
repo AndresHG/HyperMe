@@ -328,11 +328,6 @@ jobs:
         if: steps.quarantine.outputs.exclude != ''
         run: sh scripts/ci-quarantine.sh report linux
 
-      - name: Files the build read (issue 711)
-        # A document the build reads would let a documentation-only pull request skip this job
-        # and break master; rustc lists every file it read.
-        run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
-
       - name: Replay suite under 10 s (spec 671, AC-5)
         # The replay microphone's tests run on a made-up clock; timed after the build.
         if: matrix.crate == '.'
@@ -368,6 +363,11 @@ jobs:
             echo "A release build must not contain the developer trace exports" >&2
             exit 1
           fi
+
+      - name: Files the build read (issue 711)
+        # Last, so every compile of the job is seen: a document the build reads would let a
+        # documentation-only pull request skip this job and break master; rustc lists what it read.
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
 
   # What only a Mac can check (issue 678): Clippy and the tests again, because the code behind
   # `cfg(target_os = "macos")` is compiled nowhere else, and the gate's measuring build. Format,
@@ -425,11 +425,6 @@ jobs:
         if: steps.quarantine.outputs.exclude != ''
         run: sh scripts/ci-quarantine.sh report macos
 
-      - name: Files the build read (issue 711)
-        # A document the build reads would let a documentation-only pull request skip this job
-        # and break master; rustc lists every file it read.
-        run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
-
       - name: Replay suite under 10 s (spec 671, AC-5)
         run: sh scripts/replay-suite.sh
 
@@ -458,6 +453,12 @@ jobs:
         # build other code on a Mac, so it is still compiled and linted here.
         working-directory: spikes/flowbench
         run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Files the build read (issue 711)
+        # Last, so every compile of the job is seen, spikes/flowbench's too (its own target).
+        run: |
+          sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
+          cd spikes/flowbench && sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
 
   # The native bubble's Swift package has its own tests and needs nothing from Cargo, so it runs
   # beside the Rust job instead of after it (issue 678), and only when the plan says a change can
