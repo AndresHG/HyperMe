@@ -829,7 +829,7 @@ impl InputStream for ReplayStream {
 #[cfg(test)]
 mod tests {
     use hyperme_core::dictation::Event;
-    use hyperme_core::microphones::Preference;
+    use hyperme_core::microphones::{Moved, Preference, Silent};
     use hyperme_core::traits::Microphone;
     use tokio::sync::mpsc;
 
@@ -1742,6 +1742,11 @@ mod tests {
                     "{preferred:?}, dictation {dictation}"
                 );
             }
+            assert_eq!(
+                rig.last_used.take_moved(),
+                None,
+                "{preferred:?}: told of a move"
+            );
             // Never listened to: a move would reopen it by name, so the device alone cannot
             // tell.
             assert_eq!(rig.backend.spawned("hyperme-mic-deaf"), 0, "{preferred:?}");
@@ -1998,6 +2003,41 @@ mod tests {
         assert_eq!(devices, vec![0, 2]);
         let words: Vec<usize> = heard(&dictation.pcm, RATE).iter().map(|h| h.word).collect();
         assert_eq!(words, vec![2, 3, 4, 5]);
+        assert_eq!(
+            rig.last_used.take_moved(),
+            Some(Moved {
+                from: Silent::Mac,
+                to: "display".into(),
+                skipped: false
+            })
+        );
         assert_eq!(recorded_from(&mut rig).1, vec![2]);
+    }
+
+    /// #723, the owner's answer on #832: a dictation that moved away from a silent microphone
+    /// says so once on its closing line; the first later dictation that skips it says so once
+    /// more; then nothing. A normal dictation says nothing.
+    #[test]
+    fn a_move_away_from_silence_is_told_once_and_the_first_skip_once() {
+        let mut scenario = macbook_with_headset();
+        scenario.air = long_clip();
+        scenario.inputs[0] = deaf_built_in();
+        let mut rig = Rig::prepared(scenario);
+        let told = |rig: &mut Rig| {
+            recorded_from(rig);
+            rig.last_used.take_moved()
+        };
+        let moved = |skipped| {
+            Some(Moved {
+                from: Silent::Mac,
+                to: "headset".into(),
+                skipped,
+            })
+        };
+        assert_eq!(told(&mut rig), moved(false), "the move");
+        assert_eq!(told(&mut rig), moved(true), "the first skip");
+        assert_eq!(told(&mut rig), None, "a later skip");
+        let mut normal = Rig::prepared(macbook_with_headset());
+        assert_eq!(told(&mut normal), None, "a normal dictation");
     }
 }

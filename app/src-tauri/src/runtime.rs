@@ -668,7 +668,6 @@ pub fn set_built_in_with_bluetooth(app: &AppHandle, on: bool) {
     lock(app).microphones.bluetooth.set(on);
 }
 
-/// The microphone the last dictation recorded from, for Settings (#645, AC-6).
 /// An open Settings page shows each change of microphone at once (#723 AC-5).
 fn tell_settings_of_each_microphone<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -680,6 +679,20 @@ fn tell_settings_of_each_microphone<R: tauri::Runtime>(
     });
 }
 
+/// A dictation's closing pill tells its move away from a silent microphone (#723, the owner's
+/// answer on #832): the move is taken by the close that tells it, so it is said once.
+fn panel_with_moved(
+    status: &Status,
+    change: pill::Change,
+    last: &hyperme_platform::microphone::LastUsed,
+) -> pill::Change {
+    if !pill::tells_moved(status) {
+        return change;
+    }
+    pill::with_moved(status, change, last.take_moved().as_ref())
+}
+
+/// The microphone the last dictation recorded from, for Settings (#645, AC-6).
 pub fn last_microphone(app: &AppHandle) -> Option<String> {
     lock(app).last_microphone.get()
 }
@@ -1088,7 +1101,11 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             let target = idle_box.unwrap_or(shared.dictation_target);
             let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
-            let change = pill::dictation_panel(&status, kind, hyper_shown);
+            let change = panel_with_moved(
+                &status,
+                pill::dictation_panel(&status, kind, hyper_shown),
+                &shared.last_microphone,
+            );
             // Q-1 (owner, "Keep it open"): the message of a state with words goes under the
             // sheet's ask box, or waits for the card on the panel to close.
             let line = (kind_is_sheet && change == Change::Keep)
@@ -4288,6 +4305,41 @@ mod tests {
         }
         let _forced = crate::install::forced::test_copy(false);
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
+    }
+
+    /// #723, #832: the closing pill of a dictation that moved tells it, once; a status that is
+    /// not its close leaves the move for the close.
+    #[test]
+    fn the_closing_pill_tells_a_move_once() {
+        use hyperme_core::microphones::{Moved, Silent};
+        let last = hyperme_platform::microphone::LastUsed::default();
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let label = |change: pill::Change| match change {
+            pill::Change::Show(view) => view.label,
+            other => panic!("{other:?}"),
+        };
+        last.tell_moved(Moved {
+            from: Silent::Mac,
+            to: "headset".into(),
+            skipped: false,
+        });
+        let recording = pill::change_for(&Status::Recording);
+        assert_eq!(
+            panel_with_moved(&Status::Recording, recording.clone(), &last),
+            recording
+        );
+        assert_eq!(
+            label(panel_with_moved(&done, pill::change_for(&done), &last)),
+            "Mac mic silent · used headset"
+        );
+        assert_eq!(
+            label(panel_with_moved(&done, pill::change_for(&done), &last)),
+            "Pasted",
+            "told once"
+        );
     }
 
     /// #723 AC-5: each change of the microphone in use tells an open Settings page, through

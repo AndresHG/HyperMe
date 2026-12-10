@@ -126,6 +126,27 @@ impl Switch {
 /// Told when the microphone a dictation records from changes.
 type Notify = Arc<dyn Fn() + Send + Sync>;
 
+/// The microphone HyperMe chose in place of a Bluetooth headset and found silent (#723).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Silent {
+    /// The Mac's own microphone.
+    Mac,
+    /// A display's microphone.
+    Display,
+}
+
+/// Why a dictation did not record from the microphone HyperMe chose, so its closing line says
+/// so once (the owner's answer on #832, 10 December 2026): the chosen one gave no sound and the
+/// dictation moved to `to`, or (`skipped`) an earlier dictation found it silent and this one went
+/// straight to `to`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub from: Silent,
+    /// The microphone that recorded instead, as the system lists it.
+    pub to: String,
+    pub skipped: bool,
+}
+
 /// The name of the microphone the last dictation recorded from, for Settings (#645, AC-6). Kept
 /// apart from the settings the microphone reads (#723 AC-6): this is what it reports. A change
 /// tells `notify`, so an open Settings page shows it at once (#723 AC-5).
@@ -133,6 +154,8 @@ type Notify = Arc<dyn Fn() + Send + Sync>;
 pub struct LastUsed {
     name: Arc<RwLock<Option<String>>>,
     notify: Arc<RwLock<Option<Notify>>>,
+    /// This dictation's move away from a silent microphone, until its closing line takes it.
+    moved: Arc<RwLock<Option<Moved>>>,
 }
 
 impl std::fmt::Debug for LastUsed {
@@ -166,6 +189,19 @@ impl LastUsed {
         if let Some(notify) = notify {
             notify();
         }
+    }
+
+    /// Records that this dictation moved away from a silent microphone (the capture).
+    pub fn tell_moved(&self, moved: Moved) {
+        *self.moved.write().unwrap_or_else(PoisonError::into_inner) = Some(moved);
+    }
+
+    /// This dictation's move, once: the closing line takes it, and a start clears what is left.
+    pub fn take_moved(&self) -> Option<Moved> {
+        self.moved
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     /// Who is told of a change from now on (Settings, through the app).

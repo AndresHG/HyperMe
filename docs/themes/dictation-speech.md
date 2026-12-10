@@ -13,6 +13,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 ## Decisions
 
+- When a microphone HyperMe chose in place of a Bluetooth headset gives only digital silence,
+  the dictation moves to the next microphone and the user is told (the owner, 10 December 2026,
+  by button: "Saltar y avisarme"; [#832](https://github.com/AndresHG/hyperme/issues/832)).
 - Cloud speech and language models first; no local models for dictation in version 1 (owner,
   24 November 2026, [CLAUDE.md](../../CLAUDE.md)).
 - Spanish and English, one language per dictation, detected automatically; mixed sentences are
@@ -81,8 +84,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   empty, or an unreadable registry) counts as closed. A redirected microphone that gives only
   digital zeros for 300 ms hears nothing: the dictation moves to the next choice at once, and it
   is skipped until the system's inputs or the lid read change. A microphone the user picked by
-  name is never listened to for silence. Whether this move stays, and whether the user is told,
-  is the owner's open decision ([#832](https://github.com/AndresHG/hyperme/issues/832)). A rescue
+  name is never listened to for silence. The dictation's closing pill tells the move once ("Mac
+  mic silent · used <name>"), and once more on the first later dictation that skips it (the
+  owner, 10 December 2026, "Saltar y avisarme", on
+  [#832](https://github.com/AndresHG/hyperme/issues/832); wording and frequency default and
+  veto). A rescue
   never lands on the closed lid's microphone while another input is listed.
 - Kinds are learnt by one job at a time: launch, a stop and every system notification ask the
   same job for a pass. The system's watcher returns at once on Core Audio's own thread (#723).
@@ -133,10 +139,6 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 ## Open questions
 
-- When a microphone HyperMe chose in place of the headset hears only digital silence, should the
-  dictation move by itself, and should the user be told? Blocking card
-  [#832](https://github.com/AndresHG/hyperme/issues/832); PR 824 builds the move with no word on
-  screen until he answers.
 - The Bluetooth redirect (#645, closed by PR 720) was checked live in the owner's 0.3.0
   sitting, 8 to 9 December 2026 ([#716](https://github.com/AndresHG/hyperme/issues/716)):
   - Step 1 (AC-8) passed: 35 of 35 starts recorded from the Mac's microphone, none from the

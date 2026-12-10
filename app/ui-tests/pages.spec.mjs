@@ -2283,6 +2283,26 @@ test('pill', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill.png');
 });
 
+// #723, the owner's answer on #832: a dictation that moved away from a silent microphone says so on
+// its closing pill, drawn as "Raw text" is, at the width pill.rs gives it (`width_for`: 60 pt and
+// 7.2 pt a character, at most 420). The longest line, the display's with a full headset name,
+// fits with no overflow.
+test('pill-microphone-moved', async ({ page }) => {
+  const width = (label) => Math.min(420, Math.round(60 + label.length * 7.2));
+  const moved = "Mac mic silent · used Alexis's AirPods Pro Max";
+  await open(page, 'pill.html', { width: width(moved), height: 32 });
+  await page.evaluate((label) => window.__mockEmit('pill', { kind: 'raw', label }), moved);
+  await expect(page.locator('.label')).toHaveText(moved);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-microphone-moved.png');
+  const longest = "Display mic silent · used Alexis's AirPods Pro Max";
+  await page.setViewportSize({ width: width(longest), height: 32 });
+  await page.evaluate((label) => window.__mockEmit('pill', { kind: 'raw', label }), longest);
+  await expect(page.locator('.label')).toHaveText(longest);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-microphone-moved-longest.png');
+});
+
 // Spec 151, R-18, R-19, R-19a (review of PR 324): an edit that could not be pasted shows whole in
 // the card, on several lines, with Copy and Close; Copy calls the card's action.
 test('pill-edited-card', async ({ page }) => {

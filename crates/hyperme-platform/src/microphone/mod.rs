@@ -46,6 +46,7 @@ pub use self::backend::{
 };
 pub use self::cpal::{CpalBackend, microphones, warm_up};
 pub use hyperme_core::microphones::LastUsed;
+use hyperme_core::microphones::{Moved, Silent};
 
 /// The capture policy over the system's input through `cpal`: the microphone the app uses.
 pub type CpalMicrophone = Capture<CpalBackend>;
@@ -82,6 +83,10 @@ struct Core<B: InputBackend> {
     /// The input found to hear nothing in place of a Bluetooth default (#723 AC-2), and whether
     /// the lid read closed then. Skipped until the system's inputs change or the lid read does.
     deaf: Mutex<Option<(B::Id, bool)>>,
+    /// The last choice passed over the deaf input, and whether a dictation has said so since
+    /// the input was found deaf (#832: the first skip is told once).
+    skipped: AtomicBool,
+    skip_told: AtomicBool,
     state: Mutex<State<B>>,
 }
 
@@ -201,6 +206,8 @@ impl<B: InputBackend> Capture<B> {
                 learning: AtomicBool::new(false),
                 again: AtomicBool::new(false),
                 deaf: Mutex::new(None),
+                skipped: AtomicBool::new(false),
+                skip_told: AtomicBool::new(true),
                 state: Mutex::new(State {
                     stream: None,
                     recording: false,
@@ -294,6 +301,7 @@ impl<B: InputBackend> Core<B> {
             default: None,
             lid: None,
             deaf: deaf.clone(),
+            skipped_deaf: false,
             current: current.and_then(|built| {
                 let kind = self.kind_of(built.id.as_ref())?;
                 matches!(kind, InputKind::BuiltIn | InputKind::Display)
@@ -302,6 +310,7 @@ impl<B: InputBackend> Core<B> {
         };
         let on = self.settings.bluetooth.is_on();
         let choice = choose(preferred, failed, on, &mut facts);
+        self.skipped.store(facts.skipped_deaf, Ordering::SeqCst);
         // #723 AC-2: the lid read changed since an input was found deaf: try it again.
         if let (Some(now), Some((_, then))) = (facts.lid, deaf)
             && now != then
@@ -358,6 +367,7 @@ impl<B: InputBackend> Core<B> {
             default: None,
             lid: None,
             deaf: None,
+            skipped_deaf: false,
             current: None,
         };
         let device = self.default(&mut facts, None)?;
@@ -446,7 +456,9 @@ impl<B: InputBackend> Core<B> {
                         let rescuer = core.clone();
                         core.backend.spawn(
                             "hyperme-mic-rescue",
-                            Box::new(move || rescuer.rescue(&shared, gone)),
+                            Box::new(move || {
+                                rescuer.rescue(&shared, gone);
+                            }),
                         );
                     }
                 }
@@ -500,7 +512,7 @@ impl<B: InputBackend> Core<B> {
     /// as a rescue would, so the later words arrive.
     fn leave_deaf(self: &Arc<Self>, shared: &Arc<Shared>) {
         let lid = self.backend.lid_closed();
-        {
+        let from = {
             let state = self.lock();
             let Some(built) = state
                 .stream
@@ -516,21 +528,41 @@ impl<B: InputBackend> Core<B> {
             if let Some(id) = built.id.clone() {
                 *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, lid));
             }
-        }
+            // This dictation says it moved; the first later one that skips it says so once.
+            self.skip_told.store(false, Ordering::SeqCst);
+            self.silent(built.id.as_ref())
+        };
         shared.broken.store(true, Ordering::SeqCst);
-        self.rescue(shared, false);
+        // The owner's answer on #832: the dictation's closing line says it moved, and where.
+        if let (Some(to), Some(from)) = (self.rescue(shared, false), from) {
+            self.last_used.tell_moved(Moved {
+                from,
+                to,
+                skipped: false,
+            });
+        }
+    }
+
+    /// Which of the Mac's own microphones `id` is, if it is one a redirect takes.
+    fn silent(&self, id: Option<&B::Id>) -> Option<Silent> {
+        match self.kind_of(id)? {
+            InputKind::BuiltIn => Some(Silent::Mac),
+            InputKind::Display => Some(Silent::Display),
+            _ => None,
+        }
     }
 
     /// AC-4: the stream behind `shared` broke. If it is the one a dictation is using, capture
     /// moves to the next choice, skipping the device when it went away (`gone`); a device that
     /// is still there (its sample rate changed, say) is opened again. Between dictations nothing
     /// happens: the next start rebuilds.
-    fn rescue(self: &Arc<Self>, shared: &Arc<Shared>, gone: bool) {
+    /// Gives the name of the input it moved to, if it moved.
+    fn rescue(self: &Arc<Self>, shared: &Arc<Shared>, gone: bool) -> Option<String> {
         let mut failed: Option<String> = None;
         for _ in 0..RESCUE_TRIES {
             let mut state = self.lock();
             if !state.recording {
-                return;
+                return None;
             }
             match &state.stream {
                 Some(built) if Arc::ptr_eq(&built.shared, shared) => {
@@ -539,10 +571,10 @@ impl<B: InputBackend> Core<B> {
                     state.stream = None;
                 }
                 // Another stream took over (a stop and a start meanwhile).
-                Some(_) => return,
+                Some(_) => return None,
                 None => {}
             }
-            let Some(old) = failed.as_deref() else { return };
+            let old = failed.as_deref()?;
             let next = self
                 .choose(&self.settings.preference.get(), gone.then_some(old), None)
                 .and_then(|(device, _)| self.build(&device))
@@ -558,8 +590,8 @@ impl<B: InputBackend> Core<B> {
                     state.stream = Some(built);
                     // Outside the lock: the report may tell Settings (review 2 of PR 824).
                     drop(state);
-                    self.last_used.set(name);
-                    return;
+                    self.last_used.set(name.clone());
+                    return Some(name);
                 }
                 Err(e) => {
                     drop(state);
@@ -568,6 +600,7 @@ impl<B: InputBackend> Core<B> {
                 }
             }
         }
+        None
     }
 }
 
@@ -580,6 +613,8 @@ struct Facts<'a, B: InputBackend> {
     lid: Option<bool>,
     /// The input found deaf, and the lid read then (#723 AC-2).
     deaf: Option<(B::Id, bool)>,
+    /// Whether this choice passed over the deaf input.
+    skipped_deaf: bool,
     /// The stream a start may reuse, when it is on a wired microphone of the Mac or its
     /// display: its name, device and kind.
     current: Option<(String, B::Device, InputKind)>,
@@ -631,9 +666,17 @@ impl<B: InputBackend> Facts<'_, B> {
             .filter(|input| Some(input.name.as_str()) != except)
             .map(|input| input.device.clone())
             .collect::<Vec<_>>();
-        found
-            .into_iter()
-            .find(|device| self.is(device, kind) && !self.is_deaf(device))
+        for device in found {
+            if !self.is(&device, kind) {
+                continue;
+            }
+            if self.is_deaf(&device) {
+                self.skipped_deaf = true;
+                continue;
+            }
+            return Some(device);
+        }
+        None
     }
 }
 
@@ -726,6 +769,9 @@ impl<B: InputBackend> Microphone for Capture<B> {
         let core = &self.core;
         let entered = (core.clock)();
         let preferred = core.settings.preference.get();
+        // A move told belongs to its own dictation (#832).
+        core.last_used.take_moved();
+        core.skipped.store(false, Ordering::SeqCst);
         let mut state = core.lock();
         let healthy = |built: &&Built<B>| !built.shared.broken.load(Ordering::SeqCst);
         // Listing the devices costs 2 to 8 ms (docs/results/2026-11-27-mic-choice-cost.md), so
@@ -802,6 +848,21 @@ impl<B: InputBackend> Microphone for Capture<B> {
         }
         drop(state);
         if let Some(name) = used {
+            // #832: the first dictation after a move that passes over the deaf input says so.
+            if core.skipped.load(Ordering::SeqCst) && !core.skip_told.swap(true, Ordering::SeqCst) {
+                let deaf = core
+                    .deaf
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                if let Some(from) = deaf.and_then(|(id, _)| core.silent(Some(&id))) {
+                    core.last_used.tell_moved(Moved {
+                        from,
+                        to: name.clone(),
+                        skipped: true,
+                    });
+                }
+            }
             core.last_used.set(name);
         }
         perf::mark_at("mic start", entered);
