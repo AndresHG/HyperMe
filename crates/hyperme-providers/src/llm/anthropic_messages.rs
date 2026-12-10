@@ -339,7 +339,8 @@ impl LanguageModel for AnthropicMessages {
             }
             Ok(false)
         })
-        .await
+        .await?;
+        Ok(())
     }
 
     fn forces_call(&self, request: &Request<'_>) -> bool {

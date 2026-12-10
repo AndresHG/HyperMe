@@ -536,3 +536,32 @@ async fn i3_a_filtered_cleanup_is_an_error() {
         assert!(result.is_err(), "{provider}: {result:?}");
     }
 }
+
+/// Issue #641, i3, from the verifier of PR 829: a chat-completions stream that closes with no
+/// `finish_reason` and no `[DONE]` stopped before the end, so cleanup and an edit fail rather than
+/// paste "Half" as a whole answer. With `[DONE]`, the documented end of the stream, an answer
+/// with no `finish_reason` still counts as whole, so a loosely compatible server is not failed.
+#[tokio::test]
+async fn i3_a_chat_stream_that_closes_without_an_end_is_an_error() {
+    let half = events(&[json!({"choices": [{"index": 0, "delta": {"content": "Half"}}]})]);
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &half)).await;
+    let config = self::config("groq", "openai/gpt-oss-20b", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let result = cleanup.clean("eh hello", None, &mut |_| {}).await;
+    assert!(result.is_err(), "{result:?}");
+    let result = cleanup
+        .edit("shorter", "A long text.", None, &mut |_| {})
+        .await;
+    assert!(result.is_err(), "{result:?}");
+
+    let done = half + "data: [DONE]\n\n";
+    let (base, _) = serve(models(), answer("200 OK", "text/event-stream", &done)).await;
+    let config = self::config("groq", "openai/gpt-oss-20b", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let mut text = String::new();
+    cleanup
+        .clean("eh hello", None, &mut |p| text.push_str(p))
+        .await
+        .unwrap();
+    assert_eq!(text, "Half");
+}

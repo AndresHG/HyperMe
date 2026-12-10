@@ -281,10 +281,13 @@ async fn ac14_a_stream_that_ends_early_is_an_error() {
             json!({"choices": [{"index": 0, "delta": {"content": "Li"}}]})
         ),
     );
+    // Issue #641: a chat stream that closes with no `finish_reason` and no `[DONE]` stopped
+    // before the end too; with `[DONE]` alone it is whole (`cleanup_layer.rs`, i3).
     let (base, _) = serve(models(), no_done).await;
-    let (events, result) = run(&client(Kind::Chat, &base)).await;
-    result.unwrap();
-    assert_eq!(events, [Event::Text("Li".to_owned())]);
+    let model = client(Kind::Chat, &base);
+    let (_, result) = run(&model).await;
+    let error = result.unwrap_err();
+    assert!(error.message.contains("ended early"), "{}", error.message);
 }
 
 /// AC-14 (R-1d): an answer the output cap cut off ends with an error naming the provider and
@@ -407,5 +410,121 @@ async fn ac20a_check_tests_the_key_and_the_model() {
             "{kind:?}: {}",
             error.message
         );
+    }
+}
+
+/// What a client makes of an end reason: the `End` it hands on, or an error (`None`).
+fn ending(events: &[Event], result: &Result<(), Error>) -> Option<End> {
+    result.as_ref().ok()?;
+    events.iter().rev().find_map(|e| match e {
+        Event::End(end) => Some(end.clone()),
+        _ => None,
+    })
+}
+
+/// "Half", then the end `reason`, streamed (`stream`) or whole, the way `kind`'s API says so.
+fn ended(kind: Kind, reason: &str, stream: bool) -> Answer {
+    match (kind, stream) {
+        (Kind::Chat, true) => chat_sse(&[
+            json!({"choices": [{"index": 0, "delta": {"content": "Half"}}]}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]}),
+        ]),
+        (Kind::Chat, false) => answer(
+            "200 OK",
+            "application/json",
+            &json!({"choices": [{"message": {"content": "Half"}, "finish_reason": reason}]})
+                .to_string(),
+        ),
+        (Kind::Messages, true) => sse(&[
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+            json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "Half"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "message_delta", "delta": {"stop_reason": reason},
+                "usage": {"output_tokens": 3}}),
+            json!({"type": "message_stop"}),
+        ]),
+        (Kind::Messages, false) => answer(
+            "200 OK",
+            "application/json",
+            &json!({"content": [{"type": "text", "text": "Half"}], "stop_reason": reason})
+                .to_string(),
+        ),
+        (Kind::Responses, _) => {
+            let mut response = if reason == "completed" {
+                json!({"status": "completed"})
+            } else {
+                json!({"status": "incomplete", "incomplete_details": {"reason": reason}})
+            };
+            if stream {
+                let kind = if reason == "completed" {
+                    "response.completed"
+                } else {
+                    "response.incomplete"
+                };
+                sse(&[
+                    json!({"type": "response.output_text.delta", "delta": "Half"}),
+                    json!({"type": kind, "response": response}),
+                ])
+            } else {
+                response["output"] = json!([{"type": "message",
+                    "content": [{"type": "output_text", "text": "Half"}]}]);
+                answer("200 OK", "application/json", &response.to_string())
+            }
+        }
+    }
+}
+
+/// Issue #641, i3, from the verifier of PR 829: every end reason each API documents, on each
+/// client, streamed and whole. Only a finished answer ends in `Stop`: chat completions' `stop`,
+/// Messages' `end_turn` and `stop_sequence` (the model wrote one of the request's stop
+/// sequences: the answer is whole), a `completed` response. A cut-off answer is an error
+/// (`None`); every other reason is handed on as `Other`, which cleanup fails. Docs read on
+/// 10 December 2026: OpenAI's chat completion chunk (`finish_reason`), Anthropic's "Handling stop
+/// reasons", OpenAI's Response object (`incomplete_details.reason`).
+#[tokio::test]
+async fn i3_every_documented_end_reason_on_each_client() {
+    let other = |r: &str| Some(End::Other(r.to_owned()));
+    let cases = [
+        (Kind::Chat, "stop", Some(End::Stop)),
+        (Kind::Chat, "tool_calls", Some(End::ToolUse)),
+        (Kind::Chat, "length", None),
+        (Kind::Chat, "content_filter", other("content_filter")),
+        (Kind::Chat, "function_call", other("function_call")),
+        (Kind::Responses, "completed", Some(End::Stop)),
+        (Kind::Responses, "max_output_tokens", None),
+        (Kind::Responses, "max_messages", None),
+        (Kind::Responses, "content_filter", None),
+        (Kind::Responses, "steered", None),
+        (Kind::Messages, "end_turn", Some(End::Stop)),
+        (Kind::Messages, "stop_sequence", Some(End::Stop)),
+        (Kind::Messages, "tool_use", Some(End::ToolUse)),
+        (Kind::Messages, "max_tokens", None),
+        (Kind::Messages, "refusal", other("refusal")),
+        (Kind::Messages, "pause_turn", other("pause_turn")),
+        (
+            Kind::Messages,
+            "model_context_window_exceeded",
+            other("model_context_window_exceeded"),
+        ),
+    ];
+    for (kind, reason, want) in cases {
+        for stream in [true, false] {
+            let (base, _) = serve(models(), ended(kind, reason, stream)).await;
+            let model = client(kind, &base);
+            let mut events = Vec::new();
+            let request = Request {
+                stream,
+                ..request()
+            };
+            let result = model.stream(&request, &mut |e| events.push(e)).await;
+            assert_eq!(
+                ending(&events, &result),
+                want,
+                "{kind:?} {reason} stream={stream}: {result:?} {events:?}"
+            );
+        }
     }
 }

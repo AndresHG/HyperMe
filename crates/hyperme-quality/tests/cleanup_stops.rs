@@ -1,5 +1,5 @@
 //! Issue #641, i3: a cleanup its provider stopped before the end (cut off at the output cap, or
-//! stopped by a content filter or a refusal) pastes the raw transcript, through the app's own
+//! stopped by a content filter or a refusal, or a stream that closed with no end) pastes the raw transcript, through the app's own
 //! engine (`replay_raw`) and the real cleanup client of each protocol, against a local server.
 //! Part of the answer has already streamed each time: it is never pasted. No key is real and no
 //! paid API is called.
@@ -115,6 +115,13 @@ async fn i3_a_stopped_cleanup_pastes_the_raw_transcript() {
             messages("max_tokens"),
         ),
         ("anthropic", "claude-haiku-5-5", "off", messages("refusal")),
+        // The verifier of PR 829: a chat stream that closes with no end reason and no `[DONE]`.
+        (
+            "groq",
+            "openai/gpt-oss-20b",
+            "low",
+            events(&[json!({"choices": [{"index": 0, "delta": {"content": "Hello team, this"}}]})]),
+        ),
     ];
     let keys = MemorySecretStore::default();
     for p in ["groq", "openai", "anthropic"] {
