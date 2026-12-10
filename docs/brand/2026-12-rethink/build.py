@@ -1,0 +1,180 @@
+"""Writes index.html (one page, SVG inline, no outside requests) and marks/*.svg.
+
+Run: python3 docs/brand/2026-12-rethink/build.py
+The text of the page is in page.py; the marks are in marks.py. The character's pictures are the
+bubble's own approved test renders, read from the Swift package and embedded.
+"""
+import base64
+import pathlib
+import re
+import sys
+
+import marks as M
+import page as P
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+REFS = ROOT / "crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperReferences"
+GRID = 'translate(232,232) scale(35)'  # the 16-unit grid on the 1024 icon, as the menu-bar crop
+TILE = '<rect x="102" y="102" width="820" height="820" rx="185"'
+
+
+def template_inner(mark_id, solid, holes, eyes_after=False):
+    if eyes_after:
+        # The last shapes of `solid` (the eyes) sit inside the hole, so they are drawn unmasked.
+        cut = solid.index("<ellipse")
+        mask = (f'<mask id="m-{mark_id}" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">'
+                f'<rect width="16" height="16" fill="#fff"/>{holes}</mask>')
+        return mask, f'<g fill="currentColor"><g mask="url(#m-{mark_id})">{solid[:cut]}</g>{solid[cut:]}</g>'
+    if not holes:
+        return "", f'<g fill="currentColor">{solid}</g>'
+    mask = (f'<mask id="m-{mark_id}" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">'
+            f'<rect width="16" height="16" fill="#fff"/>{holes}</mask>')
+    return mask, f'<g fill="currentColor" mask="url(#m-{mark_id})">{solid}</g>'
+
+
+def icon_inner(mark_id, glyph, dark, prefix=""):
+    c = M.TILE_DARK if dark else M.TILE_LIGHT
+    d = int(dark)
+    return (f'<defs><linearGradient id="{prefix}g{d}-{mark_id}" x1="0" y1="0" x2="0" y2="1">'
+            f'<stop offset="0" stop-color="{c[0]}"/><stop offset="1" stop-color="{c[1]}"/></linearGradient>'
+            f'<clipPath id="{prefix}c{d}-{mark_id}">{TILE}/></clipPath></defs>'
+            f'{TILE} fill="url(#{prefix}g{d}-{mark_id})"/>'
+            f'<g clip-path="url(#{prefix}c{d}-{mark_id})"><g transform="{GRID}">{glyph}</g></g>')
+
+
+# Today's mark, from docs/brand/logo/e4-speed-pill-*.svg and app/src-tauri/src/icon.rs.
+def current_glyph_1024(p):
+    return ('<rect x="250" y="440" width="120" height="56" rx="28" fill="#FFF" opacity=".4"/>'
+            '<rect x="300" y="528" width="90" height="56" rx="28" fill="#FFF" opacity=".25"/>'
+            f'<rect x="420" y="404" width="354" height="216" rx="108" fill="#FFF"/><circle cx="666" cy="512" r="48" fill="{p["hole"]}"/>')
+
+
+CURRENT_TEMPLATE = ('<symbol id="t-now" viewBox="232 232 560 560"><mask id="m-now" maskUnits="userSpaceOnUse" x="232" y="232" width="560" height="560">'
+                    '<rect x="232" y="232" width="560" height="560" fill="#fff"/><circle cx="666" cy="512" r="48" fill="#000"/></mask>'
+                    '<g fill="currentColor"><rect x="250" y="440" width="120" height="56" rx="28" opacity=".55"/>'
+                    '<rect x="300" y="528" width="90" height="56" rx="28" opacity=".35"/>'
+                    '<rect x="420" y="404" width="354" height="216" rx="108" mask="url(#m-now)"/></g></symbol>')
+
+
+def symbols():
+    out = [CURRENT_TEMPLATE]
+    for dark in (False, True):
+        c = M.TILE_DARK if dark else M.TILE_LIGHT
+        d = int(dark)
+        out.append(f'<symbol id="i{d}-now" viewBox="100 100 824 824"><defs><linearGradient id="g{d}-now" x1="0" y1="0" x2="0" y2="1">'
+                   f'<stop offset="0" stop-color="{c[0]}"/><stop offset="1" stop-color="{c[1]}"/></linearGradient></defs>'
+                   f'{TILE} fill="url(#g{d}-now)"/>{current_glyph_1024(M.palette(dark))}</symbol>')
+    for mark_id, _name, _idea, template, glyph in M.MARKS:
+        mask, body = template_inner(mark_id, *template())
+        out.append(f'<symbol id="t-{mark_id}" viewBox="0 0 16 16">{mask}{body}</symbol>')
+        small = M.SMALL.get(mark_id)
+        if small:
+            mask, body = template_inner(mark_id + "s", *small())
+            out.append(f'<symbol id="t16-{mark_id}" viewBox="0 0 16 16">{mask}{body}</symbol>')
+        else:
+            out.append(f'<symbol id="t16-{mark_id}" viewBox="0 0 16 16">{body}</symbol>')
+        for dark in (False, True):
+            out.append(f'<symbol id="i{int(dark)}-{mark_id}" viewBox="100 100 824 824">'
+                       f'{icon_inner(mark_id, glyph(M.palette(dark)), dark)}</symbol>')
+    return "".join(out)
+
+
+def use(sym, size, extra=""):
+    return f'<svg class="m" width="{size}" height="{size}" {extra}aria-hidden="true"><use href="#{sym}"/></svg>'
+
+
+def data_uri(name):
+    return "data:image/png;base64," + base64.b64encode((REFS / name).read_bytes()).decode()
+
+
+def hyper_img(name, size=96, alt="Hyper, the character in the bubble"):
+    return f'<img src="{data_uri(name)}" width="{size}" height="{size}" alt="{alt}">'
+
+
+def menubar(mark_id, dark):
+    cls = "bar dark" if dark else "bar"
+    filler = '<i class="f1"></i><i class="f2"></i>'
+    return (f'<div class="{cls}"><span class="apple"></span><span class="sp"></span>{filler}'
+            f'{use("t16-" + mark_id, 16)}<i class="f3"></i><span class="clock">Thu 10 Dec 19:41</span></div>')
+
+
+def mark_card(mark_id, name, idea):
+    notes = P.MARK_NOTES[mark_id]
+    return f'''<article class="mark" id="{mark_id}">
+<h4>{name}</h4><p class="idea">{idea}</p>
+<div class="row">{menubar(mark_id, False)}{menubar(mark_id, True)}</div>
+<div class="sizes">
+ <figure class="tpl light">{use("t16-" + mark_id, 16)}{use("t-" + mark_id, 32)}{use("t-" + mark_id, 64)}<figcaption>template 16, 32, 64</figcaption></figure>
+ <figure class="tpl dark">{use("t16-" + mark_id, 16)}{use("t-" + mark_id, 32)}{use("t-" + mark_id, 64)}<figcaption>template 16, 32, 64</figcaption></figure>
+ <figure>{use("i0-" + mark_id, 32)}{use("i0-" + mark_id, 128)}<figcaption>icon, light: 32, 128</figcaption></figure>
+ <figure>{use("i1-" + mark_id, 32)}{use("i1-" + mark_id, 128)}<figcaption>icon, dark: 32, 128</figcaption></figure>
+ <figure class="with">{use("i0-" + mark_id, 96)}{hyper_img("hyper-rest-96-light.png")}<figcaption>beside the real character</figcaption></figure>
+</div>
+<details><summary>Show at 1024 px, light and dark</summary><div class="big">{use("i0-" + mark_id, 1024, 'viewBox="0 0 1024 1024" ')}{use("i1-" + mark_id, 1024, 'viewBox="0 0 1024 1024" ')}</div></details>
+<dl><dt>Says</dt><dd>{notes["says"]}</dd><dt>Could be mistaken for</dt><dd>{notes["mistaken"]}</dd><dt>At 16 px</dt><dd>{notes["small"]}</dd></dl>
+</article>'''
+
+
+def direction(d):
+    cards = "".join(mark_card(i, n, idea) for i, n, idea, _t, _g in M.MARKS if i in d["marks"])
+    return f'''<section class="direction" id="dir-{d["key"]}">
+<h2><span class="tag">{d["key"].upper()}</span> {d["title"]}</h2>
+<p class="lede">{d["lede"]}</p>
+<div class="pitch"><div><h5>English</h5><p class="line">{d["line_en"]}</p><p>{d["pitch_en"]}</p></div>
+<div lang="es"><h5>Español</h5><p class="line">{d["line_es"]}</p><p>{d["pitch_es"]}</p></div></div>
+<div class="lockup">{use("i0-" + d["marks"][0], 56)}<span class="wm">{d.get("wordmark", "Hyper<b>Me</b>")}</span><span class="tagline">{d["line_en"]}</span></div>
+<h3>The name, written and spoken</h3>{d["name"]}
+<h3>The marks</h3><div class="marks">{cards}</div>
+<h3>Type and colour</h3>{d["type"]}
+<h3>The character's role</h3>{d["character"]}
+<h3>What it costs and what could go wrong</h3>{d["risk"]}
+</section>'''
+
+
+def write_mark_files():
+    out = HERE / "marks"
+    out.mkdir(exist_ok=True)
+    head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}" width="{w}" height="{w}">'
+    for mark_id, name, idea, template, glyph in M.MARKS:
+        mask, body = template_inner(mark_id, *template())
+        small = M.SMALL.get(mark_id)
+        if small:
+            smask, sbody = template_inner(mark_id + "s", *small())
+            (out / f"{mark_id}-menubar-16.svg").write_text(
+                f'<!-- {name}: the drawing for 16 px. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{smask}</defs>{sbody}</svg>\n')
+        (out / f"{mark_id}-menubar.svg").write_text(
+            f'<!-- {name}: {idea} One-colour template, 16-unit grid. -->\n'
+            + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
+        for dark in (False, True):
+            (out / f"{mark_id}-icon-{'dark' if dark else 'light'}.svg").write_text(
+                f'<!-- {name}: {idea} -->\n' + head.format(vb="0 0 1024 1024", w=1024)
+                + icon_inner(mark_id, glyph(M.palette(dark)), dark) + '</svg>\n')
+
+
+def main():
+    now = (f'<div class="sizes now"><figure class="tpl light">{use("t-now", 16)}{use("t-now", 32)}<figcaption>menu bar 16, 32</figcaption></figure>'
+           f'<figure class="tpl dark">{use("t-now", 16)}{use("t-now", 32)}<figcaption>menu bar 16, 32</figcaption></figure>'
+           f'<figure>{use("i0-now", 32)}{use("i0-now", 128)}{use("i1-now", 128)}<figcaption>icon 32, 128, light and dark</figcaption></figure>'
+           f'<figure class="with">{hyper_img("hyper-rest-96-light.png")}{hyper_img("hyper-dictating-96-dark.png", alt="Hyper lying down as the recording pill")}'
+           f'{hyper_img("hyper-working-96-light.png", alt="Hyper working")}{hyper_img("hyper-waiting-done-96-dark.png", alt="Hyper with a done mark")}'
+           f'<figcaption>the character today: at rest, listening, working, something done (the bubble\'s own test renders)</figcaption></figure></div>')
+    html = P.PAGE.format(
+        css=P.CSS, symbols=symbols(), now=now,
+        directions="".join(direction(d) for d in P.DIRECTIONS),
+        overview="".join(
+            f'<a href="#{i}" title="{n}">{use("i0-" + i, 72)}<span>{n}</span></a>' for i, n, *_ in M.MARKS if i not in M.CUT),
+        cut="".join(
+            f'<tr><td class="tplc">{use("t16-" + i, 16)}</td><td>{use("i0-" + i, 48)}</td><td><b>{n}</b></td><td>{M.CUT[i]}</td></tr>'
+            for i, n, *_ in M.MARKS if i in M.CUT))
+    (HERE / "index.html").write_text(html)
+    if len(sys.argv) == 3:
+        # A copy for publishing away from the repository: links to the documents become full
+        # addresses. python3 build.py <base address of this folder> <output file>
+        pathlib.Path(sys.argv[2]).write_text(re.sub(r'href="((?:critiques/)?[\w-]+\.md)"', rf'href="{sys.argv[1]}/\1"', html))
+    write_mark_files()
+    print("index.html", len(html) // 1024, "KB")
+
+
+if __name__ == "__main__":
+    main()

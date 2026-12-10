@@ -1,0 +1,46 @@
+# Brand rethink, December 2026
+
+A proposal. Nothing here is in the product: no icon, string, asset or behaviour was changed.
+
+The owner asked on 10 December 2026 for a hard look at HyperMe's pitch, at how the name works
+when spoken, and at the logo, which he finds ugly. He likes the name HyperMe and the character in
+the bubble. This folder is the answer: a diagnosis, the field, three directions with drawn marks,
+four outside critiques, and one recommendation.
+
+**Open [index.html](index.html)**: one page with everything, the drawings inline, no build step
+and no outside requests.
+
+| Part | File |
+| --- | --- |
+| 1. Diagnosis: what the brand is today and why it sits uneasily | [01-diagnosis.md](01-diagnosis.md) |
+| 2. The field: how the products around it present themselves | [02-field.md](02-field.md), and the name check: [names-check.md](names-check.md) |
+| 3. Directions: three whole brands to choose between | [03-directions.md](03-directions.md), drawn in [index.html](index.html) |
+| 4. Critique and recommendation | [04-critique.md](04-critique.md), with the four reports unedited in [critiques/](critiques/) |
+
+The recommendation in one line: **make the character the brand (direction A, mark A1), say it in
+plain words, and adopt nothing until strangers have read the mark, the name has passed a test by
+voice, and someone with legal training has looked at it.**
+
+## The files
+
+- `marks.py` holds every mark as data, on a 16-unit grid (one unit is one pixel of the menu-bar
+  icon). `text.py` and `page.py` hold the page's words and style. `python3 build.py` writes
+  `index.html` and the SVG files in `marks/`; `python3 sheet.py out.html` writes a contact sheet.
+  Python 3 only, no packages.
+- `marks/`: each mark as a one-colour menu-bar template and as an app icon, light and dark. Six of
+  the eleven were cut after the critique; they stay as a record (`CUT` in `marks.py` says why).
+  File names keep the order of drawing, so they differ from the page's labels: `a1` is A1, `a4`
+  is A2 (Hyper's face), `a5` is A3 (pleased), `b1` is B1, `c2` is C1 (speed inside); `a2`, `a3`,
+  `b2`, `b3`, `c1` and `c3` are the cut ones.
+- The character's pictures on the page are the bubble's own approved test renders, embedded.
+- No font is added. The wordmark stays Inter Display Bold (SIL Open Font Licence 1.1), as
+  `docs/brand/README.md` already records; the page itself uses the system font.
+
+## Limits
+
+- Every mark is a vector drawing made for this study. None is final art.
+- The field and the names were read on 10 December 2026; what could not be verified is listed in
+  each document. **No legal trademark search was done.**
+- No person outside the project has seen any of this. The critiques are four readings by fresh
+  contexts of the same model that drew the marks, each given only the page and a role. They are
+  a filter, not evidence of how people will read the marks.
