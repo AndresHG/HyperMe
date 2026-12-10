@@ -103,6 +103,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `KICKOFF.md`: the first two sessions, step by step
 - `docs/research/2026-12-08-how-we-build.md`: how the work is organised, adopted by the owner on
   8 December 2026: one coordinator, themes as files, four gates, one decision queue
+- `docs/research/2026-12-10-how-we-test.md`: how HyperMe is tested: what each layer catches, what
+  the field does, the layers to add (the real app on a clean Mac, live checks with test accounts, an
+  update test, a short pass by the owner) and the owner's decisions of 10 December 2026
 - `docs/themes/`: one file per big area with its decisions, rules, open questions, budgets and
   links. Read the theme file of the area you work in before you start, and update it in your
   pull request
