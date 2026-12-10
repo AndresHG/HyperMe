@@ -319,6 +319,13 @@ impl TraceStore {
 ///   or the WAL (sqlite.org/wal.html, "3.2 Application-Initiated Checkpoints": a checkpoint runs
 ///   on a writable connection). If the `-wal` is there and the `-shm` is not, opening would
 ///   create the `-shm`, so it refuses instead.
+///   It also opens the `-shm` read-only (`readonly_shm=1`, coordinator's decision on PR 837), so
+///   it sets no read mark there: it reads through a mark the app already set, and when none fits
+///   the read fails (the report could not read) rather than write. With no process holding the
+///   `-shm` (after a crash) it reads the WAL into its own memory instead of rebuilding the
+///   `-shm`. `readonly_shm` is a URI option of SQLite's Unix VFS (`os_unix.c`, read in the
+///   bundled SQLite 3.54.1) that sqlite.org/uri.html does not list; the budgets test
+///   `a_report_beside_another_process_changes_no_file` fails if SQLite ever ignores it.
 /// - With no `-wal`, every committed row is in the main file. A read-only open would then create
 ///   an empty `-wal` and a 32 KB `-shm` beside the store and leave them there, since a read-only
 ///   last connection cannot checkpoint and delete them (sqlite.org/wal.html, "5. Read-Only
@@ -397,7 +404,11 @@ impl TraceReader {
         let uri = format!(
             "{}?mode=ro{}",
             file_uri(path)?,
-            if immutable { "&immutable=1" } else { "" }
+            if immutable {
+                "&immutable=1"
+            } else {
+                "&readonly_shm=1"
+            }
         );
         let db = Connection::open_with_flags(
             uri,
@@ -418,6 +429,23 @@ impl TraceReader {
             immutable,
             stamp: opened,
         })
+    }
+
+    /// Starts one read transaction, so the queries that follow read one snapshot and meet a
+    /// writer's commit once rather than once each. It writes nothing; end it with
+    /// [`TraceReader::end_read`].
+    pub fn begin_read(&self) -> Result<(), Error> {
+        self.db
+            .execute_batch("BEGIN DEFERRED;")
+            .map_err(|e| error(format!("starting a read: {e}")))
+    }
+
+    /// Ends the read started by [`TraceReader::begin_read`]. A read-only transaction ends
+    /// without writing anything.
+    pub fn end_read(&self) -> Result<(), Error> {
+        self.db
+            .execute_batch("COMMIT;")
+            .map_err(|e| error(format!("ending a read: {e}")))
     }
 
     /// Whether what was read still stands: `false` when the store was read without locks (no
