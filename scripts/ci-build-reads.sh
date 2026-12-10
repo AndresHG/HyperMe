@@ -11,8 +11,9 @@
 # paths inside the repository and outside the target folder, and asks the documentation rule
 # about each. It is the backstop to the text check in scripts/test-ci-docs-only.sh: it sees what
 # rustc really read, whatever the macro, attribute or Cargo setting, but only for the code this
-# job compiled (one platform, its features). What a build script reads is not in a `.d` file
-# and not checked here; today's two read only `app/web`.
+# job compiled (one platform, its features), so it runs as each Rust job's last step. Not seen
+# here: what a build script, a proc macro or a test reads while it runs, and doc tests (rustdoc
+# writes no `.d` file); today none reads a document.
 set -eu
 
 target=${1:?the target folder}
@@ -22,13 +23,14 @@ root=$(cd "$here/.." && pwd -P)
 target=$(cd "$target" && pwd -P)
 
 reads=$(mktemp)
-trap 'rm -f "$reads" "$reads.bad" "$reads.real"' EXIT
+trap 'rm -f "$reads" "$reads.bad" "$reads.all" "$reads.real"' EXIT
 
 # Every dependency of every rule, one a line: drop the rule's target, undo `\ ` escapes.
 # shellcheck disable=SC2016  # the dollar signs are Perl's
 find "$target" -name '*.d' -newer "$since" -type f -exec perl -0777 -ne '
   s/\\\n/ /g;
   for my $rule (split /\n/) {
+    next if $rule =~ /^#/;
     next unless $rule =~ s/^(?:\\.|[^:\\])*:\s*//;
     for (split /(?<!\\)\s+/, $rule) { next if $_ eq ""; s/\\(.)/$1/g; print "$_\n" }
   }' {} + > "$reads"
@@ -39,11 +41,22 @@ if [ "$rules" -eq 0 ]; then
   exit 1
 fi
 
-# Each file that exists, as its real path: a relative one is from here, and `..` and links resolved.
+# Each file as its real path: a relative one is from here, and `..` and links resolved. rustc
+# lists only files that existed and writes this workspace's own relative to it, so a relative
+# path that names nothing means the check runs in the wrong folder: it fails, rather than
+# passing on files it cannot see. An absolute one that names nothing (a generated file since
+# removed) is skipped.
 # shellcheck disable=SC2016  # the dollar signs are Perl's
-perl -MCwd=realpath -ne 'chomp; next if $_ eq ""; my $p = realpath($_); print "$p\n" if defined $p && -f $p' \
-  "$reads" | sort -u > "$reads.real"
-sort -u "$reads.real" | while IFS= read -r path; do
+if ! perl -MCwd=realpath -ne '
+  chomp; next if $_ eq "";
+  my $p = realpath($_);
+  if (defined $p && -f $p) { print "$p\n" }
+  elsif (!m{^/}) { print STDERR "ci-build-reads: $_ names nothing from here; run this where cargo ran\n"; $bad = 1 }
+  END { exit $bad }' "$reads" > "$reads.all"; then
+  exit 1
+fi
+sort -u "$reads.all" > "$reads.real"
+while IFS= read -r path; do
   case "$path" in
     "$target"/*) continue ;;
     "$root"/*) relative=${path#"$root"/} ;;
@@ -53,9 +66,13 @@ sort -u "$reads.real" | while IFS= read -r path; do
     echo "ci-build-reads: the build read $relative, which scripts/ci-docs-only.sh treats as documentation" >&2
     echo bad
   fi
-done > "$reads.bad"
+done < "$reads.real" > "$reads.bad"
 bad=0
 [ ! -s "$reads.bad" ] || bad=1
 seen=$(grep -c "^$root/" "$reads.real" || true)
 echo "ci-build-reads: $seen files of the repository read by the build, $rules dependencies listed"
+if [ "$seen" -eq 0 ]; then
+  echo "ci-build-reads: the build read no file of the repository; the check saw nothing" >&2
+  exit 1
+fi
 exit "$bad"
