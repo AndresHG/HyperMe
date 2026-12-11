@@ -254,8 +254,9 @@ key as his app, so it recorded and pasted beside it ([0.2 plan](../plans/2026-11
 10 December 2026 a build a measuring script started from `target/` recorded five of his
 dictations while his app was closed. Since T-1 of the [test-system list](../plans/2026-12-10-test-system.md)
 no test copy of either kind (a build by its place, or the dev app) starts a global key listener or
-holds a card's Enter and Esc unless started with `HYPERME_DEV_KEYS=1` (`global_keys::Permit`
-and the `KeysSwitch` tap; card [#842](https://github.com/AndresHG/hyperme/issues/842)'s default,
+holds a card's Enter and Esc unless started with `HYPERME_DEV_KEYS=1`: `global_keys.rs` is the
+only file that starts a listener or makes the card-key tap, and both need a `Permit` that a test
+copy without the switch never gets; no launching script passes the switch (card [#842](https://github.com/AndresHG/hyperme/issues/842)'s default,
 [#845](https://github.com/AndresHG/hyperme/issues/845)); measuring scripts tap the key inside the app
 (`HYPERME_PERF_TAPS`), which no listener gates. So an idle measurement of a test copy
 (`measure-idle.sh`, `gate-391.sh`'s idle windows, T-9) leaves out the three listen-only event taps
@@ -264,10 +265,17 @@ as slightly under the installed app's. Every script that launches a copy exports
 `HYPERME_REQUIRE_TEST_COPY=1` (and passes it with `open --env`, as `open` hands over no shell
 variable), and an installed copy started with it exits with status 3 before its crash hook, data
 folder, keychain or log is touched ([#820](https://github.com/AndresHG/hyperme/issues/820);
-`main::begin`; `launch_scripts_tests.rs` holds every launching script). A test copy's logs go to
-`~/Library/Logs/HyperMe Dev`: `warnings.log`, `crashes/`, `permissions.log` and `timing.tsv`,
-through one rule, `install::logs_dir_in`, which Diagnostics and Report a problem read too; the
-installed app keeps `~/Library/Logs/HyperMe` ([#843](https://github.com/AndresHG/hyperme/issues/843)).
+`main`'s `head`; `launch_scripts_tests.rs` holds every launching script). A test copy's logs go to
+`~/Library/Logs/HyperMe Dev`: `warnings.log`, `crashes/`, `permissions.log` and `timing.tsv`.
+`main`'s `head` makes the one `install::LogFolder` once, and hands it to the crash hook and, as
+managed state, to every log writer and reader (Diagnostics, Report a problem, Settings); no other
+file names a log path. The installed app keeps `~/Library/Logs/HyperMe`
+([#843](https://github.com/AndresHG/hyperme/issues/843)). Known and not changed by T-1: a copy by
+its place reads the installed app's provider keys, read-only
+([#898](https://github.com/AndresHG/hyperme/issues/898)); `measure-voice-edits.sh` and
+`measure-commands.sh` read and write `~/Library/Logs/HyperMe`, since they measure the installed
+app; and an installed app under a path containing `/target/` is judged a test copy, so it now also
+listens to no key.
 A `hyperme://` link from outside (`RunEvent::Opened`) that reaches a test copy is dropped
 (`connectors::PendingLinks`); the app's own links (a Setup row, an expired account's alert) still
 open. A test copy of a fresh build reads his provider keys,
