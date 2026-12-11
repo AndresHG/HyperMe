@@ -53,6 +53,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the job runs a binary built from pull-request code
 
       - uses: dtolnay/rust-toolchain@stable
 
