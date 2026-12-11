@@ -898,6 +898,38 @@ hold_ms = 1600
 
     /// Slice 7 (review 1 of PR 934): the driver is registered only under an accepted scenario,
     /// and main.rs registers it nowhere else.
+    /// AC-26: the sealed run compares every real folder, and what macOS and WebKit keep per app
+    /// under the installed and dev apps' identifiers. Equal, not a subset: dropping a pair from
+    /// `scripts/rig-sealed.sh` fails here (verifier of PR 932).
+    #[test]
+    fn the_sealed_run_compares_every_real_place() {
+        let script = include_str!("../../../scripts/rig-sealed.sh");
+        let list = script
+            .split("snapshot() {")
+            .nth(1)
+            .and_then(|rest| rest.split("for folder in").nth(1))
+            .and_then(|rest| rest.split("; do").next())
+            .expect("rig-sealed.sh's snapshot loop");
+        let home = Path::new("/h");
+        let compared: std::collections::BTreeSet<PathBuf> = list
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(|p| PathBuf::from(p.replacen("$HOME", "/h", 1)))
+            .collect();
+        let library = home.join("Library");
+        let mut expected: std::collections::BTreeSet<PathBuf> =
+            crate::install::real_folders(home).into_iter().collect();
+        let installed = crate::install::INSTALLED_IDENTIFIER;
+        for id in [installed.to_string(), format!("{installed}.dev")] {
+            for kept in ["WebKit", "Caches", "HTTPStorages"] {
+                expected.insert(library.join(kept).join(&id));
+            }
+            expected.insert(library.join("Preferences").join(format!("{id}.plist")));
+        }
+        assert_eq!(compared, expected);
+    }
+
     #[test]
     fn the_driver_needs_a_scenario() {
         assert!(!driver_on());
