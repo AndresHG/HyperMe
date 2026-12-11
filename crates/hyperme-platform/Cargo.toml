@@ -15,6 +15,9 @@ gate391 = []
 # Spec 671: the replay microphone (made-up inputs on a clock a test moves) for other crates'
 # tests and the rig. Never in a release (AC-6, app/src-tauri/tests/release_build.rs).
 replay = []
+# Spec 671, slice 6: the rig build's keychain in memory and its count of real Keychain calls
+# (keychain.rs), through the app's `rig`. Never in a release (AC-6).
+rig = []
 
 [dependencies]
 hyperme-core.workspace = true

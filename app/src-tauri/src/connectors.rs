@@ -39,6 +39,11 @@ pub fn keychain_service_for(test_copy: bool) -> &'static str {
 
 /// This process's connector keychain: a test copy never names the installed app's service.
 pub fn connector_keychain() -> KeychainStore {
+    // Spec 671, AC-26: a rig scenario's sign-ins are in memory, empty at start.
+    #[cfg(feature = "rig")]
+    if crate::rig::scenario().is_some() {
+        return KeychainStore::in_memory(TEST_COPY_KEYCHAIN_SERVICE);
+    }
     KeychainStore::with_service(keychain_service_for(crate::install::running_test_copy()))
 }
 

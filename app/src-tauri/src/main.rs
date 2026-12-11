@@ -55,6 +55,8 @@ mod permission_notice;
 mod pill;
 #[cfg(target_os = "macos")]
 mod report;
+#[cfg(all(target_os = "macos", feature = "rig"))]
+mod rig;
 #[cfg(target_os = "macos")]
 mod runtime;
 // The key-down script's test-copy rule kept in step with `install::is_test_copy` (#702).
@@ -134,6 +136,9 @@ pub(crate) fn crash_files(logs: &install::LogFolder) -> hyperme_platform::crash:
 /// the app as managed state.
 #[cfg(target_os = "macos")]
 fn head() -> install::LogFolder {
+    // Spec 671, AC-27: a rig build given a scenario off a hosted runner stops here.
+    #[cfg(feature = "rig")]
+    rig::begin();
     let require = std::env::var_os(install::REQUIRE_TEST_COPY);
     if install::refuses_to_start(install::running_kind(), require.as_deref()) {
         eprintln!(

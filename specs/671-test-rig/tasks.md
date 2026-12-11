@@ -39,7 +39,7 @@ From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
 | 3 | Built in [#755](https://github.com/AndresHG/hyperme/issues/755): `scripts/rig-ledger.sh`, its test, the CI step `spec tags`, `see` and the JSON report in `app/ui-tests/`. CI does not yet upload its reports for the ledger to read ([#764](https://github.com/AndresHG/hyperme/issues/764)); until it does, the ledger reads local runs |
 | 4 | Not started: no `pages-look` job on `master` |
 | 5 | Done in its pull request for [#756](https://github.com/AndresHG/hyperme/issues/756) (0.3.1), waiting for the verifier and merge: `rig/probe/`, the workflow `rig-probe.yml`, the answers in `docs/results/2026-12-09-rig-probe.md` and `design.md` section 8.1. The driver's plugins stay on the unmerged branch `rig/756-wdio-plugins` |
-| 6 | Not started: no `rig` feature on `master` |
+| 6 | Built in T-6 (`docs/plans/2026-12-10-test-system.md`): the `rig` feature, `rig.rs`, `scripts/test-rig-guards.sh`, `scripts/rig-sealed.sh` and the workflow `rig-build.yml`; what differs from the design is in `design.md` 6.1. Waiting for its reviews, the verifier and merge |
 | 7 | Not started: no `app/e2e/` on `master` |
 | 8 | Not started: no `rig/fixture/` on `master` |
 

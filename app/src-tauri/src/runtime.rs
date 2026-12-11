@@ -244,8 +244,12 @@ pub fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
 }
 
 /// This process's data folder under `support` (`~/Library/Application Support`), named by the
-/// test-copy verdict.
-fn data_dir_in(support: PathBuf) -> PathBuf {
+/// test-copy verdict; a rig build's scenario names its own (spec 671, AC-26).
+pub(crate) fn data_dir_in(support: PathBuf) -> PathBuf {
+    #[cfg(feature = "rig")]
+    if let Some(scenario) = crate::rig::scenario() {
+        return scenario.data_dir.clone();
+    }
     support.join(crate::install::data_folder_name(
         crate::install::running_test_copy(),
     ))
@@ -555,6 +559,16 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     {
         tauri::async_runtime::spawn(perf_taps(events.clone(), taps));
     }
+    // Spec 671, R-27: a rig scenario's presses of the dictation key.
+    #[cfg(feature = "rig")]
+    if let Some(scenario) = crate::rig::scenario() {
+        let presses = scenario
+            .keys
+            .iter()
+            .map(|press| (press.at(), press.hold()))
+            .collect();
+        tauri::async_runtime::spawn(press_keys(events.clone(), presses, false));
+    }
     let mut shared = lock(app);
     shared.events = Some(events);
     shared._hotkey = hotkey;
@@ -670,13 +684,31 @@ fn sheet_shortcut(app: &AppHandle) {
 /// recording pill and is cancelled; no audio is sent. In the app, not posted as key events, so
 /// the run needs no Accessibility permission; it leaves out only the event tap's delivery.
 async fn perf_taps(events: mpsc::Sender<Event>, taps: u32) {
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    for _ in 0..taps {
-        hyperme_platform::perf_marks::mark("press");
+    let presses = (0..u64::from(taps))
+        .map(|n| {
+            (
+                Duration::from_millis(10_000 + n * 1600),
+                Duration::from_millis(100),
+            )
+        })
+        .collect();
+    press_keys(events, presses, true).await;
+}
+
+/// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
+/// a key-down `at` after the call and its key-up `hold` later, in order. With `mark`, each
+/// key-down is stamped `press` in the `HYPERME_PERF_LOG` file. `perf_taps` and a rig scenario's
+/// keys (spec 671, R-27) both send theirs here.
+async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duration)>, mark: bool) {
+    let started = tokio::time::Instant::now();
+    for (at, hold) in presses {
+        tokio::time::sleep_until(started + at).await;
+        if mark {
+            hyperme_platform::perf_marks::mark("press");
+        }
         let _ = events.send(Event::KeyDown).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(hold).await;
         let _ = events.send(Event::KeyUp).await;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
     }
 }
 

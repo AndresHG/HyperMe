@@ -1741,6 +1741,7 @@ name = "hyperme-app"
 version = "0.3.0"
 dependencies = [
  "dispatch2",
+ "futures-util",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -1762,6 +1763,8 @@ dependencies = [
  "tauri-specta",
  "time",
  "tokio",
+ "tokio-tungstenite",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
 ]
 

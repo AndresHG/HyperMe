@@ -970,6 +970,11 @@ const DEV_APP_PROVIDER_SERVICE: &str = "HyperMe Dev";
 /// so it can never read, move or rewrite the owner's keys (#841).
 pub fn provider_keychain_for(kind: crate::install::Kind) -> KeychainStore {
     use crate::install::Kind;
+    // Spec 671, AC-26: a rig scenario's keys are in memory, empty at start, whatever the copy.
+    #[cfg(feature = "rig")]
+    if crate::rig::scenario().is_some() {
+        return KeychainStore::in_memory("HyperMe");
+    }
     if kind == Kind::DevApp {
         return KeychainStore::with_service(DEV_APP_PROVIDER_SERVICE);
     }
