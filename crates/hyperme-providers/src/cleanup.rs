@@ -202,6 +202,8 @@ pub struct Cleaner {
     /// The `[edit] prompt` version (spec 151). An unknown one fails the edit, never the
     /// cleanup.
     edit_prompt: String,
+    /// A limit on the answer's tokens, thinking included; `None`, the app's own, sends none.
+    output_cap: Option<u32>,
 }
 
 impl fmt::Debug for Cleaner {
@@ -243,6 +245,7 @@ impl Cleaner {
             prompt,
             dictionary: std::sync::Mutex::default(),
             edit_prompt: EDIT_DEFAULT.to_owned(),
+            output_cap: None,
         })
     }
 
@@ -264,6 +267,13 @@ impl Cleaner {
     /// What its `reasoning_effort` sends.
     pub fn reasoning(&self) -> &ReasoningWire {
         &self.reasoning
+    }
+
+    /// Sends `tokens` as the answer's limit, for a caller that must bound its cost: the provider
+    /// check (T-3 of `docs/plans/2026-12-10-test-system.md`). The app's cleanup sends none.
+    pub fn with_output_cap(mut self, tokens: u32) -> Self {
+        self.output_cap = Some(tokens);
+        self
     }
 
     /// Uses the `[edit] prompt` version for voice edits (spec 151).
@@ -288,7 +298,7 @@ impl Cleaner {
             tool_choice: ToolChoice::Auto,
             output: Output::Text,
             reasoning: self.reasoning.clone(),
-            max_output_tokens: None,
+            max_output_tokens: self.output_cap,
             stream: true,
             // No token counts asked, so the request is what it was before the layer (AC-30).
             usage: false,
@@ -691,6 +701,19 @@ mod tests {
         let off = cleanup("off", "v4").unwrap().clean_request("hi", None);
         assert_eq!(off.reasoning, ReasoningWire::Omit);
         assert_eq!(off.system, prompt_named("v4").unwrap());
+    }
+
+    /// T-3 AC-13 (#900): the app's cleanup sends no token limit; one built with an output cap
+    /// sends it, for the provider check's bounded cost.
+    #[test]
+    fn an_output_cap_is_sent_only_when_asked() {
+        let plain = cleanup("low", "v4").unwrap();
+        assert_eq!(plain.clean_request("hi", None).max_output_tokens, None);
+        let capped = plain.with_output_cap(2_000);
+        assert_eq!(
+            capped.clean_request("hi", None).max_output_tokens,
+            Some(2_000)
+        );
     }
 
     /// Spec 93, AC-4: the dictionary line sits between the fixed prompt and the app line, so

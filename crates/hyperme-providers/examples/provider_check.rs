@@ -24,6 +24,10 @@
 //!   (`llm/openai_chat.rs`, #641), so a pass means the stream ended properly (AC-15).
 //! - Each provider is called with the config Settings would make for it (`choose_provider`):
 //!   its own endpoint from the catalogue, and a reasoning effort its model takes.
+//!   Exactly the planned calls, each with the planned model; every cleanup answer is capped
+//!   at [`OUTPUT_CAP`] tokens, so the plan's "at most" bounds the cost. Keys reach `run` only
+//!   as a [`DevKeys`], which only the dev copy's Keychain service can make.
+//! - Unknown flags and a commit that is not a full hash are refused (2).
 //! - It writes `docs/results/<date>-provider-check.md` (commit, each provider's result, the
 //!   one-word reason of a failure and the timing; names and numbers only, a later run of the
 //!   day below the earlier one) and, when `docs/results/candidates/<commit>.md` exists, appends
@@ -55,6 +59,9 @@ const CLIP_SECONDS: f64 = 6.0;
 /// prompt with one short text in, the cleaned text and some thinking out. Unmeasured.
 const TOKENS_IN: f64 = 1_500.0;
 const TOKENS_OUT: f64 = 1_000.0;
+/// The output limit each cleanup call of the check sends (thinking included), so the worst
+/// case is bounded: no answer may cost more than this many output tokens.
+const OUTPUT_CAP: u32 = 2_000;
 
 /// The repository's invented texts (their folder's `SYNTHETIC` says none is real).
 const TEXTS: &str = include_str!("../../hyperme-quality/sets/formatting/raw.json");
@@ -72,6 +79,8 @@ struct Planned {
     calls: usize,
     /// `None` when the catalogue has no price for the model.
     cents: Option<f64>,
+    /// The most it can cost: every cleanup answer at [`OUTPUT_CAP`].
+    worst: Option<f64>,
 }
 
 impl Planned {
@@ -111,6 +120,15 @@ fn cleanup_cents(model: &ModelEntry, calls: usize) -> Option<f64> {
     Some(calls as f64 * (TOKENS_IN * input + TOKENS_OUT * output) / 1e6 * 100.0)
 }
 
+/// [`cleanup_cents`] with every answer at the cap.
+fn cleanup_worst(model: &ModelEntry, calls: usize) -> Option<f64> {
+    let (input, output) = (
+        model.price_input_per_million_usd?,
+        model.price_output_per_million_usd?,
+    );
+    Some(calls as f64 * (TOKENS_IN * input + f64::from(OUTPUT_CAP) * output) / 1e6 * 100.0)
+}
+
 /// The cheapest priced model of `entry` for `role`, or its first when none is priced.
 fn pick(
     entry: &ProviderEntry,
@@ -141,12 +159,17 @@ fn plan(config: &Config, only: &[String]) -> Vec<Planned> {
                 _ => (texts, pick(entry, |m| cleanup_cents(m, texts))),
             };
             if let Some((model, cents)) = picked {
+                let worst = match role {
+                    Role::Speech => cents,
+                    _ => cleanup_worst(model, calls),
+                };
                 planned.push(Planned {
                     provider: id.to_owned(),
                     model: model.id.clone(),
                     role,
                     calls,
                     cents,
+                    worst,
                 });
             }
         }
@@ -175,6 +198,12 @@ fn plan_lines(planned: &[Planned]) -> Vec<String> {
             )
         })
         .collect();
+    let worst: Option<f64> = planned.iter().map(|p| p.worst).sum();
+    if let Some(worst) = worst {
+        lines.push(format!(
+            "at most: {worst:.3} US cents (each cleanup answer capped at {OUTPUT_CAP} tokens)"
+        ));
+    }
     lines.push(match total(planned) {
         Some(cents) => format!(
             "estimated total: {cents:.3} US cents (pass --yes-cost {} or more)",
@@ -212,11 +241,13 @@ trait Calls {
         keys: &dyn SecretStore,
         pcm: &[i16],
     ) -> Result<String, ErrorKind>;
+    /// `cap`: the answer's token limit, which the request must send.
     async fn cleanup(
         &self,
         config: &Config,
         keys: &dyn SecretStore,
         text: &str,
+        cap: u32,
     ) -> Result<String, ErrorKind>;
 }
 
@@ -243,8 +274,11 @@ impl Calls for Real {
         config: &Config,
         keys: &dyn SecretStore,
         text: &str,
+        cap: u32,
     ) -> Result<String, ErrorKind> {
-        let cleaner = any::cleanup(config, keys).map_err(|e| e.kind)?;
+        let cleaner = any::cleanup(config, keys)
+            .map_err(|e| e.kind)?
+            .with_output_cap(cap);
         let mut out = String::new();
         cleaner
             .clean(text, None, &mut |piece| out.push_str(piece))
@@ -312,7 +346,7 @@ struct Run<'a> {
 /// from `keys` only. The error is the words of a refusal (nothing ran).
 async fn run(
     config: &Config,
-    keys: &dyn SecretStore,
+    keys: &DevKeys,
     calls: &impl Calls,
     env: &Env,
     ask: &Run<'_>,
@@ -338,6 +372,7 @@ async fn run(
     if ask.pcm.is_empty() {
         return Err("refused: the clip has no audio".to_owned());
     }
+    let keys = keys.store();
     let texts = texts();
     if texts.len() != 2 {
         return Err("refused: the invented set has no English and Spanish text".to_owned());
@@ -366,7 +401,7 @@ async fn run(
             _ => {
                 let mut result = Outcome::Passed;
                 for text in &texts {
-                    let one = outcome(calls.cleanup(&config, keys, text).await);
+                    let one = outcome(calls.cleanup(&config, keys, text, OUTPUT_CAP).await);
                     if result == Outcome::Passed {
                         result = one;
                     }
@@ -489,10 +524,64 @@ fn read_wav(bytes: &[u8]) -> Result<Vec<i16>, &'static str> {
     Err("the clip has no audio")
 }
 
-/// The dev copy's keys, read-only: the one store `run` is given ([`DEV_KEYS`]).
-#[cfg(target_os = "macos")]
-fn dev_keys() -> hyperme_platform::keychain::KeychainStore {
-    hyperme_platform::keychain::KeychainStore::with_service(DEV_KEYS).read_only()
+mod dev_keys {
+    //! The only key store `run` takes. Its fields are private to this module, and outside the
+    //! tests the one way to make one is [`DevKeys::keychain`]: the dev copy's Keychain service,
+    //! read-only. So `main` cannot hand `run` the installed app's `HyperMe`, or any other.
+
+    use hyperme_core::secrets::SecretStore;
+
+    pub struct DevKeys {
+        store: Box<dyn SecretStore>,
+        service: String,
+        read_only: bool,
+    }
+
+    impl DevKeys {
+        /// The dev copy's keys ([`super::DEV_KEYS`]), read-only.
+        #[cfg(target_os = "macos")]
+        pub fn keychain() -> Self {
+            let store = hyperme_platform::keychain::KeychainStore::with_service(super::DEV_KEYS)
+                .read_only();
+            DevKeys {
+                service: store.service().to_owned(),
+                read_only: store.is_read_only(),
+                store: Box::new(store),
+            }
+        }
+
+        /// A test's memory store.
+        #[cfg(test)]
+        pub fn stand_in(store: impl SecretStore + 'static) -> Self {
+            DevKeys {
+                store: Box::new(store),
+                service: "stand-in".to_owned(),
+                read_only: true,
+            }
+        }
+
+        pub fn store(&self) -> &dyn SecretStore {
+            self.store.as_ref()
+        }
+
+        pub fn service(&self) -> &str {
+            &self.service
+        }
+
+        pub fn is_read_only(&self) -> bool {
+            self.read_only
+        }
+    }
+}
+
+use dev_keys::DevKeys;
+
+/// The keys `main` gives `cli`: the dev copy's on a Mac, none elsewhere (the run refuses).
+fn main_keys() -> Option<DevKeys> {
+    #[cfg(target_os = "macos")]
+    return Some(DevKeys::keychain());
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 fn only(value: &str) -> Vec<String> {
@@ -508,7 +597,7 @@ fn only(value: &str) -> Vec<String> {
 async fn cli(
     args: &[String],
     env: &Env,
-    keys: Option<&dyn SecretStore>,
+    keys: Option<&DevKeys>,
     calls: &impl Calls,
     date: &str,
 ) -> Result<Vec<String>, (i32, String)> {
@@ -529,6 +618,10 @@ async fn cli(
     match *cmd {
         "plan" if flags.keys().all(|f| *f == "--only") => Ok(plan_lines(&plan(&config, &wanted))),
         "run" => {
+            let known = ["--yes-cost", "--clip", "--commit", "--root", "--only"];
+            if !flags.keys().all(|f| known.contains(f)) {
+                return Err((2, USAGE.to_owned()));
+            }
             let (Some(cost), Some(clip), Some(commit), Some(root)) = (
                 flags.get("--yes-cost"),
                 flags.get("--clip"),
@@ -537,6 +630,10 @@ async fn cli(
             ) else {
                 return Err((2, USAGE.to_owned()));
             };
+            // The commit names a file under docs/results/candidates/: a full hash only.
+            if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err((2, USAGE.to_owned()));
+            }
             let yes_cost: f64 = cost
                 .parse()
                 .ok()
@@ -562,7 +659,16 @@ async fn cli(
             let ran = run(&config, keys, calls, env, &ask)
                 .await
                 .map_err(|w| (NOT_RUN, w))?;
-            let mut lines = result_lines(&ran);
+            let mut lines = vec![format!(
+                "keys: {}{}",
+                keys.service(),
+                if keys.is_read_only() {
+                    ", read-only"
+                } else {
+                    ""
+                }
+            )];
+            lines.extend(result_lines(&ran));
             let word = verdict(&ran, ask.only.is_empty());
             let written = record(&ask, &ran);
             match &written {
@@ -593,13 +699,8 @@ fn today() -> String {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(target_os = "macos")]
-    let store = dev_keys();
-    #[cfg(target_os = "macos")]
-    let keys: Option<&dyn SecretStore> = Some(&store);
-    #[cfg(not(target_os = "macos"))]
-    let keys: Option<&dyn SecretStore> = None;
-    match cli(&args, &Env::from_process(), keys, &Real, &today()).await {
+    let keys = main_keys();
+    match cli(&args, &Env::from_process(), keys.as_ref(), &Real, &today()).await {
         Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
         Err((code, words)) => {
             eprintln!("{words}");
@@ -624,6 +725,10 @@ mod tests {
     struct Keys(BTreeMap<String, String>);
 
     impl Keys {
+        fn dev(self) -> DevKeys {
+            DevKeys::stand_in(self)
+        }
+
         fn with(names: &[&str]) -> Self {
             Keys(
                 names
@@ -655,8 +760,19 @@ mod tests {
         fail_first_text: bool,
         empty: Vec<&'static str>,
         seen: Mutex<Vec<String>>,
-        /// Each call's provider, endpoint and reasoning effort, as the config handed it.
-        configs: Mutex<Vec<(String, String, String)>>,
+        /// Each call, as the config and arguments handed it.
+        configs: Mutex<Vec<Call>>,
+    }
+
+    /// One call a stand-in received.
+    #[derive(Clone, Debug)]
+    struct Call {
+        role: Role,
+        provider: String,
+        model: String,
+        endpoint: String,
+        effort: String,
+        cap: Option<u32>,
     }
 
     impl StandIn {
@@ -684,11 +800,14 @@ mod tests {
         ) -> Result<String, ErrorKind> {
             assert!(!pcm.is_empty());
             let s = &config.speech;
-            self.configs.lock().unwrap().push((
-                s.provider.clone(),
-                s.endpoint.clone(),
-                String::new(),
-            ));
+            self.configs.lock().unwrap().push(Call {
+                role: Role::Speech,
+                provider: s.provider.clone(),
+                model: s.model.clone(),
+                endpoint: s.endpoint.clone(),
+                effort: String::new(),
+                cap: None,
+            });
             self.answer("speech", &config.speech.provider)
         }
         async fn cleanup(
@@ -696,14 +815,18 @@ mod tests {
             config: &Config,
             _: &dyn SecretStore,
             text: &str,
+            cap: u32,
         ) -> Result<String, ErrorKind> {
             assert!(texts().iter().any(|t| t == text));
             let c = &config.cleanup;
-            self.configs.lock().unwrap().push((
-                c.provider.clone(),
-                c.endpoint.clone(),
-                c.reasoning_effort.clone(),
-            ));
+            self.configs.lock().unwrap().push(Call {
+                role: Role::Cleanup,
+                provider: c.provider.clone(),
+                model: c.model.clone(),
+                endpoint: c.endpoint.clone(),
+                effort: c.reasoning_effort.clone(),
+                cap: Some(cap),
+            });
             if self.fail_first_text && text == texts()[0] {
                 return Err(ErrorKind::Other);
             }
@@ -750,6 +873,7 @@ mod tests {
     }
 
     const PCM: [i16; 4] = [1, -1, 2, -2];
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     /// A stand-in catalogue entry's priced model, for the cost arithmetic.
     fn priced(hour: Option<f64>, input: Option<f64>, output: Option<f64>) -> ModelEntry {
@@ -794,8 +918,23 @@ mod tests {
             .iter()
             .find(|m| m.id == groq.model);
         assert_eq!(groq.cents, cleanup_cents(model.unwrap(), 2));
+        // The bound: every answer at the cap; above the estimate, and said in the plan.
+        assert_eq!(groq.worst, cleanup_worst(model.unwrap(), 2));
+        assert!(groq.worst.unwrap() > groq.cents.unwrap());
+        let speech = planned
+            .iter()
+            .find(|p| p.provider == "speechmatics")
+            .unwrap();
+        assert_eq!(speech.worst, speech.cents);
         let lines = plan_lines(&planned);
-        assert_eq!(lines.len(), planned.len() + 1);
+        assert_eq!(lines.len(), planned.len() + 2);
+        let worst: f64 = planned.iter().map(|p| p.worst.unwrap()).sum();
+        assert_eq!(
+            lines[planned.len()],
+            format!(
+                "at most: {worst:.3} US cents (each cleanup answer capped at {OUTPUT_CAP} tokens)"
+            )
+        );
         assert!(
             lines
                 .iter()
@@ -852,10 +991,16 @@ mod tests {
             .map(|a| (*a).to_owned())
             .collect();
         let stand_in = StandIn::default();
-        let lines = cli(&args, &no_ci(), Some(&NoReads), &stand_in, "2026-12-11")
-            .await
-            .unwrap();
-        assert_eq!(lines.len(), 2);
+        let lines = cli(
+            &args,
+            &no_ci(),
+            Some(&DevKeys::stand_in(NoReads)),
+            &stand_in,
+            "2026-12-11",
+        )
+        .await
+        .unwrap();
+        assert_eq!(lines.len(), 3);
         assert!(lines[0].starts_with("cleanup groq "), "{lines:?}");
         assert!(stand_in.seen().is_empty());
     }
@@ -868,7 +1013,7 @@ mod tests {
         let config = Config::default();
         let estimate = total(&plan(&config, &["groq".to_owned()])).unwrap();
         let stand_in = StandIn::default();
-        let keys = Keys::with(&["groq"]);
+        let keys = Keys::with(&["groq"]).dev();
         let below = ask(&["groq"], estimate - 0.0001, &PCM, &dir.0);
         let refused = run(&config, &keys, &stand_in, &no_ci(), &below).await;
         assert!(refused.unwrap_err().contains("above --yes-cost"));
@@ -894,7 +1039,7 @@ mod tests {
             empty: vec!["openai"],
             ..StandIn::default()
         };
-        let keys = Keys::with(&["speechmatics", "groq", "openai"]);
+        let keys = Keys::with(&["speechmatics", "groq", "openai"]).dev();
         let ran = run(
             &config,
             &keys,
@@ -932,7 +1077,7 @@ mod tests {
     async fn ac13_partial_answers_fail_and_unknown_cost_or_no_audio_refuse() {
         let dir = TempDir::new("partial");
         let config = Config::default();
-        let keys = Keys::with(&["speechmatics", "groq"]);
+        let keys = Keys::with(&["speechmatics", "groq"]).dev();
         let stand_in = StandIn {
             empty: vec!["speechmatics"],
             fail_first_text: true,
@@ -1000,7 +1145,7 @@ mod tests {
     async fn ac13_the_results_file_and_the_candidate_line() {
         let dir = TempDir::new("record");
         let config = Config::default();
-        let keys = Keys::with(&["groq"]);
+        let keys = Keys::with(&["groq"]).dev();
         let only = ["groq", "openrouter"];
         let cost = total(&plan(&config, &only.map(str::to_owned))).unwrap();
         let ask = ask(&only, cost, &PCM, &dir.0);
@@ -1060,7 +1205,7 @@ mod tests {
         let stand_in = StandIn::default();
         let ran = run(
             &config,
-            &all_keys(),
+            &all_keys().dev(),
             &stand_in,
             &no_ci(),
             &ask(&[], 100.0, &PCM, &dir.0),
@@ -1074,7 +1219,7 @@ mod tests {
         short.0.remove(config.key_account("groq"));
         let ran_short = run(
             &config,
-            &short,
+            &short.dev(),
             &StandIn::default(),
             &no_ci(),
             &ask(&[], 100.0, &PCM, &dir.0),
@@ -1085,14 +1230,25 @@ mod tests {
         let configs = stand_in.configs.lock().unwrap().clone();
         let planned = plan(&config, &[]);
         assert!(planned.iter().filter(|p| p.provider != "groq").count() >= 4);
+        assert_eq!(
+            configs.len(),
+            planned.iter().map(|p| p.calls).sum::<usize>()
+        );
         for p in &planned {
             let entry = config.provider(&p.provider).unwrap();
-            let seen: Vec<_> = configs.iter().filter(|c| c.0 == p.provider).collect();
-            assert!(!seen.is_empty(), "{}", p.provider);
-            for (_, endpoint, effort) in seen {
-                assert_eq!(endpoint, &entry.endpoint, "{}", p.provider);
+            let seen: Vec<_> = configs
+                .iter()
+                .filter(|c| c.provider == p.provider && c.role == p.role)
+                .collect();
+            // Exactly the planned calls, each with the planned model: the estimate holds.
+            assert_eq!(seen.len(), p.calls, "{}", p.provider);
+            for call in seen {
+                assert_eq!(call.model, p.model, "{}", p.provider);
+                assert_eq!(call.endpoint, entry.endpoint, "{}", p.provider);
                 if p.role == Role::Cleanup {
+                    assert_eq!(call.cap, Some(OUTPUT_CAP));
                     let model = entry.models.iter().find(|m| m.id == p.model).unwrap();
+                    let effort = &call.effort;
                     assert!(
                         model.reasoning_effort.contains(effort)
                             || (model.reasoning_effort.is_empty() && effort == "off"),
@@ -1114,7 +1270,7 @@ mod tests {
         let stand_in = StandIn::default();
         let refused = run(
             &config,
-            &Keys::with(&["groq"]),
+            &Keys::with(&["groq"]).dev(),
             &stand_in,
             &Env { ci: true },
             &ask(&["groq"], 100.0, &PCM, &dir.0),
@@ -1126,7 +1282,7 @@ mod tests {
         // An empty store: whatever the environment holds, the provider has no key.
         let ran = run(
             &config,
-            &Keys::default(),
+            &Keys::default().dev(),
             &stand_in,
             &no_ci(),
             &ask(&["groq"], 100.0, &PCM, &dir.0),
@@ -1156,15 +1312,20 @@ mod tests {
         assert!(!with(&[]));
     }
 
-    /// AC-14: the store `run` reads keys from on the Mac is the dev copy's `HyperMe Dev`,
-    /// read-only; never the installed app's `HyperMe`.
-    #[cfg(target_os = "macos")]
+    /// AC-14: the keys `main` hands `cli` are the dev copy's `HyperMe Dev`, read-only; never
+    /// the installed app's `HyperMe`. `run` takes only a `DevKeys`, which nothing outside its
+    /// module can build from another store. Elsewhere than a Mac there are none.
     #[test]
-    fn ac14_keys_come_from_the_dev_copys_service_read_only() {
-        let store = dev_keys();
-        assert_eq!(store.service(), "HyperMe Dev");
-        assert_ne!(store.service(), "HyperMe");
-        assert!(store.is_read_only());
+    fn ac14_mains_keys_are_the_dev_copys_service_read_only() {
+        let keys = main_keys();
+        #[cfg(target_os = "macos")]
+        {
+            let keys = keys.expect("the dev copy's keys on a Mac");
+            assert_eq!(keys.service(), "HyperMe Dev");
+            assert!(keys.is_read_only());
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert!(keys.is_none());
     }
 
     /// AC-13, AC-14 through `cli`: a missing clip or a clip in the wrong format is "not run"
@@ -1195,14 +1356,14 @@ mod tests {
                 "--clip",
                 clip.to_str().unwrap(),
                 "--commit",
-                "0123abc",
+                COMMIT,
                 "--root",
                 dir.0.to_str().unwrap(),
             ];
             a.extend_from_slice(extra);
             a.into_iter().map(str::to_owned).collect()
         };
-        let keys = Keys::with(&["groq"]);
+        let keys = Keys::with(&["groq"]).dev();
         let ok = StandIn::default();
         let (code, words) = cli(
             &args(&["--only", "groq"]),
@@ -1215,11 +1376,28 @@ mod tests {
         .unwrap_err();
         assert_eq!(code, NOT_RUN);
         assert!(words.ends_with("result: not run"), "{words}");
-        let all = all_keys();
+        let all = all_keys().dev();
         let lines = cli(&args(&[]), &no_ci(), Some(&all), &ok, "2026-12-11")
             .await
             .unwrap();
         assert_eq!(lines.last().unwrap(), "result: passed");
+        assert_eq!(lines[0], "keys: stand-in, read-only");
+        // A misspelt flag is refused, never read as "no --only" (the whole catalogue).
+        let (code, _) = cli(&args(&["--onyl", "groq"]), &no_ci(), Some(&all), &ok, "d")
+            .await
+            .unwrap_err();
+        assert_eq!(code, 2);
+        // The commit names a file: only a full hash.
+        for bad in [
+            "0123abc",
+            "../../../x/0123456789abcdef0123456789abcde",
+            "g123456789abcdef0123456789abcdef01234567",
+        ] {
+            let mut a = args(&[]);
+            a[6] = bad.to_owned();
+            let (code, _) = cli(&a, &no_ci(), Some(&all), &ok, "d").await.unwrap_err();
+            assert_eq!(code, 2, "{bad}");
+        }
         // A results file that cannot be written fails the run (1): the root is a file.
         let blocked = dir.0.join("blocked");
         std::fs::write(&blocked, b"").unwrap();
@@ -1295,6 +1473,92 @@ mod tests {
         assert!(read_wav(&wav(1, 16_000, 16)).is_err());
         assert!(read_wav(&wav(1, SAMPLE_RATE, 8)).is_err());
         assert!(read_wav(b"not a wav").is_err());
+    }
+
+    /// AC-13: `scripts/provider-check.sh --run` refuses (3) when anything under `crates/` or
+    /// the workspace's Cargo files is changed or untracked, before making a clip or building;
+    /// a clean tree passes that step. Run on a scratch repository with only `git` and the
+    /// shell's own tools on the path, so nothing past the refusals can run.
+    #[cfg(unix)]
+    #[test]
+    fn ac13_the_script_refuses_uncommitted_changes_under_crates() {
+        use std::process::Command;
+        let dir = TempDir::new("script");
+        let repo = dir.0.join("repo");
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::create_dir_all(repo.join("scripts")).unwrap();
+        std::fs::create_dir_all(repo.join("crates/a")).unwrap();
+        std::fs::copy(
+            crate_dir.join("../../scripts/provider-check.sh"),
+            repo.join("scripts/provider-check.sh"),
+        )
+        .unwrap();
+        std::fs::write(repo.join("crates/a/lib.rs"), "// invented\n").unwrap();
+        std::fs::write(repo.join("README.md"), "invented\n").unwrap();
+        // A path with git and the few tools the script uses before its refusals, and no `say`.
+        let bin = dir.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for tool in ["git", "dirname", "mktemp", "rm"] {
+            let found = Command::new("sh")
+                .args(["-c", &format!("command -v {tool}")])
+                .output()
+                .unwrap();
+            let path = String::from_utf8(found.stdout).unwrap();
+            std::os::unix::fs::symlink(path.trim(), bin.join(tool)).unwrap();
+        }
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false", "-C"])
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "invented"]);
+        let script = || {
+            let out = Command::new("/bin/sh")
+                .arg(repo.join("scripts/provider-check.sh"))
+                .args(["--run", "--yes-cost", "1"])
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            )
+        };
+        // Clean: past the check, stopped at the next refusal (no `say` on this path).
+        let (code, words) = script();
+        assert_eq!(code, Some(3), "{words}");
+        assert!(
+            words.contains("needs macOS's say") && !words.contains("uncommitted"),
+            "{words}"
+        );
+        // A change outside crates/ does not count.
+        std::fs::write(repo.join("README.md"), "changed\n").unwrap();
+        assert!(!script().1.contains("uncommitted"));
+        // A tracked change under crates/.
+        std::fs::write(repo.join("crates/a/lib.rs"), "// changed\n").unwrap();
+        let (code, words) = script();
+        assert_eq!(code, Some(3));
+        assert!(
+            words.contains("uncommitted changes under crates/"),
+            "{words}"
+        );
+        git(&["checkout", "-q", "--", "crates"]);
+        assert!(!script().1.contains("uncommitted"));
+        // An untracked file under crates/, and a changed Cargo.lock.
+        std::fs::write(repo.join("crates/a/new.rs"), "// new\n").unwrap();
+        assert!(script().1.contains("uncommitted"));
+        std::fs::remove_file(repo.join("crates/a/new.rs")).unwrap();
+        std::fs::write(repo.join("Cargo.lock"), "# invented\n").unwrap();
+        assert!(script().1.contains("uncommitted"));
     }
 
     /// AC-16: `scripts/provider-files.txt` classifies every file under

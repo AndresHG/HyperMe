@@ -25,12 +25,13 @@ shift
 case "$mode" in
   --plan) example plan "$@" ;;
   --run)
-    command -v say >/dev/null 2>&1 || { echo "refused: --run needs macOS's say for the clip" >&2; exit 3; }
-    # The record names a commit, so the code that runs must be that commit's.
+    # The record names a commit, so the code that runs must be that commit's: no change,
+    # tracked or not, under crates/ or in the workspace's Cargo files.
     if [ -n "$(git -C "$root" status --porcelain -- crates Cargo.toml Cargo.lock)" ]; then
       echo "refused: uncommitted changes under crates/; commit them first" >&2
       exit 3
     fi
+    command -v say >/dev/null 2>&1 || { echo "refused: --run needs macOS's say for the clip" >&2; exit 3; }
     dir=$(mktemp -d)
     trap 'rm -rf "$dir"' EXIT
     # Invented words, 16-bit mono PCM at 24 kHz (the speech clients' rate).
