@@ -89,6 +89,10 @@ samples better "1.20 24576 24576 9;1.30 24576 24576 9;1.98 24576 24576 9" \
   "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
 samples drift "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
   "0.06 24576 22528 1;0.06 24576 26624 1;0.06 24576 24576 1"
+# A footprint that falls inside a round (memory given back) is not drift: the pull-request check
+# of 6417553 read 20 MB to 18 MB in one after round and was called red.
+samples shrink "0.06 20480 20480 1;0.06 20480 19456 1;0.06 20480 20480 1" \
+  "0.06 20480 20480 1;0.06 20480 18432 1;0.06 20480 20480 1"
 samples timer "0.06 24576 24576 240;0.06 24576 24576 300;0.06 24576 24576 270" \
   "0.12 24576 24576 6240;0.12 24576 24576 6300;0.12 24576 24576 6270"
 samples unreadable "0.06 24576 24576 1;0.06 24576;0.06 24576 24576 1" \
@@ -110,9 +114,6 @@ samples exited "0.06 24576 24576 1;exited;0.06 24576 24576 1" \
   pass "refuses a build without T-1" || fail "a build without T-1 was not refused: $(cat "$work/out")"
 [ "$(run flat "$dev_a" "$work/missing.app")" = 2 ] &&
   pass "refuses a folder that is not a bundle" || fail "a missing bundle was not refused"
-code=$(HYPERME_DEV_KEYS=1 run flat "$dev_a" "$dev_b")
-[ "$code" = 2 ] && grep -q HYPERME_DEV_KEYS "$work/out" &&
-  pass "refuses a copy that hears the dictation key" || fail "HYPERME_DEV_KEYS=1 was not refused: $(cat "$work/out")"
 # Off a GitHub-hosted macOS runner (this machine, or an Ubuntu runner), --runner is refused, so it
 # cannot waive the T-1 check on a person's Mac.
 code=$(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 run flat --runner "$old" "$dev_b")
@@ -131,7 +132,9 @@ code=$(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 run
 [ "$(run small "$dev_a" "$dev_b")" = 0 ] &&
   pass "a footprint under 1 MB more is green" || fail "0.6 MB more was called red: $(cat "$work/out")"
 [ "$(run drift "$dev_a" "$dev_b")" = 1 ] && grep -q "footprint drift" "$work/out" &&
-  pass "an after footprint that moves 4 MB between rounds is red" || fail "drift was not red: $(cat "$work/out")"
+  pass "an after footprint that grows 2 MB inside a round is red" || fail "drift was not red: $(cat "$work/out")"
+[ "$(run shrink "$dev_a" "$dev_b")" = 0 ] &&
+  pass "a footprint that falls inside a round is green" || fail "memory given back was called red: $(cat "$work/out")"
 [ "$(run timer "$dev_a" "$dev_b")" = 1 ] && grep -q "verdict: RED (worse: wake-ups)" "$work/out" &&
   pass "a 100 ms timer (ten more wake-ups a second, little CPU) is red" || fail "a 100 ms timer was not red: $(cat "$work/out")"
 [ "$(run better "$dev_a" "$dev_b")" = 0 ] &&

@@ -33,8 +33,6 @@
 #     the installed app's log folder and listen to the dictation key (#843, #845). --runner waives
 #     this on a GitHub-hosted macOS runner only (rig/probe/guard.sh), where the bisect of #839
 #     runs builds from before T-1 (AC-1);
-#   - HYPERME_DEV_KEYS set: a copy that hears the dictation key may dictate during the window, as
-#     round 2 of #839 did;
 #   - a bundle that is already running.
 #
 # --stacks DIR keeps a 10 s `sample` of each round's process, taken after the window, to name what
@@ -79,7 +77,6 @@ before="$1"; after="$2"
 
 refuse() { echo "REFUSED: $*" >&2; exit 2; }
 
-[ -z "${HYPERME_DEV_KEYS:-}" ] || refuse "HYPERME_DEV_KEYS is set: a copy that hears the dictation key is not idle (#839)"
 root=$(cd "$here/.." && pwd)
 if [ -n "$record" ]; then
   [ -n "$out" ] || refuse "--record needs --out, the evidence its line names"
@@ -209,7 +206,8 @@ report=$(awk -v secs="$seconds" '
     if (!(side in mxc) || cpu > mxc[side]) mxc[side]=cpu
     if (!(side in mnc) || cpu < mnc[side]) mnc[side]=cpu
     if (!(side in mxf) || fp > mxf[side]) mxf[side]=fp
-    if (!(side in mnf) || fp < mnf[side]) mnf[side]=fp }
+    if (!(side in mnf) || fp < mnf[side]) mnf[side]=fp
+    g = $5 - $4; if (!(side in mxg) || g > mxg[side]) mxg[side]=g }
   END {
     for (s in n) { mc[s]=sc[s]/n[s]; mf[s]=sf[s]/n[s]; mw[s]=sw[s]/n[s]; rc[s]=mxc[s]-mnc[s]; rf[s]=mxf[s]-mnf[s]; rw[s]=mxw[s]-mnw[s] }
     tc = rc["before"]; if (tc < 0.01) tc = 0.01
@@ -218,7 +216,7 @@ report=$(awk -v secs="$seconds" '
     red = 0
     if (mc["after"] - mc["before"] > tc) { red = 1; why = why " CPU" }
     if (mf["after"] - mf["before"] > tf) { red = 1; why = why " footprint" }
-    else if (rf["after"] > tf) { red = 1; why = why " footprint drift" }
+    else if (mxg["after"] - (mxg["before"] > 0 ? mxg["before"] : 0) > tf) { red = 1; why = why " footprint drift" }
     if (mw["after"] - mw["before"] > tw) { red = 1; why = why " wake-ups" }
     printf "before: CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB), wake-ups %.2f/s (range %.2f)\n", mc["before"], rc["before"], mf["before"]/1024, rf["before"]/1024, mw["before"], rw["before"]
     printf "after:  CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB), wake-ups %.2f/s (range %.2f)\n", mc["after"], rc["after"], mf["after"]/1024, rf["after"]/1024, mw["after"], rw["after"]

@@ -489,9 +489,9 @@ runs of `measure-idle.sh`. It runs two dev-app bundles in turns in one sitting (
 after, before, ...), three rounds a side by default, and reads processor time over the window
 rather than `ps`'s decaying average. It is red when the after build's CPU, end footprint or idle
 wake-ups are above the before build's by more than the before build's own range, with floors of
-0.01 point, 1 MB and 1 wake-up a second; or when the after build's footprint moves between its
-own rounds by more than that. It refuses any bundle that is not `org.hyperme.HyperMe.dev`, any
-build without T-1 (except on a hosted runner, `--runner`), and `HYPERME_DEV_KEYS`. Old builds are
+0.01 point, 1 MB and 1 wake-up a second; or when the after build's footprint grows inside one
+round by more than that. It refuses any bundle that is not `org.hyperme.HyperMe.dev`, any
+build without T-1 (except on a hosted runner, `--runner`), and a bundle already running. Old builds are
 compared only on a hosted runner: `idle-bisect.yml`, started by hand, or a push to a scratch
 branch `idle-bisect/...` before the file is on `master`. Each pull request that touches
 `app/src-tauri/src` or `crates/hyperme-platform` gets `idle-check.yml`, red on a worse head. It
