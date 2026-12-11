@@ -1,0 +1,5 @@
+# The nightly jobs the version gate's R-3 and the morning report read (test-system plan, T-12).
+# One per line: `<workflow file> <exact title of its tracking issue>`. A red newest run is
+# "reported" only while an open issue has that title (spec 671 AC-32's rule, for every nightly).
+# The live job (T-7) and the connector checks (T-3 PR 2) join this list when they are merged.
+app-start.yml Nightly app start is red

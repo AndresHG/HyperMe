@@ -1,0 +1,130 @@
+name: Mutants
+
+# Mutation testing of a pull request's diff (test-system plan, item T-12 AC-4 and AC-5):
+# cargo-mutants changes only the lines the pull request changed (`--in-diff`), runs the tests of
+# the crate each change is in, and lists every change no test noticed ("missed", a surviving
+# mutant). Started by hand with the pull request's number, on L changes and on M changes to the
+# engine, providers or storage (.claude/agents/verifier.md). Not a merge check: survivors are
+# answered in the pull request, by a new test or a reason.
+#
+# cargo-mutants (MIT, https://github.com/sourcefrog/cargo-mutants, release 27.1.0) is a tool the
+# job installs, not a dependency of the workspace. Its exit codes: 0 every mutant caught, 2
+# some missed, 3 some timed out; 1 usage, 4 the tests fail without any mutation, 5 and 6 the diff
+# does not match or cannot be read, 70 an internal error. 0, 2 and 3 are results, uploaded
+# and summed up; the rest fail this job, since then it measured nothing.
+#
+# Linux only; about 20 to 90 minutes a run (estimate in the plan; the first run measures it).
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  MUTANTS_VERSION: "27.1.0"
+  NEXTEST_VERSION: "0.9.152"
+
+jobs:
+  mutants:
+    name: Mutants of a pull request's diff (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      PR: ${{ inputs.pr }}
+    steps:
+      - name: Check the input
+        run: |
+          case "$PR" in ''|*[!0-9]*) echo "pr must be a pull request number, got '$PR'" >&2; exit 1 ;; esac
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ env.PR }}/head
+          fetch-depth: 0
+
+      - name: The pull request's diff against its base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub's own diff of the pull request (its base to its head), so a merged pull
+          # request, whose head is already in master, still has its diff.
+          gh pr diff "$PR" > "$RUNNER_TEMP/pr.diff"
+          head=$(gh pr view "$PR" --json headRefOid -q .headRefOid)
+          [ "$head" = "$(git rev-parse HEAD)" ] || { echo "checked out $(git rev-parse HEAD), not the head $head" >&2; exit 1; }
+          {
+            echo "Pull request #$PR at $head."
+            echo "Lines added in .rs files: $(awk '/^\+\+\+ /{rs = ($2 ~ /\.rs$/)} /^\+[^+]/{if (rs) n++} END{print n+0}' "$RUNNER_TEMP/pr.diff")"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install system headers (cpal, Tauri)
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev
+          libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The app's build script builds its pages with Vite (specs/257-ui-framework, R-2).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+      - name: Pages' packages
+        working-directory: app/web
+        run: npm ci --no-audit --no-fund
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@${{ env.MUTANTS_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }}
+
+      - name: Mutants of the diff
+        run: |
+          set +e
+          cargo mutants --no-shuffle -vV --test-tool nextest --in-diff "$RUNNER_TEMP/pr.diff"
+          code=$?
+          set -e
+          echo "cargo mutants exited $code"
+          case "$code" in
+            0|2|3) ;;
+            *) echo "cargo mutants measured nothing (exit $code)" >&2; exit "$code" ;;
+          esac
+
+      - name: Summary
+        if: always()
+        run: |
+          out=mutants.out
+          [ -d "$out" ] || { echo "No mutants.out: nothing was measured." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          count() { [ -f "$out/$1.txt" ] && grep -c . "$out/$1.txt" || echo 0; }
+          {
+            echo ""
+            echo "| Caught | Missed | Timeout | Unviable |"
+            echo "| --- | --- | --- | --- |"
+            echo "| $(count caught) | $(count missed) | $(count timeout) | $(count unviable) |"
+            if [ -s "$out/missed.txt" ]; then
+              echo ""
+              echo "Missed (each gets a new test or a reason in the pull request):"
+              echo '```'
+              cat "$out/missed.txt"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-pr-${{ env.PR }}
+          path: mutants.out
+          retention-days: 14
+          if-no-files-found: warn

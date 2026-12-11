@@ -134,6 +134,8 @@ mv "$work/green/stale.json" "$work/green/latest.json"
 out=$(check "$work/green") && code=0 || code=$?
 [ "$code" = 1 ] && pass "--check is red for a stale result" || fail "--check gave $code for a stale result: $out"
 case "$out" in *"older than 36 hours"*) pass "it says why" ;; *) fail "stale message: $out" ;; esac
+out=$(sh "$root/scripts/budget-nightly.sh" --check --tool "$tool" --out-dir "$work/green" --max-age-hours 60) && code=0 || code=$?
+[ "$code" = 0 ] && [ "$out" = green ] && pass "--max-age-hours 60 reads the 37-hour result as green (T-12 AC-3)" || fail "--max-age-hours 60: $code $out"
 
 # 4. No store: no data, not green.
 nightly "$work/none" "$work/missing.sqlite3" 2>/dev/null || fail "the nightly failed with no store"

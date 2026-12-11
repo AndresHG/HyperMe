@@ -513,6 +513,32 @@ follow PR 840's rule (immutable with no `-wal`, the `-shm` read-only while the a
 `-wal` without its `-shm` refused). A control the desktop tools cannot work (the native
 dropdowns of a connector's tools, issue 870) is "not run (cannot-drive)", never failed.
 
+**A release candidate goes through the version gate** (test-system plan T-12).
+`scripts/version-gate.sh --version <v> --steps <steps file> --commit <sha>` answers R-1 to R-6
+of the plan's section 1, one line each, and exits 1 on any red. It has no parser of test
+reports: every test verdict is `scripts/rig-ledger.sh`'s for that commit (one call, through a
+made-up spec of `[check]` tags, as `hands-on.sh` does), the steps file goes through
+`hands-on.sh plan`, and the budget nightly through `budget-nightly.sh --check` (asked with
+`--max-age-hours 60`, then 36). Only `[person: P1..P7]` steps stand without a green result; an
+`[m]` or `[mac]` step needs "passed" in the hands-on table of that commit and steps file. The
+sittings ledger's "The check added" holds exact test names in code spans and nothing else (R-2
+refuses prose). R-3's one rule: a nightly older than 36 hours is late, older than 60 hours red,
+and a red newest run is red unless the open issue titled as in `scripts/nightly-jobs.txt` exists.
+R-4 needs a passed provider check (`docs/results/*-provider-check.md`) at or after each
+provider file's last change since the last `v*` tag, and every file classified in
+`scripts/provider-files.txt`. Results that land after the commit go in
+`docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
+`scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word, the budget
+check and the open tracking issues: the coordinator's morning read.
+
+**Mutations in the diff.** `.github/workflows/mutants.yml`, started by hand with a pull
+request's number, runs cargo-mutants (MIT, 27.1.0, a tool the job installs) on that pull
+request's own diff on Linux and keeps the missed mutants; it is not a merge check. The verifier
+starts it on L changes and on M changes to the engine, providers or storage, and each survivor
+is killed by a test or answered in the pull request (`.claude/agents/verifier.md`). Chosen over
+writing our own: cargo-mutants is the maintained Rust tool (releases every few months, about
+1,400 stars); `mutagen` has had no change since 2023 and needs attributes in the code.
+
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
 
@@ -547,6 +573,13 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - A Chat question asked on the dev app before its first mail sync answered that it had no
   access to mail, with the account connected (first pass, 10 December 2026): a product
   question, not designed around.
+- The version gate's inputs are partly made up until their threads merge: the update test
+  (T-8), the idle comparison of a candidate (T-9 AC-5) and the rehearsal (T-10) write no
+  candidate line yet, so R-5 is red for every commit; the live job (T-7) and the connector
+  checks (T-3 PR 2) are not in `scripts/nightly-jobs.txt` yet; `app-start.yml` opens no tracking
+  issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
+  on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
+  `ci.yml`, whose one writer in this version is T-2.
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
