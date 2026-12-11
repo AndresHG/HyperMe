@@ -33,7 +33,12 @@ func point() -> CGPoint {
     return CGPoint(x: x, y: y)
 }
 
+// Every event carries no modifier: a source made from the HID system state lends an event the
+// combined modifier flags, and on a runner those can still hold Command after the app's own
+// posted ⌘V (issue 960: the Escape arrived as ⌘Esc, which no card takes). A person's bare key or
+// click has none.
 func post(_ event: CGEvent?) {
+    event?.flags = []
     event?.post(tap: .cghidEventTap)
     usleep(60_000)
 }
@@ -57,6 +62,7 @@ case "key":
             FileHandle.standardError.write("gesture: the Escape event could not be made\n".data(using: .utf8)!)
             exit(1)
         }
+        event.flags = []
         event.post(tap: at)
         usleep(60_000)
     }
