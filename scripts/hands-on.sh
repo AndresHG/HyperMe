@@ -74,6 +74,7 @@ VERDICTS = {"passed", "failed", "not-run", "interrupted"}
 REASONS = {"interrupted", "your-hyperme-open", "not-synced", "precondition", "paid-not-approved",
            "not-reached", "app-quit", "cannot-drive"}
 VERSION_RE = re.compile(r"^\d+(\.\d+){1,3}$")
+OUT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-hands-on-(\d+(\.\d+){1,3}|unknown)\.md$")
 # The dev app's stores a check may read, under its own data folder (never the installed app's).
 STORES = {"tasks": "hyperme.sqlite3", "history": os.path.join("history", "history.sqlite3")}
 QUERY_RE = re.compile(r"^SELECT COUNT\(\*\) FROM [A-Za-z_][A-Za-z0-9_]*( WHERE .+)?$")
@@ -725,7 +726,8 @@ def state(run, sid, phase):
                 if c["op"] == "+" and v is None and result == "ok":
                     result = "not-run:precondition"
     else:
-        base_row = newest_state(run, sid, "before")
+        # A +n base taken before an interrupt says nothing about this attempt.
+        base_row = newest_state(run, sid, "before", max(interrupts(run), default=0))
         base = dict(x.split("=") for x in base_row["counts"].split(",") if x) if base_row else {}
         for i, c in enumerate(b["checks"]):
             if c["phase"] != "after":
@@ -938,7 +940,8 @@ def mac_verdict(run, info, st, block, rec, after_interrupt):
     if rec["verdict"] == "not-run":
         return f"not run ({rec['reason'] if rec['reason'] != '-' else 'no reason'})", "—"
     t0 = since(run, rec)
-    if {"mail-synced", "installed-closed"} & set(block["needs"]) or [c for c in block["checks"] if c["phase"] == "before"]:
+    if ({"mail-synced", "installed-closed"} & set(block["needs"])
+            or [c for c in block["checks"] if c["phase"] == "before" or c["op"] == "+"]):
         bs = newest_state(run, st["id"], "before", t0)
         if bs is None:
             return "not run (no state before)", "—"
@@ -997,6 +1000,8 @@ def report(run, opts):
     if not VERSION_RE.match(info.get("version", "")):
         info["version"] = "unknown"
     out = opts.get("out") or os.path.join(REPO, "docs", "results", f"{date}-hands-on-{info.get('version', 'unknown')}.md")
+    if not OUT_RE.match(os.path.basename(out)):
+        die(f"the table's name is <date>-hands-on-<version>.md, not '{os.path.basename(out)}'")
     if inside(out, REPO) and not inside(out, os.path.join(REPO, "docs", "results")):
         die("the table goes under docs/results/ when it is in the repository")
     cands = opts.get("candidates") or os.path.join(REPO, "docs", "results", "candidates")
