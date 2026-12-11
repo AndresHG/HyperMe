@@ -36,6 +36,9 @@ while [ $# -gt 0 ]; do
     *) app="$1"; shift ;;
   esac
 done
+# A copy that hears the dictation key may dictate during the window, as round 2 of #839 did; since
+# T-1 a test copy listens to no key unless started with HYPERME_DEV_KEYS=1.
+[ -z "${HYPERME_DEV_KEYS:-}" ] || { echo "HYPERME_DEV_KEYS is set: a copy that hears the dictation key is not idle (#839)." >&2; exit 1; }
 [ -x "$app" ] || { echo "No app at $app: run 'cargo build --release -p hyperme-app --features custom-protocol' first." >&2; exit 1; }
 if pgrep -x hyperme >/dev/null; then
   echo "HyperMe is already running; quit it first so its WebKit processes can be told apart." >&2
