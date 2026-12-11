@@ -1,0 +1,40 @@
+name: Idle check
+
+# T-9 AC-4 (docs/plans/2026-12-10-test-system.md): each pull request that touches the app or the
+# platform crate is compared at idle with its base on a clean hosted Mac (idle-compare.yml), and
+# is red when its build idles worse than the base beyond the base's own spread: CPU, footprint,
+# or wake-ups a second. Kept because three rounds of one build on the runner spread by under
+# 0.1% CPU (docs/results/2026-12-11-idle-bisect-839.md). In a file of its own: ci.yml has one
+# writer in the test-system version (T-2). What a clean runner cannot show: idle with an account
+# connected or saved jobs, and the owner's hardware; that is the candidate check on his Mac
+# (AC-5, scripts/idle-compare.sh).
+
+on:
+  pull_request:
+    paths:
+      - app/src-tauri/src/**
+      - crates/hyperme-platform/**
+      - .github/workflows/idle-check.yml
+      - .github/workflows/idle-compare.yml
+      - scripts/idle-compare.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces the running comparison: only the head's verdict counts.
+concurrency:
+  group: idle-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: Idle against the base
+    uses: ./.github/workflows/idle-compare.yml
+    with:
+      base: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+      point: ${{ github.event.pull_request.head.sha || github.sha }}
+      label: pull-request
+      seconds: "180"
+      rounds: "3"
+      red_fails: true

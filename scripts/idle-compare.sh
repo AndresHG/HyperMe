@@ -5,7 +5,9 @@
 #   scripts/idle-compare.sh [--seconds N] [--rounds R] [--settle S] [--stacks DIR] [--out FILE]
 #                           [--runner] BEFORE.app AFTER.app
 #
-# Each round starts one bundle's binary from this shell with no window (no walkthrough), waits
+# Before the first round each bundle is started once and stopped, unmeasured: the first start of a
+# fresh build on a clean machine idles higher (the runner's first rounds, docs/results). Each
+# round starts one bundle's binary from this shell with no window (no walkthrough), waits
 # --settle seconds (default 30), then reads the main process's processor time, footprint and idle
 # wake-ups, waits --seconds (default 600), reads them again and stops the process it started, by
 # its pid. Rounds alternate before, after, after, before, ... so a drift of the machine falls on
@@ -17,7 +19,10 @@
 # before build's by more than the before build's measured spread (its largest round minus its
 # smallest), with a floor of 0.01 percentage point of CPU and 1 MB of footprint; or when the after
 # build's own end footprint moves between rounds by more than that (#839: 7 MB between two runs
-# of one binary). The after build's noise never widens what is allowed. Exit 0 is green;
+# of one binary); or when its idle wake-ups per second are above the before build's by more than
+# the before build's range, with a floor of 1 a second (a timer that wakes the app every 100 ms
+# costs little CPU but ten wake-ups a second). The after build's noise never widens what is
+# allowed. Exit 0 is green;
 # exit 2 is a refusal or a round that measured nothing (a copy that exited early), never green.
 #
 # What it refuses (exit 2), before starting anything:
@@ -130,6 +135,16 @@ round() { # SIDE BUNDLE N
 
 results=$(mktemp)
 trap 'rm -f "$results"' EXIT
+if [ -z "${HM_IDLE_SAMPLER:-}" ]; then
+  for b in "$before" "$after"; do
+    echo "Warm-up start of $b, not measured…" >&2
+    exe="$b/Contents/MacOS/hyperme"
+    HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+    warm=$!
+    sleep "$settle"
+    stop "$warm"
+  done
+fi
 i=1
 while [ $i -le "$rounds" ]; do
   if [ $((i % 2)) = 1 ]; then order="before after"; else order="after before"; fi
@@ -148,22 +163,26 @@ done
 report=$(awk -v secs="$seconds" '
   { side=$1; cpu=$3 / secs * 100; fp=$5; wk=$6 / secs
     printf "| %s | %d | %.3f%% | %.1f MB | %.1f MB | %.2f |\n", side, $2, cpu, $4/1024, fp/1024, wk > "/dev/stderr"
-    n[side]++; sc[side]+=cpu; sf[side]+=fp
+    n[side]++; sc[side]+=cpu; sf[side]+=fp; sw[side]+=wk
+    if (!(side in mxw) || wk > mxw[side]) mxw[side]=wk
+    if (!(side in mnw) || wk < mnw[side]) mnw[side]=wk
     if (!(side in mxc) || cpu > mxc[side]) mxc[side]=cpu
     if (!(side in mnc) || cpu < mnc[side]) mnc[side]=cpu
     if (!(side in mxf) || fp > mxf[side]) mxf[side]=fp
     if (!(side in mnf) || fp < mnf[side]) mnf[side]=fp }
   END {
-    for (s in n) { mc[s]=sc[s]/n[s]; mf[s]=sf[s]/n[s]; rc[s]=mxc[s]-mnc[s]; rf[s]=mxf[s]-mnf[s] }
+    for (s in n) { mc[s]=sc[s]/n[s]; mf[s]=sf[s]/n[s]; mw[s]=sw[s]/n[s]; rc[s]=mxc[s]-mnc[s]; rf[s]=mxf[s]-mnf[s]; rw[s]=mxw[s]-mnw[s] }
     tc = rc["before"]; if (tc < 0.01) tc = 0.01
     tf = rf["before"]; if (tf < 1024) tf = 1024
+    tw = rw["before"]; if (tw < 1) tw = 1
     red = 0
     if (mc["after"] - mc["before"] > tc) { red = 1; why = why " CPU" }
     if (mf["after"] - mf["before"] > tf) { red = 1; why = why " footprint" }
     else if (rf["after"] > tf) { red = 1; why = why " footprint drift" }
-    printf "before: CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB)\n", mc["before"], rc["before"], mf["before"]/1024, rf["before"]/1024
-    printf "after:  CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB)\n", mc["after"], rc["after"], mf["after"]/1024, rf["after"]/1024
-    printf "allowed: CPU +%.3f, footprint +%.1f MB\n", tc, tf/1024
+    if (mw["after"] - mw["before"] > tw) { red = 1; why = why " wake-ups" }
+    printf "before: CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB), wake-ups %.2f/s (range %.2f)\n", mc["before"], rc["before"], mf["before"]/1024, rf["before"]/1024, mw["before"], rw["before"]
+    printf "after:  CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB), wake-ups %.2f/s (range %.2f)\n", mc["after"], rc["after"], mf["after"]/1024, rf["after"]/1024, mw["after"], rw["after"]
+    printf "allowed: CPU +%.3f, footprint +%.1f MB, wake-ups +%.2f/s\n", tc, tf/1024, tw
     if (red) printf "verdict: RED (worse:%s)\n", why; else print "verdict: GREEN"
   }' "$results" 2>"$results.rows")
 rows=$(cat "$results.rows"); rm -f "$results.rows"

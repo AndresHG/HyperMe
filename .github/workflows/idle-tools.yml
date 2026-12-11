@@ -14,6 +14,7 @@ on:
       - rig/probe/guard.sh
       - .github/workflows/idle-tools.yml
       - .github/workflows/idle-bisect.yml
+      - .github/workflows/idle-compare.yml
   workflow_dispatch:
 
 permissions:

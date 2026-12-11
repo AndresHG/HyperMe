@@ -83,6 +83,8 @@ samples better "1.20 24576 24576 9;1.30 24576 24576 9;1.98 24576 24576 9" \
   "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
 samples drift "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
   "0.06 24576 22528 1;0.06 24576 26624 1;0.06 24576 24576 1"
+samples timer "0.06 24576 24576 240;0.06 24576 24576 300;0.06 24576 24576 270" \
+  "0.12 24576 24576 6240;0.12 24576 24576 6300;0.12 24576 24576 6270"
 samples exited "0.06 24576 24576 1;exited;0.06 24576 24576 1" \
   "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
 
@@ -117,6 +119,8 @@ code=$(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 run
   pass "a footprint under 1 MB more is green" || fail "0.6 MB more was called red: $(cat "$work/out")"
 [ "$(run drift "$dev_a" "$dev_b")" = 1 ] && grep -q "footprint drift" "$work/out" &&
   pass "an after footprint that moves 4 MB between rounds is red" || fail "drift was not red: $(cat "$work/out")"
+[ "$(run timer "$dev_a" "$dev_b")" = 1 ] && grep -q "verdict: RED (worse: wake-ups)" "$work/out" &&
+  pass "a 100 ms timer (ten more wake-ups a second, little CPU) is red" || fail "a 100 ms timer was not red: $(cat "$work/out")"
 [ "$(run better "$dev_a" "$dev_b")" = 0 ] &&
   pass "a build that got better is green" || fail "an improvement was called red"
 [ "$(run exited "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED" "$work/out" && ! grep -q "verdict:" "$work/out" &&
