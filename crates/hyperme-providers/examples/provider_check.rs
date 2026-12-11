@@ -345,6 +345,8 @@ struct Run<'a> {
     commit: String,
     root: PathBuf,
     date: String,
+    /// Where a line goes as it happens, before the results: `main` writes it to stderr.
+    notice: &'a dyn Fn(&str),
 }
 
 /// AC-13, AC-14: refuses in CI or below the estimate, then runs each planned check with keys
@@ -378,11 +380,16 @@ async fn run(
     if ask.pcm.is_empty() {
         return Err("refused: the clip has no audio".to_owned());
     }
-    let keys = keys.store();
     let texts = texts();
     if texts.len() != 2 {
         return Err("refused: the invented set has no English and Spanish text".to_owned());
     }
+    // The first key read may wait on a macOS dialog; without this line it looks like a hang.
+    (ask.notice)(&format!(
+        "reading keys from {} (read-only); macOS may ask to allow access: answer its dialog",
+        keys.service()
+    ));
+    let keys = keys.store();
     let mut ran = Vec::new();
     for p in planned {
         if !any::key_ready(config, &p.provider, keys) {
@@ -661,6 +668,7 @@ async fn cli(
                 commit: (*commit).to_owned(),
                 root: PathBuf::from(root),
                 date: date.to_owned(),
+                notice: &|line: &str| eprintln!("{line}"),
             };
             let ran = run(&config, keys, calls, env, &ask)
                 .await
@@ -857,6 +865,7 @@ mod tests {
             commit: "0123abc".to_owned(),
             root: root.to_owned(),
             date: "2026-12-11".to_owned(),
+            notice: &|_: &str| {},
         }
     }
 
@@ -1052,6 +1061,51 @@ mod tests {
         assert_eq!(ran.len(), 1);
         assert_eq!(ran[0].result, Outcome::Passed);
         assert_eq!(stand_in.seen(), ["cleanup groq", "cleanup groq"]);
+    }
+
+    /// A run says where it reads keys, and that macOS may ask, before its first key read: a
+    /// dialog waiting on the owner must not look like a hang (the first live run, after #904).
+    #[tokio::test]
+    async fn ac14_the_run_says_it_reads_keys_before_the_first_read() {
+        use std::sync::{Arc, Mutex};
+        struct Logged(Arc<Mutex<Vec<String>>>);
+        impl SecretStore for Logged {
+            fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
+                self.0.lock().unwrap().push(format!("read {account}"));
+                Ok(None)
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), SecretError> {
+                panic!()
+            }
+            fn delete(&self, _: &str) -> Result<(), SecretError> {
+                panic!()
+            }
+        }
+        let dir = TempDir::new("notice");
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let keys = DevKeys::stand_in(Logged(log.clone()));
+        let into = log.clone();
+        let notice = move |line: &str| into.lock().unwrap().push(line.to_owned());
+        let mut asked = ask(&["groq"], 100.0, &PCM, &dir.0);
+        asked.notice = &notice;
+        run(
+            &Config::default(),
+            &keys,
+            &StandIn::default(),
+            &no_ci(),
+            &asked,
+        )
+        .await
+        .unwrap();
+        let log = log.lock().unwrap().clone();
+        assert_eq!(
+            log[0],
+            "reading keys from stand-in (read-only); macOS may ask to allow access: answer its dialog"
+        );
+        assert!(
+            log.len() > 1 && log[1..].iter().all(|l| l.starts_with("read ")),
+            "{log:?}"
+        );
     }
 
     /// AC-13: each provider's pass or fail: a failed call or an empty answer fails, a provider
