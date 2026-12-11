@@ -296,7 +296,10 @@ fn ports_in(config: &Path) -> Option<(u16, u16)> {
             || endpoint.starts_with("http://127.0.0.1:")
             || endpoint.starts_with("ws://127.0.0.1:")
     };
+    // No fallback either: a fallback is another provider, reached when the stand-in fails.
     let chosen = config.speech.provider == SPEECH
+        && config.speech.fallback.is_none()
+        && config.cleanup.fallback.is_none()
         && loopback(&config.speech.endpoint)
         && config.cleanup.provider == CLEANUP
         && loopback(&config.cleanup.endpoint)
@@ -309,7 +312,9 @@ fn ports_in(config: &Path) -> Option<(u16, u16)> {
     }
     let port = |name: &str| -> Option<u16> {
         let endpoint = &config.provider(name)?.endpoint;
-        let after = endpoint.split("127.0.0.1:").nth(1)?;
+        let after = endpoint
+            .strip_prefix("ws://127.0.0.1:")
+            .or_else(|| endpoint.strip_prefix("http://127.0.0.1:"))?;
         after.split('/').next()?.parse().ok()
     };
     Some((port(SPEECH)?, port(CLEANUP)?))
