@@ -445,7 +445,8 @@ end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, beh
 granted by `app/src-tauri/rig/tauri.rig.json` passed as `TAURI_CONFIG`) and runs
 `scripts/rig-e2e.sh` on every pull request that touches the app: Home opens as one window and
 closes, twice; a setting changed in the page reaches the scenario's `config.toml`; a question
-typed after the name reaches Chat without it (M-9); a scripted dictation reaches History. curl over
+typed after the name reaches Chat without it (M-9); a scripted dictation reaches History;
+Restart in Settings quits the test copy (M-14). The driver is registered only under a scenario. curl over
 the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
 8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 

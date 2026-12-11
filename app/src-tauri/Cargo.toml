@@ -30,8 +30,9 @@ gate391 = ["hyperme-platform/gate391"]
 # stand-ins, scripted key presses. A test build only, never a release (AC-6, release_build.rs).
 # The stand-ins use crates already in the tree (tokio-tungstenite and futures-util through the
 # providers, toml through the core). Slice 7 adds the end-to-end driver's two plugins
-# (WebdriverIO's embedded WebDriver server), registered only in a rig build (main.rs) and granted
-# only by rig/tauri.rig.json, passed as TAURI_CONFIG to that build alone.
+# (WebdriverIO's embedded WebDriver server), registered only in a rig build under an accepted
+# scenario (main.rs, `rig::driver_on`); their page permissions come from rig/tauri.rig.json,
+# passed as TAURI_CONFIG to the e2e build alone.
 rig = [
     "hyperme-platform/rig",
     "dep:tauri-plugin-wdio",

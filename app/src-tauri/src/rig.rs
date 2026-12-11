@@ -119,6 +119,13 @@ pub fn scenario() -> Option<&'static Scenario> {
     SCENARIO.get()
 }
 
+/// Whether the end-to-end driver's plugins are registered (slice 7): only under a scenario
+/// [`begin`] accepted, which it accepts only on a hosted runner. Their WebDriver server runs any
+/// script in any page, so a rig build without a scenario must not have it (review of PR 934).
+pub fn driver_on() -> bool {
+    scenario().is_some()
+}
+
 /// Whether `var` and `user` are a GitHub-hosted macOS runner's (AC-27): `GITHUB_ACTIONS=true`,
 /// `RUNNER_ENVIRONMENT=github-hosted`, as the spec says; and, as `rig/probe/guard.sh` checks, a
 /// macOS runner image and the login user `runner`, read from the system rather than the
@@ -887,5 +894,27 @@ hold_ms = 1600
                 "a shipped capability grants the driver"
             );
         }
+    }
+
+    /// Slice 7 (review 1 of PR 934): the driver is registered only under an accepted scenario,
+    /// and main.rs registers it nowhere else.
+    #[test]
+    fn the_driver_needs_a_scenario() {
+        assert!(!driver_on());
+        let home = Home::new("driver");
+        let _forced = forced::scenario(scenario_in(home.0.join("data"), home.0.join("logs")));
+        assert!(driver_on());
+        let main = include_str!("main.rs");
+        assert_eq!(main.matches("tauri_plugin_wdio::init()").count(), 1);
+        assert_eq!(
+            main.matches("tauri_plugin_wdio_webdriver::init()").count(),
+            1
+        );
+        let guarded = main.split("if rig::driver_on() {").nth(1).unwrap_or("");
+        let block = guarded.split("} else {").next().unwrap_or("");
+        assert!(
+            block.contains("tauri_plugin_wdio::init()")
+                && block.contains("tauri_plugin_wdio_webdriver::init()")
+        );
     }
 }

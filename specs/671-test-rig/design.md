@@ -639,20 +639,29 @@ Where the build differs from the plan above, and why:
   W3C `execute/sync` call reaches each page without it. Its report is TAP with `# e2e` as its
   first line, so the ledger names its tests `e2e::home_opens_once` and so on, as section 10's
   table asks.
+- **The driver runs only under a scenario.** `tauri-plugin-wdio-webdriver` starts its server in
+  its own setup and needs no capability for `execute/sync`, so a capability is not the boundary:
+  `main.rs` registers the two plugins only when `rig::driver_on()`, that is, once `head` has
+  accepted a scenario, which it does only on a hosted runner. A rig build started without one
+  is a test copy with no driver (`rig::tests::the_driver_needs_a_scenario`; review 1 of PR 934).
 - **The capability** is `app/src-tauri/rig/tauri.rig.json`, the probe's file, passed as
-  `TAURI_CONFIG` to the e2e build only. A capability list there replaces the one built from
+  `TAURI_CONFIG` to the e2e build only. The suite needs none of `wdio:*` today; the file stays
+  because it is the configuration the probe proved; a build without it has not been tried. A capability list there replaces the one built from
   `capabilities/`, so it names every file there; `rig::tests::the_rig_config_keeps_every_capability`
   holds that, and that no shipped capability grants the driver.
 - **How the suite acts:** it calls the app's own Tauri commands from the pill's page
   (`sheet_review` to open Home or History, `sheet_ask` for the box, `sheet_pop_out` for a Chat
-  thread), `window.openSettings`, and a `change` event on Privacy's "Keep for" select. Home is
-  closed with the W3C close-window call; if that leaves it open, from its page with `destroy()`
-  (Home's own Discard path), and the report says so.
-- **Beyond AC-28**, one test for step M-9 of `docs/results/0-3-1-hands-on-steps.md`:
-  `e2e::a_typed_question_reaches_chat` ("Hyper, what is a leap year?" typed reaches a Chat thread
-  without the name). The other `[mac]` steps that passed by hand on 11 December are not proven
-  here: M-1 is the menu-bar menu, native, out of the driver's reach; M-14 (Restart) is in that
-  menu too; M-3 needs a connected mail account with a tool turned off; M-7, M-8 and M-10 need the
+  thread), `window.openSettings`, a `change` event on Privacy's selects, and `click()` on the
+  Settings banner's Restart button. Home is closed with the W3C close-window call, which runs the
+  window's own close; `home_opens_once` fails if that leaves it open. It sends its two opens at
+  once and counts every window against the count before Home, so a second window under any label
+  is seen. The scripted press comes at 20 s, before any window is opened.
+- **Beyond AC-28**, two tests for steps of `docs/results/0-3-1-hands-on-steps.md`:
+  `e2e::a_typed_question_reaches_chat` (M-9: "Hyper, what is a leap year?" typed reaches a Chat
+  thread without the name) and `e2e::restart_quits_a_test_copy` (M-14: Settings' "Restart
+  HyperMe" quits a test copy, which does not start again). The other `[mac]` steps that passed by
+  hand on 11 December are not proven here: M-1 is the menu-bar menu, native, out of the driver's
+  reach; M-3 needs a connected mail account with a tool turned off; M-7, M-8 and M-10 need the
   Commands model to answer with tool calls, and the cleanup stand-in answers text only.
 - **Never in a release:** `release_build::no_rig_in_a_release` also fails when
   `tauri-plugin-wdio` is among the crates of a release build, and `scripts/release-symbols.sh`

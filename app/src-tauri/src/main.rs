@@ -238,12 +238,17 @@ fn main() {
             });
         })
         .invoke_handler(specta.invoke_handler());
-    // Spec 671, slice 7: the end-to-end driver, in a rig build only. Its permissions are granted
-    // only by rig/tauri.rig.json, passed as TAURI_CONFIG to that build.
+    // Spec 671, slice 7: the end-to-end driver, in a rig build only, and only once `head` has
+    // accepted a scenario (so only on a hosted runner): its WebDriver server listens on loopback
+    // from setup on, and a rig build started without a scenario is a test copy like any other.
     #[cfg(all(target_os = "macos", feature = "rig"))]
-    let builder = builder
-        .plugin(tauri_plugin_wdio::init())
-        .plugin(tauri_plugin_wdio_webdriver::init());
+    let builder = if rig::driver_on() {
+        builder
+            .plugin(tauri_plugin_wdio::init())
+            .plugin(tauri_plugin_wdio_webdriver::init())
+    } else {
+        builder
+    };
     let app = builder
         .setup(move |app| {
             #[cfg(target_os = "macos")]

@@ -109,7 +109,8 @@ jobs:
           done
           for t in a_scenario_needs_a_hosted_runner a_real_folder_is_refused a_scenario_is_sealed \
             a_scenario_reads_as_documented the_stand_ins_answer_through_the_real_clients \
-            a_restart_finds_the_stand_ins_ports the_rig_config_keeps_every_capability; do
+            a_restart_finds_the_stand_ins_ports the_rig_config_keeps_every_capability \
+            the_driver_needs_a_scenario; do
             grep -q "^test rig::tests::$t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
               || { echo "::error::rig::tests::$t did not run and pass"; missing=1; }
           done
