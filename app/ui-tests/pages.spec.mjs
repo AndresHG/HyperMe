@@ -975,12 +975,18 @@ test('history-correct-failed', async ({ page }) => {
 test('history-correct-once', async ({ page }) => {
   await page.addInitScript(() => {
     window.__mockOverrides = {
-      home_correct: ({ text }) => new Promise((done) => setTimeout(() => done({ outcome: 'saved', text, changed: true }), 300)),
+      // The save answers only when the test lets it, so the second press always lands while the
+      // first save runs, however slow the machine (#912: a 300 ms timer raced it on a runner).
+      home_correct: ({ text }) => new Promise((done) => {
+        window.__finishSave = () => done({ outcome: 'saved', text, changed: true });
+      }),
     };
   });
   const editor = await startCorrect(page);
   await editor.press('Meta+Enter');
+  await expect(editor).toBeVisible();
   await editor.press('Meta+Enter');
+  await page.evaluate(() => window.__finishSave());
   await expect(page.locator('#details')).toHaveCount(0);
   expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
 });
@@ -1120,6 +1126,11 @@ test('history-details', async ({ page }) => {
   const sheet = page.locator('#details');
   await expect(sheet).toBeVisible();
   await expect(sheet.locator('.stages')).toBeVisible();
+  // Where the focus is when the sheet opens is not fixed (it may stay on the row behind, or a
+  // timer of Sheet.svelte may move it to the first control, #662): the image would show the ring
+  // only now and then, and the runner compares at 0 pixels (spec 671 slice 4). The image puts it on
+  // the sheet's first control, as Sheet.svelte does when focus falls to the page.
+  await sheet.locator('button').first().focus();
   await expect(page).toHaveScreenshot('history-details.png');
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
   expect(await edgeProblems(page)).toEqual([]);
@@ -1849,8 +1860,8 @@ test('home-chat-list-enter-waits-for-search', async ({ page }) => {
   await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
   await page.locator('#chat .landing .all').click();
   await page.locator('#chat-search input').pressSequentially('piano');
-  // The search is sent and has not answered.
-  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(0);
+  // The search of the whole word is sent and has not answered.
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').at(-1)?.args?.query)).toBe('piano');
   await page.keyboard.press('Enter');
   await page.evaluate(() => window.__answerSearch());
   await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
@@ -1858,7 +1869,9 @@ test('home-chat-list-enter-waits-for-search', async ({ page }) => {
   await page.keyboard.press('Meta+n');
   await page.locator('#chat-list-button').click();
   await page.locator('#chat-search input').pressSequentially('garden');
-  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(1);
+  // Each key sends a search and only the newest one's answer is shown: wait for the search of the
+  // whole word, or the answer goes to an older one and is dropped (it timed out on a slower Mac).
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').at(-1)?.args?.query)).toBe('garden');
   await page.evaluate(() => window.__answerSearch());
   await expect(page.locator('#chat [role="listbox"] [role="option"]')).toHaveCount(1);
   await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
