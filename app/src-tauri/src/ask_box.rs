@@ -153,23 +153,81 @@ pub async fn sheet_ask(
     thread: Option<i64>,
     text: String,
 ) -> Result<SheetAsked, String> {
+    sheet_ask_in(&app, &app, thread, &text).await
+}
+
+/// What [`sheet_ask`] does in the app besides the router: the day card, a command's card, a
+/// question in Chat. Behind a trait so a test drives `sheet_ask`'s own wiring (verifier of
+/// PR 913: three mutations of it passed every test).
+pub(crate) trait BoxApp {
+    /// Its ↵ was typed into the box, not the app in front: a card's keys start held
+    /// (`hyperme_platform::card_keys::forget_typing`, review of PR 461).
+    fn forget_typing(&self);
+    /// Shows the day card in the sheet's place and keeps it in Chat (spec 271, R-6).
+    async fn answer_day(&self, words: &str) -> Result<(), String>;
+    /// A command's card takes the sheet's place (R-53).
+    fn command(
+        &self,
+        step: Box<crate::voice_commands::Step>,
+        card: Option<crate::pill::CommandView>,
+    );
+    /// Asks `words` in Chat, continuing `thread` when given.
+    async fn chat(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String>;
+}
+
+impl BoxApp for AppHandle {
+    fn forget_typing(&self) {
+        hyperme_platform::card_keys::forget_typing();
+    }
+    async fn answer_day(&self, words: &str) -> Result<(), String> {
+        crate::chats::answer_day(self, words, None)
+            .await
+            .map(|_| ())
+    }
+    fn command(
+        &self,
+        step: Box<crate::voice_commands::Step>,
+        card: Option<crate::pill::CommandView>,
+    ) {
+        crate::runtime::command_from_box(self, *step, card);
+    }
+    async fn chat(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String> {
+        crate::chats::ask(self, thread, words)
+            .await
+            .map(|thread| SheetAsked::Thread { thread })
+    }
+}
+
+/// [`sheet_ask`] with the router reached through `host` and the app through `app`: a day
+/// question (by `host`'s config) gets the day card, anything else goes [`box_ask`]'s way.
+async fn sheet_ask_in<H: crate::voice_commands::CommandHost, A: BoxApp>(
+    host: &H,
+    app: &A,
+    thread: Option<i64>,
+    text: &str,
+) -> Result<SheetAsked, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("Type a question or a command".to_owned());
     }
-    let rows = crate::runtime::config(&app)
+    let rows = host
+        .config()
         .ok()
         .map(|config| hyperme_core::commands::day::DayRows::new(&config.commands.day));
     box_ask(
-        &app,
+        host,
         text,
         |words| {
             rows.as_ref()
                 .is_some_and(|rows| day_answer_for(rows, words))
         },
-        async |words: String| day_in_box(&app, &words).await,
-        |step, card| crate::runtime::command_from_box(&app, *step, card),
-        async |words: String| to_chat(&app, thread, &words).await,
+        async |words: String| {
+            // The day card takes the sheet's place, as a command's card does.
+            app.forget_typing();
+            app.answer_day(&words).await.map(|()| SheetAsked::Card)
+        },
+        |step, card| app.command(step, card),
+        async |words: String| app.chat(thread, &words).await,
     )
     .await
 }
@@ -181,16 +239,6 @@ pub async fn sheet_ask(
 /// follow-up's words ("and tomorrow?" is not one).
 fn day_answer_for(rows: &hyperme_core::commands::day::DayRows, words: &str) -> bool {
     rows.is_day_question(words)
-}
-
-/// The day answer for a question typed in the box: the day card takes the sheet's place, as a
-/// command's card does, and the thread in Chat keeps it (spec 271, R-6).
-async fn day_in_box(app: &AppHandle, words: &str) -> Result<SheetAsked, String> {
-    // Its ↵ was typed into the box, not the app in front (as `runtime::command_from_box`).
-    hyperme_platform::card_keys::forget_typing();
-    crate::chats::answer_day(app, words, None)
-        .await
-        .map(|_| SheetAsked::Card)
 }
 
 /// [`sheet_ask`]'s way for `text`, the router reached through `host` (verifier of PR 872: a test
@@ -228,13 +276,6 @@ fn card_of(
         Typed::Card(step, card) => Some((step, card)),
         Typed::Chat | Typed::Failed(_) => None,
     }
-}
-
-/// Asks `text` in Chat, continuing `thread` when given.
-async fn to_chat(app: &AppHandle, thread: Option<i64>, text: &str) -> Result<SheetAsked, String> {
-    crate::chats::ask(app, thread, text)
-        .await
-        .map(|thread| SheetAsked::Thread { thread })
 }
 
 /// Where typed text goes (#617): to `command` with the words after the name when it starts with
@@ -642,6 +683,80 @@ mod tests {
         assert_eq!(
             sent_with_day("remind me what's on today").await,
             [Went::Chat("remind me what's on today".to_owned())]
+        );
+    }
+
+    /// The app behind the box in a test: what `sheet_ask` did, in order.
+    #[derive(Default)]
+    struct FakeApp(Mutex<Vec<String>>);
+
+    impl BoxApp for FakeApp {
+        fn forget_typing(&self) {
+            self.0.lock().unwrap().push("forget typing".to_owned());
+        }
+        async fn answer_day(&self, words: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(format!("day: {words}"));
+            Ok(())
+        }
+        fn command(
+            &self,
+            _step: Box<crate::voice_commands::Step>,
+            card: Option<crate::pill::CommandView>,
+        ) {
+            let title = card.map(|c| c.title).unwrap_or_default();
+            self.0.lock().unwrap().push(format!("card: {title}"));
+        }
+        async fn chat(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("chat {thread:?}: {words}"));
+            Ok(SheetAsked::Thread { thread: 1 })
+        }
+    }
+
+    /// Issue 902, AC-1, through `sheet_ask`'s own wiring (verifier of PR 913): with the day
+    /// rows of the host's config, a typed day question, whatever thread the Chat tab shows,
+    /// lets the card keys forget the typing and then shows the day card, and neither the router
+    /// nor Chat is asked; other words still go to Chat with the thread, or to the router.
+    #[tokio::test]
+    async fn issue902_sheet_ask_wires_the_day_answer() {
+        use crate::voice_commands::{no_commands_model, stand_in};
+        let host = stand_in::Host::new(Err(no_commands_model(
+            hyperme_core::traits::ErrorKind::Auth,
+        )));
+        let asked = async |thread: Option<i64>, text: &str| {
+            let app = FakeApp::default();
+            let asked = sheet_ask_in(&host, &app, thread, text).await;
+            (asked, app.0.into_inner().unwrap())
+        };
+        for thread in [None, Some(3)] {
+            assert_eq!(
+                asked(thread, "  Hyper, what's on today?  ").await,
+                (
+                    Ok(SheetAsked::Card),
+                    vec![
+                        "forget typing".to_owned(),
+                        "day: what's on today?".to_owned()
+                    ]
+                ),
+                "{thread:?}"
+            );
+        }
+        assert_eq!(
+            asked(Some(3), "what is due today?").await,
+            (
+                Ok(SheetAsked::Thread { thread: 1 }),
+                vec!["chat Some(3): what is due today?".to_owned()]
+            )
+        );
+        // Action words with no key for commands: the router's card, never the day answer.
+        let (result, did) = asked(None, "Hyper, add buy oat milk to my list").await;
+        assert_eq!(result, Ok(SheetAsked::Card));
+        assert_eq!(did, ["card: Commands have no key"]);
+        assert_eq!(
+            asked(None, "   ").await,
+            (Err("Type a question or a command".to_owned()), Vec::new())
         );
     }
 }
