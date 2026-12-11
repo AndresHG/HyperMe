@@ -42,9 +42,9 @@ Numbers and steps only: every subject, body and phrase below is invented.
 | --- | --- |
 | MACHINE, on "HyperMe Dev" | 7 (4 with model calls) |
 | Setup of "HyperMe Dev" | done on 11 December 2026 on this signing identity (S-1 to S-10); not steps of this pass |
-| OWNER: his pass | 37: 34 person steps (O-1 to O-5, O-7 to O-23, O-28 to O-30, O-38, O-44, and M-2, M-4, M-5, M-6, M-11, M-12, M-13) and 3 `[m]` steps a script runs (O-40, O-41, O-45) |
+| OWNER: his pass | 34 person steps: O-1 to O-5, O-7 to O-23, O-28 to O-30, O-38, O-44, and M-2, M-4, M-5, M-6, M-11, M-12, M-13 |
 | Paid runs, each on his yes | 2 runs (P-1, P-2) |
-| Moved out or cut on 11 December 2026 | O-24 to O-27 and O-31 to O-37 (issue 925), O-42 and O-43 (issue 935); P-3, O-39 and O-6 cut. Ids are not reused |
+| Moved out or cut on 11 December 2026 | O-24 to O-27, O-31 to O-37, O-40 and O-41 (issue 925), O-42 and O-43 (issue 935), O-45 (issue 936); P-3, O-39 and O-6 cut. Ids are not reused |
 | Already run | 2 (listed at the end) |
 
 ## The copies, the account and the test mail
@@ -270,12 +270,12 @@ at its source, and held by the store tests of issue 740 AC-1. Owner, 11 December
 ### Idle footprint and binary size (#641 AC-33, the free half; PR 829's steps 7 and 8)
 
 Run A of AC-33 is done (below). The idle half of AC-33 is open; #839 found idle use rose on
-`master`, so its numbers belong next to #839's.
-
-| # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
-| --- | --- | --- | --- | --- | --- | --- |
-| O-40 | #641 AC-33 (PR 829, step 7) | The *before* and *after* app builds of PR 829, each in a temporary folder | "Start each app build from a temporary folder: never `~/Applications/HyperMe.app`, and never quit anything by name. Leave it idle for 60 s, then measure 100 s with `footprint <pid>` and `top -pid <pid>`. Stop it by its pid." | Footprint and CPU per build; Hyper's window is 96 pt and on screen | OWNER: quiet Mac needed [m: scripts/measure-idle.sh] | — |
-| O-41 | #641 AC-33 (PR 829, step 8) | O-40 | Record each build's release `hyperme` binary, in bytes | Two sizes, written to `docs/results/<date>-cleanup-stops.md` | OWNER: terminal on his Mac [m: scripts/measure-idle.sh] | — |
+`master`, so its numbers belong next to #839's. O-40 (idle footprint of PR 829's *before* and
+*after* app builds) and O-41 (their binary sizes) left 0.3.1 for a hosted runner, with O-24 to
+O-27 in [issue 925](https://github.com/AndresHG/hyperme/issues/925): both app builds are older
+than T-1. Owner, 11 December 2026, by button (asked "two script steps start on your Mac app copies
+older than today's isolation … move them to the GitHub Mac too?"): "Sí, al Mac de GitHub
+(Recomendado)".
 
 ### The live Gmail server takes the recheck's arguments (#704 AC-6, #749 L-1 and L-2)
 
@@ -293,12 +293,14 @@ the lighter read format) follow there; they are #749's, not on the frozen list's
 ### The budget report on his Mac (#754 AC-11, PR 837's steps 3 and 5)
 
 "Step 3, once, in your slot, on the owner's yes (read-only, numbers only)." The `-shm` decision it
-waited for is PR 840, merged.
+waited for is PR 840, merged. O-45 (installing the nightly as a launchd job on his Mac) left
+0.3.1 for [issue 936](https://github.com/AndresHG/hyperme/issues/936), a nightly on a hosted
+runner. Owner, 11 December 2026: "no quiero que sea una cosa que esté instalada siempre ahí,
+ejecutándose".
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
 | O-44 | #754 AC-11 (PR 837, step 3) | PR 840 merged; the owner's yes | `CARGO_INCREMENTAL=0 cargo build --release -p hyperme-quality`, then `"$PWD/target/release/hyperme-quality" budgets --db "$HOME/Library/Application Support/HyperMe/history/history.sqlite3" --days 30 --utc-offset "$(date +%z)" --no-counts --out docs/results/<the day of the run>-budgets-30-days.md` | That one file and the same table on the terminal, no count; exit 1 is expected while the thresholds are the starting ones. Then a pull request sets the thresholds and adds AC-12's test | OWNER: his trace store [person: P4] | — |
-| O-45 | #754 (PR 837, step 5) | O-44 merged | Install the nightly as `docs/BUDGETS.md` says: copy the release tool and three scripts to `~/Library/Application Support/HyperMe Dev/tools/`, add a launchd job at 03:30; each morning run `budget-nightly.sh --check` | — | OWNER: his Mac's launchd [m: scripts/budget-nightly.sh] | — |
 
 ### A connected Google account stays signed in (#119 AC-1, AC-2, written here)
 
@@ -309,7 +311,7 @@ A watch, not in the sitting (plan). Nobody wrote steps.
 | W-1 | #119 AC-2 (written here) | His Google Cloud client | In the Google Cloud console, read the OAuth consent screen's publishing status | "In production" or "Testing", written in issue 119 | OWNER: his Cloud client [person: P4] | — |
 | W-2 | #119 AC-1 (written here) | 14 days after the account was last connected | Look at Settings → Connectors → Google in the installed app, and at Mail | No sign-in asked for, and new mail still arrives | OWNER: his own account [person: P4] | — |
 
-These two are a watch over two weeks, not counted in the 37 steps of the pass.
+These two are a watch over two weeks, not counted in the 34 steps of the pass.
 
 ## Paid runs, each on his yes
 
@@ -318,7 +320,7 @@ holds both of its criteria. Owner, 11 December 2026, by button (asked "the sitti
 
 | # | Item (source) | Precondition | Run | Count and cost, as the source writes them | Who |
 | --- | --- | --- | --- | --- | --- |
-| P-1 | #641 AC-33, Run B (PR 829, steps 1 to 6 and 9) | An OpenAI key (if the owner has none, Run B is skipped and that is said in the results); *before* and *after* builds of PR 829 | Config copy with no keys: provider `openai`, model `gpt-6-luna`, `reasoning_effort = "low"`. Cleanup: `target/release/hyperme-quality run --set crates/hyperme-quality/sets/formatting --reuse-raw crates/hyperme-quality/sets/formatting/raw.json --pace-ms 2500 --config <copy> --network "<network>" --out <file>`, 5 rounds per build, alternating. Edits: `hyperme-quality edit --set crates/hyperme-quality/sets/edits --config <copy> --network "<network>" --out <file>` once per build. Pass: *after* no more than 5% over *before*, and under 800 ms with the 153 ms speech median added. Record to `docs/results/<date>-cleanup-stops.md` | "184 calls on OpenAI … roughly 2 US cents; ask with 'under 5 US cents'". Note: Run A made 24 calls where PR 829 planned 120: one round per build instead of five, on a set of 12 cases (issue 641) | OWNER: his key, paid [person: P5] |
+| P-1 | #641 AC-33, Run B (PR 829, steps 1 to 6 and 9) | An OpenAI key (if the owner has none, Run B is skipped and that is said in the results); *before* and *after* builds of PR 829's `hyperme-quality` command-line harness, not of the app. The rule "no build older than T-1 on his Mac" is about app builds; the owner allowed this harness run on 11 December 2026, by button: "Ejecútala: no es la app (Recomendado)" | Config copy with no keys: provider `openai`, model `gpt-6-luna`, `reasoning_effort = "low"`. Cleanup: `target/release/hyperme-quality run --set crates/hyperme-quality/sets/formatting --reuse-raw crates/hyperme-quality/sets/formatting/raw.json --pace-ms 2500 --config <copy> --network "<network>" --out <file>`, 5 rounds per build, alternating. Edits: `hyperme-quality edit --set crates/hyperme-quality/sets/edits --config <copy> --network "<network>" --out <file>` once per build. Pass: *after* no more than 5% over *before*, and under 800 ms with the 153 ms speech median added. Record to `docs/results/<date>-cleanup-stops.md` | "184 calls on OpenAI … roughly 2 US cents; ask with 'under 5 US cents'". Note: Run A made 24 calls where PR 829 planned 120: one round per build instead of five, on a set of 12 cases (issue 641) | OWNER: his key, paid [person: P5] |
 | P-2 | #753 (PR 801) | His own samples and speech key | `cargo run --release -p hyperme-quality --features input-delay -- run --set samples --input-delay-ms 300` | "a paid call on his key, a few US cents, started only on his yes with the count (P5)"; the count is the number of his samples, not written in the source | OWNER: his key, paid [person: P5] |
 
 ## Already run
@@ -326,7 +328,7 @@ holds both of its criteria. Owner, 11 December 2026, by button (asked "the sitti
 - **#641 AC-33, Run A** (the owner's Groq setup), 10 December 2026: run by the owner in his own
   terminal; numbers on [issue 641](https://github.com/AndresHG/hyperme/issues/641). Every real Groq
   answer ended whole under the new rule (24 calls, not 120: one round per build on 12 cases); timing at that
-  sample size is noise. Not covered: Run B (P-1) and the idle half (O-40, O-41).
+  sample size is noise. Not covered: Run B (P-1) and the idle half (O-40, O-41, now issue 925).
 - **#577 AC-19** (idle memory and CPU with no Draft open), 10 December 2026, by the coordinator:
   measured and **not met** (numbers on [issue 839](https://github.com/AndresHG/hyperme/issues/839)).
   Both builds are inside the product budgets, but idle CPU rose from 0.01% to 0.2-0.3% and the

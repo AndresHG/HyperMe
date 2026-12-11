@@ -18,8 +18,9 @@ removing 21 and leaving 36 …"): "Sí, recorta los 21 (Recomendado)". Out of th
 - Cut: P-3 (the page test `home-chat-thread-past-200` holds it), O-39 (optional at its source,
   held by the store tests of issue 740 AC-1), O-6 (O-2 and O-5 record what he saw).
 
-The `[m]` steps O-40, O-41 and O-45 are not his: a script runs them on his Mac in the coordinator's
-slot.
+O-40 and O-41 (idle and size of PR 829's old app builds) went to issue 925 and O-45 (the budget
+nightly on his Mac) to [issue 936](https://github.com/AndresHG/hyperme/issues/936), on his answers
+of the same day: no script step of 0.3.1 runs on his Mac.
 
 ## What a machine already proved, and what is left to him
 
