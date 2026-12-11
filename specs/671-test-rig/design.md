@@ -646,8 +646,9 @@ Where the build differs from the plan above, and why:
   is a test copy with no driver (`rig::tests::the_driver_needs_a_scenario`; review 1 of PR 934).
 - **The capability** is `app/src-tauri/rig/tauri.rig.json`, the probe's file, passed as
   `TAURI_CONFIG` to the e2e build only. The suite needs none of `wdio:*` today; the file stays
-  because it is the configuration the probe proved; a build without it has not been tried. A capability list there replaces the one built from
-  `capabilities/`, so it names every file there; `rig::tests::the_rig_config_keeps_every_capability`
+  because it is the configuration the probe proved; a build without it has not been tried.
+  A capability list there replaces the one built from `capabilities/`, so it names every file
+  there; `rig::tests::the_rig_config_keeps_every_capability`
   holds that, and that no shipped capability grants the driver.
 - **How the suite acts:** it calls the app's own Tauri commands from the pill's page
   (`sheet_review` to open Home or History, `sheet_ask` for the box, `sheet_pop_out` for a Chat
