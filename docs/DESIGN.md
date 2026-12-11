@@ -180,20 +180,24 @@ Read on 27 November 2026.
   `app/web/src` (all but `tokens.css` itself) uses tokens for `border-radius`, `padding`,
   `margin`, `gap`, `font-size`, `font-family`, `font`, colours and shadows; only `0`, `auto` and
   CSS-wide keywords pass raw.
-- `cd app/ui-tests && npm install && npm test` (about 10 s): builds the pages (`app/web`), then
-  shows every page in WebKit (the engine of
-  macOS's web view) at a fixed size, light and dark, with fixture data from `mock-tauri.js` in place
-  of Tauri's API, compared with the approved images in `app/ui-tests/approved/`. Home, History,
-  Dictionary, the Settings sheet, the walkthrough and the pill (its card and a state): twelve images.
-  Each page also gets a layout check: no text runs past its box unless an ellipsis cuts it, and no
-  two pieces of text overlap.
-- After a change you mean to make: `npm run update`, look at every changed image in
-  `app/ui-tests/approved/` (git shows them side by side), and commit them with the change. Make
-  them on a Mac: the system font is part of the picture, so images from another system differ.
-- CI runs the same tests on Linux without the image comparisons: `npm run test:behaviour`
-  (Playwright's `--ignore-snapshots`; every other check still runs). A test that only shows a
-  difference in an image is left to the Mac run. `PORT=4183 npm test` serves the pages on another
-  port when another worktree is already using 4173.
+- `app/ui-tests` (Playwright): builds the pages (`app/web`), then shows every page in WebKit (the
+  engine of macOS's web view) at a fixed size, light and dark, with fixture data from
+  `mock-tauri.js` in place of Tauri's API. Each page gets a layout check (no text runs past its
+  box unless an ellipsis cuts it, and no two pieces of text overlap) and an image compared with
+  the approved one in `app/ui-tests/approved/`.
+- The images are compared on a pinned Mac runner, `macos-26`, by the "Look" workflow
+  (`.github/workflows/pages-look.yml`) on every pull request that can change a page, with
+  Playwright's `ssim-cie94` comparator at 0 differing pixels: a card's corner radius moved by 2
+  points fails. The approved images are made on that runner, never on a developer's Mac, whose
+  system draws a few pixels differently (spec 671, R-25). The bubble's offscreen renders are held
+  the same way, in the same workflow. Each run keeps a side-by-side sheet as an artifact.
+- After a change you mean to make: add the label "approve images" to the pull request (or run the
+  "Approve images" workflow on the branch), read its sheet, download its images
+  (`gh run download <run> -n approved-images-pages`) into the checkout, and commit them with the
+  change. `npm run update` on a Mac stays for looking at a change; its images are not committed.
+- Locally and on Linux: `npm run test:behaviour` runs every check but the images (Playwright's
+  `--ignore-snapshots`); CI's `pages` job runs the same. `PORT=4183 npm run test:behaviour`
+  serves the pages on another port when another worktree is already using 4173.
 - A page that needs new data adds it to `mock-tauri.js`: synthetic data only, never a real
   dictation.
 

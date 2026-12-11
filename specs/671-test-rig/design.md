@@ -458,6 +458,12 @@ the tool is built, against a stand-in store and a stand-in process.
 - First run: the 112 images as they are. If they pass, nothing is remade. If they fail, the
   "approve images" job makes them again on the runner and the design gate reads the sheet: the
   remade images must show no change a person can see.
+- The comparison (amended 11 December 2026, T-5): Playwright's `ssim-cie94` comparator at 0
+  differing pixels, set in `app/ui-tests/playwright.config.mjs`. The pixelmatch threshold before
+  (0.2%) let a 2-point change of a card's corner radius through on every image, since pixelmatch
+  skips anti-aliased pixels. Renders on one machine are byte for byte the same run to run, so 0
+  holds on the runner; images from another Mac differ by up to 0.54% and are not compared
+  ([results](../../docs/results/2026-12-11-look-on-runner.md)).
 - From then on a developer's Mac is not a source of approved images; `npm run update` stays for
   looking at a change locally, and its output is not committed.
 - The job prints the runner image's version next to any failure. When a pull request that

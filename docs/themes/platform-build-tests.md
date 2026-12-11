@@ -154,6 +154,22 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `see: …` lines), only when the script passed on the build and the checkout is that build.
   A test script that prints no `ok <case>` line has nothing a tag can name: its record keeps its
   exit code only, and a tag on it reads "not run".
+- The look on the runner (spec 671 slice 4, item T-5 of the test-system plan,
+  [#908](https://github.com/AndresHG/hyperme/issues/908)): the "Look" workflow
+  (`.github/workflows/pages-look.yml`, a file of its own beside `ci.yml`) compares every
+  approved page image on `macos-26` and the bubble's offscreen renders, on each pull request that
+  can change them and each push to master. The approved images and the bubble's references are
+  made on that runner by "Approve images" (`approve-images.yml`, by hand or by the label
+  "approve images"), never on a developer's Mac, and committed by the thread; it has read
+  permission only. Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
+  package). The page comparison is Playwright's `ssim-cie94` at 0 differing pixels: pixelmatch
+  at 0.2% let a 2-point change of a card's corner radius through on every image (it skips
+  anti-aliased pixels), while one machine renders byte for byte the same run to run
+  ([results](../results/2026-12-11-look-on-runner.md)). Each bubble render prints the reference
+  it compared with, and `scripts/look-renders.sh` fails when a reference goes uncompared, when
+  the renders differ from `Tests/HyperReferences/renders.txt`, or when recording is on. The
+  ledger's `--from-ci` reads only `ci.yml`'s runs, so the Look reports (`rig-reports-pages-look`,
+  `-bubble-references`, `-look-scripts`) do not reach it yet.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -230,6 +246,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
 
 **Only the coordinator** asks the owner, installs, touches his running copy, and hands out the
 screen. A thread that needs any of these asks the coordinator.
+
+**Approved images come from the runner.** Page images and the bubble's references are made by
+the "Approve images" workflow on `macos-26`, never by `npm run update` or `HYPER_RECORD=1` on a
+Mac, and a pull request that changes the look commits that run's images and links its sheet for
+the design gate (spec 671, R-25).
 
 **Installing his copy** (`~/Applications/HyperMe.app`):
 

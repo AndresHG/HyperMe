@@ -74,10 +74,11 @@ jobs:
       - name: Keep the approved images as committed
         run: cp -R app/ui-tests/approved "$RUNNER_TEMP/old"
 
+      # Three workers: the runner has three cores (as pages-look.yml).
       # `npm run update` writes each image the comparison would fail, and each missing one.
       - name: Make the page images
         working-directory: app/ui-tests
-        run: npm run update
+        run: npm run update -- --workers=3
 
       - name: Sheet and images
         if: always()

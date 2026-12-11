@@ -89,11 +89,12 @@ jobs:
       - name: Keep the approved images as committed
         run: cp -R app/ui-tests/approved "$RUNNER_TEMP/approved"
 
+      # The runner has three cores; Playwright would use one by default (half the cores).
       - name: Compare every page image (spec 671, AC-22)
         working-directory: app/ui-tests
         env:
           RIG_RUNNER: pages-look
-        run: npm test
+        run: npm test -- --workers=3
 
       # Which image the runner had, next to any failure; and whether the pull request changed a
       # page at all. When it did not, the runner's image changed: remake the images.
