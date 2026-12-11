@@ -409,6 +409,11 @@ look_verdict() {
 # footprint; <cpu>: their processor time over the sample, in percent of one core.
 IDLE_LIVE_KIB=133120
 IDLE_LIVE_CPU=2.00
+# The checks the retry leaves out (design 9), each reported as not measured, never ok: a red soak
+# on the first try stays red after merge_reports, since the retry's line is a skip.
+# shellcheck disable=SC2034 # read by scripts/rig-live.sh
+RETRY_LEAVES_OUT="soak idle budgets"
+report_left_out() { report_measured "$1" 3 "not measured: not run on the retry (design 9)"; }
 # After the soak: settle, then sample the processor time over this long.
 # shellcheck disable=SC2034 # read by scripts/rig-live.sh
 IDLE_SETTLE_S=30

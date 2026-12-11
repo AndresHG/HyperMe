@@ -477,7 +477,7 @@ if [ "$soak" = 1 ]; then
   report_check idle idle_verdict "$idle_kib" "$idle_cpu"
   report_check budgets budgets_verdict "$budgets_json" "$budgets_exit"
 else
-  for t in soak idle budgets; do report_measured "$t" 3 "not measured: not run on the retry (design 9)"; done
+  for t in $RETRY_LEAVES_OUT; do report_left_out "$t"; done
 fi
 fx quit
 finish

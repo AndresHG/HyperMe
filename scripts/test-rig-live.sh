@@ -281,6 +281,7 @@ sed 's/  issues: write/  issues: write\n  contents: write/' "$rwf" | sed 's/\\n/
 expect 1 "AC-32: a report workflow that may write contents is caught" report_rules "$scratch/r1.yml"
 grep -v "workflow_run.event == 'schedule'" "$rwf" > "$scratch/r2.yml"
 expect 1 "AC-32: a report workflow that acts on hand-started runs is caught" report_rules "$scratch/r2.yml"
+# shellcheck disable=SC2016 # written as is
 sed 's|          persist-credentials: false|          ref: ${{ github.event.workflow_run.head_sha }}|' "$rwf" > "$scratch/r3.yml"
 expect 1 "AC-32: a report workflow that checks out the run's commit is caught" report_rules "$scratch/r3.yml"
 
@@ -482,6 +483,16 @@ wiring() { # <script> <checks list>
   done
 }
 expect 0 "AC-29: rig-live.sh reports every listed check through its own verdict, once, and no bare ok" wiring "$here/scripts/rig-live.sh" "$here/rig/live-checks.txt"
+left_out_skips() { tap="$scratch/lo.tap"; : > "$tap"; failures=0; report_left_out soak > /dev/null; [ "$(cat "$tap")" = "ok soak # SKIP not measured: not run on the retry (design 9)" ] && [ "$failures" -eq 0 ]; }
+expect 0 "design 9: a check the retry leaves out is a skip, never ok" left_out_skips
+# shellcheck disable=SC2016 # written as is
+retry_branch() { [ "$RETRY_LEAVES_OUT" = "soak idle budgets" ] && grep -qx '  for t in $RETRY_LEAVES_OUT; do report_left_out "$t"; done' "$here/scripts/rig-live.sh"; }
+expect 0 "design 9: the retry reports the soak, idle and budgets through report_left_out" retry_branch
+printf '# live\nnot ok soak\n' > "$scratch/soak1.tap"; printf '# live\n' > "$scratch/soak2.tap"
+( tap="$scratch/soak2.tap"; report_left_out soak > /dev/null )
+printf 'live::soak\n' > "$scratch/soak-checks.txt"
+soak_stays_red() { merge_reports "$scratch/soak-checks.txt" "$scratch/soak1.tap" "$scratch/soak2.tap" > "$scratch/soakm.tap"; tap="$scratch/soakm.tap"; ! live_verdict "$scratch/soak-checks.txt" "" > /dev/null 2>&1; }
+expect 0 "AC-8b-1: a red soak stays red after the retry, which leaves it out" soak_stays_red
 printf 'x\nif true; then ok paste_lands; fi\n' > "$scratch/bare.sh"
 printf 'live::paste_lands\n' > "$scratch/one.txt"
 expect 1 "AC-29: a bare ok is refused" wiring "$scratch/bare.sh" "$scratch/one.txt"
