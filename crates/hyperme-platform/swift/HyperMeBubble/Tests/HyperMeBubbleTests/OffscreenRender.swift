@@ -128,10 +128,12 @@ enum OffscreenRender {
         return Double(differing) / Double(pa.count / 4)
     }
 
-    /// One line per render compared, its name and the reference file it was compared with, for
-    /// scripts/look-renders.sh (spec 671, AC-24): XCTest reports methods, not renders.
-    static func compared(_ render: String, with reference: String) {
-        print("look-render: \(render) \(reference)")
+    /// One line per render compared, its name, the reference file it was compared with and the
+    /// measured difference (`difference`, a share of pixels), for scripts/look-renders.sh (spec 671,
+    /// AC-24: XCTest reports methods, not renders) and for the sheet, which marks a render changed
+    /// by this measure rather than by its bytes (CARenderer's bytes vary from run to run).
+    static func compared(_ render: String, with reference: String, difference: Double) {
+        print("look-render: \(render) \(reference) \(difference)")
     }
 
     static func reference(_ name: String) throws -> CGImage {

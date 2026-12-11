@@ -32,9 +32,9 @@ setup() {
     > "$work/refs/renders.txt"
   {
     echo "Test Case '-[HyperMeBubbleTests.HyperRenderTests testEachStateMatchesItsReference]' started."
-    echo "look-render: hyper-rest-72-light.png hyper-rest-72-light.png"
-    echo "look-render: hyper-working-72-light.png hyper-working-72-light.png"
-    echo "look-render: hyper-reduce-working-72-light.png hyper-working-72-light.png"
+    echo "look-render: hyper-rest-72-light.png hyper-rest-72-light.png 0.0"
+    echo "look-render: hyper-working-72-light.png hyper-working-72-light.png 0.0"
+    echo "look-render: hyper-reduce-working-72-light.png hyper-working-72-light.png 2.5e-05"
     echo "Test Case '-[HyperMeBubbleTests.HyperRenderTests testEachStateMatchesItsReference]' passed (1.2 seconds)."
   } > "$work/log"
 }
@@ -131,6 +131,24 @@ grep -q 'sh scripts/look-renders.sh' "$look" || fail "pages-look.yml does not ru
 grep -q 'sh scripts/look-shots.sh' "$look" || fail "pages-look.yml does not run scripts/look-shots.sh"
 grep -Eq 'HYPER_RECORD[:=]' "$look" && fail "pages-look.yml sets HYPER_RECORD"
 grep -q 'HYPER_RECORD: "1"' "$approve" || fail "approve-images.yml does not record the bubble's references"
+
+# AC-22: the page comparison itself. ssim-cie94 at 0 pixels, set once in the config, never
+# loosened by a test or put in an update mode, and the Look job runs the plain test script.
+# Without this, `maxDiffPixels: 100000` or `updateSnapshots: 'all'` keeps every check green.
+ui="$root/app/ui-tests"
+config="$ui/playwright.config.mjs"
+[ "$(grep -c "toHaveScreenshot: { comparator: 'ssim-cie94', maxDiffPixels: 0," "$config")" = 1 ] ||
+  fail "playwright.config.mjs does not compare with ssim-cie94 at 0 pixels"
+for f in "$config" "$ui"/*.spec.mjs "$ui"/*.test.mjs; do
+  [ -f "$f" ] || continue
+  grep -nE 'updateSnapshots|ignoreSnapshots|maxDiffPixelRatio|threshold' "$f" |
+    grep -v '^[0-9]*: *//' && fail "$(basename "$f") loosens or skips the page comparison"
+  [ "$f" = "$config" ] && continue
+  grep -nE 'maxDiffPixels|comparator' "$f" && fail "$(basename "$f") sets its own image comparison"
+done
+grep -q '"test": "playwright test",' "$ui/package.json" || fail "app/ui-tests' test script is not plain playwright test"
+grep -Eq -- '--update-snapshots|--ignore-snapshots|(^|[[:space:]])-u([[:space:]]|$)' "$look" &&
+  fail "pages-look.yml updates or skips the page images"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2

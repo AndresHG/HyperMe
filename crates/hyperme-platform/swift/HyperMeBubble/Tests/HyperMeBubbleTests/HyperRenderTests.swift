@@ -187,9 +187,9 @@ final class HyperRenderTests: XCTestCase {
                         if c.sameAs == nil { try OffscreenRender.write(image, reference: referenceName) }
                         continue
                     }
-                    OffscreenRender.compared(name, with: referenceName)
                     let reference = try OffscreenRender.reference(referenceName)
                     let off = difference(image, reference)
+                    OffscreenRender.compared(name, with: referenceName, difference: off)
                     if off > worst.0 { worst = (off, name) }
                     XCTAssertLessThanOrEqual(
                         off, Self.pixelTolerance, "\(name) against \(referenceName): \(off * 100)% of pixels differ")

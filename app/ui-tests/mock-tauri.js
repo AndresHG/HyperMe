@@ -253,12 +253,12 @@
       keys: { speech: true, cleanup: true }, destinations: [],
       roles: [
         { role: 'speech', label: 'Speech', provider: 'groq', model: 'whisper-large-v3-turbo', reasoning_effort: null, fallback: null, providers: [
-          { id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'whisper-large-v3-turbo', reasoning_effort: [] }] },
-          { id: 'speechmatics', name: 'Speechmatics', recommended: false, key_required: true, has_key: false, has_key_page: true, key_note: null, models: [{ id: 'melia-1', reasoning_effort: [] }] } ] },
+          { id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'whisper-large-v3-turbo', reasoning_effort: ['off'] }] },
+          { id: 'speechmatics', name: 'Speechmatics', recommended: false, key_required: true, has_key: false, has_key_page: true, key_note: null, models: [{ id: 'melia-1', reasoning_effort: ['off'] }] } ] },
         { role: 'cleanup', label: 'Cleanup', provider: 'groq', model: 'llama-3.3-70b-versatile', reasoning_effort: 'off',
           fallback: { provider: 'openai', name: 'OpenAI', model: 'gpt-5-mini', ready: true }, providers: [
-          { id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'llama-3.3-70b-versatile', reasoning_effort: [] }, { id: 'openai/gpt-oss-120b', reasoning_effort: ['low', 'medium', 'high'] }] },
-          { id: 'openai', name: 'OpenAI', recommended: false, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'gpt-5-mini', reasoning_effort: ['low'] }] },
+          { id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'llama-3.3-70b-versatile', reasoning_effort: ['off'] }, { id: 'openai/gpt-oss-120b', reasoning_effort: ['off', 'low', 'medium', 'high'] }] },
+          { id: 'openai', name: 'OpenAI', recommended: false, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'gpt-5-mini', reasoning_effort: ['off', 'low'] }] },
           { id: 'local', name: 'Local server', recommended: false, key_required: false, has_key: false, has_key_page: false, key_note: null, models: [] } ] },
       ],
       setup: { accessibility: true, input_monitoring: true, microphone_blocked: false, host_app: null }, version: '0.1.0', bubble: false,

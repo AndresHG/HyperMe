@@ -90,3 +90,23 @@ test('AC-23: a report with no failures gives a sheet of the approved images, all
   const { printed } = run('--old', approved, '--report', file);
   assert.match(printed, /0 changed, 0 new, 0 removed, 1 the same/);
 });
+
+test("AC-23: with the render tests' measures, a render is changed by its measure, not its bytes, and a sameAs render is not new", () => {
+  const refs = folder({ 'rest-light.png': red, 'done-light.png': red });
+  const renders = folder({ 'rest-light.png': blue, 'done-light.png': red, 'reduce-done-light.png': red });
+  const log = path.join(renders, '..', `renders-${process.pid}.txt`);
+  fs.writeFileSync(log, [
+    "Test Case '-[HyperRenderTests testEachState]' started.",
+    'look-render: rest-light.png rest-light.png 0.0',
+    'look-render: done-light.png done-light.png 0.0123',
+    'look-render: reduce-done-light.png done-light.png 0.0',
+  ].join('\n'));
+  const { printed, html } = run('--old', refs, '--new', renders, '--measures', log, '--changed-only');
+  // rest: bytes differ, measure 0, so the same; done: bytes equal here, measure above 0, so changed.
+  assert.match(printed, /1 changed, 0 new, 0 removed, 2 the same .*1 of the same differ in bytes only/);
+  assert.match(html, /done-light\.png <span>changed<\/span> <small>1\.230 % of pixels off/);
+  assert.doesNotMatch(html, /reduce-done/);
+  const all = run('--old', refs, '--new', renders, '--measures', log).html;
+  assert.match(all, /reduce-done-light\.png <span>same<\/span> <small>0\.000 % of pixels off · against done-light\.png/);
+  assert.match(all, /rest-light\.png <span>same<\/span> <small>0\.000 % of pixels off · bytes differ/);
+});

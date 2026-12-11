@@ -106,8 +106,8 @@ final class BubbleRenderTests: XCTestCase {
                     try OffscreenRender.write(image, reference: name)
                     continue
                 }
-                OffscreenRender.compared(name, with: name)
                 let off = OffscreenRender.difference(image, try OffscreenRender.reference(name))
+                OffscreenRender.compared(name, with: name, difference: off)
                 if off > worst.0 { worst = (off, name) }
                 XCTAssertLessThanOrEqual(off, OffscreenRender.pixelTolerance, "\(name): \(off * 100)% of pixels differ")
             }

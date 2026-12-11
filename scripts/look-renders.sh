@@ -1,7 +1,7 @@
 #!/bin/sh
 # Holds what the native bubble's render tests compared (spec 671 slice 4, AC-24; design 5.3).
 # XCTest reports methods, not renders, and a count would not do: some of Hyper's cases compare
-# with another case's file. So each render prints one line, `look-render: <render> <reference>`,
+# with another case's file. So each render prints one line, `look-render: <render> <reference> <difference>`,
 # and this reads the test log and fails when:
 #   - HYPER_RECORD is set (a comparison run with recording on compares nothing);
 #   - no render was compared;
@@ -32,7 +32,7 @@ problem() {
   problems=$((problems + 1))
 }
 
-sed -n 's/^look-render: \([^ ]*\) \([^ ]*\)$/\1 \2/p' "$log" > "$work/pairs"
+sed -n 's/^look-render: \([^ ]*\) \([^ ]*\)\( [^ ]*\)\{0,1\}$/\1 \2/p' "$log" > "$work/pairs"
 if [ ! -s "$work/pairs" ]; then
   echo "look-renders: no render was compared in $log" >&2
   exit 1

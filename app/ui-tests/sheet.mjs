@@ -6,8 +6,13 @@
 //       two folders of images, as the "Approve images" workflow has them before and after
 //   node sheet.mjs --out DIR --title TEXT --old DIR --report PLAYWRIGHT_JSON [--changed-only]
 //       the approved images, with each failed comparison's actual and diff from Playwright's report
+//   node sheet.mjs --out DIR --title TEXT --old DIR --new DIR --measures SWIFT_LOG [--changed-only]
+//       the bubble's renders: each `look-render: <render> <reference> <difference>` line of the
+//       render tests pairs a render with the reference it was compared with, and its measure
 //
-// An image is changed when its bytes differ (renders on one machine are byte for byte the same).
+// An image is changed when its bytes differ (page images on one machine are byte for byte the
+// same), or, with --measures, when the render tests' own measure is above 0: CARenderer's bytes
+// vary from run to run, and a render compared with another case's file (`sameAs`) is not new.
 // The difference is Playwright's own diff image when the report has one; otherwise the browser
 // draws it, the new image over the old with `mix-blend-mode: difference`. No package is needed.
 // Tested by test-sheet.mjs.
@@ -19,12 +24,13 @@ function args(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--changed-only') opts.changedOnly = true;
-    else if (['--out', '--title', '--old', '--new', '--report'].includes(a)) opts[a.slice(2)] = argv[++i];
+    else if (['--out', '--title', '--old', '--new', '--report', '--measures'].includes(a)) opts[a.slice(2)] = argv[++i];
     else throw new Error(`sheet.mjs: unknown argument ${a}`);
   }
   if (!opts.out || !opts.old || !(opts.new || opts.report)) {
     throw new Error('sheet.mjs: needs --out, --old, and --new or --report');
   }
+  if (opts.measures && !opts.new) throw new Error('sheet.mjs: --measures needs --new');
   return opts;
 }
 
@@ -51,7 +57,35 @@ function fromReport(file) {
   return found;
 }
 
+const sameBytes = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
+
+/** The bubble's renders, each against the reference it was compared with and by its measure. */
+function measured(opts) {
+  const list = new Map();
+  const used = new Set();
+  for (const line of fs.readFileSync(opts.measures, 'utf8').split('\n')) {
+    const m = /look-render: (\S+) (\S+) (\S+)\s*$/.exec(line);
+    if (!m) continue;
+    const [, name, ref, off] = m;
+    used.add(ref);
+    const e = { name, ref, measure: Number(off) };
+    if (fs.existsSync(path.join(opts.old, ref))) e.old = path.join(opts.old, ref);
+    if (fs.existsSync(path.join(opts.new, name))) e.new = path.join(opts.new, name);
+    e.status = !e.old ? 'new' : !e.new ? 'removed' : e.measure > 0 ? 'changed' : 'same';
+    e.bytes = e.old && e.new && !sameBytes(e.old, e.new);
+    list.set(name, e);
+  }
+  for (const name of pngs(opts.old)) {
+    if (!used.has(name) && !list.has(name)) list.set(name, { name, old: path.join(opts.old, name), status: 'removed' });
+  }
+  for (const name of pngs(opts.new)) {
+    if (!list.has(name)) list.set(name, { name, new: path.join(opts.new, name), status: 'new' });
+  }
+  return [...list.values()];
+}
+
 function entries(opts) {
+  if (opts.measures) return measured(opts);
   const list = new Map();
   for (const name of pngs(opts.old)) list.set(name, { name, old: path.join(opts.old, name) });
   if (opts.report) {
@@ -67,7 +101,7 @@ function entries(opts) {
   }
   for (const e of list.values()) {
     e.status = !e.old ? 'new' : !e.new ? 'removed'
-      : fs.readFileSync(e.old).equals(fs.readFileSync(e.new)) ? 'same' : 'changed';
+      : sameBytes(e.old, e.new) ? 'same' : 'changed';
   }
   return [...list.values()];
 }
@@ -87,7 +121,13 @@ function cell(e, out) {
   const diff = d ? img(d, 'difference')
     : o && n ? `<figure><div class="blend" style="background-image:url('${o}')"><img src="${n}" alt="difference"></div><figcaption>difference</figcaption></figure>`
     : '';
-  return `<td class="${e.status}"><h3>${esc(e.name)} <span>${e.status}</span></h3>${img(o, 'old')}${img(n, 'new')}${diff}</td>`;
+  const notes = [
+    e.measure !== undefined ? `${(e.measure * 100).toFixed(3)} % of pixels off` : null,
+    e.ref && e.ref !== e.name ? `against ${esc(e.ref)}` : null,
+    e.bytes && e.status === 'same' ? 'bytes differ' : null,
+  ].filter(Boolean);
+  const note = notes.length ? ` <small>${notes.join(' · ')}</small>` : '';
+  return `<td class="${e.status}"><h3>${esc(e.name)} <span>${e.status}</span>${note}</h3>${img(o, 'old')}${img(n, 'new')}${diff}</td>`;
 }
 
 function main() {
@@ -95,7 +135,9 @@ function main() {
   fs.mkdirSync(opts.out, { recursive: true });
   const all = entries(opts);
   const count = (s) => all.filter((e) => e.status === s).length;
-  const summary = `${count('changed')} changed, ${count('new')} new, ${count('removed')} removed, ${count('same')} the same`;
+  const bytesOnly = all.filter((e) => e.status === 'same' && e.bytes).length;
+  const summary = `${count('changed')} changed, ${count('new')} new, ${count('removed')} removed, ${count('same')} the same`
+    + (opts.measures ? ` (by the render tests' measure; ${bytesOnly} of the same differ in bytes only)` : '');
   // Light and dark of one page in one row.
   const rows = new Map();
   for (const e of all) {

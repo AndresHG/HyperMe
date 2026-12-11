@@ -184,7 +184,9 @@ jobs:
         run: |
           node app/ui-tests/sheet.mjs --title "Bubble renders, run ${{ github.run_id }}" \
             --old crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperReferences \
-            --new "$RUNNER_TEMP/renders" --out "$RUNNER_TEMP/sheet" | tee -a "$GITHUB_STEP_SUMMARY"
+            --new "$RUNNER_TEMP/renders" \
+            --measures target/rig-reports/bubble-references/renders.swift.txt \
+            --out "$RUNNER_TEMP/sheet" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the sheet
         if: always()
@@ -221,7 +223,7 @@ jobs:
         run: sh scripts/rig-ledger.sh --record-shell scripts/test-look-renders.sh --runner look-scripts
       - name: The sheet's tests (spec 671, AC-23)
         working-directory: app/ui-tests
-        run: node --test test-sheet.mjs
+        run: node --test test-sheet.mjs test-shots-reporter.mjs
       - name: Keep the reports for the ledger
         if: always()
         uses: actions/upload-artifact@v4
