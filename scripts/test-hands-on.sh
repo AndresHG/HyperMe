@@ -20,7 +20,7 @@ W=$(mktemp -d)
 W=$(cd "$W" && pwd -P)
 TABLE="$W/2000-01-01-hands-on-9.9.9.md"   # report's --out: a name of the results pattern
 inrepo="$root/target/hands-on-test-$$"
-trap 'rm -rf "$W" "$inrepo" "$inrepo.txt"' EXIT INT TERM
+trap 'rm -rf "$W" "$inrepo" "$inrepo.txt" "$root/docs/results/Ann said hello"' EXIT INT TERM
 failures=0
 
 C=1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the commit of the dev app under test
@@ -626,6 +626,11 @@ lacks "AC-7 the table's header holds no path outside the repository" "$TABLE" "$
 lacks "AC-7 the candidate line holds no path outside the repository" "$W/cand/$C.md" "$W"
 code "AC-7 report refuses a table name outside the results pattern" 2 sh "$ho" report --run "$R5" --commit "$C" --out "$W/notes about Ann.md" --candidates "$W/cand"
 if [ -e "$W/notes about Ann.md" ]; then not_ok "AC-7 a table with a refused name is not written"; else ok "AC-7 a table with a refused name is not written"; fi
+code "AC-7 report refuses free text in place of the version in the table's name" 2 sh "$ho" report --run "$R5" --commit "$C" --out "$W/2000-01-01-hands-on-Ann said hello.md" --candidates "$W/cand"
+if [ -e "$W/2000-01-01-hands-on-Ann said hello.md" ]; then not_ok "AC-7 a table named with free text is not written"; else ok "AC-7 a table named with free text is not written"; fi
+code "AC-7 report refuses a folder under docs/results" 2 sh "$ho" report --run "$R5" --commit "$C" --out "$root/docs/results/Ann said hello/2000-01-01-hands-on-9.9.9.md" --candidates "$W/cand"
+if [ -e "$root/docs/results/Ann said hello" ]; then not_ok "AC-7 a refused folder under docs/results is not made"; else ok "AC-7 a refused folder under docs/results is not made"; fi
+lacks "AC-7 a refused folder's name never reaches the candidate line" "$W/cand/$C.md" "Ann said"
 has "AC-7 its candidate line says passed" "$W/cand/$C.md" "hands-on passed"
 mkdir -p "$W/shots-keep"
 mv "$R5/shots/"M-1-* "$W/shots-keep/"
@@ -826,6 +831,8 @@ code "AC-2 record takes a numbers file written on this build" 0 sh "$G/scripts/h
 echo "changed" >> "$G/docs/results/old-numbers.md"
 code "AC-2 record takes a committed file changed on this build" 0 sh "$G/scripts/hands-on.sh" record --run "$W/run9" K-1 passed --evidence "$G/docs/results/old-numbers.md"
 sh "$G/scripts/hands-on.sh" stop --run "$W/run9" > /dev/null
+sh "$G/scripts/hands-on.sh" report --run "$R5" --commit "$C" --out "$G/docs/results/2000-01-01-hands-on-9.9.9.md" --candidates "$W/cand" > /dev/null 2>&1 || true
+if [ -f "$G/docs/results/2000-01-01-hands-on-9.9.9.md" ]; then ok "AC-7 a table in docs/results itself is written"; else not_ok "AC-7 a table in docs/results itself is written"; fi
 
 # ------------------------------------------------------------------ AC-11: reset
 
