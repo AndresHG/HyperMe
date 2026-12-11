@@ -43,6 +43,15 @@ A test that was skipped, ignored or cancelled is not `passed`. A test that passe
 exercising the criterion is not `passed`. If you could not run a check, the answer is `failed`
 or `needs a person`, never a guess.
 
+**Mutations in the diff** (test-system plan, T-12 AC-5). On an L change, and on an M change to
+the engine, the providers or storage (`crates/hyperme-core`, `crates/hyperme-providers`,
+`crates/hyperme-platform`'s stores), start `.github/workflows/mutants.yml` with the pull
+request's number (`gh workflow run mutants.yml -f pr=<n>`) and read its summary and its
+`mutants-pr-<n>` artifact. Each surviving ("missed") mutant is either killed by a new test,
+pushed before you answer, or answered in the pull request with why no test can or should see
+it (an equivalent mutant, a log line). A survivor with neither makes the criterion it touches
+`failed`. The run is not a merge check, and a timeout is read as a survivor until answered.
+
 ## What you answer
 
 The first line: `commit <hash>: n passed, n failed, n need a person`.

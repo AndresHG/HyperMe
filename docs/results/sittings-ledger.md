@@ -28,10 +28,16 @@ Numbers and issue links only, as everything in `docs/results/`.
 
 ## Found by the owner
 
+"The check added" holds one or more exact test names, each in a code span and nothing else, as the
+ledger (`scripts/rig-ledger.sh`) names them: `<crate>::<test file or module>::<test>` for Rust, or
+`scripts/<test script>.sh::<case>`. The version gate (`scripts/version-gate.sh ledger`, R-2)
+refuses a row in prose, and for the version it is asked about, a name absent from the tree or
+not passed on the candidate's commit (test-system plan, T-12 AC-2).
+
 | Version | What | Issue | Why no check caught it | The check added |
 | --- | --- | --- | --- | --- |
-| 0.3.0 | Today hid open undated to-dos from earlier days | [#737](https://github.com/AndresHG/hyperme/issues/737) | no test held Today against to-dos made on earlier days | the tests of PR 738 |
-| 0.3.0 | Archived mail never left: a saved sync job kept an old tool list | PR 739 | the test fake did not apply the job's tool list, so the tests passed while the live app failed | the fake applies the list; saved jobs are rebuilt from code (PR 739) |
+| 0.3.0 | Today hid open undated to-dos from earlier days | [#737](https://github.com/AndresHG/hyperme/issues/737) | no test held Today against to-dos made on earlier days | `hyperme_core::tasks_older_arrivals::an_undated_task_from_an_earlier_day_stays_in_today`, `hyperme_core::tasks_older_arrivals::a_finished_undated_task_leaves_today`, `hyperme_core::tasks_older_arrivals::older_undated_tasks_come_last_oldest_first`, `hyperme_core::tasks_older_arrivals::roll_over_does_not_count_undated_tasks`, `hyperme_platform::task_store::the_snapshot_holds_undated_tasks_from_earlier_days` |
+| 0.3.0 | Archived mail never left: a saved sync job kept an old tool list | PR 739 | the test fake did not apply the job's tool list, so the tests passed while the live app failed; PR 739 made the fake apply the list and rebuilt saved jobs from code | `hyperme_core::mail::the_fake_applies_the_jobs_allowlist`, `hyperme_core::mail::an_archived_todo_closes_under_a_job_saved_before_the_recheck`, `hyperme_core::scheduler::seed_refreshes_built_in_tools_and_keeps_state` |
 
 Also from that sitting, not bugs in the build but faults of the process: a step that named the
 wrong screen, and a tool that stopped in its first second on its first real run (PR 710). Both

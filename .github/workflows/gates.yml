@@ -1,0 +1,62 @@
+name: Gates
+
+# The tests of the version gate and the morning report (test-system plan, item T-12). In a file
+# of its own because ci.yml has one writer in this version (T-2). Each test's report goes to the
+# rig's ledger format (scripts/rig-ledger.sh --record-shell) and is kept as an artifact.
+
+on:
+  pull_request:
+    paths:
+      - scripts/version-gate.sh
+      - scripts/test-version-gate.sh
+      - scripts/morning-report.sh
+      - scripts/test-morning-report.sh
+      - scripts/nightly-jobs.txt
+      - scripts/budget-nightly.sh
+      - scripts/hands-on.sh
+      - scripts/rig-ledger.sh
+      - docs/results/sittings-ledger.md
+      - .github/workflows/gates.yml
+  push:
+    branches: [master]
+    paths:
+      - scripts/version-gate.sh
+      - scripts/test-version-gate.sh
+      - scripts/morning-report.sh
+      - scripts/test-morning-report.sh
+      - scripts/nightly-jobs.txt
+      - scripts/budget-nightly.sh
+      - scripts/hands-on.sh
+      - scripts/rig-ledger.sh
+      - docs/results/sittings-ledger.md
+      - .github/workflows/gates.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: Version gate and morning report
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RIG_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shellcheck
+        run: shellcheck scripts/version-gate.sh scripts/test-version-gate.sh scripts/morning-report.sh scripts/test-morning-report.sh
+      - run: sh scripts/rig-ledger.sh --ci-folder gates
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-version-gate.sh --runner gates
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-morning-report.sh --runner gates
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-gates
+          path: target/rig-reports/gates
+          retention-days: 14

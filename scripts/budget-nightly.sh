@@ -3,7 +3,7 @@
 #
 #   scripts/budget-nightly.sh [--db FILE] [--tool FILE] [--out-dir DIR] [--app PATH]
 #                             [--sample-seconds N]
-#   scripts/budget-nightly.sh --check [--tool FILE] [--out-dir DIR]
+#   scripts/budget-nightly.sh --check [--tool FILE] [--out-dir DIR] [--max-age-hours N]
 #
 # Reads the installed app's trace store read-only with `hyperme-quality budgets` (a release build
 # kept outside any worktree, so no build runs at night), samples the running app's memory and
@@ -13,7 +13,8 @@
 # program that could touch the app. Results older than 60 days are removed from <out-dir>.
 #
 # --check is the coordinator's morning read: it prints green, red or no data, and exits 0 only
-# for a green result written in the last 36 hours (1 red or stale, 3 no data).
+# for a green result written in the last 36 hours (1 red or stale, 3 no data). --max-age-hours
+# changes the 36: the version gate asks with 60 and 36 to tell red from late (T-12, R-3).
 set -eu
 # shellcheck source=scripts/sample-lib.sh
 . "$(dirname "$0")/sample-lib.sh"
@@ -24,10 +25,11 @@ out="$HOME/Library/Logs/HyperMe/budgets"
 app="$HOME/Applications/HyperMe.app"
 sample_seconds=60
 check=0
+max_age=36
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1; shift ;;
-    --db|--tool|--out-dir|--app|--sample-seconds)
+    --db|--tool|--out-dir|--app|--sample-seconds|--max-age-hours)
       [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
       case "$1" in
         --db) db="$2" ;;
@@ -35,16 +37,18 @@ while [ $# -gt 0 ]; do
         --out-dir) out="$2" ;;
         --app) app="$2" ;;
         --sample-seconds) sample_seconds="$2" ;;
+        --max-age-hours) max_age="$2" ;;
       esac
       shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
 case "$sample_seconds" in ''|*[!0-9]*|0) echo "--sample-seconds takes a whole number above 0" >&2; exit 2 ;; esac
+case "$max_age" in ''|*[!0-9]*|0) echo "--max-age-hours takes a whole number above 0" >&2; exit 2 ;; esac
 [ -x "$tool" ] || { echo "no report tool at $tool (docs/BUDGETS.md says how to put one there)" >&2; exit 2; }
 
 if [ "$check" = 1 ]; then
-  exec "$tool" budgets --check "$out/latest.json"
+  exec "$tool" budgets --check "$out/latest.json" --max-age-hours "$max_age"
 fi
 
 mkdir -p "$out"
