@@ -372,13 +372,22 @@ fn every_launching_script_requires_a_test_copy() {
         );
     }
     let read = |name: &str| &all.iter().find(|(n, _)| n == name).unwrap().1;
-    let hands_on = keys_lines(read("scripts/hands-on.sh"));
-    assert!(!hands_on.is_empty());
-    for line in hands_on {
-        assert!(line.contains(&format!("{REQUIRE_TEST_COPY}=1")), "{line}");
+    // Each exception is held to a rule of its own here, with no arm for any other name: a script
+    // added to the list without one fails (the verifier of PR 959).
+    for name in KEYS_EXCEPTIONS {
+        match name {
+            "scripts/hands-on.sh" => {
+                let lines = keys_lines(read(name));
+                assert!(!lines.is_empty());
+                for line in lines {
+                    assert!(line.contains(&format!("{REQUIRE_TEST_COPY}=1")), "{line}");
+                }
+            }
+            "scripts/test-hands-on.sh" => assert_eq!(launch_check(read(name)), None),
+            "scripts/rig-live.sh" => assert_eq!(hosted_keys_check(read(name)), Ok(())),
+            other => panic!("{other} is a keys-switch exception with no rule of its own"),
+        }
     }
-    assert_eq!(launch_check(read("scripts/test-hands-on.sh")), None);
-    assert_eq!(hosted_keys_check(read("scripts/rig-live.sh")), Ok(()));
     for known in [
         "scripts/measure-idle.sh",
         "scripts/keydown-turns.sh",

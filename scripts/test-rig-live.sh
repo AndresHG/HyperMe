@@ -328,8 +328,9 @@ bare_posts() { # <swift file>: each post has `<same event>.flags = []` alone on 
        { prev = $0 }
        END { exit !(n > 0 && bad == 0) }' "$1"
 }
-gesture="$(cd "$(dirname "$0")/.." && pwd -P)/rig/fixture/Gesture.swift"
-expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$gesture"
+here="$(cd "$(dirname "$0")/.." && pwd -P)"
+expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$here/rig/fixture/Gesture.swift"
+expect 0 "issue 960: every event the probe posts carries no modifier" bare_posts "$here/rig/probe/Probe.swift"
 refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swift"; }
 expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'

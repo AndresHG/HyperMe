@@ -83,8 +83,10 @@ func center(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
 func click(_ point: CGPoint) {
     let source = CGEventSource(stateID: .hidSystemState)
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
-            .post(tap: .cghidEventTap)
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        // No modifier from the HID system state rides on it (issue 960).
+        event?.flags = []
+        event?.post(tap: .cghidEventTap)
         usleep(50_000)
     }
 }
@@ -94,7 +96,9 @@ func type(_ keys: [CGKeyCode]) {
     let source = CGEventSource(stateID: .hidSystemState)
     for key in keys {
         for down in [true, false] {
-            CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)?.post(tap: .cghidEventTap)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
+            event?.flags = []
+            event?.post(tap: .cghidEventTap)
             usleep(30_000)
         }
     }
@@ -203,7 +207,9 @@ case "tap":
     var posted = 0
     for _ in 0..<3 {
         for down in [true, false] {
-            CGEvent(keyboardEventSource: source, virtualKey: 60, keyDown: down)?.post(tap: .cghidEventTap)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: 60, keyDown: down)
+            event?.flags = []
+            event?.post(tap: .cghidEventTap)
             posted += 1
             CFRunLoopRunInMode(.defaultMode, 0.1, false)
         }
