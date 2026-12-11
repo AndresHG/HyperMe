@@ -133,7 +133,9 @@ Not here: the tools a command calls on a connector
 - The router reaches the app only through `voice_commands::CommandHost` (config, the command
   models, the blocking reads, day rules, the open mail thread, warm search, planning a call,
   ending a command, showing a card). `work_out_in`, `typed` and `run` are generic over it, and
-  the ask box's way is `ask_box::box_ask`. A test drives them with `voice_commands::stand_in`,
+  the ask box's way is `ask_box::box_ask`, reached from `sheet_ask` through `ask_box::BoxApp`
+  so its own wiring (the day card, a command's card, Chat) is driven by a test too (verifier of
+  PR 913). A test drives them with `voice_commands::stand_in`,
   so wiring between the app and a decision is held by a running test, not only the decision.
   New reads from the app go through the trait, never straight to the `AppHandle` inside the
   router ([#868](https://github.com/AndresHG/hyperme/issues/868), verifier of PR 872).
@@ -167,6 +169,9 @@ Not here: the tools a command calls on a connector
   own button answers, 8 December 2026, in the General Coordinator session): "Yes, fall back to
   Chat" (typed text after the name that is a question goes to Chat when no command matches) and
   "Yes, both names" ("HyperMe, …" starts a command like "Hyper, …", typed or spoken).
+- "Whats on today?" written without the apostrophe goes to Chat, typed or spoken, since the day
+  rows fold "what's" to two words: known, not fixed
+  ([#917](https://github.com/AndresHG/hyperme/issues/917)).
 - Answer-slot follow-ups from the reviews of #596, none urgent: [#707](https://github.com/AndresHG/hyperme/issues/707) (0.3.1).
 - Quick notes, "Hyper, note that …": where they go ([#74](https://github.com/AndresHG/hyperme/issues/74), PRD Q-15).
 
