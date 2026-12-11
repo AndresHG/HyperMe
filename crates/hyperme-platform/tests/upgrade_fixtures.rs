@@ -21,19 +21,40 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The versions CHANGELOG.md lists as released (`## [x.y.z] - <date>`), trial builds left out.
+/// The versions CHANGELOG.md lists as released (`## [x.y.z] - YYYY-MM-DD`): a version still
+/// being written (`- not yet released`) and trial builds are left out.
 fn released() -> Vec<String> {
-    let text = std::fs::read_to_string(repository().join("CHANGELOG.md")).unwrap();
-    text.lines()
+    released_in(&std::fs::read_to_string(repository().join("CHANGELOG.md")).unwrap())
+}
+
+fn released_in(changelog: &str) -> Vec<String> {
+    let dated = |rest: &str| {
+        let date = rest.trim_start().strip_prefix("- ").unwrap_or("");
+        let parts: Vec<&str> = date.trim().split('-').collect();
+        parts.len() == 3
+            && [4, 2, 2]
+                .iter()
+                .zip(&parts)
+                .all(|(n, p)| p.len() == *n && p.parse::<u32>().is_ok())
+    };
+    changelog
+        .lines()
         .filter_map(|l| l.strip_prefix("## ["))
         .filter_map(|l| l.split_once(']'))
         .filter(|(v, rest)| {
-            rest.trim_start().starts_with("- ")
-                && !v.contains('-')
-                && v.split('.').all(|p| p.parse::<u32>().is_ok())
+            dated(rest) && !v.contains('-') && v.split('.').all(|p| p.parse::<u32>().is_ok())
         })
         .map(|(v, _)| v.to_owned())
         .collect()
+}
+
+/// AC-1: a version is released once its heading has a date; one still being written is not, so
+/// it needs no fixture yet (master's 0.3.1 heading once broke this).
+#[test]
+fn only_dated_versions_are_released() {
+    let changelog = "## [Unreleased]\n## [0.3.1] - not yet released\n## [0.3.0] - 2026-12-09\n\
+                     ## [0.1.0-alpha.1] - 2026-11-27\n## [0.1.0] - 2026-12-03\n";
+    assert_eq!(released_in(changelog), ["0.3.0", "0.1.0"]);
 }
 
 /// A copy of version `v`'s fixture in a temporary folder of its own, named for `what`.
