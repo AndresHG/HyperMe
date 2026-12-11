@@ -126,7 +126,12 @@ Not here: the tools a command calls on a connector
   slot, note and close while its card is still on screen), never with a bare generation. Closing
   or replacing the answer card stops only an answer that streams into the card, never one the Chat
   page took the slot for. A Done card refused keeps its turn as cancelled. Cards and hides are
-  painted to the page only if no later show or hide has painted (`pill::paint_in_order`). With
+  painted to the page only if no later show or hide has painted (`pill::paint_in_order`, under
+  the one `PAINTED` gate: `runtime::paint_in_order`, and the hide's paint is
+  `runtime::paint_hidden`). The app's `AnswerPanel` is built over `runtime::CardPanel`
+  (`show_card_as`, `settle_when` and the panel's state), so what each call passes through is held
+  by a test with a panel of its own (T-11, [#814](https://github.com/AndresHG/hyperme/issues/814)
+  items 7 and 8). With
   Keep chats off a card closing takes its thread only when every turn in it a card made, the page
   asks in it nothing and no other card of it shows (`chats::card_thread_gone`)
   ([#707](https://github.com/AndresHG/hyperme/issues/707)).
@@ -139,6 +144,14 @@ Not here: the tools a command calls on a connector
   so wiring between the app and a decision is held by a running test, not only the decision.
   New reads from the app go through the trait, never straight to the `AppHandle` inside the
   router ([#868](https://github.com/AndresHG/hyperme/issues/868), verifier of PR 872).
+- The checks a card's write makes right before it goes read the settings through
+  `tasks::LiveSettings` (the config and the connectors' registry): `voice_commands::still_asks`,
+  and the Draft's `may_draft_now` and `still_saving`. The app's reads its own files; a test's
+  (`tasks::SettingsFile`) a `config.toml` it writes, so those checks run in a test (T-11,
+  [#836](https://github.com/AndresHG/hyperme/issues/836) item 1). A Disconnect's first steps
+  (token, mail threads, open Draft) are `connectors::let_go_at_once` over `Disconnecting`, and a
+  Draft write's stale result is dropped by `runtime::arrival` as its card is armed; each is held
+  by a test (#836 item 3).
 
 ## Open questions
 

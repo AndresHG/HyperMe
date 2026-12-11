@@ -100,6 +100,65 @@ pub fn connector_registry(
     registry(app, &*config(app)?)
 }
 
+/// The connector settings as they are now, read again at each ask (issue 639): the config and
+/// the connectors' registry. The app's reads its own files; a test's reads a settings file of
+/// its own, so the app's checks run in a test (#836 item 1).
+pub(crate) trait LiveSettings {
+    fn config(&self) -> Result<std::sync::Arc<hyperme_core::config::Config>, String>;
+    fn registry(&self) -> Result<hyperme_core::registry::Registry, String>;
+}
+
+impl LiveSettings for tauri::AppHandle {
+    fn config(&self) -> Result<std::sync::Arc<hyperme_core::config::Config>, String> {
+        config(self)
+    }
+    fn registry(&self) -> Result<hyperme_core::registry::Registry, String> {
+        connector_registry(self)
+    }
+}
+
+/// A settings file a test writes, read as the app reads its own (#836 item 1): the config file
+/// as `ConfigFile` loads it, and the registry from the built-in presets and its connectors.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct SettingsFile(std::sync::Arc<hyperme_core::config_file::ConfigFile>);
+
+#[cfg(test)]
+impl SettingsFile {
+    /// A `config.toml` in a folder of its own under the temporary folder, holding the default
+    /// config followed by `connectors`.
+    pub(crate) fn new(name: &str, connectors: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("hyperme-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            format!("{}\n{connectors}", hyperme_core::config::DEFAULT_CONFIG),
+        )
+        .unwrap();
+        Self(std::sync::Arc::new(
+            hyperme_core::config_file::ConfigFile::new(path),
+        ))
+    }
+
+    /// Writes `connectors` in place of the file's, through `ConfigFile::rewrite` as Settings does.
+    pub(crate) fn rewrite(&self, connectors: &str) {
+        let text = format!("{}\n{connectors}", hyperme_core::config::DEFAULT_CONFIG);
+        self.0.rewrite(|_| Ok(text)).unwrap();
+    }
+}
+
+#[cfg(test)]
+impl LiveSettings for SettingsFile {
+    fn config(&self) -> Result<std::sync::Arc<hyperme_core::config::Config>, String> {
+        self.0.load().map_err(|e| e.to_string())
+    }
+    fn registry(&self) -> Result<hyperme_core::registry::Registry, String> {
+        hyperme_core::connector_settings::registry(None, &self.config()?.connectors)
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// The task store for a voice command: only while daily tasks run.
 pub fn task_store(app: &tauri::AppHandle) -> Result<Arc<SqliteTaskStore>, String> {
     Ok(tasks_on(app)?.store.clone())
