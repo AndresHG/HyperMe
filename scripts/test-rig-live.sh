@@ -381,6 +381,8 @@ expect 0 "AC-8b-1: every check ok, the soak too, is green" soak_run "ok one" "ok
 expect 1 "AC-8b-1: a soak not measured is never green" soak_run "ok one" "ok soak # SKIP not measured: 12 traced"
 skip_counted() { soak_run "ok one" "ok soak # SKIP not measured: x"; ! grep -q "reported 0 times" "$scratch/v.tap"; }
 expect 0 "AC-8b-1: a soak not measured counts as reported, once" skip_counted
+soak_exit() { tap="$scratch/e.tap"; echo "# live" > "$tap"; echo "ok one" >> "$tap"; failures=0; soak_report 3 "not measured: x" > /dev/null; live_close "$scratch/checks-soak.txt" > /dev/null; [ "$(tail -1 "$tap")" = "# exit 1" ]; }
+expect 0 "AC-8b-1: a run whose soak was not measured ends its report non-zero" soak_exit
 expect 1 "AC-8b-1: a soak reported both ok and not measured is red" soak_run "ok one" "ok soak" "ok soak # SKIP not measured: x"
 
 echo "# $total failed"

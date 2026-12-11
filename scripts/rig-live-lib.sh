@@ -96,10 +96,8 @@ soak_verdict() {
 soak_report() {
   case "$1" in
     0) ok soak ;;
-    3)
-      say "ok soak # SKIP $(echo "$2" | tr '\n' ' ' | sed 's/ *$//')"
-      failures=$((failures + 1))
-      ;;
+    # live_close turns the run's exit non-zero for it, through live_verdict.
+    3) say "ok soak # SKIP $(echo "$2" | tr '\n' ' ' | sed 's/ *$//')" ;;
     *) not_ok soak "$2" ;;
   esac
 }
