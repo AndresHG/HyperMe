@@ -42,11 +42,17 @@ dev_a=$(bundle dev-a org.hyperme.HyperMe.dev yes)
 dev_b=$(bundle dev-b org.hyperme.HyperMe.dev yes)
 old=$(bundle old org.hyperme.HyperMe.dev no)
 installed=$(bundle installed org.hyperme.HyperMe yes)
+cand=$(bundle 0123456 org.hyperme.HyperMe.dev yes)
 
 # The stand-in sampler: round N of SIDE prints line N of $work/samples/SIDE
 # ("cpu_seconds footprint_start_kib footprint_end_kib wakeups").
+# Round 0 (the before build's unmeasured first round) prints $work/samples/warm if there is one.
 cat > "$work/sampler" <<'SH'
 #!/bin/sh
+if [ "$3" = 0 ]; then
+  if [ -f "$SAMPLES/warm" ]; then cat "$SAMPLES/warm"; else sed -n 1p "$SAMPLES/$1"; fi
+  exit 0
+fi
 sed -n "${3}p" "$SAMPLES/$1"
 SH
 chmod +x "$work/sampler"
@@ -85,6 +91,13 @@ samples drift "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
   "0.06 24576 22528 1;0.06 24576 26624 1;0.06 24576 24576 1"
 samples timer "0.06 24576 24576 240;0.06 24576 24576 300;0.06 24576 24576 270" \
   "0.12 24576 24576 6240;0.12 24576 24576 6300;0.12 24576 24576 6270"
+samples unreadable "0.06 24576 24576 1;0.06 24576;0.06 24576 24576 1" \
+  "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
+# The first round of a sitting reads apart (a wild before round): thrown away, it cannot widen
+# what is allowed, so #839's CPU stays red.
+samples firstwild "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
+  "1.20 24576 24576 9;1.30 24576 24576 9;1.98 24576 24576 9"
+printf '%s\n' "3.00 24576 24576 300" > "$work/firstwild/warm"
 samples exited "0.06 24576 24576 1;exited;0.06 24576 24576 1" \
   "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
 
@@ -126,6 +139,11 @@ code=$(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 run
 [ "$(run exited "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED" "$work/out" && ! grep -q "verdict:" "$work/out" &&
   pass "a round that measured nothing is never a verdict" || fail "an exited round gave a verdict: $(cat "$work/out")"
 
+[ "$(run unreadable "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED" "$work/out" && ! grep -q "verdict:" "$work/out" &&
+  pass "a reading that could not be taken is never a verdict" || fail "an unreadable round gave a verdict: $(cat "$work/out")"
+[ "$(run firstwild "$dev_a" "$dev_b")" = 1 ] && grep -q "Round 0, before" "$work/out" && ! grep -q "| before | 0 |" "$work/out" &&
+  pass "the sitting's first round is run and thrown away" || fail "round 0 counted or a wild first round hid a regression: $(cat "$work/out")"
+
 # --record writes the candidate record's line (AC-5, read by version-gate.sh R-5), and only for a
 # verdict. The repository is a copy, so the real docs/results/candidates is never written.
 repo="$work/repo"
@@ -141,26 +159,32 @@ rec() { # SAMPLES ARGS...
   echo $?
   set -e
 }
-[ "$(rec flat --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$dev_b")" = 0 ] &&
+[ "$(rec flat --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$cand")" = 0 ] &&
   [ "$(cat "$record")" = "idle-compare passed docs/results/idle.md" ] &&
   pass "a green comparison records 'idle-compare passed <evidence>'" || fail "green record: $(cat "$record" 2>&1) $(cat "$work/out")"
-[ "$(rec cpu --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$dev_b")" = 1 ] &&
+[ "$(rec cpu --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$cand")" = 1 ] &&
   [ "$(tail -1 "$record")" = "idle-compare failed docs/results/idle.md" ] &&
   pass "a red comparison records 'idle-compare failed'" || fail "red record: $(cat "$record")"
 before_lines=$(wc -l < "$record")
-[ "$(rec exited --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$dev_b")" = 2 ] &&
+[ "$(rec exited --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$cand")" = 2 ] &&
   [ "$(wc -l < "$record")" = "$before_lines" ] &&
   pass "an unmeasured round records nothing" || fail "an unmeasured round wrote a line: $(cat "$record")"
-[ "$(rec flat --record "$sha" "$dev_a" "$dev_b")" = 2 ] &&
+[ "$(rec flat --record "$sha" "$dev_a" "$cand")" = 2 ] &&
   pass "--record without --out is refused" || fail "--record without --out was accepted"
-[ "$(rec flat --out "$work/elsewhere.md" --record "$sha" "$dev_a" "$dev_b")" = 2 ] &&
+[ "$(rec flat --out "$work/elsewhere.md" --record "$sha" "$dev_a" "$cand")" = 2 ] &&
   pass "--record with evidence outside the repository is refused" || fail "outside evidence accepted"
 [ "$(rec flat --out "$repo/docs/results/idle.md" --record abc123 "$dev_a" "$dev_b")" = 2 ] &&
   pass "--record refuses a short commit" || fail "a short commit was accepted"
+[ "$(rec flat --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$dev_b")" = 2 ] && grep -q "another commit" "$work/out" &&
+  pass "--record refuses an after build of another commit" || fail "another commit's build was recorded: $(cat "$work/out")"
+[ "$(rec flat --out "$repo/docs/results/idle.md" --record "$sha" --seconds 60 "$dev_a" "$cand")" = 2 ] &&
+  pass "--record refuses a run shorter than 600 s" || fail "a 60 s run was recorded"
+[ "$(rec flat --out "$repo/docs/results/idle.md" --record "$sha" --rounds 1 "$dev_a" "$cand")" = 2 ] &&
+  pass "--record refuses fewer than three rounds" || fail "a one-round run was recorded"
 
 # The rounds alternate, so a drift of the machine falls on both sides.
 run flat "$dev_a" "$dev_b" >/dev/null
-order=$(grep -o '^Round [0-9], [a-z]*' "$work/out" | sed 's/^Round //' | tr '\n' ' ')
+order=$(grep -o '^Round [1-9], [a-z]*' "$work/out" | sed 's/^Round //' | tr '\n' ' ')
 [ "$order" = "1, before 1, after 2, after 2, before 3, before 3, after " ] &&
   pass "rounds alternate before, after, after, before" || fail "round order: $order"
 

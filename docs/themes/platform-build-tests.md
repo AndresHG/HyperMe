@@ -600,9 +600,11 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   a runner yet. Still open: whether the system-wide Accessibility element answers there (asking
   it for the focused app failed).
 - #839 (idle up after the Draft panel): the runner bisect (T-9 AC-1) found no change between
-  763f3cc and 1812482 in any state it reaches; the issue's numbers fit its method's faults (a
-  copy that heard the keys, dictations in the window, a busy Mac). Whether master idles under
-  0.05% on the owner's Mac (AC-2) waits on the coordinator's comparison while he is away. A copy
+  763f3cc and 1812482, but only for an app whose dictation never started, so no change is named
+  and AC-1 stays open. The issue's numbers may fit its method's faults (a copy that heard the
+  keys, dictations in the window, a busy Mac). That is tested by AC-2, master against itself on
+  the owner's Mac while he is away; if it is not under 0.05% there, the bisect moves to his Mac
+  on builds with T-1 applied to each point. A copy
   whose dictation did not start idles at 0.5% CPU on a WebKit display link
   ([#947](https://github.com/AndresHG/hyperme/issues/947)).
 - Most test scripts print no `ok <case>` line yet, so a tag can name none of their cases

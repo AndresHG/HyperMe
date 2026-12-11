@@ -5,9 +5,10 @@
 #   scripts/idle-compare.sh [--seconds N] [--rounds R] [--settle S] [--stacks DIR] [--out FILE]
 #                           [--record COMMIT] [--runner] BEFORE.app AFTER.app
 #
-# Before the first round each bundle is started once and stopped, unmeasured: the first start of a
-# fresh build on a clean machine idles higher (the runner's first rounds, docs/results). Each
-# round starts one bundle's binary from this shell with no window (no walkthrough), waits
+# Before the rounds each bundle is started once and stopped, and one full round of the before
+# build is run, both unmeasured: the first start of a fresh build and the first round of a
+# sitting idle apart from the rest (docs/results/2026-12-11-idle-bisect-839.md). Each round starts
+# one bundle's binary from this shell with no window (no walkthrough), waits
 # --settle seconds (default 30), then reads the main process's processor time, footprint and idle
 # wake-ups, waits --seconds (default 600), reads them again and stops the process it started, by
 # its pid. Rounds alternate before, after, after, before, ... so a drift of the machine falls on
@@ -40,7 +41,9 @@
 # wakes it. --out FILE also writes the report there. --record COMMIT (with --out, a path inside
 # this repository) appends the candidate record's line for COMMIT, `idle-compare passed|failed
 # <the --out path>`, to docs/results/candidates/COMMIT.md (T-9 AC-5, read by version-gate.sh R-5);
-# a refusal or an unmeasured round writes no line, so the gate finds none. Numbers only. macOS
+# it refuses a run shorter than AC-3's (600 s, three rounds) and an after bundle built from
+# another commit or with uncommitted changes. A refusal or an unmeasured round writes no line,
+# so the gate finds none. Numbers only. macOS
 # only.
 set -eu
 # An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
@@ -85,6 +88,9 @@ if [ -n "$record" ]; then
   case "$out" in /*) out_abs="$out" ;; *) out_abs="$PWD/$out" ;; esac
   case "$out_abs" in "$root"/*) evidence="${out_abs#"$root"/}" ;;
     *) refuse "--record needs --out inside this repository, so the line's evidence is a repository path" ;; esac
+  # The record stands for AC-3's comparison of that very build: 600 s, three rounds a side.
+  [ "$seconds" -ge 600 ] && [ "$rounds" -ge 3 ] ||
+    refuse "--record needs at least --seconds 600 and --rounds 3 (AC-3), not $seconds s and $rounds"
 fi
 if [ "$runner" = 1 ]; then
   rig_hosted_check "$(id -un)" || refuse "--runner runs only on a GitHub-hosted macOS runner"
@@ -109,6 +115,16 @@ check_bundle() {
 }
 check_bundle "$before"
 check_bundle "$after"
+if [ -n "$record" ]; then
+  built=$(plist_value "$after/Contents/Info.plist" HyperMeGitCommit)
+  case "$built" in
+    *-dirty|"") refuse "--record: the after build ($built) is not a clean commit" ;;
+  esac
+  case "$record" in
+    "$built"*) ;;
+    *) refuse "--record $record: the after build is $built, another commit" ;;
+  esac
+fi
 [ -z "$stacks" ] || mkdir -p "$stacks"
 
 # One round of BUNDLE: prints "cpu_seconds footprint_start_kib footprint_end_kib wakeups".
@@ -127,7 +143,11 @@ real_round() {
     sample "$pid" 10 -file "$stacks/$2-$3.txt" >/dev/null 2>&1 || true
   fi
   stop "$pid"
-  echo "$c0 $c1 ${f0:-0} ${f1:-0} ${w0:-0} ${w1:-0}" |
+  # A reading that could not be taken is never read as 0: the round is not measured.
+  for v in "$c0" "$c1" "$f0" "$f1" "$w0" "$w1"; do
+    [ -n "$v" ] || { echo "unreadable"; return 0; }
+  done
+  echo "$c0 $c1 $f0 $f1 $w0 $w1" |
     awk '{ printf "%.2f %d %d %d\n", $2 - $1, $3, $4, $6 - $5 }'
 }
 
@@ -160,6 +180,11 @@ if [ -z "${HM_IDLE_SAMPLER:-}" ]; then
     stop "$warm"
   done
 fi
+# The first round of a sitting reads apart from the rest (the runner's before round 1, in CPU
+# and in wake-ups, docs/results/2026-12-11-idle-bisect-839.md), and it would always be the before
+# side's: one full round of the before build is run first and thrown away.
+echo "Round 0, before: idle for $seconds s, not counted…" >&2
+round before "$before" 0 >/dev/null
 i=1
 while [ $i -le "$rounds" ]; do
   if [ $((i % 2)) = 1 ]; then order="before after"; else order="after before"; fi
@@ -167,9 +192,9 @@ while [ $i -le "$rounds" ]; do
     if [ "$side" = before ]; then b="$before"; else b="$after"; fi
     echo "Round $i, $side: idle for $seconds s…" >&2
     line=$(round "$side" "$b" "$i")
-    case "$line" in
-      exited*|"") echo "NOT MEASURED: round $i of $side exited or gave no sample" >&2; exit 2 ;;
-    esac
+    if ! echo "$line" | awk 'NF == 4 { for (i = 1; i <= 4; i++) if ($i !~ /^-?[0-9.]+$/) exit 1; exit 0 } { exit 1 }'; then
+      echo "NOT MEASURED: round $i of $side exited or gave no reading ($line)" >&2; exit 2
+    fi
     echo "$side $i $line" >> "$results"
   done
   i=$((i + 1))
