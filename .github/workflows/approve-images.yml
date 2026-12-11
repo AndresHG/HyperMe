@@ -1,0 +1,158 @@
+name: Approve images
+
+# Spec 671 slice 4, AC-23 (design 5.2): makes the approved images again on the runner the "Look"
+# workflow compares on (macos-26), never on a developer's Mac (R-25), and keeps them with a
+# side-by-side sheet (old, new and difference, light beside dark) as artifacts. It has read
+# permission only and commits nothing.
+#
+# Started two ways, both on a branch:
+#   - by hand: `gh workflow run approve-images.yml --ref <branch> -f which=pages` (pages, bubble or
+#     all); this needs the workflow on the default branch.
+#   - by the label "approve images" on a pull request (all), which also works on the pull request
+#     that adds or changes this file.
+#
+# Then the thread downloads the images (`gh run download <run> -n approved-images-pages`, or `-bubble`), copies them
+# into the checkout (the artifact keeps the repository's paths), commits them to its pull request,
+# and links the sheet (artifact approve-images-sheet-*) for the design gate. The owner sees a sheet
+# only when the gate passes him a question of taste (P3).
+
+on:
+  workflow_dispatch:
+    inputs:
+      which:
+        description: Which images to make again
+        type: choice
+        options: [pages, bubble, all]
+        default: all
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: approve-images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    name: Make the page images (WebKit, macos-26)
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.which != 'bubble') ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'approve images')
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/web/package-lock.json
+            app/ui-tests/package-lock.json
+
+      - name: Install packages
+        run: |
+          npm ci --prefix app/web --no-audit --no-fund
+          npm ci --prefix app/ui-tests --no-audit --no-fund
+          echo "PLAYWRIGHT_VERSION=$(jq -er '.packages["node_modules/@playwright/test"].version' app/ui-tests/package-lock.json)" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install WebKit
+        working-directory: app/ui-tests
+        run: npx playwright install webkit
+
+      - name: Keep the approved images as committed
+        run: cp -R app/ui-tests/approved "$RUNNER_TEMP/old"
+
+      # `npm run update` writes each image the comparison would fail, and each missing one.
+      - name: Make the page images
+        working-directory: app/ui-tests
+        run: npm run update
+
+      - name: Sheet and images
+        if: always()
+        run: |
+          node app/ui-tests/sheet.mjs --title "Page images made on the runner, run ${{ github.run_id }}" \
+            --old "$RUNNER_TEMP/old" --new app/ui-tests/approved --changed-only \
+            --out "$RUNNER_TEMP/sheet" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/images"
+          git ls-files --others --modified --exclude-standard -- app/ui-tests/approved \
+            | while IFS= read -r f; do mkdir -p "$RUNNER_TEMP/images/$(dirname "$f")"; cp "$f" "$RUNNER_TEMP/images/$f"; done
+          echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}, macOS $(sw_vers -productVersion)." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: approve-images-sheet-pages
+          path: ${{ runner.temp }}/sheet
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: approved-images-pages
+          path: ${{ runner.temp }}/images
+          retention-days: 14
+
+  bubble:
+    name: Make the bubble's references (Swift, macos-26)
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.which != 'pages') ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'approve images')
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Keep the references as committed
+        run: cp -R crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperReferences "$RUNNER_TEMP/old"
+
+      # In recording mode the tests write each reference and skip its comparison.
+      - name: Make the bubble's references
+        working-directory: crates/hyperme-platform/swift/HyperMeBubble
+        env:
+          HYPER_RECORD: "1"
+        run: swift test --filter RenderTests
+
+      - name: Sheet and images
+        if: always()
+        run: |
+          refs=crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperReferences
+          node app/ui-tests/sheet.mjs --title "Bubble references made on the runner, run ${{ github.run_id }}" \
+            --old "$RUNNER_TEMP/old" --new "$refs" --changed-only \
+            --out "$RUNNER_TEMP/sheet" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/images"
+          git ls-files --others --modified --exclude-standard -- "$refs" \
+            | while IFS= read -r f; do mkdir -p "$RUNNER_TEMP/images/$(dirname "$f")"; cp "$f" "$RUNNER_TEMP/images/$f"; done
+          echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}, macOS $(sw_vers -productVersion)." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: approve-images-sheet-bubble
+          path: ${{ runner.temp }}/sheet
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: approved-images-bubble
+          path: ${{ runner.temp }}/images
+          retention-days: 14
