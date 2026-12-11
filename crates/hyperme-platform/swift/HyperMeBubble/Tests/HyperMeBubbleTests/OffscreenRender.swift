@@ -4,7 +4,8 @@
 // would flatten the face's perspective.
 //
 // References live in Tests/HyperReferences (outside the test target, so SwiftPM does not bundle
-// them). `HYPER_RECORD=1` writes them again after a deliberate change of look;
+// them). `HYPER_RECORD=1` writes them again after a deliberate change of look, on the CI runner
+// only (the "Approve images" workflow, spec 671 R-25);
 // `HYPER_RENDER_OUT=/some/folder` also writes every render there for a person to look at.
 import AppKit
 import Metal
@@ -125,6 +126,14 @@ enum OffscreenRender {
             }
         }
         return Double(differing) / Double(pa.count / 4)
+    }
+
+    /// One line per render compared, its name, the reference file it was compared with and the
+    /// measured difference (`difference`, a share of pixels), for scripts/look-renders.sh (spec 671,
+    /// AC-24: XCTest reports methods, not renders) and for the sheet, which marks a render changed
+    /// by this measure rather than by its bytes (CARenderer's bytes vary from run to run).
+    static func compared(_ render: String, with reference: String, difference: Double) {
+        print("look-render: \(render) \(reference) \(difference)")
     }
 
     static func reference(_ name: String) throws -> CGImage {

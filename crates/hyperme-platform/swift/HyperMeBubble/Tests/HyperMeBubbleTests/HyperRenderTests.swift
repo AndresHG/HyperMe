@@ -1,9 +1,10 @@
 // Spec 391, AC-20: Hyper rendered offscreen in each state, against reference images with a
 // tolerance (R-46, R-51). The render, the comparison and the reference files are shared with the
 // bubble's renders (OffscreenRender.swift). Looks under test are shapes, gradients, masks and
-// shadows only, which CARenderer draws. To write the references again after a deliberate change
-// of look:
-//   HYPER_RECORD=1 swift test --filter HyperRenderTests
+// shadows only, which CARenderer draws. Each render compared prints one line (spec 671, AC-24; see
+// BubbleRenderTests). The references are made on the CI runner by the "Approve images" workflow,
+// which runs, after a deliberate change of look:
+//   HYPER_RECORD=1 swift test --filter RenderTests
 // To also write every render, at both sizes on both backdrops, as PNG files for a person to look
 // at (a folder outside the repository):
 //   HYPER_RENDER_OUT=/some/folder swift test --filter HyperRenderTests
@@ -188,6 +189,7 @@ final class HyperRenderTests: XCTestCase {
                     }
                     let reference = try OffscreenRender.reference(referenceName)
                     let off = difference(image, reference)
+                    OffscreenRender.compared(name, with: referenceName, difference: off)
                     if off > worst.0 { worst = (off, name) }
                     XCTAssertLessThanOrEqual(
                         off, Self.pixelTolerance, "\(name) against \(referenceName): \(off * 100)% of pixels differ")

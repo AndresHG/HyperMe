@@ -1,0 +1,235 @@
+name: Look
+
+# Spec 671 slice 4, the look on the runner (test-system plan, T-5). Three jobs:
+#
+#   pages-look: every approved page image (app/ui-tests/approved) compared on a pinned Mac runner,
+#     in WebKit, as the Linux `pages` job of ci.yml cannot (its fonts differ). AC-22.
+#   bubble-references: the native bubble's offscreen renders compared with their references, and
+#     the list of renders held against Tests/HyperReferences/renders.txt by
+#     scripts/look-renders.sh, which also refuses a run with recording on. AC-24.
+#   look-scripts: the tests of the sheet and of the render check, on Linux.
+#
+# Each Mac job keeps a side-by-side sheet of its images as an artifact, for the design gate
+# (AC-23). Approved images are made by the "Approve images" workflow on this same runner, never on
+# a developer's Mac (R-25). ci.yml has one writer in this version (T-2), so this is a file of its
+# own; it is not under the CI gate, and shows as its own checks on a pull request.
+#
+# Runs on pull requests that can change a page, the bubble or these checks; on every push to
+# master, so a change of the runner image shows the next day at the latest; and by hand.
+
+on:
+  pull_request:
+    paths:
+      - app/web/**
+      - app/ui-tests/**
+      - crates/hyperme-platform/swift/**
+      - scripts/look-renders.sh
+      - scripts/look-shots.sh
+      - scripts/test-look-renders.sh
+      - .github/workflows/pages-look.yml
+      - .github/workflows/approve-images.yml
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # As in ci.yml: the pull request's head, beside the merge commit the run tests (issue 764).
+  RIG_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  pages-look:
+    name: Page images (WebKit, macos-26)
+    # The label is pinned: macos-latest moves, and a new system draws fonts differently.
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base commit too, to say whether a failure came with the pull request's own pages.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/web/package-lock.json
+            app/ui-tests/package-lock.json
+
+      - name: Install packages
+        run: |
+          npm ci --prefix app/web --no-audit --no-fund
+          npm ci --prefix app/ui-tests --no-audit --no-fund
+          echo "PLAYWRIGHT_VERSION=$(jq -er '.packages["node_modules/@playwright/test"].version' app/ui-tests/package-lock.json)" >> "$GITHUB_ENV"
+
+      # WebKit for the pinned Playwright, kept between runs by its version.
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install WebKit
+        working-directory: app/ui-tests
+        run: npx playwright install webkit
+
+      # The page config writes its JSON report to target/rig-reports/$RIG_RUNNER/ (issue 764).
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder pages-look
+
+      # The approved images as committed, before the run: a missing one is written by the run.
+      - name: Keep the approved images as committed
+        run: cp -R app/ui-tests/approved "$RUNNER_TEMP/approved"
+
+      # Two workers: one (the default on three cores) took 14.6 minutes; three made behaviour
+      # tests time out (run 48754787243).
+      - name: Compare every page image (spec 671, AC-22)
+        working-directory: app/ui-tests
+        env:
+          RIG_RUNNER: pages-look
+        run: npm test -- --workers=2
+
+      # Playwright fails on a missing approved image, never on an unused one (AC-22).
+      - name: Every approved page image compared (spec 671, AC-22)
+        if: success() || failure()
+        run: |
+          sh scripts/look-shots.sh target/rig-reports/pages-look/pages.shots.txt "$RUNNER_TEMP/approved" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Which image the runner had, next to any failure; and whether the pull request changed a
+      # page at all. When it did not, the runner's image changed: remake the images.
+      - name: Explain a failure
+        if: failure()
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          {
+            echo "### The page images differ"
+            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}, macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), Playwright $PLAYWRIGHT_VERSION."
+            if [ -n "$BASE" ]; then
+              if git diff --quiet "$BASE" HEAD -- app/web app/ui-tests; then
+                echo "This pull request changes nothing under app/web or app/ui-tests, so the runner image changed. Run the \"Approve images\" workflow (pages) on a branch and commit its images."
+              else
+                echo "If the change is meant, run the \"Approve images\" workflow (pages) on this branch, read its sheet, and commit its images."
+              fi
+            fi
+            echo "The sheet of the differences is the artifact pages-look-sheet."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Every run keeps its sheet (AC-23): on a red run the failed images, actual beside approved
+      # with Playwright's diff; on a green one every approved image it compared.
+      - name: Sheet
+        if: always()
+        run: |
+          node app/ui-tests/sheet.mjs --title "Page images, run ${{ github.run_id }}" \
+            --old "$RUNNER_TEMP/approved" --report target/rig-reports/pages-look/pages.playwright.json \
+            --out "$RUNNER_TEMP/sheet" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the sheet
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-look-sheet
+          path: ${{ runner.temp }}/sheet
+          retention-days: 14
+
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-pages-look
+          path: target/rig-reports/pages-look
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+  bubble-references:
+    name: Bubble renders (Swift, macos-26)
+    runs-on: macos-26
+    timeout-minutes: 30
+    # `shell: bash` runs with `-eo pipefail`: `swift test | tee` keeps swift's exit code.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder bubble-references
+
+      # AC-24: the comparison never records. The render check refuses HYPER_RECORD too.
+      - name: Compare the bubble's renders (spec 671, AC-24)
+        working-directory: crates/hyperme-platform/swift/HyperMeBubble
+        env:
+          HYPER_RENDER_OUT: ${{ runner.temp }}/renders
+        run: |
+          swift test --filter RenderTests 2>&1 | tee "$GITHUB_WORKSPACE/target/rig-reports/bubble-references/renders.swift.txt"
+
+      - name: Every reference compared, every render listed (spec 671, AC-24)
+        run: |
+          sh scripts/look-renders.sh target/rig-reports/bubble-references/renders.swift.txt \
+            crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperReferences | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Sheet
+        if: always()
+        run: |
+          node app/ui-tests/sheet.mjs --title "Bubble renders, run ${{ github.run_id }}" \
+            --old crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperReferences \
+            --new "$RUNNER_TEMP/renders" \
+            --measures target/rig-reports/bubble-references/renders.swift.txt \
+            --out "$RUNNER_TEMP/sheet" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the sheet
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bubble-references-sheet
+          path: ${{ runner.temp }}/sheet
+          retention-days: 14
+
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-bubble-references
+          path: target/rig-reports/bubble-references
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+  look-scripts:
+    name: Look scripts (sheet, render check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder look-scripts
+      - name: Shell checks
+        run: shellcheck scripts/look-renders.sh scripts/look-shots.sh scripts/test-look-renders.sh
+      - name: The render check's tests (spec 671, AC-24)
+        run: sh scripts/rig-ledger.sh --record-shell scripts/test-look-renders.sh --runner look-scripts
+      - name: The sheet's tests (spec 671, AC-23)
+        working-directory: app/ui-tests
+        run: node --test test-sheet.mjs test-shots-reporter.mjs
+      - name: Keep the reports for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-look-scripts
+          path: target/rig-reports/look-scripts
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

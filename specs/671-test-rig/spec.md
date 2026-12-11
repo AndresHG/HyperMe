@@ -669,7 +669,11 @@ the reviewed draft, so AC-8 stands first, out of order.
 **Slice 4, the look on the runner**
 
 - **AC-22** A job on `macos-26` compares every approved page image and fails on a difference above
-  the threshold that is already set (0.2% of pixels). `[job: pages-look]`
+  the threshold: Playwright's `ssim-cie94` comparator at 0 differing pixels, against images made
+  on that runner. Amended 11 December 2026 (item T-5): the threshold set before, pixelmatch at
+  0.2% of pixels, passed a 2-point change of a card's corner radius on every image, because
+  pixelmatch does not count anti-aliased pixels and a rounded corner is nearly all of them
+  (`docs/results/2026-12-11-look-on-runner.md`). `[job: pages-look]`
 - **AC-23** The "approve images" job, run on a branch, produces new page and bubble images and a
   side-by-side sheet as artifacts and commits nothing. Every run of the look jobs uploads its
   sheet. `[record: docs/results/<date>-look-on-runner.md, which links one run of each job]`

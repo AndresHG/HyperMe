@@ -1,8 +1,15 @@
 // Page screenshot checks (docs/DESIGN.md, "Checks"): WebKit, the engine of macOS's web view, at
-// fixed sizes, light and dark. Approved images live next to the spec; they are made on a Mac,
-// because the system font and its rendering are part of what they show.
+// fixed sizes, light and dark. Approved images live next to the spec. They are made and compared
+// on one pinned Mac runner, macos-26 (.github/workflows/approve-images.yml and pages-look.yml,
+// spec 671 slice 4): the system font and its rendering are part of what they show, and another
+// Mac draws a few pixels differently.
 //
-// CI runs the behaviour tests only, on Linux: `npm run test:behaviour` passes `--ignore-snapshots`,
+// The comparison is Playwright's `ssim-cie94` at 0 differing pixels (spec 671, AC-22, amended
+// 11 December 2026). Pixelmatch, the default, skips anti-aliased pixels: at 0.2% it let a 2-point
+// change of a card's corner radius through on every image. One machine renders byte for byte the
+// same run to run, so 0 holds there.
+//
+// CI's Linux job runs the behaviour tests only: `npm run test:behaviour` passes `--ignore-snapshots`,
 // which skips every image comparison (`toHaveScreenshot`) and keeps every other check. PORT picks
 // another port when several worktrees run the checks at once.
 //
@@ -32,12 +39,13 @@ const rigReport = `${repo}target/rig-reports/${process.env.RIG_RUNNER || 'local'
 export default defineConfig({
   testDir: '.',
   fullyParallel: true,
-  reporter: [['list'], ['json', { outputFile: rigReport }]],
+  // The images the run compared, for scripts/look-shots.sh (spec 671, AC-22).
+  reporter: [['list'], ['json', { outputFile: rigReport }], ['./shots-reporter.mjs', { outputFile: rigReport.replace(/playwright\.json$/, 'shots.txt') }]],
   // Whether this run compared images: `--ignore-snapshots` passes every `toHaveScreenshot` without
   // making it, so the ledger counts no image check of a run that does not say `compared`.
   metadata: { commit: commit(), snapshots: process.argv.includes('--ignore-snapshots') ? 'ignored' : 'compared' },
   snapshotPathTemplate: '{testDir}/approved/{arg}-{projectName}{ext}',
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled' } },
+  expect: { toHaveScreenshot: { comparator: 'ssim-cie94', maxDiffPixels: 0, animations: 'disabled' } },
   use: {
     baseURL: `http://localhost:${port}`,
     browserName: 'webkit',
