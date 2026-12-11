@@ -4,6 +4,7 @@
 // fixture saw and not on what the job says it sent. Modelled on the probe's fixture
 // (rig/probe/Fixture.swift).
 //
+//   keydown code=<virtual key>   (each key this app receives)
 //   ready pid=<pid> window=<number> field=<x,y,w,h> secure=<x,y,w,h> ax=<0|1> listen=<0|1> post=<0|1>
 //     (global, top-left origin; the last three are what macOS grants a bare binary the script
 //     starts on this runner, as the rig build is started: evidence for a paste or key that never
@@ -87,6 +88,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.makeFirstResponder(field)
+        // Evidence, not a verdict: each key that reaches this app (an Escape a card's tap
+        // took never does).
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            write("keydown code=\(event.keyCode)")
+            return event
+        }
         control = FileHandle(forReadingAtPath: controlPath)
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.poll() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
