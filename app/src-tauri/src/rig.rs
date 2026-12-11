@@ -245,7 +245,19 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     }
     let config = scenario.data_dir.join("config.toml");
-    let (speech_port, cleanup_port) = ports_in(&config).unwrap_or((0, 0));
+    // A config already there is one this rig wrote, still sending every role and task to the
+    // stand-ins; any other could send the scenario's dictations to a real provider (review 1 of
+    // PR 932), so it is refused.
+    let (speech_port, cleanup_port) = if config.exists() {
+        ports_in(&config).ok_or_else(|| {
+            format!(
+                "{} does not send speech, cleanup and every task to the rig's stand-ins",
+                config.display()
+            )
+        })?
+    } else {
+        (0, 0)
+    };
     let speech = bind(speech_port)?;
     let cleanup = bind(cleanup_port)?;
     if !config.exists() {
@@ -269,10 +281,28 @@ fn port_of(listener: &std::net::TcpListener) -> Result<u16, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The ports of the two stand-ins in a config the rig wrote.
+/// The ports of the two stand-ins in a config the rig wrote, or `None` when the config does not
+/// choose them for speech, cleanup and every task, all on loopback.
 fn ports_in(config: &Path) -> Option<(u16, u16)> {
+    use hyperme_core::config::Task;
     let text = std::fs::read_to_string(config).ok()?;
     let config = hyperme_core::config::Config::parse(&text, config).ok()?;
+    let loopback = |endpoint: &str| {
+        endpoint.is_empty()
+            || endpoint.starts_with("http://127.0.0.1:")
+            || endpoint.starts_with("ws://127.0.0.1:")
+    };
+    let chosen = config.speech.provider == SPEECH
+        && loopback(&config.speech.endpoint)
+        && config.cleanup.provider == CLEANUP
+        && loopback(&config.cleanup.endpoint)
+        && Task::ALL.iter().all(|&task| {
+            let task = config.task(task);
+            task.provider == CLEANUP && loopback(&task.endpoint) && !task.endpoint.is_empty()
+        });
+    if !chosen {
+        return None;
+    }
     let port = |name: &str| -> Option<u16> {
         let endpoint = &config.provider(name)?.endpoint;
         let after = endpoint.split("127.0.0.1:").nth(1)?;
@@ -778,6 +808,16 @@ hold_ms = 1600
         std::fs::write(&config, config_text(41001, 41002).unwrap()).unwrap();
         assert_eq!(ports_in(&config), Some((41001, 41002)));
         std::fs::write(&config, "").unwrap();
+        assert_eq!(ports_in(&config), None);
+        // A config that sends cleanup elsewhere is not the rig's (review 1 of PR 932).
+        let elsewhere = hyperme_core::config::choose_provider(
+            &config_text(41001, 41002).unwrap(),
+            hyperme_core::config::Role::Cleanup,
+            "groq",
+            "openai/gpt-oss-20b",
+        )
+        .unwrap();
+        std::fs::write(&config, elsewhere).unwrap();
         assert_eq!(ports_in(&config), None);
     }
 }

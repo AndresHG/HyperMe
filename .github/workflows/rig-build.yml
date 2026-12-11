@@ -94,6 +94,20 @@ jobs:
             | tee target/rig-reports/rig-build/platform-rig.cargo.txt
           cargo test -p hyperme-app --features rig --locked --bin hyperme rig:: \
             | tee target/rig-reports/rig-build/app-rig.cargo.txt
+          # A filter that matches nothing passes with 0 tests (R-8): each test the ACs cite must
+          # be listed as passed, or the job is red.
+          missing=0
+          for t in keychain::tests::memory_stores_share_their_items_and_never_call_the_keychain; do
+            grep -q "^test $t ... ok$" target/rig-reports/rig-build/platform-rig.cargo.txt \
+              || { echo "::error::$t did not run and pass"; missing=1; }
+          done
+          for t in a_scenario_needs_a_hosted_runner a_real_folder_is_refused a_scenario_is_sealed \
+            a_scenario_reads_as_documented the_stand_ins_answer_through_the_real_clients \
+            a_restart_finds_the_stand_ins_ports; do
+            grep -q "^test rig::tests::$t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
+              || { echo "::error::rig::tests::$t did not run and pass"; missing=1; }
+          done
+          exit "$missing"
 
       - name: Build the rig build
         run: |
