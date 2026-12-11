@@ -3,7 +3,9 @@
 Every `[person]` step of [the steps file](0-3-1-hands-on-steps.md), 59 in all, in one sitting,
 grouped by where it happens and in the order to do them. One line each: what to do, then what to
 see. The words to expect, the preconditions and the code lines are in the steps file, under the
-same id; this page only orders them. The `[m]` steps (S-1, O-40, O-41, O-45) are not his: a script
+same id; this page only orders them. The 59 are 9 setup steps, 45 O and M steps of his pass, 3 paid runs and the 2 of the watch. The
+steps file's "his pass: 48" also counts the three `[m]` steps O-40, O-41 and O-45. The `[m]` steps
+(S-1, O-40, O-41, O-45) are not his: a script
 runs them on his Mac in the coordinator's slot. Drafted for the coordinator, who asks the owner
 about every step marked **candidate to cut** before the sitting; nothing here is cut yet.
 
@@ -14,9 +16,11 @@ about every step marked **candidate to cut** before the sitting; nothing here is
 - M-1, M-3, M-7, M-8, M-9, M-10 and M-14 passed on "HyperMe Dev", with screenshots and store
   counts.
 - M-2, M-4, M-5 and M-6: the connector page's four lines read as written, set by the settings
-  file, not the dropdown. What is left for him is the native dropdown itself.
-- M-11: its first half was seen (the Draft opens and parks on Hyper, the mark lit). What is left
-  for him is setting `create_draft` to Off and seeing the mark go out.
+  file, not the dropdown. Seen by the coordinator on `ae8c4e3`, not recorded by the runner (the
+  table has them "not run (cannot-drive)"). What is left for him is the native dropdown itself.
+- M-11: its first half was seen by the coordinator, not recorded by the runner (the Draft opens
+  and parks on Hyper, the mark lit). What is left for him is setting `create_draft` to Off and
+  seeing the mark go out.
 - P-3: the page test `home-chat-thread-past-200` holds both of its criteria on a stand-in store
   of 250 threads.
 - O-39: the store tests of issue 740 AC-1 (`issue740_ac1_…` in `hyperme-core` and
@@ -45,7 +49,7 @@ own accounts or cost money on his yes (O-42 to O-44, P-1 to P-3).
 | 9 | A watch, not in the sitting | the Google Cloud console; his HyperMe in two weeks | 2 | 0 |
 | | **Total** | | **59** | **23** |
 
-Without the candidates, the sitting itself (groups 1 to 8) is 57 steps, or 34 if all 23
+Without the watch, the sitting itself (groups 1 to 8) is 57 steps, or 34 if all 23
 candidates are cut.
 
 ## 1. First run of "HyperMe Dev" (9)

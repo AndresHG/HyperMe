@@ -42,7 +42,7 @@ Numbers and steps only: every subject, body and phrase below is invented.
 | --- | --- |
 | MACHINE, on "HyperMe Dev" | 7 (4 with model calls) |
 | OWNER: setup of "HyperMe Dev" | 10 |
-| OWNER: his pass | 48: O-1 to O-23 and O-28 to O-45 (41), and M-2, M-4, M-5, M-6, M-11, M-12 and M-13 (7) |
+| OWNER: his pass | 48: O-1 to O-23 and O-28 to O-45 (41, of which O-40, O-41 and O-45 are `[m]` steps a script runs), and M-2, M-4, M-5, M-6, M-11, M-12 and M-13 (7) |
 | Paid runs, each on his yes | 3 runs |
 | Already run | 2 (listed at the end) |
 
@@ -97,7 +97,8 @@ short pass … ?": "Sí a las dos"): M-2, M-4, M-5, M-6, M-11, M-12 and M-13. Ea
 why a machine cannot run it. What a machine already saw of them, on `ae8c4e3`: the connector
 page's four lines of M-2, M-4, M-5 and M-6 read as written, by the settings-file way (below,
 "For the hands-on runner"); and M-11's first half, the Draft opening and parking on Hyper with
-the mark lit.
+the mark lit. Both were seen by the coordinator, not recorded by the runner, whose table has the
+steps "not run (cannot-drive)".
 
 ### The test copy itself
 

@@ -14,8 +14,8 @@ microphone choice with Bluetooth headphones are fixed in the places listed below
 
 ### Added
 
-- After an update, when a permission dictation needs is off (for example Input Monitoring), a
-  card on Hyper names it, and **Fix** opens Settings → Setup check (#692).
+- At launch, when a permission dictation needs is off (for example Input Monitoring, as after
+  an update), a card on Hyper names it, and **Fix** opens Settings → Setup check (#692).
 - "HyperMe, …" starts a command as "Hyper, …" does. Typed in the quick sheet after the name,
   words that are no command go to Chat, without the name (#722).
 - Settings → Connectors says when a tool set to Off or Ask before stops a sync ("Mail is not
@@ -30,8 +30,18 @@ microphone choice with Bluetooth headphones are fixed in the places listed below
   reaches Gmail or your model (#639).
 - With a display that has a microphone (such as a Studio Display) and the lid closed, HyperMe
   listens with the display's microphone before a Bluetooth headset's. A microphone that hears
-  nothing hands the dictation to the next one, so its later words arrive, and Settings →
-  General's "Last dictation used" follows each dictation while the page is open (#723).
+  nothing hands the dictation to the next one, so its later words arrive, and the pill says
+  "Mac mic silent · used <your headset>" in place of "Pasted". Settings → General's "Last
+  dictation used" follows each dictation while the page is open (#723).
+- When the model set for voice commands has no key and a cleanup fallback is set, commands run
+  on the fallback: the command's words, with the time zone, the app in front, the dictionary line
+  and any selection, go to that provider under your key for it. Each such command says "Read by
+  the fallback model" in its steps. With no fallback set, nothing is sent (#868).
+- A `config.toml` written by an older version gets this version's command words at load, so
+  older installs reach the ticket, event and mail commands. A shipped command word you deleted
+  from your file comes back (#869).
+- A command that cannot reach its provider says "could not reach the commands host" (it said
+  "tasks host") (#636).
 - Mail you archive or delete in Gmail leaves "waiting for you" and Today at the next sync, all
   at once, instead of 20 every half hour. HyperMe reads mail one by one only when your inbox
   list could not be fully checked (#749).
@@ -47,14 +57,16 @@ microphone choice with Bluetooth headphones are fixed in the places listed below
 
 - "Hyper, create a ticket in Linear" (or GitHub) with that tracker not connected, or its sign-in
   gone, shows a card that says so, and saves no to-do (#748, #869).
-- A typed command whose Commands model has no key says why it was not done, and is never sent to
-  Chat, which could answer as if it had done it (#868).
+- A typed command whose Commands model has no key, with no fallback set, says why it was not
+  done ("Commands have no key"), instead of going to Chat, which could answer as if it had done
+  it. A question typed after the name still goes to Chat (#868).
 - "Hyper, what's on today?" typed in the quick sheet gets the day answer, and Chat's "today"
   counts the to-dos of Today (#902).
 - A to-do with no date shows in Today after the Mac's time zone moves west (#740).
 - An answer card left on Thinking closes when you ask in Chat meanwhile, and a card closed late
   keeps its turn cancelled (#707).
-- ⌘O on an answer card opens Chat at its thread even when it is older than the newest 200 (#400).
+- ⌘O on an answer card opens Chat at its thread even when it is older than the newest 200; its
+  row leaves the list once you open another thread (#400).
 - Quit asks to save a changed correction in History every time, not only when its reports arrived
   in order (#634).
 - In History's details, the player's keys act only when no other sheet is on top, and Esc closes
