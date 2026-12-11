@@ -4,7 +4,10 @@
 // fixture saw and not on what the job says it sent. Modelled on the probe's fixture
 // (rig/probe/Fixture.swift).
 //
-//   ready pid=<pid> window=<number> field=<x,y,w,h> secure=<x,y,w,h>   (global, top-left origin)
+//   ready pid=<pid> window=<number> field=<x,y,w,h> secure=<x,y,w,h> ax=<0|1> listen=<0|1> post=<0|1>
+//     (global, top-left origin; the last three are what macOS grants a bare binary the script
+//     starts on this runner, as the rig build is started: evidence for a paste or key that never
+//     arrives)
 //   active | inactive        the app gained or lost the front
 //   key | unkey              its window gained or lost key
 //   text len=<n>             the text field's text changed (its text is read by `value`)
@@ -87,7 +90,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         control = FileHandle(forReadingAtPath: controlPath)
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.poll() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-            write("ready pid=\(getpid()) window=\(window.windowNumber) field=\(globalRect(field)) secure=\(globalRect(secure))")
+            write("ready pid=\(getpid()) window=\(window.windowNumber) field=\(globalRect(field)) secure=\(globalRect(secure)) ax=\(AXIsProcessTrusted() ? 1 : 0) listen=\(CGPreflightListenEventAccess() ? 1 : 0) post=\(CGPreflightPostEventAccess() ? 1 : 0)")
         }
     }
 
@@ -165,4 +168,20 @@ let app = NSApplication.shared
 let delegate = Fixture()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+// An Edit menu, as every app a user dictates into has: in AppKit ⌘V (and ⌘A, ⌘C, ⌘X) reach a
+// text field only as the key equivalents of these items, so without it the app's paste arrives
+// and does nothing (the first trial run, 11 December 2026).
+let menu = NSMenu()
+let appItem = NSMenuItem()
+appItem.submenu = NSMenu()
+menu.addItem(appItem)
+let editItem = NSMenuItem()
+let edit = NSMenu(title: "Edit")
+edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+editItem.submenu = edit
+menu.addItem(editItem)
+app.mainMenu = menu
 app.run()

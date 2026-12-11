@@ -286,6 +286,10 @@ else
   not_ok paste_lands "$why"
 fi
 
+# Evidence, not a verdict: how each dictation ended (pasted or only copied), for a paste that
+# never lands.
+sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/outcomes.txt" 2>&1 || true
+
 traced=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
 if why=$(traced_verdict "$traced"); then
   ok dictations_traced
@@ -312,6 +316,8 @@ at_ms = 25000
 hold_ms = 1600"; then
   if until_n 90 card_shown; then
     moment card_shown "$held"
+    # Evidence, not a verdict: the card's words, which say so when its keys are unavailable.
+    js pill "return document.getElementById('card').innerText" > "$work/card.txt" 2>&1 || true
     "$gesture" key escape
     if until_n 10 card_gone; then moment card_dismissed "$held"; else echo "card_dismissed $held" >> "$expect"; say "#   the card still shown 10 s after Escape"; fi
   else
