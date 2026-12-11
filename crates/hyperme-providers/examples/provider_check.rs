@@ -11,7 +11,8 @@
 //! - `plan` prints each provider, its cheapest priced model, the calls and the estimated cost in
 //!   US cents from the catalogue's prices (`default-providers.toml`). It makes no network call
 //!   and reads no key (AC-12).
-//! - `run` refuses unless `--yes-cost` is at or above the estimate, and refuses inside a CI job
+//! - `run` refuses unless `--yes-cost` is at or above the most the run can cost (every cleanup
+//!   answer at [`OUTPUT_CAP`]; the plan's "at most"), and refuses inside a CI job
 //!   (`CI` or `GITHUB_ACTIONS` set): no provider key lives in GitHub (AC-13, AC-14). Keys come
 //!   only from the dev copy's Keychain service, [`DEV_KEYS`] (`HyperMe Dev`), read-only, never
 //!   from the installed app's `HyperMe` and never from the environment. A provider with no key
@@ -182,6 +183,12 @@ fn total(planned: &[Planned]) -> Option<f64> {
     planned.iter().map(|p| p.cents).sum()
 }
 
+/// The most the run can cost in US cents (every cleanup answer at [`OUTPUT_CAP`]): what
+/// `--yes-cost` must cover. `None` when a planned model has no price.
+fn bound(planned: &[Planned]) -> Option<f64> {
+    planned.iter().map(|p| p.worst).sum()
+}
+
 fn plan_lines(planned: &[Planned]) -> Vec<String> {
     let mut lines: Vec<String> = planned
         .iter()
@@ -198,19 +205,17 @@ fn plan_lines(planned: &[Planned]) -> Vec<String> {
             )
         })
         .collect();
-    let worst: Option<f64> = planned.iter().map(|p| p.worst).sum();
-    if let Some(worst) = worst {
-        lines.push(format!(
-            "at most: {worst:.3} US cents (each cleanup answer capped at {OUTPUT_CAP} tokens)"
-        ));
+    match (total(planned), bound(planned)) {
+        (Some(cents), Some(most)) => {
+            lines.push(format!("estimated total: {cents:.3} US cents"));
+            lines.push(format!(
+                "at most: {most:.3} US cents (each cleanup answer capped at {OUTPUT_CAP} \
+                 tokens; pass --yes-cost {} or more)",
+                most.ceil()
+            ));
+        }
+        _ => lines.push("estimated total: unknown, a model has no price (use --only)".to_owned()),
     }
-    lines.push(match total(planned) {
-        Some(cents) => format!(
-            "estimated total: {cents:.3} US cents (pass --yes-cost {} or more)",
-            cents.ceil()
-        ),
-        None => "estimated total: unknown, a model has no price (use --only)".to_owned(),
-    });
     lines
 }
 
@@ -360,12 +365,13 @@ async fn run(
     if planned.is_empty() {
         return Err("refused: no provider to check".to_owned());
     }
-    let Some(estimate) = total(&planned) else {
+    let Some(most) = bound(&planned) else {
         return Err("refused: a planned model has no price; leave it out with --only".to_owned());
     };
-    if ask.yes_cost < estimate {
+    // The yes covers the most the run can cost, not the estimate (AC-13 as amended after #903).
+    if ask.yes_cost < most {
         return Err(format!(
-            "refused: the estimate is {estimate:.3} US cents, above --yes-cost {}",
+            "refused: the run may cost up to {most:.3} US cents, above --yes-cost {}",
             ask.yes_cost
         ));
     }
@@ -709,6 +715,11 @@ async fn main() {
     }
 }
 
+/// The crate's own local OpenAI-compatible server for tests (`tests/chat_server`).
+#[cfg(test)]
+#[path = "../tests/chat_server/mod.rs"]
+mod chat_server;
+
 #[cfg(test)]
 mod tests {
     //! Stand-in providers and a memory key store: no network, no key, no Keychain. Each test
@@ -929,10 +940,14 @@ mod tests {
         let lines = plan_lines(&planned);
         assert_eq!(lines.len(), planned.len() + 2);
         let worst: f64 = planned.iter().map(|p| p.worst.unwrap()).sum();
+        assert_eq!(bound(&planned), Some(worst));
+        assert!(lines[planned.len()].starts_with("estimated total: "));
         assert_eq!(
-            lines[planned.len()],
+            lines[planned.len() + 1],
             format!(
-                "at most: {worst:.3} US cents (each cleanup answer capped at {OUTPUT_CAP} tokens)"
+                "at most: {worst:.3} US cents (each cleanup answer capped at {OUTPUT_CAP} \
+                 tokens; pass --yes-cost {} or more)",
+                worst.ceil()
             )
         );
         assert!(
@@ -940,7 +955,6 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with("speech speechmatics `melia-1`: 1 call(s), "))
         );
-        assert!(lines.last().unwrap().starts_with("estimated total: "));
     }
 
     /// AC-12: the cost arithmetic: an hour's price over the clip's seconds, and per-million
@@ -967,6 +981,16 @@ mod tests {
         assert!(total(&planned).is_some());
         planned[0].cents = None;
         assert_eq!(total(&planned), None);
+        // The plan's --yes-cost hint is the bound's, not the estimate's.
+        let mut two = plan(&Config::default(), &["groq".to_owned()]);
+        two[0].cents = Some(0.5);
+        two[0].worst = Some(3.2);
+        assert!(
+            plan_lines(&two)
+                .last()
+                .unwrap()
+                .ends_with("pass --yes-cost 4 or more)")
+        );
         assert!(plan_lines(&planned).last().unwrap().contains("unknown"));
     }
 
@@ -1005,20 +1029,25 @@ mod tests {
         assert!(stand_in.seen().is_empty());
     }
 
-    /// AC-13: `run` refuses when `--yes-cost` is below the estimate, before any call; at or
-    /// above it, it runs.
+    /// AC-13 (amended after #903): `run` refuses when `--yes-cost` is below the most the run can
+    /// cost, even at or above the estimate, before any call; at the bound, it runs.
     #[tokio::test]
-    async fn ac13_run_refuses_below_the_estimate_and_runs_at_it() {
+    async fn ac13_run_refuses_below_the_bound_and_runs_at_it() {
         let dir = TempDir::new("cost");
         let config = Config::default();
-        let estimate = total(&plan(&config, &["groq".to_owned()])).unwrap();
+        let planned = plan(&config, &["groq".to_owned()]);
+        let (estimate, most) = (total(&planned).unwrap(), bound(&planned).unwrap());
+        assert!(estimate < most);
         let stand_in = StandIn::default();
         let keys = Keys::with(&["groq"]).dev();
-        let below = ask(&["groq"], estimate - 0.0001, &PCM, &dir.0);
+        let at_estimate = ask(&["groq"], estimate, &PCM, &dir.0);
+        let refused = run(&config, &keys, &stand_in, &no_ci(), &at_estimate).await;
+        assert!(refused.unwrap_err().contains("above --yes-cost"));
+        let below = ask(&["groq"], most - 0.0001, &PCM, &dir.0);
         let refused = run(&config, &keys, &stand_in, &no_ci(), &below).await;
         assert!(refused.unwrap_err().contains("above --yes-cost"));
         assert!(stand_in.seen().is_empty());
-        let at = ask(&["groq"], estimate, &PCM, &dir.0);
+        let at = ask(&["groq"], most, &PCM, &dir.0);
         let ran = run(&config, &keys, &stand_in, &no_ci(), &at).await.unwrap();
         assert_eq!(ran.len(), 1);
         assert_eq!(ran[0].result, Outcome::Passed);
@@ -1033,7 +1062,7 @@ mod tests {
         let config = Config::default();
         let only = ["speechmatics", "groq", "openai", "openrouter"];
         let planned = plan(&config, &only.map(str::to_owned));
-        let cost = total(&planned).unwrap();
+        let cost = bound(&planned).unwrap();
         let stand_in = StandIn {
             failing: vec!["groq"],
             empty: vec!["openai"],
@@ -1147,7 +1176,7 @@ mod tests {
         let config = Config::default();
         let keys = Keys::with(&["groq"]).dev();
         let only = ["groq", "openrouter"];
-        let cost = total(&plan(&config, &only.map(str::to_owned))).unwrap();
+        let cost = bound(&plan(&config, &only.map(str::to_owned))).unwrap();
         let ask = ask(&only, cost, &PCM, &dir.0);
         let ran = run(&config, &keys, &StandIn::default(), &no_ci(), &ask)
             .await
@@ -1559,6 +1588,34 @@ mod tests {
         std::fs::remove_file(repo.join("crates/a/new.rs")).unwrap();
         std::fs::write(repo.join("Cargo.lock"), "# invented\n").unwrap();
         assert!(script().1.contains("uncommitted"));
+    }
+
+    /// AC-13: the real cleanup call sends the check's output cap in its request body (here on
+    /// the chat-completions protocol, as `max_tokens`), against a local stand-in server: the
+    /// bound `--plan` states holds on the wire, not only in the stand-ins.
+    #[tokio::test]
+    async fn ac13_the_real_cleanup_request_carries_the_cap() {
+        use crate::chat_server;
+        let (base, requests) = chat_server::serve(
+            chat_server::models(),
+            chat_server::streamed(&["Invented ", "answer."]),
+        )
+        .await;
+        let model = &plan(&Config::default(), &["groq".to_owned()])[0].model;
+        let mut config = config_for(Role::Cleanup, "groq", model).unwrap();
+        config.cleanup.endpoint = base;
+        let keys = Keys::with(&["groq"]);
+        let answer = Real.cleanup(&config, &keys, &texts()[0], 1_234).await;
+        assert_eq!(answer.as_deref(), Ok("Invented answer."));
+        let seen = requests.lock().unwrap().clone();
+        let chat = seen
+            .iter()
+            .find(|r| r.starts_with("POST /v1/chat/completions"))
+            .expect("a chat request");
+        let body: serde_json::Value =
+            serde_json::from_str(chat.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body["max_tokens"], 1_234, "{body}");
+        assert_eq!(body["model"], model.as_str());
     }
 
     /// AC-16: `scripts/provider-files.txt` classifies every file under
