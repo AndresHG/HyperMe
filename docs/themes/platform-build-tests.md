@@ -171,6 +171,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   the renders differ from `Tests/HyperReferences/renders.txt`, or when recording is on. The
   ledger's `--from-ci` reads only `ci.yml`'s runs, so the Look reports (`rig-reports-pages-look`,
   `-bubble-references`, `-look-scripts`) do not reach it yet.
+  Merged on 11 December 2026 (PR 909): each run compares all 150 approved page images and 130
+  bubble renders against 114 reference files on `macos-26`, and `look-shots.sh` guards the
+  comparison. Its first day found two wrong test fixtures, which had made wrong approved images
+  ([#946](https://github.com/AndresHG/hyperme/issues/946)). Left open: [#937](https://github.com/AndresHG/hyperme/issues/937) to [#941](https://github.com/AndresHG/hyperme/issues/941) (the CI side) and
+  [#943](https://github.com/AndresHG/hyperme/issues/943) to [#945](https://github.com/AndresHG/hyperme/issues/945) (what the images show; #944 and #945 are decision cards).
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -240,6 +245,16 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
   on a busy machine). Nothing was bought; a larger Mac runner was priced and not bought.
+- Issue 902's fix (PR 913) is held by a wiring test since 11 December 2026 (PR 919):
+  `sheet_ask` hands its effects to `sheet_ask_in` through a small `BoxApp` trait, so a test
+  drives the ask box's own wiring; three mutations of it had passed every test. It drives only
+  the named day question, not the unnamed one ([#933](https://github.com/AndresHG/hyperme/issues/933)).
+- What 11 December 2026 taught. Hosted macOS runners are the bottleneck: jobs waited 30 to 60
+  minutes for one, and one update-test Mac job was cancelled with no runner ever assigned
+  (PR 931). The hands-on pass of the candidate on the owner's Mac needed him about six times;
+  T-6 slice 7 (end to end on a hosted Mac) is meant to remove that. And a session could not
+  run step P-1: the quality harness reads a key only from `OPENAI_API_KEY` or the installed
+  app's Keychain item, never the test copy's ([#950](https://github.com/AndresHG/hyperme/issues/950)).
 - The two daily rounds of questions are at 9:00 and 19:00; anything that blocks a release
   still comes at once (owner, 8 December 2026, same section, answer 7).
 
@@ -438,7 +453,7 @@ login user `runner`), and refuses a scenario folder that is, is inside or holds 
 `scripts/test-rig-guards.sh` against the build, and makes one sealed run
 (`scripts/rig-sealed.sh`). Never in a release: `scripts/release-symbols.sh` fails on the rig's
 symbols, and `release_build.rs` on the feature. What differs from the design is in
-[design.md 6.1](../../specs/671-test-rig/design.md).
+[design.md 6.1](../../specs/671-test-rig/design.md). Merged on 11 December 2026 (PR 932).
 
 **End to end** (spec 671 slice 7, T-6): the workflow `e2e.yml` builds the rig build with the
 end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, behind `rig`,
@@ -583,6 +598,10 @@ provider file's last change since the last `v*` tag, and every file classified i
 `docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
 `scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word, the budget
 check and the open tracking issues: the coordinator's morning read.
+PR 918 (11 December 2026) added a case for each of three gate lines whose mutation survived,
+runs `gh` and the ledger in `--root`, and refuses a candidate record as its own evidence; that
+R-6 accepts any other existing file as evidence is [#920](https://github.com/AndresHG/hyperme/issues/920). The first run on a candidate
+(0.3.1 on 491bc41) is in [its record](../results/2026-12-11-version-gate-0.3.1.md).
 
 **An update keeps the user's data** (test-system plan T-8, #930). Each published version has
 a data folder in `crates/hyperme-platform/tests/fixtures/upgrade/data-<v>`, made once on a
@@ -611,7 +630,8 @@ launch script allowed to start the installed kind, and only behind `rig_hosted_g
 previous release or no fixture is red, never green. Its `--record` writes the `update-test`
 line of `docs/results/candidates/<commit>.md`. `tests/update_signature.rs` (macOS) keeps the
 signature rules on every pull request with fixed archives signed once with a throwaway key whose
-private half was deleted.
+private half was deleted. Merged on 11 December 2026 (PR 931); audio files, connector rows and
+the history file's schema are not in the fixtures yet ([#942](https://github.com/AndresHG/hyperme/issues/942)).
 
 **Mutations in the diff.** `.github/workflows/mutants.yml`, started by hand with a pull
 request's number, runs cargo-mutants (MIT, 27.1.0, a tool the job installs) on that pull
