@@ -56,7 +56,16 @@ On the runner (run 48759830654): 52 image comparisons failed, 4 to 24,183 pixels
 ## Correction to commit 5ff9e80
 
 Its message says two page changes hid behind the old 0.2 % threshold. One was real and intended:
-"fn" became "Fn" in the hint (PR 595). The other was not a page change: Settings > Language model
-lost its "Reasoning effort" row only because the test mock sent an empty effort list, a shape the
-app never sends (each list starts with "off"). The mock now sends what the app sends, and the
-`settings-language` images were remade on the runner with the row back.
+"fn" became "Fn" in the hint (PR 595). The other was not a page change. Master's
+`settings-language` images have the "Reasoning effort" row; the images 5ff9e80 made on the runner
+lost it, because the test mock sent an empty effort list, a shape the app never sends (each list
+starts with "off"). The mock now sends what the app sends, and the remade images have the row, as
+master's do. The design gate found a mock of the same kind: the `connector-google-events` fixture
+left out `read_allowed`, so its select was empty; it is fixed and those images remade too.
+
+## Accent colour of native controls
+
+The runner draws checked checkboxes and the selected radio in system blue where the page asks for
+Hyper violet (`accent-color: var(--color-accent)`); this Mac, with the same Playwright 1.59.1 and
+macOS 26.6.2, draws them violet. Affected approved images: `settings-language-*` and
+`connect-dialog-events-*`. Whether the owner's app shows blue is not measured here.
