@@ -346,8 +346,8 @@ tracking_body() { # <report> [unreliable checks, one a line]
     sed -n 's/^\([a-z_]*\)$/- live::\1: unreliable (red, then ok on the retry)/p' "$2"
   fi
   awk '
-    /^not ok / { n++; print "- live::" $3 ": failed"; next }
-    /^ok [^ ]+ # SKIP/ { n++; print "- live::" $2 ": not measured"; next }
+    /^not ok / { n++; if ($3 ~ /^[a-z_]+$/) print "- live::" $3 ": failed"; else print "- a check whose name is not a check name: failed"; next }
+    /^ok [^ ]+ # SKIP/ { n++; if ($2 ~ /^[a-z_]+$/) print "- live::" $2 ": not measured"; else print "- a check whose name is not a check name: not measured"; next }
     /^ok / { n++; good++ }
     END { printf "\n%d of %d checks ok\n", good, n }
   ' "$1"
@@ -472,4 +472,19 @@ merge_reports() { # <checks> <first> <retry>
     case "$line" in "ok $t") ;; *) bad=1 ;; esac
   done
   echo "# exit $bad"
+}
+
+# The night's word, for the tracking issue (AC-32) and the run's conclusion: `red` when the final
+# report (the first run's, or merge_reports' after the retry) is red under live_verdict with the
+# <quarantined> checks; else `unreliable` when <unreliable> (unreliable_checks' list) names any
+# check; else `green`.
+night_word() { # <checks> <final report> <unreliable> <quarantined>
+  local tap=$2 failures=0
+  if ! live_verdict "$1" "$4" > /dev/null 2>&1; then
+    echo red
+  elif [ -s "$3" ] && grep -q . "$3"; then
+    echo unreliable
+  else
+    echo green
+  fi
 }

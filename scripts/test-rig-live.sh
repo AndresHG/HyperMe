@@ -412,6 +412,9 @@ expect 0 "AC-32: the body never quotes a not measured reason" body_lacks "12 tra
 printf 'two\nsoak\n' > "$scratch/unreliable.txt"
 unreliable_said() { tracking_body "$scratch/red.tap" "$scratch/unreliable.txt" | grep -qxF -- "- live::two: unreliable (red, then ok on the retry)"; }
 expect 0 "R-10: the body lists a check that passed only on the retry" unreliable_said
+printf '# live\nnot ok two;rm -rf ~ [x](http://y)\nnot ok Some_Words here\n' > "$scratch/odd.tap"
+odd_names() { ! tracking_body "$scratch/odd.tap" | grep -q "rm\|http\|Some"; }
+expect 0 "AC-32: the body takes only check names, never other text of the report" odd_names
 
 # --- The wiring: each verdict reaches its line (the verifier of PR 959) ------------------------
 # report_check runs a verdict and writes its check's line; stand-in verdicts give each status.
@@ -565,6 +568,19 @@ expect 0 "R-10: all ok after the retry ends '# exit 0'" merged_green
 printf '# live\nok one\n# exit 1\n' > "$scratch/m4.tap"
 merged_missing() { merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m4.tap" | grep -qx "not ok two"; }
 expect 0 "R-10: a check red first and missing on the retry keeps its red line" merged_missing
+
+# --- The night's word for the tracking issue: red, green, or unreliable (green only on retry) ---
+printf 'live::one\nlive::two\n' > "$scratch/checks-n.txt"
+night_is() { # <expected word> <final report lines (|)> <unreliable names (|)> <quarantined>
+  printf '%s' "$2" | tr '|' '\n' > "$scratch/n.tap"
+  printf '%s' "$3" | tr '|' '\n' > "$scratch/n.unr"
+  [ "$(night_word "$scratch/checks-n.txt" "$scratch/n.tap" "$scratch/n.unr" "$4")" = "$1" ]
+}
+expect 0 "AC-32: every check ok at the first try is green" night_is green "# live|ok one|ok two|# exit 0|" "" ""
+expect 0 "R-10: ok after the retry, with a check red first, is unreliable" night_is unreliable "# live|ok one|ok two|# exit 0|" "two|" ""
+expect 0 "AC-32: a check red after the retry is red" night_is red "# live|ok one|not ok two|# exit 1|" "" ""
+expect 0 "R-10: a quarantined check red is not a red night" night_is green "# live|ok one|not ok two|# exit 1|" "" "two"
+expect 0 "AC-29: a check missing from the final report is red" night_is red "# live|ok one|# exit 1|" "" ""
 
 echo "# $total failed"
 [ "$total" -eq 0 ]
