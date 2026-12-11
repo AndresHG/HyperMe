@@ -429,17 +429,31 @@ expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict
 expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
 expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
 
-# rig-live.sh writes no bare `ok`: every listed check comes from report_check with a verdict, once.
+# rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
+# verdict (the one this file tests for it), once. A listed check missing here is refused too.
+verdict_for() {
+  case "$1" in
+    virtual_input) echo input_verdict ;;
+    dictations_traced) echo traced_verdict ;;
+    focus_stays) echo focus_verdict ;;
+    paste_lands) echo paste_verdict ;;
+    secure_field_is_silent) echo secure_verdict ;;
+    *) return 1 ;;
+  esac
+}
 wiring() { # <script> <checks list>
   if grep -nE '(^|[;&|]|then|else|do)[[:space:]]*ok[[:space:]]' "$1"; then return 1; fi
   sed -n 's/^live::\([a-z_]*\)$/\1/p' "$2" | while read -r c; do
-    [ "$(grep -cE "^[[:space:]]*report_check $c [a-z_]+_verdict( |$)" "$1")" -eq 1 ] || { echo "$c"; exit 1; }
+    v=$(verdict_for "$c") || { echo "$c has no verdict in this test"; exit 1; }
+    [ "$(grep -cE "^[[:space:]]*report_check $c $v( |$)" "$1")" -eq 1 ] || { echo "$c is not reported once through $v"; exit 1; }
   done
 }
-expect 0 "AC-29: rig-live.sh reports every listed check through its verdict, once, and no bare ok" wiring "$here/scripts/rig-live.sh" "$here/rig/live-checks.txt"
+expect 0 "AC-29: rig-live.sh reports every listed check through its own verdict, once, and no bare ok" wiring "$here/scripts/rig-live.sh" "$here/rig/live-checks.txt"
 printf 'x\nif true; then ok paste_lands; fi\n' > "$scratch/bare.sh"
 printf 'live::paste_lands\n' > "$scratch/one.txt"
 expect 1 "AC-29: a bare ok is refused" wiring "$scratch/bare.sh" "$scratch/one.txt"
+printf 'report_check paste_lands traced_verdict x\n' > "$scratch/other.sh"
+expect 1 "AC-29: a check reported through another check's verdict is refused" wiring "$scratch/other.sh" "$scratch/one.txt"
 printf 'report_check other paste_verdict\n' > "$scratch/none.sh"
 expect 1 "AC-29: a listed check with no report_check is refused" wiring "$scratch/none.sh" "$scratch/one.txt"
 
