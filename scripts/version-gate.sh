@@ -40,7 +40,8 @@
 #                  did not refuse, every `[run]` step the hands-on table calls passed is passed by
 #                  the ledger now, the table is of this commit, and every record line is
 #                  `<kind> <passed|failed|not run> <evidence>` with a known kind, and a passed
-#                  line's evidence exists (a file inside --root or an https link).
+#                  line's evidence exists (a file inside --root, not a candidate record, or an
+#                  https link).
 #
 # Exit codes: 0 no question red; 1 one or more red; 2 a wrong call.
 #
@@ -368,7 +369,8 @@ class Gate:
 
     def gh_json(self, args):
         cmd = cmd_of("VERSION_GATE_GH", ["gh"])
-        p = subprocess.run(cmd + args, capture_output=True, text=True)
+        # gh finds its repository from the folder it runs in: the one the gate reads, not ours.
+        p = subprocess.run(cmd + args, capture_output=True, text=True, cwd=self.root)
         if p.returncode != 0:
             raise RuntimeError((p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1])
         return json.loads(p.stdout or "[]")
@@ -535,6 +537,10 @@ class Gate:
             if target.startswith("https://"):
                 continue
             path = os.path.join(self.root, target)
+            records = os.path.join(self.root, "docs", "results", "candidates")
+            if os.path.realpath(path).startswith(os.path.realpath(records) + os.sep):
+                bad.append(f"candidate record line {n} says {k} passed, but its evidence {target} is a candidate record, not a result")
+                continue
             if not self.under_root(path) or not os.path.isfile(path):
                 bad.append(f"candidate record line {n} says {k} passed, but its evidence {target} is missing")
         led = self.ledger()
