@@ -1,8 +1,9 @@
 //! The one way this app listens to keys pressed in other apps (#841 AC-7, card #842, #845, T-1
 //! AC-3): the dictation key, the command key and the quick-sheet shortcut start only through
 //! [`listen`], and a card's Enter and Esc are held only through [`CardTap`]. Both need a
-//! [`Permit`], which only the platform's `ListenPermit::check` makes, and the platform's listener
-//! starts only with one; the listener's type is private to this file ([`Listener`]). A test copy
+//! [`Permit`], made only in this file from this process's verdict, around the platform's own
+//! permit, without which the platform's listener does not start; the listener's type is private
+//! to this file ([`Listener`]). A test copy
 //! started without `HYPERME_DEV_KEYS=1` gets no permit, so it has no way to start a listener or
 //! hold a key. No other file of the app names the listener, the permit's check or the tap
 //! (`only_this_file_starts_a_listener_or_holds_a_key`).
@@ -17,8 +18,12 @@ use tokio::sync::mpsc;
 
 use crate::install::{DEV_KEYS_SWITCH, Kind};
 
-/// Proof that this process may listen to keys pressed in other apps.
-pub type Permit = ListenPermit;
+/// Proof that this process may listen to keys pressed in other apps. Its field is private to
+/// this file, and the only function that makes one, [`permit_for`], is private and fed only by
+/// this process's own verdict ([`permit_now`]), so no caller can claim to be the installed app:
+/// the only way to a permit is the one [`listeners`] hands over.
+#[derive(Debug)]
+pub struct Permit(ListenPermit);
 
 /// The permit of a copy of `kind`, with [`DEV_KEYS_SWITCH`] set to `switch`. A test copy, the dev
 /// app (`HyperMe Dev.app`) and a build from `target/` alike, gets none unless started with
@@ -26,7 +31,7 @@ pub type Permit = ListenPermit;
 /// in a test copy (#841 AC-7, default of card #842; T-1: on 10 December 2026 a build a measuring
 /// script started recorded the owner's dictations). The installed app always gets one.
 fn permit_for(kind: Kind, switch: Option<&std::ffi::OsStr>) -> Option<Permit> {
-    ListenPermit::check(kind == Kind::Installed, switch)
+    ListenPermit::check(kind == Kind::Installed, switch).map(Permit)
 }
 
 /// This process's permit: [`permit_for`] its kind and its environment.
@@ -54,7 +59,7 @@ pub fn listen(
     key: &Hotkey,
     events: mpsc::Sender<Event>,
 ) -> Result<Listener, Error> {
-    HotkeyListener::start(permit, key, events).map(Listener)
+    HotkeyListener::start(&permit.0, key, events).map(Listener)
 }
 
 /// The global key listeners `start` makes with this process's permit, or none, without calling
