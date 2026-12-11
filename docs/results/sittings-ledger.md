@@ -24,7 +24,7 @@ Numbers and issue links only, as everything in `docs/results/`.
 | Version | Found by the owner | Caught before him |
 | --- | --- | --- |
 | 0.3.0 (baseline) | 2 | not counted |
-| 0.3.1 | 0 | 155 |
+| 0.3.1 | 0 | 158 |
 
 ## Found by the owner
 
@@ -77,6 +77,7 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 | 837 (issue 754, the budget report) | review (2) and the verifier (4) | 6: "Round 1: FIX FIRST", findings 1 and 2, the two marked FIX FIRST (the other ten were nits, kept items or follow-ups); "Verifier: NOT VERIFIED on 7edef05", the survivors M2, B1, B2 and S5. M1 is not counted: the body shows it is an equivalent mutant, not a fault |
 | 840 (issue 754, the `-shm` read-only) | review | 2: "Round 1: FIX FIRST", findings 1 and 2, the two marked FIX FIRST (a test flaky in a new way, wording that said the reader never takes the write lock) |
 | 844 (issue 841, HyperMe Dev.app) | reviews, two rounds | 7: the review table's FIX FIRST findings, counted per reviewer as the 807 row counts "twice": three in round 1 (the first reviewer's Applications spellings; the second reviewer's Linux clippy and the same spellings) and four in round 2 (the first reviewer's `--binary` with `..`; a link to an existing Applications folder, raised by both reviewers; the first reviewer's `missing/../..`). Not counted: round 2's row "FIX FIRST: CI green on every check" (no fault named), and the four call sites the coordinator's verifier listed as unheld, sent to #847: the body reports no NOT VERIFIED |
+| Issues 868, 869, 902 (fixed by PRs 872 and 913) | the coordinator's machine pass on the test copy "HyperMe Dev" (a red run of the rig), 10 and 11 December 2026 | 3: a typed command whose Commands model had no key went to Chat, which said it was done ([#868](https://github.com/AndresHG/hyperme/issues/868), step M-10); a ticket for a tracker not connected saved a to-do ([#869](https://github.com/AndresHG/hyperme/issues/869), steps M-7 and M-8); a typed "what's on today?" got Chat's answer with no to-dos ([#902](https://github.com/AndresHG/hyperme/issues/902), seen on the copy, then step M-3). The reviews and verifiers of PRs 872 and 913 are not counted in this row |
 
 What a verifier noted on a change it passed is not counted here; each such note went back to
 its thread or into an issue ([#764](https://github.com/AndresHG/hyperme/issues/764),
