@@ -209,7 +209,8 @@ fn the_installed_exception_needs_the_guard_first() {
 
 /// T-7: the live job may start the rig build with the keys switch only behind the hosted-runner
 /// guard and the app's own variable, both before the first line that mentions the switch, and
-/// only on a line that starts the rig build with a scenario (`HYPERME_RIG=`).
+/// only on a line that starts the rig build with a scenario (`HYPERME_RIG=` and `"$binary"`),
+/// never exported.
 fn hosted_keys_check(text: &str) -> Result<(), String> {
     let lines: Vec<&str> = commands(text).collect();
     let first = lines
@@ -226,10 +227,11 @@ fn hosted_keys_check(text: &str) -> Result<(), String> {
     {
         return Err(format!("no `{}` before the keys switch", export()));
     }
-    if let Some(line) = keys_lines(text)
-        .into_iter()
-        .find(|line| !line.contains("HYPERME_RIG="))
-    {
+    if let Some(line) = keys_lines(text).into_iter().find(|line| {
+        !line.contains("HYPERME_RIG=")
+            || !line.contains("\"$binary\"")
+            || line.split_whitespace().any(|word| word == "export")
+    }) {
         return Err(format!("the keys switch off the rig launch: {line}"));
     }
     Ok(())
@@ -250,6 +252,18 @@ fn the_live_job_sets_the_keys_only_behind_the_guard() {
     assert!(hosted_keys_check(&format!("{guard}{launch}{export}")).is_err());
     assert!(hosted_keys_check(&format!("{guard}{export}export {DEV_KEYS_SWITCH}=1\n")).is_err());
     assert!(hosted_keys_check(&format!("{guard}{export}")).is_err());
+    assert!(
+        hosted_keys_check(&format!(
+            "{guard}{export}export {DEV_KEYS_SWITCH}=1 HYPERME_RIG=x \"$binary\"\n"
+        ))
+        .is_err()
+    );
+    assert!(
+        hosted_keys_check(&format!(
+            "{guard}{export}{DEV_KEYS_SWITCH}=1 HYPERME_RIG=x\n"
+        ))
+        .is_err()
+    );
 }
 
 /// Whether a script's text launches a copy (`Some`), and if so whether it requires a test copy:

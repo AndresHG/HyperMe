@@ -53,7 +53,11 @@ case "key":
     guard args.count == 3, args[1] == "escape", ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for down in [true, false] {
-        CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.post(tap: at)
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down) else {
+            FileHandle.standardError.write("gesture: the Escape event could not be made\n".data(using: .utf8)!)
+            exit(1)
+        }
+        event.post(tap: at)
         usleep(60_000)
     }
 default:

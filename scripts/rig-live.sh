@@ -82,12 +82,15 @@ done_count() { # the scenario's done dictations with the cleaned text, or empty 
 sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ]; }
 # shellcheck disable=SC2329
 sheet_closed() { ! sheet_open; }
-# shellcheck disable=SC2329
 # The answer card, by its answer: the morning card (spec 92) rises on its own in a fresh data
 # folder and is another card (the second trial run, 11 December 2026).
-card_shown() { [ "$(js pill "const c = document.getElementById('card'); return !!c && !c.hidden && c.innerText.includes('$answer')")" = true ]; }
+# The answer as a JSON string literal, so any quote in it stays text in the page's script.
+answer_js=$(jq -n --arg a "$answer" '$a')
 # shellcheck disable=SC2329
-card_gone() { ! card_shown; }
+card_shown() { [ "$(js pill "const c = document.getElementById('card'); return !!c && !c.hidden && c.innerText.includes($answer_js)")" = true ]; }
+# Dismissed means no card at all: another card in the answer's place is not a dismissal.
+# shellcheck disable=SC2329
+card_gone() { [ "$(js pill "const c = document.getElementById('card'); return !c || c.hidden")" = true ]; }
 # shellcheck disable=SC2329
 notice_shown() { page_has pill "not available in password fields"; }
 
