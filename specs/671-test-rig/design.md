@@ -839,6 +839,74 @@ Where the build differs from the plan above, and why:
   own (`live-rig`), apart from e2e's `e2e-<pull request>` (issue 953); its offline test runs on
   Linux on pull requests (`live-tools.yml`), and its guards on `rig-build.yml`'s Mac.
 
+### 9.2 As built (slice 8b, T-7)
+
+- **The night.** `live.yml` runs at 03:00 UTC (AC-33: spec section 12 records the owner's yes to
+  Q-1, and `scripts/test-rig-guards.sh` holds the schedule to it; `live-tools.yml` runs that
+  check on Linux too, since a schedule could be added by a change to `live.yml` or the spec
+  alone). The first try runs the three runs of the app below; when it is red, a second try runs
+  runs 1 and 2 only (`--no-soak`), and the night is judged on the two merged
+  (`merge_reports`). The design's "one retry of the whole job" became a retry without the soak:
+  the whole job is about 45 minutes, and the soak's result does not change on a second look.
+- **Run 3, the soak (AC-8b-1).** 30 scripted dictations a minute apart into the fixture, in one
+  rig build. The app's physical footprint with its WebKit helpers (`scripts/sample-lib.sh`, as
+  `budget-nightly.sh` samples it) after the 5th and after the 30th; the crash files of the job
+  (each run's `logs/crashes`, and the system's reports of a HyperMe process since the job began).
+- **Idle (design 9's wide limits).** After the soak: 30 s to settle, a minute's processor time and
+  the footprint; red over 130 MB or 2% of one core (`live::idle`).
+- **The budget report (4.1).** `hyperme-quality budgets --require key_down` on run 3's store,
+  with `--now-ms` a day ahead so the run's own day is the one whole day read (the schedule keeps
+  the run away from midnight). Key-down must be measured; its value against the owner's
+  thresholds is said and not red, since a shared runner is not his Mac and the budget stays with
+  layer 7 (`live::budgets`).
+- **The native look (AC-31).** The bubble at rest, the pill saying "Not available in password
+  fields", and the answer card are captured from the window server (`screencapture -o -l`, no
+  shadow) and compared with `rig/look/<name>.png` by `scripts/rig-windows.swift compare`: a pixel
+  differs when a channel is off by more than 24 of 255; a window over 1% of its pixels changed, or
+  of another size, is red; one with no capture or no approved image is not measured. Approved
+  images come from a green live run's evidence (`look/`), not from `approve-images.yml`: a
+  capture needs the whole live run, which that workflow would repeat. The design gate reads
+  them before they are committed.
+- **Not measured** is TAP's skip (`ok <check> # SKIP not measured: …`): the ledger reads it as
+  not run, and `live_verdict` as red. Every check reaches the report through `report_check` and
+  the verdict `scripts/test-rig-live.sh` pins to it, never a bare `ok` (the verifier of PR 959).
+- **Quarantine (R-10)** uses the existing list, `.config/quarantine.txt`, with the platform
+  `live` (`live live <check> @owner #issue <date>`), checked by `scripts/ci-quarantine.sh`, not a
+  second list in `rig/`. A quarantined check still runs and is reported, marked
+  "(quarantined)", and is not red until its date; one that did not report is still red.
+- **The tracking issue (AC-32)** is written by `live-report.yml`, apart from `live.yml` so the job
+  that posts input holds no write permission. It acts on scheduled runs of `master` only: a
+  hand-started green run must not close a red night's issue, which R-3 would then read as red
+  with no issue. A red night, or one green only on the retry ("unreliable", which lists the
+  checks), opens the issue "Nightly rig is red" or adds to it; a green night closes it. Check
+  names and numbers only.
+- **R-3 and the morning report** read `live.yml` from `scripts/nightly-jobs.txt`. From the merge
+  until the first scheduled night, R-3 is red for it ("no finished nightly run"); the tests show
+  that answer, and the answers after a green night and a red night with its issue open.
+
+**How a red night is told from noise.** One green run was all slice 8a had. Before the schedule
+is relied on: two hand-started runs of this pull request's head, both green or green only on the
+retry, with any unreliable check named (the evidence is in the pull request). After the merge,
+each night: a check red at the first try and ok on the retry is unreliable, which keeps the run
+green and puts it in the tracking issue; twice in seven days, a person moves it to the quarantine
+with an owner and a date; a check red twice in one night is a red night.
+
+**The fixed waits**, each a floor on something the script cannot observe, every other wait is a
+poll with a deadline (`until_n`):
+
+| Wait | Where | Why |
+| --- | --- | --- |
+| 1 s, 1 s, 0.5 s, 1 s | `front` | after a click, a focus, a selection, for the fixture to log its state |
+| 2 s | the bubble shown | the bubble's entrance animation, before its capture |
+| 0.5 s | between history reads | poll interval |
+| 0.3 s | the notice | poll interval |
+| 3 s, 1 s | the secure field | the press's whole recording would have ended; the fixture's state |
+| 1 s | each gesture | the helper's click or key to be delivered |
+| 1 s | the card shown | the card's entrance animation, before its capture |
+| 3 s | the 5th and 30th soak dictation | the paste and its trace written, before a memory reading |
+| 30 s, 60 s | idle | settle, then the processor sample |
+| 60 ms, 300 ms | `Gesture.swift` | between a click's events; after the move before a click |
+
 ## 10. The ledger and the owner's steps (slice 3)
 
 ### 10.1 Tags
