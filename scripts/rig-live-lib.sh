@@ -262,3 +262,34 @@ live_close() {
   fi
   say "# exit $failures"
 }
+
+# AC-32: what a nightly run does with its tracking issue, from its verdict (`red` or `green`)
+# and the number of the open tracking issue (empty for none): `open`, `comment <n>`, `close <n>`
+# or `nothing`. Anything else is refused (status 1), so a broken lookup never closes an issue.
+tracking_action() {
+  local verdict=$1 open=$2
+  if [ -n "$open" ] && ! is_count "$open"; then
+    echo "the open issue's number could not be read: '$open'" >&2
+    return 1
+  fi
+  case "$verdict" in
+    red) if [ -n "$open" ]; then echo "comment $open"; else echo open; fi ;;
+    green) if [ -n "$open" ]; then echo "close $open"; else echo nothing; fi ;;
+    *)
+      echo "no verdict: '$verdict'" >&2
+      return 1
+      ;;
+  esac
+}
+
+# AC-32: the tracking issue's words for one report: each check that was not green, by its name
+# and `failed` or `not measured`, and how many were ok. Check names and numbers only: reason
+# lines are never copied, since one may quote a page.
+tracking_body() {
+  awk '
+    /^not ok / { n++; print "- live::" $3 ": failed"; next }
+    /^ok [^ ]+ # SKIP/ { n++; print "- live::" $2 ": not measured"; next }
+    /^ok / { n++; good++ }
+    END { printf "\n%d of %d checks ok\n", good, n }
+  ' "$1"
+}

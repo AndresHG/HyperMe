@@ -385,5 +385,27 @@ soak_exit() { tap="$scratch/e.tap"; echo "# live" > "$tap"; echo "ok one" >> "$t
 expect 0 "AC-8b-1: a run whose soak was not measured ends its report non-zero" soak_exit
 expect 1 "AC-8b-1: a soak reported both ok and not measured is red" soak_run "ok one" "ok soak" "ok soak # SKIP not measured: x"
 
+# --- AC-32: the tracking issue ------------------------------------------------------------------
+# tracking_action <red|green> <open issue number, or empty>: what the nightly does.
+action_is() { [ "$(tracking_action "$1" "$2")" = "$3" ]; }
+expect 0 "AC-32: a red run with no open issue opens one" action_is red "" open
+expect 0 "AC-32: a red run with an open issue adds to it" action_is red 412 "comment 412"
+expect 0 "AC-32: a green run closes the open issue" action_is green 412 "close 412"
+expect 0 "AC-32: a green run with no open issue does nothing" action_is green "" nothing
+expect 1 "AC-32: a verdict that is neither red nor green is refused" tracking_action unknown ""
+expect 1 "AC-32: an open issue that is not a number is refused" tracking_action red "abc"
+
+# tracking_body <report>: the checks that were not green, by name, and the counts; no reason
+# lines, since a reason may quote a page.
+printf '# live\nok one\nnot ok two\n#   the field holds "secret words" 0 times\nok soak # SKIP not measured: 12 traced\n# exit 1\n' > "$scratch/red.tap"
+body_has() { tracking_body "$scratch/red.tap" | grep -qF -- "$1"; }
+body_lacks() { ! tracking_body "$scratch/red.tap" | grep -qF -- "$1"; }
+expect 0 "AC-32: the body names a failed check" body_has "live::two: failed"
+expect 0 "AC-32: the body names a check not measured" body_has "live::soak: not measured"
+expect 0 "AC-32: the body counts the checks" body_has "1 of 3 checks ok"
+expect 0 "AC-32: the body leaves out a green check" body_lacks "live::one"
+expect 0 "AC-32: the body never quotes a reason line" body_lacks "secret words"
+expect 0 "AC-32: the body never quotes a not measured reason" body_lacks "12 traced"
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
