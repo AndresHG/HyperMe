@@ -139,6 +139,11 @@ jobs:
             mv "$RUNNER_TEMP"/candidate/HyperMe_*_aarch64.app.tar.gz "$RUNNER_TEMP/candidate/update.app.tar.gz"
           else
             # As scripts/release-macos.sh's trial build: the installed kind of bundle, ad hoc.
+            # Its version is one patch above the workspace's (which is the newest release's until
+            # a version bump), so the update tested is the one current users take.
+            HYPERME_BUNDLE_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 \
+              | awk -F. '{ printf "%s.%s.%s-ci", $1, $2, $3 + 1 }')
+            export HYPERME_BUNDLE_VERSION
             scripts/bundle-macos.sh --dest "$RUNNER_TEMP/bundle" --register-scheme
             COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/candidate/update.app.tar.gz" -C "$RUNNER_TEMP/bundle" HyperMe.app
           fi
@@ -157,18 +162,31 @@ jobs:
         env:
           FROM: ${{ inputs.from }}
         run: |
-          if [ -z "$FROM" ]; then
-            # The newest published release older than the candidate (drafts and pre-releases are
-            # not what users run).
-            FROM=$(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName -q '.[].tagName' \
-              | sed 's/^v//' | python3 -c 'import sys
-          cand = tuple(int(x) for x in sys.argv[1].split("-")[0].split("."))
+          published=$(gh release list --exclude-drafts --exclude-pre-releases --limit 50 \
+            --json tagName -q '.[].tagName' | sed 's/^v//')
+          # The newest published release older than the candidate (drafts and pre-releases are
+          # not what users run), and the newest of all.
+          pick() {
+            printf '%s\n' "$published" | python3 -c 'import sys
+          def key(v):
+              core, _, pre = v.partition("-")
+              return tuple(int(x) for x in core.split(".")) + ((0, pre) if pre else (1, ""))
           vs = [l.strip() for l in sys.stdin if l.strip()]
-          older = [v for v in vs if tuple(int(x) for x in v.split(".")) < cand]
-          print(max(older, key=lambda v: tuple(int(x) for x in v.split("."))) if older else "")' "$CANDIDATE_VERSION")
+          if sys.argv[1]:
+              vs = [v for v in vs if key(v) < key(sys.argv[1])]
+          print(max(vs, key=key) if vs else "")' "$1"
+          }
+          latest=$(pick "")
+          if [ -z "$FROM" ]; then
+            FROM=$(pick "$CANDIDATE_VERSION")
+            # Without an asked-for version the update tested is the one current users take.
+            if [ "$FROM" != "$latest" ]; then
+              echo "The candidate $CANDIDATE_VERSION would update from $FROM, not from the newest release $latest" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
           fi
           echo "FROM=$FROM" >> "$GITHUB_ENV"
-          echo "From: ${FROM:-none found}" >> "$GITHUB_STEP_SUMMARY"
+          echo "From: ${FROM:-none found} (newest published: ${latest:-none})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report folder for the ledger
         run: sh scripts/rig-ledger.sh --ci-folder update-test

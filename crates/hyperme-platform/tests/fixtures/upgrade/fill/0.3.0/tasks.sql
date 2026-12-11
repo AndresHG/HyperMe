@@ -27,9 +27,13 @@ VALUES
   ('2026-11-20', 2, 0, 0, 0, 1795164000000, NULL, NULL, 1795166200000),
   ('2026-11-21', 2, 1, 1, 0, 1795250400000, NULL, 1795300000000, 1795269800000),
   ('2026-11-22', 1, 0, 1, 1, NULL, NULL, NULL, NULL);
--- The built-in morning job, turned off by the user: the update must keep that state. A job of
--- the user's own (Settings → Automations) must come through unchanged.
-UPDATE job SET enabled = 0 WHERE name = 'morning';
+-- The built-in morning job, turned off by the user, saved with a schedule and tools no release
+-- builds: the update must keep the user's state and take the rest from its own code (PR 739).
+-- A job of the user's own (Settings → Automations) must come through unchanged.
+INSERT OR REPLACE INTO job (name, kind, schedule, enabled, catch_up_min, allowlist, prompt,
+                            last_run, last_status, fails_today, fails_day)
+VALUES ('morning', 'morning', 'at 06:10 1111111', 0, 0, 'search_threads', NULL, 1795164000000,
+        'ok', 0, NULL);
 INSERT INTO job (name, kind, schedule, enabled, catch_up_min, allowlist, prompt, last_run,
                  last_status, fails_today, fails_day)
 VALUES
