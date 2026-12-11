@@ -5124,8 +5124,9 @@ function googleView() {
     sign_in_lines: [{ line: 'Sign in again to let Hyper add events', features: ['calendar', 'gmail'] }],
     sync_off: [],
     tools: [
-      { name: 'list_events', access: 'read', default: 'read' },
-      { name: 'create_event', access: 'ask', default: 'ask' },
+      // As connector_settings.rs sends them: `read_allowed` always (a read tool may be set to read).
+      { name: 'list_events', access: 'read', default: 'read', read_allowed: true },
+      { name: 'create_event', access: 'ask', default: 'ask', read_allowed: false },
     ],
   };
   return {
