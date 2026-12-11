@@ -527,9 +527,12 @@ fn every_script_that_copies_a_bundle_strips_its_url_scheme() {
             found.push((name.clone(), line.to_owned()));
         }
     }
-    let expected: Vec<(String, String)> = COPY_EXCEPTIONS
+    // The order of a folder's listing differs between file systems (Linux and macOS).
+    found.sort();
+    let mut expected: Vec<(String, String)> = COPY_EXCEPTIONS
         .iter()
         .map(|(n, l)| (n.to_string(), l.to_string()))
         .collect();
+    expected.sort();
     assert_eq!(found, expected);
 }
