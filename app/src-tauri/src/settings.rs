@@ -842,8 +842,9 @@ pub fn provider_hint(
             // The timing log has no commands column yet.
             Role::Commands => None,
         };
-        column.and_then(|column| {
-            std::fs::read_to_string(crate::runtime::timing_path())
+        let logs = crate::runtime::log_folder(&app);
+        column.zip(logs).and_then(|(column, logs)| {
+            std::fs::read_to_string(logs.timing())
                 .ok()
                 .and_then(|text| hyperme_platform::timing::own_median(&text, column, &provider, 50))
         })

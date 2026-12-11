@@ -141,21 +141,77 @@ pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// This process's log folder under `home`: `~/Library/Logs/HyperMe Dev` for a test copy, the dev
-/// app included, and `~/Library/Logs/HyperMe` for the installed app (#843). Every log, crash and
-/// timing file is put here, through this one rule.
+/// This process's log folder (#843): `~/Library/Logs/HyperMe Dev` for a test copy, the dev app
+/// included, and `~/Library/Logs/HyperMe` for the installed app. `main` makes it once, at start
+/// ([`LogFolder::of_this_process`]), and hands it to the crash hook and, as managed state, to
+/// every log writer and reader; nothing else names a log path (`no_other_file_names_a_log_path`).
 #[cfg(target_os = "macos")]
-pub fn logs_dir_in(home: &Path) -> PathBuf {
-    home.join("Library")
-        .join("Logs")
-        .join(log_folder_name(running_test_copy()))
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogFolder {
+    home: PathBuf,
+    dir: PathBuf,
 }
+
+#[cfg(target_os = "macos")]
+impl LogFolder {
+    /// The log folder of a copy that is (`test_copy`) or is not a test copy, under `home`.
+    fn in_home(home: &Path, test_copy: bool) -> LogFolder {
+        LogFolder {
+            home: home.to_path_buf(),
+            dir: home
+                .join("Library")
+                .join("Logs")
+                .join(log_folder_name(test_copy)),
+        }
+    }
+
+    /// This process's log folder, under [`home`], by its verdict; none without a home folder.
+    /// Called once, by `main`.
+    pub fn of_this_process() -> Option<LogFolder> {
+        home().map(|home| LogFolder::in_home(&home, running_test_copy()))
+    }
+
+    /// The home folder it is under (macOS's own crash reports are read from there).
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// The folder itself, where the crash files go (`crashes`).
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The warnings and errors file (spec 182, R-14).
+    pub fn warnings(&self) -> PathBuf {
+        self.dir.join("warnings.log")
+    }
+
+    /// The timing log (spec 25).
+    pub fn timing(&self) -> PathBuf {
+        self.dir.join("timing.tsv")
+    }
+
+    /// The permissions log the walkthrough appends to.
+    pub fn permissions(&self) -> PathBuf {
+        self.dir.join("permissions.log")
+    }
+}
+
+/// The log folder `main` made at start, as the app's managed state: read by every log writer and
+/// reader (`runtime::log_folder`). `None` without a home folder.
+#[cfg(target_os = "macos")]
+pub struct Logs(pub Option<LogFolder>);
 
 /// The variable every script that launches a copy sets (#820): an installed copy started with it
 /// refuses to start, so a test script that reaches the installed binary by any path (a launcher
 /// that execs it, a link, a hard link) never opens the owner's data, keychain or logs.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const REQUIRE_TEST_COPY: &str = "HYPERME_REQUIRE_TEST_COPY";
+
+/// The switch that lets a test copy listen to the global keys and hold a card's keys (#841, card
+/// #842, #845; `global_keys`). No script that launches a copy passes it (T-1 AC-3).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const DEV_KEYS_SWITCH: &str = "HYPERME_DEV_KEYS";
 
 /// The exit status of an installed copy that refused a test script's start (#820).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -282,6 +338,38 @@ pub mod forced {
 pub mod scratch_home {
     use std::path::{Path, PathBuf};
 
+    /// The app's source files outside tests: `(name, code)`, the test modules and comments cut
+    /// off.
+    pub fn app_sources() -> Vec<(String, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        let mut stack = vec![dir.clone()];
+        while let Some(at) = stack.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let name = path.strip_prefix(&dir).unwrap().display().to_string();
+                if !name.ends_with(".rs") || name.ends_with("_tests.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let code = text
+                    .find("#[cfg(test)]\nmod tests")
+                    .map_or(text.as_str(), |at| &text[..at]);
+                let code: Vec<&str> = code
+                    .lines()
+                    .filter(|line| !line.trim_start().starts_with("//"))
+                    .collect();
+                files.push((name, code.join("\n")));
+            }
+        }
+        assert!(files.len() > 20, "{files:?}");
+        files
+    }
+
     pub struct Home(PathBuf);
 
     impl Home {
@@ -321,6 +409,24 @@ pub mod scratch_home {
     impl Drop for Home {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// One dictation's timing line, for a test that writes the timing log.
+    pub fn timing_line() -> hyperme_core::traits::TimingLine {
+        hyperme_core::traits::TimingLine {
+            first_audio_ms: None,
+            release_ms: 1,
+            stt_ms: 1,
+            first_ms: None,
+            total_ms: 1,
+            paste_ms: 1,
+            language: None,
+            words: 1,
+            fallback: false,
+            speech_via: None,
+            cleanup_via: None,
+            edit: None,
         }
     }
 
@@ -738,22 +844,46 @@ mod tests {
     }
 
     /// #843 AC-1: the running process's log folder follows its kind: the dev app and a test copy
-    /// by its place log under `HyperMe Dev`, the installed app under `HyperMe`, as before.
+    /// by its place log under `HyperMe Dev`, the installed app under `HyperMe`, as before; each
+    /// file is in it.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_log_folder_follows_the_kind() {
         let home = Path::new("/Users/me");
+        let _home = forced::home(home);
         for (kind, folder) in [
             (Kind::DevApp, "HyperMe Dev"),
             (Kind::TestCopy, "HyperMe Dev"),
             (Kind::Installed, "HyperMe"),
         ] {
             let _forced = forced::kind(kind);
-            assert_eq!(
-                logs_dir_in(home),
-                home.join("Library/Logs").join(folder),
-                "{kind:?}"
-            );
+            let logs = LogFolder::of_this_process().expect("a home folder");
+            let dir = home.join("Library/Logs").join(folder);
+            assert_eq!(logs.dir(), dir, "{kind:?}");
+            assert_eq!(logs.home(), home, "{kind:?}");
+            assert_eq!(logs.warnings(), dir.join("warnings.log"), "{kind:?}");
+            assert_eq!(logs.timing(), dir.join("timing.tsv"), "{kind:?}");
+            assert_eq!(logs.permissions(), dir.join("permissions.log"), "{kind:?}");
+        }
+    }
+
+    /// #843, the costly case (the verifier of PR 895, D to H): no file of the app outside this
+    /// one names a log path or makes a log folder of its own, so every writer and reader takes
+    /// the one `main` made, and none can be pointed back at `~/Library/Logs/HyperMe`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn no_other_file_names_a_log_path() {
+        let files = scratch_home::app_sources();
+        for (name, code) in &files {
+            if name == "install.rs" {
+                continue;
+            }
+            for word in ["\"Logs\"", "Library/Logs", "log_folder_name", "LogFolder {"] {
+                assert!(!code.contains(word), "{name} names `{word}`");
+            }
+            let made = code.matches("LogFolder::of_this_process").count();
+            let expected = usize::from(name == "main.rs");
+            assert_eq!(made, expected, "{name} makes a log folder");
         }
     }
 

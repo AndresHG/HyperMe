@@ -104,7 +104,7 @@ pub fn report_build(
     let warnings = log_file::last_lines(&runtime::warnings_path(&app), report::WARNINGS);
     let home = home();
     // This process's own crash files: a test copy's, under `HyperMe Dev` (#843).
-    let files = crate::own_crash_files();
+    let files = runtime::log_folder(&app).map(|logs| crate::crash_files(&logs));
     let pairs = |texts: Vec<hyperme_platform::crash::CrashText>| {
         texts
             .into_iter()

@@ -254,7 +254,7 @@ key as his app, so it recorded and pasted beside it ([0.2 plan](../plans/2026-11
 10 December 2026 a build a measuring script started from `target/` recorded five of his
 dictations while his app was closed. Since T-1 of the [test-system list](../plans/2026-12-10-test-system.md)
 no test copy of either kind (a build by its place, or the dev app) starts a global key listener or
-holds a card's Enter and Esc unless started with `HYPERME_DEV_KEYS=1` (`runtime::listens_to_global_keys`
+holds a card's Enter and Esc unless started with `HYPERME_DEV_KEYS=1` (`global_keys::Permit`
 and the `KeysSwitch` tap; card [#842](https://github.com/AndresHG/hyperme/issues/842)'s default,
 [#845](https://github.com/AndresHG/hyperme/issues/845)); measuring scripts tap the key inside the app
 (`HYPERME_PERF_TAPS`), which no listener gates. So an idle measurement of a test copy

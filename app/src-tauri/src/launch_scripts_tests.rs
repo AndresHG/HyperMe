@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::install::REQUIRE_TEST_COPY;
+use crate::install::{DEV_KEYS_SWITCH, REQUIRE_TEST_COPY};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -131,10 +131,18 @@ fn shell_scripts(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Whether a script's text launches a copy (`Some`), and if so whether it requires a test copy:
-/// the export before its first launch, and `--env` on every `open` that starts the app.
+/// the export before its first launch, and `--env` on every `open` that starts the app; and
+/// whether it keeps the copy deaf to the keys: no launching line, and no export, carries the keys
+/// switch (T-1 AC-3).
 fn launch_check(text: &str) -> Option<Result<(), String>> {
     let lines: Vec<&str> = commands(text).collect();
     let first = lines.iter().position(|line| launches(line))?;
+    if let Some(line) = lines.iter().find(|line| {
+        line.contains(DEV_KEYS_SWITCH)
+            && (launches(line) || line.starts_with(&format!("export {DEV_KEYS_SWITCH}")))
+    }) {
+        return Some(Err(format!("passes `{DEV_KEYS_SWITCH}`: {line}")));
+    }
     let exported = lines.iter().position(|line| *line == export());
     if !exported.is_some_and(|at| at < first) {
         return Some(Err(format!("no `{}` before the first launch", export())));
@@ -163,11 +171,29 @@ fn the_check_needs_the_export_first_and_on_every_open() {
     assert!(matches!(launch_check("\"$app\" &\n"), Some(Err(_))));
     let bare_open = format!("{}\nopen -n \"$app\"\n", export());
     assert!(matches!(launch_check(&bare_open), Some(Err(_))));
+    // T-1 AC-3: a launch that hands the copy the keys switch, by `open --env`, on its line, or
+    // exported, is refused; a line shown to a person that names it is not a launch.
+    for keys in [
+        format!("open -n {} --env {DEV_KEYS_SWITCH}=1 \"$app\"", open_env()),
+        format!("{DEV_KEYS_SWITCH}=1 \"$app\" &"),
+        format!("env {DEV_KEYS_SWITCH}=1 \"$app\" &"),
+    ] {
+        let script = format!("{}\n{keys}\n", export());
+        assert!(matches!(launch_check(&script), Some(Err(_))), "{keys}");
+    }
+    let exported = format!("{}\nexport {DEV_KEYS_SWITCH}=1\n\"$app\" &\n", export());
+    assert!(matches!(launch_check(&exported), Some(Err(_))));
+    let shown = format!(
+        "{}\n\"$app\" &\necho \"open --env {DEV_KEYS_SWITCH}=1\"\n",
+        export()
+    );
+    assert_eq!(launch_check(&shown), Some(Ok(())));
     assert_eq!(launch_check("[ -x \"$app\" ] || exit 1\n"), None);
 }
 
 /// AC-4, the costly case: every script that launches a copy exports the app's own variable
-/// before its first launch, and every `open` that starts one passes it. The scripts known to
+/// before its first launch, and every `open` that starts one passes it; AC-3: none hands a copy
+/// the keys switch. The scripts known to
 /// launch one are found by the rule, so a rule that finds nothing cannot pass.
 #[test]
 fn every_launching_script_requires_a_test_copy() {
