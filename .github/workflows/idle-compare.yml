@@ -8,7 +8,11 @@ name: Idle compare
 # own spread. With `typing` above 0, key presses are posted from the job's shell during the
 # rounds, as a person typing in another app: builds from before T-1 listen to every key through
 # their global taps, a test copy since T-1 to none (#839: its master round ran while the Mac was
-# in use).
+# in use). With `keys`, invented provider keys are written into the runner's login keychain
+# under the names builds from before T-1 read (service "HyperMe", account "HyperMe keys"), so
+# those builds start dictation's listeners, microphone and providers as on a set-up Mac; a clean
+# runner otherwise idles an app that never got that far. The keys are not real: no provider call
+# can succeed with them, and the runner is thrown away after the job.
 #
 # Builds from before T-1 run here only: idle-compare.sh refuses them anywhere but a GitHub-hosted
 # macOS runner (--runner, rig/probe/guard.sh). `contents: read`, no secret, ad-hoc signing.
@@ -22,6 +26,7 @@ on:
       seconds: { type: string, default: "600" }
       rounds: { type: string, default: "3" }
       typing: { type: string, default: "0" }
+      keys: { type: boolean, default: false }
       red_fails: { type: boolean, default: false }
 
 permissions:
@@ -93,6 +98,15 @@ jobs:
             build "$POINT" point
           fi
           wrap point "$(git -C src rev-parse --short "$POINT")"
+
+      - name: Invented provider keys
+        if: inputs.keys
+        run: |
+          rig_hosted() { [ "$GITHUB_ACTIONS" = true ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$(id -un)" = runner ]; }
+          rig_hosted || { echo "Refused: only on a GitHub-hosted runner" >&2; exit 2; }
+          security add-generic-password -U -A -s HyperMe -a "HyperMe keys" \
+            -w '{"groq":"invented-not-a-key","speechmatics":"invented-not-a-key"}'
+          echo "Invented provider keys in the runner's keychain" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compare at idle, in turns
         env:

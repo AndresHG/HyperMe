@@ -27,6 +27,10 @@ on:
       typing:
         description: "Key presses per second posted during the rounds (0: none). F15 and left Shift only, never the dictation key"
         default: "0"
+      keys:
+        description: "Invented provider keys in the runner's keychain, so builds before T-1 wire dictation"
+        type: boolean
+        default: false
   push:
     branches: ["idle-bisect/**"]
 
@@ -64,3 +68,4 @@ jobs:
       seconds: ${{ inputs.seconds || '600' }}
       rounds: ${{ inputs.rounds || '3' }}
       typing: ${{ inputs.typing || '0' }}
+      keys: ${{ inputs.keys || false }}
