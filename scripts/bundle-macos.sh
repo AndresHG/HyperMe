@@ -214,6 +214,9 @@ cd "$root"
 # custom-protocol: the app serves its embedded pages, not the Vite server of `tauri dev`.
 [ "$build" = 1 ] && cargo build --release -p hyperme-app --features custom-protocol
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# The update test (T-8) stamps a pull request's candidate above the workspace's version, which
+# is also the newest release's, so the update it tests starts from that release.
+version=${HYPERME_BUNDLE_VERSION:-$version}
 # The commit the app is built from, with "-dirty" when the tree has changes, so the installed app
 # can always be traced: defaults read ~/Applications/HyperMe.app/Contents/Info HyperMeGitCommit
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)

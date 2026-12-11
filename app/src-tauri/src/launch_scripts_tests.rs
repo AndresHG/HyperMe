@@ -145,6 +145,54 @@ fn keys_lines(text: &str) -> Vec<&str> {
 /// `scripts/test-hands-on.sh` is its test, and launches nothing.
 const KEYS_EXCEPTIONS: [&str; 2] = ["scripts/hands-on.sh", "scripts/test-hands-on.sh"];
 
+/// The one script that starts the installed kind of HyperMe: T-8's update test. It must, since an
+/// update is of the installed app and a test copy never updates and keeps another data folder
+/// (#750), so it cannot set the app's own variable (the candidate would refuse to start). It is
+/// held instead to [`installed_check`]: the hosted-runner guard (`rig/probe/guard.sh`, spec 671
+/// AC-27's) runs before its first launch, and it never mentions the keys switch.
+const INSTALLED_EXCEPTIONS: [&str; 1] = ["scripts/update-test.sh"];
+
+/// T-8: a script that starts the installed kind calls `rig_hosted_guard` at its top level, after
+/// sourcing the guard and before any line that launches, and does not export the app's own
+/// variable either (which would make it start nothing and pass in silence).
+fn installed_check(text: &str) -> Result<(), String> {
+    let lines: Vec<&str> = commands(text).collect();
+    let first = lines
+        .iter()
+        .position(|line| launches(line))
+        .ok_or("it launches nothing: drop it from the exceptions")?;
+    let sourced = lines
+        .iter()
+        .position(|line| *line == ". \"$root/rig/probe/guard.sh\"");
+    let guarded = lines
+        .iter()
+        .position(|line| line.starts_with("rig_hosted_guard "));
+    match (sourced, guarded) {
+        (Some(s), Some(g)) if s < g && g < first => {}
+        _ => return Err("the hosted-runner guard does not run before its first launch".into()),
+    }
+    if lines.iter().any(|line| line.contains(REQUIRE_TEST_COPY)) {
+        return Err(format!("it sets {REQUIRE_TEST_COPY}"));
+    }
+    if let Some(line) = keys_lines(text).first() {
+        return Err(format!("mentions `{DEV_KEYS_SWITCH}`: {line}"));
+    }
+    Ok(())
+}
+
+/// T-8: the exception's check refuses a launch before the guard, a guard that is only defined,
+/// and the app's own variable; it passes the guard first.
+#[test]
+fn the_installed_exception_needs_the_guard_first() {
+    let guard = ". \"$root/rig/probe/guard.sh\"\nrig_hosted_guard scripts/x.sh\n";
+    let launch = "open -n /Applications/HyperMe.app\n";
+    assert_eq!(installed_check(&format!("{guard}{launch}")), Ok(()));
+    assert!(installed_check(&format!("{launch}{guard}")).is_err());
+    assert!(installed_check(&format!(". \"$root/rig/probe/guard.sh\"\n{launch}")).is_err());
+    assert!(installed_check(&format!("{guard}export {REQUIRE_TEST_COPY}=1\n{launch}")).is_err());
+    assert!(installed_check(guard).is_err());
+}
+
 /// Whether a script's text launches a copy (`Some`), and if so whether it requires a test copy:
 /// the export before its first launch, and `--env` on every `open` that starts the app; and
 /// whether it keeps the copy deaf to the keys: no command line mentions the keys switch at all
@@ -226,6 +274,12 @@ fn every_launching_script_requires_a_test_copy() {
         let text = std::fs::read_to_string(&path).unwrap();
         let name = path.strip_prefix(&root).unwrap().display().to_string();
         all.push((name.clone(), text.clone()));
+        if INSTALLED_EXCEPTIONS.contains(&name.as_str()) {
+            if let Err(why) = installed_check(&text) {
+                panic!("{name} starts the installed kind: {why}");
+            }
+            continue;
+        }
         let Some(check) = launch_check(&text) else {
             continue;
         };

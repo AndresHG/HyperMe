@@ -64,6 +64,21 @@ else
   echo "not ok a run whose script failed reports exit 1, though every case is ok"; failures=$((failures + 1))
 fi
 
+# A result for no check of the list must not change whose report it is: the report and the
+# heading keep the script's name (T-8 shares this verdict; a loop once reused its variable).
+for script in "" scripts/update-test.sh; do
+  printf 'pass\tfirst-start\tw\npass\talive\tw\npass\tno-crash\tw\nfail\tmisspelt\tw\n' > "$work/checks.tsv"
+  rig_verdict "$CHECKS" "$work/checks.tsv" 0 "$work/report.tap" ${script:+"$script"} > "$work/out" 2>&1 || true
+  want=${script:-scripts/rig-app-start.sh}
+  heading=$(grep '^Checks (' "$work/out")
+  if [ "$(head -1 "$work/report.tap")" = "# $want" ] && { [ -n "$script" ] || [ "$heading" = "Checks (issue 848):" ]; } \
+    && { [ -z "$script" ] || [ "$heading" = "Checks ($want):" ]; }; then
+    echo "ok a stray result leaves the report under $want"
+  else
+    echo "not ok a stray result leaves the report under $want"; sed 's/^/#   /' "$work/report.tap"; failures=$((failures + 1))
+  fi
+done
+
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed" >&2
   exit 1

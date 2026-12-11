@@ -61,6 +61,10 @@ swift-rs = { version = "=1.0.9", features = ["build"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# T-8's upgrade check (tests/upgrade/check.rs) reads each fixture's config.toml as plain TOML, to
+# compare the invented settings whatever the current Config calls them. Already in the tree
+# through hyperme-core, same version.
+toml.workspace = true
 
 [lints]
 workspace = true

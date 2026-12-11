@@ -1,0 +1,4 @@
+version 0.3.0
+archive sha256 eebf4b9d42257896fab71bc3e106a357288db9a0f440cdc7c14476cc790de1d6
+made by https://github.com/AndresHG/HyperMe/actions/runs/48785050944 on macos26 20261207.0551.1
+filled from crates/hyperme-platform/tests/fixtures/upgrade/fill/0.3.0

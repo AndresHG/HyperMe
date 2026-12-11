@@ -1,0 +1,73 @@
+name: Upgrade fixtures
+
+# T-8 AC-1 (docs/plans/2026-12-10-test-system.md): makes the data folder of each published
+# version on a hosted Mac, never on a person's Mac, where a published build would open that
+# person's data folder and keychain. For each version the job installs the release, starts it once
+# so it creates its own stores, stops it, fills them with invented rows through SQL in that
+# version's schema (crates/hyperme-platform/tests/fixtures/upgrade/fill/<version>/), and uploads
+# the folder. A person (or a session) copies it into
+# crates/hyperme-platform/tests/fixtures/upgrade/ in a pull request; every pull request then
+# opens it with the current storage code (upgrade_fixtures.rs, AC-2).
+#
+# Runs by hand (a new release: add its version to the list below and its fill folder), and on a
+# pull request that changes how fixtures are made. Nothing here signs, publishes or needs a
+# secret: `contents: read`, and the releases are public.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/upgrade-fixtures.yml
+      - scripts/update-test.sh
+      - rig/update/lib.sh
+      - crates/hyperme-platform/tests/fixtures/upgrade/fill/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-fixtures-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  make:
+    name: Fixture of ${{ matrix.version }} (macos-26)
+    # Apple silicon: every published archive is aarch64 only (docs/RELEASING.md).
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.1.0", "0.2.0", "0.3.0"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The job runs a downloaded release in this folder: no token left in .git.
+          persist-credentials: false
+
+      - name: Make the fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/update-test.sh fixture "${{ matrix.version }}" "$RUNNER_TEMP/out"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Fixture of ${{ matrix.version }}"
+            echo '```'
+            cat "$RUNNER_TEMP/out/made-${{ matrix.version }}.txt" 2>/dev/null || echo "not made"
+            cat "$RUNNER_TEMP/out/files-${{ matrix.version }}.txt" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Also on a red run: the schema the version made is what the fill is written against.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-fixture-${{ matrix.version }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14

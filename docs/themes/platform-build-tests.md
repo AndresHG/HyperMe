@@ -553,6 +553,35 @@ provider file's last change since the last `v*` tag, and every file classified i
 `scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word, the budget
 check and the open tracking issues: the coordinator's morning read.
 
+**An update keeps the user's data** (test-system plan T-8, #930). Each published version has
+a data folder in `crates/hyperme-platform/tests/fixtures/upgrade/data-<v>`, made once on a
+hosted Mac by `upgrade-fixtures.yml` (`scripts/update-test.sh fixture`): the release starts
+once on the runner, stops, and is filled with invented rows through SQL in that release's own
+schema (`fill/<v>/*.sql`, first line `-- db: <path>`) and invented settings
+(`fill/<v>/settings.txt`, `append.toml`); `made-<v>.txt` names the run. A new release gets its
+folder the same way before the next one ships (`every_release_has_a_fixture` reads
+`CHANGELOG.md`). On every pull request `upgrade_fixtures` (Linux and macOS) opens each folder
+with today's stores and checks every row, setting and connector account is kept and the saved
+jobs are rebuilt from code (PR 739); `the_check_sees_a_loss` proves the comparison fails on a
+dropped column, a lost row or a changed setting. `keychain_names_are_kept` pins the keychain
+service and account names of every release so far. `update-test.yml` (before a release, by
+`workflow_dispatch` with the candidate's tag, and on pull requests touching storage, config,
+the updater or the permission notice) installs the previous release at `/Applications` on a
+hosted Mac, fills it from its fixture, serves the candidate from a local server signed with a
+key made on the runner, and drives the real `tauri-plugin-updater` (`examples/update_swap.rs`):
+a wrong key, an empty signature and a signature for another version are refused with the bundle
+unchanged, the right one swaps the bundle, the candidate starts, and `upgrade_check` finds the
+data kept. The app writes `launch missing=<…> shown=<…>` to its local `permissions.log` at each
+launch (the names of missing permissions and how they were shown, nothing else; the log stays on
+the Mac and no report bundle reads it);
+a launch with a permission missing and nothing shown is red (#692). The script is the one
+launch script allowed to start the installed kind, and only behind `rig_hosted_guard`
+(`launch_scripts_tests`); it exits 2 anywhere but a hosted runner, and a run that found no
+previous release or no fixture is red, never green. Its `--record` writes the `update-test`
+line of `docs/results/candidates/<commit>.md`. `tests/update_signature.rs` (macOS) keeps the
+signature rules on every pull request with fixed archives signed once with a throwaway key whose
+private half was deleted.
+
 **Mutations in the diff.** `.github/workflows/mutants.yml`, started by hand with a pull
 request's number, runs cargo-mutants (MIT, 27.1.0, a tool the job installs) on that pull
 request's own diff on Linux and keeps the missed mutants; it is not a merge check. The verifier
@@ -595,9 +624,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - A Chat question asked on the dev app before its first mail sync answered that it had no
   access to mail, with the account connected (first pass, 10 December 2026): a product
   question, not designed around.
-- The version gate's inputs are partly made up until their threads merge: the update test
-  (T-8), the idle comparison of a candidate (T-9 AC-5) and the rehearsal (T-10) write no
-  candidate line yet, so R-5 is red for every commit; the live job (T-7) and the connector
+- The version gate's inputs are partly made up until their threads merge: the idle comparison
+  of a candidate (T-9 AC-5) and the rehearsal (T-10) write no candidate line yet, so R-5 is red for every commit; the live job (T-7) and the connector
   checks (T-3 PR 2) are not in `scripts/nightly-jobs.txt` yet; `app-start.yml` opens no tracking
   issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
   on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
@@ -608,6 +636,9 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - Faster checks, in milestone 0.3.1 (set 9 December 2026): gaps in the
   documentation-only guard ([#711](https://github.com/AndresHG/hyperme/issues/711)); what runs on `master` after a merge, where most runs
   cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
+- The update test goes one step, from the newest release before the candidate; an update from
+  an older release straight to the candidate is not tested. `rig/update/test-update-test.sh`
+  runs in `update-test.yml`'s Linux job, not `ci.yml` (T-2's).
 - After an update that changes the signer, say which permission is missing instead of a
   silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1; built, see [dictation-speech.md](dictation-speech.md)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
