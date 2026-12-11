@@ -117,9 +117,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 
 ## Current phase
 
-**0.3.0 released on 9 December 2026** (email and calendar), after 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
+**0.3.1 released** (the leftovers of 0.2 and 0.3, and four slices of the test rig; its date is in `CHANGELOG.md`), after 0.3.0 on 9 December 2026 (email and calendar), 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
 
-Work now goes into 0.3.1, the leftovers list, under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
+Work now goes into the test system ([its plan](docs/plans/2026-12-10-test-system.md)), under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
 
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
