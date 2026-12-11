@@ -595,6 +595,32 @@ line of `docs/results/candidates/<commit>.md`. `tests/update_signature.rs` (macO
 signature rules on every pull request with fixed archives signed once with a throwaway key whose
 private half was deleted.
 
+**A release is rehearsed before it ships** (test-system plan T-10, #789).
+`release-rehearsal.yml` (by hand on the candidate's commit, and on pull requests that change the
+release path) runs the real `scripts/release-macos.sh` with `--rehearse` on a hosted Mac: every
+step of an unsigned publish but the upload, with a "HyperMe Local Signing" and an updater key
+made in the run (`scripts/release-rehearsal.sh identity`, `create-signing-identity.sh` with a
+throwaway keychain and admin-domain trust, refused off a runner). `--rehearse` refuses
+`--publish` and the real key's path, takes its key's password from the environment and never
+the keychain, and calls no `gh`; the job's token reads only and names no secret.
+`scripts/release-rehearsal.sh run` then checks the five files, `SHA256SUMS`, `latest.json`
+field by field, a version above every published tag, the archive signed by the throwaway key and
+not the real one (the minisign key ids), the release guard on the shipped binary, the local
+identity's signature, the DMG holding the archive's very app, and Tauri's own updater installing
+the archive with its own signature; installs the app from the DMG into a temporary Applications
+folder and starts it with `open` (60 s alive, #692's launch line, quit, no helper left, no crash
+report: the checks of `rig-app-start.sh`, moved to `rig/probe/start-lib.sh` and shared). T-8's
+update test runs on the same archive (`update-test.yml` with `candidate_artifact`). Each part
+writes its candidate line into its artifact; `scripts/candidate-record.sh fetch <run>` writes
+them into `docs/results/candidates/<commit>.md` only from this workflow's hand-started, finished
+run of that commit, and `passed` only from a run that concluded success; `check <commit> <link>`
+answers the same for one link (#920). `release-macos.sh` itself runs `release-symbols.sh` on the
+bundle's binary before notarisation, the DMG, the updater signature and the upload (AC-1).
+What the rehearsal cannot prove (the real identity's certificate, the real updater key, GitHub's
+upload) is three release-day steps in [RELEASING.md](../RELEASING.md). Like `update-test.sh`,
+`release-rehearsal.sh` starts the installed kind and is held by `launch_scripts_tests` to the
+hosted-runner guard; its one bundle copy keeps the URL scheme, as the release has it.
+
 **Mutations in the diff.** `.github/workflows/mutants.yml`, started by hand with a pull
 request's number, runs cargo-mutants (MIT, 27.1.0, a tool the job installs) on that pull
 request's own diff on Linux and keeps the missed mutants; it is not a merge check. The verifier
@@ -638,7 +664,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   access to mail, with the account connected (first pass, 10 December 2026): a product
   question, not designed around.
 - The version gate's inputs are partly made up until their threads merge: the idle comparison
-  of a candidate (T-9 AC-5) and the rehearsal (T-10) write no candidate line yet, so R-5 is red for every commit; the live job (T-7) and the connector
+  of a candidate (T-9 AC-5) writes no candidate line yet, so R-5 is red for every commit (the
+  rehearsal's and the update test's lines come from `scripts/candidate-record.sh fetch`); the live job (T-7) and the connector
   checks (T-3 PR 2) are not in `scripts/nightly-jobs.txt` yet; `app-start.yml` opens no tracking
   issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
   on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
@@ -652,6 +679,10 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - Faster checks, in milestone 0.3.1 (set 9 December 2026): gaps in the
   documentation-only guard ([#711](https://github.com/AndresHG/hyperme/issues/711)); what runs on `master` after a merge, where most runs
   cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
+- The rehearsal skips the release script's checks (fmt, clippy, tests: CI ran them on that
+  commit) and its idle comparison: T-9's runner check takes dev-app bundles only, and a
+  candidate's idle line comes from the owner's Mac (T-9 AC-5). The version gate does not yet ask
+  `scripts/candidate-record.sh check` of a passed line's link ([#920](https://github.com/AndresHG/hyperme/issues/920)).
 - The update test goes one step, from the newest release before the candidate; an update from
   an older release straight to the candidate is not tested. `rig/update/test-update-test.sh`
   runs in `update-test.yml`'s Linux job, not `ci.yml` (T-2's).

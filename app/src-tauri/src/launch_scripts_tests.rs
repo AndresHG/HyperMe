@@ -145,12 +145,14 @@ fn keys_lines(text: &str) -> Vec<&str> {
 /// `scripts/test-hands-on.sh` is its test, and launches nothing.
 const KEYS_EXCEPTIONS: [&str; 2] = ["scripts/hands-on.sh", "scripts/test-hands-on.sh"];
 
-/// The one script that starts the installed kind of HyperMe: T-8's update test. It must, since an
-/// update is of the installed app and a test copy never updates and keeps another data folder
-/// (#750), so it cannot set the app's own variable (the candidate would refuse to start). It is
-/// held instead to [`installed_check`]: the hosted-runner guard (`rig/probe/guard.sh`, spec 671
-/// AC-27's) runs before its first launch, and it never mentions the keys switch.
-const INSTALLED_EXCEPTIONS: [&str; 1] = ["scripts/update-test.sh"];
+/// The scripts that start the installed kind of HyperMe: T-8's update test, and T-10's release
+/// rehearsal, which starts the release as a user installs it. They must, since an update is of
+/// the installed app and a test copy never updates and keeps another data folder (#750), and a
+/// release is what users run, so they cannot set the app's own variable (the app would refuse to
+/// start). They are held instead to [`installed_check`]: the hosted-runner guard
+/// (`rig/probe/guard.sh`, spec 671 AC-27's) runs before the first launch, and neither mentions the
+/// keys switch.
+const INSTALLED_EXCEPTIONS: [&str; 2] = ["scripts/update-test.sh", "scripts/release-rehearsal.sh"];
 
 /// T-8: a script that starts the installed kind calls `rig_hosted_guard` at its top level, after
 /// sourcing the guard and before any line that launches, and does not export the app's own
@@ -427,9 +429,16 @@ fn copies_a_bundle(line: &str) -> bool {
 }
 
 /// The bundle copies that may skip `strip_url_scheme`, each line by its script, for its reason:
-/// `release-macos.sh` copies the release into its own disk image, which is the release.
-const COPY_EXCEPTIONS: [(&str, &str); 1] =
-    [("scripts/release-macos.sh", r#"cp -R "$app" "$stage/dmg/""#)];
+/// `release-macos.sh` copies the release into its own disk image, which is the release; and
+/// `release-rehearsal.sh` installs that release from its disk image, on a hosted runner only, as a
+/// user would: stripping its URL scheme would break the very signature it checks.
+const COPY_EXCEPTIONS: [(&str, &str); 2] = [
+    ("scripts/release-macos.sh", r#"cp -R "$app" "$stage/dmg/""#),
+    (
+        "scripts/release-rehearsal.sh",
+        r#"ditto "$mnt/HyperMe.app" "$apps/HyperMe.app""#,
+    ),
+];
 
 /// The bundle copies of `text`, a script, that are not followed by a `strip_url_scheme` line
 /// naming where the copy went, before the next launch of the app or the end of the script

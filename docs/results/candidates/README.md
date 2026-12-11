@@ -12,7 +12,7 @@ line, numbers and names only:
 | `provider-check` | `scripts/provider-check.sh --run` (T-3) | kept; R-4 reads the provider checks' own results files |
 | `update-test` | the update test (T-8) | R-5 |
 | `idle-compare` | the idle comparison of the candidate (T-9 AC-5) | R-5 |
-| `rehearsal` | the release rehearsal (T-10) | R-5 |
+| `rehearsal` | the release rehearsal (T-10), brought in by `scripts/candidate-record.sh fetch <run>` with the run's `update-test` line | R-5 |
 
 The evidence is a path under the repository or an `https://` link. A later line of a kind
 replaces an earlier one. `scripts/version-gate.sh` reads the file for the candidate's commit and

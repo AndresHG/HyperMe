@@ -121,6 +121,67 @@ one, and they never move an old per-key item into the shared one (issue 522).
 
    The release script reads the profile `hyperme-notary`; nothing is written to the repository.
 
+## The release rehearsal (before every release)
+
+`.github/workflows/release-rehearsal.yml` (T-10 of the
+[test-system plan](plans/2026-12-10-test-system.md)) rehearses the release on a clean hosted Mac,
+from the candidate's commit, and publishes nothing. Start it by hand on the commit you will
+release (after the version bump is merged): `gh workflow run release-rehearsal.yml --ref master`.
+It also runs on pull requests that change the release path.
+
+What it does:
+
+1. Makes a throwaway "HyperMe Local Signing" (`scripts/release-rehearsal.sh identity`, through
+   `scripts/create-signing-identity.sh`) and a throwaway updater key, both gone with the runner.
+2. Runs the real `scripts/release-macos.sh --unsigned --skip-checks --rehearse`: every step of
+   `--unsigned --publish` (the clean tree, the local identity and its Authority, the release
+   guard on the binary, the DMG, the signed update, `latest.json`, `SHA256SUMS`) but the upload.
+   `--rehearse` refuses `--publish`, refuses the real key's path, never reads the keychain and
+   never calls `gh`. The checks (fmt, clippy, tests) are skipped: CI ran them on that commit.
+3. Checks what it made (`scripts/release-rehearsal.sh run`): the five files, `SHA256SUMS`,
+   `latest.json` field by field (this version, the archive's URL in release `v<version>`, the
+   `.sig` file's own text), a version above every published tag, the archive signed by the
+   throwaway key and not the real one, no replay or rig symbol in the shipped binary, the local
+   identity's signature, the DMG holding the archive's very app, and Tauri's own updater, with
+   this app's settings, installing the archive with its own signature.
+4. Installs the app from the DMG into a temporary Applications folder, starts it with `open` on a
+   runner with no grants, and checks it stays up 60 seconds, names the missing permissions
+   (#692), quits on request, leaves no helper process and writes no crash report.
+5. Runs T-8's update test (`update-test.yml`) on that very archive, from the newest published
+   release.
+
+Each part writes its line for the candidate record. Bring them in with
+`sh scripts/candidate-record.sh fetch <run link>`, which checks that the run is this workflow's,
+started by hand, finished, and of that commit, and writes `passed` only from a run that
+concluded success; then commit `docs/results/candidates/<commit>.md` by pull request.
+
+### What the rehearsal cannot prove, and how release day covers it
+
+The rehearsal signs with keys it makes and throws away, and uploads nothing. Three things are
+therefore checked only by a person, on release day, in this order:
+
+1. **The real signing identity.** The release script refuses to publish a bundle whose Authority
+   is not "HyperMe Local Signing", but only the owner's keychain holds the real one, whose
+   certificate every earlier version was signed with. After `scripts/release-macos.sh --unsigned
+   --notes notes.md --publish` (below), before publishing the draft, mount the DMG
+   (`hdiutil attach -readonly dist/v<version>/HyperMe_<version>_aarch64.dmg`) and compare the
+   certificate with the previous release's: `codesign -d --extract-certificates=/tmp/new
+   "/Volumes/HyperMe <version>/HyperMe.app"`, the same for the installed previous version into
+   `/tmp/old`, then `shasum /tmp/new0 /tmp/old0` gives one hash twice. A different certificate
+   would make every installed copy lose its permission grants on the update. Then
+   `hdiutil detach "/Volumes/HyperMe <version>"`.
+2. **The real updater key.** The signature must verify against the public key every installed
+   copy holds. On the owner's Mac: `cat dist/v<version>/HyperMe_<version>_aarch64.app.tar.gz.sig |
+   base64 -d | sed -n 2p | base64 -d | xxd -s 2 -l 8 -p` gives the signature's key id, and
+   `jq -r .plugins.updater.pubkey app/src-tauri/tauri.conf.json | base64 -d | sed -n 2p | base64 -d
+   | xxd -s 2 -l 8 -p` the app's; they must be equal. The release script signs with
+   `--app-version`, which the rehearsal proved the updater accepts.
+3. **GitHub's release upload.** `gh release view v<version>` shows the five files, and the draft's
+   `latest.json` is the one in `dist/v<version>/` (`gh release download v<version> -p latest.json
+   -O - | diff - dist/v<version>/latest.json`). After publishing, an installed copy of the
+   previous version finds the update from **Check for updates…** and installs it (the owner's
+   fifteen minutes, with the first-launch permission prompts clicked as a user would).
+
 ## Making a release
 
 1. Bump `version` in the root `Cargo.toml` (the app's version comes from there only; the
@@ -129,6 +190,8 @@ one, and they never move an old per-key item into the shared one (issue 522).
    The bump also updates `Cargo.lock` and `spikes/flowbench/Cargo.lock`: flowbench keeps a
    lockfile of its own that names the workspace crates, and CI builds it with `--locked` (0.3.0
    failed CI until it did).
+   Then rehearse that commit ("The release rehearsal", above) and bring its lines into the
+   candidate record; `scripts/version-gate.sh release` reads them (R-5).
 2. On an up-to-date, clean `master`:
 
    ```sh
@@ -148,7 +211,8 @@ one, and they never move an old per-key item into the shared one (issue 522).
 
    With Developer ID set up, drop `--unsigned`: the script then signs with the hardened runtime,
    notarises and staples the app and the DMG, and checks them with `spctl` and `stapler` too.
-3. Open the draft on GitHub, read it, and publish it. Publishing is what makes the update visible
+3. Do the release-day checks of "What the rehearsal cannot prove" (above), 1 and 2, then open the
+   draft on GitHub, read it, and publish it. Publishing is what makes the update visible
    to installed copies.
 4. Tag check: `gh release view v<version>` shows the five files.
 

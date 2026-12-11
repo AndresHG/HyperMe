@@ -10,8 +10,9 @@ name: Update test
 # (#692). scripts/update-test.sh does it and refuses any other machine.
 #
 # The candidate is the pull request's own build (an ad-hoc signed HyperMe.app, as the release
-# script's trial build), or, before a release, the archive of a draft release (`candidate_tag`,
-# T-10's rehearsal calls this workflow with it). "The previous release" is the newest published
+# script's trial build), the archive of a release (`candidate_tag`), or the archive the release
+# rehearsal made with scripts/release-macos.sh in the calling run (`candidate_artifact`, T-10's
+# release-rehearsal.yml). "The previous release" is the newest published
 # one older than the candidate, unless `from` names another.
 #
 # Runs on pull requests that touch storage, config or the updater, by hand, and when called.
@@ -33,6 +34,10 @@ on:
         type: string
         required: false
       candidate_tag:
+        type: string
+        required: false
+      # The name of an artifact of the calling run holding one HyperMe_*_aarch64.app.tar.gz.
+      candidate_artifact:
         type: string
         required: false
   pull_request:
@@ -76,7 +81,7 @@ permissions:
 # A new push replaces the run of the push before it (a macOS job takes about 15 minutes); a
 # release's run is never cancelled by another.
 concurrency:
-  group: update-test-${{ github.event.pull_request.number || github.ref }}-${{ inputs.candidate_tag || 'build' }}
+  group: update-test-${{ github.event.pull_request.number || github.ref }}-${{ inputs.candidate_tag || inputs.candidate_artifact || 'build' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -143,13 +148,26 @@ jobs:
       - name: Tauri CLI
         run: npm ci --prefix app/web
 
+      - name: The rehearsed archive
+        if: inputs.candidate_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/rehearsed
+
       - name: The candidate
         env:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact }}
           HYPERME_LOCAL_IDENTITY: ""
         run: |
           mkdir -p "$RUNNER_TEMP/candidate"
-          if [ -n "$CANDIDATE_TAG" ]; then
+          if [ -n "$CANDIDATE_ARTIFACT" ]; then
+            # Exactly one archive, as scripts/release-macos.sh made it in the rehearsal.
+            set -- "$RUNNER_TEMP"/rehearsed/HyperMe_*_aarch64.app.tar.gz
+            [ "$#" = 1 ] && [ -f "$1" ] || { echo "the artifact $CANDIDATE_ARTIFACT holds no single archive" >&2; exit 1; }
+            mv "$1" "$RUNNER_TEMP/candidate/update.app.tar.gz"
+          elif [ -n "$CANDIDATE_TAG" ]; then
             gh release download "$CANDIDATE_TAG" --dir "$RUNNER_TEMP/candidate" --pattern 'HyperMe_*_aarch64.app.tar.gz'
             mv "$RUNNER_TEMP"/candidate/HyperMe_*_aarch64.app.tar.gz "$RUNNER_TEMP/candidate/update.app.tar.gz"
           else
@@ -166,7 +184,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/candidate/update.app.tar.gz" -C "$stage"
           version=$(defaults read "$stage/HyperMe.app/Contents/Info" CFBundleShortVersionString)
           echo "CANDIDATE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "Candidate: $version (${CANDIDATE_TAG:-built from this commit})" >> "$GITHUB_STEP_SUMMARY"
+          made="built from this commit"
+          [ -n "$CANDIDATE_TAG" ] && made="$CANDIDATE_TAG"
+          [ -n "$CANDIDATE_ARTIFACT" ] && made="the archive the rehearsal made"
+          echo "Candidate: $version ($made)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: The driver and the checker
         run: |

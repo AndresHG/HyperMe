@@ -168,10 +168,11 @@ judge_permission() {
 }
 
 # The candidate record's line (docs/results/candidates/README.md): `passed` only when the verdict
-# ($1, rig_verdict's exit) is 0, written to file $2 with the run's link $3.
+# ($1, rig_verdict's exit) is 0, written to file $2 with the run's link $3. $4 is the kind:
+# update-test unless named (T-10's rehearsal writes `rehearsal`).
 record_line() {
   _word=failed
   [ "$1" = 0 ] && _word=passed
   mkdir -p "$(dirname "$2")"
-  echo "update-test $_word $3" >> "$2"
+  echo "${4:-update-test} $_word $3" >> "$2"
 }

@@ -22,6 +22,9 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=rig/probe/verdict.sh
 . "$root/rig/probe/verdict.sh"
 rig_hosted_guard scripts/rig-app-start.sh
+# The checks shared with the release rehearsal (alive, quit, helpers-gone, reports-work, no-crash).
+# shellcheck source=rig/probe/start-lib.sh
+. "$root/rig/probe/start-lib.sh"
 
 app=${1:?the app bundle}
 ev=${2:?the evidence folder}
@@ -43,9 +46,7 @@ results="$ev/checks.tsv"
 exe="$app/Contents/MacOS/hyperme"
 identifier=$(defaults read "$app/Contents/Info" CFBundleIdentifier)
 support="$HOME/Library/Application Support"
-reports="$HOME/Library/Logs/DiagnosticReports"
 windows() { swift "$root/scripts/rig-windows.swift" list; }
-list_reports() { [ -d "$reports" ] && (cd "$reports" && find . -maxdepth 1 -type f | sed 's|^\./||' | sort) || true; }
 
 pass() { printf 'pass\t%s\t%s\n' "$1" "$2" >> "$results"; echo "PASS $1: $2"; }
 fail() { printf 'fail\t%s\t%s\n' "$1" "$2" >> "$results"; echo "FAIL $1: $2" >&2; }
@@ -97,16 +98,7 @@ if [ -e "$support/HyperMe Dev" ] || [ -e "$support/HyperMe" ]; then
 fi
 pass first-start "no HyperMe or HyperMe Dev data folder before the start"
 
-list_reports > "$ev/reports-before.txt"
-
-# A control for no-crash, as capture-works is for no-packets: a tiny program that crashes. Its
-# report must appear by the end, or this runner writes none and no-crash cannot vouch.
-printf 'int main(void) { __builtin_trap(); }\n' > "$ev/rigcrashcontrol.c"
-cc -o "$ev/rigcrashcontrol" "$ev/rigcrashcontrol.c"
-if "$ev/rigcrashcontrol" 2> /dev/null; then
-  echo "the crash control did not crash" >&2
-  exit 1
-fi
+start_crash_control || exit 1
 windows > "$ev/windows-before.tsv"
 
 # AC-5: every packet on every interface, with the process that sent or received it.
@@ -129,48 +121,15 @@ fi
 
 started=$(date +%s)
 open -n --env HYPERME_WALKTHROUGH=1 --env HYPERME_REQUIRE_TEST_COPY=1 --stdout "$ev/app-stdout.txt" --stderr "$ev/app-stderr.txt" "$app"
-for _ in $(seq 1 40); do
-  app_pid=$(ps -axo pid=,comm= | awk -v exe="$exe" '{ pid = $1; $1 = ""; sub(/^ /, ""); if ($0 == exe) print pid }' | head -1)
-  [ -n "$app_pid" ] && break
-  sleep 0.5
-done
+app_pid=$(start_find_pid "$exe")
 if [ -z "$app_pid" ]; then
   fail alive "the app's process never appeared in 20 s"
   exit 1
 fi
 echo "app pid $app_pid"
 
-# The pids the app is responsible for (its WebKit helpers), sampled while it runs.
-helpers_file="$ev/helpers.txt"
-: > "$helpers_file"
-sample_helpers() {
-  # shellcheck disable=SC2046 # one argument per pid
-  if ! swift "$root/scripts/responsible-pid.swift" $(ps -axo pid=) > "$ev/responsible.txt" 2>> "$ev/responsible.err"; then
-    echo "responsible-pid.swift failed; helpers-gone will be red if no helper is ever seen" >&2
-  fi
-  awk -v app="$app_pid" '$2 == app && $1 != app { print $1 }' "$ev/responsible.txt" >> "$helpers_file" || true
-  sort -un "$helpers_file" -o "$helpers_file"
-}
-
-# AC-1: alive for ALIVE_SECONDS.
-died=""
-while [ $(($(date +%s) - started)) -lt "$ALIVE_SECONDS" ]; do
-  if ! kill -0 "$app_pid" 2>/dev/null; then
-    died=$(($(date +%s) - started))
-    break
-  fi
-  sample_helpers
-  sleep 1
-done
-# Once more after the loop: the app may have died during the last helper sample.
-if [ -z "$died" ] && ! kill -0 "$app_pid" 2>/dev/null; then
-  died=$(($(date +%s) - started))
-fi
-if [ -n "$died" ]; then
-  fail alive "the app exited or crashed ${died} s after its start"
-  exit 1
-fi
-pass alive "alive ${ALIVE_SECONDS} s after its start"
+# AC-1: alive for ALIVE_SECONDS, its WebKit helpers sampled meanwhile.
+start_alive "$started" || exit 1
 
 # --- Windows (AC-3, AC-4) ---------------------------------------------------------------------
 
@@ -237,79 +196,13 @@ fi
 
 # --- Quit (AC-4, AC-6) ------------------------------------------------------------------------
 
-sample_helpers
-cp "$helpers_file" "$ev/helpers-at-quit.txt"
-osascript -e "tell application id \"$identifier\" to quit" > "$ev/quit.txt" 2>&1 &
-osa=$!
-( sleep 20; kill "$osa" 2>/dev/null ) 2>/dev/null &
-watchdog=$!
-quit_asked=$(date +%s)
-gone=""
-while [ $(($(date +%s) - quit_asked)) -le "$QUIT_SECONDS" ]; do
-  if ! kill -0 "$app_pid" 2>/dev/null; then
-    gone=$(($(date +%s) - quit_asked))
-    break
-  fi
-  sleep 0.5
-done
-wait "$osa" 2>/dev/null || true
-# Its sleep first: a sleep left behind would hold the step's pipe open for up to 20 s.
-{ pkill -P "$watchdog"; kill "$watchdog"; wait "$watchdog"; } 2>/dev/null || true
-# A Rust panic exits without a crash report, and launchd, not this script, gets the exit status.
-panics=$(cat "$ev/app-stderr.txt" "$ev/app-stdout.txt" 2>/dev/null | grep -c 'panicked at' || true)
-if [ -n "$gone" ] && [ "$panics" != 0 ]; then
-  fail quit "exited ${gone} s after the quit request, but the app panicked: $(grep -h -m1 'panicked at' "$ev/app-stderr.txt" "$ev/app-stdout.txt" 2>/dev/null)"
-elif [ -n "$gone" ]; then
-  pass quit "exited ${gone} s after the quit request, no panic in its output"
-else
-  fail quit "still running ${QUIT_SECONDS} s after the quit request: $(tr '\n' ' ' < "$ev/quit.txt")"
-  kill -KILL "$app_pid" 2>/dev/null || true
-fi
-
-left=""
-for _ in $(seq 1 "$HELPERS_SECONDS"); do
-  left=""
-  while read -r pid; do
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && left="$left $pid"
-  done < "$ev/helpers-at-quit.txt"
-  [ -z "$left" ] && break
-  sleep 1
-done
-# A drawn web page always has WebKit helpers: none seen means the sampling saw nothing, and then
-# neither this check nor the packet count of the helpers can vouch for anything.
-seen=$(grep -c . "$ev/helpers-at-quit.txt" || true)
-if [ "$seen" = 0 ]; then
-  fail helpers-gone "no helper process of the app was ever seen: the sampling did not work"
-elif [ -z "$left" ]; then
-  pass helpers-gone "$(grep -c . "$ev/helpers-at-quit.txt" || true) helper processes, none left"
-else
-  fail helpers-gone "still running ${HELPERS_SECONDS} s after the app:$left ($(ps -o comm= -p "${left# }" 2>/dev/null || true))"
-fi
+start_quit "$identifier"
+start_helpers_gone
 
 # --- After the exit ---------------------------------------------------------------------------
 
-# AC-1, AC-6: no crash report for the app. ReportCrash writes the app's report about 30 s after
-# a crash, so it is waited for until REPORT_SECONDS after the quit.
-while :; do
-  list_reports > "$ev/reports-after.txt"
-  comm -13 "$ev/reports-before.txt" "$ev/reports-after.txt" | grep -i '^hyperme' > "$ev/reports-new.txt" || true
-  [ -s "$ev/reports-new.txt" ] && break
-  [ $(($(date +%s) - quit_asked)) -ge "$REPORT_SECONDS" ] && break
-  sleep 2
-done
-# Only a report written during this run counts: one left by an earlier run proves nothing (#867).
-comm -13 "$ev/reports-before.txt" "$ev/reports-after.txt" > "$ev/reports-written.txt" || true
-if grep -q '^rigcrashcontrol' "$ev/reports-written.txt"; then
-  pass reports-work "the crash control's report was written: this runner writes crash reports"
-else
-  fail reports-work "no report for the crash control: no-crash cannot vouch for the app"
-fi
-if [ -s "$ev/reports-new.txt" ]; then
-  while read -r report; do cp "$reports/$report" "$ev/" || true; done < "$ev/reports-new.txt"
-  fail no-crash "crash reports: $(tr '\n' ' ' < "$ev/reports-new.txt")"
-else
-  pass no-crash "no crash report for the app"
-fi
+# AC-1, AC-6: no crash report for the app, and the control's report written.
+start_crash_verdict
 
 # AC-2: its own data folder, and nothing under the installed app's names.
 if [ -d "$support/HyperMe Dev" ]; then

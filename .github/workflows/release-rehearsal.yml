@@ -1,0 +1,214 @@
+name: Release rehearsal
+
+# T-10 (docs/plans/2026-12-10-test-system.md): the release path rehearsed on a clean hosted Mac
+# from a candidate commit, publishing nothing. The real scripts/release-macos.sh runs with
+# --rehearse: every step of `--unsigned --publish` (a clean tree, the local identity and its
+# Authority, the DMG, the signed update, latest.json, SHA256SUMS) but the upload, with a signing
+# identity and an updater key made in the run and thrown away. scripts/release-rehearsal.sh then
+# checks what it made (AC-2), installs it from the DMG into a temporary Applications folder and
+# starts it on a runner with no grants (AC-3), and T-8's update test runs on the very archive it
+# made (AC-4). A run that found no release files is red (AC-5).
+#
+# Each part writes its candidate record line (`rehearsal`, `update-test`) into its evidence
+# artifact; `scripts/candidate-record.sh fetch <run>` brings them into
+# docs/results/candidates/<commit>.md after checking the run (scripts/version-gate.sh, R-5).
+#
+# What it cannot prove, and the release-day steps that cover it: docs/RELEASING.md, "Before
+# publishing". Nothing here can publish, tag or change a release: `contents: read`, no secret,
+# no token in .git, and the script's rehearse mode never calls gh.
+
+on:
+  # For a release candidate: start it on the candidate's commit (usually master after the
+  # version bump). Its record lines are read by scripts/candidate-record.sh.
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release-rehearsal.yml
+      - .github/workflows/update-test.yml
+      - scripts/release-macos.sh
+      - scripts/release-rehearsal.sh
+      - scripts/test-release-rehearsal.sh
+      - scripts/release-symbols.sh
+      - scripts/bundle-macos.sh
+      - scripts/signing.sh
+      - scripts/create-signing-identity.sh
+      - scripts/candidate-record.sh
+      - scripts/test-candidate-record.sh
+      - rig/rehearsal/**
+      - rig/probe/start-lib.sh
+      - app/src-tauri/tauri.conf.json
+
+permissions:
+  contents: read
+
+# A new push replaces the run of the push before it; a candidate's run is never cancelled.
+concurrency:
+  group: release-rehearsal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # As in ci.yml: the pull request's head, beside the merge commit the run tests (issue 764).
+  RIG_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  # The rehearsal's own checks that need no Mac, and shellcheck. Its own job here because ci.yml
+  # has one writer in this version (T-2).
+  script:
+    name: The rehearsal's script checks (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get install -y --no-install-recommends shellcheck >/dev/null
+      - run: |
+          shellcheck -x scripts/release-macos.sh scripts/release-rehearsal.sh scripts/test-release-rehearsal.sh \
+            scripts/create-signing-identity.sh scripts/candidate-record.sh scripts/test-candidate-record.sh \
+            rig/rehearsal/lib.sh rig/rehearsal/fake-release.sh rig/probe/start-lib.sh scripts/rig-app-start.sh
+      - run: sh scripts/rig-ledger.sh --ci-folder release-rehearsal-script
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-release-rehearsal.sh --runner release-rehearsal-script
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-candidate-record.sh --runner release-rehearsal-script
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-reports-release-rehearsal-script
+          path: target/rig-reports/release-rehearsal-script
+          retention-days: 14
+
+  rehearse:
+    name: Rehearse the release (macos-26)
+    # Apple silicon, as every published archive (docs/RELEASING.md). The image the probe read: a
+    # bundle started with `open` has no permission (AC-3 needs the missing ones named).
+    runs-on: macos-26
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The job builds and starts the release from this folder: no token left in .git.
+          persist-credentials: false
+
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+
+      # The app's pages, and the pinned Tauri CLI (app/web/package.json) that signs the update.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-rehearsal
+
+      - name: Tauri CLI as `cargo tauri`
+        run: |
+          npm ci --prefix app/web
+          # release-macos.sh calls `cargo tauri`; cargo runs `cargo-tauri tauri <args>`.
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nshift\nexec "%s" "$@"\n' "$PWD/app/web/node_modules/.bin/tauri" > "$RUNNER_TEMP/bin/cargo-tauri"
+          chmod +x "$RUNNER_TEMP/bin/cargo-tauri"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: A throwaway signing identity
+        run: bash scripts/release-rehearsal.sh identity
+
+      - name: A throwaway updater key
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          cargo tauri signer generate --ci -p "$password" -w "$RUNNER_TEMP/keys/rehearsal.key" > /dev/null
+          echo "HYPERME_UPDATER_KEY=$RUNNER_TEMP/keys/rehearsal.key" >> "$GITHUB_ENV"
+          echo "HYPERME_UPDATER_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
+
+      - name: The release, as release-macos.sh makes it
+        run: |
+          start=$(date +%s)
+          scripts/release-macos.sh --unsigned --skip-checks --rehearse | tee "$RUNNER_TEMP/release.txt"
+          echo "Release build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # The update test (the next job) takes this very archive.
+      - name: Keep the archive for the update test
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-candidate
+          path: dist/v${{ env.VERSION }}/HyperMe_*_aarch64.app.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+      # Tauri's own updater, as T-8's update test drives it, built with the release's profile.
+      - name: The updater driver
+        run: cargo build --release --locked -p hyperme-app --features custom-protocol --example update_swap
+
+      - name: Report folder for the ledger
+        if: ${{ !cancelled() }}
+        run: sh scripts/rig-ledger.sh --ci-folder release-rehearsal
+
+      # Also when the build failed: a missing release is red (AC-5), never skipped.
+      - name: Check, install and start it
+        if: ${{ !cancelled() }}
+        env:
+          REHEARSAL_TAP: ${{ github.workspace }}/target/rig-reports/release-rehearsal/scripts__release-rehearsal.sh.tap
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          bash scripts/release-rehearsal.sh run --dist "dist/v$version" \
+            --pubkey "$RUNNER_TEMP/keys/rehearsal.key.pub" \
+            --driver target/release/examples/update_swap \
+            --evidence "$RUNNER_TEMP/evidence" \
+            --record "$RUNNER_TEMP/record/$RIG_HEAD.md" \
+            | tee "$RUNNER_TEMP/checks.txt"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            sed -n '/^Checks (scripts\/release-rehearsal.sh):/,$p' "$RUNNER_TEMP/checks.txt" 2>/dev/null || echo "The checks never started."
+            echo '```'
+            echo "Candidate record line:"
+            cat "$RUNNER_TEMP"/record/*.md 2>/dev/null || echo "none"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The record line is read by scripts/candidate-record.sh; the evidence by a reviewer.
+      - name: Keep the evidence and the record line
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-evidence
+          path: |
+            ${{ runner.temp }}/evidence
+            ${{ runner.temp }}/record
+            ${{ runner.temp }}/release.txt
+            dist/v*/latest.json
+            dist/v*/SHA256SUMS
+          retention-days: 14
+
+      - name: Keep the report for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-release-rehearsal
+          path: target/rig-reports/release-rehearsal
+          retention-days: 14
+          if-no-files-found: error
+
+  # AC-4: T-8's update test, on a clean runner of its own, from the newest published release to
+  # the archive the rehearsal made. Without that archive it is red, never skipped.
+  update:
+    name: Update test on the rehearsed archive
+    needs: rehearse
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/update-test.yml
+    with:
+      candidate_artifact: rehearsal-candidate
