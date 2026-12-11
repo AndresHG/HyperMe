@@ -156,11 +156,9 @@ PY
 tone_pid=$!
 input=$(SwitchAudioSource -c -t input 2> /dev/null)
 output=$(SwitchAudioSource -c -t output 2> /dev/null)
-if [ "$input" = "BlackHole 2ch" ] && [ "$output" = "BlackHole 2ch" ] && kill -0 "$tone_pid" 2> /dev/null; then
-  ok virtual_input
-else
-  not_ok virtual_input "input '$input', output '$output', tone $(kill -0 "$tone_pid" 2> /dev/null && echo playing || echo stopped)"
-fi
+playing=0
+kill -0 "$tone_pid" 2> /dev/null && playing=1
+report_check virtual_input input_verdict "$input" "$output" "$playing"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
@@ -267,11 +265,7 @@ sleep 3
 fx "state secure"
 sleep 1
 after=$(recorded_count)
-if why=$(secure_verdict "$notice" "$(secure_of secure)" "$before" "$after"); then
-  ok secure_field_is_silent
-else
-  not_ok secure_field_is_silent "$why"
-fi
+report_check secure_field_is_silent secure_verdict "$notice" "$(secure_of secure)" "$before" "$after"
 
 # The bubble: a real click on it opens the quick sheet; Escape closes it. The fixture keeps the
 # front and its selection throughout.
@@ -304,22 +298,14 @@ fi
 fx "value $work/value.txt"
 sleep 1
 clip_after=$(pbpaste 2> /dev/null)
-if why=$(paste_verdict "$work/value.txt" "$cleaned" "$seen" "$clip_before" "$clip_after"); then
-  ok paste_lands
-else
-  not_ok paste_lands "$why"
-fi
+report_check paste_lands paste_verdict "$work/value.txt" "$cleaned" "$seen" "$clip_before" "$clip_after"
 
 # Evidence, not a verdict: how each dictation ended (pasted or only copied), for a paste that
 # never lands.
 sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/outcomes.txt" 2>&1 || true
 
 traced=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
-if why=$(traced_verdict "$traced"); then
-  ok dictations_traced
-else
-  not_ok dictations_traced "$why"
-fi
+report_check dictations_traced traced_verdict "$traced"
 fx "mark unwatch"
 stop
 
@@ -357,10 +343,6 @@ else
   say "#   run 2: the rig build's driver did not answer in 60 s"
 fi
 
-if why=$(focus_verdict "$flog" "$expect" "$fixture_pid_logged"); then
-  ok focus_stays
-else
-  not_ok focus_stays "$why"
-fi
+report_check focus_stays focus_verdict "$flog" "$expect" "$fixture_pid_logged"
 fx quit
 finish

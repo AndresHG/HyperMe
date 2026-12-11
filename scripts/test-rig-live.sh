@@ -362,7 +362,7 @@ soak_line_is() { # <status> <expected line>
   tap="$scratch/s.tap"
   echo "# live" > "$tap"
   failures=0
-  soak_report "$1" "not measured: why" > /dev/null
+  report_measured soak "$1" "not measured: why" > /dev/null
   [ "$(sed -n 2p "$tap")" = "$2" ]
 }
 expect 0 "AC-8b-1: a green soak reports ok" soak_line_is 0 "ok soak"
@@ -382,7 +382,7 @@ expect 0 "AC-8b-1: every check ok, the soak too, is green" soak_run "ok one" "ok
 expect 1 "AC-8b-1: a soak not measured is never green" soak_run "ok one" "ok soak # SKIP not measured: 12 traced"
 skip_counted() { soak_run "ok one" "ok soak # SKIP not measured: x"; ! grep -q "reported 0 times" "$scratch/v.tap"; }
 expect 0 "AC-8b-1: a soak not measured counts as reported, once" skip_counted
-soak_exit() { tap="$scratch/e.tap"; echo "# live" > "$tap"; echo "ok one" >> "$tap"; failures=0; soak_report 3 "not measured: x" > /dev/null; live_close "$scratch/checks-soak.txt" > /dev/null; [ "$(tail -1 "$tap")" = "# exit 1" ]; }
+soak_exit() { tap="$scratch/e.tap"; echo "# live" > "$tap"; echo "ok one" >> "$tap"; failures=0; report_measured soak 3 "not measured: x" > /dev/null; live_close "$scratch/checks-soak.txt" > /dev/null; [ "$(tail -1 "$tap")" = "# exit 1" ]; }
 expect 0 "AC-8b-1: a run whose soak was not measured ends its report non-zero" soak_exit
 expect 1 "AC-8b-1: a soak reported both ok and not measured is red" soak_run "ok one" "ok soak" "ok soak # SKIP not measured: x"
 
@@ -407,6 +407,41 @@ expect 0 "AC-32: the body counts the checks" body_has "1 of 3 checks ok"
 expect 0 "AC-32: the body leaves out a green check" body_lacks "live::one"
 expect 0 "AC-32: the body never quotes a reason line" body_lacks "secret words"
 expect 0 "AC-32: the body never quotes a not measured reason" body_lacks "12 traced"
+
+# --- The wiring: each verdict reaches its line (the verifier of PR 959) ------------------------
+# report_check runs a verdict and writes its check's line; stand-in verdicts give each status.
+pass_v() { echo "fine"; }
+fail_v() { echo "broken: $1"; return 1; }
+unmeasured_v() { echo "not measured: none"; return 3; }
+wired_line_is() { # <expected line> <verdict...>
+  tap="$scratch/w.tap"
+  : > "$tap"
+  failures=0
+  report_check wired "${@:2}" > /dev/null
+  [ "$(head -1 "$tap")" = "$1" ]
+}
+expect 0 "AC-29: a verdict that passes reports ok" wired_line_is "ok wired" pass_v
+expect 0 "AC-29: a verdict that fails reports not ok" wired_line_is "not ok wired" fail_v x
+expect 0 "AC-29: a verdict not measured reports a SKIP" wired_line_is "ok wired # SKIP not measured: none" unmeasured_v
+wired_reason() { tap="$scratch/w.tap"; : > "$tap"; failures=0; report_check wired fail_v "the field" > /dev/null; grep -qF "broken: the field" "$tap" && [ "$failures" -eq 1 ]; }
+expect 0 "AC-29: a failing verdict's reason and count reach the report" wired_reason
+expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict "BlackHole 2ch" "BlackHole 2ch" 1
+expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
+expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
+
+# rig-live.sh writes no bare `ok`: every listed check comes from report_check with a verdict, once.
+wiring() { # <script> <checks list>
+  if grep -nE '(^|[;&|]|then|else|do)[[:space:]]*ok[[:space:]]' "$1"; then return 1; fi
+  sed -n 's/^live::\([a-z_]*\)$/\1/p' "$2" | while read -r c; do
+    [ "$(grep -cE "^[[:space:]]*report_check $c [a-z_]+_verdict( |$)" "$1")" -eq 1 ] || { echo "$c"; exit 1; }
+  done
+}
+expect 0 "AC-29: rig-live.sh reports every listed check through its verdict, once, and no bare ok" wiring "$here/scripts/rig-live.sh" "$here/rig/live-checks.txt"
+printf 'x\nif true; then ok paste_lands; fi\n' > "$scratch/bare.sh"
+printf 'live::paste_lands\n' > "$scratch/one.txt"
+expect 1 "AC-29: a bare ok is refused" wiring "$scratch/bare.sh" "$scratch/one.txt"
+printf 'report_check other paste_verdict\n' > "$scratch/none.sh"
+expect 1 "AC-29: a listed check with no report_check is refused" wiring "$scratch/none.sh" "$scratch/one.txt"
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

@@ -91,15 +91,34 @@ soak_verdict() {
   echo "memory grew $((last - first)) KiB between the 5th and the 30th dictation"
 }
 
-# AC-8b-1: the soak's line in the report, from soak_verdict's <status> and <why>. Not measured is
-# TAP's skip, which the ledger reads as not run (scripts/rig-ledger.sh) and live_verdict as red.
-soak_report() {
-  case "$1" in
-    0) ok soak ;;
+# A check's line in the report, from its verdict's <status> and <why>: 0 `ok`, 3 not measured,
+# anything else `not ok` with the reason. Not measured is TAP's skip, which the ledger reads as not
+# run (scripts/rig-ledger.sh) and live_verdict as red (AC-8b-1).
+report_measured() { # <check> <status> <why>
+  case "$2" in
+    0) ok "$1" ;;
     # live_close turns the run's exit non-zero for it, through live_verdict.
-    3) say "ok soak # SKIP $(echo "$2" | tr '\n' ' ' | sed 's/ *$//')" ;;
-    *) not_ok soak "$2" ;;
+    3) say "ok $1 # SKIP $(echo "$3" | tr '\n' ' ' | sed 's/ *$//')" ;;
+    *) not_ok "$1" "$3" ;;
   esac
+}
+
+# report_check <check> <verdict> [arguments...]: runs the verdict and reports the check from it.
+# scripts/rig-live.sh reports every check through here, never with a bare `ok` (the verifier of PR
+# 959: a verdict's wiring to its line had no offline test), and scripts/test-rig-live.sh holds both.
+report_check() {
+  local name=$1 why status=0
+  shift
+  why=$("$@") || status=$?
+  report_measured "$name" "$status" "$why"
+}
+
+# The tone plays into the virtual input: <input> and <output> devices, and whether the tone is
+# <playing> (1) (design 9).
+input_verdict() {
+  if [ "$1" = "BlackHole 2ch" ] && [ "$2" = "BlackHole 2ch" ] && [ "$3" = 1 ]; then return 0; fi
+  echo "input '$1', output '$2', tone $([ "$3" = 1 ] && echo playing || echo stopped)"
+  return 1
 }
 
 traced_verdict() {
