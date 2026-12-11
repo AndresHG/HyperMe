@@ -185,6 +185,15 @@ if ! until_n 20 fixture_ready; then
 fi
 fixture_pid_logged=$(sed -n 's/^ready pid=\([0-9]*\).*/\1/p' "$flog" | head -1)
 front
+# Evidence, not a verdict: whether the gesture helper's Escape reaches the app in front with no
+# HyperMe running, posted at the HID level and at the session level (trial 4: a card never took
+# it, and the fixture never got it).
+for at in hid session; do
+  before=$(grep -c '^keydown code=53$' "$flog")
+  "$gesture" key escape "$at"
+  sleep 1
+  say "#   the helper's Escape at the $at level reached the fixture: $(($(grep -c '^keydown code=53$' "$flog") - before)) times"
+done
 held=$(sel_of "$last_front")
 fx "mark watch"
 
@@ -277,8 +286,14 @@ if [ -n "${bubble:-}" ]; then
     # Evidence, not a verdict: the sheet's words, with its hint when it holds no keys.
     js pill "return document.getElementById('sheet').innerText" > "$work/sheet.txt" 2>&1 || true
   else echo "sheet_open $held" >> "$expect"; say "#   no quick sheet 10 s after the click"; fi
-  "$gesture" key escape
-  if until_n 10 sheet_closed; then moment sheet_closed "$held"; else echo "sheet_closed $held" >> "$expect"; say "#   the quick sheet still open 10 s after Escape"; fi
+  "$gesture" key escape hid
+  if until_n 10 sheet_closed; then moment sheet_closed "$held"; else
+    echo "sheet_closed $held" >> "$expect"
+    say "#   the quick sheet still open 10 s after Escape"
+    # Evidence, not a verdict: the same key at the session level.
+    "$gesture" key escape session
+    if until_n 5 sheet_closed; then say "#   an Escape at the session level closed it"; else say "#   an Escape at the session level did not close it either"; fi
+  fi
 else
   printf 'click %s\nsheet_open %s\nsheet_closed %s\n' "$held" "$held" "$held" >> "$expect"
 fi
@@ -324,7 +339,7 @@ hold_ms = 1600"; then
     moment card_shown "$held"
     # Evidence, not a verdict: the card's words, which say so when its keys are unavailable.
     js pill "return document.getElementById('card').innerText" > "$work/card.txt" 2>&1 || true
-    "$gesture" key escape
+    "$gesture" key escape hid
     if until_n 10 card_gone; then moment card_dismissed "$held"; else echo "card_dismissed $held" >> "$expect"; say "#   the card still shown 10 s after Escape"; fi
   else
     printf 'card_shown %s\ncard_dismissed %s\n' "$held" "$held" >> "$expect"

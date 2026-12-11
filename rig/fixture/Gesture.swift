@@ -5,7 +5,7 @@
 //
 //   gesture move <x> <y>       the pointer to a point (global, top-left origin)
 //   gesture click <x> <y>      the pointer there, then one left click
-//   gesture key escape         one press of Escape
+//   gesture key escape hid|session   one press of Escape, at that level
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
@@ -21,7 +21,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -48,9 +48,14 @@ case "click":
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left))
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left))
 case "key":
-    guard args.count == 2, args[1] == "escape" else { usage() }
-    post(CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true))
-    post(CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false))
+    // `hid` posts where a keyboard's keys enter; `session` where the login session's do (after
+    // the HID level's taps).
+    guard args.count == 3, args[1] == "escape", ["hid", "session"].contains(args[2]) else { usage() }
+    let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
+    for down in [true, false] {
+        CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.post(tap: at)
+        usleep(60_000)
+    }
 default:
     usage()
 }
