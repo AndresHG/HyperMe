@@ -579,6 +579,7 @@ SIB=$(git -C "$R" rev-parse HEAD)
 git -C "$R" checkout -q "$C" 2>/dev/null
 write_provider_check "$SIB" passed
 run_gate
+git -C "$R" branch -q -D sibling
 only_red "AC-1 R-4 does not count a check on a commit the candidate does not contain (follow-up of PR 910)" R-4
 
 fresh
@@ -660,6 +661,18 @@ run_gate
 only_red "AC-1 R-6 is red for a passed line whose evidence is the record itself (follow-up of PR 910)" R-6
 
 fresh
+echo "update-test passed docs/Results/candidates/$C.md" >> "$REC"
+run_gate
+only_red "AC-1 R-6 is red for the record as its own evidence with its capitals changed (follow-up of PR 910)" R-6
+
+fresh
+ln "$REC" "$R/docs/results/hard-link.md"
+echo "update-test passed docs/results/hard-link.md" >> "$REC"
+run_gate
+rm -f "$R/docs/results/hard-link.md"
+only_red "AC-1 R-6 is red for a hard link to the record as its evidence (follow-up of PR 910)" R-6
+
+fresh
 echo "rehearsal green https://example.invalid" >> "$REC"
 run_gate
 only_red "AC-1 R-6 is red for a record line whose word is not passed, failed or not run" R-6
@@ -681,6 +694,16 @@ VERSION_GATE_LEDGER="sh $work/refuse.sh"; export VERSION_GATE_LEDGER
 run_gate
 expect "AC-1 R-6 is red when the ledger refuses" R-6 red
 has "AC-1 R-6 says the ledger refused" "the ledger refused"
+
+fresh
+printf '#!/bin/sh\npwd -P > "%s/ledger-where"\necho "$@" >> "%s/ledger-where"\n' "$work" "$work" > "$work/where.sh"
+VERSION_GATE_LEDGER="sh $work/where.sh"; export VERSION_GATE_LEDGER
+run_gate
+if [ "$(sed -n 1p "$work/ledger-where")" = "$GATE_ROOT" ] && grep -qF -- "--root $R" "$work/ledger-where"; then
+  ok "AC-1 the ledger runs in the repository the gate reads, with --root (follow-up of PR 910)"
+else
+  not_ok "AC-1 the ledger runs in the repository the gate reads, with --root (follow-up of PR 910)"; sed 's/^/#   /' "$work/ledger-where"
+fi
 
 fresh
 mkdir -p "$work/other/linux"

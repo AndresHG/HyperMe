@@ -173,7 +173,8 @@ class Gate:
                     cmd += ["--reports", self.o["reports"]]
             if self.o["no-github"]:
                 cmd += ["--no-github"]
-            p = subprocess.run(cmd + [tmp], capture_output=True, text=True)
+            # The ledger reads, and asks GitHub, about the repository the gate reads, not ours.
+            p = subprocess.run(cmd + ["--root", self.root, tmp], capture_output=True, text=True, cwd=self.root)
             if p.returncode not in (0, 1):
                 self.ledger_refused = (p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]
                 for n in names:
@@ -538,7 +539,8 @@ class Gate:
                 continue
             path = os.path.join(self.root, target)
             records = os.path.join(self.root, "docs", "results", "candidates")
-            if os.path.realpath(path).startswith(os.path.realpath(records) + os.sep):
+            # Same file, not same spelling: a Mac disk ignores capitals and a hard link has its own name.
+            if os.path.isfile(path) and any(os.path.samefile(path, r) for r in glob.glob(os.path.join(records, "*"))):
                 bad.append(f"candidate record line {n} says {k} passed, but its evidence {target} is a candidate record, not a result")
                 continue
             if not self.under_root(path) or not os.path.isfile(path):

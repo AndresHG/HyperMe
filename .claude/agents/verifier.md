@@ -52,7 +52,7 @@ pushed before you answer, or answered in the pull request with why no test can o
 it (an equivalent mutant, a log line). A survivor with neither makes the criterion it touches
 `failed`. The run is not a merge check, and a timeout is read as a survivor until answered. Start it only on a
 trusted pull request (one from this repository's own branches, or a fork's after a person has
-read its diff): it builds and runs the pull request's code with a read token and `master`'s cache.
+read its diff): it builds and runs the pull request's code with `master`'s cache scope, which that code could fill.
 
 ## What you answer
 

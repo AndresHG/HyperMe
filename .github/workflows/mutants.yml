@@ -8,8 +8,8 @@ name: Mutants
 # answered in the pull request, by a new test or a reason.
 #
 # Trusted pull requests only: the job builds and runs the pull request's own code (build scripts
-# and tests) with this workflow's read token in its environment and master's cache scope, so a
-# fork's pull request is never started here until a person has read its diff.
+# and tests) with master's cache scope (the checkout keeps no token), so a fork's pull request is
+# never started here until a person has read its diff.
 #
 # cargo-mutants (MIT, https://github.com/sourcefrog/cargo-mutants, release 27.1.0) is a tool the
 # job installs, not a dependency of the workspace. Its exit codes: 0 every mutant caught, 2
