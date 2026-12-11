@@ -2370,9 +2370,43 @@ test('pill-ticket-not-connected', async ({ page }) => {
     ['GitHub is not connected', 'Connect it in Settings → Connectors → GitHub', null],
     ['Linear needs you to sign in again', 'Sign in again in Settings → Connectors → Linear', 'pill-ticket-sign-in.png'],
     ['Tickets are off for Linear', 'Sign in again in Settings → Connectors → Linear', null],
+    // #869: ticket words with no tracker connected or named.
+    ['No tracker is connected', 'Connect GitHub or Linear in Settings → Connectors', null],
   ];
   for (const [title, line, shot] of cards) {
     await page.evaluate((c) => window.__mockEmit('card', c), notice(title, line));
+    await expect(page.locator('#card h1')).toHaveText(title);
+    await expect(page.locator('#card .line')).toHaveText(line);
+    await expect(page.locator('#card .keys button.main')).toHaveCount(0);
+    expect(await whole()).toEqual([]);
+    expect(await layoutProblems(page)).toEqual([]);
+    if (shot) await expect(page).toHaveScreenshot(shot);
+  }
+});
+
+// Issue 868 AC-2: a typed "Hyper, …" whose router could not run on words that name an action
+// says why on a notice card, the problem as the title and where to fix it as the line (as the
+// ticket refusals, #748), each whole (a card's lines are never wrapped), with Paste as text
+// and no button that does anything else.
+test('pill-command-not-done', async ({ page }) => {
+  // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const whole = () => page.evaluate(() => [...document.querySelectorAll('#card h1, #card .line')]
+    .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+  const cards = [
+    ['Commands have no key', 'Add one in Settings → AI models → Voice commands', 'pill-command-not-done.png'],
+    ['Commands could not start', 'Check Settings → AI models → Voice commands', null],
+    ['Not done', 'Took too long', null],
+    // A provider's own words stay in the steps (review B of PR 872); before the providers
+    // are built.
+    ['Not done', 'See why on the Commands page in Home', null],
+    ['No AI model has a key', 'Add one in Settings → AI models', null],
+  ];
+  for (const [title, line, shot] of cards) {
+    await page.evaluate((c) => window.__mockEmit('card', {
+      kind: 'command', serial: 9, step: 'notice', title: c[0], lines: [c[1]], options: [], main: null,
+      second: 'Paste as text', attention: null, similar: [], note: null,
+    }), [title, line]);
     await expect(page.locator('#card h1')).toHaveText(title);
     await expect(page.locator('#card .line')).toHaveText(line);
     await expect(page.locator('#card .keys button.main')).toHaveCount(0);

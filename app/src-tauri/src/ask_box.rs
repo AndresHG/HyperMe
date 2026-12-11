@@ -142,7 +142,10 @@ pub fn sheet_ask_dictate(app: AppHandle, cancel: bool) -> Result<bool, String> {
 /// `chat://progress`. Text that starts with the name goes through the command router with the
 /// name taken off (AC-5): a command shows its card, which closes the sheet and gives the keyboard
 /// back. Words that come to no card (a question, no command, a router that failed or ran past
-/// the deadline) are asked in Chat without the name, never shown as an error (issue 722).
+/// the deadline on words that name no action) are asked in Chat without the name, never shown as
+/// an error (issue 722). A router that failed on words that name an action ("add …") shows a
+/// card that says it was not done and why, and Chat never gets them: it cannot do it and might
+/// say it did (issue 868, `voice_commands::typed`).
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn sheet_ask(
@@ -154,20 +157,37 @@ pub async fn sheet_ask(
     if text.is_empty() {
         return Err("Type a question or a command".to_owned());
     }
-    let command = async |words: String| {
-        let (step, card) = card_of(crate::voice_commands::typed(&app, &words).await)?;
-        crate::runtime::command_from_box(&app, *step, card);
-        Some(SheetAsked::Card)
-    };
-    ask_with(text, command, async |words: String| {
-        to_chat(&app, thread, &words).await
-    })
+    box_ask(
+        &app,
+        text,
+        |step, card| crate::runtime::command_from_box(&app, *step, card),
+        async |words: String| to_chat(&app, thread, &words).await,
+    )
     .await
 }
 
+/// [`sheet_ask`]'s way for `text`, the router reached through `host` (verifier of PR 872: a test
+/// drives it): a card the router's answer comes to is shown by `show`, and the words that come
+/// to none are asked by `chat` ([`ask_with`]).
+async fn box_ask<H: crate::voice_commands::CommandHost>(
+    host: &H,
+    text: &str,
+    show: impl FnOnce(Box<crate::voice_commands::Step>, Option<crate::pill::CommandView>),
+    chat: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
+) -> Result<SheetAsked, String> {
+    let command = async move |words: String| {
+        let (step, card) = card_of(crate::voice_commands::typed(host, &words).await)?;
+        show(step, card);
+        Some(SheetAsked::Card)
+    };
+    ask_with(text, command, chat).await
+}
+
 /// The card the router's answer for the box shows, if any: words it reads as a question, and a
-/// router that failed or ran past the deadline, show none, and Chat answers them (issue 722,
-/// AC-1). The failure is in the command's trace (`voice_commands::typed_end`).
+/// router that failed or ran past the deadline on words that name no action, show none, and Chat
+/// answers them (issue 722, AC-1). The failure is in the command's trace
+/// (`voice_commands::typed_end`). One on words that name an action comes as its "Not done"
+/// card (issue 868).
 fn card_of(
     typed: crate::voice_commands::Typed,
 ) -> Option<(
@@ -215,6 +235,54 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    /// Issue 868, AC-1 to AC-3 (verifier of PR 872), through the box's own way: with the
+    /// Commands model's key missing, action words typed after the name show the card that says
+    /// so, and Chat never gets them; a question typed after the name still goes to Chat
+    /// (issue 722).
+    #[tokio::test]
+    async fn issue868_typed_action_words_with_a_failed_router_show_a_card_and_no_chat() {
+        use crate::voice_commands::{no_commands_model, stand_in};
+        let host = stand_in::Host::new(Err(no_commands_model(
+            hyperme_core::traits::ErrorKind::Auth,
+        )));
+        let shown = Mutex::new(Vec::new());
+        let asked = Mutex::new(Vec::new());
+        let ask = async |text: &str| {
+            box_ask(
+                &host,
+                text,
+                |_, card| shown.lock().unwrap().push(card.map(|c| (c.title, c.lines))),
+                async |words: String| {
+                    asked.lock().unwrap().push(words);
+                    Ok(SheetAsked::Thread { thread: 1 })
+                },
+            )
+            .await
+        };
+        assert_eq!(
+            ask("Hyper, add buy oat milk to my list").await,
+            Ok(SheetAsked::Card)
+        );
+        assert!(asked.lock().unwrap().is_empty());
+        let shown_now = shown.lock().unwrap().clone();
+        let [Some((title, lines))] = shown_now.as_slice() else {
+            panic!("{shown_now:?}");
+        };
+        assert_eq!(title, "Commands have no key");
+        // Its row: the command ended failed (review J).
+        let ended: Vec<_> = host.ended.lock().unwrap().iter().map(|e| e.0).collect();
+        assert_eq!(ended, [crate::voice_commands::End::Failed]);
+        assert!(lines.contains(&"Add one in Settings → AI models → Voice commands".to_owned()));
+        assert_eq!(
+            ask("Hyper, what is due today?").await,
+            Ok(SheetAsked::Thread { thread: 1 })
+        );
+        assert_eq!(*asked.lock().unwrap(), ["what is due today?"]);
+        assert_eq!(shown.lock().unwrap().len(), 1);
+        // A question goes to Chat with no row (issue 722).
+        assert_eq!(host.ended.lock().unwrap().len(), 1);
+    }
 
     fn not_key() -> PanelKey {
         Arc::new(|| Box::pin(async { false }))

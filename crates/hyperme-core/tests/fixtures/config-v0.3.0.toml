@@ -1,0 +1,295 @@
+# HyperMe settings. HyperMe writes this file on first launch when there is none.
+#
+# Keys never go here: they live in the macOS keychain, one per provider, set in Settings.
+# A missing key or a value out of range stops HyperMe with a message that names it. A key this
+# version does not know (from a newer HyperMe, or a typo) is kept and ignored, and the Setup
+# check names it. Delete this file to get the defaults back.
+
+[dictation]
+# Hold this key to dictate: "fn" (the Globe key), "right_option", or a chord such as
+# "ctrl+option+space" (modifiers: cmd, ctrl, option, shift, fn; then one key).
+hotkey = "fn"
+# Optional: hold this key to make a dictation a command without saying "Hyper" first. The same
+# values as hotkey, and not the same key. Unset by default.
+# command_hotkey = "right_option"
+# Press this chord to open the quick sheet with the cursor in its ask box,
+# or to close it. "option+space" when unset, "off" for none; not a key the two above use.
+# sheet_hotkey = "option+space"
+# A shorter hold is a tap: nothing is pasted. 50 to 2000.
+min_hold_ms = 250
+# Hands-free: tap, then press again within this many ms to keep recording without holding the
+# key; press once more to stop. 100 to 1000.
+double_tap_ms = 400
+# Recording stops and is processed at this length. 5 to 600.
+max_length_s = 120
+# Dictations with fewer words skip the cleanup model. 0 to 50; 0 always cleans.
+short_dictation_words = 4
+# A soft sound when recording starts and stops.
+sounds = true
+# A small still bead at the bottom centre while idle; it grows into the pill when you dictate.
+show_while_idle = true
+# Minutes of talking a day, for the cost estimates in onboarding and Settings. 1 to 600.
+talking_minutes_per_day = 30
+# Optional: a text file with your own terms, one per line.
+# dictionary = "/Users/you/hyperme-dictionary.txt"
+# Up to this many dictionary words, the cleanup prompt carries them all; above it, only the ones
+# that look relevant to each dictation. 10 to 1000.
+dictionary_prompt_cap = 150
+# Mute the Mac's sound while you dictate, so music or a video is not recorded with your voice.
+# It comes back as it was when you stop.
+mute_while_dictating = true
+# Preferred microphones by name, first first. Each dictation uses the first one connected, else
+# the system default. Settings writes this list; empty is the system default.
+microphones = []
+# With Bluetooth headphones as the system's input and no microphone picked above, listen with the
+# Mac's own microphone: Bluetooth headphones start their microphone almost a second late and
+# switch your audio to call quality. A Mac with no usable microphone of its own (none, or the lid
+# closed) uses the headphones.
+built_in_mic_with_bluetooth = true
+
+[speech]
+# Streaming speech-to-text: a provider from the catalogue and one of its models. The catalogue
+# (endpoints, key pages, prices) is built into HyperMe; add or replace an entry by writing a
+# [providers.<name>] section here (see the comments in default-providers.toml).
+provider = "speechmatics"
+model = "melia-1"
+# Optional: another endpoint for this provider, such as Speechmatics' global region.
+# endpoint = "wss://global.rt.speechmatics.com/v2"
+
+[cleanup]
+# Fixes the transcript: a provider from the catalogue that can clean, and one of its models.
+provider = "groq"
+model = "openai/gpt-oss-20b"
+# Optional: another endpoint for this provider, such as a proxy.
+# endpoint = "https://api.groq.com/openai/v1"
+# Sent as reasoning_effort; "off" leaves the field out of the request.
+reasoning_effort = "low"
+# How much the model changes the transcript: "none" (no model call: the transcript after
+# dictionary substitution, with a capital and a full stop), "light" (fillers, punctuation,
+# clear mishearings, and lists and paragraphs, shaped for the app in front) or "medium" (also words said twice, false starts, commas, small
+# grammar slips and formatting the speaker dictates, such as lists and "new line"). It never
+# rephrases or translates.
+level = "light"
+# Optional: a named prompt version instead of the level's, for experiments.
+# prompt = "v4"
+# After this many ms without cleaned text, the raw transcript is pasted. 100 to 10000.
+deadline_ms = 1500
+# What one hour of talking sends to cleanup, for the cost estimate, from the research of
+# 24 November 2026 (section 3): about 120 dictations, each about 600 prompt tokens and 100
+# output tokens.
+estimate_dictations_per_hour = 120
+estimate_input_tokens = 600
+estimate_output_tokens = 100
+
+[history]
+# Keep each dictation's audio and text on this Mac.
+enabled = true
+# Days to keep, or "unlimited". 1 to 3650.
+retention_days = 30
+# The oldest items are deleted when history passes this size. 10 to 1000000.
+size_limit_mb = 1024
+# Keep each dictation's timing trace (stage times and provider names, never text), even with
+# history off: 30 days then, or as long as its history item otherwise.
+keep_traces = true
+# Keep Chat's questions and answers after the answer card closes.
+keep_chats = true
+# Days to keep a chat, or "unlimited". 1 to 3650. Chats count toward the size limit above.
+chats_retention_days = 30
+# Keep daily usage totals for Insights (counts and app names, never text), even with history
+# off, until Reset stats or Clear history.
+keep_usage = true
+
+[timing]
+# Write one line of stage timings per dictation, numbers only, never text.
+log = false
+
+[tasks]
+# The hour the day turns over, as "HH:MM". A task done before it counts for the day before.
+day_start = "04:00"
+# The days you work: mon, tue, wed, thu, fri, sat, sun. Morning cards come on these days.
+workdays = ["mon", "tue", "wed", "thu", "fri"]
+# Roll-overs after which Today asks whether to keep a task, give it a day or drop it. 1 to 30.
+stale_after = 3
+# The morning card shows the first time you are at the Mac after this time on a workday,
+morning_from = "06:00"
+# or at this time if you are already there. Later than morning_from.
+morning_latest = "09:30"
+
+# Voice commands ("Hyper, …"). Stage 1 matches the words after the name against these rows; when
+# exactly one row matches, its tools go straight to the model that fills the fields. Case and
+# punctuation never matter. A keyword written without accents matches with or without them; one
+# written with accents needs them ("cuándo" asks, "cuando" does not). Tools are names or patterns
+# with * for connector tools, which are named <connector>__<tool>.
+[commands]
+# The model that fills a command's fields with one tool call (stage 3) is the commands task's:
+# see [models] below. An invalid tool call is asked again once.
+# From key release to the card, in ms. After it, "Took too long" with Retry and Paste as text.
+deadline_ms = 4000
+
+[[commands.keywords]]
+command = "tasks"
+description = "add a task or reminder, or change one: done, dropped, moved, renamed, what it waits for"
+# Spanish "todo" means "all" ("a todo el equipo"), so the English word is only taken as
+# "todo list", "add a todo" or "to my todo". "Mark as done" in Spanish is "como hecha" and its
+# forms, never "marca" alone ("la marca del coche"). A word that could also open a voice edit
+# of selected text ("tacha la segunda línea", "cámbiale el nombre a la empresa") or a plain
+# sentence ("avísame cuando llegues") is taken only with a task after it: "lo de", "lo del"
+# or "tarea" (issue 550).
+words = [
+  "remind", "set a reminder", "create a reminder", "don't let me forget", "add", "task",
+  "todo list", "add a todo", "to my todo", "on my list", "done with", "finished", "mark", "move",
+  "rename", "drop", "from my list", "off my list",
+  "recuérdame", "recuerdame", "pon un recordatorio", "ponme un recordatorio",
+  "crea un recordatorio", "que no se me olvide", "apunta", "añade", "anota", "en mi lista",
+  "tarea", "pendiente", "terminé", "termine", "he terminado", "como hecha", "como hecho",
+  "como terminada", "como terminado", "como completada", "como completado",
+  "ya esta hecho lo de", "ya esta hecho lo del", "mueve",
+  "cambia", "cambiale el nombre a lo de", "cambiale el nombre a lo del", "renombra", "quita",
+  "olvidate de lo de", "olvidate de lo del",
+]
+tools = ["add_tasks", "update_task", "finish_task"]
+
+[[commands.keywords]]
+command = "ticket"
+description = "create a ticket or issue in a tracker"
+words = ["ticket", "issue", "bug", "incidencia"]
+tools = ["create_ticket", "*__create_issue"]
+
+# Calendar events (0.3, spec 232 R-24): "…" stands for a few words, and such a phrase
+# wins over another row's word inside it ("add … to my calendar" over "add"). No single words
+# such as "schedule" or "agenda": they pulled tickets and questions away (review of PR 468).
+[[commands.keywords]]
+command = "event"
+description = "put an event or meeting on the calendar"
+words = [
+  "put … on my calendar", "put … in my calendar", "add … to my calendar",
+  "pon … en mi calendario", "pon … en el calendario", "añade … al calendario",
+  "añade … a mi calendario",
+]
+tools = ["create_event"]
+
+# Mail summaries (0.3, spec 381 R-21): "Hyper, summarize the mail from Alex" opens a
+# Chat thread with the summary, also typed in a new Chat (issue 644). The thread is found on
+# this Mac from the words, else in Gmail; the model never picks it. "about" and "sobre" name it
+# by its topic (issue 644, AC-9).
+[[commands.keywords]]
+command = "mail"
+description = "summarize one email thread"
+# Only when the command opens with these words, so "remind me to summarise the email from the
+# bank" stays a task. "resumeme", without its accent, matches typed text with or without it.
+words = [
+  "summarize the mail from", "summarise the mail from", "summarize the email from",
+  "summarise the email from", "summarize the emails from", "summarise the emails from",
+  "summary of the mail from", "summary of the email from", "give me a summary of the mail from",
+  "give me a summary of the email from",
+  "summarize the mail about", "summarise the mail about", "summarize the email about",
+  "summarise the email about",
+  "resume el correo de", "resumeme el correo de", "resume el email de", "resumeme el email de",
+  "hazme un resumen del correo de", "hazme un resumen del email de", "resumen del correo de",
+  "resumen del email de",
+  "resume el correo sobre", "resumeme el correo sobre", "resume el email sobre",
+  "resumeme el email sobre",
+]
+tools = ["summarize_mail"]
+opens = true
+
+# A draft asked in a mail thread in Chat (0.3, spec 381 R-23): offered only there, so
+# these words mean nothing new anywhere else.
+[[commands.keywords]]
+command = "draft_reply"
+description = "write a reply draft to the email this chat is about, or rework the last draft"
+words = [
+  "draft", "borrador", "make it shorter", "make it longer", "hazlo más corto",
+  "hazlo más largo",
+]
+tools = ["draft_reply"]
+
+[[commands.keywords]]
+command = "question"
+description = "any question, including what is on the list today"
+words = [
+  "what", "when", "where", "who", "why", "how", "which",
+  "qué", "cuándo", "dónde", "quién", "por qué", "cómo", "cuál", "cuánto", "cuántos",
+]
+tools = ["answer", "today"]
+
+# The day rows (spec 27, R-8b). A day question, the whole question whatever its case, accents
+# or punctuation, is answered on this Mac with the morning card, without a model. A day word,
+# anywhere in a question, lets the answers model ask for the day's titles and times.
+[commands.day]
+questions = [
+  "what's on today", "what is on today", "what's on for today", "what do I have today",
+  "what do I have on today", "what's my day", "my day",
+  "qué tengo hoy", "qué tengo para hoy", "qué hay hoy", "cómo es mi día", "mi día",
+]
+words = [
+  "today", "tonight", "tomorrow", "this morning", "this afternoon", "this evening",
+  "this week", "after lunch", "agenda", "calendar", "schedule", "meeting", "meetings", "free",
+  "hoy", "esta noche", "mañana", "esta mañana", "esta tarde", "esta semana",
+  "después de comer", "calendario", "reunión", "reuniones", "libre",
+]
+
+[edit]
+# Voice edits of selected text ("Hyper, make this shorter").
+# The prompt version that rewrites the selection, on the cleanup provider and model.
+prompt = "edit-v1"
+# A longer selection is not sent. 1 to 20000.
+max_words = 2000
+# The edit's deadline: this, plus the next value per 100 words of selection, at most the third.
+deadline_ms = 3000
+deadline_ms_per_100_words = 1000
+deadline_max_ms = 20000
+# When an app does not say what is selected, how long to wait for the copy shortcut. 20 to 1000.
+copy_wait_ms = 150
+# A "Hyper, …" that starts with one of these words, with nothing selected, says "Select text
+# first" instead of being pasted. Lower case, no accents.
+verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase", "reword",
+  "summarize", "summarise", "simplify", "expand", "turn", "change", "polish", "proofread",
+  "format", "hazlo", "haz", "reescribe", "acorta", "resume", "resumelo", "traduce", "traducelo",
+  "corrige", "corrigelo", "cambia", "convierte", "conviertelo", "pasalo", "ponlo", "simplifica",
+  "mejora", "mejoralo"]
+
+# Questions to Hyper. Their model is the chat task's: see [models] below.
+[answers]
+# From key release to the answer's first word, in ms. After it, the card says what failed.
+deadline_ms = 6000
+
+# The model every task uses: commands, Chat and questions, email. Speech and cleanup have their
+# own sections. A provider from the catalogue, one of its models, and how much it thinks:
+# "off", "minimal", "low", "medium", "high", "xhigh" or "max", where the model takes it
+# (default-providers.toml lists each model's levels). Leave reasoning out to let the provider
+# decide. Groq's gpt-oss-20b is the default because it brings a command's card within a second
+# (docs/results/2026-11-29-command-stages.md; owner, 29 November 2026) and its key is the one
+# setup asks for.
+[models.default]
+provider = "groq"
+model = "openai/gpt-oss-20b"
+reasoning = "low"
+# Optional: another endpoint for this provider.
+# endpoint = "https://api.groq.com/openai/v1"
+
+# Optional: a task's own model. Leave a task out to use the default. A task's own model without
+# reasoning sends none, so the provider decides.
+# [models.commands]
+# provider = "anthropic"
+# model = "claude-haiku-5-5"
+# reasoning = "low"
+# [models.chat]
+# [models.email]
+
+# Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
+# token or OAuth client secret is entered in Settings and kept in the keychain, never here.
+# Tools ask before running unless you list them under read; list destructive ones under off.
+#
+# [[connectors.custom]]
+# id = "wiki"
+# name = "Team wiki"
+# url = "https://wiki.example.com/mcp"
+# auth = "bearer"            # or "oauth" (with auth_url, token_url, scopes) or "none"
+# tools = { read = ["search_*", "get_*"], off = ["delete_*"] }
+#
+# Settings → Connectors adds an account entry when you sign in. A GitHub account's entry may
+# name where "Hyper, create a ticket" goes, and other repositories you pick by saying their name:
+#
+# default_repo = "owner/name"
+# repos = ["owner/other", "team/mobile-app"]

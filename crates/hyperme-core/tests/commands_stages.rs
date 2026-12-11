@@ -724,7 +724,7 @@ mod tracker_not_ready {
 
     /// What a command came to: the tool the router chose, and the plan when it was a ticket.
     #[derive(Debug)]
-    enum Came {
+    pub(crate) enum Came {
         Ticket(Box<Result<TicketPlan, TicketError>>),
         Other(String),
         Nothing(#[allow(dead_code)] String),
@@ -740,19 +740,31 @@ mod tracker_not_ready {
         answer: Result<ModelAnswer, Error>,
     ) -> (Came, Vec<Asked>) {
         let text = hyperme_core::config::DEFAULT_CONFIG.to_owned() + extra;
-        let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+        run_on(&text, signed_out, words, classified, answer).await
+    }
+
+    /// [`run`] on the config file `text`.
+    pub(crate) async fn run_on(
+        text: &str,
+        signed_out: &[&str],
+        words: &str,
+        classified: Option<&str>,
+        answer: Result<ModelAnswer, Error>,
+    ) -> (Came, Vec<Asked>) {
+        let config = Config::parse(text, std::path::Path::new("config.toml")).unwrap();
         let registry =
             hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
         let out = |id: &str| signed_out.contains(&id);
         let ready = ticket::signed_in(&config.connectors, &out);
+        let table = KeywordTable::new(&config.commands.keywords);
         let world = World {
             registry: ToolRegistry::built_in().with_tickets_said(
                 &registry,
                 &config.connectors,
                 &ready,
-                words,
+                &table.rows_said(words),
             ),
-            table: KeywordTable::new(&config.commands.keywords),
+            table: table.clone(),
         };
         let classifier = classified.map_or_else(Fake::default, Fake::classifying);
         let fields = Fake::answering(vec![answer]);
@@ -997,27 +1009,27 @@ mod tracker_not_ready {
         }
     }
 
-    /// AC-4: no tracker named and none connected: the ticket tool is not offered, as before,
-    /// so the router decides among the other rows exactly as it did.
+    /// AC-4, amended by #869: no tracker named and none connected, ticket words still reach
+    /// the ticket tool by their keyword and are refused on a card that says to connect one,
+    /// never turned into a to-do of the whole sentence.
     #[tokio::test]
-    async fn no_tracker_named_routes_as_before() {
+    async fn no_tracker_named_or_connected_is_refused() {
         let (came, asked) = run(
             "",
             &[],
             "create a ticket for the upload crash",
-            Some("tasks"),
-            call("add_tasks", json!({"tasks": [{"title": "Upload crash"}]})),
+            None,
+            call("create_ticket", json!({"title": "Upload crash"})),
         )
         .await;
-        assert!(
-            matches!(came, Came::Other(ref tool) if tool == "add_tasks"),
-            "{came:?}"
-        );
-        assert!(
-            asked
-                .iter()
-                .all(|a| !a.tools.contains(&"create_ticket".to_owned())),
-            "{asked:?}"
+        assert_eq!(asked.len(), 1, "keyword hit, no classifier: {asked:?}");
+        assert!(!asked[0].tools.contains(&"add_tasks".to_owned()));
+        assert_eq!(
+            card(came),
+            (
+                "No tracker is connected".to_owned(),
+                "Connect GitHub or Linear in Settings → Connectors".to_owned()
+            )
         );
     }
 
@@ -1213,6 +1225,283 @@ mod tracker_not_ready {
         assert!(
             asked[0].tools.is_empty(),
             "the classifier was asked: {asked:?}"
+        );
+    }
+}
+
+// Issue 869: the first run copies the whole default config into the user's file, keyword rows
+// included, so a file written by an older build keeps that build's rows. One written on 29
+// November 2026 before the built-in ticket tool (1d1c880) has a ticket row without
+// `create_ticket`: stage 1 dropped the row, the classifier saw only the other rows, and "create
+// a ticket in Linear: …" with no tracker became a to-do. The shipped rows now always apply.
+mod older_config_file {
+    use super::tracker_not_ready::{Came, run_on};
+    use super::*;
+
+    /// The config file a build of 29 November 2026 wrote (bf302f7): the shipped file with that
+    /// build's ticket row, and without the rows shipped since (events, mail, mail replies).
+    fn file_of_29_november() -> String {
+        let shipped = hyperme_core::config::DEFAULT_CONFIG;
+        let old_row = shipped.replace(
+            "tools = [\"create_ticket\", \"*__create_issue\"]",
+            "tools = [\"*__create_issue\", \"*__issue_write\"]",
+        );
+        assert_ne!(
+            old_row, shipped,
+            "the shipped ticket row moved: update this test"
+        );
+        let mut file = String::new();
+        for (i, part) in old_row.split("[[commands.keywords]]").enumerate() {
+            let command = part
+                .lines()
+                .find_map(|l| l.strip_prefix("command = "))
+                .unwrap_or_default();
+            if i > 0 && ["\"event\"", "\"mail\"", "\"draft_reply\""].contains(&command) {
+                // The row's own lines go; whatever section follows it stays.
+                let rest = part.find("\n[").map_or("", |at| &part[at..]);
+                file.push_str(rest);
+                continue;
+            }
+            if i > 0 {
+                file.push_str("[[commands.keywords]]");
+            }
+            file.push_str(part);
+        }
+        file
+    }
+
+    /// Issue 869, AC-1 (issue 748 AC-1, AC-4): with that file and no tracker connected, "create
+    /// a ticket in Linear: …" and "… in GitHub: …" reach the ticket tool by its keyword, never
+    /// the to-do tool, and are refused as not connected; with no tracker named, as no tracker
+    /// connected.
+    #[tokio::test]
+    async fn issue869_an_older_file_still_routes_a_ticket_to_the_not_connected_card() {
+        let file = file_of_29_november();
+        let config = Config::parse(&file, std::path::Path::new("config.toml")).unwrap();
+        for row in ["event", "mail", "draft_reply"] {
+            assert!(
+                config.commands.keywords.iter().any(|r| r.command == row),
+                "the shipped {row} row reaches the older file"
+            );
+        }
+        for (words, tracker) in [
+            (
+                "create a ticket in Linear: the export button is grey",
+                "Linear",
+            ),
+            (
+                "create a ticket in GitHub: the export button is grey",
+                "GitHub",
+            ),
+        ] {
+            let (came, asked) = run_on(
+                &file,
+                &[],
+                words,
+                Some("tasks"),
+                call("create_ticket", json!({"title": "Export button is grey"})),
+            )
+            .await;
+            assert_eq!(asked.len(), 1, "keyword hit, no classifier: {asked:?}");
+            assert!(!asked[0].tools.contains(&"add_tasks".to_owned()), "{words}");
+            match came {
+                Came::Ticket(plan) => assert_eq!(
+                    plan.unwrap_err().card().0,
+                    format!("{tracker} is not connected"),
+                    "{words}"
+                ),
+                other => panic!("{words}: {other:?}"),
+            }
+        }
+        // No tracker named or connected: refused on its card, never a to-do (748 AC-4 as #869
+        // amends it).
+        let (came, asked) = run_on(
+            &file,
+            &[],
+            "create a ticket for the export button",
+            None,
+            call("create_ticket", json!({"title": "Export button"})),
+        )
+        .await;
+        assert_eq!(asked.len(), 1, "keyword hit, no classifier: {asked:?}");
+        match came {
+            Came::Ticket(plan) => {
+                assert_eq!(plan.unwrap_err().card().0, "No tracker is connected")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Issue 869, AC-1, from the files the released versions wrote, each copied whole from its
+    /// tag (v0.1.0, v0.2.0, v0.3.0): each still parses, gains the shipped rows, and reaches the
+    /// ticket refusal for a tracker named and for none, never a to-do.
+    #[tokio::test]
+    async fn issue869_files_of_released_versions_reach_the_ticket_refusal() {
+        for (version, file) in [
+            ("0.1.0", include_str!("fixtures/config-v0.1.0.toml")),
+            ("0.2.0", include_str!("fixtures/config-v0.2.0.toml")),
+            ("0.3.0", include_str!("fixtures/config-v0.3.0.toml")),
+        ] {
+            for (words, title) in [
+                (
+                    "create a ticket in Linear: the export button is grey",
+                    "Linear is not connected",
+                ),
+                (
+                    "create a ticket for the export button",
+                    "No tracker is connected",
+                ),
+            ] {
+                let (came, asked) = run_on(
+                    file,
+                    &[],
+                    words,
+                    None,
+                    call("create_ticket", json!({"title": "Export button is grey"})),
+                )
+                .await;
+                assert_eq!(asked.len(), 1, "{version}: keyword hit: {asked:?}");
+                assert!(
+                    !asked[0].tools.contains(&"add_tasks".to_owned()),
+                    "{version}: {words}"
+                );
+                match came {
+                    Came::Ticket(plan) => {
+                        assert_eq!(plan.unwrap_err().card().0, title, "{version}: {words}")
+                    }
+                    other => panic!("{version}: {words}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    /// Issue 869, AC-3 (the costly failure on the other side): a to-do whose words hold no
+    /// ticket keyword ("concert tickets") is still a to-do by its keywords, with an older file
+    /// or the shipped one, with no tracker or with GitHub connected: the ticket tool is never
+    /// offered for it.
+    #[tokio::test]
+    async fn issue869_a_task_about_concert_tickets_is_still_a_task() {
+        const GITHUB: &str = "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                              default_repo = \"octo-org/rocket\"\n";
+        let shipped = hyperme_core::config::DEFAULT_CONFIG;
+        for (file, words) in [
+            (file_of_29_november(), "add a task: buy the concert tickets"),
+            (shipped.to_owned(), "add a task: buy the concert tickets"),
+            (
+                shipped.to_owned() + GITHUB,
+                "add a task: buy the concert tickets",
+            ),
+        ] {
+            let (came, asked) = run_on(
+                &file,
+                &[],
+                words,
+                None,
+                call(
+                    "add_tasks",
+                    json!({"tasks": [{"title": "Buy the concert tickets"}]}),
+                ),
+            )
+            .await;
+            assert_eq!(
+                asked.len(),
+                1,
+                "keyword hit, no classifier: {words}: {asked:?}"
+            );
+            assert!(
+                !asked[0].tools.contains(&"create_ticket".to_owned()),
+                "{words}"
+            );
+            assert!(
+                matches!(&came, Came::Other(tool) if tool == "add_tasks"),
+                "{words}: {came:?}"
+            );
+        }
+    }
+
+    /// Issue 869, rounds 2 and 3 of review: with no tracker, words that say a ticket word beside
+    /// another row's ("add a ticket for the export button", "remind me to raise the issue with
+    /// Sam", "file a bug: export fails when I click it") go to the classifier, offered the
+    /// ticket row as with a tracker connected: a ticket ends on the "No tracker is connected"
+    /// card, a to-do is added, and neither is decided by the keywords alone. Words with no ticket
+    /// word are never offered the ticket row.
+    #[tokio::test]
+    async fn issue869_ticket_words_beside_others_go_to_the_classifier() {
+        let shipped = hyperme_core::config::DEFAULT_CONFIG;
+        for (file, words, row) in [
+            (
+                shipped.to_owned(),
+                "add a ticket for the export button",
+                "ticket",
+            ),
+            (
+                shipped.to_owned(),
+                "create an issue to rename the export button",
+                "ticket",
+            ),
+            (
+                file_of_29_november(),
+                "file a bug: export fails when I click it",
+                "ticket",
+            ),
+            (
+                shipped.to_owned(),
+                "add a task: buy a ticket for the concert",
+                "tasks",
+            ),
+            (
+                file_of_29_november(),
+                "remind me to raise the issue with Sam",
+                "tasks",
+            ),
+            (
+                shipped.to_owned(),
+                "recuérdame la incidencia del banco",
+                "tasks",
+            ),
+        ] {
+            let answer = if row == "ticket" {
+                call("create_ticket", json!({"title": "Export button"}))
+            } else {
+                call(
+                    "add_tasks",
+                    json!({"tasks": [{"title": "Raise the issue"}]}),
+                )
+            };
+            let (came, asked) = run_on(&file, &[], words, Some(row), answer).await;
+            assert_eq!(asked.len(), 2, "the classifier decides: {words}: {asked:?}");
+            assert!(
+                asked[0]
+                    .system
+                    .contains("create a ticket or issue in a tracker"),
+                "the ticket row is offered: {words}"
+            );
+            match (row, came) {
+                ("ticket", Came::Ticket(plan)) => {
+                    assert_eq!(
+                        plan.unwrap_err().card().0,
+                        "No tracker is connected",
+                        "{words}"
+                    )
+                }
+                ("tasks", Came::Other(tool)) => assert_eq!(tool, "add_tasks", "{words}"),
+                (_, other) => panic!("{words}: {other:?}"),
+            }
+        }
+
+        // No ticket word: the classifier is never offered the ticket row.
+        let (_, asked) = run_on(
+            shipped,
+            &[],
+            "call the bank at five",
+            Some("tasks"),
+            call("add_tasks", json!({"tasks": [{"title": "Call the bank"}]})),
+        )
+        .await;
+        assert!(
+            !asked[0]
+                .system
+                .contains("create a ticket or issue in a tracker")
         );
     }
 }
