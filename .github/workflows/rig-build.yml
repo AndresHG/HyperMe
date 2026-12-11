@@ -52,6 +52,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the job runs a binary built from pull-request code
       - run: shellcheck -x scripts/rig-sealed.sh scripts/test-rig-guards.sh
 
   rig:
@@ -65,6 +67,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the job runs a binary built from pull-request code
 
       - uses: dtolnay/rust-toolchain@stable
         with:

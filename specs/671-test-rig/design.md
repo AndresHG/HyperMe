@@ -587,7 +587,10 @@ Where the build differs from the plan above, and why:
   own; `ci.yml` has one writer) builds the rig build on `macos-26`, runs
   `scripts/test-rig-guards.sh` against it, and runs `scripts/rig-sealed.sh`: one scripted press
   dictates into History, the real folders are compared before and after, and the Keychain count
-  is zero.
+  is zero. "The real folders" there are the installed and dev apps' data and log folders and,
+  under their two bundle identifiers, what macOS and WebKit keep per app: `~/Library/WebKit`,
+  `Caches`, `HTTPStorages` and `Preferences`. A rig build run from `target/` has no bundle;
+  anything WebKit keeps for it under its executable's name is the rig's own, on a fresh runner.
 
 ## 7. End to end (slice 7)
 

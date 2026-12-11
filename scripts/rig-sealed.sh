@@ -36,10 +36,17 @@ not_ok() {
   failures=$((failures + 1))
 }
 
-# Every file under the real folders, with its size and time; an absent folder says so.
+# Every file under the real folders, with its size and time; an absent one says so. Besides the
+# installed and dev apps' data and log folders, what macOS and WebKit keep per app, under each
+# app's bundle identifier: the page's storage (WebKit), caches, HTTP storage and preferences
+# (verifier of PR 932).
 snapshot() {
   for folder in "$HOME/Library/Application Support/HyperMe" "$HOME/Library/Application Support/HyperMe Dev" \
-    "$HOME/Library/Logs/HyperMe" "$HOME/Library/Logs/HyperMe Dev"; do
+    "$HOME/Library/Logs/HyperMe" "$HOME/Library/Logs/HyperMe Dev" \
+    "$HOME/Library/WebKit/org.hyperme.HyperMe" "$HOME/Library/WebKit/org.hyperme.HyperMe.dev" \
+    "$HOME/Library/Caches/org.hyperme.HyperMe" "$HOME/Library/Caches/org.hyperme.HyperMe.dev" \
+    "$HOME/Library/HTTPStorages/org.hyperme.HyperMe" "$HOME/Library/HTTPStorages/org.hyperme.HyperMe.dev" \
+    "$HOME/Library/Preferences/org.hyperme.HyperMe.plist" "$HOME/Library/Preferences/org.hyperme.HyperMe.dev.plist"; do
     if [ -e "$folder" ]; then
       find "$folder" -exec stat -f '%N %z %m' {} + | sort
     else
@@ -106,9 +113,9 @@ else
 fi
 snapshot > "$work/after.txt"
 if cmp -s "$work/before.txt" "$work/after.txt"; then
-  ok "the real HyperMe folders are unchanged"
+  ok "the real HyperMe folders and per-app files are unchanged"
 else
-  not_ok "the real HyperMe folders are unchanged: $(diff "$work/before.txt" "$work/after.txt" | head -5 | tr '\n' ' ')"
+  not_ok "the real HyperMe folders and per-app files are unchanged: $(diff "$work/before.txt" "$work/after.txt" | head -5 | tr '\n' ' ')"
 fi
 if [ -f "$work/data/config.toml" ] && [ -d "$work/logs" ]; then
   ok "the config and the logs are in the scenario's folders"

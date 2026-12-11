@@ -830,5 +830,29 @@ hold_ms = 1600
         .unwrap();
         std::fs::write(&config, elsewhere).unwrap();
         assert_eq!(ports_in(&config), None);
+        // A fallback is another provider, reached when a stand-in fails: a config that names
+        // one, for speech or for cleanup, is not the rig's either (verifier of PR 932). Each
+        // such config parses and holds its fallback, so the refusal is for the fallback alone.
+        let rig = config_text(41001, 41002).unwrap();
+        for (section, fallback) in [
+            (
+                "[speech]",
+                r#"fallback = { provider = "openai-speech", model = "gpt-live-transcribe" }"#,
+            ),
+            (
+                "[cleanup]",
+                r#"fallback = { provider = "groq", model = "openai/gpt-oss-20b" }"#,
+            ),
+        ] {
+            let text = rig.replacen(section, &format!("{section}\n{fallback}"), 1);
+            let parsed = hyperme_core::config::Config::parse(&text, &config).unwrap();
+            assert!(parsed.speech.fallback.is_some() || parsed.cleanup.fallback.is_some());
+            std::fs::write(&config, text).unwrap();
+            assert_eq!(
+                ports_in(&config),
+                None,
+                "{section} with a fallback was accepted"
+            );
+        }
     }
 }
