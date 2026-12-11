@@ -263,6 +263,27 @@ expect 1 "a workflow that may write is caught" read_only "$scratch/write.yml"
 printf '      - uses: actions/checkout@v4\n' > "$scratch/creds.yml"
 expect 1 "a checkout that keeps its credentials is caught" no_credentials "$scratch/creds.yml"
 
+# AC-32: live-report.yml alone writes, and only issues: it starts when a "Live rig" run finishes,
+# acts on scheduled runs of master only, never checks out a pull request, and keeps no credentials.
+rwf="$root/.github/workflows/live-report.yml"
+report_rules() { # <workflow>
+  [ "$(triggers "$1" | tr '\n' ' ')" = "workflow_run " ] || { echo "triggers: $(triggers "$1")"; return 1; }
+  grep -qx '    workflows: \[Live rig\]' "$1" || { echo "not on Live rig"; return 1; }
+  [ "$(grep -E ':[[:space:]]*write' "$1")" = "  issues: write" ] || { echo "writes more than issues"; return 1; }
+  grep -qx "      github.event.workflow_run.head_branch == 'master' &&" "$1" || { echo "not master only"; return 1; }
+  grep -qx "      github.event.workflow_run.event == 'schedule' &&" "$1" || { echo "not scheduled runs only"; return 1; }
+  grep -qx "      github.event.workflow_run.head_repository.full_name == github.repository" "$1" || { echo "a fork's run"; return 1; }
+  ! grep -nE 'secrets\.|ref:|head_sha' "$1" || return 1
+  no_credentials "$1" && bounded "$1"
+}
+expect 0 "AC-32: live-report.yml writes issues only, for scheduled runs of master, with no secret" report_rules "$rwf"
+sed 's/  issues: write/  issues: write\n  contents: write/' "$rwf" | sed 's/\\n/\n/' > "$scratch/r1.yml"
+expect 1 "AC-32: a report workflow that may write contents is caught" report_rules "$scratch/r1.yml"
+grep -v "workflow_run.event == 'schedule'" "$rwf" > "$scratch/r2.yml"
+expect 1 "AC-32: a report workflow that acts on hand-started runs is caught" report_rules "$scratch/r2.yml"
+sed 's|          persist-credentials: false|          ref: ${{ github.event.workflow_run.head_sha }}|' "$rwf" > "$scratch/r3.yml"
+expect 1 "AC-32: a report workflow that checks out the run's commit is caught" report_rules "$scratch/r3.yml"
+
 # --- AC-30: what a press into the secure field may leave in the store -----------------------------
 
 if command -v sqlite3 > /dev/null; then
@@ -581,6 +602,43 @@ expect 0 "R-10: ok after the retry, with a check red first, is unreliable" night
 expect 0 "AC-32: a check red after the retry is red" night_is red "# live|ok one|not ok two|# exit 1|" "" ""
 expect 0 "R-10: a quarantined check red is not a red night" night_is green "# live|ok one|not ok two|# exit 1|" "" "two"
 expect 0 "AC-29: a check missing from the final report is red" night_is red "# live|ok one|# exit 1|" "" ""
+
+# --- AC-32: live-report.sh opens, adds to or closes the one tracking issue (a stand-in gh) -----
+cat > "$scratch/gh" <<'GH'
+#!/bin/bash
+echo "$*" >> "$GH_LOG"
+case "$1 $2" in
+  "issue list") cat "$GH_OPEN" ;;
+esac
+GH
+chmod +x "$scratch/gh"
+report_run() { # <night word, or "none" for no verdict> <open issues json>
+  rm -rf "$scratch/rv" && mkdir -p "$scratch/rv"
+  [ "$1" = none ] || { echo "$1" > "$scratch/rv/night.txt"; printf -- '- live::two: failed\n\n1 of 2 checks ok\n' > "$scratch/rv/body.md"; }
+  echo "$2" > "$scratch/open.json"
+  : > "$scratch/gh.log"
+  GH="$scratch/gh" GH_LOG="$scratch/gh.log" GH_OPEN="$scratch/open.json" RUN_URL=https://example/run/1 \
+    bash "$here/scripts/live-report.sh" "$scratch/rv" > /dev/null 2>&1
+}
+logged() { grep -qF -- "$1" "$scratch/gh.log"; }
+opened() { report_run red '[]' && logged 'issue create --title Nightly rig is red --label harness'; }
+expect 0 "AC-32: a red night with no open issue opens one, titled and labelled" opened
+added() { report_run red '[{"number":7,"title":"Nightly rig is red"}]' && logged 'issue comment 7' && ! logged 'issue create'; }
+expect 0 "AC-32: a red night adds to the open issue, and opens no second one" added
+closed() { report_run green '[{"number":7,"title":"Nightly rig is red"}]' && logged 'issue close 7'; }
+expect 0 "AC-32: a green night closes the open issue" closed
+quiet() { report_run green '[]' && ! logged 'issue create' && ! logged 'issue comment' && ! logged 'issue close'; }
+expect 0 "AC-32: a green night with no open issue does nothing" quiet
+other_title() { report_run green '[{"number":8,"title":"Nightly rig is red, again"}]' && ! logged 'issue close'; }
+expect 0 "AC-32: only the issue with exactly that title is the tracking issue" other_title
+no_verdict() { report_run none '[]' && logged 'issue create'; }
+expect 0 "AC-32: a run that left no verdict is a red night" no_verdict
+flaky_open() { report_run unreliable '[]' && logged 'issue create'; }
+expect 0 "R-10: a night green only on the retry opens the issue to list it" flaky_open
+links_run() { report_run red '[]' && logged 'https://example/run/1'; }
+expect 0 "AC-32: the issue links the run" links_run
+title_shared() { grep -qx 'live.yml Nightly rig is red' "$here/scripts/nightly-jobs.txt" && grep -q '^title="Nightly rig is red"$' "$here/scripts/live-report.sh"; }
+expect 0 "AC-32: R-3 reads the title live-report.sh writes (scripts/nightly-jobs.txt)" title_shared
 
 echo "# $total failed"
 [ "$total" -eq 0 ]
