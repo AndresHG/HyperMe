@@ -169,6 +169,17 @@ Not here: the tools a command calls on a connector
   "Yes, both names" ("HyperMe, …" starts a command like "Hyper, …", typed or spoken).
 - Answer-slot follow-ups from the reviews of #596, none urgent: [#707](https://github.com/AndresHG/hyperme/issues/707) (0.3.1).
 - Quick notes, "Hyper, note that …": where they go ([#74](https://github.com/AndresHG/hyperme/issues/74), PRD Q-15).
+- "Hyper, do something" when no command fits: research of 11 December 2026
+  ([agentic commands](../research/2026-12-11-agentic-commands.md)) recommends the agent as the
+  last stage (the classifier's new `agent` answer opens Chat's tool loop, generalised; a write
+  ends the loop on today's cards, never runs in it). Found while checking: a user-added MCP
+  server reaches neither commands nor Chat today (#571; Chat's search slot is always empty).
+  Cards: [#922](https://github.com/AndresHG/hyperme/issues/922) (try it, blocking),
+  [#923](https://github.com/AndresHG/hyperme/issues/923) (one card or a plan, blocking),
+  [#924](https://github.com/AndresHG/hyperme/issues/924) (what it may send, blocking),
+  [#926](https://github.com/AndresHG/hyperme/issues/926) (model and time, default),
+  [#927](https://github.com/AndresHG/hyperme/issues/927) (deep runs, default). For the owner's
+  feedback phase; nothing built.
 
 ## Budgets
 
@@ -188,4 +199,5 @@ The stage timings measured so far are in `docs/results/2026-11-29-command-stages
   [567 choices](../../specs/567-choices/spec.md).
 - Design note: [the Commands page](../ux/commands-page.md).
 - Research: [voice commands](../research/2026-11-27-voice-commands.md),
-  [trackers](../research/2026-11-29-trackers.md).
+  [trackers](../research/2026-11-29-trackers.md),
+  [agentic commands](../research/2026-12-11-agentic-commands.md).
