@@ -476,5 +476,14 @@ expect 1 "R-10: with nothing quarantined, a failure is red" q_run "" "ok one" "n
 q_said() { q_run "two" "ok one" "not ok two"; grep -qx "not ok two (quarantined)" "$scratch/q.out"; }
 expect 0 "R-10: a quarantined failure is still said, marked quarantined" q_said
 
+# --- Design 9: one retry; a check that passes only on the retry is unreliable ------------------
+printf '# live\nok one\nnot ok two\nok three # SKIP not measured: x\nnot ok four\n# exit 1\n' > "$scratch/first.tap"
+printf '# live\nok one\nok two\nok three\nnot ok four\n# exit 1\n' > "$scratch/second.tap"
+flaky_are() { [ "$(unreliable_checks "$scratch/first.tap" "$scratch/second.tap" | tr '\n' ' ')" = "$1" ]; }
+expect 0 "R-10: a check red first and ok on the retry is unreliable, a check red twice is not" flaky_are "three two "
+printf '# live\nok one\n' > "$scratch/green.tap"
+none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.tap")" ]; }
+expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
+
 echo "# $total failed"
 [ "$total" -eq 0 ]

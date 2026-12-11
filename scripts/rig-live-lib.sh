@@ -327,3 +327,15 @@ tracking_body() {
     END { printf "\n%d of %d checks ok\n", good, n }
   ' "$1"
 }
+
+# R-10 and design 9: the one retry. <first> and <second> reports; prints, one a line, each check
+# that was `not ok` or not measured in the first and `ok` in the second: unreliable, listed in the
+# tracking issue. Two such nights in seven days put the check in quarantine (by a person, with an
+# owner and an end date; scripts/ci-quarantine.sh holds the entry).
+unreliable_checks() {
+  local name
+  grep -E '^not ok |^ok [^ ]+ # SKIP ' "$1" | sed -e 's/^not ok //' -e 's/^ok //' -e 's/ .*//' | sort -u \
+    | while read -r name; do
+      grep -qx "ok $name" "$2" && echo "$name"
+    done
+}
