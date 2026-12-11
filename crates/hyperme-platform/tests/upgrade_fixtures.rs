@@ -36,6 +36,15 @@ fn released() -> Vec<String> {
         .collect()
 }
 
+/// A copy of version `v`'s fixture in a temporary folder of its own, named for `what`.
+fn pristine(v: &str, what: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("hyperme-upgrade-{v}-{what}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    check::copy_folder(&upgrade().join(format!("data-{v}")), &dir).unwrap();
+    dir
+}
+
 /// AC-1: every released version has its fixture, made by the job (its `made-<v>.txt` names the
 /// run), with the fill it was made from; and no fixture names a version that was never released.
 #[test]
@@ -49,6 +58,15 @@ fn every_release_has_a_fixture() {
         let data = upgrade().join(format!("data-{v}"));
         assert!(data.join("config.toml").is_file(), "no fixture for {v}");
         assert!(!check::databases(&data).is_empty(), "{v}: no database");
+        // Settled by the job: every row is in the database file itself, and nothing opened it
+        // since (a -wal or -shm here means a test wrote beside the committed fixture).
+        for file in walk_files(&data) {
+            let name = file.to_string_lossy();
+            assert!(
+                !name.ends_with("-wal") && !name.ends_with("-shm"),
+                "{v}: {name} beside the fixture's databases"
+            );
+        }
         let made = std::fs::read_to_string(upgrade().join(format!("made-{v}.txt")))
             .unwrap_or_else(|_| panic!("no made-{v}.txt"));
         assert!(
@@ -72,18 +90,18 @@ fn every_release_has_a_fixture() {
 #[test]
 fn each_version_opens() {
     for v in released() {
-        let fixture = upgrade().join(format!("data-{v}"));
-        let scratch =
-            std::env::temp_dir().join(format!("hyperme-upgrade-{v}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
-        check::copy_folder(&fixture, &scratch).unwrap();
+        // Both sides are copies: SQLite writes -shm and -wal files beside any database it
+        // opens, even read-only, and the committed folder must stay as the job made it.
+        let before = pristine(&v, "before");
+        let scratch = pristine(&v, "after");
         let mut kept = check::Kept::default();
         let result = check::open_stores(&scratch)
-            .and_then(|()| check::rows_kept(&fixture, &scratch, &[], &mut kept))
+            .and_then(|()| check::rows_kept(&before, &scratch, &[], &mut kept))
             .and_then(|()| {
                 check::settings_kept(&upgrade().join(format!("fill/{v}")), &scratch, &mut kept)
             })
             .and_then(|()| check::jobs_rebuilt(&scratch, &mut kept));
+        let _ = std::fs::remove_dir_all(&before);
         let _ = std::fs::remove_dir_all(&scratch);
         if let Err(why) = result {
             panic!("{v}: {why}");
@@ -100,17 +118,9 @@ fn each_version_opens() {
 #[test]
 fn the_check_sees_a_loss() {
     let v = released().pop().unwrap();
-    let fixture = upgrade().join(format!("data-{v}"));
+    let fixture = pristine(&v, "loss-before");
     let fill = upgrade().join(format!("fill/{v}"));
-    let scratch = |what: &str| {
-        let dir = std::env::temp_dir().join(format!(
-            "hyperme-upgrade-loss-{what}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        check::copy_folder(&fixture, &dir).unwrap();
-        dir
-    };
+    let scratch = |what: &str| pristine(&v, &format!("loss-{what}"));
     let sql = |dir: &Path, statement: &str| {
         rusqlite::Connection::open(dir.join(check::TASKS))
             .unwrap()
@@ -154,7 +164,7 @@ fn the_check_sees_a_loss() {
     let why = check::settings_kept(&fill, &account, &mut kept).unwrap_err();
     assert!(why.contains("connector entry"), "{why}");
 
-    for dir in [dropped, lost, setting, account] {
+    for dir in [fixture, dropped, lost, setting, account] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -192,4 +202,17 @@ fn keychain_names_are_kept() {
             && connectors.contains("format!(\"{connector}:{label}\")"),
         "the connector tokens' keychain account changed from <connector>:<label>"
     );
+}
+
+fn walk_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk_files(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
