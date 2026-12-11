@@ -373,7 +373,7 @@ look_verdict() {
         ;;
       "size "*)
         read -r _ differing pixels <<< "$line"
-        echo "$w: captured at $differing points, the approved image is $pixels"
+        echo "$w: captured at $differing pixels, the approved image is $pixels"
         status=1
         ;;
       *)
