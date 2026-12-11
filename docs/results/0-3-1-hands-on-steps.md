@@ -7,7 +7,7 @@ sent to run them on 10 December 2026 could not find those of #707, #722, #748, #
 
 How to read it:
 
-- Steps are in run order: the owner's short setup of the test copy first, then everything a
+- Steps are in run order: the setup of the test copy first (done on 11 December 2026), then everything a
   machine can do on "HyperMe Dev" in one pass, then the owner's pass, then the paid runs that wait
   for his yes.
 - **Source** says where each step comes from. A step marked **written here** had no steps written
@@ -41,9 +41,10 @@ Numbers and steps only: every subject, body and phrase below is invented.
 | Group | Steps |
 | --- | --- |
 | MACHINE, on "HyperMe Dev" | 7 (4 with model calls) |
-| OWNER: setup of "HyperMe Dev" | 10 |
-| OWNER: his pass | 48: O-1 to O-23 and O-28 to O-45 (41, of which O-40, O-41 and O-45 are `[m]` steps a script runs), and M-2, M-4, M-5, M-6, M-11, M-12 and M-13 (7) |
-| Paid runs, each on his yes | 3 runs |
+| Setup of "HyperMe Dev" | done on 11 December 2026 on this signing identity (S-1 to S-10); not steps of this pass |
+| OWNER: his pass | 37: 34 person steps (O-1 to O-5, O-7 to O-23, O-28 to O-30, O-38, O-44, and M-2, M-4, M-5, M-6, M-11, M-12, M-13) and 3 `[m]` steps a script runs (O-40, O-41, O-45) |
+| Paid runs, each on his yes | 2 runs (P-1, P-2) |
+| Moved out or cut on 11 December 2026 | O-24 to O-27 and O-31 to O-37 (issue 925), O-42 and O-43 (issue 935); P-3, O-39 and O-6 cut. Ids are not reused |
 | Already run | 2 (listed at the end) |
 
 ## The copies, the account and the test mail
@@ -70,21 +71,24 @@ Numbers and steps only: every subject, body and phrase below is invented.
 
 ## Before the machine pass: the owner's setup of "HyperMe Dev"
 
-Once per signing identity. From PR 844's first-run steps (S-1 to S-8), plus the sign-in and the
+Done once per signing identity: **done on 11 December 2026** on the identity the release is
+built with (the machine pass of that day ran on a copy set up this way, with the test account's
+keys and mail), so these are not steps of this pass. Needed again only for a new signing
+identity. Owner, 11 December 2026, by button (asked "the sitting has 57 steps; I propose removing 21 and leaving 36 …"): "Sí, recorta los 21 (Recomendado)". From PR 844's first-run steps (S-1 to S-8), plus the sign-in and the
 mail, written here (S-9, S-10). His installed HyperMe keeps running throughout.
 
-| # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
+| Done once | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| S-1 | #841 (PR 844, step 1) | A checkout of `master` | Build with the command above | The last lines say `HyperMe Dev.app` and name the signing identity | OWNER: terminal on his Mac [m: scripts/bundle-macos.sh] | `scripts/bundle-macos.sh:200`, `:294` |
-| S-2 | #841 (PR 844, step 2) | S-1 | Start it with the `open --env HYPERME_WALKTHROUGH=1 …` command | A second menu-bar icon and the walkthrough appear; the walkthrough's title bar and every macOS dialog say **HyperMe Dev** | OWNER: starts a copy [person: P2] | `scripts/bundle-macos.sh:200` |
-| S-3 | #841 (PR 844, step 3) | S-2 | Microphone step | macOS asks whether "HyperMe Dev" may use the microphone; the person clicks Allow | OWNER: system dialog [person: P2] | — |
-| S-4 | #841 (PR 844, step 4) | S-3 | Accessibility step: System Settings > Privacy & Security > Accessibility | A new row **HyperMe Dev** appears beside **HyperMe**; turn on HyperMe Dev only and leave HyperMe as it is | OWNER: system settings [person: P2] | — |
-| S-5 | #841 (PR 844, step 5) | S-4 | Input Monitoring step, the same in Privacy & Security > Input Monitoring | If macOS offers "Quit & Reopen", the dev app only quits (#750): start it again with S-2's command | OWNER: system settings [person: P2] | — |
-| S-6 | #841 (PR 844, step 6) | S-5 | Keys step: type the test account's provider keys | They go to the keychain item `HyperMe Dev` / `HyperMe keys`; no keychain password prompt | OWNER: types keys [person: P2] | — |
-| S-7 | #841 (PR 844, step 7) | S-6 | Check the owner's copy | His rows in Privacy & Security are still on, and one dictation in his HyperMe works as before | OWNER: his installed app [person: P2] | — |
-| S-8 | #841 (PR 844, step 8) | S-7 | Quit the dev app from its menu-bar icon, or by its own pid; start it again with S-2's command (the restart is written here) | The menu says "Updates are off in a test copy" | OWNER: starts a copy [person: P2] | `app/src-tauri/src/update.rs:64` |
-| S-9 | Test account (written here) | S-8 | In "HyperMe Dev", Settings → Connectors → Google: sign in with the test Google account, Mail and Calendar on, drafts on | The account shows as connected | OWNER: Google sign-in [person: P4] | — |
-| S-10 | Test mail (written here) | S-9 | From another address, send T-1 and T-2 (and T-3 to a second test account, if one exists) | They appear in the test account's inbox | OWNER: outside the app [person: P4] | — |
+| S-1 | #841 (PR 844, step 1) | A checkout of `master` | Build with the command above | The last lines say `HyperMe Dev.app` and name the signing identity | OWNER: terminal on his Mac | `scripts/bundle-macos.sh:200`, `:294` |
+| S-2 | #841 (PR 844, step 2) | S-1 | Start it with the `open --env HYPERME_WALKTHROUGH=1 …` command | A second menu-bar icon and the walkthrough appear; the walkthrough's title bar and every macOS dialog say **HyperMe Dev** | OWNER: starts a copy | `scripts/bundle-macos.sh:200` |
+| S-3 | #841 (PR 844, step 3) | S-2 | Microphone step | macOS asks whether "HyperMe Dev" may use the microphone; the person clicks Allow | OWNER: system dialog | — |
+| S-4 | #841 (PR 844, step 4) | S-3 | Accessibility step: System Settings > Privacy & Security > Accessibility | A new row **HyperMe Dev** appears beside **HyperMe**; turn on HyperMe Dev only and leave HyperMe as it is | OWNER: system settings | — |
+| S-5 | #841 (PR 844, step 5) | S-4 | Input Monitoring step, the same in Privacy & Security > Input Monitoring | If macOS offers "Quit & Reopen", the dev app only quits (#750): start it again with S-2's command | OWNER: system settings | — |
+| S-6 | #841 (PR 844, step 6) | S-5 | Keys step: type the test account's provider keys | They go to the keychain item `HyperMe Dev` / `HyperMe keys`; no keychain password prompt | OWNER: types keys | — |
+| S-7 | #841 (PR 844, step 7) | S-6 | Check the owner's copy | His rows in Privacy & Security are still on, and one dictation in his HyperMe works as before | OWNER: his installed app | — |
+| S-8 | #841 (PR 844, step 8) | S-7 | Quit the dev app from its menu-bar icon, or by its own pid; start it again with S-2's command (the restart is written here) | The menu says "Updates are off in a test copy" | OWNER: starts a copy | `app/src-tauri/src/update.rs:64` |
+| S-9 | Test account (written here) | S-8 | In "HyperMe Dev", Settings → Connectors → Google: sign in with the test Google account, Mail and Calendar on, drafts on | The account shows as connected | OWNER: Google sign-in | — |
+| S-10 | Test mail (written here) | S-9 | From another address, send T-1 and T-2 (and T-3 to a second test account, if one exists) | They appear in the test account's inbox | OWNER: outside the app | — |
 
 ## The machine pass, on "HyperMe Dev"
 
@@ -166,6 +170,8 @@ while his installed app is quit; a step on the installed app says so.
 
 ### The missing-permission card (#692 AC-4, PR 762's steps)
 
+O-6 (a report of what O-2 to O-5 showed) is cut: O-2 and O-5 record what he saw. Owner, 11 December 2026, by button (asked "the sitting has 57 steps; I propose removing 21 and leaving 36 …"): "Sí, recorta los 21 (Recomendado)".
+
 From the comment on issue 692. Only the installed app shows the card: a test copy never does
 (#692 AC-8), "HyperMe Dev" included.
 
@@ -176,7 +182,6 @@ From the comment on issue 692. Only the installed app shows the card: a test cop
 | O-3 | #692 (step 3) | O-2 | Click **Fix** | Home opens at Settings → Setup check. Input Monitoring reads **Not allowed**; a grey box above the rows says "Switched it on already? …" with **Reopen HyperMe** | OWNER: installed app [person: P2] | `app/web/src/settings/Setup.svelte:28`, `:32`, `:41` |
 | O-4 | #692 (step 4) | O-3 | Click **Open** on the Input Monitoring row; switch HyperMe **on** | System Settings opens on Input Monitoring | OWNER: system settings [person: P2] | `app/web/src/settings/Setup.svelte:41` |
 | O-5 | #692 (step 5) | O-4 | Click **Reopen HyperMe** | After the restart: no card, Setup check reads Allowed, and holding the dictation key dictates as usual | OWNER: dictation key [person: P2] | `app/web/src/settings/Setup.svelte:32`, `:41` |
-| O-6 | #692 (step 6) | O-5 | Report | Did the card show at O-2 (yes/no), and did it leave by itself after O-4 without the reopen (yes/no: either is acceptable) | OWNER: his report [person: P2] | — |
 
 ### Microphones with a Bluetooth headset (#723, PR 824's steps 1 to 9)
 
@@ -247,26 +252,20 @@ The ids O-24 to O-27 are not reused.
 
 ### Two copies, one restarting or updating (#750 AC-5, PR 826's steps)
 
-"Needs the owner present; the coordinator schedules it." Never with the installed copy running.
+O-31 to O-37 (two copies of the 0.2.0 bundle, one updating) left 0.3.1 for a hosted runner, with
+O-24 to O-27 in [issue 925](https://github.com/AndresHG/hyperme/issues/925): the 0.2.0 bundle is
+a published build older than T-1, which the test-system plan keeps off his Mac. Owner, 11 December 2026, by button (asked "the sitting has 57 steps; I propose removing 21 and leaving 36 …"): "Sí, recorta los 21 (Recomendado)".
+M-1 and M-14 passed on `ae8c4e3` hold the test copy's half. O-38 stays: it is his installed app
+after 0.3.1 is installed.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| O-31 | #750 (step 1) | — | Quit the installed HyperMe from its own menu (**Quit HyperMe**) | `pgrep -f "Applications/HyperMe.app"` prints nothing | OWNER: his installed app [person: P4] | `app/src-tauri/src/main.rs:372` |
-| O-32 | #750 (step 2) | The 0.2.0 release bundle | `A=$(mktemp -d); B=$(mktemp -d); ditto HyperMe.app "$A/HyperMe.app"; ditto HyperMe.app "$B/HyperMe.app"` | Two copies | OWNER: two copies [person: P4] | — |
-| O-33 | #750 (step 3) | O-32 | In another terminal: `log stream --style compact --predicate 'process == "launchservicesd" OR process == "hyperme"' > "$A/../ls.log"` | — | OWNER: two copies [person: P4] | — |
-| O-34 | #750 (step 4) | O-33 | `open -n "$B/HyperMe.app"`, then `open -n "$A/HyperMe.app"`; note both pids (`pgrep -fl HyperMe.app`) | Both running | OWNER: two copies [person: P4] | — |
-| O-35 | #750 (step 5) | O-34 | In A's menu, **Check for updates…**, then **Install HyperMe 0.3.0 and restart**; watch B with `while ps -p <B pid> >/dev/null; do sleep 1; done; date` | Note whether and when B ends (during the install, the restart, or A's new start), and keep the log lines of that second | OWNER: real update [person: P4] | the 0.2.0 bundle's menu; on `master` the same lines are `app/src-tauri/src/update.rs:49`, `:55` |
-| O-36 | #750 (step 6) | O-35 | The same with a build of `master` in place of 0.2.0 | A's line reads "Updates are off in a test copy"; Settings > Restart quits A only; B keeps running | OWNER: two copies [person: P4] | `app/src-tauri/src/update.rs:64` |
-| O-37 | #750 (step 7) | O-36 | Stop B (and A if running) by pid; `rm -rf "$A" "$B"` | — | OWNER: two copies [person: P4] | — |
-| O-38 | #750 (step 8) | O-37 | Reopen the installed HyperMe from `~/Applications` | Its menu says **Check for updates…** and his History shows his dictations | OWNER: his installed app [person: P4] | `app/src-tauri/src/update.rs:49` |
+| O-38 | #750 (step 8) | 0.3.1 installed on his yes | Reopen the installed HyperMe from `~/Applications` | Its menu says **Check for updates…** and his History shows his dictations | OWNER: his installed app [person: P4] | `app/src-tauri/src/update.rs:49` |
 
 ### Today after a time-zone move west (#740, optional)
 
-PR 825: "None needed for 1 beyond the store … If wanted, on a test copy."
-
-| # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
-| --- | --- | --- | --- | --- | --- | --- |
-| O-39 | #740 AC-1 (PR 825, optional) | "HyperMe Dev" | "Add a to-do with no date by voice, quit, set the Mac's time zone a day west (e.g. from UTC+13 to UTC-10) so the local date goes back, reopen" | "The to-do is in Today's last group." Set the zone back | OWNER: changes Mac clock [person: P2] | — |
+PR 825: "None needed for 1 beyond the store … If wanted, on a test copy." O-39 is cut: optional
+at its source, and held by the store tests of issue 740 AC-1. Owner, 11 December 2026, by button (asked "the sitting has 57 steps; I propose removing 21 and leaving 36 …"): "Sí, recorta los 21 (Recomendado)".
 
 ### Idle footprint and binary size (#641 AC-33, the free half; PR 829's steps 7 and 8)
 
@@ -285,12 +284,8 @@ to it). Read-only: `search_threads` with the installed app's own grant, one Keyc
 copy, never a revoke; counts, key names and yes/no only. About 10 calls, roughly 70 of the 5,000
 daily requests. **Not runnable yet:** the `RECHECK=1` mode of
 `crates/hyperme-providers/examples/google_live_check.rs` must be built first (an example mode, not
-product code).
-
-| # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
-| --- | --- | --- | --- | --- | --- | --- |
-| O-42 | #749 (note step 1) | A branch with the `RECHECK=1` mode | `cargo build -p hyperme-providers --example google_live_check` (`CARGO_INCREMENTAL=0`) | Builds | OWNER: his real account [person: P4] | — |
-| O-43 | #704 AC-6, #749 L-1, L-2 (note step 2) | O-42 | `APP_ACCOUNT=google:<label> RECHECK=1 STEP=1,2 cargo run -p hyperme-providers --example google_live_check` | Pass: L-1 shows `threads` or an empty object, no `nextPageToken` on a small inbox, and no error for `THREAD_VIEW_IDS_ONLY` with `pageSize` 50 (this settles #704 AC-6); L-2 with `includeTrash` lists at least as many threads as without it | OWNER: his real account [person: P4] | — |
+product code). So O-42 (build it) and O-43 (run it) left 0.3.1 for
+[issue 935](https://github.com/AndresHG/hyperme/issues/935), no milestone. Owner, 11 December 2026, by button (asked "the sitting has 57 steps; I propose removing 21 and leaving 36 …"): "Sí, recorta los 21 (Recomendado)".
 
 L-3 to L-5 of the same note (the owner archives a marked test mail, the machine reruns the search;
 the lighter read format) follow there; they are #749's, not on the frozen list's "needs a person".
@@ -314,15 +309,17 @@ A watch, not in the sitting (plan). Nobody wrote steps.
 | W-1 | #119 AC-2 (written here) | His Google Cloud client | In the Google Cloud console, read the OAuth consent screen's publishing status | "In production" or "Testing", written in issue 119 | OWNER: his Cloud client [person: P4] | — |
 | W-2 | #119 AC-1 (written here) | 14 days after the account was last connected | Look at Settings → Connectors → Google in the installed app, and at Mail | No sign-in asked for, and new mail still arrives | OWNER: his own account [person: P4] | — |
 
-These two are a watch over two weeks, not counted in the 48 steps of the pass.
+These two are a watch over two weeks, not counted in the 37 steps of the pass.
 
 ## Paid runs, each on his yes
+
+P-3 (201 paid Chat questions for issue 400) is cut: the page test `home-chat-thread-past-200`
+holds both of its criteria. Owner, 11 December 2026, by button (asked "the sitting has 57 steps; I propose removing 21 and leaving 36 …"): "Sí, recorta los 21 (Recomendado)".
 
 | # | Item (source) | Precondition | Run | Count and cost, as the source writes them | Who |
 | --- | --- | --- | --- | --- | --- |
 | P-1 | #641 AC-33, Run B (PR 829, steps 1 to 6 and 9) | An OpenAI key (if the owner has none, Run B is skipped and that is said in the results); *before* and *after* builds of PR 829 | Config copy with no keys: provider `openai`, model `gpt-6-luna`, `reasoning_effort = "low"`. Cleanup: `target/release/hyperme-quality run --set crates/hyperme-quality/sets/formatting --reuse-raw crates/hyperme-quality/sets/formatting/raw.json --pace-ms 2500 --config <copy> --network "<network>" --out <file>`, 5 rounds per build, alternating. Edits: `hyperme-quality edit --set crates/hyperme-quality/sets/edits --config <copy> --network "<network>" --out <file>` once per build. Pass: *after* no more than 5% over *before*, and under 800 ms with the 153 ms speech median added. Record to `docs/results/<date>-cleanup-stops.md` | "184 calls on OpenAI … roughly 2 US cents; ask with 'under 5 US cents'". Note: Run A made 24 calls where PR 829 planned 120: one round per build instead of five, on a set of 12 cases (issue 641) | OWNER: his key, paid [person: P5] |
 | P-2 | #753 (PR 801) | His own samples and speech key | `cargo run --release -p hyperme-quality --features input-delay -- run --set samples --input-delay-ms 300` | "a paid call on his key, a few US cents, started only on his yes with the count (P5)"; the count is the number of his samples, not written in the source | OWNER: his key, paid [person: P5] |
-| P-3 | #400 AC-1, AC-2 (written here; PR 771 left the real `chat_thread` command unchecked) | "HyperMe Dev" with more than 200 Chat threads, made by asking 201 questions in Chat | On an answer card naming the oldest thread, press ⌘O: the old thread opens, selected in the Chats list (AC-1). Then delete a thread and open a card naming it: the newest opens (AC-2) | 201 Chat answers on the test copy's keys; no source gives a cost. The page test `home-chat-thread-past-200` already holds both criteria on a fake store of 250 threads | MACHINE after the questions; paid [person: P5] |
 
 ## Already run
 
