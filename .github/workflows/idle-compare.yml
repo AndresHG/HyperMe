@@ -148,6 +148,15 @@ jobs:
           # a refusal or an unmeasured round (2) is always red.
           if [ "$RED_FAILS" = true ]; then [ "$code" = 0 ]; else [ "$code" -le 1 ]; fi
 
+      # The copies' own logs (warnings, crashes, permissions), both folder names: builds from before
+      # T-1 write ~/Library/Logs/HyperMe. A throwaway runner holds nobody's data.
+      - name: Keep the copies' logs
+        if: always()
+        run: |
+          for d in "HyperMe" "HyperMe Dev"; do
+            [ -d "$HOME/Library/Logs/$d" ] && cp -R "$HOME/Library/Logs/$d" "$RUNNER_TEMP/evidence/logs-$d" || true
+          done
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
