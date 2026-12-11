@@ -107,11 +107,8 @@ run() {
     [ -n "$mnt" ] && hdiutil detach "$mnt" -force > /dev/null 2>&1 || true
     cp -R "$HOME/Library/Logs/HyperMe" "$ev/logs" 2>/dev/null || true
     verdict=0
-    rig_verdict "$CHECKS" "$results" "$status" "${REHEARSAL_TAP:-}" scripts/release-rehearsal.sh || verdict=1
-    if [ -n "$record" ]; then
-      record_line "$verdict" "$record" \
-        "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-unknown}" rehearsal
-    fi
+    rehearsal_close "$CHECKS" "$results" "$status" "$record" \
+      "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-unknown}" || verdict=1
     exit "$verdict"
   }
   trap finish EXIT

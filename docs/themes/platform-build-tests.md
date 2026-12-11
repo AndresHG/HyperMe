@@ -677,7 +677,9 @@ update test runs on the same archive (`update-test.yml` with `candidate_artifact
 writes its candidate line into its artifact; `scripts/candidate-record.sh fetch <run>` writes
 them into `docs/results/candidates/<commit>.md` only from this workflow's hand-started, finished
 run of that commit, and `passed` only from a run that concluded success; `check <commit> <link>`
-answers the same for one link (#920). `release-macos.sh` itself runs `release-symbols.sh` on the
+answers the same for one link, and `scripts/version-gate.sh` asks it of every passed `rehearsal`
+line and every passed `update-test` line with a link (R-5, R-6): a line copied by hand, of
+another commit's run, or that gh cannot read is red (#920). `release-macos.sh` itself runs `release-symbols.sh` on the
 bundle's binary before notarisation, the DMG, the updater signature and the upload (AC-1).
 What the rehearsal cannot prove (the real identity's certificate, the real updater key, GitHub's
 upload) is three release-day steps in [RELEASING.md](../RELEASING.md). Like `update-test.sh`,
@@ -757,8 +759,11 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
 - The rehearsal skips the release script's checks (fmt, clippy, tests: CI ran them on that
   commit) and its idle comparison: T-9's runner check takes dev-app bundles only, and a
-  candidate's idle line comes from the owner's Mac (T-9 AC-5). The version gate does not yet ask
-  `scripts/candidate-record.sh check` of a passed line's link ([#920](https://github.com/AndresHG/hyperme/issues/920)).
+  candidate's idle line comes from the owner's Mac (T-9 AC-5), and whether the rehearsal should
+  call `idle-check.yml` is [#958](https://github.com/AndresHG/hyperme/issues/958). The gate's
+  `idle-compare` line has no run to check: what it still needs is on
+  [#920](https://github.com/AndresHG/hyperme/issues/920). A commit older than the rehearsal
+  cannot be rehearsed (it runs the commit's own release script).
 - The update test goes one step, from the newest release before the candidate; an update from
   an older release straight to the candidate is not tested. `rig/update/test-update-test.sh`
   runs in `update-test.yml`'s Linux job, not `ci.yml` (T-2's).

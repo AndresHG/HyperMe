@@ -134,8 +134,16 @@ write_record() {
 hands-on passed $TABLE
 update-test passed docs/results/2026-12-11-update-test.md
 idle-compare passed https://github.com/example/runs/1
-rehearsal passed https://github.com/example/runs/2
+rehearsal passed $RUN
 EOF
+  rehearsal_run "$C" success
+}
+# The rehearsal run the record's line names (#920), as gh api answers for it.
+RUN=https://github.com/AndresHG/HyperMe/actions/runs/2
+rehearsal_run() { # <head commit> <conclusion> [<event>] [<workflow>]
+  mkdir -p "$FIX"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${4:-.github/workflows/release-rehearsal.yml}" "${3:-workflow_dispatch}" \
+    "$(git -C "$R" rev-parse "$1")" completed "$2" "$RUN" > "$FIX/run-2.tsv"
 }
 
 write_provider_check() { # <commit> <result>
@@ -180,6 +188,8 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do [ "$1" = --workflow ] && wf=$2; shift; done
     cat "$GATE_FIX/runs-$wf.json" 2>/dev/null || echo "[]" ;;
   "issue list") cat "$GATE_FIX/issues.json" 2>/dev/null || echo "[]" ;;
+  # candidate-record.sh check reads a run: its fields as the --jq of read_run prints them.
+  "api repos/"*) id=${2##*/}; cat "$GATE_FIX/run-$id.tsv" 2>/dev/null || { echo "HTTP 404: no run $id" >&2; exit 1; } ;;
   *) echo "gh stand-in: $*" >&2; exit 9 ;;
 esac
 EOF
@@ -629,6 +639,66 @@ fresh
 rm -f "$REC"
 run_gate
 expect "AC-1 R-5 is red with no candidate record" R-5 red
+
+# #920: a passed rehearsal or update-test line names a green rehearsal run of this commit.
+fresh
+grep -v '^rehearsal ' "$REC" > "$REC.new" && mv "$REC.new" "$REC"
+echo "rehearsal passed https://example.invalid/forged" >> "$REC"
+run_gate
+expect "#920 R-5 is red for a forged rehearsal line" R-5 red
+expect "#920 R-6 is red for a forged rehearsal line" R-6 red
+
+fresh
+echo "update-test passed https://example.invalid/forged" >> "$REC"
+run_gate
+expect "#920 R-5 is red for a forged update-test line" R-5 red
+expect "#920 R-6 is red for a forged update-test line" R-6 red
+
+fresh
+echo "update-test passed $RUN" >> "$REC"
+run_gate
+if [ "$code" = 0 ]; then ok "#920 a real-shaped rehearsal and update-test line of this commit's green run read green"; else
+  not_ok "#920 a real-shaped line reads green"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+rehearsal_run "$C~1" success
+run_gate
+expect "#920 R-5 is red for a rehearsal run of another commit" R-5 red
+has "#920 R-5 names the other commit" "rehearsed $(git -C "$R" rev-parse "$C~1")"
+expect "#920 R-6 is red for a rehearsal run of another commit" R-6 red
+
+fresh
+rehearsal_run "$C" failure
+run_gate
+expect "#920 R-5 is red for a rehearsal run that did not conclude success" R-5 red
+
+fresh
+rehearsal_run "$C" success pull_request
+run_gate
+expect "#920 R-5 is red for a pull request's rehearsal run" R-5 red
+
+fresh
+rehearsal_run "$C" success workflow_dispatch .github/workflows/update-test.yml
+run_gate
+expect "#920 R-5 is red for a run of another workflow" R-5 red
+
+fresh
+rm -f "$FIX/run-2.tsv"
+run_gate
+expect "#920 R-5 is red when gh cannot read the run (no network)" R-5 red
+expect "#920 R-6 is red when gh cannot read the run (no network)" R-6 red
+
+fresh
+grep -v '^rehearsal ' "$REC" > "$REC.new" && mv "$REC.new" "$REC"
+echo "rehearsal passed docs/results/2026-12-11-update-test.md" >> "$REC"
+run_gate
+expect "#920 R-5 is red for a rehearsal line whose evidence is a file, not a run" R-5 red
+
+fresh
+grep -v '^rehearsal ' "$REC" > "$REC.new" && mv "$REC.new" "$REC"
+echo "rehearsal passed https://github.com/someone/else/actions/runs/2" >> "$REC"
+run_gate
+expect "#920 R-5 is red for a link to another repository's run of the same number" R-5 red
 
 # ------------------------------------------------------------------ AC-1, R-6: nothing ran reads as passed
 

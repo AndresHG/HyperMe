@@ -23,10 +23,19 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 candidates="$root/docs/results/candidates"
 
 die() { echo "candidate-record: $*" >&2; exit 1; }
+# gh, or the stand-in the version gate's tests name (CANDIDATE_RECORD_GH, a command line).
+gh_() {
+  if [ -n "${CANDIDATE_RECORD_GH:-}" ]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    $CANDIDATE_RECORD_GH "$@"
+  else
+    gh "$@"
+  fi
+}
 
 # The run's fields, tab-separated: path, event, head commit, status, conclusion, link.
 read_run() { # id
-  gh api "repos/$repo/actions/runs/$1" --jq '[.path, .event, .head_sha, .status, .conclusion, .html_url] | @tsv'
+  gh_ api "repos/$repo/actions/runs/$1" --jq '[.path, .event, .head_sha, .status, .conclusion, .html_url] | @tsv'
 }
 run_id() { # link or id
   case "$1" in
@@ -66,7 +75,7 @@ fetch() {
   for pair in $KINDS; do
     kind=${pair%%:*} artifact=${pair#*:}
     line=""
-    if gh run download "$id" --repo "$repo" -n "$artifact" -D "$work/$artifact" > /dev/null 2>&1; then
+    if gh_ run download "$id" --repo "$repo" -n "$artifact" -D "$work/$artifact" > /dev/null 2>&1; then
       for file in "$work/$artifact"/record/*.md; do
         [ -f "$file" ] || continue
         [ "$(basename "$file" .md)" = "$head" ] || die "$artifact holds a record of another commit ($(basename "$file" .md)), not the run's $head"
@@ -102,6 +111,7 @@ check() { # commit, link
   id=$(run_id "$2")
   [ -n "$id" ] || die "not a run link: $2"
   candidate_run "$id"
+  [ "$2" = "$link" ] || die "run $id is $link, not $2"
   [ "$head" = "$1" ] || die "run $id rehearsed $head, not $1"
   [ "$conclusion" = success ] || die "run $id concluded $conclusion"
   echo "run $id: a successful rehearsal of $1"

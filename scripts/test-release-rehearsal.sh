@@ -195,6 +195,8 @@ expect fail "assets: no updater signature" judge_assets "$work/m" 0.9.1 "$A"
 mutant; : > "$work/m/HyperMe_0.9.1_${A}.dmg"
 expect fail "assets: an empty DMG" judge_assets "$work/m" 0.9.1 "$A"
 expect fail "assets: the files of another version" judge_assets "$good" 0.9.2 "$A"
+mutant; rm "$work/m/HyperMe_0.9.1_$A.app.tar.gz"
+expect fail "assets: no archive (the update itself)" judge_assets "$work/m" 0.9.1 "$A"
 
 expect pass "sums: SHA256SUMS matches" judge_sums "$good"
 mutant; echo tampered >> "$work/m/HyperMe_0.9.1_${A}.app.tar.gz"
@@ -308,6 +310,13 @@ for c in $CHECKS; do
   grep -Eq "(pass|fail) $c( |$)" "$script" "$root/rig/rehearsal/lib.sh" "$root/rig/probe/start-lib.sh" "$root/rig/update/lib.sh" \
     || unwritten="$unwritten $c"
 done
+# The exact list (PR 952 verification): dropping a check together with its call reads red here.
+pinned="assets-found sums-match manifest-right version-new rehearsal-key binary-clean signed-local dmg-matches-archive installed updater-accepts first-start alive permission-named quit helpers-gone reports-work no-crash"
+if [ "$CHECKS" != "$pinned" ]; then
+  bad "verdict: the run's 17 checks, by name" "CHECKS is '$CHECKS'"
+else
+  ok "verdict: the run's 17 checks, by name"
+fi
 if [ -z "$CHECKS" ]; then
   bad "verdict: the run's checks" "no CHECKS line in scripts/release-rehearsal.sh"
 elif [ -n "$unwritten" ]; then
@@ -337,6 +346,24 @@ if [ "$(cat "$rec")" = "$(printf 'rehearsal passed https://github.com/x/y/action
   ok "record: rehearsal passed on green, failed on red"
 else
   bad "record: the rehearsal's line" "$(cat "$rec")"
+fi
+# The exit trap's last word: a red verdict writes `rehearsal failed`, whatever the exit status.
+: > "$results"
+for c in $CHECKS; do pass "$c" x; done
+sed -i.bak '$d' "$results"
+if rehearsal_close "$CHECKS" "$results" 0 "$work/record/close.md" https://github.com/x/y/actions/runs/4 > /dev/null 2>&1; then
+  bad "record: the trap on a red rehearsal" "it returned green"
+elif [ "$(cat "$work/record/close.md")" != "rehearsal failed https://github.com/x/y/actions/runs/4" ]; then
+  bad "record: the trap on a red rehearsal" "$(cat "$work/record/close.md")"
+else
+  ok "record: the trap writes rehearsal failed for a red rehearsal"
+fi
+echo "pass	no-crash	x" >> "$results"
+if ! rehearsal_close "$CHECKS" "$results" 0 "$work/record/close2.md" https://github.com/x/y/actions/runs/5 > /dev/null 2>&1 \
+  || [ "$(cat "$work/record/close2.md")" != "rehearsal passed https://github.com/x/y/actions/runs/5" ]; then
+  bad "record: the trap on a green rehearsal" "$(cat "$work/record/close2.md" 2>/dev/null)"
+else
+  ok "record: the trap writes rehearsal passed for a green rehearsal"
 fi
 record_line 0 "$work/record/u.md" https://github.com/x/y/actions/runs/3
 if [ "$(cat "$work/record/u.md")" = "update-test passed https://github.com/x/y/actions/runs/3" ]; then

@@ -180,3 +180,16 @@ tree_hash() { # folder
   [ -d "$1" ] || return 0
   (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
 }
+
+# The rehearsal's last word, called by its exit trap: the verdict over every named check, and the
+# candidate record's `rehearsal` line when a record is named. Returns 1 when red, and the line then
+# says failed (T-10 AC-4). Needs rig_verdict (rig/probe/verdict.sh) and record_line
+# (rig/update/lib.sh).
+rehearsal_close() { # checks, results, exit status, record file or "", run link
+  _verdict=0
+  rig_verdict "$1" "$2" "$3" "${REHEARSAL_TAP:-}" scripts/release-rehearsal.sh || _verdict=1
+  if [ -n "$4" ]; then
+    record_line "$_verdict" "$4" "$5" rehearsal
+  fi
+  return "$_verdict"
+}
