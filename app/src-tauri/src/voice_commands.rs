@@ -2365,8 +2365,6 @@ mod tests {
     use hyperme_core::commands::task_actions::Slot;
     use time::macros::{date, time};
 
-    /// AC-9, R-23: what typed text comes to: a command's card (its step), Chat for a question
-    /// or for words that are no command, and the failure's own words otherwise.
     /// T-11 AC-2 (#836 item 1): the check a ticket's or event's write makes right before it goes
     /// reads the settings file as it is now: an account on whose tool asks may go; the same
     /// account switched off, or its tool switched off, may not, with the words the card shows.
@@ -2388,6 +2386,8 @@ mod tests {
         );
     }
 
+    /// AC-9, R-23: what typed text comes to: a command's card (its step), Chat for a question
+    /// or for words that are no command, and the failure's own words otherwise.
     #[test]
     fn typed_text_goes_to_a_card_to_chat_or_says_why_not() {
         let card = || {

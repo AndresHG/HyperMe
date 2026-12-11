@@ -34,7 +34,8 @@ pub(crate) struct StatusPanel {
 pub(crate) trait StatusApp {
     /// Runs `f` under the app's lock with the panel's state, the kind of view on the panel, and
     /// `let_go`, which lets go of the keys a sheet or card on the panel holds and says whether it
-    /// held any.
+    /// held any. The app's lock is not reentrant: inside `f` only [`StatusApp::held_field`] may
+    /// be called, never a method that takes the lock.
     fn locked<T>(
         &self,
         f: impl FnOnce(&mut StatusPanel, Option<&'static str>, &mut dyn FnMut() -> bool) -> T,
