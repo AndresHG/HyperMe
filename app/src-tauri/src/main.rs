@@ -133,7 +133,7 @@ pub(crate) fn crash_files(logs: &install::LogFolder) -> hyperme_platform::crash:
 /// process's log folder, made here once, with the crash hook installed in it; `main` hands it to
 /// the app as managed state.
 #[cfg(target_os = "macos")]
-fn head() -> Option<install::LogFolder> {
+fn head() -> install::LogFolder {
     let require = std::env::var_os(install::REQUIRE_TEST_COPY);
     if install::refuses_to_start(install::running_kind(), require.as_deref()) {
         eprintln!(
@@ -143,10 +143,18 @@ fn head() -> Option<install::LogFolder> {
         std::process::exit(install::REFUSED_EXIT);
     }
     let logs = install::LogFolder::of_this_process();
-    if let Some(logs) = &logs {
-        start_crash_folder(logs).install();
-    }
+    start_crash_folder(&logs).install();
     logs
+}
+
+/// `builder` with the log folder `head` made as the app's managed state, which every log writer
+/// and reader takes (`runtime::log_folder`, #843).
+#[cfg(target_os = "macos")]
+fn with_logs<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    logs: install::LogFolder,
+) -> tauri::Builder<R> {
+    builder.manage(install::Logs(logs))
 }
 
 /// The crash hook's steps before it installs (spec 200, R-23, R-25): the crash folder in `logs`
@@ -208,9 +216,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let specta = bindings::builder();
     #[cfg(target_os = "macos")]
-    let builder = builder
-        // The log folder `head` made, for every log writer and reader (#843).
-        .manage(install::Logs(logs))
+    let builder = with_logs(builder, logs)
         .activate_ignoring_other_apps(activate_at_launch())
         // Not Tauri's default app menu: its ⌘Q quits HyperMe whenever one of its windows is in
         // front. Here ⌘Q closes that window and dictation keeps running.
@@ -623,13 +629,23 @@ mod tests {
 
     /// In the child: forces its home and `kind` on this thread, then runs `main`'s head.
     #[cfg(target_os = "macos")]
-    fn head_in_child(kind: crate::install::Kind) -> Option<crate::install::LogFolder> {
+    fn head_in_child(kind: crate::install::Kind) -> crate::install::LogFolder {
         use crate::install::forced;
         let home = std::path::PathBuf::from(std::env::var_os(CHILD_HOME).unwrap());
         // The guards stay on this thread for the rest of the child's one test.
         std::mem::forget(forced::home(&home));
         std::mem::forget(forced::kind(kind));
         super::head()
+    }
+
+    /// In the child: the log folder the app manages once `main` hands `head`'s over
+    /// ([`super::with_logs`]), as every log writer and reader takes it.
+    #[cfg(target_os = "macos")]
+    fn managed_in_child(logs: crate::install::LogFolder) -> crate::install::LogFolder {
+        let app = super::with_logs(tauri::test::mock_builder(), logs)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        crate::runtime::log_folder(app.handle())
     }
 
     /// A panic inside the child, caught, so the crash hook writes its file.
@@ -672,7 +688,7 @@ mod tests {
         use crate::install::Kind;
         use crate::install::scratch_home::Home;
         if std::env::var_os(CHILD).is_some() {
-            let logs = head_in_child(Kind::Installed).expect("a home folder");
+            let logs = managed_in_child(head_in_child(Kind::Installed));
             assert!(logs.dir().ends_with("Library/Logs/HyperMe"), "{logs:?}");
             crash_in_child();
             return;
@@ -703,10 +719,10 @@ mod tests {
         use hyperme_core::traits::TimingLog as _;
         use hyperme_core::warnings::LineSink as _;
         if std::env::var_os(CHILD).is_some() {
-            let logs = head_in_child(Kind::TestCopy).expect("a home folder");
-            let data = logs.home().join("data");
-            crate::runtime::warnings_file(Some(&logs), data).write_line("a warning");
-            crate::runtime::timing_log(Some(&logs), &Default::default())
+            let logs = managed_in_child(head_in_child(Kind::TestCopy));
+            assert!(logs.dir().ends_with("Library/Logs/HyperMe Dev"), "{logs:?}");
+            crate::runtime::warnings_file(&logs).write_line("a warning");
+            crate::runtime::timing_log(&logs, &Default::default())
                 .record(&crate::install::scratch_home::timing_line());
             crate::walkthrough::append_permissions(&logs, "accessibility=1");
             crash_in_child();
@@ -743,7 +759,7 @@ mod tests {
             (Kind::Installed, "HyperMe"),
         ] {
             let _forced = forced::kind(kind);
-            let logs = LogFolder::of_this_process().expect("a home folder");
+            let logs = LogFolder::of_this_process();
             assert_eq!(
                 super::crash_files(&logs).folder().dir(),
                 home.join("Library/Logs").join(folder).join("crashes"),
@@ -767,7 +783,7 @@ mod tests {
             let home = Home::new("crash-hook");
             let _home = forced::home(home.path());
             let _forced = forced::kind(kind);
-            let logs = LogFolder::of_this_process().expect("a home folder");
+            let logs = LogFolder::of_this_process();
             let started = super::start_crash_folder(&logs);
             assert_eq!(
                 started.dir(),

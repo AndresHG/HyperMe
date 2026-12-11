@@ -167,7 +167,7 @@ pub struct Permissions {
 #[tauri::command]
 #[specta::specta]
 pub fn onboarding_checks(app: AppHandle) -> Permissions {
-    log_permissions(crate::runtime::log_folder(&app).as_ref());
+    log_permissions(&crate::runtime::log_folder(&app));
     let config = crate::runtime::config(&app).ok();
     Permissions {
         accessibility: permissions::accessibility(),
@@ -219,9 +219,8 @@ pub fn onboarding_mic(app: AppHandle, on: bool) -> Result<(), String> {
 }
 
 /// Appends the raw permission facts to `permissions.log` in the app's log folder whenever they
-/// change, so a grant that does not show up can be diagnosed. Facts only, no user data. Nothing
-/// without a log folder (no home folder).
-fn log_permissions(logs: Option<&crate::install::LogFolder>) {
+/// change, so a grant that does not show up can be diagnosed. Facts only, no user data.
+fn log_permissions(logs: &crate::install::LogFolder) {
     static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
     let line = permissions::diagnostics();
     let mut last = LAST
@@ -231,9 +230,7 @@ fn log_permissions(logs: Option<&crate::install::LogFolder>) {
         return;
     }
     last.clone_from(&line);
-    if let Some(logs) = logs {
-        append_permissions(logs, &line);
-    }
+    append_permissions(logs, &line);
 }
 
 /// Appends `line`, stamped, to `permissions.log` in `logs`: a test copy's, the dev app included,
@@ -551,7 +548,7 @@ mod tests {
     /// #843 AC-1, AC-6: from a home with no folders, the permissions logger, given the log folder
     /// of a test copy, the dev app included, creates only
     /// `~/Library/Logs/HyperMe Dev/permissions.log`; the installed app's, only
-    /// `~/Library/Logs/HyperMe/permissions.log`, as before. Without a log folder, nothing.
+    /// `~/Library/Logs/HyperMe/permissions.log`, as before.
     #[test]
     fn the_permissions_log_goes_to_the_log_folder_and_nowhere_else() {
         use crate::install::scratch_home::{Home, one_log};
@@ -564,7 +561,7 @@ mod tests {
             let _forced = forced::kind(kind);
             let home = Home::new("permissions");
             let _home = forced::home(home.path());
-            let logs = LogFolder::of_this_process().expect("a home folder");
+            let logs = LogFolder::of_this_process();
             append_permissions(&logs, "accessibility=1");
             assert_eq!(
                 home.created(),

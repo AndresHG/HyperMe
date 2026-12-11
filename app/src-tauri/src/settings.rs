@@ -843,7 +843,7 @@ pub fn provider_hint(
             Role::Commands => None,
         };
         let logs = crate::runtime::log_folder(&app);
-        column.zip(logs).and_then(|(column, logs)| {
+        column.and_then(|column| {
             std::fs::read_to_string(logs.timing())
                 .ok()
                 .and_then(|text| hyperme_platform::timing::own_median(&text, column, &provider, 50))

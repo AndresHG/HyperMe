@@ -25,7 +25,6 @@ use hyperme_platform::card_keys::{CardKeys, CardSlot};
 use crate::global_keys::{self, CardTap};
 use crate::install::LogFolder;
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
-use hyperme_platform::hotkey::macos::HotkeyListener;
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
@@ -62,11 +61,11 @@ struct Shared {
     /// The bead at rest instead of nothing (U-13, brought forward by the owner).
     show_while_idle: bool,
     /// Hotkey listening must live as long as the app.
-    _hotkey: Option<HotkeyListener>,
+    _hotkey: Option<global_keys::Listener>,
     /// The optional command key's listener (spec 27, R-26).
-    _command_hotkey: Option<HotkeyListener>,
+    _command_hotkey: Option<global_keys::Listener>,
     /// The quick-sheet shortcut's listener (spec 391, R-6).
-    _sheet_hotkey: Option<HotkeyListener>,
+    _sheet_hotkey: Option<global_keys::Listener>,
     /// Replaces the providers the next dictation uses (specs/96-provider-settings, R-8).
     providers: Option<watch::Sender<Arc<Providers<any::Speech, any::Cleanup>>>>,
     /// The timing log, whose provider and model names follow a switch.
@@ -196,7 +195,7 @@ pub fn flush_exports() {
 /// copy's own folder, #843), with information and above echoed to standard error.
 fn warnings_layer(app: &AppHandle) -> WarningsLayer {
     let home = app.path().home_dir().ok();
-    let file = warnings_file(log_folder(app).as_ref(), data_dir(app));
+    let file = warnings_file(&log_folder(app));
     WarningsLayer::new(
         Arc::new(file),
         home.map(|h| h.to_string_lossy().into_owned()),
@@ -204,30 +203,22 @@ fn warnings_layer(app: &AppHandle) -> WarningsLayer {
     .echo(Arc::new(Stderr))
 }
 
-/// The file the warnings layer writes: `warnings.log` in `logs` ([`warnings_path_for`]).
-pub(crate) fn warnings_file(logs: Option<&LogFolder>, data: PathBuf) -> RotatingFile {
-    RotatingFile::new(warnings_path_for(logs, data), log_file::LIMIT)
+/// The file the warnings layer writes: `warnings.log` in `logs`.
+pub(crate) fn warnings_file(logs: &LogFolder) -> RotatingFile {
+    RotatingFile::new(logs.warnings(), log_file::LIMIT)
 }
 
 /// The log folder `main` made at start (`install::Logs`): every log writer and reader takes it
 /// from here, so none makes a log path of its own (#843).
-pub fn log_folder<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<LogFolder> {
+pub fn log_folder<R: tauri::Runtime>(app: &AppHandle<R>) -> LogFolder {
     app.state::<crate::install::Logs>().0.clone()
 }
 
-/// `warnings.log` in this process's log folder ([`warnings_path_for`]): the warnings layer
-/// writes it; Diagnostics and Report a problem read it.
+/// `warnings.log` in this process's log folder (`~/Library/Logs/HyperMe`, or a test copy's
+/// `~/Library/Logs/HyperMe Dev`, #843): the warnings layer writes it; Diagnostics and Report a
+/// problem read it.
 pub fn warnings_path<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
-    warnings_path_for(log_folder(app).as_ref(), data_dir(app))
-}
-
-/// `warnings.log` in `logs` (`~/Library/Logs/HyperMe`, or a test copy's
-/// `~/Library/Logs/HyperMe Dev`, #843), or in `data`'s `logs` without a home folder.
-fn warnings_path_for(logs: Option<&LogFolder>, data: PathBuf) -> PathBuf {
-    logs.map_or_else(
-        || data.join("logs").join("warnings.log"),
-        LogFolder::warnings,
-    )
+    log_folder(app).warnings()
 }
 
 /// The trace store, when it opened (spec 182).
@@ -269,10 +260,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
     let history = Arc::new(Mutex::new(HistoryInner::default()));
     // Spec 182: every dictation's spans go to the trace layer; its timing sink writes the timing
     // log (R-30) while timing is on. Nothing here leaves the Mac.
-    let timing = Arc::new(Mutex::new(timing_log(
-        log_folder(app).as_ref(),
-        &Config::default(),
-    )));
+    let timing = Arc::new(Mutex::new(timing_log(&log_folder(app), &Config::default())));
     let timing_on = Arc::new(AtomicBool::new(false));
     let mut sinks: Vec<Arc<dyn TraceSink>> = vec![
         Arc::new(TimingSink::new(
@@ -441,8 +429,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
             shared.traces.clone(),
         )
     };
-    *timing.lock().unwrap_or_else(PoisonError::into_inner) =
-        timing_log(log_folder(app).as_ref(), &config);
+    *timing.lock().unwrap_or_else(PoisonError::into_inner) = timing_log(&log_folder(app), &config);
     timing_on.store(config.timing.log, Ordering::Relaxed);
     if let Some(store) = traces {
         store.set_labels(labels(&config));
@@ -579,7 +566,7 @@ fn command_key_listener(
     permit: &global_keys::Permit,
     config: &Config,
     events: &mpsc::Sender<Event>,
-) -> Option<HotkeyListener> {
+) -> Option<global_keys::Listener> {
     let key = config.dictation.command_hotkey.as_ref()?;
     let (tx, mut rx) = mpsc::channel(64);
     let listener = match global_keys::listen(permit, key, tx) {
@@ -611,7 +598,7 @@ fn sheet_shortcut_listener(
     permit: &global_keys::Permit,
     app: &AppHandle,
     config: &Config,
-) -> Option<HotkeyListener> {
+) -> Option<global_keys::Listener> {
     if let Some(what) = config.dictation.sheet_shortcut_clash() {
         tracing::warn!("quick-sheet shortcut not listened to: it overlaps the {what}");
         return None;
@@ -818,8 +805,7 @@ pub fn reload_providers(app: &AppHandle) -> Result<(), String> {
             shared.traces.clone(),
         )
     };
-    *timing.lock().unwrap_or_else(PoisonError::into_inner) =
-        timing_log(log_folder(app).as_ref(), &config);
+    *timing.lock().unwrap_or_else(PoisonError::into_inner) = timing_log(&log_folder(app), &config);
     timing_on.store(config.timing.log, Ordering::Relaxed);
     if let Some(store) = traces {
         store.set_labels(labels(&config));
@@ -867,11 +853,10 @@ fn labels(config: &Config) -> Labels {
 }
 
 /// The timing log (R-30), `timing.tsv` in `logs` (a test copy's under `HyperMe Dev`, #843),
-/// labelled with the config's providers and models. Written only while timing is on in Settings;
-/// without a home folder there is no log folder, and the empty path is never opened.
-pub(crate) fn timing_log(logs: Option<&LogFolder>, config: &Config) -> FileTimingLog {
+/// labelled with the config's providers and models. Written only while timing is on in Settings.
+pub(crate) fn timing_log(logs: &LogFolder, config: &Config) -> FileTimingLog {
     FileTimingLog::new(
-        logs.map(LogFolder::timing).unwrap_or_default(),
+        logs.timing(),
         Names {
             speech_provider: config.speech.provider.clone(),
             speech_model: config.speech.model.clone(),
@@ -4399,9 +4384,8 @@ mod tests {
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
     }
 
-    /// #843 AC-1, the readers: Diagnostics and Report a problem read the warnings log, and
-    /// Settings the timing log, in the log folder `main` made and the app manages; without a
-    /// home folder the warnings log stays in the data folder's `logs`.
+    /// #843 AC-1, the readers: Diagnostics and Report a problem read the warnings log in the
+    /// log folder `main` made and the app manages.
     #[test]
     fn the_log_readers_take_the_one_log_folder() {
         use crate::install::{Kind, Logs, forced};
@@ -4413,27 +4397,18 @@ mod tests {
             (Kind::Installed, "HyperMe"),
         ] {
             let _forced = forced::kind(kind);
-            let logs = LogFolder::of_this_process().expect("a home folder");
+            let logs = LogFolder::of_this_process();
             let app = tauri::test::mock_builder()
-                .manage(Logs(Some(logs.clone())))
+                .manage(Logs(logs.clone()))
                 .build(tauri::test::mock_context(tauri::test::noop_assets()))
                 .unwrap();
-            assert_eq!(log_folder(app.handle()), Some(logs), "{kind:?}");
+            assert_eq!(log_folder(app.handle()), logs, "{kind:?}");
             assert_eq!(
                 warnings_path(app.handle()),
                 home.join("Library/Logs").join(folder).join("warnings.log"),
                 "{kind:?}"
             );
         }
-        let app = tauri::test::mock_builder()
-            .manage(Logs(None))
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-        assert_eq!(log_folder(app.handle()), None);
-        assert_eq!(
-            warnings_path(app.handle()),
-            data_dir(app.handle()).join("logs/warnings.log")
-        );
     }
 
     /// #843 AC-1, AC-6: from a home with no folders, the warnings file and the timing log, given
@@ -4452,14 +4427,12 @@ mod tests {
             let _forced = forced::kind(kind);
             let home = Home::new("warnings");
             let _home = forced::home(home.path());
-            let logs = LogFolder::of_this_process().expect("a home folder");
-            warnings_file(Some(&logs), home.path().join("data")).write_line("a warning");
+            warnings_file(&LogFolder::of_this_process()).write_line("a warning");
             assert_eq!(home.created(), one_log(folder, "warnings.log"), "{kind:?}");
 
             let home = Home::new("timing");
             let _home = forced::home(home.path());
-            let logs = LogFolder::of_this_process().expect("a home folder");
-            timing_log(Some(&logs), &Config::default())
+            timing_log(&LogFolder::of_this_process(), &Config::default())
                 .record(&crate::install::scratch_home::timing_line());
             assert_eq!(home.created(), one_log(folder, "timing.tsv"), "{kind:?}");
         }

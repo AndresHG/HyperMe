@@ -165,10 +165,12 @@ impl LogFolder {
         }
     }
 
-    /// This process's log folder, under [`home`], by its verdict; none without a home folder.
-    /// Called once, by `main`.
-    pub fn of_this_process() -> Option<LogFolder> {
-        home().map(|home| LogFolder::in_home(&home, running_test_copy()))
+    /// This process's log folder, under [`home`] (the system's temporary folder in the case,
+    /// never seen on a Mac, of a process with no home folder), by its verdict. Always one, so no
+    /// log writer can be handed "none". Called once, by `main`.
+    pub fn of_this_process() -> LogFolder {
+        let home = home().unwrap_or_else(std::env::temp_dir);
+        LogFolder::in_home(&home, running_test_copy())
     }
 
     /// The home folder it is under (macOS's own crash reports are read from there).
@@ -198,9 +200,9 @@ impl LogFolder {
 }
 
 /// The log folder `main` made at start, as the app's managed state: read by every log writer and
-/// reader (`runtime::log_folder`). `None` without a home folder.
+/// reader (`runtime::log_folder`).
 #[cfg(target_os = "macos")]
-pub struct Logs(pub Option<LogFolder>);
+pub struct Logs(pub LogFolder);
 
 /// The variable every script that launches a copy sets (#820): an installed copy started with it
 /// refuses to start, so a test script that reaches the installed binary by any path (a launcher
@@ -857,7 +859,7 @@ mod tests {
             (Kind::Installed, "HyperMe"),
         ] {
             let _forced = forced::kind(kind);
-            let logs = LogFolder::of_this_process().expect("a home folder");
+            let logs = LogFolder::of_this_process();
             let dir = home.join("Library/Logs").join(folder);
             assert_eq!(logs.dir(), dir, "{kind:?}");
             assert_eq!(logs.home(), home, "{kind:?}");
@@ -878,7 +880,7 @@ mod tests {
             if name == "install.rs" {
                 continue;
             }
-            for word in ["\"Logs\"", "Library/Logs", "log_folder_name", "LogFolder {"] {
+            for word in ["\"Logs\"", "Library/Logs", "log_folder_name"] {
                 assert!(!code.contains(word), "{name} names `{word}`");
             }
             let made = code.matches("LogFolder::of_this_process").count();

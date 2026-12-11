@@ -12,6 +12,21 @@ use hyperme_core::config::{Hotkey, Modifier};
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
 
+/// Proof that this process may listen to keys pressed in other apps (T-1 AC-3 of the test-system
+/// list): [`macos::HotkeyListener::start`] takes one, and its field is private, so only
+/// [`ListenPermit::check`] makes it. A test copy of the app started without its keys switch gets
+/// none, so no listener of its can take a press meant for the installed app.
+#[derive(Debug)]
+pub struct ListenPermit(());
+
+impl ListenPermit {
+    /// The installed app always listens; any other copy only with its keys switch set to `1`
+    /// (`switch`, its value in the environment).
+    pub fn check(installed: bool, switch: Option<&std::ffi::OsStr>) -> Option<ListenPermit> {
+        (installed || switch == Some(std::ffi::OsStr::new("1"))).then_some(ListenPermit(()))
+    }
+}
+
 /// Virtual key codes used by the matcher.
 pub mod keycode {
     pub const ESCAPE: u16 = 0x35;

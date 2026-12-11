@@ -130,18 +130,30 @@ fn shell_scripts(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The command lines of `text` that mention the keys switch at all, however they set or pass
+/// it (T-1 AC-3).
+fn keys_lines(text: &str) -> Vec<&str> {
+    commands(text)
+        .filter(|line| line.contains(DEV_KEYS_SWITCH))
+        .collect()
+}
+
+/// The scripts that may mention the keys switch, each with why and the check it is held to:
+/// `scripts/hands-on.sh` (T-4) starts the dev app from embedded Python with the switch for its
+/// keyed steps, and refuses to while the installed app runs (`test-hands-on.sh` holds that);
+/// every line of it that mentions the switch also passes the app's own variable.
+/// `scripts/test-hands-on.sh` is its test, and launches nothing.
+const KEYS_EXCEPTIONS: [&str; 2] = ["scripts/hands-on.sh", "scripts/test-hands-on.sh"];
+
 /// Whether a script's text launches a copy (`Some`), and if so whether it requires a test copy:
 /// the export before its first launch, and `--env` on every `open` that starts the app; and
-/// whether it keeps the copy deaf to the keys: no launching line, and no export, carries the keys
-/// switch (T-1 AC-3).
+/// whether it keeps the copy deaf to the keys: no command line mentions the keys switch at all
+/// (T-1 AC-3).
 fn launch_check(text: &str) -> Option<Result<(), String>> {
     let lines: Vec<&str> = commands(text).collect();
     let first = lines.iter().position(|line| launches(line))?;
-    if let Some(line) = lines.iter().find(|line| {
-        line.contains(DEV_KEYS_SWITCH)
-            && (launches(line) || line.starts_with(&format!("export {DEV_KEYS_SWITCH}")))
-    }) {
-        return Some(Err(format!("passes `{DEV_KEYS_SWITCH}`: {line}")));
+    if let Some(line) = keys_lines(text).first() {
+        return Some(Err(format!("mentions `{DEV_KEYS_SWITCH}`: {line}")));
     }
     let exported = lines.iter().position(|line| *line == export());
     if !exported.is_some_and(|at| at < first) {
@@ -181,8 +193,15 @@ fn the_check_needs_the_export_first_and_on_every_open() {
         let script = format!("{}\n{keys}\n", export());
         assert!(matches!(launch_check(&script), Some(Err(_))), "{keys}");
     }
-    let exported = format!("{}\nexport {DEV_KEYS_SWITCH}=1\n\"$app\" &\n", export());
-    assert!(matches!(launch_check(&exported), Some(Err(_))));
+    for set in [
+        format!("export {DEV_KEYS_SWITCH}=1"),
+        format!("export HYPERME_NO_WALKTHROUGH=1 {DEV_KEYS_SWITCH}=1"),
+        format!("{DEV_KEYS_SWITCH}=1; export {DEV_KEYS_SWITCH}"),
+        format!("keys=\"--env {DEV_KEYS_SWITCH}=1\""),
+    ] {
+        let script = format!("{}\n{set}\n\"$app\" &\n", export());
+        assert!(matches!(launch_check(&script), Some(Err(_))), "{set}");
+    }
     let shown = format!(
         "{}\n\"$app\" &\necho \"open --env {DEV_KEYS_SWITCH}=1\"\n",
         export()
@@ -192,8 +211,8 @@ fn the_check_needs_the_export_first_and_on_every_open() {
 }
 
 /// AC-4, the costly case: every script that launches a copy exports the app's own variable
-/// before its first launch, and every `open` that starts one passes it; AC-3: none hands a copy
-/// the keys switch. The scripts known to
+/// before its first launch, and every `open` that starts one passes it; AC-3: no script mentions
+/// the keys switch, but the named exceptions, each held to its own check. The scripts known to
 /// launch one are found by the rule, so a rule that finds nothing cannot pass.
 #[test]
 fn every_launching_script_requires_a_test_copy() {
@@ -202,17 +221,36 @@ fn every_launching_script_requires_a_test_copy() {
     shell_scripts(&root.join("scripts"), &mut scripts);
     shell_scripts(&root.join("rig"), &mut scripts);
     let mut launching = Vec::new();
+    let mut all = Vec::new();
     for path in scripts {
         let text = std::fs::read_to_string(&path).unwrap();
+        let name = path.strip_prefix(&root).unwrap().display().to_string();
+        all.push((name.clone(), text.clone()));
         let Some(check) = launch_check(&text) else {
             continue;
         };
-        let name = path.strip_prefix(&root).unwrap().display().to_string();
         if let Err(why) = check {
             panic!("{name} launches a copy: {why}");
         }
         launching.push(name);
     }
+    for (name, text) in &all {
+        let keys = keys_lines(text);
+        if keys.is_empty() {
+            continue;
+        }
+        assert!(
+            KEYS_EXCEPTIONS.contains(&name.as_str()),
+            "{name} mentions {DEV_KEYS_SWITCH}: {keys:?}"
+        );
+    }
+    let read = |name: &str| &all.iter().find(|(n, _)| n == name).unwrap().1;
+    let hands_on = keys_lines(read("scripts/hands-on.sh"));
+    assert!(!hands_on.is_empty());
+    for line in hands_on {
+        assert!(line.contains(&format!("{REQUIRE_TEST_COPY}=1")), "{line}");
+    }
+    assert_eq!(launch_check(read("scripts/test-hands-on.sh")), None);
     for known in [
         "scripts/measure-idle.sh",
         "scripts/keydown-turns.sh",

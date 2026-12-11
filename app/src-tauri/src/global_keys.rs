@@ -1,65 +1,66 @@
 //! The one way this app listens to keys pressed in other apps (#841 AC-7, card #842, #845, T-1
 //! AC-3): the dictation key, the command key and the quick-sheet shortcut start only through
 //! [`listen`], and a card's Enter and Esc are held only through [`CardTap`]. Both need a
-//! [`Permit`], which only [`Permit::check`] makes, so a test copy started without
-//! `HYPERME_DEV_KEYS=1` has no way to start a listener or hold a key. No other file of the app
-//! names the listener or the tap (`only_this_file_starts_a_listener_or_holds_a_key`).
+//! [`Permit`], which only the platform's `ListenPermit::check` makes, and the platform's listener
+//! starts only with one; the listener's type is private to this file ([`Listener`]). A test copy
+//! started without `HYPERME_DEV_KEYS=1` gets no permit, so it has no way to start a listener or
+//! hold a key. No other file of the app names the listener, the permit's check or the tap
+//! (`only_this_file_starts_a_listener_or_holds_a_key`).
 
 use hyperme_core::config::Hotkey;
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::Error;
 use hyperme_platform::card_keys::{CardKeyTap, Held, KeyGate, Sink, macos::MacCardKeyTap};
+use hyperme_platform::hotkey::ListenPermit;
 use hyperme_platform::hotkey::macos::HotkeyListener;
 use tokio::sync::mpsc;
 
-use crate::install::Kind;
+use crate::install::{DEV_KEYS_SWITCH, Kind};
 
-use crate::install::DEV_KEYS_SWITCH;
+/// Proof that this process may listen to keys pressed in other apps.
+pub type Permit = ListenPermit;
 
-/// Proof that this process may listen to keys pressed in other apps. Its field is private, so it
-/// is made only by [`Permit::check`].
-#[derive(Debug)]
-pub struct Permit(());
+/// The permit of a copy of `kind`, with [`DEV_KEYS_SWITCH`] set to `switch`. A test copy, the dev
+/// app (`HyperMe Dev.app`) and a build from `target/` alike, gets none unless started with
+/// `HYPERME_DEV_KEYS=1`, so a press meant for the installed app never records, pastes or confirms
+/// in a test copy (#841 AC-7, default of card #842; T-1: on 10 December 2026 a build a measuring
+/// script started recorded the owner's dictations). The installed app always gets one.
+fn permit_for(kind: Kind, switch: Option<&std::ffi::OsStr>) -> Option<Permit> {
+    ListenPermit::check(kind == Kind::Installed, switch)
+}
 
-impl Permit {
-    /// The permit of a copy of `kind`, with [`DEV_KEYS_SWITCH`] set to `switch`. A test copy, the
-    /// dev app (`HyperMe Dev.app`) and a build from `target/` alike, gets none unless started
-    /// with `HYPERME_DEV_KEYS=1`, so a press meant for the installed app never records, pastes or
-    /// confirms in a test copy (#841 AC-7, default of card #842; T-1: on 10 December 2026 a build
-    /// a measuring script started recorded the owner's dictations). The installed app always
-    /// gets one.
-    fn check(kind: Kind, switch: Option<&std::ffi::OsStr>) -> Option<Permit> {
-        (kind == Kind::Installed || switch == Some(std::ffi::OsStr::new("1"))).then_some(Permit(()))
-    }
-
-    /// This process's permit: [`Permit::check`] for its kind and its environment.
-    pub fn now() -> Option<Permit> {
-        Permit::check(
-            crate::install::running_kind(),
-            std::env::var_os(DEV_KEYS_SWITCH).as_deref(),
-        )
-    }
+/// This process's permit: [`permit_for`] its kind and its environment.
+fn permit_now() -> Option<Permit> {
+    permit_for(
+        crate::install::running_kind(),
+        std::env::var_os(DEV_KEYS_SWITCH).as_deref(),
+    )
 }
 
 /// Whether this process listens to the global keys. The walkthrough's Try it step asks it too
 /// (#849 AC-1).
 pub fn listens_now() -> bool {
-    Permit::now().is_some()
+    permit_now().is_some()
 }
+
+/// A listener of keys pressed in other apps, kept for the life of the app. Only [`listen`] makes
+/// one, and nothing outside this file can reach the platform's listener inside.
+#[derive(Debug)]
+pub struct Listener(#[allow(dead_code)] HotkeyListener);
 
 /// Starts listening for `key`, sending its presses to `events`: only with a permit.
 pub fn listen(
-    _permit: &Permit,
+    permit: &Permit,
     key: &Hotkey,
     events: mpsc::Sender<Event>,
-) -> Result<HotkeyListener, Error> {
-    HotkeyListener::start(key, events)
+) -> Result<Listener, Error> {
+    HotkeyListener::start(permit, key, events).map(Listener)
 }
 
 /// The global key listeners `start` makes with this process's permit, or none, without calling
 /// it, where this process has no permit.
 pub fn listeners<L>(start: impl FnOnce(&Permit) -> Result<L, String>) -> Result<Option<L>, String> {
-    match Permit::now() {
+    match permit_now() {
         Some(permit) => start(&permit).map(Some),
         None => {
             tracing::info!(
@@ -78,7 +79,7 @@ pub struct KeysSwitch<T>(T);
 
 impl<T: CardKeyTap> CardKeyTap for KeysSwitch<T> {
     fn hold(&self, gate: KeyGate, sink: Sink) -> Result<Box<dyn Held>, String> {
-        match Permit::now() {
+        match permit_now() {
             Some(_) => self.0.hold(gate, sink),
             None => Err(format!(
                 "a test copy holds no card keys; start it with {DEV_KEYS_SWITCH}=1"
@@ -108,17 +109,14 @@ mod tests {
     fn only_the_switch_lets_a_test_copy_listen_to_the_keys() {
         use std::ffi::OsStr;
         for switch in [None, Some(OsStr::new("1")), Some(OsStr::new("0"))] {
-            assert!(
-                Permit::check(Kind::Installed, switch).is_some(),
-                "{switch:?}"
-            );
+            assert!(permit_for(Kind::Installed, switch).is_some(), "{switch:?}");
         }
         for kind in [Kind::DevApp, Kind::TestCopy] {
             for off in [None, Some(OsStr::new("0")), Some(OsStr::new(""))] {
-                assert!(Permit::check(kind, off).is_none(), "{kind:?} {off:?}");
+                assert!(permit_for(kind, off).is_none(), "{kind:?} {off:?}");
             }
             assert!(
-                Permit::check(kind, Some(OsStr::new("1"))).is_some(),
+                permit_for(kind, Some(OsStr::new("1"))).is_some(),
                 "{kind:?}"
             );
         }
@@ -178,10 +176,10 @@ mod tests {
         assert_eq!(tap.0.0.load(Ordering::Relaxed), 1);
     }
 
-    /// T-1 AC-3, the costly case of 10 December 2026: no other file of the app starts a key
-    /// listener or makes the card-key tap, so every listener and every held key goes through a
-    /// [`Permit`]: `wire` cannot start the dictation key, the command key or the sheet shortcut
-    /// past the check.
+    /// T-1 AC-3, the costly case of 10 December 2026, a second net: the platform's listener
+    /// already starts only with a permit, and no other file of the app names the listener, the
+    /// permit's check or the card-key tap, so `wire` cannot start the dictation key, the command
+    /// key or the sheet shortcut past the check.
     #[test]
     fn only_this_file_starts_a_listener_or_holds_a_key() {
         let files = crate::install::scratch_home::app_sources();
@@ -189,12 +187,12 @@ mod tests {
             if name == "global_keys.rs" {
                 continue;
             }
-            for word in ["HotkeyListener::start", "MacCardKeyTap"] {
+            for word in ["HotkeyListener", "ListenPermit", "MacCardKeyTap"] {
                 assert!(!code.contains(word), "{name} names `{word}`");
             }
         }
         let (_, here) = files.iter().find(|(n, _)| n == "global_keys.rs").unwrap();
         assert_eq!(here.matches("HotkeyListener::start(").count(), 1);
-        assert_eq!(here.matches("Permit(())").count(), 2, "the type and check");
+        assert_eq!(here.matches("ListenPermit::check(").count(), 1);
     }
 }

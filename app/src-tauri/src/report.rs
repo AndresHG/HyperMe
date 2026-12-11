@@ -104,17 +104,15 @@ pub fn report_build(
     let warnings = log_file::last_lines(&runtime::warnings_path(&app), report::WARNINGS);
     let home = home();
     // This process's own crash files: a test copy's, under `HyperMe Dev` (#843).
-    let files = runtime::log_folder(&app).map(|logs| crate::crash_files(&logs));
+    let files = crate::crash_files(&runtime::log_folder(&app));
     let pairs = |texts: Vec<hyperme_platform::crash::CrashText>| {
         texts
             .into_iter()
             .map(|c| (c.name, c.text))
             .collect::<Vec<_>>()
     };
-    let crashes = files.as_ref().map_or_else(Vec::new, |f| pairs(f.crashes()));
-    let system_reports = files
-        .as_ref()
-        .map_or_else(Vec::new, |f| pairs(f.system_reports()));
+    let crashes = pairs(files.crashes());
+    let system_reports = pairs(files.system_reports());
     let has_reports = !system_reports.is_empty();
     let reports = if include_reports {
         system_reports
