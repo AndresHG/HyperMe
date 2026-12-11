@@ -56,6 +56,16 @@ If a thread is not sure which class a question is, it is blocking.
 3. The card is closed. A default-and-veto card is closed once he has seen it in a round.
 4. A veto reopens the work as a new issue that links the card.
 
+## Cards opened on 11 December 2026
+
+- Blocking: [#922](https://github.com/AndresHG/hyperme/issues/922), [#923](https://github.com/AndresHG/hyperme/issues/923), [#924](https://github.com/AndresHG/hyperme/issues/924) (what Hyper does with a request no
+  ready-made command fits).
+- Default and veto: [#926](https://github.com/AndresHG/hyperme/issues/926), [#927](https://github.com/AndresHG/hyperme/issues/927); [#944](https://github.com/AndresHG/hyperme/issues/944) and [#945](https://github.com/AndresHG/hyperme/issues/945), default
+  accept (two approved images of the look check).
+- Noted beside them, not a card: [#943](https://github.com/AndresHG/hyperme/issues/943), the blue controls. On the owner's Mac the real
+  app draws the selected radio in the accent colour, as the coordinator saw on 11 December 2026
+  in the test copy's Settings → Language model; the approved images hold system blue.
+
 ## What is not a card
 
 - Routine steps: pushing, opening a pull request, rebasing, removing a worktree.
