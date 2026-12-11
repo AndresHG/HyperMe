@@ -280,9 +280,14 @@ A copy of a release bundle (`ditto`, `cp -R`) keeps the release's `hyperme://` d
 its first launch registers it with Launch Services, which may then send his links to the copy
 ([#835](https://github.com/AndresHG/hyperme/issues/835)). So a script that copies a bundle for a
 test runs `strip_url_scheme` (`scripts/signing.sh`) on the copy before its first launch: it
-removes `CFBundleURLTypes`, refuses a copy it cannot write, and signs the copy again ad hoc;
+removes `CFBundleURLTypes`, refuses a copy it cannot write, and signs the copy again ad hoc. It
+changes only a test copy, by `sign_test_binary`'s rules for a place: under the repository's
+`target/` or `$TMPDIR`, inside no other bundle, and never in an Applications folder (whatever the
+identifier), so it cannot touch the installed app;
 `launch_scripts_tests.rs` holds every script under `scripts/` and `rig/` to calling it before its
-first launch, `release-macos.sh`'s copy into its disk image (the release itself) the one exception.
+first launch and naming where the copy went, `release-macos.sh`'s copy into its disk image (the
+release itself) the one exception. The rule is a second net: a copy whose source is a variable not
+named `app`, `bundle`, `copy`, `release` or `src` is not seen.
 A copy made by hand takes the same step before its first `open`:
 `. scripts/signing.sh; strip_url_scheme <copy>`.
 `bundle-macos.sh` refuses a `--dest` under a folder it cannot open with exit 2, and its walk over

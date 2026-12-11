@@ -267,7 +267,7 @@ fn every_launching_script_requires_a_test_copy() {
     }
 }
 
-/// The commands of `line`, split at `&&`, `||`, `;`, `|` and `$(`, each without a leading
+/// The commands of `line`, split at `&&`, `||`, `;`, `|`, `$(` and backticks, each without a leading
 /// `sudo`, `command`, `exec`, `then`, `do`, `(` or folder before its first word.
 fn simple_commands(line: &str) -> Vec<Vec<&str>> {
     line.split("&&")
@@ -275,8 +275,9 @@ fn simple_commands(line: &str) -> Vec<Vec<&str>> {
         .flat_map(|p| p.split(';'))
         .flat_map(|p| p.split('|'))
         .flat_map(|p| p.split("$("))
+        .flat_map(|p| p.split('`'))
         .map(|part| {
-            let mut words: Vec<&str> = part.split_whitespace().collect();
+            let mut words = shell_words(part);
             while words.first().is_some_and(|w| {
                 matches!(
                     *w,
@@ -294,8 +295,50 @@ fn simple_commands(line: &str) -> Vec<Vec<&str>> {
         .collect()
 }
 
+/// The words of `part`, split at spaces outside quotes; quotes stay on their words.
+fn shell_words(part: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut start = None;
+    let mut quote = None;
+    for (i, c) in part.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                start.get_or_insert(i);
+            }
+            (Some(q), _) if c == q => quote = None,
+            (None, c) if c.is_whitespace() => {
+                if let Some(s) = start.take() {
+                    words.push(&part[s..i]);
+                }
+            }
+            _ => {
+                start.get_or_insert(i);
+            }
+        }
+    }
+    if let Some(s) = start {
+        words.push(&part[s..]);
+    }
+    words
+}
+
+/// Where the bundle copy in `line` goes: its last word, without quotes, a trailing `/` or `/.`;
+/// `None` when `line` copies no bundle.
+fn bundle_copy_to(line: &str) -> Option<String> {
+    if !copies_a_bundle(line) {
+        return None;
+    }
+    let words = simple_commands(line)
+        .into_iter()
+        .find(|words| copies_a_bundle(&words.join(" ")))?;
+    let last = words.last()?.trim_matches(['"', '\'']);
+    Some(last.trim_end_matches("/.").trim_end_matches('/').to_owned())
+}
+
 /// Whether the command `line` copies an app bundle: `ditto` (not an archive), `rsync`, or `cp`
-/// with a folder flag, naming a `.app` or a variable that may hold one.
+/// with a folder flag, naming a `.app` or a variable that may hold one. A second net: a copy
+/// whose source is a variable of another name is not seen.
 fn copies_a_bundle(line: &str) -> bool {
     let lower = line.to_lowercase();
     let names_bundle = lower.contains(".app")
@@ -335,18 +378,19 @@ const COPY_EXCEPTIONS: [(&str, &str); 1] =
     [("scripts/release-macos.sh", r#"cp -R "$app" "$stage/dmg/""#)];
 
 /// The bundle copies of `text`, a script, that are not followed by a `strip_url_scheme` line
-/// before the next launch of the app or the end of the script (T-1 AC-8).
+/// naming where the copy went, before the next launch of the app or the end of the script
+/// (T-1 AC-8).
 fn unstripped_copies(text: &str) -> Vec<&str> {
     let lines: Vec<&str> = commands(text).collect();
     let mut out = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        if !copies_a_bundle(line) {
+        let Some(to) = bundle_copy_to(line) else {
             continue;
-        }
+        };
         let stripped = lines[i + 1..]
             .iter()
             .take_while(|l| !launches(l))
-            .any(|l| l.contains("strip_url_scheme "));
+            .any(|l| l.contains("strip_url_scheme ") && l.contains(to.as_str()));
         if !stripped {
             out.push(*line);
         }
@@ -364,12 +408,13 @@ fn the_copy_rule_tells_a_bundle_copy_from_others() {
     for copy in [
         r#"ditto "$release/HyperMe.app" "$work/HyperMe.app""#,
         r#"cp -R "$app" "$work/""#,
-        r#"cp -a "${bundle}" "$tmp/x""#,
-        r#"cp -pR "$src" "$tmp/HyperMe Dev.app""#,
+        r#"cp -a "${bundle}" "$work""#,
+        r#"cp -pR "$src" "$work/HyperMe.app""#,
         r#"mkdir -p "$work" && cp -R "$app" "$work""#,
         r#"if /usr/bin/ditto "$app" "$work/HyperMe.app"; then"#,
-        r#"sudo ditto --rsrc "$app" "$work/x""#,
+        r#"sudo ditto --rsrc "$app" "$work/""#,
         r#"rsync -a "$app" "$work/""#,
+        r#"x=`ditto "$app" "$work/HyperMe.app"`"#,
     ] {
         assert!(copies_a_bundle(copy), "{copy}");
         assert_eq!(unstripped_copies(copy), [copy]);
@@ -383,6 +428,8 @@ fn the_copy_rule_tells_a_bundle_copy_from_others() {
         );
         let twice = format!("{copy}\n{strip}\n{copy}");
         assert_eq!(unstripped_copies(&twice), [copy], "a second copy");
+        let other = format!("{copy}\nstrip_url_scheme \"$elsewhere/HyperMe.app\"\n{launch}");
+        assert_eq!(unstripped_copies(&other), [copy], "a strip of another path");
     }
     for other in [
         r#"cp -R "$HOME/Library/Logs/HyperMe Dev" "$ev/logs""#,

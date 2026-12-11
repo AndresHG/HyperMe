@@ -482,6 +482,7 @@ fn a_dest_under_a_folder_it_cannot_open_is_refused_without_hanging() {
         eprintln!("skipped: a mode-000 folder does not stop root");
         return;
     }
+    remove_stale_locked();
     let home = Scratch::new("locked");
     let locked = home.0.join("locked");
     std::fs::create_dir(&locked).unwrap();
@@ -516,6 +517,30 @@ fn a_dest_under_a_folder_it_cannot_open_is_refused_without_hanging() {
     let left: Vec<_> = std::fs::read_dir(&home.0).unwrap().flatten().collect();
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(std::fs::read_dir(&locked).unwrap().count(), 0);
+}
+
+/// Removes this test's scratch folders older than ten minutes: a run killed before its guard
+/// ran (a timeout, a stopped `cargo test`) leaves its mode-000 folder; it is opened, then removed.
+#[cfg(unix)]
+fn remove_stale_locked() {
+    let ten_minutes = std::time::Duration::from_secs(600);
+    for entry in std::fs::read_dir(std::env::temp_dir()).unwrap().flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("hyperme-841-locked-") {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > ten_minutes));
+        if old {
+            let locked = entry.path().join("locked");
+            if locked.exists() {
+                set_mode(&locked, 0o700);
+            }
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// The text of the shell function `name` in the bundle script, from its first line to its `}`.
@@ -594,13 +619,10 @@ fn a_copy_of_a_release_bundle_loses_its_url_scheme_and_still_verifies() {
     assert!(out.status.success(), "{out:?}");
     let release = release_dir.join("HyperMe.app");
     assert!(plist_has(&release, "CFBundleURLTypes"));
+    // Signed as a release is, with the hardened runtime and the app's entitlements.
+    sign_as_release(&release);
     let copy = home.0.join("copy/HyperMe.app");
-    let status = Command::new("ditto")
-        .arg(&release)
-        .arg(&copy)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    copy_bundle(&release, &copy);
     assert!(plist_has(&copy, "CFBundleURLTypes"), "the copy kept it");
 
     // A copy whose Info.plist it cannot write is refused, never passed as stripped.
@@ -622,6 +644,15 @@ fn a_copy_of_a_release_bundle_loses_its_url_scheme_and_still_verifies() {
         .output()
         .unwrap();
     assert!(verify.status.success(), "{verify:?}");
+    // Ad hoc whatever identity the machine has, and the release's runtime and entitlements kept.
+    let details = signature(&copy);
+    assert!(details.contains("Signature=adhoc"), "{details}");
+    assert!(details.contains("runtime)"), "{details}");
+    assert!(
+        entitlements(&copy).contains("com.apple.security.device.audio-input"),
+        "{}",
+        entitlements(&copy)
+    );
     assert!(
         plist_has(&release, "CFBundleURLTypes"),
         "the release changed"
@@ -635,15 +666,194 @@ fn a_copy_of_a_release_bundle_loses_its_url_scheme_and_still_verifies() {
 /// Runs `strip_url_scheme` from `scripts/signing.sh` on `app`, `HOME` set to `home`.
 #[cfg(target_os = "macos")]
 fn strip(home: &Path, app: &Path) -> Output {
-    Command::new("sh")
+    strip_command(home, app).output().unwrap()
+}
+
+#[cfg(target_os = "macos")]
+fn strip_command(home: &Path, app: &Path) -> Command {
+    let mut command = Command::new("sh");
+    command
         .arg("-c")
         .arg(". scripts/signing.sh && strip_url_scheme \"$1\"")
         .arg("strip")
         .arg(app)
         .current_dir(root())
-        .env("HOME", home)
+        .env("HOME", home);
+    command
+}
+
+/// Signs `app` ad hoc as a release is signed: the hardened runtime and the app's entitlement.
+/// The entitlement is written without the repository file's comment, which `codesign` on this
+/// macOS refuses to parse.
+#[cfg(target_os = "macos")]
+fn sign_as_release(app: &Path) {
+    let file = app.with_extension("entitlements");
+    std::fs::write(
+        &file,
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            "\n<plist version=\"1.0\"><dict><key>com.apple.security.device.audio-input</key>",
+            "<true/></dict></plist>\n"
+        ),
+    )
+    .unwrap();
+    let out = Command::new("codesign")
+        .args([
+            "--force",
+            "--sign",
+            "-",
+            "--options",
+            "runtime",
+            "--entitlements",
+        ])
+        .arg(&file)
+        .arg(app)
         .output()
-        .unwrap()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// Copies the bundle `from` to `to` with `ditto`, as a script would.
+#[cfg(target_os = "macos")]
+fn copy_bundle(from: &Path, to: &Path) {
+    let status = Command::new("ditto").arg(from).arg(to).status().unwrap();
+    assert!(status.success());
+}
+
+/// What `codesign -dv` says of `app`.
+#[cfg(target_os = "macos")]
+fn signature(app: &Path) -> String {
+    let out = Command::new("codesign")
+        .args(["-dvvv"])
+        .arg(app)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The entitlements `app` is signed with.
+#[cfg(target_os = "macos")]
+fn entitlements(app: &Path) -> String {
+    let out = Command::new("codesign")
+        .args(["-d", "--entitlements", "-", "--xml"])
+        .arg(app)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The code hash line of `app`'s signature: it changes whenever the bundle is signed again.
+#[cfg(target_os = "macos")]
+fn cdhash(app: &Path) -> String {
+    signature(app)
+        .lines()
+        .find(|l| l.starts_with("CDHash="))
+        .unwrap_or_else(|| panic!("{}", signature(app)))
+        .to_owned()
+}
+
+/// T-1 AC-8, the verifier of PR 906: `strip_url_scheme` changes only a test copy. It refuses,
+/// with exit 2 and the bundle untouched (still declaring `hyperme://`, the same signature): a
+/// bundle in `~/Applications` (the installed app's place and identifier, with a scratch `HOME`),
+/// reached directly, through `..`, through a link to the folder, or in another case; a link to a
+/// bundle; a bundle outside the repository's `target/` and `$TMPDIR`; and a bundle inside another
+/// bundle. The dev app's identifier changes nothing: in `~/Applications` it is refused too.
+#[cfg(target_os = "macos")]
+#[test]
+fn strip_url_scheme_changes_only_a_test_copy() {
+    let home = Scratch::new("strip-refuse");
+    let h = &home.0;
+    let release_dir = h.join("release");
+    let out = script(
+        h,
+        &[
+            "--register-scheme",
+            "--binary",
+            "/usr/bin/true",
+            "--dest",
+            release_dir.to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let release = release_dir.join("HyperMe.app");
+    let out = script(
+        h,
+        &[
+            "--dev",
+            "--binary",
+            "/usr/bin/true",
+            "--dest",
+            h.join("dev").to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let dev = h.join("dev/HyperMe Dev.app");
+    // A dev bundle that declares the scheme, as a hand-made one could.
+    let plist = dev.join("Contents/Info.plist");
+    let added = Command::new("plutil")
+        .args([
+            "-insert",
+            "CFBundleURLTypes",
+            "-json",
+            r#"[{"CFBundleURLSchemes":["hyperme"]}]"#,
+        ])
+        .arg(&plist)
+        .status()
+        .unwrap();
+    assert!(added.success());
+
+    let installed = h.join("Applications/HyperMe.app");
+    copy_bundle(&release, &installed);
+    let installed_dev = h.join("Applications/HyperMe Dev.app");
+    copy_bundle(&dev, &installed_dev);
+    std::os::unix::fs::symlink(h.join("Applications"), h.join("apps-link")).unwrap();
+    std::os::unix::fs::symlink(h.join("copy-a/HyperMe.app"), h.join("bundle-link")).unwrap();
+    copy_bundle(&release, &h.join("copy-a/HyperMe.app"));
+    copy_bundle(&release, &h.join("elsewhere/HyperMe.app"));
+    copy_bundle(
+        &release,
+        &h.join("Outer.app/Contents/Resources/HyperMe.app"),
+    );
+    std::fs::write(h.join("Outer.app/Contents/Info.plist"), "<plist/>").unwrap();
+    // $TMPDIR for the "outside" case: a folder of the scratch home that holds none of the others.
+    let tmp = h.join("tmp");
+    std::fs::create_dir(&tmp).unwrap();
+
+    let cases: Vec<(PathBuf, Option<&Path>, &str)> = vec![
+        (installed.clone(), None, "Applications"),
+        (
+            h.join("Applications/../Applications/HyperMe.app"),
+            None,
+            "Applications",
+        ),
+        (h.join("apps-link/HyperMe.app"), None, "Applications"),
+        (h.join("APPLICATIONS/HyperMe.app"), None, "Applications"),
+        (installed_dev.clone(), None, "Applications"),
+        (h.join("bundle-link"), None, "not an app bundle"),
+        (h.join("elsewhere/HyperMe.app"), Some(&tmp), "outside"),
+        (
+            h.join("Outer.app/Contents/Resources/HyperMe.app"),
+            None,
+            "inside an app bundle",
+        ),
+    ];
+    for (app, tmpdir, why) in cases {
+        let real = std::fs::canonicalize(&app).unwrap_or_else(|_| app.clone());
+        let before = cdhash(&real);
+        let mut command = strip_command(h, &app);
+        if let Some(tmpdir) = tmpdir {
+            command.env("TMPDIR", tmpdir);
+        }
+        let out = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{app:?}: {stderr}");
+        assert!(stderr.contains(why), "{app:?}: {stderr}");
+        assert!(plist_has(&real, "CFBundleURLTypes"), "{app:?} was stripped");
+        assert_eq!(cdhash(&real), before, "{app:?} was signed again");
+    }
+    // The same copy in a test place is changed: the refusals above are by place, not by bundle.
+    let out = strip(h, &h.join("copy-a/HyperMe.app"));
+    assert!(out.status.success(), "{out:?}");
 }
 
 #[cfg(unix)]
