@@ -39,7 +39,7 @@ own accounts or cost money on his yes (O-42 to O-44, P-1 to P-3).
 | # | Group | Where | Steps | Candidates to cut |
 | --- | --- | --- | --- | --- |
 | 1 | First run of "HyperMe Dev" | the dev copy's walkthrough, System Settings | 9 | 9 (done on 11 December) |
-| 2 | Connectors in the dev copy's Settings | Home → Settings → Connectors → Google | 10 | 2 |
+| 2 | Connectors in the dev copy's Settings | Home → Settings → Connectors → Google | 10 | 0 |
 | 3 | Two copies, one updating | a terminal, the copies' menus | 7 | 7 |
 | 4 | Microphones with a headset | the dev copy with the dictation key, System Settings → Sound | 9 | 0 |
 | 5 | Voice: Chat, tickets, the full name, History | the dev copy with the dictation key: the quick sheet, Home | 6 | 1 |
@@ -47,9 +47,9 @@ own accounts or cost money on his yes (O-42 to O-44, P-1 to P-3).
 | 7 | His accounts and stores, in a terminal | a terminal on his Mac | 3 | 2 (not runnable yet) |
 | 8 | Paid runs, each on his yes | a terminal; the dev copy's Chat | 3 | 1 |
 | 9 | A watch, not in the sitting | the Google Cloud console; his HyperMe in two weeks | 2 | 0 |
-| | **Total** | | **59** | **23** |
+| | **Total** | | **59** | **21** |
 
-Without the watch, the sitting itself (groups 1 to 8) is 57 steps, or 34 if all 23
+Without the watch, the sitting itself (groups 1 to 8) is 57 steps, or 36 if all 21
 candidates are cut.
 
 ## 1. First run of "HyperMe Dev" (9)
@@ -78,10 +78,10 @@ Home → Settings → Connectors → Google, on the test account. Each step puts
 | --- | --- | --- |
 | M-2 | Set `search_threads` to Off with its dropdown | "Mail is not updating: search_threads is Off." / "Set it to Read under Tools." |
 | M-4 | Set `search_threads` to Ask before; then back to Read | "Mail is not updating: search_threads is set to Ask before."; the line goes |
-| M-5 | Set `get_thread` to Off; then back to Read | "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."; the line goes. **Candidate to cut:** its line read correct by the settings file, and its dropdown is the same control M-2 works |
-| M-6 | Set `list_events` to Off; then back to Read | "Calendar is not updating: list_events is Off."; the line goes. **Candidate to cut:** as M-5 |
-| M-11 | Open a Draft on T-1, click Hyper so it parks (mark lit); set `create_draft` to Off; then back | The mark goes out; clicking Hyper shows no Draft |
-| M-12 | Press Draft on T-2; while "Writing a draft…" shows (under two seconds), switch the account off; then on | The state closes and no Draft appears later |
+| M-5 | Set `get_thread` to Off; then back to Read | "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."; the line goes |
+| M-6 | Set `list_events` to Off; then back to Read | "Calendar is not updating: list_events is Off."; the line goes |
+| M-11 | (one model call) Open a Draft on T-1, click Hyper so it parks (mark lit); set `create_draft` to Off; then back | The mark goes out; clicking Hyper shows no Draft |
+| M-12 | (one model call) Press Draft on T-2; while "Writing a draft…" shows (under two seconds), switch the account off; then on | The state closes and no Draft appears later |
 | O-16 | Press Draft on T-1; at the preview, sign in again with Drafts unchecked | The Draft panel closes; Hyper's mark is not lit |
 | O-17 | Press Draft again | "Turn on drafts for <account>" |
 | O-18 | Drafts back on, Gmail's approvals set to ask: open a Draft, Save, switch drafts off, approve the card | "Draft not saved: Drafts are off for <account>: nothing was saved"; nothing in Gmail's Drafts |
