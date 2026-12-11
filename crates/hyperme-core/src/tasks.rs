@@ -418,7 +418,7 @@ pub fn order_later(tasks: &[Task], today: Date) -> Vec<LaterLine<'_>> {
     lines
 }
 
-fn belongs_to(task: &Task, today: Date) -> bool {
+pub(crate) fn belongs_to(task: &Task, today: Date) -> bool {
     task.status == Status::Open
         && (task.day.is_some_and(|d| d <= today)
             || task.due.is_some_and(|d| d.date <= today)

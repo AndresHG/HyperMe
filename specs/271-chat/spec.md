@@ -107,7 +107,9 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   when the question holds a **day word** of the keyword table (spec 27, R-8b: today, tomorrow,
   this week, after lunch, calendar, meeting; hoy, mañana, esta semana, reunión and the others
   listed there) or the thread already used it (CH-2). The tool returns titles, times and states; never task notes, mail content, attendee
-  addresses or event descriptions.
+  addresses or event descriptions. For today it returns the tasks Today in Home holds (open ones
+  with no day, or planned or due before today and not yet rolled over, as well as today's own),
+  not only those planned or due today ([#902](https://github.com/AndresHG/hyperme/issues/902)).
 - R-16. Web search shall be used only through a search connector the user added (an MCP server
   marked read). With none, the model answers from what it knows and says when a question needs
   current facts (CH-3).

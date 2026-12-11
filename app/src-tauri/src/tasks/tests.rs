@@ -2106,3 +2106,109 @@ fn issue745_ac3_the_card_and_day_answer_say_mail_is_not_updating() {
     let (registry, connectors) = google_off(&["get_thread"]);
     assert!(!server::feeds_of(&registry, &connectors).mail_off);
 }
+
+/// Issue #902, AC-2 and AC-4: with five ready to-dos in Today of every kind (typed with no day,
+/// one older with no day, planned today, planned yesterday and not yet rolled over, a mail
+/// to-do as a pull makes it) and one with a blocker, the day answer counts all six, dated the
+/// local day, and Chat's `day_context` for today lists those six;
+/// one planned tomorrow stays tomorrow's, and a task done today but planned before, or a
+/// blocker planned far ahead, is sent for no day.
+#[test]
+fn issue902_the_day_answer_and_chat_see_every_todo_of_today() {
+    let at = local(FRI, 9, 15);
+    let store = store("902-today");
+    let undated = |title: &str, arrived: Date| NewTask {
+        day: None,
+        ..task(title, arrived, arrived)
+    };
+    for new in [
+        undated("Typed to-do", day(FRI)),
+        undated("Older undated to-do", day(THU)),
+        task("Planned today", day(FRI), day(THU)),
+        task("Planned yesterday", day(THU), day(THU)),
+        task("Planned tomorrow", day(28), day(FRI)),
+    ] {
+        block_on(store.add(new)).unwrap();
+    }
+    // Not in Today, though the snapshot carries them: one done today but planned yesterday,
+    // and an open blocker of a Today task planned far ahead (first review of PR 913).
+    let done = block_on(store.add(task("Done earlier task", day(THU), day(THU)))).unwrap();
+    block_on(store.finish(done, Finish::Done, ms(at))).unwrap();
+    let far = Date::from_calendar_date(2026, Month::December, 20).unwrap();
+    let blocker = block_on(store.add(task("Far blocker", far, day(FRI)))).unwrap();
+    block_on(store.add(NewTask {
+        blocked_by: vec![blocker],
+        ..task("Waiting on the far one", day(FRI), day(FRI))
+    }))
+    .unwrap();
+    block_on(store.upsert_mirror(
+        NewTask {
+            source: Source::Mirror {
+                name: "gmail".into(),
+                account: Some("google:personal".into()),
+                reference: "t1".into(),
+                url: Some("https://mail.google.com/mail/#all/t1".into()),
+                untrusted: true,
+            },
+            ..undated("Reply: invented subject", day(FRI))
+        },
+        None,
+    ))
+    .unwrap();
+    let today_titles = [
+        "Typed to-do",
+        "Older undated to-do",
+        "Planned today",
+        "Planned yesterday",
+        "Reply: invented subject",
+        "Waiting on the far one",
+    ];
+
+    let s = setup(store.clone(), at, Feeds::default(), false);
+    let card = block_on(s.runner.day_card()).unwrap();
+    assert_eq!(card.date, day(FRI));
+    // Home's own rule for the one with a blocker far ahead; the count is all six either way.
+    assert_eq!(
+        card.top.len() + card.more + card.waiting_on,
+        6,
+        "{:?}",
+        card.top
+    );
+    let text = crate::pill::day_view(&card).text();
+    assert!(text.starts_with("Today · Friday 27"), "{text}");
+
+    let sent = |range: &str| -> serde_json::Value {
+        let json = block_on(day_context_in(
+            &store,
+            &FixedClock(at),
+            &DayRules::default(),
+            at,
+            range,
+        ))
+        .unwrap();
+        serde_json::from_str(&json).unwrap()
+    };
+    let today = sent("today");
+    assert_eq!(today["days"][0]["date"], "2026-11-27");
+    let listed: Vec<String> = today["days"][0]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(listed.len(), 6, "{listed:?}");
+    for title in today_titles {
+        assert!(
+            listed.iter().any(|l| l.contains(title)),
+            "{title}: {listed:?}"
+        );
+    }
+    let week = sent("this_week").to_string();
+    for title in ["Done earlier task", "Far blocker"] {
+        assert!(!week.contains(title), "{title}: {week}");
+    }
+    let tomorrow = sent("tomorrow");
+    let listed = tomorrow["days"][0]["tasks"].to_string();
+    assert!(listed.contains("Planned tomorrow"), "{listed}");
+    assert!(!listed.contains("Typed to-do"), "{listed}");
+}

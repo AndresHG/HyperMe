@@ -250,23 +250,41 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
 pub async fn day_context(app: &tauri::AppHandle, range: &str) -> Result<String, String> {
     use hyperme_platform::presence::MacClock;
     let (store, rules) = state(app)?;
-    let now = MacClock.now();
-    let (today, _) = today_of(&MacClock, &rules, now);
+    day_context_in(&store, &MacClock, &rules, MacClock.now(), range).await
+}
+
+/// [`day_context`] from `store` at `now` in `zone`.
+pub(crate) async fn day_context_in(
+    store: &SqliteTaskStore,
+    zone: &(dyn Zone + Sync),
+    rules: &DayRules,
+    now: UtcDateTime,
+    range: &str,
+) -> Result<String, String> {
+    let (today, day_began_ms) = today_of(zone, rules, now);
     let last = today.checked_add(Duration::days(6)).unwrap_or(today);
-    let tasks = store
+    let mut tasks = store
         .tasks_between(today, last)
         .map_err(|e| e.to_string())?;
+    // Today's list as Home shows it (#902): undated tasks and those from before today.
+    let known: std::collections::HashSet<TaskId> = tasks.iter().map(|t| t.id).collect();
+    let snapshot = store
+        .snapshot(today, day_began_ms)
+        .await
+        .map_err(|e| e.to_string())?;
+    tasks.extend(snapshot.into_iter().filter(|t| !known.contains(&t.id)));
+    tasks.sort_by_key(|t| t.id);
     let mut meetings = Vec::new();
     for offset in 0..7 {
         let Some(day) = today.checked_add(Duration::days(offset)) else {
             break;
         };
-        let list = sync::meetings_on(&*store, day, &MacClock)?
+        let list = sync::meetings_on(store, day, zone)?
             .into_iter()
             .map(|m| Meeting {
                 title: m.title,
-                start: m.start.to_offset(MacClock.offset_at(m.start)).time(),
-                end: m.end.to_offset(MacClock.offset_at(m.end)).time(),
+                start: m.start.to_offset(zone.offset_at(m.start)).time(),
+                end: m.end.to_offset(zone.offset_at(m.end)).time(),
                 account: None,
                 link: None,
             })

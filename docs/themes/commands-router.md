@@ -101,6 +101,19 @@ Not here: the tools a command calls on a connector
   the person deleted comes back. A tool is stopped with `commands.off`, never by editing a row.
   The tests start from the files v0.1.0, v0.2.0 and v0.3.0 shipped
   (`crates/hyperme-core/tests/fixtures/config-v*.toml`).
+- A day question ("what's on today?", "¿qué tengo hoy?", the `[commands.day]` rows) gets the
+  day answer however it comes: spoken, or typed in the ask box with the name or without, before
+  the router or Chat is asked (spec 271, R-6), whatever thread the sheet's Chat tab shows: the
+  sheet reopens on Chat after any ask, so that thread is no sign of a conversation (second review
+  of PR 913). Only a spoken one with an answer card on screen is a follow-up for Chat. The typed way had
+  no such check, so M-3 of the 0.3.1 pass got a model's answer with no mail line
+  ([#902](https://github.com/AndresHG/hyperme/issues/902)). Plain text still never reaches the
+  router (#617): the day check reads the whole words, as the spoken way does.
+- Chat's `day_context` for today lists the to-dos Home's Today holds (`tasks::belongs_to`: no
+  day, planned or due before today and not rolled yet), never only those whose day is today; it
+  said "no tasks" with six open ([#902](https://github.com/AndresHG/hyperme/issues/902)). Before
+  the day's start (04:00) "today" is still the to-do list's day, for Chat as for Home: default
+  of card [#911](https://github.com/AndresHG/hyperme/issues/911).
 - A Chat answer is never a command's result. Chat's instructions already say "You cannot change
   anything: never say you did", and the model still claimed an action (#868). No prompt line
   is relied on: words that name an action are kept away from Chat.
