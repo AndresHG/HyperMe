@@ -208,13 +208,19 @@ fn cleanup_for(
 /// itself, sharing its warm host (C-8); stage 3 on the commands task's model (spec 560, R-23),
 /// on whichever protocol it speaks (issue #547), sharing cleanup's host too when it is the same
 /// provider and endpoint (R-7); and the cleanup fallback for stage 3 (R-21), skipped when it
-/// cannot be built so it never blocks a command. `cleanup` is the live cleanup provider, the one
-/// warmed on key-down. All three are the provider layer's clients (spec 560, slice 2).
+/// cannot be built so it never blocks a command. A Commands model that cannot be built (its
+/// provider has no key) leaves stage 3 to that fallback, as Settings promises ("If this model
+/// fails, the language model's fallback answers"; issue 868); with neither, the models fail to
+/// build. `cleanup` is the live cleanup provider, the one warmed on key-down. All three are the
+/// provider layer's clients (spec 560, slice 2).
 #[derive(Debug)]
 pub struct CommandModels {
     pub classifier: StageModel,
     pub fields: StageModel,
     pub fallback: Option<StageModel>,
+    /// `fields` is the cleanup fallback, standing in for a Commands model that could not be
+    /// built (issue 868): its answers are the fallback's, and there is no second fallback.
+    pub fields_by_fallback: bool,
 }
 
 pub fn command_models(
@@ -225,13 +231,14 @@ pub fn command_models(
     let cleanup = cleanup.main();
     let task = config.task(Task::Commands);
     let fields = if on_host(&task, cleanup.host()) {
-        let protocol = protocol(config, &task.provider)?;
-        StageModel::new(
-            cleanup.inner().with_model(&task.model),
-            task_wire(config, &task, protocol),
-        )
+        protocol(config, &task.provider).map(|protocol| {
+            StageModel::new(
+                cleanup.inner().with_model(&task.model),
+                task_wire(config, &task, protocol),
+            )
+        })
     } else {
-        fields_model(config, &task, keys)?
+        fields_model(config, &task, keys)
     };
     // A fallback that cannot be built is skipped, and said in the log by its provider and the
     // error's kind alone: the message may hold what the user typed (R-8; issue #636).
@@ -248,6 +255,20 @@ pub fn command_models(
                 None
             }
         });
+    // Issue 868: without its Commands model, stage 3 runs on the fallback, said in the log by
+    // the provider and the error's kind alone.
+    let (fields, fallback, fields_by_fallback) = match (fields, fallback) {
+        (Ok(fields), fallback) => (fields, fallback, false),
+        (Err(error), Some(fallback)) => {
+            tracing::warn!(
+                provider = %task.provider,
+                kind = ?error.kind,
+                "the Commands model was not built; the fallback fills commands in"
+            );
+            (fallback, None, true)
+        }
+        (Err(error), None) => return Err(error),
+    };
     // The classifier sends cleanup's own reasoning to its model on its warm host (C-8).
     let classifier = StageModel::new(
         cleanup.inner().with_model(cleanup.model()),
@@ -257,6 +278,7 @@ pub fn command_models(
         classifier,
         fields,
         fallback,
+        fields_by_fallback,
     })
 }
 

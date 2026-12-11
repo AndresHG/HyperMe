@@ -452,3 +452,45 @@ async fn i2_a_filtered_chat_answer_is_invalid() {
     assert_eq!(requests.lock().unwrap().len(), 2);
     assert!(spare_requests.lock().unwrap().is_empty());
 }
+
+/// Issue 868, AC-1 (R-21: "If this model fails, the language model's fallback answers"): a
+/// Commands model on a provider with no key leaves the commands to the cleanup fallback, which
+/// stands in for it as stage 3; with no fallback that can be built, the models fail to build and
+/// say the key is missing (the card's reason, AC-2).
+#[test]
+fn issue868_a_commands_model_without_a_key_leaves_stage_3_to_the_fallback() {
+    let mut config = Config::default();
+    config.models.insert(
+        "commands".to_owned(),
+        hyperme_core::config::TaskModel {
+            provider: Some("anthropic".to_owned()),
+            model: Some("claude-haiku-5-5".to_owned()),
+            endpoint: None,
+            reasoning: None,
+        },
+    );
+    let keys = MemorySecretStore::default();
+    keys.set(config.key_account("groq"), KEY).unwrap();
+    let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+    let Err(error) = any::command_models(&config, &keys, &cleanup) else {
+        panic!("no key and no fallback: nothing to run commands on");
+    };
+    assert_eq!(error.kind, ErrorKind::Auth, "{error:?}");
+
+    config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+        provider: "groq".to_owned(),
+        model: "openai/gpt-oss-120b".to_owned(),
+    });
+    let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    assert_eq!(models.fields.model(), "openai/gpt-oss-120b");
+    assert!(models.fields_by_fallback);
+    assert!(models.fallback.is_none(), "the fallback is not asked twice");
+
+    // With the key, the Commands model is its own again.
+    keys.set(config.key_account("anthropic"), KEY).unwrap();
+    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    assert_eq!(models.fields.model(), "claude-haiku-5-5");
+    assert!(!models.fields_by_fallback);
+    assert!(models.fallback.is_some());
+}

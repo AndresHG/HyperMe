@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::tools::ToolRegistry;
+use super::tools::{ToolClass, ToolRegistry};
 use crate::dictionary;
 
 /// One row of `[[commands.keywords]]`.
@@ -29,6 +29,33 @@ pub struct KeywordRow {
     /// (spec 381, review of PR 521). Off by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opens: bool,
+}
+
+/// The keyword table of a config file with the shipped rows in it (issue 869). The first run
+/// copies the whole shipped file, keyword rows included, so an older file keeps the rows of the
+/// build that wrote it: a tool or a row shipped since (the built-in ticket tool, the event
+/// rows) would never be reached. So each shipped row applies: one the file has gets the
+/// shipped words and tools it lacks, after its own; one it lacks is added. Rows of the file's
+/// own stay as written, and so do a row's description and `opens`. A tool is stopped by
+/// switching it off (`commands.off`), never by leaving it out of a row.
+pub fn with_shipped(mut mine: Vec<KeywordRow>, shipped: &[KeywordRow]) -> Vec<KeywordRow> {
+    fn add(to: &mut Vec<String>, from: &[String]) {
+        for item in from {
+            if !to.contains(item) {
+                to.push(item.clone());
+            }
+        }
+    }
+    for row in shipped {
+        match mine.iter_mut().find(|r| r.command.trim() == row.command) {
+            Some(own) => {
+                add(&mut own.words, &row.words);
+                add(&mut own.tools, &row.tools);
+            }
+            None => mine.push(row.clone()),
+        }
+    }
+    mine
 }
 
 /// How sure stage 1 is.
@@ -193,16 +220,58 @@ impl KeywordTable {
     /// The rows whose keywords are in `command`, whatever tools the registry has: what the
     /// words say, before any connector is asked (spec 27, R-5).
     pub fn rows_said(&self, command: &str) -> Vec<&str> {
+        self.said(command)
+            .into_iter()
+            .map(|row| row.command.as_str())
+            .collect()
+    }
+
+    /// Whether `command` names an action by its keywords: a row said in it lists a tool that
+    /// changes something, by the classes in `registry`, a tool it lacks counting as one (an
+    /// outside tool not offered now). Only the question and summary rows read. A command that
+    /// a reading row opens ("how do I add a filter?", "¿qué tengo pendiente hoy?") is a
+    /// question, whatever action words come later. A router that failed on action words shows
+    /// that nothing was done, never Chat (issue 868, decision card #871).
+    pub fn acts_said(&self, registry: &ToolRegistry, command: &str) -> bool {
+        let reads = |row: &KeywordRow| {
+            let mut any = false;
+            let only_reads = row.tools.iter().all(|pattern| {
+                registry.matching(pattern).all(|tool| {
+                    any = true;
+                    tool.class == ToolClass::Read
+                })
+            });
+            any && only_reads
+        };
+        let said = self.said_at(command);
+        if said.iter().any(|&(row, at)| at == 0 && reads(row)) {
+            return false;
+        }
+        said.iter().any(|&(row, _)| !reads(row))
+    }
+
+    /// The rows whose keywords are in `command`, an `opens` row only when it opens it.
+    fn said(&self, command: &str) -> Vec<&KeywordRow> {
+        self.said_at(command)
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    /// [`Self::said`], each row with the first word where one of its keywords starts.
+    fn said_at(&self, command: &str) -> Vec<(&KeywordRow, usize)> {
         let said = words(command);
         let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
         self.rows
             .iter()
-            .filter(|(row, keywords)| {
-                keywords
+            .filter_map(|(row, keywords)| {
+                let at = keywords
                     .iter()
-                    .any(|k| find(k, &said, &folded).is_some_and(|f| !row.opens || f.start == 0))
+                    .filter_map(|k| find(k, &said, &folded))
+                    .map(|f| f.start)
+                    .min()?;
+                (!row.opens || at == 0).then_some((row, at))
             })
-            .map(|(row, _)| row.command.as_str())
             .collect()
     }
 

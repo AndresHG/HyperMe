@@ -1002,8 +1002,9 @@ def report(run, opts):
     out = opts.get("out") or os.path.join(REPO, "docs", "results", f"{date}-hands-on-{info.get('version', 'unknown')}.md")
     if not OUT_RE.match(os.path.basename(out)):
         die(f"the table's name is <date>-hands-on-<version>.md, not '{os.path.basename(out)}'")
-    if inside(out, REPO) and not inside(out, os.path.join(REPO, "docs", "results")):
-        die("the table goes under docs/results/ when it is in the repository")
+    results = os.path.realpath(os.path.join(REPO, "docs", "results"))
+    if inside(out, REPO) and os.path.dirname(os.path.realpath(out)) != results:
+        die("in the repository the table goes in docs/results/ itself, not in a folder under it")
     cands = opts.get("candidates") or os.path.join(REPO, "docs", "results", "candidates")
     recs = records(run)
     led = ledger([st for st in steps if st["kind"] == "run"], commit, opts)

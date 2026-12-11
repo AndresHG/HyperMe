@@ -119,7 +119,9 @@ morning_latest = "09:30"
 # exactly one row matches, its tools go straight to the model that fills the fields. Case and
 # punctuation never matter. A keyword written without accents matches with or without them; one
 # written with accents needs them ("cuándo" asks, "cuando" does not). Tools are names or patterns
-# with * for connector tools, which are named <connector>__<tool>.
+# with * for connector tools, which are named <connector>__<tool>. The rows below are the shipped
+# ones: a newer version's rows, words and tools are added to them when it starts, and your own
+# words and rows stay. To stop a tool, switch it off in Settings rather than removing it here.
 [commands]
 # The model that fills a command's fields with one tool call (stage 3) is the commands task's:
 # see [models] below. An invalid tool call is asked again once.
