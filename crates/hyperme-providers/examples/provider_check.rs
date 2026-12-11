@@ -46,6 +46,7 @@ use hyperme_providers::any;
 use hyperme_providers::speechmatics::{MAX_CHUNK_SAMPLES, SAMPLE_RATE};
 
 /// The dev copy's Keychain service: the only place `run` reads keys from.
+#[cfg(target_os = "macos")]
 const DEV_KEYS: &str = "HyperMe Dev";
 
 /// The clip's length the estimate assumes, in seconds (the script's sentence is shorter).
