@@ -151,7 +151,8 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   dev copy's grant on the test account, makes a draft and a guestless event, and compares each
   answer's shape with `crates/hyperme-providers/tests/fixtures/live-shapes/`. The app never
   deletes; the check removes its draft and event with the seeder's own grant, after both account
-  checks and after reading each item's `hyperme-test` mark again. It reads the dev copy's
+  checks and only when the item's title, read again, is exactly `hyperme-test: connector
+  check`; when something it made may be left, it says so and fails. It reads the dev copy's
   Keychain service read-only (a rotated token stays in memory) and never opens
   `ai.hyperme.connector`. It never answers Google's approval itself: an approval it meets fails
   the step. Shapes change only by pull request (`--record <dir>` writes them for one).

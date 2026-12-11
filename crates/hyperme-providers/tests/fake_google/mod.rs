@@ -65,6 +65,8 @@ struct State {
     also: Vec<FakeOAuth>,
     /// The address `profile` answers to a token of those servers, when it differs.
     also_email: Option<String>,
+    /// Draft and event deletes answer 500.
+    deletes_fail: bool,
     email: String,
     labels: Vec<(String, String)>,
     messages: Vec<Message>,
@@ -182,6 +184,11 @@ impl FakeGoogle {
     /// Accepts the access tokens `oauth` issues too: a second grant on the same account.
     pub fn also_accept(&self, oauth: FakeOAuth) {
         self.state.lock().unwrap().also.push(oauth);
+    }
+
+    /// Draft and event deletes answer 500 from now on.
+    pub fn fail_deletes(&self) {
+        self.state.lock().unwrap().deletes_fail = true;
     }
 
     /// The address `profile` answers to the second grant's tokens from now on.
@@ -413,6 +420,9 @@ fn gmail_route(
                 "payload": {"headers": [{"name": "Subject", "value": d.subject}]}}})),
             None => reply("404 Not Found", "", r#"{"error":{"code":404}}"#),
         },
+        ("DELETE", ["drafts", _]) if s.deletes_fail => {
+            reply("500 Internal Server Error", "", r#"{"error":{"code":500}}"#)
+        }
         ("DELETE", ["drafts", id]) => {
             let id = (*id).to_owned();
             let before = s.drafts.len();
@@ -490,6 +500,9 @@ fn calendar_route(
             Some(e) => ok(&e.body),
             None => reply("404 Not Found", "", r#"{"error":{"code":404}}"#),
         },
+        ("DELETE", [_]) if s.deletes_fail => {
+            reply("500 Internal Server Error", "", r#"{"error":{"code":500}}"#)
+        }
         ("DELETE", [id]) => {
             if q.get("sendUpdates").map(String::as_str) != Some("none") {
                 s.forbidden

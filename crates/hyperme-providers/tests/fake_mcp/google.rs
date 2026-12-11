@@ -24,10 +24,13 @@ pub fn answer(tool: &str) -> Value {
     }
 }
 
-/// One inbox thread from an invented sender.
+/// One inbox thread from an invented sender, and the thread of the draft `create_draft` makes.
 pub fn search_threads() -> Value {
     json!({
         "threads": [{
+            "id": "thread-fake-2",
+            "messages": [{"subject": "hyperme-test: connector check", "labelIds": ["DRAFT"]}]
+        }, {
             "id": "thread-fake-1",
             "messages": [{
                 "subject": "Invented subject",
@@ -37,7 +40,7 @@ pub fn search_threads() -> Value {
                 "labelIds": ["INBOX", "UNREAD"]
             }]
         }],
-        "resultCountEstimate": 1
+        "resultCountEstimate": 2
     })
 }
 

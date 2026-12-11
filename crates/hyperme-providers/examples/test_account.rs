@@ -34,14 +34,18 @@
 //! - `check google:<label>` (T-3 pull request 2, issue #884) runs the app's own connector path
 //!   on the test account with the dev copy's grant: the Google preset, `setup::account_auth`,
 //!   one `RemoteServer` per server and an `McpCaller` allowed one tool at a time, as the app
-//!   builds them. It runs the mail pull (`sync::pull_mail`, not mirrored into tasks) and the
-//!   calendar pull (`sync::fetch_range`), makes a draft with `create_draft` (the app's own
-//!   arguments, to the test account itself) and an event with `create_event` (no guests,
-//!   `notificationLevel: NONE`), finds the event through the calendar pull, and compares each
+//!   builds them. It runs the mail pull (`sync::pull_mail`, not mirrored into tasks; it must
+//!   list the seeded mail, so run `seed` first) and the calendar pull (`sync::fetch_range`),
+//!   makes a draft with `create_draft` (the app's own arguments, to the test account itself)
+//!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft
+//!   through the app's mail search and the event through the calendar pull, and compares each
 //!   answer's shape with `tests/fixtures/live-shapes/`. The app never deletes, so the draft and
 //!   the event are removed with **the seeder's own grant** (`gmail.modify`, `calendar.events`),
-//!   only after the seeder's account check and after it reads the item's mark again (the
-//!   subject or summary starts with [`MARK`]). The dev copy's grant is read from its Keychain
+//!   only after the seeder's account check and after it reads the item again: its subject or
+//!   summary must be exactly [`check_title`]. When an item it made could not be found again or
+//!   removed, it says "an item may be left in the test account" and fails. Exit codes: 0
+//!   passed, 1 a step failed, 2 usage, 3 not run (refused before the first step). The dev
+//!   copy's grant is read from its Keychain
 //!   service, [`DEV_SERVICE`], through a read-only store: a refreshed token stays in memory,
 //!   nothing is written to or deleted from that service, and the installed app's service is
 //!   never opened. Both accounts are checked before the first MCP call. GitHub and Linear are
@@ -206,6 +210,10 @@ enum Cmd {
         record: Option<String>,
     },
 }
+
+/// `check`'s exit code when it stopped before its first step (a refused account, no grant),
+/// apart from 1, a check that ran and failed.
+const NOT_RUN: i32 = 3;
 
 const USAGE: &str = "usage: test_account sign-in <client.json> | seed [--dry-run] | \
      clean [--dry-run] | check google:<label> [--record <dir>]";
@@ -1037,8 +1045,8 @@ async fn seeder_google<'a>(
     Ok(google)
 }
 
-/// The words a draft's subject and an event's summary start with, so the seeder can tell
-/// what `check` made before it removes it.
+/// The exact subject of `check`'s draft and summary of its event: the seeder removes an item
+/// only when its title is exactly this.
 fn check_title() -> String {
     format!("{MARK}: connector check")
 }
@@ -1243,6 +1251,8 @@ async fn run_check(
     let now = UtcDateTime::now();
     let tomorrow = now.date().next_day().unwrap_or(now.date());
     let mut passed = true;
+    // Something the check made may still be in the test account: said, and the run fails.
+    let mut left = false;
     let mut step = |out: &mut Out, what: &'static str, ok: bool| {
         out.yes_no(what, ok);
         passed &= ok;
@@ -1260,7 +1270,13 @@ async fn run_check(
         &Utc,
     )
     .await;
-    step(&mut out, "mail pull", pulled.is_ok());
+    // The test account holds the seeded mail (inserted with today's date), so a real pull
+    // lists threads; an empty or shapeless answer fails.
+    step(
+        &mut out,
+        "mail pull lists the seeded mail",
+        pulled.is_ok_and(|report| report.threads > 0),
+    );
 
     let events = pull_into(&connector, "events")?;
     let calendar = recorded(&events.server, &events.tool)?;
@@ -1274,31 +1290,44 @@ async fn run_check(
         reply_to_differs: false,
     };
     let body = "Invented text from the HyperMe connector check. Nothing to do.";
-    let draft = recorded(&mail.server, "create_draft")?
+    let answer = recorded(&mail.server, "create_draft")?
         .call(
             &mail.server,
             "create_draft",
             hyperme_core::mail::draft::arguments(&fields, body),
         )
-        .await
-        .ok()
-        .and_then(|answer| answer["id"].as_str().map(str::to_owned))
-        .filter(|id| safe_id(id).is_some());
+        .await;
+    let draft = made_id(&answer, &mut left);
     step(&mut out, "draft made", draft.is_some());
-    if let Some(id) = draft.as_deref() {
+    if let (Some(id), Ok(answer)) = (draft.as_deref(), &answer) {
+        // The app's own mail search finds this run's draft by its thread.
+        let thread = answer["threadId"].as_str().unwrap_or_default();
+        let mut search = Value::Object(mail.args.clone().into_iter().collect());
+        search["query"] = format!("in:draft subject:\"{}\"", check_title()).into();
+        let found = !thread.is_empty()
+            && recorded(&mail.server, &mail.tool)?
+                .call(&mail.server, &mail.tool, search)
+                .await
+                .is_ok_and(|listed| {
+                    listed["threads"]
+                        .as_array()
+                        .is_some_and(|t| t.iter().any(|t| t["id"].as_str() == Some(thread)))
+                });
+        step(&mut out, "draft found by the mail search", found);
         let marked = seeder
             .draft_subject(id)
             .await
             .is_ok_and(|subject| subject == check_title());
         step(
             &mut out,
-            "draft found with the mark (seeder's grant)",
+            "draft found with its exact title (seeder's grant)",
             marked,
         );
+        let removed = marked && seeder.delete_draft(id).await.is_ok();
         if marked {
-            let removed = seeder.delete_draft(id).await.is_ok();
             step(&mut out, "draft removed (seeder's grant)", removed);
         }
+        left |= !removed;
     }
 
     // Midday in the calendar's own zone, as the app's event plan (commands/event.rs) sends a
@@ -1312,12 +1341,10 @@ async fn run_check(
         "endTime": end,
         "notificationLevel": "NONE",
     });
-    let made = recorded(&events.server, "create_event")?
+    let answer = recorded(&events.server, "create_event")?
         .call(&events.server, "create_event", arguments)
-        .await
-        .ok()
-        .and_then(|answer| answer["id"].as_str().map(str::to_owned))
-        .filter(|id| safe_id(id).is_some());
+        .await;
+    let made = made_id(&answer, &mut left);
     step(&mut out, "event made", made.is_some());
     if let Some(id) = made.as_deref() {
         let found = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc)
@@ -1330,13 +1357,18 @@ async fn run_check(
             .is_ok_and(|summary| summary == check_title());
         step(
             &mut out,
-            "event found with the mark (seeder's grant)",
+            "event found with its exact title (seeder's grant)",
             marked,
         );
+        let removed = marked && seeder.delete_event(id).await.is_ok();
         if marked {
-            let removed = seeder.delete_event(id).await.is_ok();
             step(&mut out, "event removed (seeder's grant)", removed);
         }
+        left |= !removed;
+    }
+    if left {
+        out.line("an item may be left in the test account");
+        passed = false;
     }
 
     let live = shapes.into_inner().unwrap_or_else(|p| p.into_inner());
@@ -1370,6 +1402,16 @@ async fn run_check(
         });
     }
     Ok((out, passed))
+}
+
+/// The id of what a create call made, when the seeder can use it. An answer without a usable
+/// id means something was made that the check cannot find again, so `left` is set; a failed
+/// call made nothing.
+fn made_id(answer: &Result<Value, SyncError>, left: &mut bool) -> Option<String> {
+    let answer = answer.as_ref().ok()?;
+    let id = answer["id"].as_str().filter(|id| safe_id(id).is_some());
+    *left |= id.is_none();
+    id.map(str::to_owned)
 }
 
 /// Writes each live shape as `<tool>.json` and the differences as `differences.txt` in `dir`:
@@ -1417,7 +1459,7 @@ async fn cli(
             endpoints,
         )
         .await
-        .map_err(|f| (1, f.to_string()))?;
+        .map_err(|f| (NOT_RUN, f.to_string()))?;
         if passed {
             return Ok(out);
         }
@@ -2363,14 +2405,14 @@ exit 0
         for line in [
             "seeder signed in as the test account: yes",
             "dev copy signed in as the test account: yes",
-            "mail pull: yes",
+            "mail pull lists the seeded mail: yes",
             "calendar pull: yes",
             "draft made: yes",
-            "draft found with the mark (seeder's grant): yes",
+            "draft found with its exact title (seeder's grant): yes",
             "draft removed (seeder's grant): yes",
             "event made: yes",
             "event found by the calendar pull: yes",
-            "event found with the mark (seeder's grant): yes",
+            "event found with its exact title (seeder's grant): yes",
             "event removed (seeder's grant): yes",
             "answers compared with the committed shapes: 4",
             "shape differences: 0",
@@ -2390,7 +2432,15 @@ exit 0
         ] {
             assert!(!printed.contains(planted), "AC-4: {planted}");
         }
-        assert_eq!(rig.gmail.calls(), ["search_threads", "create_draft"]);
+        assert_eq!(
+            rig.gmail.calls(),
+            ["search_threads", "create_draft", "search_threads"]
+        );
+        let search = &rig.gmail.arguments()[2];
+        assert_eq!(
+            search["query"],
+            format!("in:draft subject:\"{}\"", check_title())
+        );
         assert_eq!(
             rig.calendar.calls(),
             ["list_events", "create_event", "list_events"]
@@ -2401,6 +2451,7 @@ exit 0
         for (key, value) in &mail.args {
             assert_eq!(&pulled[key], value, "{key}");
         }
+        assert_eq!(search["view"], mail.args["view"]);
         let draft = &rig.gmail.arguments()[1];
         assert_eq!(draft["to"], json!([TEST]));
         assert_eq!(draft["subject"], check_title());
@@ -2456,35 +2507,228 @@ exit 0
         let google = &rig.rig.google;
         // The ids the fakes answer now point at the user's own draft and event.
         google.add_draft("draft-user", &format!("{MARK}: invented seeded item"));
-        google.add_event_with_id("event-user", json!({"summary": "Invented unmarked"}));
+        let seeded = format!("{MARK}: invented seeded event");
+        google.add_event_with_id("event-user", json!({ "summary": seeded }));
         rig.gmail.answer_tool(
             "create_draft",
             &super::fake_mcp::google::create_draft("draft-user").to_string(),
         );
         rig.calendar.answer_tool(
             "create_event",
-            &super::fake_mcp::google::create_event("event-user", "Invented unmarked").to_string(),
+            &super::fake_mcp::google::create_event("event-user", &seeded).to_string(),
         );
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(
             out.0
-                .contains(&"draft found with the mark (seeder's grant): no".to_owned())
+                .contains(&"draft found with its exact title (seeder's grant): no".to_owned())
         );
         assert!(
             out.0
-                .contains(&"event found with the mark (seeder's grant): no".to_owned())
+                .contains(&"event found with its exact title (seeder's grant): no".to_owned())
         );
         assert!(
             out.0
                 .contains(&"event found by the calendar pull: no".to_owned())
         );
+        assert!(left_said(&out));
         assert!(google.deleted_drafts().is_empty() && google.deleted_events().is_empty());
         google.assert_clean();
     }
 
-    /// AC-7 (issue #884): an id the seeder would not put in a path counts as no draft: the
-    /// check fails and nothing is read or removed.
+    fn left_said(out: &Out) -> bool {
+        out.0
+            .contains(&"an item may be left in the test account".to_owned())
+    }
+
+    /// AC-7 (issue #884): the title must match exactly: one in other letter case, or inside a
+    /// longer title, is not the check's own, for the draft and for the event.
+    #[tokio::test]
+    async fn ac7_a_title_in_other_case_or_inside_another_is_not_removed() {
+        let upper = check_title().to_uppercase();
+        let inside = format!("Re: {}", check_title());
+        for (draft, event) in [(&upper, &inside), (&inside, &upper)] {
+            let rig = CheckRig::new().await;
+            let google = &rig.rig.google;
+            google.add_draft("draft-other", draft);
+            google.add_event_with_id("event-other", json!({ "summary": event }));
+            rig.gmail.answer_tool(
+                "create_draft",
+                &super::fake_mcp::google::create_draft("draft-other").to_string(),
+            );
+            rig.calendar.answer_tool(
+                "create_event",
+                &super::fake_mcp::google::create_event("event-other", event).to_string(),
+            );
+            let (out, passed) = rig.check().await.expect("check");
+            assert!(!passed && left_said(&out), "{:?}", out.0);
+            assert!(google.deleted_drafts().is_empty(), "{draft}");
+            assert!(google.deleted_events().is_empty(), "{event}");
+        }
+    }
+
+    /// AC-7 (issue #884): a draft alone, or an event alone, that is not removed is enough
+    /// for the output to say an item may be left.
+    #[tokio::test]
+    async fn ac7_one_item_left_alone_is_said() {
+        let seeded = format!("{MARK}: invented seeded item");
+        let rig = CheckRig::new().await;
+        rig.rig.google.add_draft("draft-other", &seeded);
+        rig.gmail.answer_tool(
+            "create_draft",
+            &super::fake_mcp::google::create_draft("draft-other").to_string(),
+        );
+        let (out, _) = rig.check().await.expect("check");
+        assert!(
+            out.0
+                .contains(&"event removed (seeder's grant): yes".to_owned())
+        );
+        assert!(left_said(&out), "draft alone: {:?}", out.0);
+
+        let rig = CheckRig::new().await;
+        rig.rig
+            .google
+            .add_event_with_id("event-other", json!({ "summary": seeded }));
+        rig.calendar.answer_tool(
+            "create_event",
+            &super::fake_mcp::google::create_event("event-other", &seeded).to_string(),
+        );
+        let (out, _) = rig.check().await.expect("check");
+        assert!(
+            out.0
+                .contains(&"draft removed (seeder's grant): yes".to_owned())
+        );
+        assert!(left_said(&out), "event alone: {:?}", out.0);
+    }
+
+    /// AC-7 (issue #884): an empty mail pull fails (the test account always holds the seeded
+    /// mail), and so does a draft the app's mail search does not list.
+    #[tokio::test]
+    async fn ac7_an_empty_pull_or_an_unlisted_draft_fails_the_check() {
+        let rig = CheckRig::new().await;
+        rig.gmail.answer_tool("search_threads", "{}");
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(
+            out.0
+                .contains(&"draft found by the mail search: no".to_owned())
+        );
+
+        let rig = CheckRig::new().await;
+        let mut inbox = super::fake_mcp::google::search_threads();
+        inbox["threads"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|t| t["id"] != "thread-fake-2");
+        rig.gmail.answer_tool("search_threads", &inbox.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: yes".to_owned())
+        );
+        assert!(
+            out.0
+                .contains(&"draft found by the mail search: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+    }
+
+    /// AC-7 (issue #884): a mail pull or a calendar pull that fails is reported "no".
+    #[tokio::test]
+    async fn ac7_a_failed_pull_fails_the_check() {
+        let rig = CheckRig::new().await;
+        rig.gmail.fail_next(1000);
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(out.0.contains(&"calendar pull: yes".to_owned()));
+
+        let rig = CheckRig::new().await;
+        rig.calendar.fail_next(1000);
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"calendar pull: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: yes".to_owned())
+        );
+    }
+
+    /// AC-7 (issue #884): a removal that fails is reported "no", and the output says an item
+    /// may be left in the test account.
+    #[tokio::test]
+    async fn ac7_a_failed_removal_says_an_item_may_be_left() {
+        let rig = CheckRig::new().await;
+        rig.rig.google.fail_deletes();
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed && left_said(&out), "{:?}", out.0);
+        assert!(
+            out.0
+                .contains(&"draft removed (seeder's grant): no".to_owned())
+        );
+        assert!(
+            out.0
+                .contains(&"event removed (seeder's grant): no".to_owned())
+        );
+    }
+
+    /// AC-5, AC-2 (issue #884): the check refuses to run while HYPERME_OWNER_ACCOUNTS is unset
+    /// or empty, and through `cli` a check that did not run exits 3, not 1.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ac5_without_owner_accounts_the_check_does_not_run_and_exits_3() {
+        let rig = CheckRig::new().await;
+        for owners in [None, Some(""), Some(" , ")] {
+            assert_eq!(
+                rig.check_with(&env(Some(TEST), owners), None)
+                    .await
+                    .unwrap_err(),
+                Failure::Refused("HYPERME_OWNER_ACCOUNTS is not set or empty"),
+                "{owners:?}"
+            );
+        }
+        assert!(rig.gmail.calls().is_empty() && rig.calendar.calls().is_empty());
+        let program = fake_security("not-run");
+        let _cleanup = Cleanup(program.parent().unwrap().to_owned());
+        let program: &'static str =
+            Box::leak(program.to_str().unwrap().to_owned().into_boxed_str());
+        let args: Vec<String> = ["check", DEV_ACCOUNT]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect();
+        let (code, _) = cli(
+            &args,
+            &env(Some(TEST), None),
+            &AllowingBrowser,
+            &rig.endpoints,
+            program,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code, NOT_RUN);
+        assert_ne!(NOT_RUN, 1);
+    }
+
+    /// AC-7 (issue #884): an id the seeder would not put in a path, or an answer with no id,
+    /// counts as nothing made that can be found again: the check fails, says an item may be
+    /// left, and nothing is read or removed.
     #[tokio::test]
     async fn ac7_an_unusable_id_fails_the_check_and_removes_nothing() {
         let rig = CheckRig::new().await;
@@ -2492,9 +2736,14 @@ exit 0
             "create_draft",
             &super::fake_mcp::google::create_draft("../messages/x").to_string(),
         );
+        let mut no_id = super::fake_mcp::google::create_event("x", &check_title());
+        no_id.as_object_mut().unwrap().remove("id");
+        rig.calendar.answer_tool("create_event", &no_id.to_string());
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(out.0.contains(&"draft made: no".to_owned()), "{:?}", out.0);
+        assert!(out.0.contains(&"event made: no".to_owned()));
+        assert!(left_said(&out));
         assert!(rig.rig.google.deleted_drafts().is_empty());
         assert!(bearer_of(&rig, "GET /gmail/v1/users/me/drafts").is_empty());
     }
@@ -2700,7 +2949,7 @@ exit 0
         assert_eq!(code, 1);
         assert!(words.ends_with("the connector check failed"), "{words}");
         assert!(
-            words.contains("draft found with the mark (seeder's grant): no"),
+            words.contains("draft found with its exact title (seeder's grant): no"),
             "{words}"
         );
     }
