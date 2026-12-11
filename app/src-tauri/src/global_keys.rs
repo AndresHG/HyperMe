@@ -200,4 +200,67 @@ mod tests {
         assert_eq!(here.matches("HotkeyListener::start(").count(), 1);
         assert_eq!(here.matches("ListenPermit::check(").count(), 1);
     }
+
+    /// The Rust files under `dir`, `target` folders left out.
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path
+                    .file_name()
+                    .is_some_and(|n| n != "target" && n != "node_modules")
+                {
+                    rust_files(&path, out);
+                }
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// The platform crate cannot make its permit and listener visible to this crate alone (Rust
+    /// has no visibility for one other crate, and the platform cannot know this app's verdict),
+    /// so the whole workspace is held instead: outside the platform's hotkey module, its own test
+    /// and its hand-run probe, only this file names the platform's permit or listener, so only it
+    /// can make one or start one (T-1, the verifier of PR 895). A text scan: a second net.
+    #[test]
+    fn no_other_crate_makes_a_permit_or_starts_a_listener() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        rust_files(&root.join("crates"), &mut files);
+        rust_files(&root.join("app/src-tauri"), &mut files);
+        assert!(files.len() > 100, "{}", files.len());
+        let allowed = [
+            "crates/hyperme-platform/src/hotkey/mod.rs",
+            "crates/hyperme-platform/src/hotkey/macos.rs",
+            "crates/hyperme-platform/tests/hotkey.rs",
+            "crates/hyperme-platform/examples/hotkey_probe.rs",
+            "app/src-tauri/src/global_keys.rs",
+        ];
+        let mut found = Vec::new();
+        for path in files {
+            let name = path.strip_prefix(&root).unwrap().display().to_string();
+            let code = std::fs::read_to_string(&path).unwrap();
+            let code: String = code
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if ["ListenPermit", "HotkeyListener"]
+                .iter()
+                .any(|w| code.contains(w))
+            {
+                assert!(
+                    allowed.contains(&name.as_str()),
+                    "{name} makes a permit or a listener"
+                );
+                found.push(name);
+            }
+        }
+        found.sort();
+        assert!(
+            found.contains(&"app/src-tauri/src/global_keys.rs".to_owned()),
+            "{found:?}"
+        );
+    }
 }

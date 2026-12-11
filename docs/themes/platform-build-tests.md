@@ -276,6 +276,25 @@ its place reads the installed app's provider keys, read-only
 `measure-commands.sh` read and write `~/Library/Logs/HyperMe`, since they measure the installed
 app; and an installed app under a path containing `/target/` is judged a test copy, so it now also
 listens to no key.
+A copy of a release bundle (`ditto`, `cp -R`) keeps the release's `hyperme://` declaration, and
+its first launch registers it with Launch Services, which may then send his links to the copy
+([#835](https://github.com/AndresHG/hyperme/issues/835)). So a script that copies a bundle for a
+test runs `strip_url_scheme` (`scripts/signing.sh`) on the copy before its first launch: it
+removes `CFBundleURLTypes`, refuses a copy it cannot write, and signs the copy again ad hoc. It
+changes only a test copy, by `sign_test_binary`'s rules for a place: under the repository's
+`target/` or `$TMPDIR`, inside no other bundle, and never in an Applications folder (whatever the
+identifier), so it cannot touch the installed app;
+`launch_scripts_tests.rs` holds every script under `scripts/` and `rig/` to calling it before its
+first launch and naming where the copy went, `release-macos.sh`'s copy into its disk image (the
+release itself) the one exception. The rule is a second net: a copy whose source is a variable not
+named `app`, `bundle`, `copy`, `release` or `src` is not seen.
+A copy made by hand takes the same step before its first `open`:
+`. scripts/signing.sh; strip_url_scheme <copy>`.
+`bundle-macos.sh` refuses a `--dest` under a folder it cannot open with exit 2, and its walk over
+parent folders stops on `.` and an empty path ([#846](https://github.com/AndresHG/hyperme/issues/846)).
+The platform crate's `ListenPermit::check` and `HotkeyListener::start` stay public, as Rust has
+no visibility for one other crate; a test holds the workspace so that only `global_keys.rs`, the
+platform's hotkey module, its test and its hand-run probe call them.
 A `hyperme://` link from outside (`RunEvent::Opened`) that reaches a test copy is dropped
 (`connectors::PendingLinks`); the app's own links (a Setup row, an expired account's alert) still
 open. A test copy of a fresh build reads his provider keys,
@@ -293,8 +312,8 @@ outside the code: any launch of a copy registers its bundle under `org.hyperme.H
 LaunchServices, and a test copy made by `ditto` of a release bundle declares the `hyperme://`
 scheme (`scripts/bundle-macos.sh` declares it only for `~/Applications` or `--register-scheme`), so
 a `hyperme://` link can reach either copy. Test copies should not declare it; a test copy ignores
-such links since T-1, and stripping the declaration from copied bundles is the second part of
-[#835](https://github.com/AndresHG/hyperme/issues/835). Whether a copy is a test copy is judged from its path
+such links since T-1, and a copied bundle loses the declaration with `strip_url_scheme` (above,
+[#835](https://github.com/AndresHG/hyperme/issues/835)). Whether a copy is a test copy is judged from its path
 (`install::is_test_copy_launch`), once per process: on the path as launched and on where it really
 is (links and `..` followed), and either one looking like a test place, or a path that cannot be
 followed, makes it a test copy ([#788](https://github.com/AndresHG/hyperme/issues/788); the owner's

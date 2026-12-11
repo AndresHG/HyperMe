@@ -88,11 +88,21 @@ _split_once() {
       *) if [ "$_ups" -gt 0 ]; then _ups=$((_ups - 1)); else _rest="/$_name$_rest"; fi ;;
     esac
   done
-  _dir=$(cd "$_dir" && pwd -P)
+  # A folder it cannot open (#846) is refused here, never walked from an empty path.
+  _seen=$_dir
+  _dir=$(CDPATH='' cd -- "$_seen" 2>/dev/null && pwd -P) || cannot_open "$_seen"
   while [ "$_ups" -gt 0 ]; do
     _ups=$((_ups - 1))
-    _dir=$(cd "$_dir/.." && pwd -P)
+    _dir=$(CDPATH='' cd -- "$_dir/.." 2>/dev/null && pwd -P) || cannot_open "$_dir/.."
   done
+}
+
+# The folder $1, above --dest, cannot be opened: refused with exit 2 (#846). Inside a command
+# substitution this ends only that subshell, so its caller passes the status on (`in_applications`
+# below); `inside` also stops its walks on an empty path or ".".
+cannot_open() {
+  echo "bundle-macos.sh: cannot open $1; give a --dest under a folder you can open" >&2
+  exit 2
 }
 
 # A folder's identity: its device and inode, the same for every spelling of it (a link, "//",
@@ -110,7 +120,8 @@ folder_key() {
 
 # Whether folder $1 is folder $2 or inside it, by key: each folder above $1, existing or not to be.
 inside() {
-  _want=$(folder_key "$2")
+  # A folder above $2 it cannot open has already been said; this ends the caller's subshell too.
+  _want=$(folder_key "$2") || exit 2
   split_dir "$1"
   _id=$(folder_id "$_dir")
   _path=$(lower "$_rest")
@@ -121,13 +132,19 @@ inside() {
     [ "$_path" = / ] && _path=""
   done
   # The folders above it ($_dir itself was the first key above).
-  _up=$_dir
+  above_is "$_dir" "$_want"
+}
+
+# Whether a folder above $1 ($1 itself left out), walked up with dirname, has the identity $2.
+# Stops at the root, and at "." and "", where dirname stops moving (#846, T-1 AC-10), so a
+# folder that could not be resolved is never walked forever.
+above_is() {
+  _up=$1
   while :; do
-    case "$_up" in / | //) break ;; esac
+    case "$_up" in / | // | . | "") return 1 ;; esac
     _up=$(dirname "$_up")
-    [ "$(folder_id "$_up")" = "$_want" ] && return 0
+    [ "$(folder_id "$_up")" = "$2" ] && return 0
   done
-  return 1
 }
 
 # The user's home folder from the user database, not $HOME, which a session may have changed.
@@ -172,10 +189,18 @@ if [ "$dev" = 1 ] || { [ "$binary_given" = 1 ] && [ "$print_plist" = 0 ]; }; the
   [ "$dev" = 1 ] || mode=--binary
   case "/$dest/" in */../*) echo "$mode: give --dest without \"..\"" >&2; exit 2 ;; esac
   case "$dest" in /*) ;; *) dest="$PWD/$dest" ;; esac
-  if apps=$(in_applications "$dest"); then
-    echo "$mode: $dest is in $apps; build test bundles into a scratch folder" >&2
-    exit 2
-  fi
+  # 0: in an Applications folder; 1: not; anything else: a folder above --dest could not be
+  # opened, already said (#846).
+  found=0
+  apps=$(in_applications "$dest") || found=$?
+  case "$found" in
+    0)
+      echo "$mode: $dest is in $apps; build test bundles into a scratch folder" >&2
+      exit 2
+      ;;
+    1) ;;
+    *) exit 2 ;;
+  esac
 fi
 
 case "$dest" in

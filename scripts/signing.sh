@@ -50,11 +50,17 @@ _sign_allowed() {
     return 1
   fi
   _sign_dir=$(cd "$(dirname "$1")" && pwd -P) || { echo "$1 has no readable folder"; return 1; }
+  _sign_test_place "$1" "$_sign_dir" && _sign_no_bundle_above "$1" "$_sign_dir"
+}
+
+# Whether the real folder $2 (of $1) is under the repository's target/ folder or the temporary
+# folder ($TMPDIR), the only places a test file or copy may be signed. Prints why not.
+_sign_test_place() {
   _sign_inside=""
   for _sign_root in "$(dirname "$0")/../target" "${TMPDIR-}"; do
     [ -n "$_sign_root" ] && [ -d "$_sign_root" ] || continue
     _sign_root=$(cd "$_sign_root" && pwd -P) || continue
-    case "$_sign_dir/" in
+    case "$2/" in
       "$_sign_root"/*) _sign_inside=1 ;;
     esac
   done
@@ -62,7 +68,12 @@ _sign_allowed() {
     echo "$1 is outside the repository's target/ folder and \$TMPDIR"
     return 1
   fi
-  _sign_up="$_sign_dir"
+}
+
+# Whether no folder from the real folder $2 (of $1) up holds an Info.plist: $1 is not inside an
+# app bundle. Prints why not.
+_sign_no_bundle_above() {
+  _sign_up="$2"
   while :; do
     if [ -e "$_sign_up/Info.plist" ] || [ -e "$_sign_up/Contents/Info.plist" ]; then
       echo "$1 is inside an app bundle ($_sign_up)"
@@ -95,4 +106,72 @@ sign_test_binary() {
   else
     echo "No Team ID identity: a keychain dialog will appear; the owner must answer it." >&2
   fi
+}
+
+# A test copy declares no URL scheme (#835, T-1 AC-8). A copy of a release bundle (ditto, cp -R)
+# keeps the release's CFBundleURLTypes, and launching it registers the copy with Launch Services,
+# which may then send the owner's hyperme:// links (a sign-in coming back, a notification) to it.
+# Every script that copies a release bundle for a test runs this on the copy before its first
+# launch: it removes CFBundleURLTypes from the copy's Info.plist, checks it is gone (a plist it
+# cannot write is refused, never passed as stripped), and signs the copy again ad hoc under its
+# own identifier, keeping its entitlements, flags and hardened runtime, as editing the plist breaks
+# the signature. Ad hoc, as sign_test_binary signs: never the local identity, whose Team ID could
+# share a keychain partition with the installed app's keys. Nested code is not signed again.
+# Copying a bundle by hand for a test takes the same step: . scripts/signing.sh; strip_url_scheme
+# It changes only a test copy (_strip_allowed): never a bundle in an Applications folder, the
+# installed app's above all, whose links and keychain access it would break.
+strip_url_scheme() {
+  if ! _strip_why=$(_strip_allowed "$1"); then
+    echo "strip_url_scheme: $_strip_why; not changing it" >&2
+    return 2
+  fi
+  _strip_plist="$1/Contents/Info.plist"
+  # Absent already is fine; whether it is gone is checked below.
+  plutil -remove CFBundleURLTypes "$_strip_plist" 2>/dev/null || true
+  if plutil -extract CFBundleURLTypes raw -o - "$_strip_plist" >/dev/null 2>&1; then
+    echo "strip_url_scheme: $1 still declares a URL scheme (cannot write its Info.plist)" >&2
+    return 2
+  fi
+  _strip_id=$(plutil -extract CFBundleIdentifier raw -o - "$_strip_plist")
+  codesign --force --sign - --preserve-metadata=entitlements,flags,runtime \
+    --identifier "$_strip_id" "$1"
+  codesign --verify --strict "$1"
+}
+
+# Whether the bundle $1 is a test copy strip_url_scheme may change, by _sign_allowed's rules for a
+# folder: a real folder (not a link) holding Contents/Info.plist, its real path (links and ".."
+# resolved) under the repository's target/ folder or $TMPDIR, inside no other bundle, and in no
+# Applications folder: /Applications, ~/Applications by $HOME and by the user database, whatever
+# the case (APFS ignores case). The last holds for any identifier, the installed app's included,
+# and matters where a scratch HOME sits under $TMPDIR. Prints why not.
+_strip_allowed() {
+  if [ -L "$1" ] || [ ! -d "$1" ] || [ ! -f "$1/Contents/Info.plist" ]; then
+    echo "$1 is not an app bundle (a folder with Contents/Info.plist, not a link)"
+    return 1
+  fi
+  _strip_real=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) || {
+    echo "$1 cannot be opened"
+    return 1
+  }
+  _strip_low=$(printf '%s/\n' "$_strip_real" | tr '[:upper:]' '[:lower:]')
+  _strip_homes=$(printf '%s\n' "${HOME-}"
+    dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')
+  _strip_ifs=$IFS
+  IFS='
+'
+  for _strip_apps in /Applications $(printf '%s\n' "$_strip_homes" | sed '/^$/d; s|$|/Applications|'); do
+    IFS=$_strip_ifs
+    [ -d "$_strip_apps" ] || continue
+    _strip_apps=$(CDPATH='' cd -- "$_strip_apps" 2>/dev/null && pwd -P) || continue
+    _strip_apps=$(printf '%s/\n' "$_strip_apps" | tr '[:upper:]' '[:lower:]')
+    case "$_strip_low" in
+      "$_strip_apps"*)
+        IFS=$_strip_ifs
+        echo "$1 is in an Applications folder ($_strip_real)"
+        return 1
+        ;;
+    esac
+  done
+  IFS=$_strip_ifs
+  _sign_test_place "$1" "$_strip_real" && _sign_no_bundle_above "$1" "$(dirname "$_strip_real")"
 }
