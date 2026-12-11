@@ -41,7 +41,7 @@
   /* Radii. Window corners are never drawn by a page: macOS draws them. */
   --radius-small: 5px;     /* small controls, checkboxes, tags */
   --radius-control: 6px;   /* buttons, fields, pop-up buttons, list rows */
-  --radius-card: 10px;     /* cards, popovers, menus */
+  --radius-card: 12px;     /* cards, popovers, menus */
   --radius-sheet: 12px;    /* sheets and the pill's cards */
   --radius-capsule: 999px; /* the pill, the dot, toggles, badges */
 
