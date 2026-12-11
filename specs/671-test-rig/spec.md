@@ -723,6 +723,12 @@ AC-27 belongs to each of the three: every slice that adds an entry point adds it
   links one red run and one green run]`
 - **AC-33** The live workflow has no schedule while section 12 of this spec records no yes from the
   owner to Q-1. `[check: scripts/test-rig-guards.sh]`
+- **AC-8b-1** The live job ends with a soak: 30 scripted dictations over 30 minutes in one rig
+  build. Memory growth over 5 MB between the 5th dictation and the 30th, or any crash file of the
+  run, is red; a soak with fewer than 30 dictations traced, or a memory reading it could not take,
+  is "not measured" and never green. Added by the test-system plan (T-7, from layer 2 of
+  `docs/research/2026-12-10-how-we-test.md`), 10 December 2026, before its code. `[check:
+  live::soak]`
 
 **The rules, in every slice**
 

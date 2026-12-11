@@ -1,0 +1,168 @@
+// Spec 671, slice 8a (design 9): the live job's fixture app, "the app the user is typing in".
+// One window with a text field and a secure field. It writes what happens to it, in its own
+// words, to the log named on the command line, so the live job's verdicts rest on what the
+// fixture saw and not on what the job says it sent. Modelled on the probe's fixture
+// (rig/probe/Fixture.swift).
+//
+//   ready pid=<pid> window=<number> field=<x,y,w,h> secure=<x,y,w,h>   (global, top-left origin)
+//   active | inactive        the app gained or lost the front
+//   key | unkey              its window gained or lost key
+//   text len=<n>             the text field's text changed (its text is read by `value`)
+//   secure len=<n>           the secure field changed: its length only, never its text
+//   state <tag> active=<0|1> key=<0|1> front=<pid> responder=<text|secure|none> sel=<loc>,<len>
+//         text=<n> secure=<n>
+//   mark <word>              written as asked, so the job can say which stretch it watches
+//   did <command>            a command from the control file was done
+//
+// It takes commands from the control file, one a line, read every 100 ms:
+//
+//   focus text | focus secure    makes that field the first responder
+//   select <location> <length>   sets the text field's selection
+//   state <tag>                  writes one state line, as above
+//   value <file>                 writes the text field's text to <file>
+//   mark <word>                  writes `mark <word>`
+//   quit
+//
+//   swiftc -O rig/fixture/Fixture.swift -o fixture && ./fixture LOG CONTROL
+//
+// It is not part of any product. Runs only on a GitHub-hosted macOS runner (the checks of
+// rig/probe/guard.sh), as the probe's fixture does.
+
+import AppKit
+
+let env = ProcessInfo.processInfo.environment
+// Two independent checks (rig/probe/guard.sh): the variables, and the machine. NSUserName reads
+// the login user from the system, so exporting variables on a person's Mac does not pass.
+guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+      NSUserName() == "runner", env["ImageOS"]?.hasPrefix("macos") == true else {
+    FileHandle.standardError.write("REFUSED: the live fixture runs only on a GitHub-hosted macOS runner\n".data(using: .utf8)!)
+    exit(2)
+}
+guard CommandLine.arguments.count == 3 else {
+    FileHandle.standardError.write("usage: fixture LOG CONTROL\n".data(using: .utf8)!)
+    exit(64)
+}
+let logPath = CommandLine.arguments[1]
+let controlPath = CommandLine.arguments[2]
+FileManager.default.createFile(atPath: logPath, contents: nil)
+FileManager.default.createFile(atPath: controlPath, contents: nil)
+let log = FileHandle(forWritingAtPath: logPath)!
+
+func write(_ line: String) {
+    log.seekToEndOfFile()
+    log.write((line + "\n").data(using: .utf8)!)
+}
+
+/// A view's frame in global screen coordinates with the origin at the top left, as CGEvent and
+/// CGWindowList use.
+func globalRect(_ view: NSView) -> String {
+    guard let window = view.window, let screen = NSScreen.screens.first else { return "0,0,0,0" }
+    let onScreen = window.convertToScreen(view.convert(view.bounds, to: nil))
+    let y = screen.frame.height - onScreen.maxY
+    return "\(Int(onScreen.minX)),\(Int(y)),\(Int(onScreen.width)),\(Int(onScreen.height))"
+}
+
+final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
+    var window: NSWindow!
+    let field = NSTextField(frame: NSRect(x: 40, y: 110, width: 520, height: 28))
+    let secure = NSSecureTextField(frame: NSRect(x: 40, y: 50, width: 520, height: 28))
+    var control: FileHandle?
+    var pending = ""
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        window = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 600, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Rig live fixture"
+        window.delegate = self
+        let content = NSView(frame: window.contentLayoutRect)
+        window.contentView = content
+        field.stringValue = "Dictate here: "
+        field.delegate = self
+        secure.delegate = self
+        content.addSubview(field)
+        content.addSubview(secure)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeFirstResponder(field)
+        control = FileHandle(forReadingAtPath: controlPath)
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.poll() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            write("ready pid=\(getpid()) window=\(window.windowNumber) field=\(globalRect(field)) secure=\(globalRect(secure))")
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { write("active") }
+    func applicationDidResignActive(_ notification: Notification) { write("inactive") }
+    func windowDidBecomeKey(_ notification: Notification) { write("key") }
+    func windowDidResignKey(_ notification: Notification) { write("unkey") }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if (obj.object as? NSTextField) === secure {
+            write("secure len=\(secure.stringValue.count)")
+        } else {
+            write("text len=\(field.stringValue.count)")
+        }
+    }
+
+    /// The field whose editor has the focus, if any.
+    func responder() -> String {
+        if field.currentEditor() != nil && window.firstResponder === field.currentEditor() { return "text" }
+        if secure.currentEditor() != nil && window.firstResponder === secure.currentEditor() { return "secure" }
+        return "none"
+    }
+
+    func selection() -> String {
+        guard let editor = field.currentEditor() else { return "none" }
+        let r = editor.selectedRange
+        return "\(r.location),\(r.length)"
+    }
+
+    func poll() {
+        guard let control else { return }
+        let data = control.readDataToEndOfFile()
+        guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+        pending += text
+        while let newline = pending.firstIndex(of: "\n") {
+            let line = String(pending[..<newline])
+            pending = String(pending[pending.index(after: newline)...])
+            run(line)
+        }
+    }
+
+    func run(_ line: String) {
+        let words = line.split(separator: " ", maxSplits: 1).map(String.init)
+        guard let command = words.first else { return }
+        let rest = words.count > 1 ? words[1] : ""
+        switch command {
+        case "focus":
+            window.makeFirstResponder(rest == "secure" ? secure : field)
+        case "select":
+            let n = rest.split(separator: " ").compactMap { Int($0) }
+            if n.count == 2 {
+                if field.currentEditor() == nil { window.makeFirstResponder(field) }
+                field.currentEditor()?.selectedRange = NSRange(location: n[0], length: n[1])
+            }
+        case "state":
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+            write("state \(rest) active=\(NSApp.isActive ? 1 : 0) key=\(window.isKeyWindow ? 1 : 0) front=\(front) responder=\(responder()) sel=\(selection()) text=\(field.stringValue.count) secure=\(secure.stringValue.count)")
+        case "value":
+            try? field.stringValue.write(toFile: rest, atomically: true, encoding: .utf8)
+        case "mark":
+            write("mark \(rest)")
+        case "quit":
+            write("did quit")
+            NSApp.terminate(nil)
+            return
+        default:
+            write("unknown \(line)")
+            return
+        }
+        write("did \(command)")
+    }
+}
+
+let app = NSApplication.shared
+let delegate = Fixture()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

@@ -22,7 +22,7 @@ app end to end without him comes in the version after.
 | 5 | The probe of a hosted Mac runner | S | nothing | AC-25 | one |
 | 6 | The rig build: scenario, sealed folders, scripted providers and keys, the guards | M | 5 | AC-26, AC-27, AC-6 again | two (it touches `runtime::wire`) |
 | 7 | End to end with the embedded driver | M | 5, 6 | AC-28, AC-27 for its script | one |
-| 8 | The nightly live job: fixture app, scripted gestures, focus, paste, native look, idle | L, in two pull requests | 5, 6; the owner's yes to Q-1 for the schedule | AC-29 to AC-33, AC-27 for its scripts | two (it posts input to other apps) |
+| 8 | The nightly live job: fixture app, scripted gestures, focus, paste, native look, idle, soak | L, in two pull requests | 5, 6; the owner's yes to Q-1 for the schedule | AC-29 to AC-33, AC-8b-1, AC-27 for its scripts | two (it posts input to other apps) |
 
 ## Status (9 December 2026)
 

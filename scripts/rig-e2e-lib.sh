@@ -6,8 +6,8 @@
 # driver, to prove offline that a wait times out as a failure, that a test whose app shows
 # nothing prints `not ok`, and that a run that did not report each test exactly once is red.
 #
-# It starts nothing and posts nothing by itself: only scripts/rig-e2e.sh, behind its guard, runs it
-# against an app.
+# It starts nothing and posts nothing by itself: only scripts/rig-e2e.sh and scripts/rig-live.sh,
+# behind their guards, run it against an app (the live job uses its helpers and `tally`).
 
 # The tests, in the order they run; each is a function of this name that prints its one line.
 tests="a_dictation_reaches_history home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat restart_quits_a_test_copy"
@@ -90,6 +90,22 @@ page_has() { # window text, case ignored
 sql() {
   local db="$work/data/history/history.sqlite3"
   [ -f "$db" ] && sqlite3 "file:$db?mode=ro" "$1" 2> /dev/null
+}
+
+# stop: ends the driver's session and the app this run started, by its pid only (shared with
+# scripts/rig-live.sh).
+stop() {
+  if [ -n "$session" ]; then wd DELETE "/session/$session" > /dev/null 2>&1; fi
+  session=""
+  if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
+    kill "$pid"
+    for _ in $(seq 1 100); do
+      kill -0 "$pid" 2> /dev/null || break
+      sleep 0.1
+    done
+    kill -9 "$pid" 2> /dev/null
+  fi
+  pid=""
 }
 
 # The checks the tests wait on.
