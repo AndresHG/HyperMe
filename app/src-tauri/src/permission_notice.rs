@@ -160,6 +160,29 @@ pub fn should_watch(walkthrough_opened: bool, test_copy: bool) -> bool {
     !walkthrough_opened && !test_copy
 }
 
+/// The line `permissions.log` gets at every launch (T-8 AC-4): what was missing and how HyperMe
+/// showed it, `launch missing=<names or none> shown=<walkthrough, notice or none>`. The update
+/// test reads it after an update, where a missing permission must never be a silent key (#692).
+/// Names only, no user data.
+pub fn launch_line(missing: Missing, walkthrough_opened: bool, watching: bool) -> String {
+    let names = missing.list();
+    let missing = if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.iter().map(|p| p.name()).collect::<Vec<_>>().join(",")
+    };
+    let shown = if names.is_empty() {
+        "none"
+    } else if walkthrough_opened {
+        "walkthrough"
+    } else if watching {
+        "notice"
+    } else {
+        "none"
+    };
+    format!("launch missing={missing} shown={shown}")
+}
+
 /// Where the readings come from: the real checks, or a fake in the tests.
 pub trait Permissions {
     fn read(&mut self) -> Reading;
@@ -311,6 +334,23 @@ pub mod mac {
     /// At launch, after the walkthrough decided: nothing when it opened (it shows the same
     /// permissions, and a test copy never opens it unless asked) or in a test copy (AC-8).
     pub fn start(app: &AppHandle, walkthrough_opened: bool) {
+        // T-8 AC-4: one line at launch, from macOS's own answers (no prompt, no tap).
+        let at_launch = Reading {
+            accessibility: checks::accessibility(),
+            input_monitoring: checks::input_monitoring(),
+            microphone_blocked: matches!(
+                checks::microphone(),
+                checks::MicrophoneAccess::Denied | checks::MicrophoneAccess::Restricted
+            ),
+        };
+        crate::walkthrough::append_permissions(
+            &crate::runtime::log_folder(app),
+            &super::launch_line(
+                super::Missing::of(at_launch),
+                walkthrough_opened,
+                should_watch_now(walkthrough_opened),
+            ),
+        );
         if !should_watch_now(walkthrough_opened) {
             return;
         }
@@ -346,6 +386,33 @@ mod tests {
         let _forced = crate::install::forced::test_copy(false);
         assert!(mac::should_watch_now(false));
         assert!(!mac::should_watch_now(true));
+    }
+
+    /// T-8 AC-4: the launch line names what is missing and how it was shown; a missing
+    /// permission shown by nothing reads `shown=none`, which the update test turns red.
+    #[test]
+    fn the_launch_line_names_the_missing_and_how_it_was_shown() {
+        let missing = Missing::of(Reading {
+            accessibility: false,
+            input_monitoring: false,
+            microphone_blocked: false,
+        });
+        assert_eq!(
+            launch_line(missing, true, false),
+            "launch missing=Input Monitoring,Accessibility shown=walkthrough"
+        );
+        assert_eq!(
+            launch_line(missing, false, true),
+            "launch missing=Input Monitoring,Accessibility shown=notice"
+        );
+        assert_eq!(
+            launch_line(missing, false, false),
+            "launch missing=Input Monitoring,Accessibility shown=none"
+        );
+        assert_eq!(
+            launch_line(Missing::of(granted()), false, true),
+            "launch missing=none shown=none"
+        );
     }
 
     fn granted() -> Reading {

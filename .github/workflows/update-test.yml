@@ -1,0 +1,222 @@
+name: Update test
+
+# T-8 AC-3 and AC-4 (docs/plans/2026-12-10-test-system.md): on a hosted Mac, the previous
+# release is installed at /Applications/HyperMe.app and run once on its upgrade fixture (the data
+# folder that version made, with invented rows); Tauri's own updater, with this app's updater
+# settings and a key made in the run and thrown away, then refuses the candidate signed with
+# another key, with no signature and signed for another version, and installs it signed right;
+# the candidate is started as the user's copy and must keep every row, setting, connector entry
+# and saved job, migrate the stores itself, and name a missing permission instead of a silent key
+# (#692). scripts/update-test.sh does it and refuses any other machine.
+#
+# The candidate is the pull request's own build (an ad-hoc signed HyperMe.app, as the release
+# script's trial build), or, before a release, the archive of a draft release (`candidate_tag`,
+# T-10's rehearsal calls this workflow with it). "The previous release" is the newest published
+# one older than the candidate, unless `from` names another.
+#
+# Runs on pull requests that touch storage, config or the updater, by hand, and when called.
+# Nothing here publishes or signs for real: `contents: read`, no secret but the job's token, which
+# reads public releases (and a draft, when T-10 passes one).
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Version to update from (default: the newest published release older than the candidate)"
+        required: false
+      candidate_tag:
+        description: "A release tag whose archive is the candidate (default: build this commit)"
+        required: false
+  workflow_call:
+    inputs:
+      from:
+        type: string
+        required: false
+      candidate_tag:
+        type: string
+        required: false
+  pull_request:
+    paths:
+      - .github/workflows/update-test.yml
+      - scripts/update-test.sh
+      - rig/update/**
+      - rig/probe/guard.sh
+      - rig/probe/verdict.sh
+      - crates/hyperme-platform/src/task_store.rs
+      - crates/hyperme-platform/src/history.rs
+      - crates/hyperme-platform/src/history/**
+      - crates/hyperme-platform/src/dictionary_store.rs
+      - crates/hyperme-platform/src/trace_store.rs
+      - crates/hyperme-platform/src/sample_store.rs
+      - crates/hyperme-platform/src/keychain.rs
+      - crates/hyperme-platform/tests/upgrade/**
+      - crates/hyperme-platform/tests/fixtures/upgrade/**
+      - crates/hyperme-platform/examples/upgrade_check.rs
+      - crates/hyperme-core/src/config/**
+      - crates/hyperme-core/src/config_file.rs
+      - crates/hyperme-core/src/connector_settings.rs
+      - crates/hyperme-core/src/scheduler.rs
+      - crates/hyperme-core/src/sync.rs
+      - app/src-tauri/src/updater.rs
+      - app/src-tauri/src/update.rs
+      - app/src-tauri/src/install.rs
+      - app/src-tauri/src/runtime.rs
+      - app/src-tauri/src/permission_notice.rs
+      - app/src-tauri/tauri.conf.json
+      - app/src-tauri/Cargo.toml
+      - app/src-tauri/tests/update/**
+      - app/src-tauri/examples/update_swap.rs
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # As in ci.yml: the pull request's head, beside the merge commit the run tests (issue 764).
+  RIG_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  # The script's own checks that need no Mac (AC-5, the guard, the fill), and shellcheck. Its own
+  # job here because ci.yml has one writer in this version (T-2); a follow-up may move it there.
+  script:
+    name: The update test's script checks (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y --no-install-recommends sqlite3 shellcheck >/dev/null
+      - run: shellcheck -x scripts/update-test.sh rig/update/lib.sh rig/update/test-update-test.sh
+      - run: sh scripts/rig-ledger.sh --ci-folder update-test-script
+      - run: sh scripts/rig-ledger.sh --record-shell rig/update/test-update-test.sh --runner update-test-script
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-reports-update-test-script
+          path: target/rig-reports/update-test-script
+          retention-days: 14
+
+  update:
+    name: Update from the previous release (macos-26)
+    # Apple silicon: every published archive is aarch64 only (docs/RELEASING.md). The image the
+    # probe read: a bundle started with `open` has no permission (AC-4 needs one missing).
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+
+      # The pages for the candidate's build, and the Tauri CLI that makes the run's keys.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: update-test
+
+      - name: Tauri CLI
+        run: npm ci --prefix app/web
+
+      - name: The candidate
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          HYPERME_LOCAL_IDENTITY: ""
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidate"
+          if [ -n "$CANDIDATE_TAG" ]; then
+            gh release download "$CANDIDATE_TAG" --dir "$RUNNER_TEMP/candidate" --pattern 'HyperMe_*_aarch64.app.tar.gz'
+            mv "$RUNNER_TEMP"/candidate/HyperMe_*_aarch64.app.tar.gz "$RUNNER_TEMP/candidate/update.app.tar.gz"
+          else
+            # As scripts/release-macos.sh's trial build: the installed kind of bundle, ad hoc.
+            scripts/bundle-macos.sh --dest "$RUNNER_TEMP/bundle" --register-scheme
+            COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/candidate/update.app.tar.gz" -C "$RUNNER_TEMP/bundle" HyperMe.app
+          fi
+          stage=$(mktemp -d)
+          tar -xzf "$RUNNER_TEMP/candidate/update.app.tar.gz" -C "$stage"
+          version=$(defaults read "$stage/HyperMe.app/Contents/Info" CFBundleShortVersionString)
+          echo "CANDIDATE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Candidate: $version (${CANDIDATE_TAG:-this commit's build})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The driver and the checker
+        run: |
+          cargo build --locked -p hyperme-app --example update_swap
+          cargo build --locked -p hyperme-platform --example upgrade_check
+
+      - name: The version to update from
+        env:
+          FROM: ${{ inputs.from }}
+        run: |
+          if [ -z "$FROM" ]; then
+            # The newest published release older than the candidate (drafts and pre-releases are
+            # not what users run).
+            FROM=$(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName -q '.[].tagName' \
+              | sed 's/^v//' | python3 -c 'import sys
+          cand = tuple(int(x) for x in sys.argv[1].split("-")[0].split("."))
+          vs = [l.strip() for l in sys.stdin if l.strip()]
+          older = [v for v in vs if tuple(int(x) for x in v.split(".")) < cand]
+          print(max(older, key=lambda v: tuple(int(x) for x in v.split("."))) if older else "")' "$CANDIDATE_VERSION")
+          fi
+          echo "FROM=$FROM" >> "$GITHUB_ENV"
+          echo "From: ${FROM:-none found}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder update-test
+
+      # A missing FROM still runs the script, so that "nothing to update from" is red (AC-5).
+      - name: Update, start and check
+        env:
+          UPDATE_TEST_TAP: ${{ github.workspace }}/target/rig-reports/update-test/scripts__update-test.sh.tap
+        run: |
+          bash scripts/update-test.sh run --from "${FROM:-none}" \
+            --candidate "$RUNNER_TEMP/candidate/update.app.tar.gz" \
+            --driver target/debug/examples/update_swap \
+            --checker target/debug/examples/upgrade_check \
+            --signer app/web/node_modules/.bin/tauri \
+            --evidence "$RUNNER_TEMP/evidence" \
+            --record "$RUNNER_TEMP/record/${{ github.event.pull_request.head.sha || github.sha }}.md" \
+            | tee "$RUNNER_TEMP/checks.txt"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            sed -n '/^Checks (scripts\/update-test.sh):/,$p' "$RUNNER_TEMP/checks.txt" 2>/dev/null || echo "The checks never started."
+            cat "$RUNNER_TEMP/evidence/data-kept.txt" 2>/dev/null || true
+            echo '```'
+            echo "Candidate record line:"
+            cat "$RUNNER_TEMP"/record/*.md 2>/dev/null || echo "none"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The record line is what T-10 and the coordinator copy into
+      # docs/results/candidates/<commit>.md for the version gate (R-5).
+      - name: Keep the evidence and the record line
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-test-evidence
+          path: |
+            ${{ runner.temp }}/evidence
+            ${{ runner.temp }}/record
+          retention-days: 14
+
+      - name: Keep the report for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-update-test
+          path: target/rig-reports/update-test
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

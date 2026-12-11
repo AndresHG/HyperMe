@@ -35,6 +35,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=rig/probe/guard.sh
 . "$root/rig/probe/guard.sh"
+# Before anything else, for every subcommand: this script installs and starts published builds.
+rig_hosted_guard scripts/update-test.sh
 # shellcheck source=rig/probe/verdict.sh
 . "$root/rig/probe/verdict.sh"
 
@@ -45,23 +47,8 @@ LOGS="$HOME/Library/Logs/HyperMe"
 REPO="${UPDATE_TEST_REPO:-AndresHG/hyperme}"
 # How long a started copy runs before it is stopped: enough to open every store at launch.
 RUN_SECONDS=${UPDATE_TEST_RUN_SECONDS:-25}
-
-die() { echo "update-test: $*" >&2; exit 1; }
-
-# The archive of release v$1 in folder $2, checked against the release's SHA256SUMS; prints its
-# path, or nothing when the release or its archive is not there.
-download_release() {
-  _v=$1 _dir=$2
-  mkdir -p "$_dir"
-  gh release download "v$_v" --repo "$REPO" --dir "$_dir" --clobber \
-    --pattern "HyperMe_${_v}_aarch64.app.tar.gz" --pattern SHA256SUMS >/dev/null 2>&1 || return 0
-  [ -f "$_dir/HyperMe_${_v}_aarch64.app.tar.gz" ] || return 0
-  if [ -f "$_dir/SHA256SUMS" ]; then
-    (cd "$_dir" && grep "HyperMe_${_v}_aarch64.app.tar.gz" SHA256SUMS | shasum -a 256 -c - >/dev/null) \
-      || die "the archive of v$_v does not match its SHA256SUMS"
-  fi
-  echo "$_dir/HyperMe_${_v}_aarch64.app.tar.gz"
-}
+# shellcheck source=rig/update/lib.sh
+. "$root/rig/update/lib.sh"
 
 # Installs the bundle in archive $1 at /Applications/HyperMe.app, as a user who copied it there.
 install_bundle() {
@@ -73,7 +60,6 @@ install_bundle() {
   rm -rf "$_stage"
 }
 
-bundle_version() { defaults read "$1/Contents/Info" CFBundleShortVersionString; }
 
 # The pid of the process running the installed bundle's executable, if any.
 installed_pid() {
@@ -108,63 +94,9 @@ run_installed() {
   kill -KILL "$_pid" 2>/dev/null || true
 }
 
-# Folds each SQLite write-ahead log into its database, so the folder is plain files.
-settle_databases() {
-  find "$1" -type f \( -name '*.sqlite' -o -name '*.sqlite3' \) | while IFS= read -r db; do
-    sqlite3 "$db" 'PRAGMA wal_checkpoint(TRUNCATE);' >/dev/null
-    for side in "$db-wal" "$db-shm"; do
-      [ -f "$side" ] && [ ! -s "$side" ] && rm -f "$side"
-    done
-    true
-  done
-}
-
-# Applies fill/<version>/: each *.sql to the database its first line names (`-- db: <path in the
-# data folder>`), and settings.txt (`<section>.<key> = <TOML value>`) to config.toml.
-fill_folder() {
-  _v=$1 _data=$2 _fill="$UPGRADE/fill/$1"
-  [ -d "$_fill" ] || die "no fill for $_v at $_fill: a fixture with no invented rows proves nothing"
-  _n=0
-  for sql in "$_fill"/*.sql; do
-    [ -f "$sql" ] || continue
-    db=$(sed -n '1s/^-- db: //p' "$sql")
-    [ -n "$db" ] || die "$sql does not name its database on its first line"
-    [ -f "$_data/$db" ] || die "v$_v made no $db, but $sql fills it"
-    sqlite3 -bail "$_data/$db" < "$sql"
-    _n=$((_n + 1))
-  done
-  [ "$_n" -gt 0 ] || die "no SQL in $_fill"
-  [ -f "$_fill/settings.txt" ] || die "no settings.txt in $_fill"
-  python3 - "$_data/config.toml" "$_fill/settings.txt" <<'PY'
-import re, sys
-path, wanted = sys.argv[1], sys.argv[2]
-text = open(path, encoding="utf-8").read()
-for raw in open(wanted, encoding="utf-8"):
-    line = raw.strip()
-    if not line or line.startswith("#"):
-        continue
-    name, value = (part.strip() for part in line.split("=", 1))
-    section, key = name.rsplit(".", 1)
-    # The section's own lines: from its header to the next header.
-    head = re.search(r"(?m)^\[" + re.escape(section) + r"\]\s*$", text)
-    if not head:
-        sys.exit(f"config.toml has no [{section}]")
-    end = re.search(r"(?m)^\[", text[head.end():])
-    body_end = head.end() + (end.start() if end else len(text[head.end():]))
-    body = text[head.end():body_end]
-    line_re = re.compile(r"(?m)^#?\s*" + re.escape(key) + r"\s*=.*$")
-    if not line_re.search(body):
-        sys.exit(f"config.toml has no {key} in [{section}]")
-    body = line_re.sub(f"{key} = {value}", body, count=1)
-    text = text[:head.end()] + body + text[body_end:]
-open(path, "w", encoding="utf-8").write(text)
-PY
-}
-
 # ------------------------------------------------------------------------------------- fixture
 
 fixture() {
-  rig_hosted_guard "scripts/update-test.sh fixture"
   _v=${1:?the version, as 0.3.0} _out=${2:?the out folder}
   mkdir -p "$_out"
   _work=$(mktemp -d)
@@ -202,7 +134,6 @@ fixture() {
 CHECKS="previous-found fixture-found previous-started refused-wrong-key refused-no-signature refused-other-version update-applied candidate-started data-kept permission-named"
 
 run_test() {
-  rig_hosted_guard "scripts/update-test.sh run"
   from="" candidate="" driver="" checker="" signer="" ev="" previous="" record=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -247,20 +178,8 @@ run_test() {
   trap finish EXIT
 
   # AC-5: nothing to update from is red, never a quiet pass.
-  if [ -z "$previous" ]; then
-    previous=$(download_release "$from" "$ev/previous")
-  fi
-  if [ -z "$previous" ] || [ ! -f "$previous" ]; then
-    fail previous-found "no published release v$from with its archive"
-    exit 1
-  fi
-  pass previous-found "$(basename "$previous")"
+  previous=$(update_sources "$from" "$previous" "$ev/previous" pass fail) || exit 1
   fixture_dir="$UPGRADE/data-$from"
-  if [ ! -f "$fixture_dir/config.toml" ]; then
-    fail fixture-found "no fixture at crates/hyperme-platform/tests/fixtures/upgrade/data-$from"
-    exit 1
-  fi
-  pass fixture-found "data-$from"
   [ -f "$candidate" ] || die "no candidate archive at $candidate"
   if [ -e "$DATA" ]; then
     fail previous-started "$DATA exists before the start: not a clean runner"

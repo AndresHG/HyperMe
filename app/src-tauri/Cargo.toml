@@ -91,6 +91,9 @@ rmcp = { version = "3.12.0", default-features = false, features = ["server", "tr
 hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 http-body-util = "0.1.5"
+# T-8's update driver (tests/update/drive.rs) compares the announced version as the updater
+# plugin does, with the plugin's own version type. Already in the tree through Tauri.
+semver = "1.0.28"
 
 [lints]
 workspace = true

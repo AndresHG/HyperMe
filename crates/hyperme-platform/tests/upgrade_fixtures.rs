@@ -1,0 +1,195 @@
+//! T-8 (docs/plans/2026-12-10-test-system.md), on every pull request, Linux and macOS: the data
+//! folder each published version made on a hosted runner (AC-1, `scripts/update-test.sh
+//! fixture`, `.github/workflows/upgrade-fixtures.yml`) still opens with the current storage code,
+//! keeping every row, setting and connector entry, with its saved jobs rebuilt from code (AC-2).
+//! The costly failure: an update that loses or corrupts the user's dictations, to-dos, settings
+//! or connector entries, or keeps a saved job the new code no longer builds (PR 739).
+//!
+//! The fixtures are made by the job, never by hand and never on a person's Mac: a published
+//! build would open that person's data folder and keychain (finding A4 of the plan).
+
+#[path = "upgrade/check.rs"]
+mod check;
+
+use std::path::{Path, PathBuf};
+
+fn upgrade() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/upgrade")
+}
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The versions CHANGELOG.md lists as released (`## [x.y.z] - <date>`), trial builds left out.
+fn released() -> Vec<String> {
+    let text = std::fs::read_to_string(repository().join("CHANGELOG.md")).unwrap();
+    text.lines()
+        .filter_map(|l| l.strip_prefix("## ["))
+        .filter_map(|l| l.split_once(']'))
+        .filter(|(v, rest)| {
+            rest.trim_start().starts_with("- ")
+                && !v.contains('-')
+                && v.split('.').all(|p| p.parse::<u32>().is_ok())
+        })
+        .map(|(v, _)| v.to_owned())
+        .collect()
+}
+
+/// AC-1: every released version has its fixture, made by the job (its `made-<v>.txt` names the
+/// run), with the fill it was made from; and no fixture names a version that was never released.
+#[test]
+fn every_release_has_a_fixture() {
+    let versions = released();
+    assert!(
+        versions.len() >= 3 && versions.iter().any(|v| v == "0.1.0"),
+        "{versions:?}"
+    );
+    for v in &versions {
+        let data = upgrade().join(format!("data-{v}"));
+        assert!(data.join("config.toml").is_file(), "no fixture for {v}");
+        assert!(!check::databases(&data).is_empty(), "{v}: no database");
+        let made = std::fs::read_to_string(upgrade().join(format!("made-{v}.txt")))
+            .unwrap_or_else(|_| panic!("no made-{v}.txt"));
+        assert!(
+            made.contains("/actions/runs/") && made.contains("macos"),
+            "{v} was not made by the job on a hosted Mac: {made}"
+        );
+        assert!(upgrade().join(format!("fill/{v}/settings.txt")).is_file());
+    }
+    for entry in std::fs::read_dir(upgrade()).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        if let Some(v) = name.strip_prefix("data-") {
+            assert!(versions.iter().any(|r| r == v), "data-{v} is not a release");
+        }
+    }
+}
+
+/// AC-2, the costly case: each version's folder, copied, opens with the current stores (their
+/// migrations run), and after that every table, column and row is still there value for value,
+/// every invented setting and connector entry is in the config the current code parses, and the
+/// saved jobs load and are rebuilt from this code.
+#[test]
+fn each_version_opens() {
+    for v in released() {
+        let fixture = upgrade().join(format!("data-{v}"));
+        let scratch =
+            std::env::temp_dir().join(format!("hyperme-upgrade-{v}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        check::copy_folder(&fixture, &scratch).unwrap();
+        let mut kept = check::Kept::default();
+        let result = check::open_stores(&scratch)
+            .and_then(|()| check::rows_kept(&fixture, &scratch, &[], &mut kept))
+            .and_then(|()| {
+                check::settings_kept(&upgrade().join(format!("fill/{v}")), &scratch, &mut kept)
+            })
+            .and_then(|()| check::jobs_rebuilt(&scratch, &mut kept));
+        let _ = std::fs::remove_dir_all(&scratch);
+        if let Err(why) = result {
+            panic!("{v}: {why}");
+        }
+        assert!(
+            kept.rows > 0 && kept.settings > 0 && kept.accounts > 0 && kept.jobs > 0,
+            "{v}: a check found nothing to hold: {kept:?}"
+        );
+    }
+}
+
+/// AC-2, the checker itself: a dropped column, a lost row, a changed setting and a lost connector
+/// entry each turn it red (faults 3, 4 and 18 of the plan's audit have this shape).
+#[test]
+fn the_check_sees_a_loss() {
+    let v = released().pop().unwrap();
+    let fixture = upgrade().join(format!("data-{v}"));
+    let fill = upgrade().join(format!("fill/{v}"));
+    let scratch = |what: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "hyperme-upgrade-loss-{what}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        check::copy_folder(&fixture, &dir).unwrap();
+        dir
+    };
+    let sql = |dir: &Path, statement: &str| {
+        rusqlite::Connection::open(dir.join(check::TASKS))
+            .unwrap()
+            .execute_batch(statement)
+            .unwrap();
+    };
+    let mut kept = check::Kept::default();
+
+    let dropped = scratch("column");
+    sql(&dropped, "ALTER TABLE task DROP COLUMN title;");
+    let why = check::rows_kept(&fixture, &dropped, &[], &mut kept).unwrap_err();
+    assert!(why.contains("task lost column"), "{why}");
+
+    let lost = scratch("row");
+    sql(
+        &lost,
+        "DELETE FROM task WHERE rowid = (SELECT max(rowid) FROM task);",
+    );
+    let why = check::rows_kept(&fixture, &lost, &[], &mut kept).unwrap_err();
+    assert!(why.contains("a row of task is gone"), "{why}");
+
+    let setting = scratch("setting");
+    let config = setting.join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("min_hold_ms = 333", "min_hold_ms = 250"),
+    )
+    .unwrap();
+    let why = check::settings_kept(&fill, &setting, &mut kept).unwrap_err();
+    assert!(why.contains("dictation.min_hold_ms"), "{why}");
+
+    let account = scratch("account");
+    let config = account.join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("label = \"work\"", "label = \"other\""),
+    )
+    .unwrap();
+    let why = check::settings_kept(&fill, &account, &mut kept).unwrap_err();
+    assert!(why.contains("connector entry"), "{why}");
+
+    for dir in [dropped, lost, setting, account] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// AC-2: connector tokens and provider keys live in the keychain, not the data folder, so an
+/// update keeps them only if it reads them under the names every published version wrote:
+/// provider keys in service "HyperMe", account "HyperMe keys" (one item since 0.1.0; older items
+/// of one key each are moved into it when read, `keychain.rs`); connector tokens in service
+/// "ai.hyperme.connector", account "<connector>:<label>" (v0.1.0 to v0.3.0,
+/// `app/src-tauri/src/connectors.rs` and `crates/hyperme-providers/src/setup.rs`). The app's own
+/// test `connectors::tests` holds the service; this holds the names the stores use.
+#[test]
+fn keychain_names_are_kept() {
+    // Read from each tag's source when the fixtures were made (#930); a release that changes
+    // them must add a migration and a row here.
+    // The keychain store is macOS code; Linux holds the connector names below.
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(hyperme_platform::keychain::KEYS_ACCOUNT, "HyperMe keys");
+        assert_eq!(
+            hyperme_platform::keychain::KeychainStore::default().service(),
+            "HyperMe"
+        );
+    }
+    let connectors =
+        std::fs::read_to_string(repository().join("app/src-tauri/src/connectors.rs")).unwrap();
+    assert!(
+        connectors.contains("const KEYCHAIN_SERVICE: &str = \"ai.hyperme.connector\";"),
+        "the connector tokens' keychain service changed"
+    );
+    let setup = std::fs::read_to_string(repository().join("crates/hyperme-providers/src/setup.rs"))
+        .unwrap();
+    assert!(
+        setup.contains("let account = format!(\"{}:{label}\", connector.id);")
+            && connectors.contains("format!(\"{connector}:{label}\")"),
+        "the connector tokens' keychain account changed from <connector>:<label>"
+    );
+}

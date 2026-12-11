@@ -19,6 +19,7 @@ on:
     paths:
       - .github/workflows/upgrade-fixtures.yml
       - scripts/update-test.sh
+      - rig/update/lib.sh
       - crates/hyperme-platform/tests/fixtures/upgrade/fill/**
 
 permissions:
