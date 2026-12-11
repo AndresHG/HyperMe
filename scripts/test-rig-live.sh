@@ -335,6 +335,53 @@ expect 0 "issue 960: a post with no flags line before it is refused" refused 'ev
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
 expect 0 "issue 960: the flags of another event do not count" refused 'other.flags = []\nevent.post(tap: at)\n'
 expect 0 "issue 960: a post written another way is counted" refused 'event.flags = []\nevent.post(tap: at)\nCGEventPost(at, e)\n'
+# --- AC-8b-1: the soak -------------------------------------------------------------------------
+# soak_verdict <traced> <KiB at the 5th> <KiB at the 30th> <crash files>: 0 ok, 1 red, 3 not
+# measured (never green).
+status_is() { # <status> <case> <cmd...>
+  local want=$1 name=$2 got
+  shift 2
+  (cd "$scratch" && "$@") > "$scratch/out" 2>&1
+  got=$?
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (status $got; it said: $(tr '\n' ' ' < "$scratch/out" | head -c 300))"; fi
+}
+status_is 0 "AC-8b-1: 30 traced, 5 MB grown exactly, no crash file is green" soak_verdict 30 200000 205120 0
+status_is 1 "AC-8b-1: growth over 5 MB is red" soak_verdict 30 200000 205121 0
+status_is 1 "AC-8b-1: a crash file is red" soak_verdict 30 200000 200000 1
+status_is 1 "AC-8b-1: a crash file is red even when too few dictations were traced" soak_verdict 12 "" "" 2
+status_is 3 "AC-8b-1: 29 traced is not measured" soak_verdict 29 200000 200000 0
+status_is 3 "AC-8b-1: a traced count that could not be read is not measured" soak_verdict "Error: no such table" 200000 200000 0
+status_is 3 "AC-8b-1: a reading at the 5th it could not take is not measured" soak_verdict 30 "" 200000 0
+status_is 3 "AC-8b-1: a reading at the 30th it could not take is not measured" soak_verdict 30 200000 "" 0
+status_is 3 "AC-8b-1: crash files that could not be counted are not measured" soak_verdict 30 200000 200000 ""
+status_is 0 "AC-8b-1: memory that shrank is green" soak_verdict 30 205000 200000 0
+
+# The soak's line in the report: `ok soak`, `not ok soak`, or `ok soak # SKIP not measured: …`.
+soak_line_is() { # <status> <expected line>
+  tap="$scratch/s.tap"
+  echo "# live" > "$tap"
+  failures=0
+  soak_report "$1" "not measured: why" > /dev/null
+  [ "$(sed -n 2p "$tap")" = "$2" ]
+}
+expect 0 "AC-8b-1: a green soak reports ok" soak_line_is 0 "ok soak"
+expect 0 "AC-8b-1: a red soak reports not ok" soak_line_is 1 "not ok soak"
+expect 0 "AC-8b-1: a soak not measured reports a SKIP the ledger reads as not run" soak_line_is 3 "ok soak # SKIP not measured: why"
+
+# AC-29 with AC-8b-1: a check reported as not measured is reported once, and never green.
+printf 'live::one\nlive::soak\n' > "$scratch/checks-soak.txt"
+soak_run() { # <report lines...>
+  tap="$scratch/v.tap"
+  echo "# live" > "$tap"
+  for l in "$@"; do echo "$l" >> "$tap"; done
+  failures=0
+  live_verdict "$scratch/checks-soak.txt" > /dev/null
+}
+expect 0 "AC-8b-1: every check ok, the soak too, is green" soak_run "ok one" "ok soak"
+expect 1 "AC-8b-1: a soak not measured is never green" soak_run "ok one" "ok soak # SKIP not measured: 12 traced"
+skip_counted() { soak_run "ok one" "ok soak # SKIP not measured: x"; ! grep -q "reported 0 times" "$scratch/v.tap"; }
+expect 0 "AC-8b-1: a soak not measured counts as reported, once" skip_counted
+expect 1 "AC-8b-1: a soak reported both ok and not measured is red" soak_run "ok one" "ok soak" "ok soak # SKIP not measured: x"
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

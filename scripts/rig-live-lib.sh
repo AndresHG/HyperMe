@@ -46,14 +46,62 @@ live_verdict() {
     echo "no check is listed in $1"
     return 1
   fi
-  # shellcheck disable=SC2034 # read by tally
-  tests=$(echo "$names" | tr '\n' ' ')
-  tally
-  if grep -q '^not ok ' "$tap"; then
-    grep '^not ok ' "$tap"
+  local t n
+  for t in $names; do
+    # A check not measured (`ok <name> # SKIP …`, AC-8b-1) is reported, never green.
+    n=$(grep -cE "^(not )?ok $t( # SKIP .*)?\$" "$tap")
+    if [ "$n" -ne 1 ]; then not_ok "$t" "reported $n times, not once"; fi
+  done
+  if grep -qE '^not ok |^ok [^ ]+ # SKIP ' "$tap"; then
+    grep -E '^not ok |^ok [^ ]+ # SKIP ' "$tap"
     return 1
   fi
   return 0
+}
+
+# AC-8b-1: the soak. <traced> dictations of the soak traced, the app's physical footprint in KiB
+# after the 5th and after the 30th (scripts/sample-lib.sh, hm_footprint_kib), and the number of
+# crash files of the run. Says why on stdout. Status 0 green; 1 red (a crash file, whatever else
+# was read, or growth over SOAK_GROWTH_KIB); 3 not measured (fewer than SOAK_DICTATIONS traced,
+# or a reading or count it could not take), which is never green.
+SOAK_DICTATIONS=30
+SOAK_GROWTH_KIB=5120
+soak_verdict() {
+  local traced=$1 first=$2 last=$3 crashes=$4
+  if is_count "$crashes" && [ "$crashes" -gt 0 ]; then
+    echo "$crashes crash files during the run"
+    return 1
+  fi
+  if ! is_count "$crashes"; then
+    echo "not measured: the crash files could not be counted ('$crashes')"
+    return 3
+  fi
+  if ! is_count "$traced" || [ "$traced" -lt "$SOAK_DICTATIONS" ]; then
+    echo "not measured: ${traced:-no} dictations traced, under $SOAK_DICTATIONS"
+    return 3
+  fi
+  if ! is_count "$first" || ! is_count "$last"; then
+    echo "not measured: a memory reading could not be taken (5th: '$first' KiB, 30th: '$last' KiB)"
+    return 3
+  fi
+  if [ $((last - first)) -gt "$SOAK_GROWTH_KIB" ]; then
+    echo "memory grew $((last - first)) KiB between the 5th and the 30th dictation, over $SOAK_GROWTH_KIB"
+    return 1
+  fi
+  echo "memory grew $((last - first)) KiB between the 5th and the 30th dictation"
+}
+
+# AC-8b-1: the soak's line in the report, from soak_verdict's <status> and <why>. Not measured is
+# TAP's skip, which the ledger reads as not run (scripts/rig-ledger.sh) and live_verdict as red.
+soak_report() {
+  case "$1" in
+    0) ok soak ;;
+    3)
+      say "ok soak # SKIP $(echo "$2" | tr '\n' ' ' | sed 's/ *$//')"
+      failures=$((failures + 1))
+      ;;
+    *) not_ok soak "$2" ;;
+  esac
 }
 
 traced_verdict() {
