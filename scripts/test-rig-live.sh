@@ -393,6 +393,8 @@ expect 0 "AC-32: a red run with no open issue opens one" action_is red "" open
 expect 0 "AC-32: a red run with an open issue adds to it" action_is red 412 "comment 412"
 expect 0 "AC-32: a green run closes the open issue" action_is green 412 "close 412"
 expect 0 "AC-32: a green run with no open issue does nothing" action_is green "" nothing
+expect 0 "R-10: a night green only on the retry opens the issue, to list what was unreliable" action_is unreliable "" open
+expect 0 "R-10: a night green only on the retry adds to the open issue" action_is unreliable 412 "comment 412"
 expect 1 "AC-32: a verdict that is neither red nor green is refused" tracking_action unknown ""
 expect 1 "AC-32: an open issue that is not a number is refused" tracking_action red "abc"
 
@@ -407,6 +409,9 @@ expect 0 "AC-32: the body counts the checks" body_has "1 of 3 checks ok"
 expect 0 "AC-32: the body leaves out a green check" body_lacks "live::one"
 expect 0 "AC-32: the body never quotes a reason line" body_lacks "secret words"
 expect 0 "AC-32: the body never quotes a not measured reason" body_lacks "12 traced"
+printf 'two\nsoak\n' > "$scratch/unreliable.txt"
+unreliable_said() { tracking_body "$scratch/red.tap" "$scratch/unreliable.txt" | grep -qxF -- "- live::two: unreliable (red, then ok on the retry)"; }
+expect 0 "R-10: the body lists a check that passed only on the retry" unreliable_said
 
 # --- The wiring: each verdict reaches its line (the verifier of PR 959) ------------------------
 # report_check runs a verdict and writes its check's line; stand-in verdicts give each status.

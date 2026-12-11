@@ -297,7 +297,8 @@ live_close() {
   say "# exit $failures"
 }
 
-# AC-32: what a nightly run does with its tracking issue, from its verdict (`red` or `green`)
+# AC-32: what a nightly run does with its tracking issue, from its verdict (`red`, `green`, or
+# `unreliable`: green only on the retry)
 # and the number of the open tracking issue (empty for none): `open`, `comment <n>`, `close <n>`
 # or `nothing`. Anything else is refused (status 1), so a broken lookup never closes an issue.
 tracking_action() {
@@ -307,7 +308,9 @@ tracking_action() {
     return 1
   fi
   case "$verdict" in
-    red) if [ -n "$open" ]; then echo "comment $open"; else echo open; fi ;;
+    # A night green only on the retry (R-10) opens or adds to the issue too, to list what was
+    # unreliable; the next night green at the first try closes it.
+    red | unreliable) if [ -n "$open" ]; then echo "comment $open"; else echo open; fi ;;
     green) if [ -n "$open" ]; then echo "close $open"; else echo nothing; fi ;;
     *)
       echo "no verdict: '$verdict'" >&2
@@ -319,7 +322,10 @@ tracking_action() {
 # AC-32: the tracking issue's words for one report: each check that was not green, by its name
 # and `failed` or `not measured`, and how many were ok. Check names and numbers only: reason
 # lines are never copied, since one may quote a page.
-tracking_body() {
+tracking_body() { # <report> [unreliable checks, one a line]
+  if [ -n "${2:-}" ] && [ -s "$2" ]; then
+    sed -n 's/^\([a-z_]*\)$/- live::\1: unreliable (red, then ok on the retry)/p' "$2"
+  fi
   awk '
     /^not ok / { n++; print "- live::" $3 ": failed"; next }
     /^ok [^ ]+ # SKIP/ { n++; print "- live::" $2 ": not measured"; next }
