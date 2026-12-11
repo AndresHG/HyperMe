@@ -126,6 +126,38 @@ code=$(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 run
 [ "$(run exited "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED" "$work/out" && ! grep -q "verdict:" "$work/out" &&
   pass "a round that measured nothing is never a verdict" || fail "an exited round gave a verdict: $(cat "$work/out")"
 
+# --record writes the candidate record's line (AC-5, read by version-gate.sh R-5), and only for a
+# verdict. The repository is a copy, so the real docs/results/candidates is never written.
+repo="$work/repo"
+mkdir -p "$repo/scripts" "$repo/rig/probe"
+cp "$compare" "$root/scripts/sample-lib.sh" "$repo/scripts/"
+cp "$root/rig/probe/guard.sh" "$repo/rig/probe/"
+sha=0123456789abcdef0123456789abcdef01234567
+record="$repo/docs/results/candidates/$sha.md"
+rec() { # SAMPLES ARGS...
+  set_name="$1"; shift
+  set +e
+  SAMPLES="$work/$set_name" sh "$repo/scripts/idle-compare.sh" --seconds 600 "$@" >"$work/out" 2>&1
+  echo $?
+  set -e
+}
+[ "$(rec flat --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$dev_b")" = 0 ] &&
+  [ "$(cat "$record")" = "idle-compare passed docs/results/idle.md" ] &&
+  pass "a green comparison records 'idle-compare passed <evidence>'" || fail "green record: $(cat "$record" 2>&1) $(cat "$work/out")"
+[ "$(rec cpu --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$dev_b")" = 1 ] &&
+  [ "$(tail -1 "$record")" = "idle-compare failed docs/results/idle.md" ] &&
+  pass "a red comparison records 'idle-compare failed'" || fail "red record: $(cat "$record")"
+before_lines=$(wc -l < "$record")
+[ "$(rec exited --out "$repo/docs/results/idle.md" --record "$sha" "$dev_a" "$dev_b")" = 2 ] &&
+  [ "$(wc -l < "$record")" = "$before_lines" ] &&
+  pass "an unmeasured round records nothing" || fail "an unmeasured round wrote a line: $(cat "$record")"
+[ "$(rec flat --record "$sha" "$dev_a" "$dev_b")" = 2 ] &&
+  pass "--record without --out is refused" || fail "--record without --out was accepted"
+[ "$(rec flat --out "$work/elsewhere.md" --record "$sha" "$dev_a" "$dev_b")" = 2 ] &&
+  pass "--record with evidence outside the repository is refused" || fail "outside evidence accepted"
+[ "$(rec flat --out "$repo/docs/results/idle.md" --record abc123 "$dev_a" "$dev_b")" = 2 ] &&
+  pass "--record refuses a short commit" || fail "a short commit was accepted"
+
 # The rounds alternate, so a drift of the machine falls on both sides.
 run flat "$dev_a" "$dev_b" >/dev/null
 order=$(grep -o '^Round [0-9], [a-z]*' "$work/out" | sed 's/^Round //' | tr '\n' ' ')

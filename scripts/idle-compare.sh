@@ -3,7 +3,7 @@
 # measured in turns, and a verdict.
 #
 #   scripts/idle-compare.sh [--seconds N] [--rounds R] [--settle S] [--stacks DIR] [--out FILE]
-#                           [--runner] BEFORE.app AFTER.app
+#                           [--record COMMIT] [--runner] BEFORE.app AFTER.app
 #
 # Before the first round each bundle is started once and stopped, unmeasured: the first start of a
 # fresh build on a clean machine idles higher (the runner's first rounds, docs/results). Each
@@ -37,7 +37,11 @@
 #   - a bundle that is already running.
 #
 # --stacks DIR keeps a 10 s `sample` of each round's process, taken after the window, to name what
-# wakes it. --out FILE also writes the report there. Numbers only. macOS only.
+# wakes it. --out FILE also writes the report there. --record COMMIT (with --out, a path inside
+# this repository) appends the candidate record's line for COMMIT, `idle-compare passed|failed
+# <the --out path>`, to docs/results/candidates/COMMIT.md (T-9 AC-5, read by version-gate.sh R-5);
+# a refusal or an unmeasured round writes no line, so the gate finds none. Numbers only. macOS
+# only.
 set -eu
 # An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
 export HYPERME_REQUIRE_TEST_COPY=1
@@ -52,6 +56,7 @@ rounds=3
 settle=30
 stacks=""
 out=""
+record=""
 runner=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -60,6 +65,7 @@ while [ $# -gt 0 ]; do
     --settle) settle="$2"; shift 2 ;;
     --stacks) stacks="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
+    --record) record="$2"; shift 2 ;;
     --runner) runner=1; shift ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) break ;;
@@ -71,6 +77,15 @@ before="$1"; after="$2"
 refuse() { echo "REFUSED: $*" >&2; exit 2; }
 
 [ -z "${HYPERME_DEV_KEYS:-}" ] || refuse "HYPERME_DEV_KEYS is set: a copy that hears the dictation key is not idle (#839)"
+root=$(cd "$here/.." && pwd)
+if [ -n "$record" ]; then
+  [ -n "$out" ] || refuse "--record needs --out, the evidence its line names"
+  case "$record" in *[!0-9a-f]*|"") refuse "--record takes a full commit, not '$record'" ;; esac
+  [ ${#record} = 40 ] || refuse "--record takes a full commit (40 characters), not '$record'"
+  case "$out" in /*) out_abs="$out" ;; *) out_abs="$PWD/$out" ;; esac
+  case "$out_abs" in "$root"/*) evidence="${out_abs#"$root"/}" ;;
+    *) refuse "--record needs --out inside this repository, so the line's evidence is a repository path" ;; esac
+fi
 if [ "$runner" = 1 ]; then
   rig_hosted_check "$(id -un)" || refuse "--runner runs only on a GitHub-hosted macOS runner"
 fi
@@ -202,8 +217,11 @@ $rows
 $report
 "
 printf '%s' "$full"
-[ -z "$out" ] || printf '%s' "$full" > "$out"
-case "$report" in
-  *"verdict: RED"*) exit 1 ;;
-esac
-exit 0
+if [ -n "$out" ]; then mkdir -p "$(dirname "$out")"; printf '%s' "$full" > "$out"; fi
+verdict=passed
+case "$report" in *"verdict: RED"*) verdict=failed ;; esac
+if [ -n "$record" ]; then
+  mkdir -p "$root/docs/results/candidates"
+  echo "idle-compare $verdict $evidence" >> "$root/docs/results/candidates/$record.md"
+fi
+[ "$verdict" = passed ]
