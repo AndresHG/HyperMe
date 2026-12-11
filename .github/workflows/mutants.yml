@@ -7,6 +7,10 @@ name: Mutants
 # engine, providers or storage (.claude/agents/verifier.md). Not a merge check: survivors are
 # answered in the pull request, by a new test or a reason.
 #
+# Trusted pull requests only: the job builds and runs the pull request's own code (build scripts
+# and tests) with master's cache scope (the checkout keeps no token), so a fork's pull request is
+# never started here until a person has read its diff.
+#
 # cargo-mutants (MIT, https://github.com/sourcefrog/cargo-mutants, release 27.1.0) is a tool the
 # job installs, not a dependency of the workspace. Its exit codes: 0 every mutant caught, 2
 # some missed, 3 some timed out; 1 usage, 4 the tests fail without any mutation, 5 and 6 the diff
@@ -49,6 +53,8 @@ jobs:
         with:
           ref: refs/pull/${{ env.PR }}/head
           fetch-depth: 0
+          # The pull request's code builds and runs here: it gets no token left in .git.
+          persist-credentials: false
 
       - name: The pull request's diff against its base
         env:

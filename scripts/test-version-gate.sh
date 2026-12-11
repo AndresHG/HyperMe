@@ -172,7 +172,9 @@ FIX="$work/gh"
 mkdir -p "$FIX"
 cat > "$work/gh.sh" <<'EOF'
 #!/bin/sh
-# A stand-in for gh: answers from files in $GATE_FIX.
+# A stand-in for gh: answers from files in $GATE_FIX, and only when run inside the repository
+# the gate was given (--root), as the real gh needs.
+[ "$(pwd -P)" = "$GATE_ROOT" ] || { echo "gh stand-in: run in $(pwd -P), not in the repository" >&2; exit 9; }
 case "$1 $2" in
   "run list")
     while [ $# -gt 0 ]; do [ "$1" = --workflow ] && wf=$2; shift; done
@@ -208,6 +210,7 @@ chmod +x "$work/quality.sh" "$work/gh.sh"
 mkdir -p "$work/budgets"
 
 export GATE_FIX="$FIX"
+GATE_ROOT=$(cd "$R" && pwd -P); export GATE_ROOT
 export VERSION_GATE_GH="sh $work/gh.sh"
 export VERSION_GATE_NOW="$NOW"
 export VERSION_GATE_BUDGET="sh $root/scripts/budget-nightly.sh --check --tool $work/quality.sh --out-dir $work/budgets"
@@ -227,7 +230,7 @@ fresh() {
 OUT="$work/out"
 run_gate() { # extra arguments; output in $OUT, exit code in $code
   set +e
-  sh "$gate" --root "$R" --commit "$C" --version 0.3.2 --steps "$STEPS" --reports "$REP" --no-github "$@" > "$OUT" 2>&1
+  (cd "$work" && sh "$gate" --root "$R" --commit "$C" --version 0.3.2 --steps "$STEPS" --reports "$REP" --no-github "$@") > "$OUT" 2>&1
   code=$?
   set -e
 }
@@ -348,6 +351,17 @@ set +e
 sh "$gate" --root "$R" --commit "$C" --version 0.3.2 --reports "$REP" --no-github steps > "$OUT" 2>&1; code=$?
 set -e
 expect "AC-1 R-1 is red with no steps file named" R-1 red
+
+fresh
+printf '# Made-up steps\n\nNo table here.\n' > "$STEPS"
+run_gate
+only_red "AC-1 R-1 is red for a steps file with no step (follow-up of PR 910)" R-1
+has "AC-1 R-1 says the steps file has no step" "the steps file has no step"
+
+fresh
+write_table "${C%"${C#??????}"}" passed passed
+run_gate
+expect "AC-1 R-1 is red for a hands-on table naming only six characters of the commit" R-1 red
 
 # ------------------------------------------------------------------ AC-2, R-2: the sittings ledger
 
@@ -472,6 +486,10 @@ else not_ok "AC-2 each test the 0.3.0 rows name is in the tree"; echo "#   missi
 # ------------------------------------------------------------------ AC-1, R-3: the nightlies
 
 fresh
+run_gate
+expect "AC-1 R-3 asks GitHub from the repository, not the current folder (follow-up of PR 910)" R-3 green
+
+fresh
 run_at 40 success > "$FIX/runs-app-start.yml.json"
 run_gate
 if grep -q '^R-3 late ' "$OUT" && [ "$code" = 0 ]; then ok "AC-1 R-3 says late, not red, for a nightly 40 hours old"
@@ -554,6 +572,17 @@ run_gate
 only_red "AC-1 R-4 is red when the check after the change failed" R-4
 
 fresh
+git -C "$R" checkout -q -b sibling "$CHANGE"
+echo "side" > "$R/crates/hyperme-providers/src/mcp.rs"
+git -C "$R" commit -qm "a sibling of the candidate" -- crates/hyperme-providers/src/mcp.rs
+SIB=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q "$C" 2>/dev/null
+write_provider_check "$SIB" passed
+run_gate
+git -C "$R" branch -q -D sibling
+only_red "AC-1 R-4 does not count a check on a commit the candidate does not contain (follow-up of PR 910)" R-4
+
+fresh
 write_provider_check "$C" passed
 run_gate
 expect "AC-1 R-4 is green for a check on the candidate itself" R-4 green
@@ -627,6 +656,23 @@ run_gate
 only_red "AC-1 R-6 is red for a record line of no known kind" R-6
 
 fresh
+echo "update-test passed docs/results/candidates/$C.md" >> "$REC"
+run_gate
+only_red "AC-1 R-6 is red for a passed line whose evidence is the record itself (follow-up of PR 910)" R-6
+
+fresh
+echo "update-test passed docs/Results/candidates/$C.md" >> "$REC"
+run_gate
+only_red "AC-1 R-6 is red for the record as its own evidence with its capitals changed (follow-up of PR 910)" R-6
+
+fresh
+ln "$REC" "$R/docs/results/hard-link.md"
+echo "update-test passed docs/results/hard-link.md" >> "$REC"
+run_gate
+rm -f "$R/docs/results/hard-link.md"
+only_red "AC-1 R-6 is red for a hard link to the record as its evidence (follow-up of PR 910)" R-6
+
+fresh
 echo "rehearsal green https://example.invalid" >> "$REC"
 run_gate
 only_red "AC-1 R-6 is red for a record line whose word is not passed, failed or not run" R-6
@@ -648,6 +694,16 @@ VERSION_GATE_LEDGER="sh $work/refuse.sh"; export VERSION_GATE_LEDGER
 run_gate
 expect "AC-1 R-6 is red when the ledger refuses" R-6 red
 has "AC-1 R-6 says the ledger refused" "the ledger refused"
+
+fresh
+printf '#!/bin/sh\npwd -P > "%s/ledger-where"\necho "$@" >> "%s/ledger-where"\n' "$work" "$work" > "$work/where.sh"
+VERSION_GATE_LEDGER="sh $work/where.sh"; export VERSION_GATE_LEDGER
+run_gate
+if [ "$(sed -n 1p "$work/ledger-where")" = "$GATE_ROOT" ] && grep -qF -- "--root $R" "$work/ledger-where"; then
+  ok "AC-1 the ledger runs in the repository the gate reads, with --root (follow-up of PR 910)"
+else
+  not_ok "AC-1 the ledger runs in the repository the gate reads, with --root (follow-up of PR 910)"; sed 's/^/#   /' "$work/ledger-where"
+fi
 
 fresh
 mkdir -p "$work/other/linux"
