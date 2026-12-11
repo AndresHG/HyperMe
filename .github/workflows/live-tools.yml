@@ -1,0 +1,42 @@
+name: Live tools
+
+# Spec 671, slice 8a (T-7): the live job's decisions and its workflow's rules, tested offline on
+# pull requests that touch them (scripts/test-rig-live.sh). The live job itself (live.yml) never
+# runs on a pull request: macOS runners are scarce (issue 953). Its guards (AC-27) are tested by
+# rig-build.yml, on the Mac that builds the rig build. In a file of its own: ci.yml has one writer
+# in the test-system version (T-2). Starts no app, posts nothing, no secret.
+
+on:
+  pull_request:
+    paths:
+      - scripts/rig-live.sh
+      - scripts/rig-live-lib.sh
+      - scripts/test-rig-live.sh
+      - scripts/rig-e2e-lib.sh
+      - rig/live-checks.txt
+      - rig/fixture/**
+      - .github/workflows/live.yml
+      - .github/workflows/live-tools.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-tools-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Live job's decisions (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: shellcheck -x scripts/rig-live.sh scripts/rig-live-lib.sh scripts/test-rig-live.sh
+      - name: The live job's decisions, offline (AC-29, AC-30)
+        run: |
+          command -v sqlite3 > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq sqlite3; }
+          bash scripts/test-rig-live.sh

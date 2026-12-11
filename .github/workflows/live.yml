@@ -1,0 +1,134 @@
+name: Live rig
+
+# Spec 671, slice 8a (T-7 of docs/plans/2026-12-10-test-system.md): the live job. On a
+# GitHub-hosted Mac a rig build dictates 20 times into a fixture app in front, once into its
+# secure field, answers one spoken question on a card, and a helper posts real gestures at the
+# bubble (scripts/rig-live.sh). Checks, listed in rig/live-checks.txt: the fixture keeps the front
+# and its selection, each dictation lands once, the clipboard comes back, the secure field records
+# nothing, at least 20 dictations are traced (AC-29, AC-30).
+#
+# Started by hand only in slice 8a. Slice 8b adds the schedule (the owner's yes to Q-1 is in spec
+# 671 section 12; AC-33's guard reads it), the native look, idle, the soak and the tracking issue;
+# only then does scripts/nightly-jobs.txt list this file for the version gate's R-3. It never runs
+# on a pull request: macOS runners are scarce (issue 953), so its own scripts are tested offline
+# by live-tools.yml on Linux, and its guards by rig-build.yml.
+#
+# Cost cap: 0 USD. No secret, no key and no provider: speech and cleanup are the rig's loopback
+# stand-ins (spec 671 R-1, rig.rs); the repository is public, so the runner's minutes are free
+# (spec 671 section 9). scripts/test-rig-live.sh fails if this file names a secret or a trigger
+# other than a hand start (and, from 8b, the schedule).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Its own group: never shares e2e's `e2e-<pull request>` (issue 953), and a second start waits for
+# the first rather than cancelling it.
+concurrency:
+  group: live-rig
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RIG_HEAD: ${{ github.sha }}
+
+jobs:
+  live:
+    name: Live rig (macos-26)
+    # The image the probe read (docs/results/2026-12-09-rig-probe.md): a binary started from the
+    # job's shell may post events, read focus, capture windows and record from the default input.
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The app's build script builds its pages with Vite.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      # e2e's cache: the same build with the same features.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder live
+
+      # The virtual input (design 9): BlackHole, a tool on the runner, never linked or bundled
+      # (GPL-3.0, spec 671 R-2), made the default input and output with switchaudio-osx (MIT).
+      # It appears once the audio daemon restarts (the probe, design 8.1). A failure here leaves
+      # live::virtual_input not ok, and the run red.
+      - name: The virtual input
+        continue-on-error: true
+        run: |
+          brew install --cask blackhole-2ch
+          brew install switchaudio-osx
+          sudo killall coreaudiod || true
+          for _ in $(seq 1 20); do SwitchAudioSource -a -t input | grep -qx "BlackHole 2ch" && break; sleep 1; done
+          SwitchAudioSource -t input -s "BlackHole 2ch"
+          SwitchAudioSource -t output -s "BlackHole 2ch"
+
+      - name: Build the rig build with the driver, the fixture and the gesture helper
+        run: |
+          start=$(date +%s)
+          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
+            cargo build -p hyperme-app --features rig,custom-protocol --locked
+          swiftc -O rig/fixture/Fixture.swift -o "$RUNNER_TEMP/fixture"
+          swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
+          echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The live checks (spec 671, AC-29, AC-30)
+        run: |
+          start=$(date +%s)
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" || status=$?
+          cp "$RUNNER_TEMP/live/live.tap" target/rig-reports/live/live.tap
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "Live checks: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          # AC-29 again, from the report rather than the script's status: every listed check
+          # reported exactly once and ok, and the list not empty (scripts/rig-live-lib.sh).
+          bash -c '. scripts/rig-e2e-lib.sh; . scripts/rig-live-lib.sh; tap="$1"; live_verdict rig/live-checks.txt' \
+            verdict "$RUNNER_TEMP/live/live.tap" || status=1
+          exit "$status"
+
+      - name: Keep the run's evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-evidence
+          path: |
+            ${{ runner.temp }}/live/*.tap
+            ${{ runner.temp }}/live/*.log
+            ${{ runner.temp }}/live/*.txt
+            ${{ runner.temp }}/live/*.tsv
+            ${{ runner.temp }}/live/*.out
+            ${{ runner.temp }}/live/logs
+            ${{ runner.temp }}/live/run2/logs
+          retention-days: 7
+          if-no-files-found: warn
+
+      # Also on a red run: the ledger reads a failed check as failed, never as missing.
+      - name: Keep the report for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-live
+          path: target/rig-reports/live
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

@@ -2,7 +2,7 @@
 # Spec 671 AC-27: everything that starts a rig build or posts input stops with a message and
 # starts nothing unless it runs on a GitHub-hosted macOS runner. Each slice that adds such an
 # entry point adds its case here (slice 6: the rig build given a scenario, scripts/rig-sealed.sh;
-# slice 7: scripts/rig-e2e.sh; slice 8: scripts/rig-live.sh and the gesture helper).
+# slice 7: scripts/rig-e2e.sh; slice 8a: scripts/rig-live.sh, the gesture helper and the fixture).
 #
 # Every case runs the entry point with a clean environment (`env -i`), as on a person's Mac: once
 # with no runner variables, once with the two variables exported but no runner image. On a hosted
@@ -102,5 +102,28 @@ expect_refused "scripts/rig-sealed.sh refuses off a hosted runner and starts not
 # Slice 7: the end-to-end run (scripts/rig-e2e.sh), which starts a rig build with its driver.
 expect_refused "scripts/rig-e2e.sh refuses off a hosted runner and starts nothing" \
   "$scratch/e2e" bash "$root/scripts/rig-e2e.sh" "${RIG_BINARY:-$scratch/none}" "$scratch/e2e"
+
+# Slice 8a: the live job (scripts/rig-live.sh), which starts a rig build and the fixture and runs
+# the gesture helper.
+# Called with no arguments: past a broken guard it would stop at its usage (exit 2, no REFUSED), so
+# this case can never play a tone or set the clipboard of the Mac it runs on.
+expect_refused "scripts/rig-live.sh refuses off a hosted runner and starts nothing" \
+  "$scratch/live" bash "$root/scripts/rig-live.sh"
+
+# Slice 8a: the gesture helper, which posts mouse and key events, and the fixture app. Built here
+# from the repository's source; without swiftc they are "not ok": not run is not passed (R-8).
+if command -v swiftc > /dev/null 2>&1 \
+  && swiftc -O "$root/rig/fixture/Gesture.swift" -o "$scratch/gesture" > "$scratch/swiftc.out" 2>&1 \
+  && swiftc -O "$root/rig/fixture/Fixture.swift" -o "$scratch/fixture" >> "$scratch/swiftc.out" 2>&1; then
+  # Each is given arguments it would refuse past its guard (exit 64, no REFUSED), so a broken
+  # guard fails this case without posting an event or opening a window where it runs. The guard
+  # comes before the arguments are read, so the refusal proves it.
+  expect_refused "the gesture helper refuses off a hosted runner and posts nothing" \
+    "$scratch/gesture-ran" "$scratch/gesture" key none
+  expect_refused "the live fixture refuses off a hosted runner and opens no window" \
+    "$scratch/fixture-log" "$scratch/fixture"
+else
+  not_ok "the gesture helper and the live fixture refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/swiftc.out" 2> /dev/null))"
+fi
 
 [ "$failures" -eq 0 ]

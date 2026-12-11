@@ -1,0 +1,340 @@
+#!/bin/bash
+# shellcheck disable=SC2034 # variables read by the sourced libraries
+# Spec 671 AC-29, AC-30 (slice 8a): the live job's decisions, offline. scripts/rig-live-lib.sh
+# is sourced as scripts/rig-live.sh sources it, with made-up fixture logs, counts and reports;
+# nothing is started, nothing posts input, no network. Each case names the criterion it holds:
+#   - AC-29: a check of rig/live-checks.txt missing from the report, reported twice or `not ok`
+#     is red, an empty list is red, and fewer than 20 dictations traced, or a count that could
+#     not be read, is red;
+#   - AC-30: focus is held only when every expected moment has its state line (a timeout is never
+#     a pass), each in front, key, in the text field and, for a gesture, with the selection it had;
+#     a moment the fixture lost the front while watched is red; nothing expected is red;
+#     the paste lands only when each dictation is in the field and the clipboard came back;
+#     the secure field is silent only when the press was seen and nothing was recorded.
+#
+#   bash scripts/test-rig-live.sh
+set -u
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+total=0
+pass() { echo "ok $1"; }
+fail() {
+  echo "not ok $1"
+  total=$((total + 1))
+}
+# expect <0|1> <case> <cmd...>: the command's status is 0 (holds) or not (red).
+expect() {
+  local want=$1 name=$2
+  shift 2
+  if (cd "$scratch" && "$@") > "$scratch/out" 2>&1; then got=0; else got=1; fi
+  if [ "$got" = "$want" ]; then
+    pass "$name"
+  else
+    fail "$name (status $got; it said: $(tr '\n' ' ' < "$scratch/out" | head -c 300))"
+  fi
+}
+
+# A fresh report and the two libraries, as scripts/rig-live.sh has them.
+setup() {
+  tap="$scratch/live.tap"
+  echo "# live" > "$tap"
+  RIG_E2E_TICK=0
+  # shellcheck source=scripts/rig-e2e-lib.sh
+  . "$root/scripts/rig-e2e-lib.sh"
+  # shellcheck source=scripts/rig-live-lib.sh
+  . "$root/scripts/rig-live-lib.sh"
+}
+setup
+
+# --- AC-29: the list of checks, and what ran ---------------------------------------------------
+
+printf '# made-up list\n\nlive::one\nlive::two\n' > "$scratch/checks.txt"
+verdict_of() { # <report lines...>: a report with these lines, then the verdict
+  tap="$scratch/v.tap"
+  echo "# live" > "$tap"
+  for l in "$@"; do echo "$l" >> "$tap"; done
+  failures=0
+  live_verdict "$scratch/checks.txt" > /dev/null
+}
+expect 0 "AC-29: every listed check reported ok once is green" verdict_of "ok one" "ok two"
+expect 1 "AC-29: a listed check missing from the report is red" verdict_of "ok one"
+expect 1 "AC-29: a check reported twice is red" verdict_of "ok one" "ok two" "ok two"
+expect 1 "AC-29: a check reported not ok is red" verdict_of "ok one" "not ok two"
+expect 1 "AC-29: a report with no check at all is red" verdict_of
+printf '# nothing listed\n\n' > "$scratch/empty.txt"
+printf 'live::one\nlive::two\nlive::three\n' > "$scratch/checks3.txt"
+empty_list() {
+  tap="$scratch/e.tap"
+  printf '# live\nok one\n' > "$tap"
+  failures=0
+  live_verdict "$scratch/empty.txt" > /dev/null
+}
+expect 1 "AC-29: a list of zero checks is red" empty_list
+missing_list() {
+  failures=0
+  live_verdict "$scratch/no-such-list.txt" > /dev/null
+}
+expect 1 "AC-29: a list that cannot be read is red" missing_list
+names_in_repo() {
+  [ "$(live_names "$root/rig/live-checks.txt" | grep -c .)" -ge 5 ] \
+    && live_names "$root/rig/live-checks.txt" | grep -qx focus_stays \
+    && live_names "$root/rig/live-checks.txt" | grep -qx paste_lands \
+    && live_names "$root/rig/live-checks.txt" | grep -qx secure_field_is_silent \
+    && live_names "$root/rig/live-checks.txt" | grep -qx dictations_traced
+}
+expect 0 "AC-29, AC-30: the repository's list names the criteria's checks" names_in_repo
+
+expect 0 "AC-29: 20 dictations traced is enough" traced_verdict 20
+expect 0 "AC-29: 23 dictations traced is enough" traced_verdict 23
+expect 1 "AC-29: 19 dictations traced is red" traced_verdict 19
+expect 1 "AC-29: a count that could not be read is red" traced_verdict ""
+expect 1 "AC-29: a count that is not a number is red" traced_verdict "Error: no such table"
+
+# --- AC-30: focus ------------------------------------------------------------------------------
+
+pid=4242
+state() { # tag active key front responder sel
+  echo "state $1 active=$2 key=$3 front=$4 responder=$5 sel=$6 text=40 secure=0"
+}
+good_log() {
+  {
+    echo "ready pid=$pid window=7 field=40,50,320,28 secure=40,90,320,28"
+    echo "inactive"
+    echo "active"
+    echo "mark watch"
+    state bubble_shown 1 1 $pid text 14,0
+    state dictation-1 1 1 $pid text 54,0
+    state click 1 1 $pid text 54,0
+    echo "mark unwatch"
+    echo "inactive"
+    echo "active"
+    echo "mark watch"
+    state card_shown 1 1 $pid text 54,0
+    echo "mark unwatch"
+  } > "$scratch/fixture.log"
+  printf 'bubble_shown 14,0\ndictation-1 -\nclick 54,0\ncard_shown 54,0\n' > "$scratch/expect.txt"
+}
+focus() { focus_verdict "$scratch/fixture.log" "$scratch/expect.txt" "$pid"; }
+
+# before_click <line>: puts a line just before the click's state line (sed's \n differs on BSD).
+before_click() {
+  awk -v l="$1" '/^state click / { print l } { print }' "$scratch/fixture.log" > "$scratch/f.tmp"
+  mv "$scratch/f.tmp" "$scratch/fixture.log"
+}
+
+good_log
+# The good log loses the front twice, both while not watched (the app's own starts).
+expect 0 "AC-30: every moment in front, key, in the field, selection held, is green; losing the front while not watched is not a fault" focus
+
+good_log
+sed -i.bak '/^state click /d' "$scratch/fixture.log"
+timed_out() { ! focus > "$scratch/why" && grep -q '^click: 0 state lines, not one' "$scratch/why"; }
+expect 0 "AC-30: a moment with no state line (a timeout) is red, never a pass, and says so" timed_out
+good_log
+sed -i.bak 's/^state click active=1/state click active=0/' "$scratch/fixture.log"
+expect 1 "AC-30: the fixture not active after a click is red" focus
+good_log
+sed -i.bak 's/^state click active=1 key=1/state click active=1 key=0/' "$scratch/fixture.log"
+expect 1 "AC-30: the fixture's window not key is red" focus
+good_log
+sed -i.bak "s/^state click active=1 key=1 front=$pid/state click active=1 key=1 front=99/" "$scratch/fixture.log"
+expect 1 "AC-30: another app in front is red" focus
+good_log
+sed -i.bak 's/^state click \(.*\) responder=text/state click \1 responder=none/' "$scratch/fixture.log"
+expect 1 "AC-30: the text field no longer the first responder is red" focus
+good_log
+sed -i.bak 's/^state click \(.*\) sel=54,0/state click \1 sel=0,54/' "$scratch/fixture.log"
+expect 1 "AC-30: a gesture that changed the selection is red" focus
+good_log
+sed -i.bak 's/^state dictation-1 \(.*\) sel=54,0/state dictation-1 \1 sel=98,0/' "$scratch/fixture.log"
+expect 0 "AC-30: a dictation moves the caret by its text, and that is not a lost selection" focus
+good_log
+before_click inactive
+expect 1 "AC-30: losing the front while watched, even when it came back, is red" focus
+good_log
+before_click unkey
+expect 1 "AC-30: the window losing key while watched is red" focus
+good_log
+printf 'state bubble_shown active=1 key=1 front=4242 responder=text sel=14,0 text=40 secure=0\n' >> "$scratch/fixture.log"
+expect 1 "AC-30: a moment reported twice is red" focus
+good_log
+: > "$scratch/expect.txt"
+expect 1 "AC-30: nothing expected is red (a check of nothing is not a pass)" focus
+good_log
+: > "$scratch/fixture.log"
+expect 1 "AC-30: an empty fixture log is red" focus
+
+# A state that comes after the 5 s wait describes a later moment: red, even once it is there.
+late() {
+  flog="$scratch/late.log"
+  expect="$scratch/late-expect.txt"
+  : > "$flog"
+  : > "$expect"
+  fx() { :; }
+  moment click 54,0 > /dev/null
+  state click 1 1 $pid text 54,0 >> "$flog"
+  focus_verdict "$flog" "$expect" "$pid"
+}
+expect 1 "AC-30: a state written after the moment's wait timed out is red" late
+on_time() {
+  flog="$scratch/ontime.log"
+  expect="$scratch/ontime-expect.txt"
+  : > "$expect"
+  state click 1 1 $pid text 54,0 > "$flog"
+  fx() { :; }
+  moment click 54,0 > /dev/null
+  focus_verdict "$flog" "$expect" "$pid"
+}
+expect 0 "AC-30: a state written in time is judged" on_time
+
+# --- AC-30: the paste --------------------------------------------------------------------------
+
+cleaned="Remind me to water the plants on Friday."
+printf 'Dictate here: %s %s' "$cleaned" "$cleaned" > "$scratch/value.txt"
+paste_check() { paste_verdict "$scratch/value.txt" "$cleaned" "$1" "$2" "$3"; }
+expect 0 "AC-30: each dictation in the field and the clipboard back is green" paste_check 2 "rig marker" "rig marker"
+expect 1 "AC-30: a dictation missing from the field is red" paste_check 3 "rig marker" "rig marker"
+expect 1 "AC-30: more pastes than dictations is red" paste_check 1 "rig marker" "rig marker"
+expect 1 "AC-30: a clipboard that did not come back is red" paste_check 2 "rig marker" "$cleaned"
+expect 1 "AC-30: a clipboard that could not be read is red" paste_check 2 "" ""
+expect 1 "AC-30: no dictation at all is red" paste_check 0 "rig marker" "rig marker"
+rm -f "$scratch/value.txt"
+expect 1 "AC-30: a field that could not be read is red" paste_check 2 "rig marker" "rig marker"
+
+# --- AC-30: the secure field -------------------------------------------------------------------
+
+expect 0 "AC-30: the press seen, nothing in the field, nothing recorded is green" secure_verdict 1 0 20 20
+expect 1 "AC-30: the press never seen is red (not run is not silent)" secure_verdict 0 0 20 20
+expect 1 "AC-30: text in the secure field is red" secure_verdict 1 3 20 20
+expect 1 "AC-30: a dictation recorded from the secure field is red" secure_verdict 1 0 20 21
+expect 1 "AC-30: a secure field that could not be read is red" secure_verdict 1 "" 20 20
+expect 1 "AC-30: a history count that could not be read is red" secure_verdict 1 0 20 ""
+
+# --- The bubble's place, for the gestures --------------------------------------------------------
+
+printf '1\t77\tHyperMe\t0\t1\t0\t0\t800\t600\tHome\n2\t77\tHyperMe\t25\t1\t652\t880\t96\t96\t\n3\t88\tOther\t25\t1\t10\t10\t96\t96\t\n' > "$scratch/windows.tsv"
+centre_is() { [ "$(bubble_centre "$scratch/windows.tsv" "$1")" = "$2" ]; }
+expect 0 "the bubble is the app's small square window above normal ones; its centre" centre_is 77 "700 928"
+expect 1 "another app's square window is never taken for the bubble" bubble_centre "$scratch/windows.tsv" 99
+printf '2\t77\tHyperMe\t25\t0\t652\t880\t96\t96\t\n' > "$scratch/windows.tsv"
+expect 1 "a bubble off screen is no bubble (no click is posted)" bubble_centre "$scratch/windows.tsv" 77
+printf '2\t77\tHyperMe\t25\t1\t652\t880\t96\t96\t\n4\t77\tHyperMe\t25\t1\t10\t10\t96\t96\t\n' > "$scratch/windows.tsv"
+expect 1 "two candidates are no bubble (no click is posted at a guess)" bubble_centre "$scratch/windows.tsv" 77
+
+# --- The live workflow's rules (the plan's T-7: cost cap, secrets, triggers) ----------------------
+
+wf="$root/.github/workflows/live.yml"
+# The triggers: the top-level keys of its `on:` block.
+triggers() { awk '/^on:/ { on = 1; next } on && /^[^ #]/ { exit } on && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' "$1"; }
+only_by_hand() {
+  local t
+  t=$(triggers "$1" | tr '\n' ' ')
+  [ -n "$t" ] || return 1
+  for x in $t; do
+    case $x in workflow_dispatch | schedule) ;; *) echo "trigger $x"; return 1 ;; esac
+  done
+}
+no_secret() { ! grep -nE 'secrets\.|_KEY|_TOKEN' "$1"; }
+read_only() { grep -qE '^  contents: read$' "$1" && ! grep -nE ':[[:space:]]*write' "$1"; }
+no_credentials() {
+  [ "$(grep -c 'uses: actions/checkout@' "$1")" -ge 1 ] \
+    && [ "$(grep -c 'uses: actions/checkout@' "$1")" = "$(grep -c 'persist-credentials: false' "$1")" ]
+}
+bounded() { grep -qE '^    timeout-minutes: [0-9]+$' "$1"; }
+own_group() { grep -qE '^  group: live-rig$' "$1"; }
+expect 0 "the live workflow starts only by hand or on its schedule, never on a pull request" only_by_hand "$wf"
+expect 0 "the live workflow names no secret, key or token (its cost cap is 0 USD)" no_secret "$wf"
+expect 0 "the live workflow reads the repository and writes nothing" read_only "$wf"
+expect 0 "the live workflow keeps no credentials after checkout" no_credentials "$wf"
+expect 0 "the live workflow has a timeout" bounded "$wf"
+expect 0 "the live workflow has a concurrency group of its own, apart from e2e-<pull request>" own_group "$wf"
+# The rules themselves catch what they are for, on made-up workflows.
+printf 'on:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  contents: read\n' > "$scratch/pr.yml"
+expect 1 "a workflow started by pull requests is caught" only_by_hand "$scratch/pr.yml"
+printf 'on:\npermissions:\n  contents: read\n' > "$scratch/none.yml"
+expect 1 "a workflow with no trigger is caught" only_by_hand "$scratch/none.yml"
+# shellcheck disable=SC2016 # a workflow's expression, written as is
+printf 'env:\n  K: ${{ secrets.OPENAI }}\n' > "$scratch/secret.yml"
+expect 1 "a workflow that names a secret is caught" no_secret "$scratch/secret.yml"
+printf 'permissions:\n  contents: read\n  issues: write\n' > "$scratch/write.yml"
+expect 1 "a workflow that may write is caught" read_only "$scratch/write.yml"
+printf '      - uses: actions/checkout@v4\n' > "$scratch/creds.yml"
+expect 1 "a checkout that keeps its credentials is caught" no_credentials "$scratch/creds.yml"
+
+# --- AC-30: what a press into the secure field may leave in the store -----------------------------
+
+if command -v sqlite3 > /dev/null; then
+  store() { # <rows sql>: a run's store with the dictations and trace tables and those rows
+    work="$scratch/store-$RANDOM"
+    mkdir -p "$work/data/history"
+    sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE dictations (id INTEGER PRIMARY KEY, text TEXT, state TEXT);
+      CREATE TABLE trace (id INTEGER PRIMARY KEY, history_id INTEGER); $1"
+  }
+  counts_unfinished() {
+    store "INSERT INTO dictations (text, state) VALUES ('x', 'done');"
+    local before after
+    before=$(recorded_count)
+    sqlite3 "$work/data/history/history.sqlite3" "INSERT INTO dictations (text, state) VALUES (NULL, 'recording')"
+    after=$(recorded_count)
+    ! secure_verdict 1 0 "$before" "$after" > /dev/null
+  }
+  expect 0 "AC-30: a recording from the secure field that never finished is seen, and red" counts_unfinished
+  counts_traces() {
+    store ""
+    local before after
+    before=$(recorded_count)
+    sqlite3 "$work/data/history/history.sqlite3" "INSERT INTO trace (history_id) VALUES (NULL)"
+    after=$(recorded_count)
+    ! secure_verdict 1 0 "$before" "$after" > /dev/null
+  }
+  expect 0 "AC-30: a trace left by a press into the secure field is red" counts_traces
+  unreadable() {
+    work="$scratch/no-store"
+    [ -z "$(recorded_count)" ]
+  }
+  expect 0 "AC-30: a store that cannot be read gives no count (never a pass)" unreadable
+else
+  fail "AC-30: the secure field's store counts (not run: no sqlite3)"
+fi
+
+# --- AC-29: the report's last line ----------------------------------------------------------------
+
+closed_with() { # <list>: the exit line a run with every check ok writes for that list
+  tap="$scratch/close.tap"
+  printf '# live\nok one\nok two\n' > "$tap"
+  failures=0
+  live_close "$1" > /dev/null
+  tail -1 "$tap"
+}
+exit_line() { [ "$(closed_with "$1")" = "$2" ]; }
+expect 0 "AC-29: a run of an empty list ends its report '# exit 1', never 0" exit_line "$scratch/empty.txt" "# exit 1"
+expect 0 "AC-29: a run of an unreadable list ends its report '# exit 1'" exit_line "$scratch/no-such-list.txt" "# exit 1"
+expect 0 "AC-29: a run with a check missing ends its report non-zero" exit_line "$scratch/checks3.txt" "# exit 1"
+expect 0 "AC-29: a run with every listed check ok ends its report '# exit 0'" exit_line "$scratch/checks.txt" "# exit 0"
+
+# Issue 960: every event the gesture helper posts has its modifier flags set to none on the line
+# before, so a modifier left in the HID system state (the app's own ⌘V) never rides on a key or a
+# click. Read from the source, which this Linux job cannot build.
+bare_posts() { # <swift file>: each post has `<same event>.flags = []` alone on the line before
+  awk '/^[[:space:]]*\/\// { prev = $0; next }
+       /\.post[[:space:]]*\(|postToPid|CGEventPost|tapPostEvent/ {
+         n++
+         recv = $0; sub(/^[[:space:]]*/, "", recv); sub(/\??\.post.*/, "", recv)
+         want = "^[[:space:]]*" recv "\\??\\.flags = \\[\\]$"
+         if (recv !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || prev !~ want) bad++
+       }
+       { prev = $0 }
+       END { exit !(n > 0 && bad == 0) }' "$1"
+}
+gesture="$(cd "$(dirname "$0")/.." && pwd -P)/rig/fixture/Gesture.swift"
+expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$gesture"
+refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swift"; }
+expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
+expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
+expect 0 "issue 960: the flags of another event do not count" refused 'other.flags = []\nevent.post(tap: at)\n'
+expect 0 "issue 960: a post written another way is counted" refused 'event.flags = []\nevent.post(tap: at)\nCGEventPost(at, e)\n'
+
+echo "# $total failed"
+[ "$total" -eq 0 ]

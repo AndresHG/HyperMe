@@ -31,6 +31,8 @@ on:
       - "scripts/rig-e2e-lib.sh"
       - "scripts/test-rig-e2e.sh"
       - "scripts/test-rig-guards.sh"
+      - "scripts/rig-live.sh"
+      - "rig/fixture/**"
       - "scripts/release-symbols.sh"
       - "scripts/rig-ledger.sh"
       - "rig/probe/guard.sh"

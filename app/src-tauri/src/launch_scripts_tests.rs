@@ -143,7 +143,14 @@ fn keys_lines(text: &str) -> Vec<&str> {
 /// keyed steps, and refuses to while the installed app runs (`test-hands-on.sh` holds that);
 /// every line of it that mentions the switch also passes the app's own variable.
 /// `scripts/test-hands-on.sh` is its test, and launches nothing.
-const KEYS_EXCEPTIONS: [&str; 2] = ["scripts/hands-on.sh", "scripts/test-hands-on.sh"];
+/// `scripts/rig-live.sh` (T-7, spec 671 AC-30) starts the rig build with the switch so a scripted
+/// Escape reaches the card and the sheet; it runs on a hosted runner only, and is held to
+/// [`hosted_keys_check`].
+const KEYS_EXCEPTIONS: [&str; 3] = [
+    "scripts/hands-on.sh",
+    "scripts/test-hands-on.sh",
+    "scripts/rig-live.sh",
+];
 
 /// The scripts that start the installed kind of HyperMe: T-8's update test, and T-10's release
 /// rehearsal, which starts the release as a user installs it. They must, since an update is of
@@ -154,6 +161,18 @@ const KEYS_EXCEPTIONS: [&str; 2] = ["scripts/hands-on.sh", "scripts/test-hands-o
 /// keys switch.
 const INSTALLED_EXCEPTIONS: [&str; 2] = ["scripts/update-test.sh", "scripts/release-rehearsal.sh"];
 
+/// Whether `lines` source the hosted-runner guard and call `rig_hosted_guard` at the top level,
+/// in that order, both before line `first`.
+fn guard_before(lines: &[&str], first: usize) -> bool {
+    let sourced = lines
+        .iter()
+        .position(|line| *line == ". \"$root/rig/probe/guard.sh\"");
+    let guarded = lines
+        .iter()
+        .position(|line| line.starts_with("rig_hosted_guard "));
+    matches!((sourced, guarded), (Some(s), Some(g)) if s < g && g < first)
+}
+
 /// T-8: a script that starts the installed kind calls `rig_hosted_guard` at its top level, after
 /// sourcing the guard and before any line that launches, and does not export the app's own
 /// variable either (which would make it start nothing and pass in silence).
@@ -163,15 +182,8 @@ fn installed_check(text: &str) -> Result<(), String> {
         .iter()
         .position(|line| launches(line))
         .ok_or("it launches nothing: drop it from the exceptions")?;
-    let sourced = lines
-        .iter()
-        .position(|line| *line == ". \"$root/rig/probe/guard.sh\"");
-    let guarded = lines
-        .iter()
-        .position(|line| line.starts_with("rig_hosted_guard "));
-    match (sourced, guarded) {
-        (Some(s), Some(g)) if s < g && g < first => {}
-        _ => return Err("the hosted-runner guard does not run before its first launch".into()),
+    if !guard_before(&lines, first) {
+        return Err("the hosted-runner guard does not run before its first launch".into());
     }
     if lines.iter().any(|line| line.contains(REQUIRE_TEST_COPY)) {
         return Err(format!("it sets {REQUIRE_TEST_COPY}"));
@@ -193,6 +205,65 @@ fn the_installed_exception_needs_the_guard_first() {
     assert!(installed_check(&format!(". \"$root/rig/probe/guard.sh\"\n{launch}")).is_err());
     assert!(installed_check(&format!("{guard}export {REQUIRE_TEST_COPY}=1\n{launch}")).is_err());
     assert!(installed_check(guard).is_err());
+}
+
+/// T-7: the live job may start the rig build with the keys switch only behind the hosted-runner
+/// guard and the app's own variable, both before the first line that mentions the switch, and
+/// only on a line that starts the rig build with a scenario (`HYPERME_RIG=` and `"$binary"`),
+/// never exported.
+fn hosted_keys_check(text: &str) -> Result<(), String> {
+    let lines: Vec<&str> = commands(text).collect();
+    let first = lines
+        .iter()
+        .position(|line| line.contains(DEV_KEYS_SWITCH))
+        .ok_or("it never mentions the keys switch: drop it from the exceptions")?;
+    if !guard_before(&lines, first) {
+        return Err("the hosted-runner guard does not run before the keys switch".into());
+    }
+    if !lines
+        .iter()
+        .position(|line| *line == export())
+        .is_some_and(|at| at < first)
+    {
+        return Err(format!("no `{}` before the keys switch", export()));
+    }
+    if let Some(line) = keys_lines(text).into_iter().find(|line| {
+        !line.contains("HYPERME_RIG=")
+            || !line.contains("\"$binary\"")
+            || line.split_whitespace().any(|word| word == "export")
+    }) {
+        return Err(format!("the keys switch off the rig launch: {line}"));
+    }
+    Ok(())
+}
+
+/// T-7: the live job's check passes the guard and the export first, and refuses the switch
+/// before either, or on a line that is not the rig launch.
+#[test]
+fn the_live_job_sets_the_keys_only_behind_the_guard() {
+    let guard = ". \"$root/rig/probe/guard.sh\"\nrig_hosted_guard scripts/x.sh\n";
+    let launch = format!("{DEV_KEYS_SWITCH}=1 HYPERME_RIG=\"$s\" \"$binary\" &\n");
+    let export = format!("{}\n", export());
+    assert_eq!(
+        hosted_keys_check(&format!("{guard}{export}{launch}")),
+        Ok(())
+    );
+    assert!(hosted_keys_check(&format!("{export}{launch}{guard}")).is_err());
+    assert!(hosted_keys_check(&format!("{guard}{launch}{export}")).is_err());
+    assert!(hosted_keys_check(&format!("{guard}{export}export {DEV_KEYS_SWITCH}=1\n")).is_err());
+    assert!(hosted_keys_check(&format!("{guard}{export}")).is_err());
+    assert!(
+        hosted_keys_check(&format!(
+            "{guard}{export}export {DEV_KEYS_SWITCH}=1 HYPERME_RIG=x \"$binary\"\n"
+        ))
+        .is_err()
+    );
+    assert!(
+        hosted_keys_check(&format!(
+            "{guard}{export}{DEV_KEYS_SWITCH}=1 HYPERME_RIG=x\n"
+        ))
+        .is_err()
+    );
 }
 
 /// Whether a script's text launches a copy (`Some`), and if so whether it requires a test copy:
@@ -307,6 +378,7 @@ fn every_launching_script_requires_a_test_copy() {
         assert!(line.contains(&format!("{REQUIRE_TEST_COPY}=1")), "{line}");
     }
     assert_eq!(launch_check(read("scripts/test-hands-on.sh")), None);
+    assert_eq!(hosted_keys_check(read("scripts/rig-live.sh")), Ok(()));
     for known in [
         "scripts/measure-idle.sh",
         "scripts/keydown-turns.sh",

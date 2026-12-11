@@ -1,0 +1,16 @@
+# Spec 671 AC-29: the checks of the live job (scripts/rig-live.sh), one a line, as its report
+# names them (`live::<name>`, from its first line `# live`). A run in which any of them did not
+# report exactly once, or reported `not ok`, is red; so is a run of this list with no name in it.
+# A check joins this list in the pull request that adds it, never after.
+
+# The tone plays into the virtual input, which is the default input (design 9).
+live::virtual_input
+# AC-29: at least 20 scripted dictations reached the run's trace store, each with the cleaned text.
+live::dictations_traced
+# AC-30: the fixture app in front, key and holding its selection after the bubble shown, a click
+# on it, the quick sheet opened and closed, each dictation, a card shown and dismissed.
+live::focus_stays
+# AC-30: each dictation's text in the fixture's field once, and the clipboard as it was.
+live::paste_lands
+# AC-30: a dictation into the fixture's secure field records nothing.
+live::secure_field_is_silent
