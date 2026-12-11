@@ -600,12 +600,12 @@ the reviewed draft, so AC-8 stands first, out of order.
   `[check: replay::a_gap_keeps_both_sides, replay::a_lost_device_hands_over]`
 - **AC-5** The replay suite runs in under 10 s on a made-up clock, with no sleep, no thread of its
   own, no device and no network, on Linux and macOS, and two runs deliver the same samples in the
-  same order. `[check: replay::runs_are_identical]` `[job: replay suite under 10 s]`
+  same order. `[check: replay::runs_are_identical]` `[job: Replay suite under 10 s (spec 671, AC-5)]`
 - **AC-6** The release build's feature tree (`cargo tree -p hyperme-app -e features` with the
   release features) names neither `replay` nor `rig`, the release scripts do not pass them, and the
   release binary holds no symbol from the replay or rig modules. The symbol check first finds a
   symbol it knows is there, so a stripped binary cannot pass it. `[check:
-  release_build::no_rig_in_a_release]` `[job: release tree]`
+  release_build::no_rig_in_a_release]` `[job: Release guard, the binary (spec 671, AC-6)]`
 - **AC-7** On the owner's Mac with the built-in microphone, key-down marks from the commit before
   slice 1 and from slice 1, taken in turns in one sitting (`HYPERME_PERF_TAPS=20`, three rounds
   each), have medians of `first sample` less `press` within 5 ms of each other; the load average is
