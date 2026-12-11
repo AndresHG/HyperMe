@@ -1,0 +1,132 @@
+#!/bin/sh
+# `pass` and `fail` only print and count, and `pass` cannot fail, so `test && pass || fail` is an
+# if-then-else here.
+# shellcheck disable=SC2015
+# T-9 AC-3: scripts/idle-compare.sh, given stand-in bundles of each kind and stand-in samples,
+# refuses what it must refuse, and is red only when the after build is worse beyond the measured
+# spread. Starts no app: the samples come from HM_IDLE_SAMPLER. Runs on Linux and macOS.
+#
+#   sh scripts/test-idle-compare.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+compare="$root/scripts/idle-compare.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
+pass() { echo "ok: $*"; }
+
+# bundle NAME IDENTIFIER WITH_T1: a stand-in .app as bundle-macos.sh writes it.
+bundle() {
+  b="$work/$1.app"
+  mkdir -p "$b/Contents/MacOS"
+  cat > "$b/Contents/Info.plist" <<PLIST
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>$2</string>
+  <key>HyperMeGitCommit</key><string>$1</string>
+</dict>
+</plist>
+PLIST
+  if [ "$3" = yes ]; then
+    printf '#!/bin/sh\n# HYPERME_REQUIRE_TEST_COPY\nexit 0\n' > "$b/Contents/MacOS/hyperme"
+  else
+    printf '#!/bin/sh\nexit 0\n' > "$b/Contents/MacOS/hyperme"
+  fi
+  chmod +x "$b/Contents/MacOS/hyperme"
+  echo "$b"
+}
+dev_a=$(bundle dev-a org.hyperme.HyperMe.dev yes)
+dev_b=$(bundle dev-b org.hyperme.HyperMe.dev yes)
+old=$(bundle old org.hyperme.HyperMe.dev no)
+installed=$(bundle installed org.hyperme.HyperMe yes)
+
+# The stand-in sampler: round N of SIDE prints line N of $work/samples/SIDE
+# ("cpu_seconds footprint_start_kib footprint_end_kib wakeups").
+cat > "$work/sampler" <<'SH'
+#!/bin/sh
+sed -n "${3}p" "$SAMPLES/$1"
+SH
+chmod +x "$work/sampler"
+export HM_IDLE_SAMPLER="$work/sampler"
+
+# samples NAME BEFORE_LINES AFTER_LINES: a set of samples, three rounds a side, 600 s each.
+samples() {
+  mkdir -p "$work/$1"
+  printf '%s\n' "$2" | tr ';' '\n' > "$work/$1/before"
+  printf '%s\n' "$3" | tr ';' '\n' > "$work/$1/after"
+}
+
+run() { # SAMPLES ARGS...: the exit code of idle-compare.sh, its output in $work/out
+  set_name="$1"; shift
+  set +e
+  SAMPLES="$work/$set_name" sh "$compare" --seconds 600 --rounds 3 "$@" >"$work/out" 2>&1
+  code=$?
+  set -e
+  echo "$code"
+}
+
+# #839's numbers: 0.01% and 24 MB before; 0.2% to 0.33% and 25 to 32 MB after.
+samples flat "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
+  "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
+samples cpu "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
+  "1.20 24576 24576 9;1.30 24576 24576 9;1.98 24576 24576 9"
+samples noisy "0.06 24576 24576 1;1.50 24576 24576 1;0.60 24576 24576 1" \
+  "0.90 24576 24576 1;0.30 24576 24576 1;0.60 24576 24576 1"
+samples footprint "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
+  "0.06 24576 25600 1;0.06 24576 32768 1;0.06 24576 32768 1"
+samples small "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
+  "0.06 24576 25200 1;0.06 24576 25200 1;0.06 24576 25200 1"
+samples better "1.20 24576 24576 9;1.30 24576 24576 9;1.98 24576 24576 9" \
+  "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
+samples drift "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1" \
+  "0.06 24576 22528 1;0.06 24576 26624 1;0.06 24576 24576 1"
+samples exited "0.06 24576 24576 1;exited;0.06 24576 24576 1" \
+  "0.06 24576 24576 1;0.06 24576 24576 1;0.06 24576 24576 1"
+
+# Refusals, before any round.
+[ "$(run flat "$installed" "$dev_b")" = 2 ] && grep -q "not the dev app's" "$work/out" &&
+  pass "refuses the installed app's identifier" || fail "an org.hyperme.HyperMe bundle was not refused: $(cat "$work/out")"
+[ "$(run flat "$dev_a" "$installed")" = 2 ] &&
+  pass "refuses the installed app's identifier as the after build" || fail "after = installed was not refused"
+[ "$(run flat "$old" "$dev_b")" = 2 ] && grep -q "without T-1" "$work/out" &&
+  pass "refuses a build without T-1" || fail "a build without T-1 was not refused: $(cat "$work/out")"
+[ "$(run flat "$dev_a" "$work/missing.app")" = 2 ] &&
+  pass "refuses a folder that is not a bundle" || fail "a missing bundle was not refused"
+code=$(HYPERME_DEV_KEYS=1 run flat "$dev_a" "$dev_b")
+[ "$code" = 2 ] && grep -q HYPERME_DEV_KEYS "$work/out" &&
+  pass "refuses a copy that hears the dictation key" || fail "HYPERME_DEV_KEYS=1 was not refused: $(cat "$work/out")"
+# Off a GitHub-hosted macOS runner (this machine, or an Ubuntu runner), --runner is refused, so it
+# cannot waive the T-1 check on a person's Mac.
+code=$(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 run flat --runner "$old" "$dev_b")
+[ "$code" = 2 ] && grep -q "GitHub-hosted macOS runner" "$work/out" &&
+  pass "--runner is refused off a hosted Mac runner" || fail "--runner was accepted off a runner: $(cat "$work/out")"
+
+# Verdicts.
+[ "$(run flat "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
+  pass "the same numbers are green" || fail "flat samples were not green: $(cat "$work/out")"
+[ "$(run cpu "$dev_a" "$dev_b")" = 1 ] && grep -q "verdict: RED (worse: CPU)" "$work/out" &&
+  pass "#839's CPU (0.01% to 0.2-0.33%) is red" || fail "a CPU regression was not red: $(cat "$work/out")"
+[ "$(run noisy "$dev_a" "$dev_b")" = 0 ] &&
+  pass "a difference inside the measured spread is green" || fail "noise was called red: $(cat "$work/out")"
+[ "$(run footprint "$dev_a" "$dev_b")" = 1 ] && grep -q "footprint" "$work/out" &&
+  pass "#839's footprint (24 MB to 25-32 MB) is red" || fail "a footprint regression was not red: $(cat "$work/out")"
+[ "$(run small "$dev_a" "$dev_b")" = 0 ] &&
+  pass "a footprint under 1 MB more is green" || fail "0.6 MB more was called red: $(cat "$work/out")"
+[ "$(run drift "$dev_a" "$dev_b")" = 1 ] && grep -q "footprint drift" "$work/out" &&
+  pass "an after footprint that moves 4 MB between rounds is red" || fail "drift was not red: $(cat "$work/out")"
+[ "$(run better "$dev_a" "$dev_b")" = 0 ] &&
+  pass "a build that got better is green" || fail "an improvement was called red"
+[ "$(run exited "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED" "$work/out" && ! grep -q "verdict:" "$work/out" &&
+  pass "a round that measured nothing is never a verdict" || fail "an exited round gave a verdict: $(cat "$work/out")"
+
+# The rounds alternate, so a drift of the machine falls on both sides.
+run flat "$dev_a" "$dev_b" >/dev/null
+order=$(grep -o '^Round [0-9], [a-z]*' "$work/out" | sed 's/^Round //' | tr '\n' ' ')
+[ "$order" = "1, before 1, after 2, after 2, before 3, before 3, after " ] &&
+  pass "rounds alternate before, after, after, before" || fail "round order: $order"
+
+echo "$failures failure(s)"
+[ "$failures" = 0 ]

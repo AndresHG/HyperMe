@@ -1,0 +1,140 @@
+name: Idle bisect
+
+# T-9 AC-1 and AC-4 (docs/plans/2026-12-10-test-system.md, issue 839): idle CPU and memory of
+# HyperMe builds compared on a clean hosted Mac, never on a person's Mac. Started by hand only:
+# never on a schedule, never on pull requests. Each job builds the base commit and one point,
+# wraps each release binary as a dev-app bundle (scripts/bundle-macos.sh --dev --binary) and runs
+# scripts/idle-compare.sh on the two in turns, from the job's shell. A point equal to the base
+# compares one build with itself: the runner's own spread (AC-4).
+#
+# Builds from before T-1 run here only: idle-compare.sh refuses them anywhere but a GitHub-hosted
+# macOS runner (--runner, rig/probe/guard.sh). `contents: read`, no secret, ad-hoc signing.
+#
+# Before this file is on master, a push to a branch named idle-bisect/... runs it with the
+# defaults below (GitHub starts workflow_dispatch only for files on the default branch).
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Base commit (the before side of every job)"
+        default: "763f3cc"
+      points:
+        description: "Commits to compare with the base, space-separated (at most 5 at once)"
+        default: "763f3cc 1812482"
+      seconds:
+        description: "Idle window per round, seconds"
+        default: "600"
+      rounds:
+        description: "Rounds per side"
+        default: "3"
+  push:
+    branches: ["idle-bisect/**"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  BASE: ${{ inputs.base || '763f3cc' }}
+  SECONDS_PER_ROUND: ${{ inputs.seconds || '600' }}
+  ROUNDS: ${{ inputs.rounds || '3' }}
+
+jobs:
+  points:
+    name: Points
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - id: list
+        env:
+          POINTS: ${{ inputs.points || '763f3cc 1812482' }}
+        run: |
+          json=$(printf '%s\n' $POINTS | jq -R . | jq -cs .)
+          [ "$(echo "$json" | jq length)" -le 5 ] || { echo "At most 5 points at once (5 Mac jobs per account)" >&2; exit 1; }
+          echo "matrix=$json" >> "$GITHUB_OUTPUT"
+
+  compare:
+    name: Idle ${{ matrix.point }} against the base (macos-26)
+    needs: points
+    runs-on: macos-26
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        point: ${{ fromJson(needs.points.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The tools: this branch's scripts, whatever commit is measured.
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+      # The tree the builds come from.
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          shared-key: idle-bisect
+
+      - name: Build the base and the point
+        env:
+          POINT: ${{ matrix.point }}
+          HYPERME_LOCAL_IDENTITY: ""
+        run: |
+          mkdir -p "$RUNNER_TEMP/bins" "$RUNNER_TEMP/apps"
+          build() { # COMMIT NAME
+            git -C src checkout --quiet --force "$1"
+            start=$(date +%s)
+            (cd src && cargo build --release -p hyperme-app --features custom-protocol --locked)
+            cp src/target/release/hyperme "$RUNNER_TEMP/bins/$2"
+            echo "Build of $1: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          # Each binary as a dev-app bundle, its commit written into the bundle, signed ad hoc again.
+          wrap() { # NAME COMMIT
+            (cd tools && scripts/bundle-macos.sh --dev --binary "$RUNNER_TEMP/bins/$1" --dest "$RUNNER_TEMP/apps/$1")
+            app="$RUNNER_TEMP/apps/$1/HyperMe Dev.app"
+            sed -i '' "s:<key>HyperMeGitCommit</key><string>[^<]*</string>:<key>HyperMeGitCommit</key><string>$2</string>:" "$app/Contents/Info.plist"
+            codesign --force --sign - --identifier org.hyperme.HyperMe.dev "$app"
+          }
+          build "$BASE" base
+          wrap base "$(git -C src rev-parse --short "$BASE")"
+          if [ "$(git -C src rev-parse "$POINT")" = "$(git -C src rev-parse "$BASE")" ]; then
+            cp "$RUNNER_TEMP/bins/base" "$RUNNER_TEMP/bins/point"
+          else
+            build "$POINT" point
+          fi
+          wrap point "$(git -C src rev-parse --short "$POINT")"
+
+      - name: Compare at idle, in turns
+        env:
+          POINT: ${{ matrix.point }}
+        run: |
+          set +e
+          sh tools/scripts/idle-compare.sh --runner --seconds "$SECONDS_PER_ROUND" --rounds "$ROUNDS" \
+            --stacks "$RUNNER_TEMP/evidence/stacks" --out "$RUNNER_TEMP/evidence/report.md" \
+            "$RUNNER_TEMP/apps/base/HyperMe Dev.app" "$RUNNER_TEMP/apps/point/HyperMe Dev.app"
+          code=$?
+          set -e
+          { echo "### $BASE against $POINT"; echo; cat "$RUNNER_TEMP/evidence/report.md" 2>/dev/null || echo "No report."; echo; echo "Exit: $code"; } >> "$GITHUB_STEP_SUMMARY"
+          # 1 is a verdict (the point is worse); only a refusal or an unmeasured round fails the job.
+          [ "$code" -le 1 ]
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: idle-${{ matrix.point }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
