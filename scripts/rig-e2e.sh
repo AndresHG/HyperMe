@@ -205,12 +205,17 @@ for _ in 1 2; do
   answer second > /dev/null
   until_n 10 home_is_open
   steps="$steps open $(($(windows) - baseline))"
+  # The open that lost the race must not have torn down Home's state (home.rs, a failed build
+  # runs `closed`): Settings, part of Home's page, still opens in it.
+  js home "window.openSettings('general'); return true" > /dev/null
+  settings_open() { [ "$(js home "return !!document.querySelector('.settings')")" = true ]; }
+  if until_n 10 settings_open; then steps="$steps settings"; else steps="$steps no-settings"; fi
   if close_home; then steps="$steps closed $(($(windows) - baseline))"; else steps="$steps not-closed"; fi
 done
-if [ "$steps" = " open 1 closed 0 open 1 closed 0" ]; then
+if [ "$steps" = " open 1 settings closed 0 open 1 settings closed 0" ]; then
   ok "home_opens_once"
 else
-  not_ok "home_opens_once" "windows beyond the $baseline before Home, after each step:$steps"
+  not_ok "home_opens_once" "windows beyond the $baseline before Home, after each step:$steps; open now: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
 fi
 if home_is_open; then gone_home; fi
 
@@ -265,12 +270,17 @@ if until_n 10 banner; then
   js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
   gone() { ! kill -0 "$pid" 2> /dev/null; }
   if until_n 15 gone; then
+    # The app is this script's child: a quit ends with 0, a crash or a signal does not.
+    wait "$pid"
+    code=$?
     pid=""
     session=""
     sleep 5
     # A restart would start the same binary again; only this run's binary is looked for.
     again=$(pgrep -f "^$binary" | tr '\n' ' ')
-    if [ -z "$again" ]; then
+    if [ "$code" -ne 0 ]; then
+      not_ok "restart_quits_a_test_copy" "it ended with status $code, not a quit"
+    elif [ -z "$again" ]; then
       ok "restart_quits_a_test_copy"
     else
       not_ok "restart_quits_a_test_copy" "it quit, then started again: pids $again"
