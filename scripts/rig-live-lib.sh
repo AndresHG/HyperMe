@@ -37,26 +37,41 @@ live_names() {
 }
 
 # AC-29: the report holds each listed check exactly once and every one is `ok`. A list that
-# cannot be read or names nothing is red: a run that checked nothing has not passed. Uses the
-# end-to-end run's `tally`, which adds a `not ok` for each check not reported exactly once.
-live_verdict() {
-  local names
+# cannot be read or names nothing is red: a run that checked nothing has not passed. A check not
+# reported exactly once gets a `not ok` line of its own here.
+# R-10: <quarantined>, the names `scripts/ci-quarantine.sh live` prints (space or line separated):
+# such a check's `not ok` or not measured is said, marked "(quarantined)", and is not red. A
+# quarantined check that did not report exactly once is still red: it must run and be reported.
+live_verdict() { # <checks list> [quarantined]
+  local names quarantined
+  quarantined=" $(echo "${2:-}" | tr '\n' ' ') "
   names=$(live_names "$1" 2> /dev/null)
   if [ -z "$names" ]; then
     echo "no check is listed in $1"
     return 1
   fi
-  local t n
+  local t n red=0 line name
   for t in $names; do
     # A check not measured (`ok <name> # SKIP …`, AC-8b-1) is reported, never green.
     n=$(grep -cE "^(not )?ok $t( # SKIP .*)?\$" "$tap")
-    if [ "$n" -ne 1 ]; then not_ok "$t" "reported $n times, not once"; fi
+    if [ "$n" -ne 1 ]; then
+      not_ok "$t" "reported $n times, not once"
+      red=1
+    fi
   done
-  if grep -qE '^not ok |^ok [^ ]+ # SKIP ' "$tap"; then
-    grep -E '^not ok |^ok [^ ]+ # SKIP ' "$tap"
-    return 1
-  fi
-  return 0
+  while IFS= read -r line; do
+    name=${line#not ok }
+    name=${name#ok }
+    name=${name%% *}
+    case "$quarantined" in
+      *" $name "*) echo "$line (quarantined)" ;;
+      *)
+        echo "$line"
+        red=1
+        ;;
+    esac
+  done < <(grep -E '^not ok |^ok [^ ]+ # SKIP ' "$tap")
+  return "$red"
 }
 
 # AC-8b-1: the soak. <traced> dictations of the soak traced, the app's physical footprint in KiB

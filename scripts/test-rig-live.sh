@@ -457,5 +457,24 @@ expect 1 "AC-29: a check reported through another check's verdict is refused" wi
 printf 'report_check other paste_verdict\n' > "$scratch/none.sh"
 expect 1 "AC-29: a listed check with no report_check is refused" wiring "$scratch/none.sh" "$scratch/one.txt"
 
+# --- R-10: a quarantined check still runs and is reported, and does not turn the run red -------
+printf 'live::one\nlive::two\n' > "$scratch/checks-q.txt"
+q_run() { # <quarantined names> <report lines...>
+  tap="$scratch/q.tap"
+  echo "# live" > "$tap"
+  local q=$1
+  shift
+  for l in "$@"; do echo "$l" >> "$tap"; done
+  failures=0
+  live_verdict "$scratch/checks-q.txt" "$q" > "$scratch/q.out"
+}
+expect 0 "R-10: a quarantined check that failed does not turn the run red" q_run "two" "ok one" "not ok two"
+expect 0 "R-10: a quarantined check not measured does not turn the run red" q_run "two" "ok one" "ok two # SKIP not measured: x"
+expect 1 "R-10: another check that failed is still red" q_run "two" "not ok one" "ok two"
+expect 1 "R-10: a quarantined check that did not report is still red" q_run "two" "ok one"
+expect 1 "R-10: with nothing quarantined, a failure is red" q_run "" "ok one" "not ok two"
+q_said() { q_run "two" "ok one" "not ok two"; grep -qx "not ok two (quarantined)" "$scratch/q.out"; }
+expect 0 "R-10: a quarantined failure is still said, marked quarantined" q_said
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
