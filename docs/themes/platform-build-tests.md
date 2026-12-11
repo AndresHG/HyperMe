@@ -439,8 +439,9 @@ to the workflow thread. `tests/fake_shapes.rs` holds the fake MCP answers of
 lean on a key Google no longer sends.
 
 **Provider checks** (T-3 PR 3, #900) run on change and before a release, never on a schedule:
-`scripts/provider-check.sh --plan` shows the providers, calls and cost (about 1 US cent for the
-built-in catalogue, an unmeasured estimate), and `--run --yes-cost <cents>` makes one short real
+`scripts/provider-check.sh --plan` shows the providers, calls, the estimated cost (about 1 US
+cent for the built-in catalogue, unmeasured) and the most it can cost, with each cleanup answer
+capped at 2000 tokens. `--run --yes-cost <cents>`, at or above that bound, makes one short real
 call per speech and cleanup provider in the owner's terminal, with the dev copy's keys
 (`HyperMe Dev`, read-only), never in CI. Results go to `docs/results/<date>-provider-check.md`
 and the candidate record. `scripts/provider-files.txt` says which files under
