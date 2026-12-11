@@ -1834,6 +1834,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "hyperme-core",
+ "hyperme-platform",
  "hyperme-providers",
  "reqwest",
  "rmcp",

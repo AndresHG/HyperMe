@@ -51,6 +51,11 @@ http-body-util = "0.1.5"
 # thinking never reaches them. Already in the tree through hyperme-core; MIT.
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
+# The provider check example reads the dev copy's keys through the app's own Keychain store,
+# read-only (examples/provider_check.rs, T-3 PR 3). A workspace crate, no new dependency.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+hyperme-platform = { path = "../hyperme-platform" }
+
 [lints]
 workspace = true
 
@@ -65,4 +70,8 @@ test = true
 
 [[example]]
 name = "test_account"
+test = true
+
+[[example]]
+name = "provider_check"
 test = true

@@ -30,6 +30,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - Every provider on its own API, a default model for tasks with per-task overrides (owner,
   6 December 2026, [spec 560](../../specs/560-provider-layer/spec.md)). Model names live in
   config, never in code.
+- A change to a provider file (`scripts/provider-files.txt`) needs a real provider check before
+  the next release (R-4): `scripts/provider-check.sh --run --yes-cost <cents>`, on the owner's
+  yes, in his terminal, with the dev copy's keys (T-3 PR 3, #900).
 - 0.1.0 shipped dictation on 3 December 2026; its open live checks moved to 0.2.
 - With a Bluetooth headset as the system's default input and no microphone picked, a dictation
   records from the Mac's own microphone (owner, 8 December 2026, "The Mac's microphone",
