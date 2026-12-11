@@ -438,7 +438,16 @@ login user `runner`), and refuses a scenario folder that is, is inside or holds 
 `scripts/test-rig-guards.sh` against the build, and makes one sealed run
 (`scripts/rig-sealed.sh`). Never in a release: `scripts/release-symbols.sh` fails on the rig's
 symbols, and `release_build.rs` on the feature. What differs from the design is in
-[design.md 6.1](../../specs/671-test-rig/design.md). Slice 7 (end to end) is next.
+[design.md 6.1](../../specs/671-test-rig/design.md).
+
+**End to end** (spec 671 slice 7, T-6): the workflow `e2e.yml` builds the rig build with the
+end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, behind `rig`,
+granted by `app/src-tauri/rig/tauri.rig.json` passed as `TAURI_CONFIG`) and runs
+`scripts/rig-e2e.sh` on every pull request that touches the app: Home opens as one window and
+closes, twice; a setting changed in the page reaches the scenario's `config.toml`; a question
+typed after the name reaches Chat without it (M-9); a scripted dictation reaches History. curl over
+the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
+8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
@@ -643,8 +652,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
   on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
   `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s reports (`rig-reports-rig-build`) are not read by `rig-ledger.sh --from-ci`,
-  which reads `ci.yml`'s runs only: T-2 is asked to call the file from `ci.yml`
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
+  which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script

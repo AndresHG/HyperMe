@@ -238,6 +238,12 @@ fn main() {
             });
         })
         .invoke_handler(specta.invoke_handler());
+    // Spec 671, slice 7: the end-to-end driver, in a rig build only. Its permissions are granted
+    // only by rig/tauri.rig.json, passed as TAURI_CONFIG to that build.
+    #[cfg(all(target_os = "macos", feature = "rig"))]
+    let builder = builder
+        .plugin(tauri_plugin_wdio::init())
+        .plugin(tauri_plugin_wdio_webdriver::init());
     let app = builder
         .setup(move |app| {
             #[cfg(target_os = "macos")]

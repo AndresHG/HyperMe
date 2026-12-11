@@ -27,6 +27,7 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "scripts/rig-sealed.sh"
+      - "scripts/rig-e2e.sh"
       - "scripts/test-rig-guards.sh"
       - "scripts/release-symbols.sh"
       - "scripts/rig-ledger.sh"
@@ -54,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false  # the job runs a binary built from pull-request code
-      - run: shellcheck -x scripts/rig-sealed.sh scripts/test-rig-guards.sh
+      - run: shellcheck -x scripts/rig-sealed.sh scripts/test-rig-guards.sh scripts/rig-e2e.sh
 
   rig:
     name: Rig build and its guards (macos-26)
@@ -108,7 +109,7 @@ jobs:
           done
           for t in a_scenario_needs_a_hosted_runner a_real_folder_is_refused a_scenario_is_sealed \
             a_scenario_reads_as_documented the_stand_ins_answer_through_the_real_clients \
-            a_restart_finds_the_stand_ins_ports; do
+            a_restart_finds_the_stand_ins_ports the_rig_config_keeps_every_capability; do
             grep -q "^test rig::tests::$t ... ok$" target/rig-reports/rig-build/app-rig.cargo.txt \
               || { echo "::error::rig::tests::$t did not run and pass"; missing=1; }
           done

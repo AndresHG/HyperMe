@@ -855,4 +855,37 @@ hold_ms = 1600
             );
         }
     }
+
+    /// Slice 7: a capability list in TAURI_CONFIG replaces the one built from capabilities/, so
+    /// the rig's config names every file there, and grants the driver nowhere else (AC-28).
+    #[test]
+    fn the_rig_config_keeps_every_capability() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let rig: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("rig/tauri.rig.json")).unwrap())
+                .unwrap();
+        let listed = rig["app"]["security"]["capabilities"].as_array().unwrap();
+        let mut names: Vec<String> = listed
+            .iter()
+            .filter_map(|c| c.as_str().map(str::to_owned))
+            .collect();
+        names.sort();
+        let mut files: Vec<String> = std::fs::read_dir(dir.join("capabilities"))
+            .unwrap()
+            .map(|entry| {
+                let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+                let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+                file["identifier"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        files.sort();
+        assert_eq!(names, files);
+        for file in std::fs::read_dir(dir.join("capabilities")).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(
+                !text.contains("wdio"),
+                "a shipped capability grants the driver"
+            );
+        }
+    }
 }

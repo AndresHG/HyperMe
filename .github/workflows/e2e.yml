@@ -1,0 +1,110 @@
+name: End to end
+
+# Spec 671, slice 7 (T-6 of docs/plans/2026-12-10-test-system.md): the built app driven end to
+# end on a GitHub-hosted Mac, on every pull request that touches the app (AC-28).
+#
+#   - builds the rig build with the end-to-end driver's two plugins, granted by
+#     app/src-tauri/rig/tauri.rig.json passed as TAURI_CONFIG to this build only;
+#   - runs scripts/rig-e2e.sh: Home opens as one window and closes, twice; a setting changed in
+#     the page reaches the scenario's config.toml; a question typed after the name reaches Chat
+#     without it; a scripted dictation reaches History. Speech and cleanup are loopback stand-ins,
+#     the Keychain is in memory, and the folders are the scenario's own (spec 671, R-27).
+#
+# A workflow of its own: ci.yml has one writer in this version (T-2). Its report goes to the
+# artifact `rig-reports-e2e` in the ledger's format (tests named `e2e::<test>`);
+# `scripts/rig-ledger.sh --from-ci` reads ci.yml's runs only, so until ci.yml calls this file
+# (`workflow_call`) the ledger reads it by hand.
+#
+# Nothing here can publish or sign: `contents: read`, no secret, no key; no provider is called.
+
+on:
+  pull_request:
+    paths:
+      - "app/src-tauri/**"
+      - "app/web/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "scripts/rig-e2e.sh"
+      - "scripts/rig-ledger.sh"
+      - "rig/probe/guard.sh"
+      - ".github/workflows/e2e.yml"
+  push:
+    branches: [master]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  e2e:
+    name: End to end (macos-26)
+    # The image the probe read (docs/results/2026-12-09-rig-probe.md): the embedded driver
+    # answers, and a binary started from the job's shell has the runner's grants.
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The app's build script builds its pages with Vite.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder e2e
+
+      - name: Build the rig build with the driver
+        run: |
+          start=$(date +%s)
+          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
+            cargo build -p hyperme-app --features rig,custom-protocol --locked
+          echo "Rig build with the driver: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: End to end (spec 671, AC-28)
+        run: |
+          status=0
+          bash scripts/rig-e2e.sh target/debug/hyperme "$RUNNER_TEMP/e2e" || status=$?
+          cp "$RUNNER_TEMP/e2e/e2e.tap" target/rig-reports/e2e/e2e.tap
+          cat "$RUNNER_TEMP/e2e/e2e.tap" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Keep the run's evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-evidence
+          path: |
+            ${{ runner.temp }}/e2e/*.tap
+            ${{ runner.temp }}/e2e/*.json
+            ${{ runner.temp }}/e2e/app.out
+            ${{ runner.temp }}/e2e/logs
+          retention-days: 7
+          if-no-files-found: warn
+
+      # Also on a red run: the ledger reads a failed check as failed, never as missing.
+      - name: Keep the report for the ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rig-reports-e2e
+          path: target/rig-reports/e2e
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

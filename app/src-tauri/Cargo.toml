@@ -29,9 +29,13 @@ gate391 = ["hyperme-platform/gate391"]
 # GitHub-hosted runner only. Its own folders, keys in memory, speech and cleanup on loopback
 # stand-ins, scripted key presses. A test build only, never a release (AC-6, release_build.rs).
 # The stand-ins use crates already in the tree (tokio-tungstenite and futures-util through the
-# providers, toml through the core), so the feature adds no crate.
+# providers, toml through the core). Slice 7 adds the end-to-end driver's two plugins
+# (WebdriverIO's embedded WebDriver server), registered only in a rig build (main.rs) and granted
+# only by rig/tauri.rig.json, passed as TAURI_CONFIG to that build alone.
 rig = [
     "hyperme-platform/rig",
+    "dep:tauri-plugin-wdio",
+    "dep:tauri-plugin-wdio-webdriver",
     "dep:toml",
     "dep:tokio-tungstenite",
     "dep:futures-util",
@@ -87,6 +91,11 @@ dispatch2 = "0.3.1"
 toml = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+# Spec 671, slice 7: the end-to-end driver's plugins (feature `rig`), pinned exactly as the probe
+# built them (design.md section 8.1): tauri-plugin-wdio is MIT OR Apache-2.0,
+# tauri-plugin-wdio-webdriver MIT. The 2.0 line needs a newer Rust than the workspace's minimum.
+tauri-plugin-wdio = { version = "=1.5.1", optional = true }
+tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 
 [dev-dependencies]
 # The pure modules (pill, onboarding, geometry) are tested on every platform.

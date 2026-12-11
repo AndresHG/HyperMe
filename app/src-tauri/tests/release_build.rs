@@ -112,7 +112,8 @@ fn release_features_are_read_whole() {
 /// Spec 671 AC-6, R-7: a release holds no rig code. The feature tree of the build the release
 /// scripts make names neither `replay` (the replay microphone) nor `rig`, and neither script
 /// asks for them. With the feature off, `microphone::replay` and `microphone::clips` are not
-/// compiled at all (`cfg(any(test, feature = "replay"))`).
+/// compiled at all (`cfg(any(test, feature = "replay"))`). Nor is the end-to-end driver
+/// (`tauri-plugin-wdio`, slice 7) among its crates.
 #[test]
 fn no_rig_in_a_release() {
     for script in ["scripts/bundle-macos.sh", "scripts/release-macos.sh"] {
@@ -162,6 +163,37 @@ fn no_rig_in_a_release() {
         assert!(
             !line.contains(r#"feature "replay""#) && !line.contains(r#"feature "rig""#),
             "the release feature tree has a test feature: {line}"
+        );
+    }
+    // Slice 7: the end-to-end driver's plugins are not in a release's crates on any target.
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args([
+            "tree",
+            "--locked",
+            "--target",
+            "all",
+            "-p",
+            "hyperme-app",
+            "-e",
+            "normal",
+            "--features",
+            "custom-protocol",
+            "--prefix",
+            "none",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let tree = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        tree.lines().any(|line| line.starts_with("tauri v")),
+        "the release crate tree does not show tauri, so it was not read; stdout: {tree:?}"
+    );
+    for line in tree.lines() {
+        assert!(
+            !line.starts_with("tauri-plugin-wdio"),
+            "the release crate tree has the end-to-end driver: {line}"
         );
     }
 }

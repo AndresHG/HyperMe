@@ -1,0 +1,16 @@
+{
+  "app": {
+    "security": {
+      "capabilities": [
+        "default",
+        "home-close",
+        {
+          "identifier": "rig-driver",
+          "description": "Spec 671, slice 7: the end-to-end driver's two plugins, in a rig build only. Passed as TAURI_CONFIG to that build, never in capabilities/, which every build includes. The list above names every file in capabilities/ (rig::tests::the_rig_config_keeps_every_capability).",
+          "windows": ["pill", "walkthrough", "home"],
+          "permissions": ["wdio:default", "wdio-webdriver:default"]
+        }
+      ]
+    }
+  }
+}

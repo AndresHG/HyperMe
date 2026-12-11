@@ -587,7 +587,7 @@ Where the build differs from the plan above, and why:
   `runner` read with `id -un`, as `rig/probe/guard.sh` does; the scripts source that guard.
 - **Deferred to the slice that uses them:** the replay microphone (`source = "replay"`, the live
   job, slice 8), the shared focus log (slice 8, its first user), and `tauri-plugin-wdio` in the
-  release tree check (slice 7, which adds the plugin). The feature `rig` therefore does not turn
+  release tree check (slice 7, which adds the plugin; done there, 7.1). The feature `rig` therefore does not turn
   on `hyperme-platform/replay` yet.
 - **A real run, not only unit tests, backs AC-26:** the workflow `rig-build.yml` (a file of its
   own; `ci.yml` has one writer) builds the rig build on `macos-26`, runs
@@ -628,6 +628,35 @@ Where the build differs from the plan above, and why:
 - Settings is a sheet inside Home's page, not a window: the driver reaches it in `home`, as
   the probe did with `.settings`.
 - Versions are pinned exactly, as `swift-rs` is.
+
+### 7.1 As built (slice 7, T-6)
+
+Where the build differs from the plan above, and why:
+
+- **curl over the W3C endpoints, not WebdriverIO** (allowed above). `scripts/rig-e2e.sh` talks to
+  the embedded server as `rig/probe/run-driver.sh` did, so there is no `app/e2e/`, no Node
+  package and no `@wdio/tauri-plugin` import in the pages (`vite.config.ts` is unchanged): the
+  W3C `execute/sync` call reaches each page without it. Its report is TAP with `# e2e` as its
+  first line, so the ledger names its tests `e2e::home_opens_once` and so on, as section 10's
+  table asks.
+- **The capability** is `app/src-tauri/rig/tauri.rig.json`, the probe's file, passed as
+  `TAURI_CONFIG` to the e2e build only. A capability list there replaces the one built from
+  `capabilities/`, so it names every file there; `rig::tests::the_rig_config_keeps_every_capability`
+  holds that, and that no shipped capability grants the driver.
+- **How the suite acts:** it calls the app's own Tauri commands from the pill's page
+  (`sheet_review` to open Home or History, `sheet_ask` for the box, `sheet_pop_out` for a Chat
+  thread), `window.openSettings`, and a `change` event on Privacy's "Keep for" select. Home is
+  closed with the W3C close-window call; if that leaves it open, from its page with `destroy()`
+  (Home's own Discard path), and the report says so.
+- **Beyond AC-28**, one test for step M-9 of `docs/results/0-3-1-hands-on-steps.md`:
+  `e2e::a_typed_question_reaches_chat` ("Hyper, what is a leap year?" typed reaches a Chat thread
+  without the name). The other `[mac]` steps that passed by hand on 11 December are not proven
+  here: M-1 is the menu-bar menu, native, out of the driver's reach; M-14 (Restart) is in that
+  menu too; M-3 needs a connected mail account with a tool turned off; M-7, M-8 and M-10 need the
+  Commands model to answer with tool calls, and the cleanup stand-in answers text only.
+- **Never in a release:** `release_build::no_rig_in_a_release` also fails when
+  `tauri-plugin-wdio` is among the crates of a release build, and `scripts/release-symbols.sh`
+  fails on its symbols.
 
 ## 8. The probe (slice 5)
 
