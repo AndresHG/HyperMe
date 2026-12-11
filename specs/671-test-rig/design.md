@@ -802,6 +802,43 @@ said yes.
 - **Red:** the workflow opens or updates one issue labelled `harness`, titled "Nightly rig is
   red", with the failing check names, numbers and the run link. Green closes it (AC-32).
 
+### 9.1 As built (slice 8a, T-7)
+
+Where the build differs from the plan above, and why:
+
+- **The rig build is e2e's**, with the driver, and the driver only reads: whether the quick
+  sheet (`#sheet`) or a card (`#card`) is shown, and the pill's "Not available in password
+  fields". Every action is a scripted press of the scenario or a real gesture. Reusing the
+  end-to-end pieces: `scripts/rig-e2e-lib.sh`'s driver calls, waits, report lines, `sql`, `stop`
+  (moved there from `rig-e2e.sh` so both scripts share it) and `tally`, which makes a check
+  reported other than once red; no second driver.
+- **No `scripts/gate-lib.sh` yet.** Focus is read from the fixture's own log and `NSWorkspace`
+  (the Accessibility fallback of section 8, since the system-wide focus read failed in the
+  probe), not from `gate391`'s focus log, so the live job shares no parsing with
+  `gate-391.sh`, and `gate-391.sh` is unchanged. The bubble's place comes from the window list
+  (`scripts/rig-windows.swift list`), by the rule `scripts/rig-app-start.sh` checks the bubble
+  with, not from the focus log. The idle sample of 8b uses `scripts/sample-lib.sh`, which
+  `gate-391.sh` does not source yet; whether a `gate-lib.sh` earns its place is decided in 8b.
+- **The fixture and the gesture helper** are in `rig/fixture/` (`Fixture.swift`, modelled on the
+  probe's; `Gesture.swift`). The fixture takes its commands from a control file (focus a field,
+  set the selection, write its state, write its text), and logs `inactive` and `unkey` the moment
+  they happen, so a focus lost and won back between two checks is still seen. Both refuse off a
+  hosted runner, as the probe's programs do.
+- **Two runs of the app.** A scenario has one transcript, so the answer card comes from a second
+  run whose transcript is a question ("hyper what is a leap year": the question row of the
+  default keywords). Between the runs the fixture is not watched; a real click in its field puts
+  it in front again before each run's moments.
+- **The secure field** is proven silent only when the press into it was seen: the pill said "Not
+  available in password fields". A press never seen is "not run", never silent.
+- **Moments:** the bubble shown, the click on it, the quick sheet open, the sheet closed by
+  Escape, each of the 20 dictations, the card shown, the card dismissed by Escape. A gesture must
+  leave the selection as it was; a dictation moves the caret by its text.
+- **`rig/quarantine.txt` and the one retry** come in 8b with the schedule: nothing can move into
+  quarantine before a check runs nightly.
+- **The workflow** is started by hand only (`workflow_dispatch`), in a concurrency group of its
+  own (`live-rig`), apart from e2e's `e2e-<pull request>` (issue 953); its offline test runs on
+  Linux on pull requests (`live-tools.yml`), and its guards on `rig-build.yml`'s Mac.
+
 ## 10. The ledger and the owner's steps (slice 3)
 
 ### 10.1 Tags

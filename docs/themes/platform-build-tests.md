@@ -479,6 +479,27 @@ A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` p
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
 8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 
+**The live job** (spec 671 slice 8a, T-7): the workflow `live.yml`, started by hand only until
+slice 8b adds its schedule, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
+and the gesture helper (`rig/fixture/Gesture.swift`), makes BlackHole the default input and
+output, and runs `scripts/rig-live.sh`: 20 scripted dictations into the fixture's text field and
+one into its secure field, a real click on the bubble that opens the quick sheet and Escape that
+closes it, and, in a second run of the app, a spoken question whose answer card Escape dismisses.
+The fixture's own log says whether it kept the front, its key window and its selection after
+each of those moments (`live::focus_stays`); the field holds each dictation once and the
+clipboard comes back (`live::paste_lands`); the secure field records nothing once the pill said
+"Not available in password fields" (`live::secure_field_is_silent`); at least 20 dictations are
+traced (`live::dictations_traced`). The checks are listed in `rig/live-checks.txt`; a run is red
+when one did not report exactly once or the list is empty. Its decisions are in
+`scripts/rig-live-lib.sh`, proven offline by `scripts/test-rig-live.sh` on Linux
+(`live-tools.yml`, on pull requests that touch them), which also holds the workflow's rules: no
+secret, no write permission, no pull-request trigger, no kept credentials, a timeout, its own
+concurrency group `live-rig`. Cost cap 0 USD: no secret, key or provider; speech and cleanup are
+the rig's stand-ins. The script, the fixture and the gesture helper each refuse off a hosted
+runner (`scripts/test-rig-guards.sh`, run by `rig-build.yml`, calls each with arguments it would
+refuse past a broken guard, so the test itself never posts an event where it runs). What differs
+from the design is in [design.md 9.1](../../specs/671-test-rig/design.md).
+
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
 
@@ -743,7 +764,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   question, not designed around.
 - The version gate's inputs are partly made up until their threads merge: the idle comparison
   of a candidate (T-9 AC-5) writes no candidate line yet, so R-5 is red for every commit (the
-  rehearsal's and the update test's lines come from `scripts/candidate-record.sh fetch`); the live job (T-7) and the connector
+  rehearsal's and the update test's lines come from `scripts/candidate-record.sh fetch`); the live job (T-7: `live.yml`, from slice 8b, when it gets its schedule; R-3 then reads its
+  newest scheduled run on `master` and the open issue "Nightly rig is red") and the connector
   checks (T-3 PR 2) are not in `scripts/nightly-jobs.txt` yet; `app-start.yml` opens no tracking
   issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
   on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not

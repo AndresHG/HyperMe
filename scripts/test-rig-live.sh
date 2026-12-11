@@ -130,7 +130,8 @@ expect 0 "AC-30: losing the front while not watched (the app's own start) is not
 
 good_log
 sed -i.bak '/^state click /d' "$scratch/fixture.log"
-expect 1 "AC-30: a moment with no state line (a timeout) is red, never a pass" focus
+timed_out() { focus | grep -q '^click: 0 state lines, not one'; }
+expect 0 "AC-30: a moment with no state line (a timeout) is red, never a pass, and says so" timed_out
 good_log
 sed -i.bak 's/^state click active=1/state click active=0/' "$scratch/fixture.log"
 expect 1 "AC-30: the fixture not active after a click is red" focus

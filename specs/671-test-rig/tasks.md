@@ -41,7 +41,7 @@ From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
 | 5 | Done in its pull request for [#756](https://github.com/AndresHG/hyperme/issues/756) (0.3.1), waiting for the verifier and merge: `rig/probe/`, the workflow `rig-probe.yml`, the answers in `docs/results/2026-12-09-rig-probe.md` and `design.md` section 8.1. The driver's plugins stay on the unmerged branch `rig/756-wdio-plugins` |
 | 6 | Built in T-6 (`docs/plans/2026-12-10-test-system.md`): the `rig` feature, `rig.rs`, `scripts/test-rig-guards.sh`, `scripts/rig-sealed.sh` and the workflow `rig-build.yml`; what differs from the design is in `design.md` 6.1. Waiting for its reviews, the verifier and merge |
 | 7 | Built in T-6 after slice 6: the two driver plugins behind `rig`, `app/src-tauri/rig/tauri.rig.json`, `scripts/rig-e2e.sh` (curl over W3C, no `app/e2e/`) and the workflow `e2e.yml`; what differs from the design is in `design.md` 7.1. Waiting for its reviews, the verifier and merge |
-| 8 | Not started: no `rig/fixture/` on `master` |
+| 8 | 8a built in T-7 (`docs/plans/2026-12-10-test-system.md`): `rig/fixture/`, `scripts/rig-live.sh` and `rig-live-lib.sh`, `rig/live-checks.txt`, `live.yml` by hand only, `live-tools.yml`; what differs from the design is in `design.md` 9.1. 8b (the look, idle, the soak, the schedule, the tracking issue) after 8a merges |
 
 ## Who may run beside whom
 
