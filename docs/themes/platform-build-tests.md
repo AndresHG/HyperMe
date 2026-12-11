@@ -519,6 +519,25 @@ refused merge is read, never forced: no `--admin`.
 measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
 pid leaves the helpers out; say so if you quote one.
 
+**Two builds are compared at idle with `scripts/idle-compare.sh`** (T-9), never by two separate
+runs of `measure-idle.sh`. It runs two dev-app bundles in turns in one sitting (before, after,
+after, before, ...), three rounds a side by default, and reads processor time over the window
+rather than `ps`'s decaying average. It is red when the after build's CPU, end footprint or idle
+wake-ups are above the before build's by more than the before build's own range, with floors of
+0.01 point, 1 MB and 1 wake-up a second; or when the after build's footprint grows inside one
+round by more than that. It refuses any bundle that is not `org.hyperme.HyperMe.dev`, any
+build without T-1 (except on a hosted runner, `--runner`), and a bundle already running. Old builds are
+compared only on a hosted runner: `idle-bisect.yml`, started by hand, or a push to a scratch
+branch `idle-bisect/...` before the file is on `master`. A pull request with the label
+`idle-check` gets `idle-check.yml`, red on a worse head, and it is run by hand before a release
+(`docs/RELEASING.md`); not on every push, as one comparison takes about 50 minutes of one of the
+five shared Mac runners. It runs on a clean runner where the key listener never starts, so it
+sees timers and work that run without it. An account and saved jobs are seen only by the
+candidate comparison on the owner's Mac (T-9 AC-5). The key listener is seen by neither: the
+test copy there starts none on purpose (since T-1, only with `HYPERME_DEV_KEYS=1`), so today no
+machine measures idle with it running ([#955](https://github.com/AndresHG/hyperme/issues/955))
+([results](../results/2026-12-11-idle-bisect-839.md)).
+
 **Paid calls** on the owner's key need his yes, with the count and the cost. **His databases**
 are read for counts, classes and timings only, never text or mail content, only with his yes
 each time, and opened read-only (`sqlite3 "file:…?mode=ro"`).
@@ -645,10 +664,23 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   app's field through Accessibility, the hotkey's tap, window capture, a virtual microphone); the
   probe ran small probe binaries for this, not the app itself. A bundle started with `open` gets
   none unless they are written into TCC's databases first. The end-to-end driver reaches Home,
-  Settings and the pill panel of a test build, but exercised no permission. Still
-  open: whether idle memory on a runner is steady enough to hold a before-and-after check
-  (two debug measurements, main process only: 0.36 and 0.67 MB), and whether the system-wide
-  Accessibility element answers there (asking it for the focused app failed).
+  Settings and the pill panel of a test build, but exercised no permission. Idle on a
+  runner is steady enough for a before-and-after check with dictation not started: six rounds of
+  one release build ranged 0.023 to 0.053 point of CPU and 1 MB of footprint (T-9,
+  [results](../results/2026-12-11-idle-bisect-839.md)). A build inside a bundle started from the
+  shell never started dictation there (no grant of its own), so a wired app cannot be measured on
+  a runner yet. Still open: whether the system-wide Accessibility element answers there (asking
+  it for the focused app failed).
+- #839 (idle up after the Draft panel): the runner bisect (T-9 AC-1) found no change between
+  763f3cc and 1812482, but only for an app whose dictation never started, so no change is named
+  and AC-1 stays open. The issue's numbers may fit its method's faults (a copy that heard the
+  keys, dictations in the window, a busy Mac). That is tested by AC-2, master against itself on
+  the owner's Mac while he is away; if it is not under 0.05% there, the bisect moves to his Mac
+  on builds with T-1 applied to each point. AC-2 measures a copy with no key listener too, so
+  closing #839 waits on how to measure idle with the listener on
+  ([#955](https://github.com/AndresHG/hyperme/issues/955)). Clean copies idle at 0.02 to 0.04%
+  CPU; with invented keys in the keychain every build idles at about 0.5% on a WebKit display
+  link ([#947](https://github.com/AndresHG/hyperme/issues/947)).
 - Most test scripts print no `ok <case>` line yet, so a tag can name none of their cases
   (decisions, "CI's reports reach the ledger"); scripts gain cases as specs tag them.
 - Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
@@ -691,8 +723,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
-| Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
+| Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
+| Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
 | Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 | One run of the checks | no target set yet. Before 8 December 2026: median 9.6 min, 90th percentile 19.3 min. After, slowest job with a warm cache: 6.9 min (was 15.3); a documentation-only pull request: about 40 s (was 14 to 46 min) | GitHub, [results](../results/2026-12-08-build-and-check-speed.md) |

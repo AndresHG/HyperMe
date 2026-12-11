@@ -1,0 +1,33 @@
+name: Idle tools
+
+# T-9 AC-3: scripts/idle-compare.sh's own test, on pull requests that touch the idle tools. In a
+# file of its own: ci.yml has one writer in the test-system version (T-2). The test starts no
+# app (stand-in bundles and samples), so it runs on Linux.
+
+on:
+  pull_request:
+    paths:
+      - scripts/idle-compare.sh
+      - scripts/test-idle-compare.sh
+      - scripts/sample-lib.sh
+      - scripts/measure-idle.sh
+      - rig/probe/guard.sh
+      - .github/workflows/idle-tools.yml
+      - .github/workflows/idle-bisect.yml
+      - .github/workflows/idle-compare.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: idle-compare.sh test (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: shellcheck -x scripts/idle-compare.sh scripts/test-idle-compare.sh scripts/sample-lib.sh
+      - run: sh scripts/test-idle-compare.sh

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Sampling of HyperMe's processes, shared by scripts/measure-idle.sh and scripts/budget-nightly.sh
-# (spec 671, design 4.5), and the finding of the report tool for scripts/measure-commands.sh and
+# Sampling of HyperMe's processes, shared by scripts/measure-idle.sh, scripts/budget-nightly.sh
+# (spec 671, design 4.5) and scripts/idle-compare.sh (T-9), and the finding of the report tool for scripts/measure-commands.sh and
 # scripts/measure-questions.sh. Source it; it defines functions only and runs nothing. Each
 # function reads process information and sends the processes nothing. macOS only.
 #
@@ -10,6 +10,7 @@
 #   hm_footprint_kib PID        the physical footprint of one process in KiB (what Activity
 #                               Monitor shows as Memory); empty if it cannot be read
 #   hm_cpu_seconds PID...       the processor time the processes have used so far, in seconds
+#   hm_idle_wakeups PID         the idle wake-ups of one process since it started
 #   hm_responsible_pids PID     the WebKit helpers macOS holds PID responsible for, one per line
 #                               (an app's web view runs in XPC helpers launchd starts, so they are
 #                               not its children; scripts/responsible-pid.swift asks macOS)
@@ -52,4 +53,11 @@ hm_quality_tool() {
     [ -x "$t" ] && { echo "$t"; return 0; }
   done
   return 1
+}
+
+# hm_idle_wakeups PID: the idle wake-ups of one process since it started (top's IDLEW column, a
+# running count); empty if it cannot be read. Two reads give the wake-ups of a window: a timer
+# that wakes an idle app shows here before it shows as CPU.
+hm_idle_wakeups() {
+  top -l 1 -pid "$1" -stats pid,idlew 2>/dev/null | awk -v p="$1" '$1 == p { print $2; exit }'
 }
