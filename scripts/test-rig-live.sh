@@ -64,6 +64,7 @@ expect 1 "AC-29: a check reported twice is red" verdict_of "ok one" "ok two" "ok
 expect 1 "AC-29: a check reported not ok is red" verdict_of "ok one" "not ok two"
 expect 1 "AC-29: a report with no check at all is red" verdict_of
 printf '# nothing listed\n\n' > "$scratch/empty.txt"
+printf 'live::one\nlive::two\nlive::three\n' > "$scratch/checks3.txt"
 empty_list() {
   tap="$scratch/e.tap"
   printf '# live\nok one\n' > "$tap"
@@ -124,9 +125,8 @@ before_click() {
 }
 
 good_log
-expect 0 "AC-30: every moment in front, key, in the field, selection held, is green" focus
-# Focus lost outside a watched stretch (the app starting) is not a fault of the gestures.
-expect 0 "AC-30: losing the front while not watched (the app's own start) is not a fault" focus
+# The good log loses the front twice, both while not watched (the app's own starts).
+expect 0 "AC-30: every moment in front, key, in the field, selection held, is green; losing the front while not watched is not a fault" focus
 
 good_log
 sed -i.bak '/^state click /d' "$scratch/fixture.log"
@@ -165,6 +165,29 @@ expect 1 "AC-30: nothing expected is red (a check of nothing is not a pass)" foc
 good_log
 : > "$scratch/fixture.log"
 expect 1 "AC-30: an empty fixture log is red" focus
+
+# A state that comes after the 5 s wait describes a later moment: red, even once it is there.
+late() {
+  flog="$scratch/late.log"
+  expect="$scratch/late-expect.txt"
+  : > "$flog"
+  : > "$expect"
+  fx() { :; }
+  moment click 54,0 > /dev/null
+  state click 1 1 $pid text 54,0 >> "$flog"
+  focus_verdict "$flog" "$expect" "$pid"
+}
+expect 1 "AC-30: a state written after the moment's wait timed out is red" late
+on_time() {
+  flog="$scratch/ontime.log"
+  expect="$scratch/ontime-expect.txt"
+  : > "$expect"
+  state click 1 1 $pid text 54,0 > "$flog"
+  fx() { :; }
+  moment click 54,0 > /dev/null
+  focus_verdict "$flog" "$expect" "$pid"
+}
+expect 0 "AC-30: a state written in time is judged" on_time
 
 # --- AC-30: the paste --------------------------------------------------------------------------
 
@@ -239,6 +262,57 @@ printf 'permissions:\n  contents: read\n  issues: write\n' > "$scratch/write.yml
 expect 1 "a workflow that may write is caught" read_only "$scratch/write.yml"
 printf '      - uses: actions/checkout@v4\n' > "$scratch/creds.yml"
 expect 1 "a checkout that keeps its credentials is caught" no_credentials "$scratch/creds.yml"
+
+# --- AC-30: what a press into the secure field may leave in the store -----------------------------
+
+if command -v sqlite3 > /dev/null; then
+  store() { # <rows sql>: a run's store with the dictations and trace tables and those rows
+    work="$scratch/store-$RANDOM"
+    mkdir -p "$work/data/history"
+    sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE dictations (id INTEGER PRIMARY KEY, text TEXT, state TEXT);
+      CREATE TABLE trace (id INTEGER PRIMARY KEY, history_id INTEGER); $1"
+  }
+  counts_unfinished() {
+    store "INSERT INTO dictations (text, state) VALUES ('x', 'done');"
+    local before after
+    before=$(recorded_count)
+    sqlite3 "$work/data/history/history.sqlite3" "INSERT INTO dictations (text, state) VALUES (NULL, 'recording')"
+    after=$(recorded_count)
+    ! secure_verdict 1 0 "$before" "$after" > /dev/null
+  }
+  expect 0 "AC-30: a recording from the secure field that never finished is seen, and red" counts_unfinished
+  counts_traces() {
+    store ""
+    local before after
+    before=$(recorded_count)
+    sqlite3 "$work/data/history/history.sqlite3" "INSERT INTO trace (history_id) VALUES (NULL)"
+    after=$(recorded_count)
+    ! secure_verdict 1 0 "$before" "$after" > /dev/null
+  }
+  expect 0 "AC-30: a trace left by a press into the secure field is red" counts_traces
+  unreadable() {
+    work="$scratch/no-store"
+    [ -z "$(recorded_count)" ]
+  }
+  expect 0 "AC-30: a store that cannot be read gives no count (never a pass)" unreadable
+else
+  fail "AC-30: the secure field's store counts (not run: no sqlite3)"
+fi
+
+# --- AC-29: the report's last line ----------------------------------------------------------------
+
+closed_with() { # <list>: the exit line a run with every check ok writes for that list
+  tap="$scratch/close.tap"
+  printf '# live\nok one\nok two\n' > "$tap"
+  failures=0
+  live_close "$1" > /dev/null
+  tail -1 "$tap"
+}
+exit_line() { [ "$(closed_with "$1")" = "$2" ]; }
+expect 0 "AC-29: a run of an empty list ends its report '# exit 1', never 0" exit_line "$scratch/empty.txt" "# exit 1"
+expect 0 "AC-29: a run of an unreadable list ends its report '# exit 1'" exit_line "$scratch/no-such-list.txt" "# exit 1"
+expect 0 "AC-29: a run with a check missing ends its report non-zero" exit_line "$scratch/checks3.txt" "# exit 1"
+expect 0 "AC-29: a run with every listed check ok ends its report '# exit 0'" exit_line "$scratch/checks.txt" "# exit 0"
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

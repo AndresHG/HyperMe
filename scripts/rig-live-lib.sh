@@ -14,6 +14,12 @@
 #                                     AC-30: each dictation is in the field, the clipboard is back
 #   secure_verdict <seen> <secure length> <history before> <history after>
 #                                     AC-30: a press into the secure field recorded nothing
+#   moment <tag> <selection|->      asks the fixture for its state and expects it; a state not
+#                                     written in 5 s is a fault even if it comes later
+#   recorded_count                    every dictation row in any state plus every trace row of the
+#                                     run's store, or empty when unreadable
+#   live_close <list>                 the report's last line, `# exit N`, never 0 when the verdict
+#                                     failed (an empty list included)
 #   bubble_centre <windows> <pid>     the bubble's centre, `x y`, from scripts/rig-windows.swift's
 #                                     list: the app's one small square window above normal ones
 #
@@ -178,4 +184,35 @@ bubble_centre() {
   found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $6 + $8 / 2, $7 + $9 / 2 }' "$1")
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
+}
+
+# moment <tag> <selection|->: needs `fx`, `flog` and `expect` from the caller. The moment is
+# expected; if the fixture wrote no state line for it within 5 s, a second moment `<tag>-late`
+# is expected too, which no state line ever answers: a state that arrives late describes a later
+# moment than the one named, so it is a fault, not a pass (review 1 of PR 959).
+moment() {
+  echo "$1 $2" >> "$expect"
+  fx "state $1"
+  # shellcheck disable=SC2329 # called through until_n
+  has_state() { grep -q "^state $1 " "$flog"; }
+  if ! until_n 5 has_state "$1"; then
+    echo "$1-late -" >> "$expect"
+    say "#   the fixture wrote no state for $1 in 5 s"
+  fi
+}
+
+# Every dictation the run's store holds, whatever its state (a press cancelled or failed while a
+# password field had the focus still left a row), plus every trace (review 1 of PR 959).
+recorded_count() {
+  sql "SELECT (SELECT count(*) FROM dictations) + (SELECT count(*) FROM trace)"
+}
+
+# live_close <list>: the verdict, then the report's last line. A verdict that failed without
+# adding a `not ok` (a list empty or unreadable) still makes the exit line non-zero, so the
+# ledger never reads such a run as green (review 1 of PR 959).
+live_close() {
+  if ! live_verdict "$1" > /dev/null && [ "$failures" -eq 0 ]; then
+    failures=1
+  fi
+  say "# exit $failures"
 }

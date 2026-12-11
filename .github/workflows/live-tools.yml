@@ -36,4 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - run: shellcheck -x scripts/rig-live.sh scripts/rig-live-lib.sh scripts/test-rig-live.sh
-      - run: bash scripts/test-rig-live.sh
+      - name: The live job's decisions, offline (AC-29, AC-30)
+        run: |
+          command -v sqlite3 > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq sqlite3; }
+          bash scripts/test-rig-live.sh

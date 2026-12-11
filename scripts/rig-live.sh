@@ -71,14 +71,6 @@ expect="$work/expect.txt"
 fixture_pid=""
 tone_pid=""
 fx() { echo "$*" >> "$ctl"; }
-# moment <tag> <selection|->: asks the fixture for its state now and expects it (focus_verdict).
-moment() {
-  echo "$1 $2" >> "$expect"
-  fx "state $1"
-  # shellcheck disable=SC2329 # called through until_n
-  has_state() { grep -q "^state $1 " "$flog"; }
-  until_n 5 has_state "$1" || say "#   the fixture wrote no state for $1 in 5 s"
-}
 # The selection of a state line already written, `loc,len`.
 sel_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* sel=\([^ ]*\).*/\1/p'; }
 secure_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* secure=\([0-9]*\).*/\1/p'; }
@@ -100,8 +92,7 @@ finish() {
   stop
   [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
   [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null
-  live_verdict "$checks" > /dev/null
-  say "# exit $failures"
+  live_close "$checks"
   if [ "$failures" -ne 0 ]; then
     echo "--- the app's output (last 40 lines) ---" >&2
     tail -40 "$work"/app*.out >&2
@@ -168,7 +159,6 @@ for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
 at_ms = $((first_ms + gap_ms * i))
 hold_ms = 1600"
 done
-started=$(date +%s)
 if ! start_app run1 "data_dir = \"$work/data\"
 logs_dir = \"$work/logs\"
 [speech]
@@ -185,6 +175,9 @@ hold_ms = 1600"; then
   done
   finish
 fi
+# The presses count from when the app wires its dictation, before its driver answers: deadlines
+# counted from now are later than the presses, never earlier.
+started=$(date +%s)
 clip_before="rig-live clipboard $RANDOM$RANDOM"
 printf '%s' "$clip_before" | pbcopy
 
@@ -229,8 +222,9 @@ for n in $(seq 1 "$MIN_DICTATIONS"); do
   fi
 done
 
-# The press into the secure field: the pill says "Not available in password fields".
-before=$(done_count)
+# The press into the secure field: the pill says "Not available in password fields". Before and
+# after count every row and trace, so a recording started and then cancelled or failed is seen.
+before=$(recorded_count)
 fx "focus secure"
 notice=0
 deadline=$((started + secure_ms / 1000 + 40))
@@ -244,7 +238,7 @@ done
 sleep 3
 fx "state secure"
 sleep 1
-after=$(done_count)
+after=$(recorded_count)
 if why=$(secure_verdict "$notice" "$(secure_of secure)" "$before" "$after"); then
   ok secure_field_is_silent
 else
