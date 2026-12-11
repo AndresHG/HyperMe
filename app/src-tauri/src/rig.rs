@@ -896,8 +896,6 @@ hold_ms = 1600
         }
     }
 
-    /// Slice 7 (review 1 of PR 934): the driver is registered only under an accepted scenario,
-    /// and main.rs registers it nowhere else.
     /// AC-26: the sealed run compares every real folder, and what macOS and WebKit keep per app
     /// under the installed and dev apps' identifiers. Equal, not a subset: dropping a pair from
     /// `scripts/rig-sealed.sh` fails here (verifier of PR 932).
@@ -930,6 +928,8 @@ hold_ms = 1600
         assert_eq!(compared, expected);
     }
 
+    /// Slice 7 (review 1 of PR 934): the driver is registered only under an accepted scenario,
+    /// and main.rs registers it nowhere else.
     #[test]
     fn the_driver_needs_a_scenario() {
         assert!(!driver_on());

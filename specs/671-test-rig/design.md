@@ -1,3 +1,25 @@
+- **Beyond AC-28**, two tests for steps of `docs/results/0-3-1-hands-on-steps.md`, as the
+  coordinator's verifier found them on the runner:
+  - **M-14 proven for the test copy:** `e2e::restart_quits_a_test_copy` clicks Settings'
+    "Restart HyperMe", and the test copy quits with status 0 and does not start again.
+  - **M-9 proven with a stand-in model:** `e2e::a_typed_question_reaches_chat` types "Hyper, what
+    is a leap year?". It reads the thread's question and title in the store, which must start
+    with "what is a leap year" and not with "Hyper", as the step's own checks do. Chat must then
+    show it. The real model stage is not in it: the cleanup stand-in answers fixed text.
+  - **Not proven:**
+    - M-1: the menu-bar menu is native;
+    - M-3: it needs a mail connector in the scenario;
+    - M-7, M-8 and M-10: they need a stand-in that answers with tool calls.
+
+  What it would take is #953.
+- **Every test reports once:** the tests are functions in `scripts/rig-e2e-lib.sh`. A run is red
+  unless each listed test printed exactly one `ok` or `not ok`, and `e2e.yml` also requires one
+  `ok` line per test from the report. `scripts/test-rig-e2e.sh` runs the tests offline against
+  stand-ins, in the Rig scripts lint job, and checks four things:
+  - a wait that times out fails;
+  - each test against an app that shows nothing prints `not ok`;
+  - a test needs every check it reads;
+  - a run with a test missing, doubled or none at all is red.
 # Design: the test rig
 
 Companion to `spec.md`. Written against `master` at 472fe20. Code is cited by name; line numbers

@@ -445,9 +445,17 @@ end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, beh
 granted by `app/src-tauri/rig/tauri.rig.json` passed as `TAURI_CONFIG`) and runs
 `scripts/rig-e2e.sh` on every pull request that touches the app: Home opens as one window and
 closes, twice; a setting changed in the page reaches the scenario's `config.toml`; a question
-typed after the name reaches Chat without it (M-9); a scripted dictation reaches History;
-Restart in Settings quits the test copy (M-14). The driver is registered only under a scenario. curl over
-the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
+typed after the name reaches Chat without it, read in the store and on the page; a scripted
+dictation reaches History; Restart in Settings quits the test copy.
+
+Of the 11 December hands-on steps:
+- M-14 is proven for the test copy;
+- M-9 is proven with a stand-in model, but not through the real model stage;
+- M-1 (native menu), M-3 (needs a mail connector in the scenario), and M-7, M-8 and M-10 (need a
+  stand-in that answers with tool calls) still need the owner's Mac, until #953.
+
+A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
+offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
 8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.

@@ -26,6 +26,8 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "scripts/rig-e2e.sh"
+      - "scripts/rig-e2e-lib.sh"
+      - "scripts/test-rig-e2e.sh"
       - "scripts/rig-ledger.sh"
       - "rig/probe/guard.sh"
       - ".github/workflows/e2e.yml"
@@ -36,6 +38,11 @@ on:
 
 permissions:
   contents: read
+
+# A newer push to a pull request cancels its older run: macOS minutes (verifier of PR 934).
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -85,6 +92,12 @@ jobs:
           bash scripts/rig-e2e.sh target/debug/hyperme "$RUNNER_TEMP/e2e" || status=$?
           cp "$RUNNER_TEMP/e2e/e2e.tap" target/rig-reports/e2e/e2e.tap
           cat "$RUNNER_TEMP/e2e/e2e.tap" >> "$GITHUB_STEP_SUMMARY"
+          # Each test passed exactly once, read from the report rather than the script's status.
+          for t in a_dictation_reaches_history home_opens_once a_setting_reaches_the_config \
+            a_typed_question_reaches_chat restart_quits_a_test_copy; do
+            [ "$(grep -cx "ok $t" "$RUNNER_TEMP/e2e/e2e.tap")" = 1 ] \
+              || { echo "::error::$t did not report ok exactly once"; status=1; }
+          done
           exit "$status"
 
       - name: Keep the run's evidence
