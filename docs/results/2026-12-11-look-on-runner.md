@@ -52,3 +52,11 @@ On the runner (run 48759830654): 52 image comparisons failed, 4 to 24,183 pixels
 | 1 | 14.6 minutes |
 | 2 | 7 to 9 minutes (chosen) |
 | 3 | behaviour tests timed out |
+
+## Correction to commit 5ff9e80
+
+Its message says two page changes hid behind the old 0.2 % threshold. One was real and intended:
+"fn" became "Fn" in the hint (PR 595). The other was not a page change: Settings > Language model
+lost its "Reasoning effort" row only because the test mock sent an empty effort list, a shape the
+app never sends (each list starts with "off"). The mock now sends what the app sends, and the
+`settings-language` images were remade on the runner with the row back.
