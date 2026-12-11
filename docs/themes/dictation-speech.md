@@ -98,6 +98,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - The microphone the last dictation used is a `LastUsed` the capture reports to, apart from the
   settings it reads; a change sends `home://refresh` with the target `microphone`, so an open
   Settings page shows it (#723).
+- The status loop (`runtime::show_statuses`) hands each status's work on the panel to
+  `status_panel::one_status`: the latch of the dictation's target, `close_panel`, the keys a kept
+  sheet or card lets go, and the sheet's line and phase. It reaches the app only through
+  `StatusApp`, and what it changes lives in `StatusPanel` (the target, the box's microphone, the
+  last microphone, the card's waiting message) inside the app's state, so a test drives the
+  loop's own handling of a status ([#838](https://github.com/AndresHG/hyperme/issues/838), T-11).
+  New state the loop sets for a status goes into `StatusPanel`, and new effects through the trait.
 
 - The microphone start is measured with `hyperme-quality mic-start` (spec 671, slice 0):
   numbers only, no audio kept, and no device names in the numbers file. `--as-dictation`

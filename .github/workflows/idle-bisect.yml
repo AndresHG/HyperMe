@@ -1,0 +1,71 @@
+name: Idle bisect
+
+# T-9 AC-1 and AC-4 (docs/plans/2026-12-10-test-system.md, issue 839): idle CPU and memory of
+# HyperMe builds compared on a clean hosted Mac, never on a person's Mac, by idle-compare.yml.
+# Started by hand only: never on a schedule, never on pull requests. Each point is compared with
+# the base in a job of its own; a point equal to the base gives the runner's own spread (AC-4).
+#
+# Before this file is on master, a push to a branch named idle-bisect/... runs it with the
+# defaults below (GitHub starts workflow_dispatch only for files on the default branch). Those
+# branches are scratch and never merged.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Base commit (the before side of every job)"
+        default: "763f3cc"
+      points:
+        description: "Commits to compare with the base, space-separated (at most 5 at once)"
+        default: "763f3cc 1812482"
+      seconds:
+        description: "Idle window per round, seconds"
+        default: "600"
+      rounds:
+        description: "Rounds per side"
+        default: "3"
+      typing:
+        description: "Key presses per second posted during the rounds (0: none). F15 and left Shift only, never the dictation key"
+        default: "0"
+      keys:
+        description: "Invented provider keys in the runner's keychain, so builds before T-1 wire dictation"
+        type: boolean
+        default: false
+  push:
+    branches: ["idle-bisect/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  points:
+    name: Points
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - id: list
+        env:
+          POINTS: ${{ inputs.points || '763f3cc 1812482' }}
+        run: |
+          # One point a line: the list is split on spaces on purpose.
+          json=$(echo "$POINTS" | tr -s ' ' '\n' | sed '/^$/d' | jq -R . | jq -cs .)
+          [ "$(echo "$json" | jq length)" -le 5 ] || { echo "At most 5 points at once (5 Mac jobs per account)" >&2; exit 1; }
+          echo "matrix=$json" >> "$GITHUB_OUTPUT"
+
+  compare:
+    name: ${{ matrix.point }}
+    needs: points
+    strategy:
+      fail-fast: false
+      matrix:
+        point: ${{ fromJson(needs.points.outputs.matrix) }}
+    uses: ./.github/workflows/idle-compare.yml
+    with:
+      base: ${{ inputs.base || '763f3cc' }}
+      point: ${{ matrix.point }}
+      label: ${{ matrix.point }}
+      seconds: ${{ inputs.seconds || '600' }}
+      rounds: ${{ inputs.rounds || '3' }}
+      typing: ${{ inputs.typing || '0' }}
+      keys: ${{ inputs.keys || false }}

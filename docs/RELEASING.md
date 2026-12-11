@@ -155,6 +155,36 @@ Each part writes its line for the candidate record. Bring them in with
 started by hand, finished, and of that commit, and writes `passed` only from a run that
 concluded success; then commit `docs/results/candidates/<commit>.md` by pull request.
 
+The rehearsal does not run the runner's idle check (`idle-check.yml`, T-9): that is "Making a
+release" step 2, started on its own; issue 958 holds whether the rehearsal should call it.
+
+### Rehearsing a given commit
+
+A hand-started run rehearses the head of the branch it is started on, and its record lines are
+that commit's. To rehearse an exact commit, put a branch on it (a branch, never a tag: a `v*` tag
+would read as a published version) and start the run there:
+
+```sh
+commit=<the candidate's full commit>
+git push origin "$commit:refs/heads/rehearse/$commit"
+gh workflow run release-rehearsal.yml --ref "rehearse/$commit"
+gh run list --workflow release-rehearsal.yml --branch "rehearse/$commit" --limit 1 --json url -q '.[0].url'
+# wait for that run to finish, then:
+sh scripts/candidate-record.sh fetch <that run's link>
+sh scripts/candidate-record.sh check "$commit" <that run's link>
+git push origin --delete "rehearse/$commit"
+```
+
+`fetch` appends the `rehearsal` and `update-test` lines to
+`docs/results/candidates/$commit.md`; commit that file by pull request. `scripts/version-gate.sh`
+calls `check` again for each line (R-5, R-6), so a line copied by hand or from another commit's
+run reads red.
+
+Only a commit that holds the rehearsal itself (`--rehearse` in `scripts/release-macos.sh`,
+`scripts/release-rehearsal.sh`, this workflow) can be rehearsed: the run uses that commit's own
+release script, never a newer one's. A candidate older than the rehearsal has no rehearsal
+line; to get one, the candidate moves to a commit that holds it.
+
 ### What the rehearsal cannot prove, and how release day covers it
 
 The rehearsal signs with keys it makes and throws away, and uploads nothing. Three things are
@@ -198,7 +228,16 @@ day too. Either one failing stops the release before anything is uploaded.
    failed CI until it did).
    Then rehearse that commit ("The release rehearsal", above) and bring its lines into the
    candidate record; `scripts/version-gate.sh release` reads them (R-5).
-2. On an up-to-date, clean `master`:
+2. Run the idle check on the release commit against the previous release, and wait for it to
+   be green (about 50 minutes on a hosted Mac; T-9 AC-4):
+
+   ```sh
+   gh workflow run idle-check.yml -f base=v<previous version> -f point=<release commit>
+   ```
+
+   The comparison of the candidate on the owner's Mac (`scripts/idle-compare.sh --record`, T-9
+   AC-5) is a step of its own, which `scripts/version-gate.sh release` reads (R-5).
+3. On an up-to-date, clean `master`:
 
    ```sh
    scripts/release-macos.sh --unsigned --notes notes.md --publish
@@ -217,10 +256,10 @@ day too. Either one failing stops the release before anything is uploaded.
 
    With Developer ID set up, drop `--unsigned`: the script then signs with the hardened runtime,
    notarises and staples the app and the DMG, and checks them with `spctl` and `stapler` too.
-3. Do the release-day checks of "What the rehearsal cannot prove" (above), 1 and 2, then open the
+4. Do the release-day checks of "What the rehearsal cannot prove" (above), 1 and 2, then open the
    draft on GitHub, read it, and publish it. Publishing is what makes the update visible
    to installed copies.
-4. Tag check: `gh release view v<version>` shows the five files.
+5. Tag check: `gh release view v<version>` shows the five files.
 
 ### Trial run
 

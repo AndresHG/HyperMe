@@ -3,7 +3,7 @@
 # holds no symbol from the replay microphone (`hyperme_platform::microphone::replay` and
 # `::clips`, compiled only for tests and the `replay` feature), nor from the rig build (the app's
 # `rig` module and the keychain in memory, `KeychainStore::in_memory`, `is_in_memory` and `keychain_calls`,
-# compiled only with the `rig` feature; slice 6). It first finds a symbol it knows
+# compiled only with the `rig` feature; slice 6), nor the end-to-end driver's plugins (slice 7). It first finds a symbol it knows
 # is there (`hyperme_platform::microphone`), so a stripped binary, or a listing that failed,
 # cannot pass. The tree half is `release_build::no_rig_in_a_release` (app/src-tauri/tests).
 #
@@ -42,6 +42,9 @@ rig="$rig"'|hyperme_platform\.\.microphone\.\.(replay|clips)\.\.'
 # The rig build (slice 6): the app crate is `hyperme` (its binary), so its module is `7hyperme3rig`,
 # or `3rig` after a back-reference in v0, or `hyperme..rig..` inside a generic type.
 rig="$rig"'|(7hyperme|B[0-9A-Za-z]*_)3rig[0-9]|hyperme\.\.rig\.\.|13KeychainStore(9in_memory|12is_in_memory)|14keychain_calls'
+# The end-to-end driver (slice 7): the crates tauri_plugin_wdio and tauri_plugin_wdio_webdriver,
+# `17tauri_plugin_wdio` or `29tauri_plugin_wdio_webdriver` mangled, or by name in a generic type.
+rig="$rig"'|tauri_plugin_wdio'
 found=$(grep -Ec "$rig" "$symbols" || true)
 if [ "$found" -ne 0 ]; then
   echo "The release binary holds $found symbols of the replay microphone or the rig, for example:" >&2

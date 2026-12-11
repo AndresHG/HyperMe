@@ -699,7 +699,8 @@ AC-27 belongs to each of the three: every slice that adds an entry point adds it
   a run, `HyperMe` and `HyperMe Dev` under Application Support and `HyperMe` under Logs are
   unchanged, and the secret store in use counted no read of the keychain. A scenario whose
   folder is, or is inside, one of those is refused. `[check: rig::a_scenario_is_sealed,
-  rig::a_real_folder_is_refused]`
+  rig::a_real_folder_is_refused, rig::the_sealed_run_compares_every_real_place,
+  scripts/rig-sealed.sh]`
 - **AC-27** `scripts/rig-e2e.sh`, `scripts/rig-live.sh`, the helper that posts gestures, and a rig
   build given a scenario each stop with a message and start nothing unless `GITHUB_ACTIONS` is
   `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. `[check: scripts/test-rig-guards.sh,

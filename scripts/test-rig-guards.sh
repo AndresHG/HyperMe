@@ -99,4 +99,8 @@ fi
 expect_refused "scripts/rig-sealed.sh refuses off a hosted runner and starts nothing" \
   "$scratch/sealed" sh "$root/scripts/rig-sealed.sh" "${RIG_BINARY:-$scratch/none}" "$scratch/sealed"
 
+# Slice 7: the end-to-end run (scripts/rig-e2e.sh), which starts a rig build with its driver.
+expect_refused "scripts/rig-e2e.sh refuses off a hosted runner and starts nothing" \
+  "$scratch/e2e" bash "$root/scripts/rig-e2e.sh" "${RIG_BINARY:-$scratch/none}" "$scratch/e2e"
+
 [ "$failures" -eq 0 ]

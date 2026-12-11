@@ -1113,11 +1113,8 @@ mod app {
     /// Whether `account` may still draft, from the settings as they are now (issue 639): the
     /// Draft's write asks it at each step, and Save right before Gmail is called and when
     /// Gmail's approval is answered.
-    fn may_draft_now(app: &AppHandle, account: &str) -> bool {
-        match (
-            crate::runtime::config(app),
-            crate::tasks::connector_registry(app),
-        ) {
+    fn may_draft_now(settings: &impl crate::tasks::LiveSettings, account: &str) -> bool {
+        match (settings.config(), settings.registry()) {
             (Ok(config), Ok(registry)) => {
                 draft::may_draft(&registry, &config.connectors.accounts, account)
             }
@@ -1126,10 +1123,13 @@ mod app {
     }
 
     /// Save's [`may_draft_now`], with the card's words when it says no.
-    fn still_saving(app: &AppHandle, account: &str) -> hyperme_providers::actions::StillAllowed {
-        let (app, account) = (app.clone(), account.to_owned());
+    fn still_saving(
+        settings: &(impl crate::tasks::LiveSettings + Clone + Send + Sync + 'static),
+        account: &str,
+    ) -> hyperme_providers::actions::StillAllowed {
+        let (settings, account) = (settings.clone(), account.to_owned());
         Arc::new(move || {
-            if may_draft_now(&app, &account) {
+            if may_draft_now(&settings, &account) {
                 Ok(())
             } else {
                 Err(format!(
@@ -1429,6 +1429,35 @@ mod app {
             })
             .filter(|l| l.starts_with(crate::pill::GMAIL_WEB))
             .ok_or_else(|| "This thread has no Gmail link".to_owned())
+    }
+
+    /// T-11 AC-2 (#836 item 1): the Draft's checks read the settings file as it is now: the
+    /// write's `may_draft_now` and Save's `still_saving` let an account with drafts on go on, and
+    /// stop it once its drafts are switched off, Save with the card's words.
+    #[cfg(test)]
+    mod live_settings {
+        use super::{may_draft_now, still_saving};
+
+        const ACCOUNT: &str =
+            "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\n";
+
+        #[test]
+        fn t11_ac2_the_draft_checks_read_the_settings_file_as_it_is_now() {
+            let settings = crate::tasks::SettingsFile::new(
+                "t11-drafts",
+                &format!("{ACCOUNT}features = [\"gmail\", \"gmail.drafts\"]\n"),
+            );
+            let saving = still_saving(&settings, "google:personal");
+            assert!(may_draft_now(&settings, "google:personal"));
+            assert_eq!(saving(), Ok(()));
+            assert!(!may_draft_now(&settings, "google:work"));
+            settings.rewrite(&format!("{ACCOUNT}features = [\"gmail\"]\n"));
+            assert!(!may_draft_now(&settings, "google:personal"));
+            assert_eq!(
+                saving(),
+                Err("Drafts are off for personal: nothing was saved".to_owned())
+            );
+        }
     }
 }
 

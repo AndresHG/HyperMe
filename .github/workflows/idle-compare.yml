@@ -1,0 +1,168 @@
+name: Idle compare
+
+# T-9 (docs/plans/2026-12-10-test-system.md, issue 839): one comparison at idle of two commits on
+# a clean hosted Mac, called by idle-bisect.yml (by hand, AC-1) and idle-check.yml (pull requests,
+# AC-4). Builds the base and the point in release, wraps each binary as a dev-app bundle
+# (scripts/bundle-macos.sh --dev --binary) and runs scripts/idle-compare.sh on the two in turns,
+# from the job's shell. A point equal to the base compares one build with itself: the runner's
+# own spread. With `typing` above 0, key presses are posted from the job's shell during the
+# rounds, as a person typing in another app: builds from before T-1 listen to every key through
+# their global taps, a test copy since T-1 to none (#839: its master round ran while the Mac was
+# in use). With `keys`, invented provider keys are written into the runner's login keychain
+# under the names builds from before T-1 read (service "HyperMe", account "HyperMe keys"), meant
+# to make those builds start dictation as on a set-up Mac. On the runner they did not: a bundle
+# started from the job's shell gets no Input Monitoring grant, so no key listener started
+# (docs/results/2026-12-11-idle-bisect-839.md). The keys are not real: no provider call
+# can succeed with them, and the runner is thrown away after the job.
+#
+# Builds from before T-1 run here only: idle-compare.sh refuses them anywhere but a GitHub-hosted
+# macOS runner (--runner, rig/probe/guard.sh). `contents: read`, no secret, ad-hoc signing.
+
+on:
+  workflow_call:
+    inputs:
+      base: { type: string, required: true }
+      point: { type: string, required: true }
+      label: { type: string, required: true }
+      seconds: { type: string, default: "600" }
+      rounds: { type: string, default: "3" }
+      typing: { type: string, default: "0" }
+      keys: { type: boolean, default: false }
+      red_fails: { type: boolean, default: false }
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  BASE: ${{ inputs.base }}
+  SECONDS_PER_ROUND: ${{ inputs.seconds }}
+  ROUNDS: ${{ inputs.rounds }}
+  TYPING: ${{ inputs.typing }}
+  RED_FAILS: ${{ inputs.red_fails }}
+
+jobs:
+  compare:
+    name: Idle ${{ inputs.label }} (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The tools: this branch's scripts, whatever commit is measured.
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+          persist-credentials: false
+      # The tree the builds come from.
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          shared-key: idle-compare
+
+      - name: Build the base and the point
+        env:
+          POINT: ${{ inputs.point }}
+          HYPERME_LOCAL_IDENTITY: ""
+        run: |
+          mkdir -p "$RUNNER_TEMP/bins" "$RUNNER_TEMP/apps"
+          build() { # COMMIT NAME
+            git -C src checkout --quiet --force "$1"
+            start=$(date +%s)
+            (cd src && cargo build --release -p hyperme-app --features custom-protocol --locked)
+            cp src/target/release/hyperme "$RUNNER_TEMP/bins/$2"
+            echo "Build of $1: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          # Each binary as a dev-app bundle, its commit written into the bundle, signed ad hoc again.
+          wrap() { # NAME COMMIT
+            (cd tools && scripts/bundle-macos.sh --dev --binary "$RUNNER_TEMP/bins/$1" --dest "$RUNNER_TEMP/apps/$1")
+            app="$RUNNER_TEMP/apps/$1/HyperMe Dev.app"
+            sed -i '' "s:<key>HyperMeGitCommit</key><string>[^<]*</string>:<key>HyperMeGitCommit</key><string>$2</string>:" "$app/Contents/Info.plist"
+            codesign --force --sign - --identifier org.hyperme.HyperMe.dev "$app"
+          }
+          build "$BASE" base
+          wrap base "$(git -C src rev-parse --short "$BASE")"
+          if [ "$(git -C src rev-parse "$POINT")" = "$(git -C src rev-parse "$BASE")" ]; then
+            cp "$RUNNER_TEMP/bins/base" "$RUNNER_TEMP/bins/point"
+          else
+            build "$POINT" point
+          fi
+          wrap point "$(git -C src rev-parse --short "$POINT")"
+
+      - name: Invented provider keys
+        if: inputs.keys
+        run: |
+          rig_hosted() { [ "$GITHUB_ACTIONS" = true ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$(id -un)" = runner ]; }
+          rig_hosted || { echo "Refused: only on a GitHub-hosted runner" >&2; exit 2; }
+          security add-generic-password -U -A -s HyperMe -a "HyperMe keys" \
+            -w '{"groq":"invented-not-a-key","speechmatics":"invented-not-a-key"}'
+          echo "Invented provider keys in the runner's keychain" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare at idle, in turns
+        env:
+          POINT: ${{ inputs.point }}
+        run: |
+          if [ "$TYPING" != 0 ]; then
+            # F15 down and up, then left Shift down and up, TYPING times a second, to whatever
+            # app has the focus on this throwaway runner.
+            cat > "$RUNNER_TEMP/type.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let rate = Double(CommandLine.arguments[1]) ?? 1
+          let source = CGEventSource(stateID: .hidSystemState)
+          func post(_ key: CGKeyCode, _ down: Bool, flags: CGEventFlags? = nil) {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { return }
+            if let flags { event.type = .flagsChanged; event.flags = flags }
+            event.post(tap: .cghidEventTap)
+          }
+          while true {
+            post(113, true); post(113, false)
+            post(56, true, flags: .maskShift); post(56, false, flags: [])
+            usleep(UInt32(1_000_000 / rate))
+          }
+          SWIFT
+            swiftc -O "$RUNNER_TEMP/type.swift" -o "$RUNNER_TEMP/type"
+            "$RUNNER_TEMP/type" "$TYPING" &
+            echo $! > "$RUNNER_TEMP/type.pid"
+            echo "Typing: $TYPING presses a second during the rounds" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          set +e
+          sh tools/scripts/idle-compare.sh --runner --seconds "$SECONDS_PER_ROUND" --rounds "$ROUNDS" \
+            --stacks "$RUNNER_TEMP/evidence/stacks" --out "$RUNNER_TEMP/evidence/report.md" \
+            "$RUNNER_TEMP/apps/base/HyperMe Dev.app" "$RUNNER_TEMP/apps/point/HyperMe Dev.app"
+          code=$?
+          set -e
+          [ -f "$RUNNER_TEMP/type.pid" ] && kill "$(cat "$RUNNER_TEMP/type.pid")"
+          { echo "### $BASE against $POINT"; echo; cat "$RUNNER_TEMP/evidence/report.md" 2>/dev/null || echo "No report."; echo; echo "Exit: $code"; } >> "$GITHUB_STEP_SUMMARY"
+          # 1 is the verdict "worse": red here only when the caller asks (the pull-request check);
+          # a refusal or an unmeasured round (2) is always red.
+          if [ "$RED_FAILS" = true ]; then [ "$code" = 0 ]; else [ "$code" -le 1 ]; fi
+
+      # The copies' own logs (warnings, crashes, permissions), both folder names: builds from before
+      # T-1 write ~/Library/Logs/HyperMe. A throwaway runner holds nobody's data.
+      - name: Keep the copies' logs
+        if: always()
+        run: |
+          for d in "HyperMe" "HyperMe Dev"; do
+            [ -d "$HOME/Library/Logs/$d" ] && cp -R "$HOME/Library/Logs/$d" "$RUNNER_TEMP/evidence/logs-$d" || true
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: idle-${{ inputs.label }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14

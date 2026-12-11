@@ -2060,20 +2060,20 @@ fn still_allowed(app: &AppHandle, plan: &TicketPlan) -> Result<(), String> {
 /// connected and on, and `tool` of `connector` still asking before it runs (review of PR 355;
 /// tickets and events, issue 639).
 pub(crate) fn still_asks(
-    app: &AppHandle,
+    settings: &impl crate::tasks::LiveSettings,
     account: &str,
     connector: &str,
     tool: &str,
 ) -> Result<(), String> {
     use hyperme_core::actions::{Gate, gate};
-    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    let config = settings.config()?;
     let entry = config
         .connectors
         .accounts
         .iter()
         .find(|a| a.id() == account && a.enabled)
         .ok_or_else(|| format!("{account} is no longer connected"))?;
-    let registry = crate::tasks::connector_registry(app)?;
+    let registry = settings.registry()?;
     let found = registry
         .get(connector)
         .ok_or_else(|| format!("no connector {connector}"))?;
@@ -2364,6 +2364,27 @@ mod tests {
     use super::*;
     use hyperme_core::commands::task_actions::Slot;
     use time::macros::{date, time};
+
+    /// T-11 AC-2 (#836 item 1): the check a ticket's or event's write makes right before it goes
+    /// reads the settings file as it is now: an account on whose tool asks may go; the same
+    /// account switched off, or its tool switched off, may not, with the words the card shows.
+    #[test]
+    fn t11_ac2_still_asks_reads_the_settings_file_as_it_is_now() {
+        let account = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n";
+        let settings = crate::tasks::SettingsFile::new("t11-still-asks", account);
+        let ask = || still_asks(&settings, "github:work", "github", "issue_write");
+        assert_eq!(ask(), Ok(()));
+        settings.rewrite(&format!("{account}enabled = false\n"));
+        assert_eq!(ask(), Err("github:work is no longer connected".to_owned()));
+        settings.rewrite(&format!(
+            "{account}\n[connectors.tools.github]\noff = [\"issue_write\"]\n"
+        ));
+        assert_eq!(ask(), Err("issue_write is switched off".to_owned()));
+        assert_eq!(
+            still_asks(&settings, "github:work", "gitlab", "issue_write"),
+            Err("no connector gitlab".to_owned())
+        );
+    }
 
     /// AC-9, R-23: what typed text comes to: a command's card (its step), Chat for a question
     /// or for words that are no command, and the failure's own words otherwise.

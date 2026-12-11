@@ -79,6 +79,12 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `release_build::no_replay_in_a_workspace_build` (the feature tree of a workspace build without
   dev-dependencies). Without the feature `--input-delay-ms` is refused, never ignored. CI's
   Linux job lints and runs the harness with the feature on, so its code is compiled somewhere.
+- Runtime glue (T-11): a call site in `runtime.rs` that only a running app reaches is held by a
+  seam and a test, never by reading: the app's side behind a small trait, the logic over any
+  implementation, and a test's fake (`ask_box::BoxApp`, `status_panel::StatusApp`,
+  `tasks::LiveSettings`, `connectors::Disconnecting`, `runtime::CardPanel`). The verifier's named
+  mutation of each line is applied by hand and turns a test red; `mutants.yml` runs on the diff.
+  What stays untested is the app's own implementation of each trait, one call per method.
 - The harness's glue (T-13, [#808](https://github.com/AndresHG/hyperme/issues/808),
   [#817](https://github.com/AndresHG/hyperme/issues/817)): both replay paths, frames and late
   input, start a sample through one step (`replay::start`): drain, key-down, wait for Recording.
@@ -171,6 +177,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   the renders differ from `Tests/HyperReferences/renders.txt`, or when recording is on. The
   ledger's `--from-ci` reads only `ci.yml`'s runs, so the Look reports (`rig-reports-pages-look`,
   `-bubble-references`, `-look-scripts`) do not reach it yet.
+  Merged on 11 December 2026 (PR 909): each run compares all 150 approved page images and 130
+  bubble renders against 114 reference files on `macos-26`, and `look-shots.sh` guards the
+  comparison. Its first day found two wrong test fixtures, which had made wrong approved images
+  ([#946](https://github.com/AndresHG/hyperme/issues/946)). Left open: [#937](https://github.com/AndresHG/hyperme/issues/937) to [#941](https://github.com/AndresHG/hyperme/issues/941) (the CI side) and
+  [#943](https://github.com/AndresHG/hyperme/issues/943) to [#945](https://github.com/AndresHG/hyperme/issues/945) (what the images show; #944 and #945 are decision cards).
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -240,6 +251,16 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   adopted: 102 s with no cache, 129 s filling it, 119 s from a full cache in a second worktree;
   273 of 675 compiler calls cannot be cached ([results](../results/2026-12-08-build-and-check-speed.md), one pass
   on a busy machine). Nothing was bought; a larger Mac runner was priced and not bought.
+- Issue 902's fix (PR 913) is held by a wiring test since 11 December 2026 (PR 919):
+  `sheet_ask` hands its effects to `sheet_ask_in` through a small `BoxApp` trait, so a test
+  drives the ask box's own wiring; three mutations of it had passed every test. It drives only
+  the named day question, not the unnamed one ([#933](https://github.com/AndresHG/hyperme/issues/933)).
+- What 11 December 2026 taught. Hosted macOS runners are the bottleneck: jobs waited 30 to 60
+  minutes for one, and one update-test Mac job was cancelled with no runner ever assigned
+  (PR 931). The hands-on pass of the candidate on the owner's Mac needed him about six times;
+  T-6 slice 7 (end to end on a hosted Mac) is meant to remove that. And a session could not
+  run step P-1: the quality harness reads a key only from `OPENAI_API_KEY` or the installed
+  app's Keychain item, never the test copy's ([#950](https://github.com/AndresHG/hyperme/issues/950)).
 - The two daily rounds of questions are at 9:00 and 19:00; anything that blocks a release
   still comes at once (owner, 8 December 2026, same section, answer 7).
 
@@ -438,7 +459,25 @@ login user `runner`), and refuses a scenario folder that is, is inside or holds 
 `scripts/test-rig-guards.sh` against the build, and makes one sealed run
 (`scripts/rig-sealed.sh`). Never in a release: `scripts/release-symbols.sh` fails on the rig's
 symbols, and `release_build.rs` on the feature. What differs from the design is in
-[design.md 6.1](../../specs/671-test-rig/design.md). Slice 7 (end to end) is next.
+[design.md 6.1](../../specs/671-test-rig/design.md). Merged on 11 December 2026 (PR 932).
+
+**End to end** (spec 671 slice 7, T-6): the workflow `e2e.yml` builds the rig build with the
+end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, behind `rig`,
+granted by `app/src-tauri/rig/tauri.rig.json` passed as `TAURI_CONFIG`) and runs
+`scripts/rig-e2e.sh` on every pull request that touches the app: Home opens as one window and
+closes, twice; a setting changed in the page reaches the scenario's `config.toml`; a question
+typed after the name reaches Chat without it, read in the store and on the page; a scripted
+dictation reaches History; Restart in Settings quits the test copy.
+
+Of the 11 December hands-on steps:
+- M-14 is proven for the test copy;
+- M-9 is proven with a stand-in model, but not through the real model stage;
+- M-1 (native menu), M-3 (needs a mail connector in the scenario), and M-7, M-8 and M-10 (need a
+  stand-in that answers with tool calls) still need the owner's Mac, until #953.
+
+A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
+offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
+8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
@@ -496,6 +535,25 @@ refused merge is read, never forced: no `--admin`.
 **Idle memory** is the footprint of every HyperMe process, the app and its WebKit helpers,
 measured by `scripts/measure-idle.sh`. A number read from `footprint` or `top` on the main
 pid leaves the helpers out; say so if you quote one.
+
+**Two builds are compared at idle with `scripts/idle-compare.sh`** (T-9), never by two separate
+runs of `measure-idle.sh`. It runs two dev-app bundles in turns in one sitting (before, after,
+after, before, ...), three rounds a side by default, and reads processor time over the window
+rather than `ps`'s decaying average. It is red when the after build's CPU, end footprint or idle
+wake-ups are above the before build's by more than the before build's own range, with floors of
+0.01 point, 1 MB and 1 wake-up a second; or when the after build's footprint grows inside one
+round by more than that. It refuses any bundle that is not `org.hyperme.HyperMe.dev`, any
+build without T-1 (except on a hosted runner, `--runner`), and a bundle already running. Old builds are
+compared only on a hosted runner: `idle-bisect.yml`, started by hand, or a push to a scratch
+branch `idle-bisect/...` before the file is on `master`. A pull request with the label
+`idle-check` gets `idle-check.yml`, red on a worse head, and it is run by hand before a release
+(`docs/RELEASING.md`); not on every push, as one comparison takes about 50 minutes of one of the
+five shared Mac runners. It runs on a clean runner where the key listener never starts, so it
+sees timers and work that run without it. An account and saved jobs are seen only by the
+candidate comparison on the owner's Mac (T-9 AC-5). The key listener is seen by neither: the
+test copy there starts none on purpose (since T-1, only with `HYPERME_DEV_KEYS=1`), so today no
+machine measures idle with it running ([#955](https://github.com/AndresHG/hyperme/issues/955))
+([results](../results/2026-12-11-idle-bisect-839.md)).
 
 **Paid calls** on the owner's key need his yes, with the count and the cost. **His databases**
 are read for counts, classes and timings only, never text or mail content, only with his yes
@@ -565,6 +623,10 @@ provider file's last change since the last `v*` tag, and every file classified i
 `docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
 `scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word, the budget
 check and the open tracking issues: the coordinator's morning read.
+PR 918 (11 December 2026) added a case for each of three gate lines whose mutation survived,
+runs `gh` and the ledger in `--root`, and refuses a candidate record as its own evidence; that
+R-6 accepts any other existing file as evidence is [#920](https://github.com/AndresHG/hyperme/issues/920). The first run on a candidate
+(0.3.1 on 491bc41) is in [its record](../results/2026-12-11-version-gate-0.3.1.md).
 
 **An update keeps the user's data** (test-system plan T-8, #930). Each published version has
 a data folder in `crates/hyperme-platform/tests/fixtures/upgrade/data-<v>`, made once on a
@@ -593,7 +655,8 @@ launch script allowed to start the installed kind, and only behind `rig_hosted_g
 previous release or no fixture is red, never green. Its `--record` writes the `update-test`
 line of `docs/results/candidates/<commit>.md`. `tests/update_signature.rs` (macOS) keeps the
 signature rules on every pull request with fixed archives signed once with a throwaway key whose
-private half was deleted.
+private half was deleted. Merged on 11 December 2026 (PR 931); audio files, connector rows and
+the history file's schema are not in the fixtures yet ([#942](https://github.com/AndresHG/hyperme/issues/942)).
 
 **A release is rehearsed before it ships** (test-system plan T-10, #789).
 `release-rehearsal.yml` (by hand on the candidate's commit, and on pull requests that change the
@@ -644,10 +707,23 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   app's field through Accessibility, the hotkey's tap, window capture, a virtual microphone); the
   probe ran small probe binaries for this, not the app itself. A bundle started with `open` gets
   none unless they are written into TCC's databases first. The end-to-end driver reaches Home,
-  Settings and the pill panel of a test build, but exercised no permission. Still
-  open: whether idle memory on a runner is steady enough to hold a before-and-after check
-  (two debug measurements, main process only: 0.36 and 0.67 MB), and whether the system-wide
-  Accessibility element answers there (asking it for the focused app failed).
+  Settings and the pill panel of a test build, but exercised no permission. Idle on a
+  runner is steady enough for a before-and-after check with dictation not started: six rounds of
+  one release build ranged 0.023 to 0.053 point of CPU and 1 MB of footprint (T-9,
+  [results](../results/2026-12-11-idle-bisect-839.md)). A build inside a bundle started from the
+  shell never started dictation there (no grant of its own), so a wired app cannot be measured on
+  a runner yet. Still open: whether the system-wide Accessibility element answers there (asking
+  it for the focused app failed).
+- #839 (idle up after the Draft panel): the runner bisect (T-9 AC-1) found no change between
+  763f3cc and 1812482, but only for an app whose dictation never started, so no change is named
+  and AC-1 stays open. The issue's numbers may fit its method's faults (a copy that heard the
+  keys, dictations in the window, a busy Mac). That is tested by AC-2, master against itself on
+  the owner's Mac while he is away; if it is not under 0.05% there, the bisect moves to his Mac
+  on builds with T-1 applied to each point. AC-2 measures a copy with no key listener too, so
+  closing #839 waits on how to measure idle with the listener on
+  ([#955](https://github.com/AndresHG/hyperme/issues/955)). Clean copies idle at 0.02 to 0.04%
+  CPU; with invented keys in the keychain every build idles at about 0.5% on a WebKit display
+  link ([#947](https://github.com/AndresHG/hyperme/issues/947)).
 - Most test scripts print no `ok <case>` line yet, so a tag can name none of their cases
   (decisions, "CI's reports reach the ledger"); scripts gain cases as specs tag them.
 - Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
@@ -670,8 +746,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
   on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
   `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s reports (`rig-reports-rig-build`) are not read by `rig-ledger.sh --from-ci`,
-  which reads `ci.yml`'s runs only: T-2 is asked to call the file from `ci.yml`
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
+  which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
@@ -695,8 +771,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
-| Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh` |
+| Idle memory | under 100 MB | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
+| Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
 | Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
 | One run of the checks | no target set yet. Before 8 December 2026: median 9.6 min, 90th percentile 19.3 min. After, slowest job with a warm cache: 6.9 min (was 15.3); a documentation-only pull request: about 40 s (was 14 to 46 min) | GitHub, [results](../results/2026-12-08-build-and-check-speed.md) |
