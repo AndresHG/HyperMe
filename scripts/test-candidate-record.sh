@@ -96,6 +96,12 @@ refuse "a line of another shape" "shape"
 setup success workflow_dispatch "$WF" "$SHA"
 echo "hands-on passed $URL" > "$FAKE/artifacts/rehearsal-evidence/record/$SHA.md"
 refuse "a kind this run does not write" "kind"
+# A green run whose artifact holds no record/<commit>.md at its root (the upload rooted it
+# elsewhere, as _temp/record/) is refused, never written as not run (PR 952 review).
+setup success workflow_dispatch "$WF" "$SHA"
+mkdir -p "$FAKE/artifacts/rehearsal-evidence/_temp"
+mv "$FAKE/artifacts/rehearsal-evidence/record" "$FAKE/artifacts/rehearsal-evidence/_temp/record"
+refuse "a green run's artifact with its record line elsewhere" "holds no record"
 
 # A red run: its failed line lands; a passed line of it does not (the run did not conclude success).
 setup failure workflow_dispatch "$WF" "$SHA"

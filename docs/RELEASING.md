@@ -182,6 +182,12 @@ therefore checked only by a person, on release day, in this order:
    previous version finds the update from **Check for updates…** and installs it (the owner's
    fifteen minutes, with the first-launch permission prompts clicked as a user would).
 
+Two parts of the release script the rehearsal skips, which the real run does on its own: the
+rehearsal runs with `--skip-checks`, so the release's own fmt, clippy and test run happens first
+on release day (CI ran the same checks on the commit), and it reads the updater key's password
+from the environment, so the release's read of it from the keychain is first tried on release
+day too. Either one failing stops the release before anything is uploaded.
+
 ## Making a release
 
 1. Bump `version` in the root `Cargo.toml` (the app's version comes from there only; the

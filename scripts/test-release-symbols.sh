@@ -71,6 +71,7 @@ expect pass "rigging is not rig" "$cpal" \
 # the build, and stops before the DMG, the updater signature and any upload. The real script runs
 # on the stand-in machine of rig/rehearsal/fake-release.sh, its nm answering with these lists.
 # shellcheck source=rig/rehearsal/fake-release.sh
+# shellcheck disable=SC1091
 . "$root/rig/rehearsal/fake-release.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

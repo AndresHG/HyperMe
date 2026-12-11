@@ -78,6 +78,11 @@ fetch() {
           line=$got
         done < "$file"
       done
+      # A green run's artifact always holds its line; none means the artifact's layout moved,
+      # and writing "not run" would hide a green rehearsal (PR 952 review).
+      if [ -z "$line" ] && [ "$conclusion" = success ]; then
+        die "$artifact holds no record/$head.md: the artifact's layout changed"
+      fi
     fi
     if [ -z "$line" ]; then
       line="$kind not run $link"

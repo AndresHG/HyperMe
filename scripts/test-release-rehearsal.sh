@@ -404,6 +404,19 @@ elif ! grep -q 'uses: ./.github/workflows/update-test.yml' "$wf" || ! grep -q 'c
 else
   ok "the workflow runs the real release script with a throwaway key and T-8's update test on its archive"
 fi
+# AC-4: the record line sits at record/<commit>.md of the artifact, where candidate-record.sh
+# reads it. upload-artifact roots an artifact at its paths' common parent, so every path of
+# rehearsal-evidence must sit under runner.temp (PR 952 review: dist/ beside it moved the record).
+paths=$(awk '/name: rehearsal-evidence/{p=1; next} p && /path: \|/{q=1; next} q && /^ *[a-z-]+:/{exit} q' "$wf" | sed 's/^ *//' | grep . || true)
+if [ -z "$paths" ]; then
+  bad "the evidence artifact's paths" "no path list found for rehearsal-evidence"
+elif printf '%s\n' "$paths" | grep -v '^\${{ runner.temp }}/'; then
+  bad "the evidence artifact's paths" "a path outside runner.temp would move record/ inside the artifact"
+elif ! grep -qx '\${{ runner.temp }}/record' <<< "$paths"; then
+  bad "the evidence artifact's paths" "the record folder is not uploaded"
+else
+  ok "the evidence artifact holds record/<commit>.md at its top"
+fi
 
 if [ "$failed" != 0 ]; then
   echo "release-rehearsal: some checks failed" >&2

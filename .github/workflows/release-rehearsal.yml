@@ -180,6 +180,15 @@ jobs:
             cat "$RUNNER_TEMP"/record/*.md 2>/dev/null || echo "none"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Every path of the artifact sits under runner.temp, so the artifact is rooted there and
+      # scripts/candidate-record.sh finds record/<commit>.md at its top. A workspace path beside
+      # them would root it at their common parent and move the record to _temp/record/.
+      - name: Put the manifest and the sums beside the evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence/release"
+          cp dist/v*/latest.json dist/v*/SHA256SUMS "$RUNNER_TEMP/evidence/release/" 2>/dev/null || true
+
       # The record line is read by scripts/candidate-record.sh; the evidence by a reviewer.
       - name: Keep the evidence and the record line
         if: always()
@@ -190,8 +199,6 @@ jobs:
             ${{ runner.temp }}/evidence
             ${{ runner.temp }}/record
             ${{ runner.temp }}/release.txt
-            dist/v*/latest.json
-            dist/v*/SHA256SUMS
           retention-days: 14
 
       - name: Keep the report for the ledger
