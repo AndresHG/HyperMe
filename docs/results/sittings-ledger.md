@@ -84,6 +84,10 @@ are rules now ([platform theme](../themes/platform-build-tests.md), [mail theme]
 | 931 (T-8, the update test) | the coordinator's verification, mutations | 4: "The four surviving mutants" (commit c8b2c39), each killed by a case |
 | 932 (T-6 slice 6, the rig build) | verifier, mutations | 1: "The surviving mutant (the fallback conditions in `ports_in`)", killed by `a_restart_finds_the_stand_ins_ports` |
 
+Not counted, the gate doing its job: a hands-on pass by the coordinator recorded four steps
+without their state or screenshot; the runner refused them; repeated on 11 December 2026 (M-1,
+M-7, M-8 and M-14 of 0.3.1 on 491bc41).
+
 What a verifier noted on a change it passed is not counted here; each such note went back to
 its thread or into an issue ([#764](https://github.com/AndresHG/hyperme/issues/764),
 [#766](https://github.com/AndresHG/hyperme/issues/766), [#784](https://github.com/AndresHG/hyperme/issues/784),

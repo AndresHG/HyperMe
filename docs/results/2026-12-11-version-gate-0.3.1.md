@@ -12,7 +12,7 @@ The home folder in R-3's line is shortened to `~`; the rest is as printed.
 
 ```
 Version gate of 0.3.1 on 491bc41 (491bc41957084dc1c6fafd1ed75f30dba91bf9ba)
-R-1 red   steps: 4 of 45 steps neither passed nor a person: M-1 [mac] 'not run (no state before)' in the hands-on table; M-7 [mac] 'not run (no state before)' in the hands-on table; M-8 [mac] 'not run (no state before)' in the hands-on table; M-14 [mac] 'not run (no screenshot)' in the hands-on table
+R-1 green steps: 45 steps: 7 passed, 38 needs a person
 R-2 green ledger: 0 row(s) of 0.3.1 found by the owner, each with a check that passed
 R-3 red   nightly: app-start.yml: no finished nightly run; budget nightly: no report tool at ~/Library/Application Support/HyperMe Dev/tools/hyperme-quality (docs/BUDGETS.md says how to put one there)
 R-4 red   providers: no passed provider check since the last change of any.rs, cleanup.rs, commands.rs, llm/anthropic_messages.rs, llm/mod.rs, llm/openai_chat.rs, llm/openai_responses.rs
@@ -22,12 +22,11 @@ R-6 green reports: every passed result read came from the ledger or a record wit
 
 ## Each red rule
 
-- **R-1**: none of (a), (b) or (c). The hands-on table of 491bc41
-  ([2026-12-11-hands-on-0.3.1.md](2026-12-11-hands-on-0.3.1.md)) holds four `[mac]` steps as
-  "not run": M-1, M-7 and M-8 (no state before) and M-14 (no screenshot). They are machine
-  steps, not the owner's; they go green only when a table of this commit records them passed.
-  The `[person]` steps stand with their codes and wait on the owner's sitting (a), but they do not
-  make R-1 red.
+R-1 was red on the first run of the gate: M-1, M-7 and M-8 had been recorded without their state
+before and M-14 without its screenshot, and the runner refused them. The coordinator repeated the
+four with the full protocol on 11 December 2026; the table now holds all seven `[mac]` steps
+passed, and the 38 `[person]` steps wait on the owner's sitting.
+
 - **R-3**: two parts. `app-start.yml`: no scheduled run of it is on record since it merged on
   10 December 2026 (`gh run list --workflow app-start.yml --event schedule` is empty); none of
   (a), (b) or (c), for the coordinator. The budget nightly: (b), a decided exception, issue
