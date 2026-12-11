@@ -22,9 +22,6 @@ on:
         description: "Pull request number"
         required: true
         type: string
-  # TEMPORARY (T-12 AC-4's one run on a past pull request, #780); removed before merge.
-  pull_request:
-    paths: [.github/workflows/mutants.yml]
 
 permissions:
   contents: read
@@ -42,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
-      PR: ${{ inputs.pr || '780' }}
+      PR: ${{ inputs.pr }}
     steps:
       - name: Check the input
         run: |
