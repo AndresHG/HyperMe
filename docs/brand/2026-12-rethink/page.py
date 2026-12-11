@@ -129,6 +129,7 @@ PAGE = """<!DOCTYPE html>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>{symbols}</defs></svg>
 <main>
 __INTRO__
+{shortlist}
 <h2 id="today">Today, and why it sits uneasily</h2>
 __TODAY__
 {now}

@@ -15,6 +15,7 @@ import round2 as R
 import round3 as R3
 import round4 as R4
 import round5 as R5
+import shortlist as SL
 import text2 as T
 import text4 as T4
 import text5 as T5
@@ -97,6 +98,9 @@ def symbols():
     for key, _name, fn in R5.CHARACTERS:
         for state, _label in R5.STATES:
             out.append(f'<symbol id="c-{key}-{state}" viewBox="100 100 824 824">{fn(state)}</symbol>')
+    out.append(f'<symbol id="i0-hl" viewBox="100 100 824 824">{SL.hyper_lamp_icon()}</symbol>')
+    for state in ("rest", "listen", "out"):
+        out.append(f'<symbol id="c-hl-{state}" viewBox="100 100 824 824">{SL.hyper_lamp(state)}</symbol>')
     mask, body = R3.spark_template()
     out += [f'<symbol id="t-s1" viewBox="0 0 16 16">{mask}{body}</symbol>', f'<symbol id="t16-s1" viewBox="0 0 16 16">{body}</symbol>']
     for pose, _label in R3.POSES:
@@ -228,6 +232,23 @@ def round5():
     return T5.R5_INTRO + rows + T5.R5_NAMES + T5.R5_AFTER
 
 
+def shortlist():
+    cards = ""
+    for key, title, what, bar, icons, bubble, note in SL.ROWS:
+        ic = "".join(use(i, 32) + use(i, 128) for i in icons)
+        if bubble:
+            bub = "".join(use(b, 96) for b in bubble)
+        else:
+            bub = hyper_img("hyper-rest-96-light.png") + hyper_img("hyper-working-96-light.png", alt="Hyper working") if key == "a1" else ""
+        bubfig = (f'<figure class="with">{bub}<figcaption>in the bubble, 96 px</figcaption></figure>' if bub
+                  else '<figure><figcaption>in the bubble: not drawn</figcaption></figure>')
+        cards += (f'<article class="mark" id="sl-{key}"><h4>{title}</h4><p class="idea">{what}</p>'
+                  f'<div class="row">{menubar(bar, False)}{menubar(bar, True)}</div>'
+                  f'<div class="sizes"><figure>{ic}<figcaption>app icon: 32, 128</figcaption></figure>{bubfig}</div>'
+                  f'<p class="sub">{note}</p></article>')
+    return SL.INTRO + f'<div class="marks">{cards}</div>' + SL.AFTER
+
+
 def write_mark_files():
     out = HERE / "marks"
     out.mkdir(exist_ok=True)
@@ -243,6 +264,7 @@ def write_mark_files():
     for key, name, fn in R5.CHARACTERS:
         for state, label in R5.STATES:
             (out / f"r5-{key}-{state}.svg").write_text(f'<!-- {name} as the character, {label}. A study, not final art. -->\n' + head.format(vb="100 100 824 824", w=824) + fn(state) + '</svg>\n')
+    (out / "shortlist-hyper-lamp-icon.svg").write_text('<!-- Hyper with a lamp. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + SL.hyper_lamp_icon() + '</svg>\n')
     mask, body = R3.spark_template()
     (out / "s1-menubar.svg").write_text('<!-- H, the spark. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
     (out / "s1-icon.svg").write_text('<!-- H, the spark, resting. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + R3.spark_icon() + '</svg>\n')
@@ -275,7 +297,7 @@ def main():
            f'{hyper_img("hyper-working-96-light.png", alt="Hyper working")}{hyper_img("hyper-waiting-done-96-dark.png", alt="Hyper with a done mark")}'
            f'<figcaption>the character today: at rest, listening, working, something done (the bubble\'s own test renders)</figcaption></figure></div>')
     html = P.PAGE.format(
-        css=P.CSS, symbols=symbols(), now=now, round2=round2(), round3=round3(), round4=round4(), round5=round5(),
+        css=P.CSS, symbols=symbols(), now=now, round2=round2(), round3=round3(), round4=round4(), round5=round5(), shortlist=shortlist(),
         directions="".join(direction(d) for d in P.DIRECTIONS),
         overview="".join(
             f'<a href="#{i}" title="{n}">{use("i0-" + i, 72)}<span>{n}</span></a>' for i, n, *_ in M.MARKS if i not in M.CUT),

@@ -43,6 +43,8 @@ voice, and someone with legal training has looked at it.**
 - `round4.py` and `text4.py` hold round four: the factotum (`i1`), the genie (`j1`), the visitor
   (`k1`) and the wing sketch (`marks/r4-messenger.svg`).
 - `round5.py` and `text5.py` hold round five: the two characters in four states (`marks/r5-*`).
+- `shortlist.py` holds the shortlist at the top of the page: four finalists at real sizes, and one
+  new drawing, Hyper with a lamp (`marks/shortlist-hyper-lamp-icon.svg`).
 - The character's pictures on the page are the bubble's own approved test renders, embedded.
 - No font is added. The wordmark stays Inter Display Bold (SIL Open Font Licence 1.1), as
   `docs/brand/README.md` already records; the page itself uses the system font.
