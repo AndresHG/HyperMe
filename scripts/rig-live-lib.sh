@@ -442,3 +442,26 @@ budgets_verdict() {
       ;;
   esac
 }
+
+# Design 9 and R-10: the report the night is judged on after the one retry. <checks> lists the
+# checks; <first> and <retry> are the two runs' reports. Each check's line comes from the first run
+# when it was `ok` there, else from the retry when the retry reported it, else the first's. Reason
+# lines are left out (the evidence keeps both reports). `# exit N` last, from the merged lines.
+merge_reports() { # <checks> <first> <retry>
+  local t line bad=0
+  echo "# live"
+  for t in $(live_names "$1"); do
+    line=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" | head -1)
+    case "$line" in
+      "ok $t") ;;
+      *)
+        line=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$3" | head -1 || true)
+        [ -n "$line" ] || line=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" | head -1)
+        ;;
+    esac
+    [ -n "$line" ] || continue
+    echo "$line"
+    case "$line" in "ok $t") ;; *) bad=1 ;; esac
+  done
+  echo "# exit $bad"
+}

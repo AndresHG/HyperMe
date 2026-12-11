@@ -548,5 +548,19 @@ status_is 3 "design 4.1: no report written is not measured" no_json
 said_values() { bjson red 410 820; budgets_verdict "$scratch/b.json" 1 | grep -q "median 410 ms, 90th percentile 820 ms"; }
 expect 0 "design 4.1: the report's key-down numbers are said" said_values
 
+# Design 9: the report read after the retry: each listed check's line from the first run when it
+# was ok there, else the retry's; `# live` first, `# exit N` last from the merged lines.
+printf 'live::one\nlive::two\nlive::soak\n' > "$scratch/checks-m.txt"
+printf '# live\nok one\nnot ok two\n#   why two\nnot ok soak\n# exit 1\n' > "$scratch/m1.tap"
+printf '# live\nnot ok one\nok two\nok soak # SKIP not measured: not run on the retry\n# exit 1\n' > "$scratch/m2.tap"
+merged_is() { [ "$(merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m2.tap" | tr '\n' '|')" = "$1" ]; }
+expect 0 "R-10: an ok first stands, a red first takes the retry's line, a soak red first stays red" merged_is "# live|ok one|ok two|ok soak # SKIP not measured: not run on the retry|# exit 1|"
+printf '# live\nok one\nok two\nok soak\n# exit 0\n' > "$scratch/m3.tap"
+merged_green() { [ "$(merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m3.tap" | tail -1)" = "# exit 0" ]; }
+expect 0 "R-10: all ok after the retry ends '# exit 0'" merged_green
+printf '# live\nok one\n# exit 1\n' > "$scratch/m4.tap"
+merged_missing() { merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m4.tap" | grep -qx "not ok two"; }
+expect 0 "R-10: a check red first and missing on the retry keeps its red line" merged_missing
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
