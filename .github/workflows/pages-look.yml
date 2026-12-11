@@ -24,6 +24,7 @@ on:
       - app/ui-tests/**
       - crates/hyperme-platform/swift/**
       - scripts/look-renders.sh
+      - scripts/look-shots.sh
       - scripts/test-look-renders.sh
       - .github/workflows/pages-look.yml
       - .github/workflows/approve-images.yml
@@ -96,6 +97,13 @@ jobs:
         env:
           RIG_RUNNER: pages-look
         run: npm test -- --workers=2
+
+      # Playwright fails on a missing approved image, never on an unused one (AC-22).
+      - name: Every approved page image compared (spec 671, AC-22)
+        if: success() || failure()
+        run: |
+          sh scripts/look-shots.sh target/rig-reports/pages-look/pages.shots.txt "$RUNNER_TEMP/approved" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Which image the runner had, next to any failure; and whether the pull request changed a
       # page at all. When it did not, the runner's image changed: remake the images.
@@ -208,7 +216,7 @@ jobs:
       - name: Report folder for the ledger
         run: sh scripts/rig-ledger.sh --ci-folder look-scripts
       - name: Shell checks
-        run: shellcheck scripts/look-renders.sh scripts/test-look-renders.sh
+        run: shellcheck scripts/look-renders.sh scripts/look-shots.sh scripts/test-look-renders.sh
       - name: The render check's tests (spec 671, AC-24)
         run: sh scripts/rig-ledger.sh --record-shell scripts/test-look-renders.sh --runner look-scripts
       - name: The sheet's tests (spec 671, AC-23)

@@ -1,5 +1,7 @@
 #!/bin/sh
-# Tests scripts/look-renders.sh, the step of the `bubble-references` job (spec 671 slice 4, AC-24)
+# Tests scripts/look-shots.sh, the step of the `pages-look` job that fails when an approved page
+# image was compared by no test (spec 671 slice 4, AC-22), and scripts/look-renders.sh, the step of
+# the `bubble-references` job (AC-24)
 # that holds what the bubble's render tests compared: every reference file compared by at least
 # one render, the list of renders equal to the list kept beside the references, and no comparison
 # run with recording on. The costly mistake is a green job after a case was deleted or a reference
@@ -93,11 +95,40 @@ if HYPER_RECORD=1 sh "$check" "$work/log" "$work/refs" > "$work/out" 2>&1; then
 fi
 grep -q HYPER_RECORD "$work/out" || fail "recording on: the message does not name HYPER_RECORD"
 
+# AC-22: every approved page image compared. The page reporter lists the images a run compared
+# (`<name>-<project>.png`, one per line); an approved file no test compared fails the step.
+shots="$root/scripts/look-shots.sh"
+pages_setup() {
+  rm -rf "$work/approved" "$work/shots"
+  mkdir -p "$work/approved"
+  : > "$work/approved/home-light.png"
+  : > "$work/approved/home-dark.png"
+  printf '%s\n' home-light.png home-dark.png home-light.png > "$work/shots"
+}
+pages_expect() {
+  want=$1 name=$2
+  if sh "$shots" "$work/shots" "$work/approved" > "$work/out" 2>&1; then got=0; else got=1; fi
+  [ "$got" = "$want" ] || { fail "$name: expected exit $want, got $got"; sed 's/^/  /' "$work/out" >&2; }
+}
+pages_setup
+pages_expect 0 "every approved page image compared (one twice)"
+pages_setup
+: > "$work/approved/gone-light.png"
+pages_expect 1 "an approved page image no test compared"
+grep -q "gone-light.png" "$work/out" || fail "the uncompared page image is not named"
+pages_setup
+: > "$work/shots"
+pages_expect 1 "a run that compared no page image"
+pages_setup
+rm "$work/shots"
+pages_expect 1 "no list of compared page images"
+
 # AC-24: the wiring. The comparison job runs this check on the render tests' log, and never
 # records; the approve job records and never runs this check as a comparison.
 look="$root/.github/workflows/pages-look.yml"
 approve="$root/.github/workflows/approve-images.yml"
 grep -q 'sh scripts/look-renders.sh' "$look" || fail "pages-look.yml does not run scripts/look-renders.sh"
+grep -q 'sh scripts/look-shots.sh' "$look" || fail "pages-look.yml does not run scripts/look-shots.sh"
 grep -Eq 'HYPER_RECORD[:=]' "$look" && fail "pages-look.yml sets HYPER_RECORD"
 grep -q 'HYPER_RECORD: "1"' "$approve" || fail "approve-images.yml does not record the bubble's references"
 

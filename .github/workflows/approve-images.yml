@@ -98,8 +98,9 @@ jobs:
           path: ${{ runner.temp }}/sheet
           retention-days: 14
 
+      # Images only from a green run: a run whose checks failed or stopped part way may hold
+      # images of a broken page. Its sheet is still kept, above.
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: approved-images-pages
           path: ${{ runner.temp }}/images
@@ -151,8 +152,9 @@ jobs:
           path: ${{ runner.temp }}/sheet
           retention-days: 14
 
+      # Images only from a green run: a run whose checks failed or stopped part way may hold
+      # images of a broken page. Its sheet is still kept, above.
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: approved-images-bubble
           path: ${{ runner.temp }}/images

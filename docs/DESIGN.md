@@ -190,11 +190,15 @@ Read on 27 November 2026.
   Playwright's `ssim-cie94` comparator at 0 differing pixels: a card's corner radius moved by 2
   points fails. The approved images are made on that runner, never on a developer's Mac, whose
   system draws a few pixels differently (spec 671, R-25). The bubble's offscreen renders are held
-  the same way, in the same workflow. Each run keeps a side-by-side sheet as an artifact.
+  the same way, in the same workflow. Each run keeps a side-by-side sheet as an artifact. What it
+  does not see: a colour that moves by about one just-noticeable step (ΔE94 ≤ 1), and pixels the
+  comparator takes for anti-aliasing; a check that matters for those reads the computed style.
+  The job also fails when an approved image is compared by no test (`scripts/look-shots.sh`).
 - After a change you mean to make: add the label "approve images" to the pull request (or run the
   "Approve images" workflow on the branch), read its sheet, download its images
   (`gh run download <run> -n approved-images-pages`) into the checkout, and commit them with the
-  change. `npm run update` on a Mac stays for looking at a change; its images are not committed.
+  change. On a pull request the images are made from its merge with `master`, as the comparison
+  runs. `npm run update` on a Mac stays for looking at a change; its images are not committed.
 - Locally and on Linux: `npm run test:behaviour` runs every check but the images (Playwright's
   `--ignore-snapshots`); CI's `pages` job runs the same. `PORT=4183 npm run test:behaviour`
   serves the pages on another port when another worktree is already using 4173.

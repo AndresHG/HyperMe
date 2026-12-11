@@ -165,7 +165,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   package). The page comparison is Playwright's `ssim-cie94` at 0 differing pixels: pixelmatch
   at 0.2% let a 2-point change of a card's corner radius through on every image (it skips
   anti-aliased pixels), while one machine renders byte for byte the same run to run
-  ([results](../results/2026-12-11-look-on-runner.md)). Each bubble render prints the reference
+  ([results](../results/2026-12-11-look-on-runner.md)); `scripts/look-shots.sh` fails when an
+  approved page image was compared by no test. Each bubble render prints the reference
   it compared with, and `scripts/look-renders.sh` fails when a reference goes uncompared, when
   the renders differ from `Tests/HyperReferences/renders.txt`, or when recording is on. The
   ledger's `--from-ci` reads only `ci.yml`'s runs, so the Look reports (`rig-reports-pages-look`,

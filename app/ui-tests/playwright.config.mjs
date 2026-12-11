@@ -39,7 +39,8 @@ const rigReport = `${repo}target/rig-reports/${process.env.RIG_RUNNER || 'local'
 export default defineConfig({
   testDir: '.',
   fullyParallel: true,
-  reporter: [['list'], ['json', { outputFile: rigReport }]],
+  // The images the run compared, for scripts/look-shots.sh (spec 671, AC-22).
+  reporter: [['list'], ['json', { outputFile: rigReport }], ['./shots-reporter.mjs', { outputFile: rigReport.replace(/playwright\.json$/, 'shots.txt') }]],
   // Whether this run compared images: `--ignore-snapshots` passes every `toHaveScreenshot` without
   // making it, so the ledger counts no image check of a run that does not say `compared`.
   metadata: { commit: commit(), snapshots: process.argv.includes('--ignore-snapshots') ? 'ignored' : 'compared' },
