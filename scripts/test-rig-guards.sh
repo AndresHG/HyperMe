@@ -126,4 +126,34 @@ else
   not_ok "the gesture helper and the live fixture refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/swiftc.out" 2> /dev/null))"
 fi
 
+# AC-33: the live workflow has a schedule only while section 12 of spec 671 records the owner's
+# yes to Q-1 (option A, under "The owner's answers"). With no answer recorded it is B: no
+# schedule. Read from the files, so a schedule added without the answer is red here.
+q1_yes() { # <spec>
+  awk '/^### The owner.s answers/ { on = 1; next } /^#/ { on = 0 }
+       on && /^- \*\*Q-1:\*\*/ && /option A/ { yes = 1 } END { exit !yes }' "$1"
+}
+scheduled() { # <workflow>: a `schedule:` trigger under `on:`
+  awk '/^on:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  schedule:/ { s = 1 } END { exit !s }' "$1"
+}
+schedule_allowed() { # <workflow> <spec>
+  ! scheduled "$1" || q1_yes "$2"
+}
+printf 'on:\n  schedule:\n    - cron: "0 3 * * *"\n  workflow_dispatch:\njobs: {}\n' > "$scratch/sched.yml"
+printf 'on:\n  workflow_dispatch:\njobs:\n  x:\n    schedule: no\n' > "$scratch/nosched.yml"
+printf '## 12. Decisions\n### The owner'"'"'s answers, 8 December 2026\n\n- **Q-1:** "Yes, every night", option A.\n' > "$scratch/yes.md"
+printf '## 12. Decisions\n### The owner'"'"'s answers, 8 December 2026\n\n- **Q-1:** "Not yet", option B.\n' > "$scratch/no.md"
+printf '## 12. Decisions\n**Q-1. Should it run?**\n- **A. Yes, every night once it is built**, option A\n### The owner'"'"'s answers\n\n- **Q-2:** option A.\n' > "$scratch/none.md"
+for c in "allowed sched.yml yes.md" "refused sched.yml no.md" "refused sched.yml none.md" "allowed nosched.yml none.md"; do
+  # shellcheck disable=SC2086 # three words
+  set -- $c
+  if schedule_allowed "$scratch/$2" "$scratch/$3"; then got=allowed; else got=refused; fi
+  if [ "$got" = "$1" ]; then ok "AC-33: $2 with $3 is $1"; else not_ok "AC-33: $2 with $3 is $1 (it was $got)"; fi
+done
+if schedule_allowed "$root/.github/workflows/live.yml" "$root/specs/671-test-rig/spec.md"; then
+  ok "AC-33: the live workflow has a schedule only with the owner's yes to Q-1"
+else
+  not_ok "AC-33: the live workflow has a schedule, and section 12 of spec 671 records no yes to Q-1"
+fi
+
 [ "$failures" -eq 0 ]
