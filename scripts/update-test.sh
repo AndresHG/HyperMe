@@ -72,8 +72,8 @@ installed_pid() {
 # Waits $RUN_SECONDS, then stops that one process by its pid. Returns 1 when it never ran or did
 # not stay up.
 run_installed() {
-  _out=$1
-  open -n --stdout "$_out.stdout" --stderr "$_out.stderr" /Applications/HyperMe.app
+  _log=$1
+  open -n --stdout "$_log.stdout" --stderr "$_log.stderr" /Applications/HyperMe.app
   _pid=""
   for _ in $(seq 1 40); do
     _pid=$(installed_pid)
