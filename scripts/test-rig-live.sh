@@ -130,7 +130,7 @@ expect 0 "AC-30: every moment in front, key, in the field, selection held, is gr
 
 good_log
 sed -i.bak '/^state click /d' "$scratch/fixture.log"
-timed_out() { focus | grep -q '^click: 0 state lines, not one'; }
+timed_out() { ! focus > "$scratch/why" && grep -q '^click: 0 state lines, not one' "$scratch/why"; }
 expect 0 "AC-30: a moment with no state line (a timeout) is red, never a pass, and says so" timed_out
 good_log
 sed -i.bak 's/^state click active=1/state click active=0/' "$scratch/fixture.log"

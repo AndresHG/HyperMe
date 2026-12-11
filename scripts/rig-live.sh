@@ -12,7 +12,8 @@
 # rig/fixture/Fixture.swift. The workflow (.github/workflows/live.yml) makes the virtual input
 # (BlackHole) the default input and output before this script; this script plays a tone into it.
 #
-# Two runs of the app, each with its own scenario and folders:
+# Two runs of the app, each with its own scenario and folders; before each starts, the fixture is
+# put in front and watched, so the app's start and the bubble appearing are watched moments:
 #   1. 20 scripted dictations into the fixture's text field, then one into its secure field;
 #      the bubble shown, a click on it (the quick sheet opens), Escape (it closes);
 #   2. one spoken question: an answer card shown, then Escape (it is dismissed).
@@ -106,7 +107,9 @@ trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$to
 # session; fails when the driver did not answer in 60 s.
 start_app() {
   echo "$2" > "$work/$1.toml"
-  HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+  # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
+  # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
+  HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
   pid=$!
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
@@ -124,12 +127,16 @@ front() {
   "$gesture" click $(($1 + $3 / 2)) $(($2 + $4 / 2))
   sleep 1
   fx "focus text"
-  fx "state front-$RANDOM"
+  last_front="front-$RANDOM"
+  fx "state $last_front"
   sleep 1
   local len
-  len=$(grep '^state front-' "$flog" | tail -1 | sed -n 's/.* text=\([0-9]*\).*/\1/p')
+  len=$(grep "^state $last_front " "$flog" | sed -n 's/.* text=\([0-9]*\).*/\1/p')
   fx "select ${len:-0} 0"
   sleep 0.5
+  last_front="$last_front-set"
+  fx "state $last_front"
+  sleep 1
 }
 
 # --- The virtual input and its tone ------------------------------------------------------------
@@ -159,6 +166,26 @@ for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
 at_ms = $((first_ms + gap_ms * i))
 hold_ms = 1600"
 done
+clip_before="rig-live clipboard $RANDOM$RANDOM"
+printf '%s' "$clip_before" | pbcopy
+
+# The fixture first, in front and watched before the app starts, so the bubble appearing is one
+# of the watched moments (review 2 of PR 959).
+"$fixture" "$flog" "$ctl" > "$work/fixture.out" 2>&1 &
+fixture_pid=$!
+# shellcheck disable=SC2329 # called through until_n
+fixture_ready() { grep -q '^ready ' "$flog" 2> /dev/null; }
+if ! until_n 20 fixture_ready; then
+  for t in dictations_traced focus_stays paste_lands secure_field_is_silent; do
+    not_ok "$t" "not run: the fixture app did not start in 20 s"
+  done
+  finish
+fi
+fixture_pid_logged=$(sed -n 's/^ready pid=\([0-9]*\).*/\1/p' "$flog" | head -1)
+front
+held=$(sel_of "$last_front")
+fx "mark watch"
+
 if ! start_app run1 "data_dir = \"$work/data\"
 logs_dir = \"$work/logs\"
 [speech]
@@ -178,30 +205,17 @@ fi
 # The presses count from when the app wires its dictation, before its driver answers: deadlines
 # counted from now are later than the presses, never earlier.
 started=$(date +%s)
-clip_before="rig-live clipboard $RANDOM$RANDOM"
-printf '%s' "$clip_before" | pbcopy
-
-"$fixture" "$flog" "$ctl" > "$work/fixture.out" 2>&1 &
-fixture_pid=$!
 # shellcheck disable=SC2329 # called through until_n
-fixture_ready() { grep -q '^ready ' "$flog" 2> /dev/null; }
-if ! until_n 20 fixture_ready; then
-  for t in dictations_traced focus_stays paste_lands secure_field_is_silent; do
-    not_ok "$t" "not run: the fixture app did not start in 20 s"
-  done
-  finish
-fi
-fixture_pid_logged=$(sed -n 's/^ready pid=\([0-9]*\).*/\1/p' "$flog" | head -1)
-front
-fx "mark watch"
-swift "$root/scripts/rig-windows.swift" list > "$work/windows.tsv" 2> /dev/null
-if bubble=$(bubble_centre "$work/windows.tsv" "$pid"); then
-  fx "state pre-bubble"
-  sleep 1
-  moment bubble_shown "$(sel_of pre-bubble)"
+bubble_up() {
+  swift "$root/scripts/rig-windows.swift" list > "$work/windows.tsv" 2> /dev/null
+  bubble_centre "$work/windows.tsv" "$pid" > /dev/null
+}
+if until_n 30 bubble_up; then
+  bubble=$(bubble_centre "$work/windows.tsv" "$pid")
+  moment bubble_shown "$held"
 else
   echo "bubble_shown -" >> "$expect"
-  say "#   no bubble window of the app on screen"
+  say "#   no bubble window of the app on screen in 30 s"
 fi
 
 seen=0
@@ -272,7 +286,7 @@ else
   not_ok paste_lands "$why"
 fi
 
-traced=$(sql "SELECT count(*) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
+traced=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
 if why=$(traced_verdict "$traced"); then
   ok dictations_traced
 else
@@ -283,6 +297,9 @@ stop
 
 # --- Run 2: an answer card -----------------------------------------------------------------------
 
+front
+held=$(sel_of "$last_front")
+fx "mark watch"
 if start_app run2 "data_dir = \"$work/run2/data\"
 logs_dir = \"$work/run2/logs\"
 [speech]
@@ -293,11 +310,6 @@ text = \"$answer\"
 [[keys]]
 at_ms = 25000
 hold_ms = 1600"; then
-  front
-  fx "state pre-card"
-  sleep 1
-  held=$(sel_of pre-card)
-  fx "mark watch"
   if until_n 90 card_shown; then
     moment card_shown "$held"
     "$gesture" key escape
@@ -309,6 +321,7 @@ hold_ms = 1600"; then
   fx "mark unwatch"
   stop
 else
+  fx "mark unwatch"
   printf 'card_shown -\ncard_dismissed -\n' >> "$expect"
   say "#   run 2: the rig build's driver did not answer in 60 s"
 fi
