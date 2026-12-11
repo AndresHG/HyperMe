@@ -322,13 +322,27 @@ pub fn jobs_rebuilt(after: &Path, kept: &mut Kept) -> Result<(), String> {
     .map_err(|e| format!("the connectors' registry: {e}"))?;
     let mut builtin = scheduler::builtin_jobs(&config.tasks);
     builtin.extend(hyperme_core::sync::sync_jobs(&registry, &config.connectors));
-    // Read-only: the store's own migrations already ran in `open_stores` or in the candidate.
-    let store = SqliteTaskStore::open(&after.join(TASKS)).map_err(|e| format!("{TASKS}: {e}"))?;
-    let stored: Vec<Job> = tokio::runtime::Builder::new_current_thread()
-        .build()
+    // Opening the store migrates it, so the saved jobs are read from a copy: the folder checked
+    // stays as the candidate left it, and a second check of it sees the same thing.
+    let copy = std::env::temp_dir().join(format!(
+        "hyperme-upgrade-jobs-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).map_err(|e| e.to_string())?;
+    for file in std::fs::read_dir(after)
         .map_err(|e| e.to_string())?
-        .block_on(store.jobs())
-        .map_err(|e| format!("{TASKS}: the saved jobs do not load: {e}"))?;
+        .flatten()
+    {
+        let name = file.file_name();
+        if name.to_string_lossy().starts_with(TASKS) {
+            std::fs::copy(file.path(), copy.join(&name)).map_err(|e| e.to_string())?;
+        }
+    }
+    let stored = read_jobs(&copy.join(TASKS));
+    let _ = std::fs::remove_dir_all(&copy);
+    let stored = stored?;
     if stored.is_empty() {
         return Err(format!("{TASKS}: no saved job"));
     }
@@ -379,4 +393,14 @@ pub fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The saved jobs of the task store at `path`, with the current code (which migrates it).
+fn read_jobs(path: &Path) -> Result<Vec<Job>, String> {
+    let store = SqliteTaskStore::open(path).map_err(|e| format!("{TASKS}: {e}"))?;
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(store.jobs())
+        .map_err(|e| format!("{TASKS}: the saved jobs do not load: {e}"))
 }

@@ -60,15 +60,24 @@ on:
       - app/src-tauri/src/updater.rs
       - app/src-tauri/src/update.rs
       - app/src-tauri/src/install.rs
-      - app/src-tauri/src/runtime.rs
       - app/src-tauri/src/permission_notice.rs
       - app/src-tauri/tauri.conf.json
+      # The updater plugin's version. Not runtime.rs: it changed in 75 of 405 merged pull
+      # requests from 27 November to 11 December 2026, and its data paths change rarely; the
+      # stores themselves are held on every pull request by upgrade_fixtures, and every release
+      # runs this test.
       - app/src-tauri/Cargo.toml
       - app/src-tauri/tests/update/**
       - app/src-tauri/examples/update_swap.rs
 
 permissions:
   contents: read
+
+# A new push replaces the run of the push before it (a macOS job takes about 15 minutes); a
+# release's run is never cancelled by another.
+concurrency:
+  group: update-test-${{ github.event.pull_request.number || github.ref }}-${{ inputs.candidate_tag || 'build' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -85,6 +94,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job runs downloaded release binaries in this folder: no token left in .git.
+          persist-credentials: false
       - run: sudo apt-get install -y --no-install-recommends sqlite3 shellcheck >/dev/null
       - run: shellcheck -x scripts/update-test.sh rig/update/lib.sh rig/update/test-update-test.sh
       - run: sh scripts/rig-ledger.sh --ci-folder update-test-script
@@ -109,6 +121,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job runs downloaded release binaries in this folder: no token left in .git.
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:

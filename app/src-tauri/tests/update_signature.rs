@@ -93,7 +93,9 @@ fn a_wrong_or_missing_signature_is_refused() {
     }
 }
 
-/// An installed copy already at the announced version finds no update, so nothing is fetched.
+/// An installed copy already at the announced version finds no update, so nothing is fetched;
+/// and that failure, about no signature, is not taken for a refusal of one (the run's
+/// `refused-*` checks pass only on a signature refusal).
 #[test]
 fn the_same_version_is_no_update() {
     let (root, bundle) = installed("same", "9.0.0");
@@ -106,4 +108,9 @@ fn the_same_version_is_no_update() {
     ));
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(result, Err("check: no update found".to_owned()));
+    assert!(!drive::refused_for_signature(&result.unwrap_err()));
+    // Nor is an install that failed for another reason, such as a download that was not there.
+    assert!(!drive::refused_for_signature(
+        "install: Download request failed with status: 404 Not Found"
+    ));
 }

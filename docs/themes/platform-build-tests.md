@@ -549,7 +549,9 @@ hosted Mac, fills it from its fixture, serves the candidate from a local server 
 key made on the runner, and drives the real `tauri-plugin-updater` (`examples/update_swap.rs`):
 a wrong key, an empty signature and a signature for another version are refused with the bundle
 unchanged, the right one swaps the bundle, the candidate starts, and `upgrade_check` finds the
-data kept. The app writes `launch missing=<…> shown=<…>` to `permissions.log` at each launch;
+data kept. The app writes `launch missing=<…> shown=<…>` to its local `permissions.log` at each
+launch (the names of missing permissions and how they were shown, nothing else; the log stays on
+the Mac and no report bundle reads it);
 a launch with a permission missing and nothing shown is red (#692). The script is the one
 launch script allowed to start the installed kind, and only behind `rig_hosted_guard`
 (`launch_scripts_tests`); it exits 2 anywhere but a hosted runner, and a run that found no

@@ -104,3 +104,74 @@ update_sources() {
   "$_pass" fixture-found "data-$_from" >&2
   echo "$_previous"
 }
+
+# ------------------------------------------------------------------- the run's decisions
+# Each check of `scripts/update-test.sh run` is decided here, from what the run saw, so that
+# rig/update/test-update-test.sh holds every decision red and green on any machine. Each calls
+# the includer's `pass <check> <detail>` or `fail <check> <detail>` and returns 1 on a fail.
+
+# A wrong signature ($1: wrong-key, no-signature, other-version) is refused only when the driver
+# confirmed the refusal was for the signature (its exit $2 is 0 with --expect refused) and the
+# installed bundle's hash did not change ($3 before, $4 after). $5: the driver's last line.
+judge_refused() {
+  if [ "$2" = 0 ] && [ -n "$3" ] && [ "$3" = "$4" ]; then
+    pass "refused-$1" "the updater refused it; the installed bundle is unchanged"
+  else
+    fail "refused-$1" "accepted, or the installed bundle changed ($5)"
+    return 1
+  fi
+}
+
+# The right signature is applied only when the driver says it installed (exit $1 is 0 with
+# --expect installed) and the installed bundle now says the candidate's version ($2 is the
+# bundle's, $3 the candidate's). $4: from; $5: the driver's last line.
+judge_applied() {
+  if [ "$1" = 0 ] && [ -n "$3" ] && [ "$2" = "$3" ]; then
+    pass update-applied "v$4 to v$3 by Tauri's updater, signed with this run's key"
+  else
+    fail update-applied "$5 (the bundle says v$2)"
+    return 1
+  fi
+}
+
+# The candidate started as the user's copy: it ran and stayed up (run_installed's exit, $1) and
+# the bundle that ran is the candidate's version ($2 the bundle's, $3 the candidate's).
+judge_started() {
+  if [ "$1" = 0 ] && [ -n "$3" ] && [ "$2" = "$3" ]; then
+    pass candidate-started "v$3 ran $RUN_SECONDS s"
+  else
+    fail candidate-started "v$3 did not stay up, or the bundle that ran says v$2"
+    return 1
+  fi
+}
+
+# The data was kept when the checker (exit $1) said so; its last line ($2) is the detail.
+judge_kept() {
+  if [ "$1" = 0 ]; then
+    pass data-kept "$2"
+  else
+    fail data-kept "$2"
+    return 1
+  fi
+}
+
+# AC-4 (issue 692): the candidate's launch line ($1, from its permissions.log). A runner grants no
+# permission, so a line with none missing is as wrong as one with a missing permission not shown.
+judge_permission() {
+  case "$1" in
+    *"missing=none"*) fail permission-named "the candidate saw no missing permission on a runner with none: $1" ;;
+    *"shown=none"*) fail permission-named "a missing permission was not shown: $1" ;;
+    "launch missing="*" shown="*) pass permission-named "$1"; return 0 ;;
+    *) fail permission-named "no launch line in the candidate's permissions.log${1:+: $1}" ;;
+  esac
+  return 1
+}
+
+# The candidate record's line (docs/results/candidates/README.md): `passed` only when the verdict
+# ($1, rig_verdict's exit) is 0, written to file $2 with the run's link $3.
+record_line() {
+  _word=failed
+  [ "$1" = 0 ] && _word=passed
+  mkdir -p "$(dirname "$2")"
+  echo "update-test $_word $3" >> "$2"
+}

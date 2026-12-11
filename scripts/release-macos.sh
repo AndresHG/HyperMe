@@ -30,6 +30,13 @@
 # The updater key's password is read from the login keychain item "hyperme-updater-key".
 set -eu
 
+# A release's version is the workspace's, always: HYPERME_BUNDLE_VERSION is the update test's
+# stamp for a pull request's candidate (T-8, scripts/bundle-macos.sh) and never a release's.
+if [ -n "${HYPERME_BUNDLE_VERSION:-}" ]; then
+  echo "release-macos: HYPERME_BUNDLE_VERSION is set ($HYPERME_BUNDLE_VERSION): a release takes its version from Cargo.toml only; unset it" >&2
+  exit 1
+fi
+
 unsigned=0
 checks=1
 checks_only=0

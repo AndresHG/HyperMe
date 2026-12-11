@@ -42,8 +42,8 @@ rig_verdict() {
   done
   # A result for a name that is not a check: a misspelt check, which then never ran under its name.
   _unknown=$(awk -F'\t' -v list=" $_checks " 'index(list, " " $2 " ") == 0 { print $2 }' "$_results" 2>/dev/null | sort -u)
-  for _name in $_unknown; do
-    echo "  unknown  $_name (a result for no check of the list)"
+  for _stray in $_unknown; do
+    echo "  unknown  $_stray (a result for no check of the list)"
     _bad=1
   done
   _ran=$(grep -c . "$_results" 2>/dev/null || true)

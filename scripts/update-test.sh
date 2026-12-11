@@ -163,17 +163,13 @@ run_test() {
     _pid=$( [ -d "$INSTALLED" ] && installed_pid || true )
     [ -n "$_pid" ] && kill -KILL "$_pid" 2>/dev/null || true
     cp -R "$LOGS" "$ev/logs" 2>/dev/null || true
-    word=failed
-    if rig_verdict "$CHECKS" "$results" "$status" "${UPDATE_TEST_TAP:-}" scripts/update-test.sh; then
-      word=passed
-    fi
+    verdict=0
+    rig_verdict "$CHECKS" "$results" "$status" "${UPDATE_TEST_TAP:-}" scripts/update-test.sh || verdict=1
     if [ -n "$record" ]; then
-      mkdir -p "$(dirname "$record")"
-      link="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-unknown}"
-      echo "update-test $word $link" >> "$record"
+      record_line "$verdict" "$record" \
+        "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-unknown}"
     fi
-    [ "$word" = passed ] && exit 0
-    exit 1
+    exit "$verdict"
   }
   trap finish EXIT
 
@@ -232,39 +228,27 @@ run_test() {
   }
   installed_hash=$(hash_installed)
   for case in wrong-key no-signature other-version; do
-    if drive "$case" refused && [ "$(hash_installed)" = "$installed_hash" ]; then
-      pass "refused-$case" "the updater refused it; the installed bundle is unchanged"
-    else
-      fail "refused-$case" "accepted, or the installed bundle changed ($(tail -1 "$ev/driver-$case.txt"))"
-    fi
+    driven=0
+    drive "$case" refused || driven=$?
+    judge_refused "$case" "$driven" "$installed_hash" "$(hash_installed)" \
+      "$(tail -1 "$ev/driver-$case.txt")" || true
   done
-  if drive right installed && [ "$(bundle_version "$INSTALLED")" = "$new" ]; then
-    pass update-applied "v$from to v$new by Tauri's updater, signed with this run's key"
-  else
-    fail update-applied "$(tail -1 "$ev/driver-right.txt")"
-    exit 1
-  fi
+  driven=0
+  drive right installed || driven=$?
+  judge_applied "$driven" "$(bundle_version "$INSTALLED")" "$new" "$from" \
+    "$(tail -1 "$ev/driver-right.txt")" || exit 1
 
   # The candidate, started as the user's copy after the update's restart.
   started=$(date +%s)
-  if run_installed "$ev/candidate"; then
-    pass candidate-started "v$new ran $RUN_SECONDS s"
-  else
-    fail candidate-started "v$new did not stay up"
-  fi
-  if "$checker" "$before" "$DATA" "$UPGRADE/fill/$from" > "$ev/data-kept.txt" 2>&1; then
-    pass data-kept "$(tail -1 "$ev/data-kept.txt")"
-  else
-    fail data-kept "$(tail -1 "$ev/data-kept.txt")"
-  fi
-  # AC-4: the candidate's own launch line in its permissions log (issue 692).
+  ran=0
+  run_installed "$ev/candidate" || ran=$?
+  judge_started "$ran" "$(bundle_version "$INSTALLED")" "$new" || true
+  kept=0
+  "$checker" "$before" "$DATA" "$UPGRADE/fill/$from" > "$ev/data-kept.txt" 2>&1 || kept=$?
+  judge_kept "$kept" "$(tail -1 "$ev/data-kept.txt")" || true
+  # AC-4: the candidate's own launch line in its permissions log (issue 692), its time dropped.
   line=$(awk -v t="$started" '$1 >= t && $2 == "launch"' "$LOGS/permissions.log" 2>/dev/null | tail -1)
-  case "$line" in
-    *"missing=none"*) fail permission-named "the candidate saw no missing permission on a runner with none: $line" ;;
-    *"shown=none"*) fail permission-named "a missing permission was not shown: $line" ;;
-    *missing=*shown=*) pass permission-named "${line#* }" ;;
-    *) fail permission-named "no launch line in the candidate's permissions.log" ;;
-  esac
+  judge_permission "${line#* }" || true
 }
 
 case "${1:-}" in

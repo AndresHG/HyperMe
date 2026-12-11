@@ -169,6 +169,44 @@ fn the_check_sees_a_loss() {
     }
 }
 
+/// AC-3, the checker: checking a folder changes nothing it judges. On the oldest release's folder,
+/// which no candidate migrated, every check leaves each store at the schema it found, so a check
+/// run twice (or the runner's `migrated` question after it) sees what the candidate left.
+#[test]
+fn the_check_changes_no_folder() {
+    let v = released().pop().unwrap();
+    let before = pristine(&v, "unchanged-before");
+    let after = pristine(&v, "unchanged-after");
+    let schema = |dir: &Path| -> Vec<i64> {
+        [check::TASKS, check::DICTIONARY]
+            .iter()
+            .map(|db| {
+                rusqlite::Connection::open_with_flags(
+                    dir.join(db),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap()
+            })
+            .collect()
+    };
+    let found = schema(&after);
+    let mut kept = check::Kept::default();
+    let _ = check::rows_kept(&before, &after, &[], &mut kept);
+    let _ = check::settings_kept(&upgrade().join(format!("fill/{v}")), &after, &mut kept);
+    let _ = check::jobs_rebuilt(&after, &mut kept);
+    assert!(kept.jobs > 0, "{v}: the saved jobs were not read: {kept:?}");
+    assert_eq!(
+        schema(&after),
+        found,
+        "{v}: a check migrated the folder it checks"
+    );
+    for dir in [before, after] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// AC-2: connector tokens and provider keys live in the keychain, not the data folder, so an
 /// update keeps them only if it reads them under the names every published version wrote:
 /// provider keys in service "HyperMe", account "HyperMe keys" (one item since 0.1.0; older items

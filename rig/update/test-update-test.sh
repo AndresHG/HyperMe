@@ -111,4 +111,91 @@ else
   ok "AC-1: a setting the version's config lacks stops the fill"
 fi
 
+# The candidate's version stamp (HYPERME_BUNDLE_VERSION) is the update test's only: a release
+# refuses it before anything else, whatever it was asked to do.
+if HYPERME_BUNDLE_VERSION=9.9.9-ci sh "$root/scripts/release-macos.sh" --no-such-option > "$work/release.txt" 2>&1; then
+  bad "a release refuses the test's version stamp" "it went on"
+elif ! grep -q 'HYPERME_BUNDLE_VERSION is set (9.9.9-ci)' "$work/release.txt"; then
+  bad "a release refuses the test's version stamp" "$(cat "$work/release.txt")"
+else
+  ok "a release refuses the update test's version stamp"
+fi
+
+# The run's decisions (lib.sh), each held green for what a good run sees and red for each way it
+# could read green when it should not. `decide <name> <want: pass|fail> <command...>` runs one
+# decision on a fresh results file and checks its one line and its exit.
+RUN_SECONDS=25
+decide() {
+  _what=$1 _want=$2; shift 2
+  : > "$results"
+  _rc=0
+  "$@" > /dev/null 2>&1 || _rc=$?
+  _got=$(cut -f1 "$results" | sort -u | tr '\n' ' ')
+  if [ "$_got" != "$_want " ]; then
+    bad "$_what" "wanted $_want, got '${_got}': $(cat "$results")"
+  elif { [ "$_want" = pass ] && [ "$_rc" != 0 ]; } || { [ "$_want" = fail ] && [ "$_rc" = 0 ]; }; then
+    bad "$_what" "$_want, but it returned $_rc"
+  else
+    ok "$_what"
+  fi
+}
+# AC-3: a wrong signature counts as refused only when the driver confirmed it and the bundle is
+# byte for byte the same.
+decide "AC-3: a confirmed refusal with the bundle unchanged passes" pass judge_refused wrong-key 0 h1 h1 "refused: install: different key"
+decide "AC-3: an update the driver saw accepted is red" fail judge_refused wrong-key 1 h1 h1 "ACCEPTED 0.3.1-ci"
+decide "AC-3: a refusal that still changed the bundle is red" fail judge_refused no-signature 0 h1 h2 "refused"
+decide "AC-3: a bundle with no hash is red" fail judge_refused other-version 0 "" "" "refused"
+# AC-3: the right signature is applied only when the bundle now says the candidate's version.
+decide "AC-3: an update to the candidate's version passes" pass judge_applied 0 0.3.1-ci 0.3.1-ci 0.3.0 "installed 0.3.1-ci"
+decide "AC-3: an update the driver did not install is red" fail judge_applied 1 0.3.1-ci 0.3.1-ci 0.3.0 "failed"
+decide "AC-3: a bundle still at the old version is red" fail judge_applied 0 0.3.0 0.3.1-ci 0.3.0 "installed 0.3.1-ci"
+# AC-3: the candidate started only when it stayed up and the bundle that ran is the candidate's.
+decide "AC-3: the candidate up on its own version passes" pass judge_started 0 0.3.1-ci 0.3.1-ci
+decide "AC-3: a candidate that did not stay up is red" fail judge_started 1 0.3.1-ci 0.3.1-ci
+decide "AC-3: the old version running after the update is red" fail judge_started 0 0.3.0 0.3.1-ci
+# AC-3: the data is kept only on the checker's word.
+decide "AC-3: the checker's kept passes" pass judge_kept 0 "kept 3 databases"
+decide "AC-3: the checker's lost data is red" fail judge_kept 1 "lost data: task lost column(s)"
+# AC-4: the candidate's launch line.
+decide "AC-4: a missing permission shown by the walkthrough passes" pass judge_permission "launch missing=Accessibility shown=walkthrough"
+decide "AC-4: a missing permission shown by the notice passes" pass judge_permission "launch missing=Input Monitoring shown=notice"
+decide "AC-4: a missing permission shown by nothing is red" fail judge_permission "launch missing=Accessibility shown=none"
+decide "AC-4: no missing permission on a runner is red" fail judge_permission "launch missing=none shown=none"
+decide "AC-4: no launch line is red" fail judge_permission ""
+# The record line: `passed` only for a green verdict, `failed` otherwise, appended.
+rm -f "$work/record/c.md"
+record_line 0 "$work/record/c.md" https://example.invalid/runs/1
+record_line 1 "$work/record/c.md" https://example.invalid/runs/2
+if [ "$(cat "$work/record/c.md")" = "update-test passed https://example.invalid/runs/1
+update-test failed https://example.invalid/runs/2" ]; then
+  ok "R-5: the record line says passed only for a green verdict"
+else
+  bad "R-5: the record line" "$(cat "$work/record/c.md")"
+fi
+
+# The script decides through these functions, and through nothing of its own: each check of
+# the run is named only in lib.sh's judges, never passed or failed inline.
+inline=$(grep -nE '\b(pass|fail) (refused-|update-applied|candidate-started|data-kept|permission-named|"refused-)' "$root/scripts/update-test.sh" || true)
+if [ -n "$inline" ]; then
+  bad "the script's run decides inline" "$inline"
+else
+  ok "the script's run decides only through lib.sh's judges"
+fi
+# And each judge gets the step's own exit status: a step whose failure is swallowed before its
+# judge (`|| true` in place of `|| x=$?`) would read green.
+missing=""
+# shellcheck disable=SC2016 # the script's own text, not expanded here
+for call in 'drive "$case" refused || driven=$?' 'drive right installed || driven=$?' \
+  'run_installed "$ev/candidate" || ran=$?' \
+  '"$checker" "$before" "$DATA" "$UPGRADE/fill/$from" > "$ev/data-kept.txt" 2>&1 || kept=$?' \
+  'judge_refused "$case" "$driven"' 'judge_applied "$driven"' 'judge_started "$ran"' 'judge_kept "$kept"' \
+  'record_line "$verdict"' '|| verdict=1'; do
+  grep -qF -- "$call" "$root/scripts/update-test.sh" || missing="$missing [$call]"
+done
+if [ -n "$missing" ]; then
+  bad "each judge gets its step's exit status" "not in the script:$missing"
+else
+  ok "each judge gets its step's own exit status"
+fi
+
 exit "$failed"

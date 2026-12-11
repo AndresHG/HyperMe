@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: upgrade-fixtures-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   make:
     name: Fixture of ${{ matrix.version }} (macos-26)
@@ -40,6 +44,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job runs a downloaded release in this folder: no token left in .git.
+          persist-credentials: false
 
       - name: Make the fixture
         env:
