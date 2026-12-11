@@ -11,10 +11,26 @@
 # (it did on 26 November 2026, before the identity was in use): remove HyperMe from System
 # Settings > Privacy & Security > Accessibility with -, then allow it again from HyperMe. The
 # new grant names this certificate and survives rebuilds.
+#
+# The release rehearsal (T-10, scripts/release-rehearsal.sh identity) makes a throwaway one on a
+# hosted runner, where no one can answer a password dialog: HYPERME_SIGNING_KEYCHAIN names its
+# throwaway keychain, and HYPERME_SIGNING_TRUST=admin trusts the certificate in the machine's admin
+# domain with sudo. The second is refused anywhere but a GitHub-hosted runner.
 set -eu
 
 name="HyperMe Local Signing"
-keychain="$HOME/Library/Keychains/login.keychain-db"
+keychain="${HYPERME_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+trust="${HYPERME_SIGNING_TRUST:-user}"
+case "$trust" in
+  user) ;;
+  admin)
+    root=$(cd "$(dirname "$0")/.." && pwd -P)
+    # shellcheck source=rig/probe/guard.sh
+    . "$root/rig/probe/guard.sh"
+    rig_hosted_guard "scripts/create-signing-identity.sh with HYPERME_SIGNING_TRUST=admin"
+    ;;
+  *) echo "HYPERME_SIGNING_TRUST is user or admin, not $trust" >&2; exit 2 ;;
+esac
 
 if security find-identity -v -p codesigning | grep -q "\"$name\""; then
   echo "\"$name\" already exists and is trusted for code signing."
@@ -44,8 +60,12 @@ transport=$(/usr/bin/openssl rand -hex 16)
 /usr/bin/openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" \
   -out "$work/identity.p12" -passout "pass:$transport"
 security import "$work/identity.p12" -k "$keychain" -P "$transport" -T /usr/bin/codesign
-echo "Trusting the certificate for code signing: macOS will ask for your login password."
-security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" "$work/cert.pem"
+if [ "$trust" = admin ]; then
+  sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$work/cert.pem"
+else
+  echo "Trusting the certificate for code signing: macOS will ask for your login password."
+  security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" "$work/cert.pem"
+fi
 
 if security find-identity -v -p codesigning | grep -q "\"$name\""; then
   echo "Done: \"$name\" is ready. Now run scripts/bundle-macos.sh."

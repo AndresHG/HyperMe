@@ -69,6 +69,51 @@ expect fail "the end-to-end driver" "$v0" \
 expect pass "rigging is not rig" "$cpal" \
   '0000000100abe600 t __ZN7hyperme7rigging3foo17h0123456789abcdefE'
 
+# T-10 AC-1 (#789): scripts/release-macos.sh itself runs this check on the release binary after
+# the build, and stops before the DMG, the updater signature and any upload. The real script runs
+# on the stand-in machine of rig/rehearsal/fake-release.sh, its nm answering with these lists.
+# shellcheck source=rig/rehearsal/fake-release.sh
+# shellcheck disable=SC1091
+. "$root/rig/rehearsal/fake-release.sh"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+release_with() { # name, symbol lines...: runs the release script, prints its exit status
+  fake_release_root "$scratch/$1" "$root"
+  shift_name=$1
+  shift
+  printf '%s\n' "$@" > "$scratch/$shift_name/nm.txt"
+  status=0
+  HYPERME_UPDATER_KEY="$scratch/$shift_name/rehearsal.key" fake_release "$scratch/$shift_name" --unsigned --skip-checks || status=$?
+  echo "$status"
+}
+calls() { cat "$scratch/$1/calls.log"; }
+step_case() { # want (stops|goes on), name, symbol lines...
+  want=$1 name=$2
+  shift 2
+  dir=$(echo "$name" | tr -c 'a-z0-9' '-')
+  status=$(release_with "$dir" "$@")
+  checked=$(calls "$dir" | grep -c '^nm .*/HyperMe.app/Contents/MacOS/hyperme$' || true)
+  later=$(calls "$dir" | grep -cE '^hdiutil create|^cargo tauri signer sign|^gh ' || true)
+  # The check must come before the DMG and the signature, whatever the outcome.
+  first_later=$(calls "$dir" | grep -nE '^hdiutil create|^cargo tauri signer sign' | head -1 | cut -d: -f1)
+  nm_line=$(calls "$dir" | grep -n '^nm ' | head -1 | cut -d: -f1)
+  if [ "$checked" != 1 ]; then
+    echo "FAIL: AC-1 $name: the release script ran nm on the bundle's binary $checked times" >&2
+    failures=$((failures + 1))
+  elif [ "$want" = stops ] && { [ "$status" = 0 ] || [ "$later" != 0 ]; }; then
+    echo "FAIL: AC-1 $name: the release went on (exit $status, $later later steps)" >&2
+    failures=$((failures + 1))
+  elif [ "$want" = "goes on" ] && { [ "$status" != 0 ] || [ -z "$first_later" ] || [ "$nm_line" -gt "$first_later" ]; }; then
+    echo "FAIL: AC-1 $name: exit $status; the check at call $nm_line, the first later step at ${first_later:-none}" >&2
+    failures=$((failures + 1))
+  fi
+}
+step_case "goes on" "a clean release binary" "$cpal" "$v0"
+step_case stops "a release binary with a replay function" "$cpal" \
+  '0000000100abd000 t __ZN16hyperme_platform10microphone6replay13ReplayBackend7advance17h0123456789abcdefE'
+step_case stops "a release binary with the rig" "$v0" '0000000100abe100 t __RNvNtCs1a2b3c_7hyperme3rig5begin'
+step_case stops "a stripped release binary" "$other"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures release-symbols checks failed" >&2
   exit 1

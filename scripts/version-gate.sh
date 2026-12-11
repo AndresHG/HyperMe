@@ -36,17 +36,23 @@
 #                  after its last change and at or before the candidate.
 #   R-5 release    the candidate record docs/results/candidates/<commit>.md holds `update-test`,
 #                  `idle-compare` and `rehearsal`, each passed (the last line of a kind counts).
+#                  A passed `rehearsal` line, and a passed `update-test` line whose evidence is a
+#                  link, must name a run that `scripts/candidate-record.sh check` finds to be a
+#                  hand-started release-rehearsal.yml run of this very commit that concluded
+#                  success (#920); a run gh cannot read is red, never green.
 #   R-6 reports    nothing the gate read counted a check that ran nothing as passed: the ledger
 #                  did not refuse, every `[run]` step the hands-on table calls passed is passed by
 #                  the ledger now, the table is of this commit, and every record line is
 #                  `<kind> <passed|failed|not run> <evidence>` with a known kind, and a passed
 #                  line's evidence exists (a file inside --root, not a candidate record, or an
-#                  https link).
+#                  https link; for `rehearsal` and `update-test` a link must pass the same run
+#                  check as R-5).
 #
 # Exit codes: 0 no question red; 1 one or more red; 2 a wrong call.
 #
 # Stand-ins for scripts/test-version-gate.sh and scripts/test-morning-report.sh:
-# VERSION_GATE_LEDGER (rig-ledger), VERSION_GATE_GH (gh), VERSION_GATE_BUDGET (the budget check,
+# VERSION_GATE_LEDGER (rig-ledger), VERSION_GATE_GH (gh, also handed to candidate-record.sh as
+# CANDIDATE_RECORD_GH), VERSION_GATE_BUDGET (the budget check,
 # called with --max-age-hours <n> added), VERSION_GATE_NOW (an ISO time for "now").
 set -eu
 
@@ -60,6 +66,8 @@ QUESTIONS = ["steps", "ledger", "nightly", "providers", "release", "reports"]
 CODES_PERSON = {"P1", "P2", "P3", "P4", "P5", "P6", "P7"}  # spec 671 section 6, a closed list
 KINDS = {"hands-on", "provider-check", "update-test", "idle-compare", "rehearsal"}
 RELEASE_KINDS = ["update-test", "idle-compare", "rehearsal"]
+RUN_KINDS = {"rehearsal", "update-test"}  # written by a release-rehearsal.yml run, its link the evidence
+MUST_LINK = {"rehearsal"}  # never anything but a run link (#920)
 LATE_H, RED_H = 36, 60  # R-3, one rule (plan finding C7)
 EVENTS = {"schedule"}  # a hand-started green run must not hide a red night (review of PR 910)
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -103,6 +111,7 @@ class Gate:
         self._ledger = None
         self._record = None
         self.ledger_refused = None
+        self._runs = {}
 
     def say(self, line):
         if self.detail:
@@ -127,6 +136,24 @@ class Gate:
                     lines.append((n, m.group(1), m.group(2), m.group(3).strip()))
             self._record = (lines, bad, path if os.path.isfile(path) else None)
         return self._record
+
+    def run_check(self, kind, evidence):
+        """(True, why) when a passed line's run is a green rehearsal of this commit (#920)."""
+        target = evidence.split()[0]
+        if not target.startswith("https://"):
+            if kind in MUST_LINK:
+                return False, f"its evidence {target} is not a run link"
+            return True, "file evidence, judged by R-6"
+        if target not in self._runs:
+            env = dict(os.environ)
+            if os.environ.get("VERSION_GATE_GH"):
+                env["CANDIDATE_RECORD_GH"] = os.environ["VERSION_GATE_GH"]
+            cmd = ["sh", os.path.join(REPO, "scripts", "candidate-record.sh"), "check", self.commit, target]
+            p = subprocess.run(cmd, capture_output=True, text=True, cwd=self.root, env=env)
+            out = (p.stdout.strip() + "\n" + p.stderr.strip()).strip().splitlines()
+            why = out[-1] if out else f"exit {p.returncode}"
+            self._runs[target] = (p.returncode == 0, why.removeprefix("candidate-record: "))
+        return self._runs[target]
 
     def last_of(self, kind):
         found = [l for l in self.record()[0] if l[1] == kind]
@@ -521,6 +548,11 @@ class Gate:
                 bad.append(f"{k} missing")
             elif l[2] != "passed":
                 bad.append(f"{k} {l[2]}")
+            elif k in RUN_KINDS:
+                good, why = self.run_check(k, l[3])
+                self.say(f"{k}: {why}")
+                if not good:
+                    bad.append(f"{k} reads passed, but {why}")
         if bad:
             return "red", "; ".join(bad)
         return "green", "the update test, the idle comparison and the rehearsal passed on this commit"
@@ -535,6 +567,11 @@ class Gate:
             if word != "passed":
                 continue
             target = ev.split()[0]
+            if k in RUN_KINDS and (target.startswith("https://") or k in MUST_LINK):
+                good, why = self.run_check(k, ev)
+                if not good:
+                    bad.append(f"candidate record line {n} says {k} passed, but {why}")
+                continue
             if target.startswith("https://"):
                 continue
             path = os.path.join(self.root, target)

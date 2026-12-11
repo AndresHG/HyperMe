@@ -4,6 +4,7 @@
 # are made here (docs/RELEASING.md has the one-time setup and the whole procedure).
 #
 #   scripts/release-macos.sh [--unsigned] [--skip-checks] [--notes FILE] [--publish]
+#   scripts/release-macos.sh --unsigned --rehearse [--skip-checks] [--notes FILE]
 #   scripts/release-macos.sh --checks-only
 #
 #   --unsigned     No Apple Developer ID (the owner's choice for now, 27 November 2026): signs
@@ -17,6 +18,12 @@
 #                  changelog).
 #   --publish      Upload to a draft GitHub release v<version> with gh. The owner reviews the draft
 #                  and publishes it; only a published release reaches the updater.
+#   --rehearse     Every step of `--unsigned --publish` but the upload (T-10, the release rehearsal
+#                  on a hosted runner, .github/workflows/release-rehearsal.yml): the clean tree, the
+#                  local identity and its Authority, the DMG, the signed update, latest.json and
+#                  SHA256SUMS, then it stops and calls no gh. Its updater key is a throwaway one:
+#                  HYPERME_UPDATER_KEY must name it (never ~/.tauri/hyperme-updater.key) and
+#                  HYPERME_UPDATER_KEY_PASSWORD holds its password; the keychain is never read.
 #
 # The tests are CI's own commands (issue 733): `cargo nextest run` without the quarantined tests
 # of .config/quarantine.txt, which then run on their own (a quarantined test that fails is
@@ -42,6 +49,7 @@ checks=1
 checks_only=0
 notes_file=""
 publish=0
+rehearse=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --unsigned) unsigned=1; shift ;;
@@ -49,12 +57,35 @@ while [ $# -gt 0 ]; do
     --checks-only) checks_only=1; shift ;;
     --notes) notes_file="$2"; shift 2 ;;
     --publish) publish=1; shift ;;
+    --rehearse) rehearse=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+
+# A rehearsal builds exactly what a publish would, and never uploads. Its key is never the real
+# one, by name or by the keychain item that holds the real one's password.
+if [ "$rehearse" = 1 ]; then
+  [ "$publish" = 0 ] || { echo "--rehearse never uploads; drop --publish." >&2; exit 2; }
+  [ "$unsigned" = 1 ] || { echo "--rehearse is of an --unsigned release only: Developer ID needs the real notary account." >&2; exit 2; }
+  [ -n "${HYPERME_UPDATER_KEY:-}" ] \
+    || { echo "--rehearse needs HYPERME_UPDATER_KEY: a throwaway updater key made for the rehearsal." >&2; exit 2; }
+  [ "${HYPERME_UPDATER_KEY_PASSWORD+set}" = set ] \
+    || { echo "--rehearse needs HYPERME_UPDATER_KEY_PASSWORD, the throwaway key's password; it never reads the keychain." >&2; exit 2; }
+  real_key="$HOME/.tauri/hyperme-updater.key"
+  given_dir=$(cd "$(dirname "$HYPERME_UPDATER_KEY")" 2>/dev/null && pwd -P || true)
+  real_dir=$(cd "$(dirname "$real_key")" 2>/dev/null && pwd -P || true)
+  if [ "$HYPERME_UPDATER_KEY" = "$real_key" ] || { [ -n "$real_dir" ] && [ "$given_dir" = "$real_dir" ] \
+    && [ "$(basename "$HYPERME_UPDATER_KEY")" = hyperme-updater.key ]; }; then
+    echo "--rehearse refuses the real updater key ($real_key); make a throwaway one." >&2
+    exit 2
+  fi
+fi
+# The published path's steps: a clean tree, the local identity named and its Authority checked.
+as_published=$publish
+[ "$rehearse" = 1 ] && as_published=1
 say() { printf '\n==> %s\n' "$*"; }
 need() { command -v "$1" >/dev/null || { echo "missing: $1 ($2)" >&2; exit 1; }; }
 
@@ -93,7 +124,7 @@ esac
 out="dist/$tag"
 
 # A published release must be traceable to one clean commit.
-if { [ "$unsigned" = 0 ] || [ "$publish" = 1 ]; } && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+if { [ "$unsigned" = 0 ] || [ "$as_published" = 1 ]; } && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "Commit or stash your changes first: a release is built from a clean tree." >&2
   exit 1
 fi
@@ -101,8 +132,12 @@ fi
 # Signing settings, checked before the long build.
 key_file="${HYPERME_UPDATER_KEY:-$HOME/.tauri/hyperme-updater.key}"
 [ -f "$key_file" ] || { echo "No updater key at $key_file (docs/RELEASING.md, one-time setup)." >&2; exit 1; }
-key_password=$(security find-generic-password -s hyperme-updater-key -a hyperme -w 2>/dev/null) \
-  || { echo "No keychain item hyperme-updater-key (docs/RELEASING.md, one-time setup)." >&2; exit 1; }
+if [ "$rehearse" = 1 ]; then
+  key_password=$HYPERME_UPDATER_KEY_PASSWORD
+else
+  key_password=$(security find-generic-password -s hyperme-updater-key -a hyperme -w 2>/dev/null) \
+    || { echo "No keychain item hyperme-updater-key (docs/RELEASING.md, one-time setup)." >&2; exit 1; }
+fi
 identity=""
 profile="${HYPERME_NOTARY_PROFILE:-hyperme-notary}"
 if [ "$unsigned" = 0 ]; then
@@ -119,7 +154,7 @@ if [ "$unsigned" = 0 ]; then
   need xcrun "Xcode"
   xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1 \
     || { echo "notarytool profile \"$profile\" is not set up (docs/RELEASING.md)." >&2; exit 1; }
-elif [ "$publish" = 1 ]; then
+elif [ "$as_published" = 1 ]; then
   # An ad-hoc signature changes with every build, and macOS would drop the user's grants on each
   # update. The local identity keeps one signature across versions.
   security find-identity -v -p codesigning | grep -q '"HyperMe Local Signing"' \
@@ -137,7 +172,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 if [ -n "$identity" ]; then
   scripts/bundle-macos.sh --dest "$stage" --identity "$identity" --register-scheme
-elif [ "$publish" = 1 ]; then
+elif [ "$as_published" = 1 ]; then
   # Name the local identity: left to itself, bundle-macos.sh prefers an Apple Development
   # certificate, whose name carries the owner's Apple ID and differs from the identity every
   # published version must share (0.1.0 was first built that way).
@@ -146,7 +181,11 @@ else
   scripts/bundle-macos.sh --dest "$stage" --register-scheme
 fi
 app="$stage/HyperMe.app"
-if [ -z "$identity" ] && [ "$publish" = 1 ]; then
+# Spec 671 AC-6, T-10 AC-1 (#789): the binary that ships holds no replay microphone and no rig,
+# checked before notarisation, the DMG, the updater signature and any upload; a failure stops here.
+say "Release guard: no replay or rig code in the binary"
+sh scripts/release-symbols.sh "$app/Contents/MacOS/hyperme"
+if [ -z "$identity" ] && [ "$as_published" = 1 ]; then
   codesign -dvv "$app" 2>&1 | grep -qx 'Authority=HyperMe Local Signing' \
     || { echo "HyperMe.app is not signed with \"HyperMe Local Signing\"; refusing to publish." >&2; exit 1; }
 fi
@@ -211,7 +250,10 @@ fi
 (cd "$out" && shasum -a 256 ./*.dmg ./*.tar.gz > SHA256SUMS)
 ls -l "$out"
 
-if [ "$publish" = 1 ]; then
+if [ "$rehearse" = 1 ]; then
+  echo "Rehearsal of $tag: nothing was uploaded. A publish would upload these to a draft release:"
+  (cd "$out" && ls -1 "$(basename "$dmg")" "$archive" "$archive.sig" latest.json SHA256SUMS)
+elif [ "$publish" = 1 ]; then
   need gh "https://cli.github.com"
   say "Draft GitHub release $tag"
   release_notes="$notes"
