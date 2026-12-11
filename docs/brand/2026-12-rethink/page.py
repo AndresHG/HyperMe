@@ -57,6 +57,8 @@ th{background:var(--card)}
 .overview a{display:flex;flex-direction:column;align-items:center;gap:4px;text-decoration:none;color:var(--label2);font-size:11px;text-align:center}
 nav{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin:12px 0}
 blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--violet);color:var(--label)}
+.overview.r2{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+.ladder figure{flex-direction:column}
 @media(max-width:640px){.pitch{grid-template-columns:1fr}.wm{font-size:28px}h1{font-size:23px}}
 """
 
@@ -136,6 +138,7 @@ __FIELD__
 <p class="sub">Eleven were drawn; six were cut after four outside readings, and the reasons are <a href="#cut">further down</a>. Tap one to jump to it. Every mark is a vector drawing made for this page on a 16-unit grid; none is final art.</p>
 <div class="overview">{overview}</div>
 {directions}
+{round2}
 <h2 id="cut">Cut after the critique</h2>
 <p class="sub">Drawn in the first round and dropped. Kept here so that nobody draws them again.</p>
 <table class="cut">{cut}</table>

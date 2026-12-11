@@ -2,14 +2,15 @@
 
 INTRO = """
 <p class="sub">HyperMe brand rethink · 10 December 2026 · a proposal, nothing here is in the product</p>
-<h1>Three ways HyperMe could present itself</h1>
+<h1>Seven ways HyperMe could present itself</h1>
 <p class="lede">The owner asked for a hard look at the pitch, at how the name works when spoken, and at the logo.
 This page puts three whole directions side by side: a line and a ten-second pitch in English and Spanish, how the
 name is written and said, drawn marks at menu-bar and icon sizes, and what the character does in each. Four outside
 readers then went through it (a brand designer, a sceptic, a developer, a Spanish speaker); what you see is the version
 revised once from what they found, with their verdicts and one recommendation at the end.</p>
+<p class="lede"><b>Added on 11 December:</b> the owner asked for concepts and styles that do not start from what HyperMe already has. <a href="#round2">Round two</a> adds four: a hummingbird, a working dog, "the other you" and a radio.</p>
 <nav><a href="#today">Today</a><a href="#field">The field</a><a href="#overview">The marks</a>
-<a href="#dir-a">A · Meet Hyper</a><a href="#dir-b">B · Voice to done</a><a href="#dir-c">C · Keep and repair</a>
+<a href="#dir-a">A · Meet Hyper</a><a href="#dir-b">B · Voice to done</a><a href="#dir-c">C · Keep and repair</a><a href="#round2">Round two: D hummingbird · E dog · F the other you · G radio</a>
 <a href="#cut">Cut</a><a href="#names">The spoken name</a><a href="#critique">Critique</a><a href="#recommendation">Recommendation</a></nav>
 """
 

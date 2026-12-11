@@ -11,6 +11,8 @@ import sys
 
 import marks as M
 import page as P
+import round2 as R
+import text2 as T
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -77,6 +79,14 @@ def symbols():
         for dark in (False, True):
             out.append(f'<symbol id="i{int(dark)}-{mark_id}" viewBox="100 100 824 824">'
                        f'{icon_inner(mark_id, glyph(M.palette(dark)), dark)}</symbol>')
+    for mark_id, _name, _style, icon, template in R.MARKS:
+        mask, body = template()
+        tpl = f'<symbol id="{{}}-{mark_id}" viewBox="0 0 16 16">{mask}{body}</symbol>'
+        out += [tpl.format("t"), f'<symbol id="t16-{mark_id}" viewBox="0 0 16 16">{body}</symbol>',
+                f'<symbol id="i0-{mark_id}" viewBox="100 100 824 824">{icon()}</symbol>']
+    for sym, _label, icon in R.LADDER:
+        if sym != "e1":
+            out.append(f'<symbol id="i0-{sym}" viewBox="100 100 824 824">{icon()}</symbol>')
     return "".join(out)
 
 
@@ -132,10 +142,47 @@ def direction(d):
 </section>'''
 
 
+def concept(c):
+    m = c["mark"]
+    return f'''<section class="direction" id="dir-{c["key"]}">
+<h2><span class="tag">{c["key"].upper()}</span> {c["title"]}</h2>
+<p class="lede">{c["lede"]}</p>
+<div class="pitch"><div><h5>English</h5><p class="line">{c["line_en"]}</p><p>{c["pitch_en"]}</p></div>
+<div lang="es"><h5>Español</h5><p class="line">{c["line_es"]}</p><p>{c["pitch_es"]}</p></div></div>
+<div class="lockup">{use("i0-" + m, 56)}<span class="wm">HyperMe</span><span class="tagline">{c["line_en"]}</span></div>
+<article class="mark" id="{m}"><p class="idea">Style: {c["style"]}</p>
+<div class="row">{menubar(m, False)}{menubar(m, True)}</div>
+<div class="sizes">
+ <figure class="tpl light">{use("t16-" + m, 16)}{use("t-" + m, 32)}{use("t-" + m, 64)}<figcaption>template 16, 32, 64</figcaption></figure>
+ <figure class="tpl dark">{use("t16-" + m, 16)}{use("t-" + m, 32)}{use("t-" + m, 64)}<figcaption>template 16, 32, 64</figcaption></figure>
+ <figure>{use("i0-" + m, 32)}{use("i0-" + m, 64)}{use("i0-" + m, 160)}<figcaption>icon: 32, 64, 160</figcaption></figure>
+ <figure class="with">{use("i0-" + m, 96)}{hyper_img("hyper-rest-96-light.png")}<figcaption>beside today's character</figcaption></figure>
+</div>
+<details><summary>Show at 1024 px</summary><div class="big">{use("i0-" + m, 1024, 'viewBox="0 0 1024 1024" ')}</div></details>
+<dl><dt>Says</dt><dd>{c["says"]}</dd><dt>Could be mistaken for</dt><dd>{c["mistaken"]}</dd><dt>At 16 px</dt><dd>{c["small"]}</dd></dl></article>
+<h3>The name, written and spoken</h3>{c["name"]}
+<h3>Today's character</h3><p>{c["role"]}</p>
+<h3>What it costs and what could go wrong</h3><p>{c["cost"]}</p>
+</section>'''
+
+
+def round2():
+    over = "".join(f'<a href="#dir-{c["key"]}" title="{c["title"]}">{use("i0-" + c["mark"], 120)}<span>{c["key"].upper()} · {c["title"]}</span></a>' for c in T.CONCEPTS)
+    ladder = "".join(f'<figure>{use("i0-" + s, 150)}<figcaption>{label}</figcaption></figure>' for s, label, _i in R.LADDER)
+    return (T.R2_INTRO + f'<div class="overview r2">{over}</div>' + "".join(concept(c) for c in T.CONCEPTS)
+            + T.R2_LADDER + f'<div class="sizes ladder">{ladder}</div>' + T.R2_AFTER + T.R2_CRITIQUE)
+
+
 def write_mark_files():
     out = HERE / "marks"
     out.mkdir(exist_ok=True)
     head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}" width="{w}" height="{w}">'
+    for mark_id, name, style, icon, template in R.MARKS:
+        mask, body = template()
+        (out / f"{mark_id}-menubar.svg").write_text(
+            f'<!-- {name}. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
+        (out / f"{mark_id}-icon.svg").write_text(
+            f'<!-- {name}: {style}. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + icon() + '</svg>\n')
     for mark_id, name, idea, template, glyph in M.MARKS:
         mask, body = template_inner(mark_id, *template())
         small = M.SMALL.get(mark_id)
@@ -160,7 +207,7 @@ def main():
            f'{hyper_img("hyper-working-96-light.png", alt="Hyper working")}{hyper_img("hyper-waiting-done-96-dark.png", alt="Hyper with a done mark")}'
            f'<figcaption>the character today: at rest, listening, working, something done (the bubble\'s own test renders)</figcaption></figure></div>')
     html = P.PAGE.format(
-        css=P.CSS, symbols=symbols(), now=now,
+        css=P.CSS, symbols=symbols(), now=now, round2=round2(),
         directions="".join(direction(d) for d in P.DIRECTIONS),
         overview="".join(
             f'<a href="#{i}" title="{n}">{use("i0-" + i, 72)}<span>{n}</span></a>' for i, n, *_ in M.MARKS if i not in M.CUT),

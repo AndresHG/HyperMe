@@ -143,3 +143,33 @@ link to "HyperMe", which is their cost.
    the owner and a few other people, through HyperMe's own speech provider; and how often plain
    dictation with "hyper", "híper" or "hiper-" words would start a command.
 8. Every item marked "summary only".
+
+## Round two (read on 11 December 2026)
+
+A web read by a fresh research pass, not a legal trademark search; no trademark register was
+consulted. "Read" means the page was fetched that day; "listing" means only a search listing was seen.
+Logos could not be looked at, so every claim about how a logo looks is unverified.
+
+| Concept | Name or look | Who | How close | Source | Status |
+| --- | --- | --- | --- | --- | --- |
+| Hummingbird | Colibri.ai | AI meeting notes and transcription; its review listing calls the profile inactive | direct | https://colibri.ai/ | read |
+| Hummingbird | Hummingbird AI | a Mac AI assistant | direct | https://sourceforge.net/software/product/Hummingbird-AI/ | read; whether it is live is unverified |
+| Hummingbird | Kolibri, KolibriOS | a learning platform; an operating system | far | https://learningequality.org/kolibri/ , https://en.wikipedia.org/wiki/KolibriOS | read |
+| Hummingbird | a bird in profile | an old social-network bird, a programming language's bird, a mail client's | look only | none | unverified |
+| Dog | Chispa | a dating app for Latino singles (2017) | far, but a large consumer brand | https://www.prnewswire.com/news-releases/match-group-and-univision-communications-inc-launch-new-free-dating-app-for-latino-singles-chispa-300573046.html | read |
+| Dog | RayoAI | an Android image describer, small | adjacent | https://play.google.com/store/apps/details?id=com.rayoai | listing |
+| Dog | WhisperWoof | MIT-licensed Mac dictation with a dog mascot | direct | https://h3qing.github.io/WhisperWoof | read |
+| Dog | DictationDoggy | hold-a-key Mac dictation | direct | https://dictationdoggy-html.pages.dev | read; logo not seen |
+| The other you | Second Me | open source, "train your AI self" | direct on the idea | https://github.com/mindverse/Second-Me | read |
+| The other you | "me, but faster" | no product found using the line | none | none | one search |
+| The other you | an m with two dots | not checked against registered marks | look only | none | unverified |
+| Radio | Roger | a walkie-talkie messaging app (2016) | adjacent, old | https://techcrunch.com/2016/03/01/roger-brings-its-beautifully-designed-walkie-talkie-app-to-android/ | read |
+| Radio | Roger Healthcare | ambient voice AI for home-health notes | adjacent | https://siliconangle.com/2026/12/03/roger-healthcare-raises-30m-to-give-home-health-workers-breathing-room/ | listing |
+| Radio | Zello | push-to-talk app; its brand page names an orange | adjacent | https://zello.com/brand/ | read |
+| Radio | Rabbit r1 | a pocket AI device with a push-to-talk button | adjacent | https://rabbit.tech/support/article/use-rabbit-r1 | read; its colour from a listing only |
+| Radio | WalkAITalkie and similar | small push-to-talk dictation apps for the Mac | direct | https://www.producthunt.com/products/walkaitalkie | listing |
+
+The research pass ranked the ground: the dog cleanest as a picture (no large assistant has one),
+the other you free as a line, the hummingbird crowded as a name, the radio the most crowded.
+The Spanish reader added what no search shows: in Spain "Rayo" is a football club and a cartoon
+car, and "Chispa" also means tipsy.
