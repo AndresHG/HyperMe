@@ -17,6 +17,7 @@ and no outside requests.
 | 3. Directions: three whole brands to choose between | [03-directions.md](03-directions.md), drawn in [index.html](index.html) |
 | 5. Round two (11 December): four concepts that do not start from what HyperMe has, in other styles | [05-round-two.md](05-round-two.md), with three reports in [critiques/](critiques/) (`round2-*.md`) |
 | 6. Round three (11 December): one more concept and three hand-made styles (pixel, ink, print) | [06-round-three.md](06-round-three.md), with two reports in [critiques/](critiques/) (`round3-*.md`) |
+| 7. Round four (11 December): three companions taken from old stories (the factotum, the genie, the visitor) | [07-round-four.md](07-round-four.md), with two reports in [critiques/](critiques/) (`round4-*.md`) |
 | 4. Critique and recommendation | [04-critique.md](04-critique.md), with the four reports unedited in [critiques/](critiques/) |
 
 The recommendation in one line: **make the character the brand (direction A, mark A1), say it in
@@ -38,6 +39,8 @@ voice, and someone with legal training has looked at it.**
   you (`f1`) and the radio (`g1`), each as `marks/<id>-icon.svg` and `marks/<id>-menubar.svg`.
 - `round3.py` holds round three: the living shape (`marks/s1-*`) and the pixel, ink and print
   studies (`marks/r3-*`).
+- `round4.py` and `text4.py` hold round four: the factotum (`i1`), the genie (`j1`), the visitor
+  (`k1`) and the wing sketch (`marks/r4-messenger.svg`).
 - The character's pictures on the page are the bubble's own approved test renders, embedded.
 - No font is added. The wordmark stays Inter Display Bold (SIL Open Font Licence 1.1), as
   `docs/brand/README.md` already records; the page itself uses the system font.

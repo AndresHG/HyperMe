@@ -13,7 +13,9 @@ import marks as M
 import page as P
 import round2 as R
 import round3 as R3
+import round4 as R4
 import text2 as T
+import text4 as T4
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -80,7 +82,7 @@ def symbols():
         for dark in (False, True):
             out.append(f'<symbol id="i{int(dark)}-{mark_id}" viewBox="100 100 824 824">'
                        f'{icon_inner(mark_id, glyph(M.palette(dark)), dark)}</symbol>')
-    for mark_id, _name, _style, icon, template in R.MARKS:
+    for mark_id, _name, _style, icon, template in R.MARKS + R4.MARKS:
         mask, body = template()
         tpl = f'<symbol id="{{}}-{mark_id}" viewBox="0 0 16 16">{mask}{body}</symbol>'
         out += [tpl.format("t"), f'<symbol id="t16-{mark_id}" viewBox="0 0 16 16">{body}</symbol>',
@@ -88,6 +90,8 @@ def symbols():
     for sym, _label, icon in R.LADDER:
         if sym != "e1":
             out.append(f'<symbol id="i0-{sym}" viewBox="100 100 824 824">{icon()}</symbol>')
+    for key, _label, icon in R4.SKETCHES:
+        out.append(f'<symbol id="i0-{key}" viewBox="100 100 824 824">{icon()}</symbol>')
     mask, body = R3.spark_template()
     out += [f'<symbol id="t-s1" viewBox="0 0 16 16">{mask}{body}</symbol>', f'<symbol id="t16-s1" viewBox="0 0 16 16">{body}</symbol>']
     for pose, _label in R3.POSES:
@@ -201,16 +205,25 @@ def round3():
             + '<h4>The pixel drawings in the menu bar, at their own size</h4>' + bars + T.R3_AFTER + T.R3_CRITIQUE)
 
 
+def round4():
+    over = "".join(f'<a href="#dir-{c["key"]}" title="{c["title"]}">{use("i0-" + c["mark"], 120)}<span>{c["key"].upper()} · {c["title"]}</span></a>' for c in T4.CONCEPTS)
+    family = "".join(f'<figure>{use("i0-" + k, 150)}{use("i0-" + k, 32)}<figcaption>{label}</figcaption></figure>' for k, label, _i in R4.SKETCHES)
+    return (T4.R4_INTRO + f'<div class="overview r2">{over}</div>' + "".join(concept(c) for c in T4.CONCEPTS)
+            + T4.R4_FAMILY + f'<div class="sizes ladder">{family}</div>' + T4.R4_AFTER + T4.R4_CRITIQUE)
+
+
 def write_mark_files():
     out = HERE / "marks"
     out.mkdir(exist_ok=True)
     head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}" width="{w}" height="{w}">'
-    for mark_id, name, style, icon, template in R.MARKS:
+    for mark_id, name, style, icon, template in R.MARKS + R4.MARKS:
         mask, body = template()
         (out / f"{mark_id}-menubar.svg").write_text(
             f'<!-- {name}. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
         (out / f"{mark_id}-icon.svg").write_text(
             f'<!-- {name}: {style}. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + icon() + '</svg>\n')
+    for key, label, icon in R4.SKETCHES:
+        (out / f"r4-{key}.svg").write_text(f'<!-- {label}. A sketch, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + icon() + '</svg>\n')
     mask, body = R3.spark_template()
     (out / "s1-menubar.svg").write_text('<!-- H, the spark. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
     (out / "s1-icon.svg").write_text('<!-- H, the spark, resting. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + R3.spark_icon() + '</svg>\n')
@@ -243,7 +256,7 @@ def main():
            f'{hyper_img("hyper-working-96-light.png", alt="Hyper working")}{hyper_img("hyper-waiting-done-96-dark.png", alt="Hyper with a done mark")}'
            f'<figcaption>the character today: at rest, listening, working, something done (the bubble\'s own test renders)</figcaption></figure></div>')
     html = P.PAGE.format(
-        css=P.CSS, symbols=symbols(), now=now, round2=round2(), round3=round3(),
+        css=P.CSS, symbols=symbols(), now=now, round2=round2(), round3=round3(), round4=round4(),
         directions="".join(direction(d) for d in P.DIRECTIONS),
         overview="".join(
             f'<a href="#{i}" title="{n}">{use("i0-" + i, 72)}<span>{n}</span></a>' for i, n, *_ in M.MARKS if i not in M.CUT),

@@ -173,3 +173,23 @@ The research pass ranked the ground: the dog cleanest as a picture (no large ass
 the other you free as a line, the hummingbird crowded as a name, the radio the most crowded.
 The Spanish reader added what no search shows: in Spain "Rayo" is a football club and a cartoon
 car, and "Chispa" also means tipsy.
+
+## Round four (read on 11 December 2026)
+
+One web search per name; not a trademark search.
+
+| Concept | Name or look | What it is | Closeness | Source | State |
+| --- | --- | --- | --- | --- | --- |
+| Factotum | Figaro | no assistant by this name found; the search returned "Fig" and "Figu" | none found | one search | one search |
+| Factotum | Figaro | a French newspaper, an old small car, a cat in an animated film | far | none | from memory, unverified |
+| Genie | Genie - AI Chatbot Assistant | a chatbot app with voice chat | direct | https://apps.apple.com/us/app/id1658377526 | listing |
+| Genie | Help Genie Voice | a voice agent for product support | adjacent | https://apps.apple.com/app/id6755985515 | listing |
+| Genie | Genie 007 | a voice assistant extension for a browser, started with a shortcut | direct | https://chromewebstore.google.com/detail/genie-007/fhmdfbnanmbdapfchlpmbgihkpigffbe | listing |
+| Genie | a blue genie | a film studio's character | look only | none | unverified |
+| Visitor | Martian | a company that routes requests between language models | adjacent | https://techcrunch.com/2023/11/15/martians-tool-automatically-switches-between-llms-to-reduce-costs/ | listing |
+| Visitor | a saucer with a pilot | no assistant with an alien mascot found | none found | one search | one search |
+| Butler | Jarvis | "Hey JARVIS", an assistant app for phone and headset | direct | https://apps.apple.com/us/app/id6446911221 | listing |
+| Butler | Jarvis | "AI Chatbot - Jarvis", which says it is inspired by the film character | direct | https://apps.apple.com/us/app/-/id6450758004 | listing |
+| Butler | JARVIS | a registered mark for personal digital assistant software; owner not read | direct | https://trademarks.justia.com/862/94/jarvis-86294162.html | listing; owner unverified |
+| Messenger | Hermes | an agent framework this project's own decisions name; a fashion house | direct | none | not searched |
+| Voice | Echo | a very large company's voice speaker | direct | none | not searched |
