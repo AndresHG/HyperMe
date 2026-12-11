@@ -267,59 +267,127 @@ fn every_launching_script_requires_a_test_copy() {
     }
 }
 
-/// Whether the command `line` copies an app bundle: `ditto`, or `cp` with a folder flag, naming a
-/// `.app` or a variable holding one (`$app`, `$bundle`, `$copy`).
+/// The commands of `line`, split at `&&`, `||`, `;`, `|` and `$(`, each without a leading
+/// `sudo`, `command`, `exec`, `then`, `do`, `(` or folder before its first word.
+fn simple_commands(line: &str) -> Vec<Vec<&str>> {
+    line.split("&&")
+        .flat_map(|p| p.split("||"))
+        .flat_map(|p| p.split(';'))
+        .flat_map(|p| p.split('|'))
+        .flat_map(|p| p.split("$("))
+        .map(|part| {
+            let mut words: Vec<&str> = part.split_whitespace().collect();
+            while words.first().is_some_and(|w| {
+                matches!(
+                    *w,
+                    "sudo" | "command" | "exec" | "then" | "do" | "(" | "if" | "!"
+                )
+            }) {
+                words.remove(0);
+            }
+            if let Some(first) = words.first_mut() {
+                *first = first.rsplit('/').next().unwrap_or(first);
+            }
+            words
+        })
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
+/// Whether the command `line` copies an app bundle: `ditto` (not an archive), `rsync`, or `cp`
+/// with a folder flag, naming a `.app` or a variable that may hold one.
 fn copies_a_bundle(line: &str) -> bool {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let copier = match words.first() {
-        Some(&"ditto") => !words.contains(&"-c"),
-        Some(&"cp") => words
-            .iter()
-            .skip(1)
-            .take_while(|w| w.starts_with('-'))
-            .any(|w| w.contains(['R', 'r', 'a'])),
-        _ => false,
-    };
     let lower = line.to_lowercase();
-    copier
-        && (lower.contains(".app")
-            || ["$app", "${app", "$bundle", "${bundle", "$copy", "${copy"]
+    let names_bundle = lower.contains(".app")
+        || [
+            "$app",
+            "${app",
+            "$bundle",
+            "${bundle",
+            "$copy",
+            "${copy",
+            "$release",
+            "${release",
+            "$src",
+            "${src",
+        ]
+        .iter()
+        .any(|v| lower.contains(v));
+    names_bundle
+        && simple_commands(line).iter().any(|words| match words[0] {
+            // `-c` (or `-ck`) makes an archive, not a bundle.
+            "ditto" => !words
                 .iter()
-                .any(|v| lower.contains(v)))
+                .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c')),
+            "rsync" => true,
+            "cp" => words
+                .iter()
+                .skip(1)
+                .take_while(|w| w.starts_with('-'))
+                .any(|w| w.contains(['R', 'r', 'a'])),
+            _ => false,
+        })
 }
 
-/// The scripts that may copy a bundle without stripping its URL scheme, each for its reason:
+/// The bundle copies that may skip `strip_url_scheme`, each line by its script, for its reason:
 /// `release-macos.sh` copies the release into its own disk image, which is the release.
-const COPY_EXCEPTIONS: [&str; 1] = ["scripts/release-macos.sh"];
+const COPY_EXCEPTIONS: [(&str, &str); 1] =
+    [("scripts/release-macos.sh", r#"cp -R "$app" "$stage/dmg/""#)];
 
-/// Whether `text`, a script, copies a bundle and never strips its URL scheme (T-1 AC-8): the
-/// copying lines it has, when it calls `strip_url_scheme` nowhere.
+/// The bundle copies of `text`, a script, that are not followed by a `strip_url_scheme` line
+/// before the next launch of the app or the end of the script (T-1 AC-8).
 fn unstripped_copies(text: &str) -> Vec<&str> {
-    let copies: Vec<&str> = commands(text).filter(|l| copies_a_bundle(l)).collect();
-    if commands(text).any(|l| l.contains("strip_url_scheme ")) {
-        return Vec::new();
+    let lines: Vec<&str> = commands(text).collect();
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !copies_a_bundle(line) {
+            continue;
+        }
+        let stripped = lines[i + 1..]
+            .iter()
+            .take_while(|l| !launches(l))
+            .any(|l| l.contains("strip_url_scheme "));
+        if !stripped {
+            out.push(*line);
+        }
     }
-    copies
+    out
 }
 
-/// T-1 AC-8, the rule: a script copying a bundle must call `strip_url_scheme` on it; a copy of a
-/// folder of logs, a zip of the release and a mention in a comment or message are not copies.
+/// T-1 AC-8, the rule: each bundle copy in a script must be followed by `strip_url_scheme`
+/// before the app's next launch; a copy of a folder of logs, a zip of the release and a mention
+/// in a comment or message are not copies.
 #[test]
 fn the_copy_rule_tells_a_bundle_copy_from_others() {
+    let strip = r#"strip_url_scheme "$work/HyperMe.app""#;
+    let launch = r#"open -n --env HYPERME_REQUIRE_TEST_COPY=1 "$work/HyperMe.app""#;
     for copy in [
         r#"ditto "$release/HyperMe.app" "$work/HyperMe.app""#,
         r#"cp -R "$app" "$work/""#,
         r#"cp -a "${bundle}" "$tmp/x""#,
-        r#"cp -rp "$src" "$tmp/HyperMe Dev.app""#,
+        r#"cp -pR "$src" "$tmp/HyperMe Dev.app""#,
+        r#"mkdir -p "$work" && cp -R "$app" "$work""#,
+        r#"if /usr/bin/ditto "$app" "$work/HyperMe.app"; then"#,
+        r#"sudo ditto --rsrc "$app" "$work/x""#,
+        r#"rsync -a "$app" "$work/""#,
     ] {
         assert!(copies_a_bundle(copy), "{copy}");
         assert_eq!(unstripped_copies(copy), [copy]);
-        let stripped = format!("{copy}\nstrip_url_scheme \"$work/HyperMe.app\"");
+        let stripped = format!("{copy}\n{strip}\n{launch}");
         assert!(unstripped_copies(&stripped).is_empty(), "{stripped}");
+        let late = format!("{copy}\n{launch}\n{strip}");
+        assert_eq!(
+            unstripped_copies(&late),
+            [copy],
+            "stripped after the launch"
+        );
+        let twice = format!("{copy}\n{strip}\n{copy}");
+        assert_eq!(unstripped_copies(&twice), [copy], "a second copy");
     }
     for other in [
         r#"cp -R "$HOME/Library/Logs/HyperMe Dev" "$ev/logs""#,
         r#"ditto -c -k --keepParent "$app" "$stage/HyperMe.zip""#,
+        r#"ditto -ck "$app" "$stage/HyperMe.zip""#,
         r#"cp "$binary" "$bundle/Contents/MacOS/hyperme""#,
         r#"# ditto "$app" "$copy""#,
         r#"echo "ditto $app $copy""#,
@@ -329,8 +397,8 @@ fn the_copy_rule_tells_a_bundle_copy_from_others() {
 }
 
 /// #835 line 1, T-1 AC-8: every script under `scripts/` and `rig/` that copies an app bundle
-/// strips its URL scheme with `strip_url_scheme`, but the named exceptions; `release-macos.sh`
-/// is found by the rule, so a rule that finds nothing cannot pass.
+/// strips its URL scheme with `strip_url_scheme` before its next launch, but the named exception
+/// lines; the exception is found by the rule, so a rule that finds nothing cannot pass.
 #[test]
 fn every_script_that_copies_a_bundle_strips_its_url_scheme() {
     let root = repository();
@@ -341,15 +409,17 @@ fn every_script_that_copies_a_bundle_strips_its_url_scheme() {
     for path in scripts {
         let text = std::fs::read_to_string(&path).unwrap();
         let name = path.strip_prefix(&root).unwrap().display().to_string();
-        let copies = unstripped_copies(&text);
-        if copies.is_empty() {
-            continue;
+        for line in unstripped_copies(&text) {
+            assert!(
+                COPY_EXCEPTIONS.contains(&(name.as_str(), line)),
+                "{name} copies a bundle without strip_url_scheme before its launch: {line}"
+            );
+            found.push((name.clone(), line.to_owned()));
         }
-        assert!(
-            COPY_EXCEPTIONS.contains(&name.as_str()),
-            "{name} copies a bundle without strip_url_scheme: {copies:?}"
-        );
-        found.push(name);
     }
-    assert_eq!(found, COPY_EXCEPTIONS);
+    let expected: Vec<(String, String)> = COPY_EXCEPTIONS
+        .iter()
+        .map(|(n, l)| (n.to_string(), l.to_string()))
+        .collect();
+    assert_eq!(found, expected);
 }

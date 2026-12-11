@@ -101,18 +101,26 @@ sign_test_binary() {
 # keeps the release's CFBundleURLTypes, and launching it registers the copy with Launch Services,
 # which may then send the owner's hyperme:// links (a sign-in coming back, a notification) to it.
 # Every script that copies a release bundle for a test runs this on the copy before its first
-# launch: it removes CFBundleURLTypes from the copy's Info.plist and signs the copy again under its
-# own identifier with the local identity (ad hoc without one), as editing the plist breaks the
-# signature. Nothing else in the bundle changes.
+# launch: it removes CFBundleURLTypes from the copy's Info.plist, checks it is gone (a plist it
+# cannot write is refused, never passed as stripped), and signs the copy again ad hoc under its
+# own identifier, keeping its entitlements, flags and hardened runtime, as editing the plist breaks
+# the signature. Ad hoc, as sign_test_binary signs: never the local identity, whose Team ID could
+# share a keychain partition with the installed app's keys. Nested code is not signed again.
+# Copying a bundle by hand for a test takes the same step: . scripts/signing.sh; strip_url_scheme
 strip_url_scheme() {
   _strip_plist="$1/Contents/Info.plist"
   if [ ! -f "$_strip_plist" ]; then
     echo "strip_url_scheme: $1 is not an app bundle (no Contents/Info.plist)" >&2
     return 2
   fi
+  # Absent already is fine; whether it is gone is checked below.
   plutil -remove CFBundleURLTypes "$_strip_plist" 2>/dev/null || true
+  if plutil -extract CFBundleURLTypes raw -o - "$_strip_plist" >/dev/null 2>&1; then
+    echo "strip_url_scheme: $1 still declares a URL scheme (cannot write its Info.plist)" >&2
+    return 2
+  fi
   _strip_id=$(plutil -extract CFBundleIdentifier raw -o - "$_strip_plist")
-  _strip_identity=$(local_signing_identity)
-  codesign --force --sign "${_strip_identity:--}" --identifier "$_strip_id" "$1"
+  codesign --force --sign - --preserve-metadata=entitlements,flags,runtime \
+    --identifier "$_strip_id" "$1"
   codesign --verify --strict "$1"
 }

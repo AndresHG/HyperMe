@@ -470,11 +470,23 @@ fn ended_within(mut command: Command, seconds: u64) -> Option<Output> {
 #[cfg(unix)]
 #[test]
 fn a_dest_under_a_folder_it_cannot_open_is_refused_without_hanging() {
-    use std::os::unix::fs::PermissionsExt;
+    /// Opens the locked folder again when the test ends, whatever happened, so it is removed.
+    struct Unlock(PathBuf);
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            set_mode(&self.0, 0o700);
+        }
+    }
+    let uid = Command::new("id").arg("-u").output().unwrap().stdout;
+    if uid.trim_ascii() == b"0" {
+        eprintln!("skipped: a mode-000 folder does not stop root");
+        return;
+    }
     let home = Scratch::new("locked");
     let locked = home.0.join("locked");
     std::fs::create_dir(&locked).unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    set_mode(&locked, 0o000);
+    let unlock = Unlock(locked.clone());
     let dest = locked.join("sub");
     let dest = dest.to_str().unwrap();
     let cases: [&[&str]; 3] = [
@@ -500,7 +512,7 @@ fn a_dest_under_a_folder_it_cannot_open_is_refused_without_hanging() {
         );
         assert!(out.stdout.is_empty(), "{args:?}: printed a plist");
     }
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    drop(unlock);
     let left: Vec<_> = std::fs::read_dir(&home.0).unwrap().flatten().collect();
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(std::fs::read_dir(&locked).unwrap().count(), 0);
@@ -591,16 +603,15 @@ fn a_copy_of_a_release_bundle_loses_its_url_scheme_and_still_verifies() {
     assert!(status.success());
     assert!(plist_has(&copy, "CFBundleURLTypes"), "the copy kept it");
 
-    let out = Command::new("sh")
-        .arg("-c")
-        .arg(". scripts/signing.sh && strip_url_scheme \"$1\"")
-        .arg("strip")
-        .arg(&copy)
-        .current_dir(root())
-        .env("HOME", &home.0)
-        .env("HYPERME_LOCAL_IDENTITY", "-")
-        .output()
-        .unwrap();
+    // A copy whose Info.plist it cannot write is refused, never passed as stripped.
+    let plist = copy.join("Contents/Info.plist");
+    set_mode(&plist, 0o444);
+    let out = strip(&home.0, &copy);
+    set_mode(&plist, 0o644);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(plist_has(&copy, "CFBundleURLTypes"));
+
+    let out = strip(&home.0, &copy);
     assert!(out.status.success(), "{out:?}");
     assert!(!plist_has(&copy, "CFBundleURLTypes"));
     assert!(plist_has(&copy, "CFBundleIdentifier"));
@@ -617,14 +628,26 @@ fn a_copy_of_a_release_bundle_loses_its_url_scheme_and_still_verifies() {
     );
 
     // Not a bundle: refused, nothing signed.
-    let out = Command::new("sh")
+    let out = strip(&home.0, &home.0.join("copy"));
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+/// Runs `strip_url_scheme` from `scripts/signing.sh` on `app`, `HOME` set to `home`.
+#[cfg(target_os = "macos")]
+fn strip(home: &Path, app: &Path) -> Output {
+    Command::new("sh")
         .arg("-c")
         .arg(". scripts/signing.sh && strip_url_scheme \"$1\"")
         .arg("strip")
-        .arg(home.0.join("copy"))
+        .arg(app)
         .current_dir(root())
-        .env("HYPERME_LOCAL_IDENTITY", "-")
+        .env("HOME", home)
         .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }

@@ -221,8 +221,8 @@ mod tests {
     /// The platform crate cannot make its permit and listener visible to this crate alone (Rust
     /// has no visibility for one other crate, and the platform cannot know this app's verdict),
     /// so the whole workspace is held instead: outside the platform's hotkey module, its own test
-    /// and its hand-run probe, only this file makes a platform permit or starts a listener, and
-    /// no other crate names them (T-1, the verifier of PR 895).
+    /// and its hand-run probe, only this file names the platform's permit or listener, so only it
+    /// can make one or start one (T-1, the verifier of PR 895). A text scan: a second net.
     #[test]
     fn no_other_crate_makes_a_permit_or_starts_a_listener() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -246,7 +246,7 @@ mod tests {
                 .filter(|l| !l.trim_start().starts_with("//"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            if ["ListenPermit::check(", "HotkeyListener::start("]
+            if ["ListenPermit", "HotkeyListener"]
                 .iter()
                 .any(|w| code.contains(w))
             {

@@ -90,10 +90,10 @@ _split_once() {
   done
   # A folder it cannot open (#846) is refused here, never walked from an empty path.
   _seen=$_dir
-  _dir=$(cd "$_seen" 2>/dev/null && pwd -P) || cannot_open "$_seen"
+  _dir=$(CDPATH= cd -- "$_seen" 2>/dev/null && pwd -P) || cannot_open "$_seen"
   while [ "$_ups" -gt 0 ]; do
     _ups=$((_ups - 1))
-    _dir=$(cd "$_dir/.." 2>/dev/null && pwd -P) || cannot_open "$_dir/.."
+    _dir=$(CDPATH= cd -- "$_dir/.." 2>/dev/null && pwd -P) || cannot_open "$_dir/.."
   done
 }
 
