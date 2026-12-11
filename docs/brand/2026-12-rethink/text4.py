@@ -76,7 +76,7 @@ CONCEPTS = [
                 "promises magic is judged hard when it mishears a word.",
     },
     {
-        "key": "k", "mark": "k1", "title": "The visitor",
+        "key": "k", "mark": "k1", "title": "The visitor (withdrawn by the owner)",
         "style": "Retro and flat with a thick outline: cream, mint and coral on deep blue.",
         "lede": "A small visitor from another planet has parked over your desk. It finds human office work strange "
                 "and a little funny (mail, tickets, meetings) and, having no patience for it, takes it off your "
@@ -135,7 +135,9 @@ Both kept the line "Say it. Done." / "Dilo. Ya está.".</div>
 <div class="box rec"><b>Where four rounds leave it.</b> A borrowed story did not beat the pictures of the earlier
 rounds. What survived is small: <b>the saucer with today's character as its pilot</b>, which keeps Hyper and gives
 it a place to come from, and <b>the wing</b> as a sketch. The test with real people is now four pictures shown with
-no explanation: Hyper (A1), the flat hummingbird (D), the pixel hummingbird, and the visitor (K).</div>
+no explanation: Hyper (A1), the flat hummingbird (D), the pixel hummingbird, and the visitor (K).
+<b>Later the same day the owner withdrew the visitor</b>; it stays on this page as a record and is not in the test.
+<a href="#round5">Round five</a> draws the factotum and the genie as the character.</div>
 <div class="box"><b>Limits.</b> Drawings by the same hand that drew the other rounds, in styles that are still
 vector code. The redrawn pictures have not been read by anyone fresh. No name here has had more than one web
 search, and none has had a trademark search. No real person has seen any drawing. Nothing is shown moving.</div>

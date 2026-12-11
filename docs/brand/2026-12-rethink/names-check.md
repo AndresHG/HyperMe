@@ -193,3 +193,10 @@ One web search per name; not a trademark search.
 | Butler | JARVIS | a registered mark for personal digital assistant software; owner not read | direct | https://trademarks.justia.com/862/94/jarvis-86294162.html | listing; owner unverified |
 | Messenger | Hermes | an agent framework this project's own decisions name; a fashion house | direct | none | not searched |
 | Voice | Echo | a very large company's voice speaker | direct | none | not searched |
+| Factotum | figaro (GitHub) | a real-time voice changer for voice chat, about 1,000 stars | direct (voice) | https://github.com/MattMoony/figaro | listing, read 11 December 2026 after the owner's report |
+| Factotum | figaro (GitHub) | runs fleets of coding agents across containers | direct (agents) | https://github.com/byt3bl33d3r/figaro | listing |
+| Factotum | figaro (GitHub) | configuration for a web framework, about 3,700 stars; a probabilistic programming language | far | https://github.com/laserlemon/figaro , https://github.com/charles-river-analytics/figaro | listing |
+| Factotum | "Figaro AI" | reported by the owner; one search did not find it | unknown | none | unverified |
+
+The first row of this round ("no assistant by this name found") was one web search and missed the
+GitHub projects above; the owner found them.

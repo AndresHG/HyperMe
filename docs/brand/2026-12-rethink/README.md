@@ -18,6 +18,7 @@ and no outside requests.
 | 5. Round two (11 December): four concepts that do not start from what HyperMe has, in other styles | [05-round-two.md](05-round-two.md), with three reports in [critiques/](critiques/) (`round2-*.md`) |
 | 6. Round three (11 December): one more concept and three hand-made styles (pixel, ink, print) | [06-round-three.md](06-round-three.md), with two reports in [critiques/](critiques/) (`round3-*.md`) |
 | 7. Round four (11 December): three companions taken from old stories (the factotum, the genie, the visitor) | [07-round-four.md](07-round-four.md), with two reports in [critiques/](critiques/) (`round4-*.md`) |
+| 8. Round five (11 December): the factotum and the genie as the character in the bubble, in four states; names said aloud | [08-round-five.md](08-round-five.md), with two reports in [critiques/](critiques/) (`round5-*.md`) |
 | 4. Critique and recommendation | [04-critique.md](04-critique.md), with the four reports unedited in [critiques/](critiques/) |
 
 The recommendation in one line: **make the character the brand (direction A, mark A1), say it in
@@ -41,6 +42,7 @@ voice, and someone with legal training has looked at it.**
   studies (`marks/r3-*`).
 - `round4.py` and `text4.py` hold round four: the factotum (`i1`), the genie (`j1`), the visitor
   (`k1`) and the wing sketch (`marks/r4-messenger.svg`).
+- `round5.py` and `text5.py` hold round five: the two characters in four states (`marks/r5-*`).
 - The character's pictures on the page are the bubble's own approved test renders, embedded.
 - No font is added. The wordmark stays Inter Display Bold (SIL Open Font Licence 1.1), as
   `docs/brand/README.md` already records; the page itself uses the system font.

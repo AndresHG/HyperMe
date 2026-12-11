@@ -10,7 +10,7 @@ readers then went through it (a brand designer, a sceptic, a developer, a Spanis
 revised once from what they found, with their verdicts and one recommendation at the end.</p>
 <p class="lede"><b>Added on 11 December:</b> the owner asked for concepts and styles that do not start from what HyperMe already has. <a href="#round2">Round two</a> adds four: a hummingbird, a working dog, "the other you" and a radio. <a href="#round4">Round four</a> starts from stories instead of shapes: the factotum of the opera, the genie and a visitor from another planet.</p>
 <nav><a href="#today">Today</a><a href="#field">The field</a><a href="#overview">The marks</a>
-<a href="#dir-a">A · Meet Hyper</a><a href="#dir-b">B · Voice to done</a><a href="#dir-c">C · Keep and repair</a><a href="#round2">Round two: D hummingbird · E dog · F the other you · G radio</a><a href="#round3">Round three: H a living shape · pixel, ink, print</a><a href="#round4">Round four: I the factotum · J the genie · K the visitor</a>
+<a href="#dir-a">A · Meet Hyper</a><a href="#dir-b">B · Voice to done</a><a href="#dir-c">C · Keep and repair</a><a href="#round2">Round two: D hummingbird · E dog · F the other you · G radio</a><a href="#round3">Round three: H a living shape · pixel, ink, print</a><a href="#round4">Round four: I the factotum · J the genie · K the visitor</a><a href="#round5">Round five: the factotum and the genie as the character</a>
 <a href="#cut">Cut</a><a href="#names">The spoken name</a><a href="#critique">Critique</a><a href="#recommendation">Recommendation</a></nav>
 """
 
