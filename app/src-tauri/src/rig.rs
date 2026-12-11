@@ -171,9 +171,13 @@ pub fn check_folders(scenario: &Scenario, real: &[PathBuf]) -> Result<(), String
                 folder.display()
             ));
         };
+        // APFS ignores case, so `hyperme dev` is `HyperMe Dev` (review 2 of PR 932).
+        let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let mine_folded = folded(&mine);
         for theirs in real {
             let theirs = resolved(theirs).unwrap_or_else(|| theirs.clone());
-            if mine.starts_with(&theirs) || theirs.starts_with(&mine) {
+            let theirs_folded = folded(&theirs);
+            if mine_folded.starts_with(&theirs_folded) || theirs_folded.starts_with(&mine_folded) {
                 return Err(format!(
                     "{what} {} is, is inside or holds {}, a folder of a real HyperMe",
                     folder.display(),
@@ -648,6 +652,8 @@ mod tests {
             refused.push(folder.parent().unwrap().to_path_buf());
         }
         refused.push(home.0.clone());
+        // Another case of a real folder's name is the same folder on APFS.
+        refused.push(PathBuf::from(real[1].to_string_lossy().to_lowercase()));
         for bad in refused {
             for scenario in [
                 scenario_in(bad.clone(), own.join("logs")),

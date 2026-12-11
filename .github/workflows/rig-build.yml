@@ -29,6 +29,7 @@ on:
       - "scripts/rig-sealed.sh"
       - "scripts/test-rig-guards.sh"
       - "scripts/release-symbols.sh"
+      - "scripts/rig-ledger.sh"
       - "rig/probe/guard.sh"
       - ".github/workflows/rig-build.yml"
   push:
