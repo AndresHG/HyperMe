@@ -266,3 +266,90 @@ fn every_launching_script_requires_a_test_copy() {
         );
     }
 }
+
+/// Whether the command `line` copies an app bundle: `ditto`, or `cp` with a folder flag, naming a
+/// `.app` or a variable holding one (`$app`, `$bundle`, `$copy`).
+fn copies_a_bundle(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let copier = match words.first() {
+        Some(&"ditto") => !words.contains(&"-c"),
+        Some(&"cp") => words
+            .iter()
+            .skip(1)
+            .take_while(|w| w.starts_with('-'))
+            .any(|w| w.contains(['R', 'r', 'a'])),
+        _ => false,
+    };
+    let lower = line.to_lowercase();
+    copier
+        && (lower.contains(".app")
+            || ["$app", "${app", "$bundle", "${bundle", "$copy", "${copy"]
+                .iter()
+                .any(|v| lower.contains(v)))
+}
+
+/// The scripts that may copy a bundle without stripping its URL scheme, each for its reason:
+/// `release-macos.sh` copies the release into its own disk image, which is the release.
+const COPY_EXCEPTIONS: [&str; 1] = ["scripts/release-macos.sh"];
+
+/// Whether `text`, a script, copies a bundle and never strips its URL scheme (T-1 AC-8): the
+/// copying lines it has, when it calls `strip_url_scheme` nowhere.
+fn unstripped_copies(text: &str) -> Vec<&str> {
+    let copies: Vec<&str> = commands(text).filter(|l| copies_a_bundle(l)).collect();
+    if commands(text).any(|l| l.contains("strip_url_scheme ")) {
+        return Vec::new();
+    }
+    copies
+}
+
+/// T-1 AC-8, the rule: a script copying a bundle must call `strip_url_scheme` on it; a copy of a
+/// folder of logs, a zip of the release and a mention in a comment or message are not copies.
+#[test]
+fn the_copy_rule_tells_a_bundle_copy_from_others() {
+    for copy in [
+        r#"ditto "$release/HyperMe.app" "$work/HyperMe.app""#,
+        r#"cp -R "$app" "$work/""#,
+        r#"cp -a "${bundle}" "$tmp/x""#,
+        r#"cp -rp "$src" "$tmp/HyperMe Dev.app""#,
+    ] {
+        assert!(copies_a_bundle(copy), "{copy}");
+        assert_eq!(unstripped_copies(copy), [copy]);
+        let stripped = format!("{copy}\nstrip_url_scheme \"$work/HyperMe.app\"");
+        assert!(unstripped_copies(&stripped).is_empty(), "{stripped}");
+    }
+    for other in [
+        r#"cp -R "$HOME/Library/Logs/HyperMe Dev" "$ev/logs""#,
+        r#"ditto -c -k --keepParent "$app" "$stage/HyperMe.zip""#,
+        r#"cp "$binary" "$bundle/Contents/MacOS/hyperme""#,
+        r#"# ditto "$app" "$copy""#,
+        r#"echo "ditto $app $copy""#,
+    ] {
+        assert!(unstripped_copies(other).is_empty(), "{other}");
+    }
+}
+
+/// #835 line 1, T-1 AC-8: every script under `scripts/` and `rig/` that copies an app bundle
+/// strips its URL scheme with `strip_url_scheme`, but the named exceptions; `release-macos.sh`
+/// is found by the rule, so a rule that finds nothing cannot pass.
+#[test]
+fn every_script_that_copies_a_bundle_strips_its_url_scheme() {
+    let root = repository();
+    let mut scripts = Vec::new();
+    shell_scripts(&root.join("scripts"), &mut scripts);
+    shell_scripts(&root.join("rig"), &mut scripts);
+    let mut found = Vec::new();
+    for path in scripts {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let name = path.strip_prefix(&root).unwrap().display().to_string();
+        let copies = unstripped_copies(&text);
+        if copies.is_empty() {
+            continue;
+        }
+        assert!(
+            COPY_EXCEPTIONS.contains(&name.as_str()),
+            "{name} copies a bundle without strip_url_scheme: {copies:?}"
+        );
+        found.push(name);
+    }
+    assert_eq!(found, COPY_EXCEPTIONS);
+}

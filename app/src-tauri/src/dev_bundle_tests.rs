@@ -442,3 +442,189 @@ fn the_dev_bundle_is_an_app_of_its_own_and_the_normal_one_is_unchanged() {
         Kind::TestCopy
     );
 }
+
+/// Runs `command`, killed after `seconds`: `None` when it had not ended by then (it hung).
+fn ended_within(mut command: Command, seconds: u64) -> Option<Output> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while std::time::Instant::now() < deadline {
+        if child.try_wait().unwrap().is_some() {
+            return Some(child.wait_with_output().unwrap());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// #846, T-1 AC-9: a `--dest` under a folder the script cannot open (mode 000) is refused with
+/// exit 2 and a message naming it, at once, whether it only prints the plist or builds, as the
+/// dev app or from a given binary; nothing is created. Before, `cd` failed in `_split_once`, the
+/// nearest folder came back empty and the walk above it never ended.
+#[cfg(unix)]
+#[test]
+fn a_dest_under_a_folder_it_cannot_open_is_refused_without_hanging() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Scratch::new("locked");
+    let locked = home.0.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let dest = locked.join("sub");
+    let dest = dest.to_str().unwrap();
+    let cases: [&[&str]; 3] = [
+        &["--print-plist", "--dev", "--dest", dest],
+        &["--dev", "--binary", "/usr/bin/true", "--dest", dest],
+        &["--binary", "/usr/bin/true", "--dest", dest],
+    ];
+    for args in cases {
+        let mut command = Command::new("sh");
+        command
+            .arg(root().join("scripts/bundle-macos.sh"))
+            .args(args)
+            .env("HOME", &home.0)
+            .env("HYPERME_LOCAL_IDENTITY", "-");
+        let out = ended_within(command, 30);
+        let out = out.unwrap_or_else(|| panic!("{args:?}: still running after 30 s"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains("cannot open"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains(locked.to_str().unwrap()),
+            "{args:?}: {stderr}"
+        );
+        assert!(out.stdout.is_empty(), "{args:?}: printed a plist");
+    }
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let left: Vec<_> = std::fs::read_dir(&home.0).unwrap().flatten().collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(std::fs::read_dir(&locked).unwrap().count(), 0);
+}
+
+/// The text of the shell function `name` in the bundle script, from its first line to its `}`.
+fn shell_function(name: &str) -> String {
+    let script = std::fs::read_to_string(root().join("scripts/bundle-macos.sh")).unwrap();
+    let start = script
+        .find(&format!("\n{name}() "))
+        .unwrap_or_else(|| panic!("{name}"));
+    let body = &script[start + 1..];
+    let end = if body.lines().next().unwrap().trim_end().ends_with('}') {
+        body.find('\n').unwrap()
+    } else {
+        body.find("\n}\n").unwrap() + 2
+    };
+    body[..end].to_owned()
+}
+
+/// #846, T-1 AC-10: the walk over the folders above one stops on `.` and on an empty path, where
+/// `dirname` stops moving, and on the root; it still finds a folder above.
+#[test]
+fn the_walk_over_parent_folders_stops_on_dot_and_empty() {
+    let functions = format!(
+        "{}\n{}\n",
+        shell_function("folder_id"),
+        shell_function("above_is")
+    );
+    for (start, want, expected) in [
+        (".", "nothing", 1),
+        ("", "nothing", 1),
+        ("relative/sub", "nothing", 1),
+        ("/", "nothing", 1),
+        ("/usr/bin", "$(folder_id /)", 0),
+    ] {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(format!(
+            "{functions}\nabove_is \"{start}\" \"{want}\"\nexit $?"
+        ));
+        let out =
+            ended_within(command, 10).unwrap_or_else(|| panic!("above_is {start:?} never ended"));
+        assert_eq!(out.status.code(), Some(expected), "{start:?}: {out:?}");
+    }
+}
+
+/// Whether the bundle `app`'s Info.plist has the key `key`, by `plutil`.
+#[cfg(target_os = "macos")]
+fn plist_has(app: &Path, key: &str) -> bool {
+    Command::new("plutil")
+        .args(["-extract", key, "raw", "-o", "-"])
+        .arg(app.join("Contents/Info.plist"))
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// #835 line 1, T-1 AC-8: a test copy of a release bundle (made with `ditto`, as a script would)
+/// declares `hyperme://`; `strip_url_scheme` (`scripts/signing.sh`) removes the declaration and
+/// signs the copy again under the same identifier, so the copy verifies and Launch Services is
+/// never told the copy opens `hyperme://`. The release it was copied from is untouched.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_copy_of_a_release_bundle_loses_its_url_scheme_and_still_verifies() {
+    use crate::install::INSTALLED_IDENTIFIER;
+    let home = Scratch::new("strip");
+    let release_dir = home.0.join("release");
+    let out = script(
+        &home.0,
+        &[
+            "--register-scheme",
+            "--binary",
+            "/usr/bin/true",
+            "--dest",
+            release_dir.to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let release = release_dir.join("HyperMe.app");
+    assert!(plist_has(&release, "CFBundleURLTypes"));
+    let copy = home.0.join("copy/HyperMe.app");
+    let status = Command::new("ditto")
+        .arg(&release)
+        .arg(&copy)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(plist_has(&copy, "CFBundleURLTypes"), "the copy kept it");
+
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(". scripts/signing.sh && strip_url_scheme \"$1\"")
+        .arg("strip")
+        .arg(&copy)
+        .current_dir(root())
+        .env("HOME", &home.0)
+        .env("HYPERME_LOCAL_IDENTITY", "-")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!plist_has(&copy, "CFBundleURLTypes"));
+    assert!(plist_has(&copy, "CFBundleIdentifier"));
+    assert_eq!(signed_identifier(&copy), INSTALLED_IDENTIFIER);
+    let verify = Command::new("codesign")
+        .args(["--verify", "--strict"])
+        .arg(&copy)
+        .output()
+        .unwrap();
+    assert!(verify.status.success(), "{verify:?}");
+    assert!(
+        plist_has(&release, "CFBundleURLTypes"),
+        "the release changed"
+    );
+
+    // Not a bundle: refused, nothing signed.
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(". scripts/signing.sh && strip_url_scheme \"$1\"")
+        .arg("strip")
+        .arg(home.0.join("copy"))
+        .current_dir(root())
+        .env("HYPERME_LOCAL_IDENTITY", "-")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}

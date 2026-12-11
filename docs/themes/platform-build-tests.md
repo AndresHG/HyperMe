@@ -276,6 +276,17 @@ its place reads the installed app's provider keys, read-only
 `measure-commands.sh` read and write `~/Library/Logs/HyperMe`, since they measure the installed
 app; and an installed app under a path containing `/target/` is judged a test copy, so it now also
 listens to no key.
+A copy of a release bundle (`ditto`, `cp -R`) keeps the release's `hyperme://` declaration, and
+its first launch registers it with Launch Services, which may then send his links to the copy
+([#835](https://github.com/AndresHG/hyperme/issues/835)). So a script that copies a bundle for a
+test runs `strip_url_scheme` (`scripts/signing.sh`) on the copy before its first launch: it
+removes `CFBundleURLTypes` and signs the copy again; `launch_scripts_tests.rs` holds every script
+under `scripts/` and `rig/` to it, `release-macos.sh` (the release itself) the one exception.
+`bundle-macos.sh` refuses a `--dest` under a folder it cannot open with exit 2, and its walk over
+parent folders stops on `.` and an empty path ([#846](https://github.com/AndresHG/hyperme/issues/846)).
+The platform crate's `ListenPermit::check` and `HotkeyListener::start` stay public, as Rust has
+no visibility for one other crate; a test holds the workspace so that only `global_keys.rs`, the
+platform's hotkey module, its test and its hand-run probe call them.
 A `hyperme://` link from outside (`RunEvent::Opened`) that reaches a test copy is dropped
 (`connectors::PendingLinks`); the app's own links (a Setup row, an expired account's alert) still
 open. A test copy of a fresh build reads his provider keys,

@@ -96,3 +96,23 @@ sign_test_binary() {
     echo "No Team ID identity: a keychain dialog will appear; the owner must answer it." >&2
   fi
 }
+
+# A test copy declares no URL scheme (#835, T-1 AC-8). A copy of a release bundle (ditto, cp -R)
+# keeps the release's CFBundleURLTypes, and launching it registers the copy with Launch Services,
+# which may then send the owner's hyperme:// links (a sign-in coming back, a notification) to it.
+# Every script that copies a release bundle for a test runs this on the copy before its first
+# launch: it removes CFBundleURLTypes from the copy's Info.plist and signs the copy again under its
+# own identifier with the local identity (ad hoc without one), as editing the plist breaks the
+# signature. Nothing else in the bundle changes.
+strip_url_scheme() {
+  _strip_plist="$1/Contents/Info.plist"
+  if [ ! -f "$_strip_plist" ]; then
+    echo "strip_url_scheme: $1 is not an app bundle (no Contents/Info.plist)" >&2
+    return 2
+  fi
+  plutil -remove CFBundleURLTypes "$_strip_plist" 2>/dev/null || true
+  _strip_id=$(plutil -extract CFBundleIdentifier raw -o - "$_strip_plist")
+  _strip_identity=$(local_signing_identity)
+  codesign --force --sign "${_strip_identity:--}" --identifier "$_strip_id" "$1"
+  codesign --verify --strict "$1"
+}
