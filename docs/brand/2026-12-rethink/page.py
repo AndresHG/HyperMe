@@ -139,6 +139,7 @@ __FIELD__
 <div class="overview">{overview}</div>
 {directions}
 {round2}
+{round3}
 <h2 id="cut">Cut after the critique</h2>
 <p class="sub">Drawn in the first round and dropped. Kept here so that nobody draws them again.</p>
 <table class="cut">{cut}</table>

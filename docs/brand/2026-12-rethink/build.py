@@ -12,6 +12,7 @@ import sys
 import marks as M
 import page as P
 import round2 as R
+import round3 as R3
 import text2 as T
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -87,6 +88,17 @@ def symbols():
     for sym, _label, icon in R.LADDER:
         if sym != "e1":
             out.append(f'<symbol id="i0-{sym}" viewBox="100 100 824 824">{icon()}</symbol>')
+    mask, body = R3.spark_template()
+    out += [f'<symbol id="t-s1" viewBox="0 0 16 16">{mask}{body}</symbol>', f'<symbol id="t16-s1" viewBox="0 0 16 16">{body}</symbol>']
+    for pose, _label in R3.POSES:
+        out.append(f'<symbol id="i0-s1-{pose}" viewBox="100 100 824 824">'
+                   + R3.spark_icon(pose).replace("s-tile", "s-tile-" + pose).replace("s-body", "s-body-" + pose) + '</symbol>')
+    for key, _label in R3.SUBJECTS:
+        out.append(f'<symbol id="t16-px-{key}" viewBox="0 0 16 16">{R3.pixel_template(key)[1]}</symbol>')
+        for style, _sl, icon in R3.STYLES:
+            if key not in R3.KEPT[style]:
+                continue
+            out.append(f'<symbol id="i0-{style}-{key}" viewBox="100 100 824 824">{icon(key)}</symbol>')
     return "".join(out)
 
 
@@ -173,6 +185,22 @@ def round2():
             + T.R2_LADDER + f'<div class="sizes ladder">{ladder}</div>' + T.R2_AFTER + T.R2_CRITIQUE)
 
 
+def round3():
+    poses = "".join(f'<figure>{use("i0-s1-" + p, 150)}<figcaption>{label}</figcaption></figure>' for p, label in R3.POSES)
+    spark = (f'<article class="mark" id="s1"><p class="idea">Style: flat, orange and coral on plum.</p>'
+             f'<div class="row">{menubar("s1", False)}{menubar("s1", True)}</div><div class="sizes ladder">{poses}'
+             f'<figure class="tpl light">{use("t16-s1", 16)}{use("t-s1", 32)}{use("t-s1", 64)}<figcaption>template 16, 32, 64</figcaption></figure>'
+             f'<figure class="tpl dark">{use("t16-s1", 16)}{use("t-s1", 32)}{use("t-s1", 64)}<figcaption>template 16, 32, 64</figcaption></figure>'
+             f'<figure class="with">{use("i0-s1-rest", 96)}{hyper_img("hyper-rest-96-light.png")}<figcaption>beside today\'s character</figcaption></figure></div>')
+    rows = ""
+    for style, sl, _icon in R3.STYLES:
+        cells = "".join(f'<figure>{use(f"i0-{style}-{k}", 150)}{use(f"i0-{style}-{k}", 32)}<figcaption>{label}</figcaption></figure>' for k, label in R3.SUBJECTS if k in R3.KEPT[style])
+        rows += f'<h4>{sl}</h4><div class="sizes ladder">{cells}</div>'
+    bars = "".join(f'<div class="row">{menubar("px-" + k, False)}{menubar("px-" + k, True)}</div>' for k, _l in R3.SUBJECTS)
+    return (T.R3_INTRO + spark + T.R3_SPARK_NOTES + T.R3_STYLES + rows
+            + '<h4>The pixel drawings in the menu bar, at their own size</h4>' + bars + T.R3_AFTER + T.R3_CRITIQUE)
+
+
 def write_mark_files():
     out = HERE / "marks"
     out.mkdir(exist_ok=True)
@@ -183,6 +211,14 @@ def write_mark_files():
             f'<!-- {name}. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
         (out / f"{mark_id}-icon.svg").write_text(
             f'<!-- {name}: {style}. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + icon() + '</svg>\n')
+    mask, body = R3.spark_template()
+    (out / "s1-menubar.svg").write_text('<!-- H, the spark. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
+    (out / "s1-icon.svg").write_text('<!-- H, the spark, resting. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + R3.spark_icon() + '</svg>\n')
+    for key, label in R3.SUBJECTS:
+        for style, sl, icon in R3.STYLES:
+            if key not in R3.KEPT[style]:
+                continue
+            (out / f"r3-{style}-{key}.svg").write_text(f'<!-- {label}, {sl.lower()}. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + icon(key) + '</svg>\n')
     for mark_id, name, idea, template, glyph in M.MARKS:
         mask, body = template_inner(mark_id, *template())
         small = M.SMALL.get(mark_id)
@@ -207,7 +243,7 @@ def main():
            f'{hyper_img("hyper-working-96-light.png", alt="Hyper working")}{hyper_img("hyper-waiting-done-96-dark.png", alt="Hyper with a done mark")}'
            f'<figcaption>the character today: at rest, listening, working, something done (the bubble\'s own test renders)</figcaption></figure></div>')
     html = P.PAGE.format(
-        css=P.CSS, symbols=symbols(), now=now, round2=round2(),
+        css=P.CSS, symbols=symbols(), now=now, round2=round2(), round3=round3(),
         directions="".join(direction(d) for d in P.DIRECTIONS),
         overview="".join(
             f'<a href="#{i}" title="{n}">{use("i0-" + i, 72)}<span>{n}</span></a>' for i, n, *_ in M.MARKS if i not in M.CUT),

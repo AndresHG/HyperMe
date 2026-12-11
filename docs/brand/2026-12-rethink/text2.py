@@ -181,3 +181,65 @@ NAME_NOTES = {
 for _c in CONCEPTS:
     for _k, _v in NAME_NOTES.items():
         _c["name"] = _c["name"].replace(_k, _v)
+
+
+R3_INTRO = """
+<h2 id="round3">Round three: wilder styles</h2>
+<p class="lede">The designer who read round two said its styles were narrower than they looked, because everything
+was clean vector drawing. The owner asked on 11 December 2026 for a third round. It does two things: it adds one
+more concept, <b>a living shape that is no animal and no robot</b>, and it tries three hand-made styles on the
+subjects so far: <b>pixel art</b>, <b>ink</b> and <b>two-colour print</b>. Two fresh readers then went through it;
+this is the version revised once from what they found.</p>
+<p class="sub">Still vector code, written to look hand-made. Real clay or 3D, and anything painted, is not here:
+that is an illustrator's work. Nothing is shown moving, though the companion is an animation. Studies, not final
+art; none is in the product.</p>
+<section class="direction" id="dir-h"><h2><span class="tag">H</span> A living shape</h2>
+<p class="lede">Not a bird, not a dog, not a robot: a small warm thing that is alive. It leans the way it is going,
+stands tall when it listens and stretches flat when it is fast. The idea is the acting, not the shape, and the
+acting only truly exists in motion.</p>
+<div class="pitch"><div><h5>English</h5><p class="line">Say it. Done.</p><p>HyperMe is a small open-source voice
+copilot for the Mac. Something small and alive sits at the edge of your screen; hold a key and talk, and it is off:
+the text written, the ticket filed, the reply drafted for you to confirm.</p></div>
+<div lang="es"><h5>Español</h5><p class="line">Dilo. Ya está.</p><p>HyperMe es un pequeño copiloto de voz de código
+abierto para el Mac. Algo pequeño y vivo espera en el borde de la pantalla; mantén pulsada una tecla, habla, y sale
+disparado: el texto escrito, el ticket creado, la respuesta preparada para que la confirmes.</p></div></div>
+"""
+
+R3_SPARK_NOTES = """
+<dl><dt>Says</dt><dd>Alive, warm, quick. Redrawn after the critique: flat instead of glossy, a tip that flicks to
+one side, and its own taller shape when listening.</dd>
+<dt>Could be mistaken for</dt><dd>A video-game slime; a flame, which is a dating app's sign; a drop of water or oil;
+an onion or a sweet; a "blob" mascot like many others. Both readers called the shape generic: a drop with two eyes
+has nothing of its own. Not checked against other products' logos.</dd>
+<dt>At 16 px</dt><dd>The shape holds; the character may not. The eyes were enlarged after the sceptic saw a plain
+drop, and nobody fresh has read the result.</dd>
+<dt>The name</dt><dd>The program stays HyperMe and the shape is Hyper. It was first called "the spark" and that word
+was dropped: it is a well-known Mac mail app and close to the sparkle every AI product uses.</dd></dl></section>
+"""
+
+R3_STYLES = """
+<h3>Three hand-made styles</h3>
+<p><b>Pixel art</b> is drawn on sixteen by sixteen squares, which is the menu-bar icon itself: the small size is
+the original and the large one is the copy. Both readers called it the only real direction of the three, and the
+pixel hummingbird the best picture of the round. <b>Ink</b> and <b>two-colour print</b> were tried on all three
+subjects and survive only for the hummingbird, and only for pictures (the site, the README, stickers), never as the
+icon: on the robot, ink read as a bearded head and print as a pig's snout.</p>
+"""
+
+R3_AFTER = """
+<div class="box"><b>What two fresh readers said.</b> Reports, unedited:
+<a href="critiques/round3-brand-designer.md">critiques/round3-brand-designer.md</a> and
+<a href="critiques/round3-sceptic.md">round3-sceptic.md</a>. The designer: take pixel art forward, with the
+hummingbird as the subject; rework the living shape or give its three states to the bird; drop ink; keep print for
+illustrations. The sceptic: keep the pixel hummingbird; fix the living shape first; ink for illustration only;
+kill print. Both said plainly that two of the three "hand-made" styles were textures laid over the same drawings,
+and that nothing at 16 px has been recognised by a person yet.</div>
+<div class="box rec"><b>Where three rounds leave it.</b> The hummingbird has now come out ahead twice with readers
+who never saw each other's reports: as the concept two of three kept in round two, and as the best picture of round
+three. Today's character, Hyper, is still the recommendation of round one and the thing the owner likes. So the
+question for real people is narrower than it was: <b>Hyper (A1), the flat hummingbird (D) and the pixel hummingbird</b>,
+shown with no explanation and the question "what is this, and would you keep it on your screen?". Everything else
+on this page is a record of what was tried.</div>
+"""
+
+R3_CRITIQUE = ""
