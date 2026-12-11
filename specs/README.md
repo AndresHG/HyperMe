@@ -88,6 +88,21 @@ cannot tell a caught failure from a success. A page test that only compares imag
 nothing in CI's Linux run, which passes `--ignore-snapshots` (#764), and a report written while
 updating images (`npm run update`) is not read.
 
+## Steps files of a hands-on pass
+
+A version's hands-on steps (for 0.3.1, `docs/results/0-3-1-hands-on-steps.md`) are tables whose
+header starts with `| # |`; every row is a step, its first cell its id (`M-1`), and it holds
+exactly one tag: `[run: <test name>]` (a test, e2e or live check proves it; the ledger's verdict
+for the same commit; `[run: job <step>]` for a CI job step), `[mac: <id>]` (run on the dev app
+by the session that drives the desktop tools), `[m: <script>]` (a script run unattended on the
+maintainer's Mac, spec 671's M) or `[person: P<n>]` (spec 671 section 6's closed list; M is never
+a reason). Under `## Runner blocks`, each `[mac]` step has a block, `### <id>` and `key: value`
+lines: the exact words to `expect:`, what to `do:`, `needs:`, `paid:`, `private:` and `check:`
+lines that count rows in the dev app's own stores, read-only. `sh scripts/hands-on.sh plan
+<file>` refuses a file that breaks any of this; the script's header and
+`.claude/agents/hands-on.md` give the rest. Only `[person]` steps may stand without a green
+result.
+
 ## Rules
 
 - Before a spec is marked `approved`, its design gets an architect pass and a critic pass, each
