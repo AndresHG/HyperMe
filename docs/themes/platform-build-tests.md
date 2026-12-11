@@ -142,8 +142,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `lint`, `macos`) and the app start's verdict (`app-start`, one case per check). Each folder's
   `commit` file names the merge commit the job tested, then the pull request's head; a report is
   read for either, and a page report naming the merge commit only when its folder names the head.
-  `sh scripts/rig-ledger.sh --from-ci <head> specs/<n>-<slug>` downloads the newest finished CI
-  run's reports of that commit into `target/rig-reports-ci/<sha>/` (emptied first) and judges
+  `sh scripts/rig-ledger.sh --from-ci <head> specs/<n>-<slug>` downloads the newest finished run of this repository's own
+  CI (not a fork's run of the same commit, nor another workflow) and its reports of that commit into `target/rig-reports-ci/<sha>/` (emptied first) and judges
   them with the same rules; `--steps … --from-ci <build>` does the same for the owner's list.
   A page report counts an image comparison only when it says it compared images
   (`config.metadata.snapshots: compared`, written by the page config): the Linux job passes
@@ -210,10 +210,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   read (`scripts/ci-build-reads.sh`) and fail on any file the rule treats as documentation, so a
   macro, attribute or Cargo setting the text search misses is still caught when the code that
   adds it is built. It runs as each Rust job's last step, so every compile of the job is seen,
-  and fails if it resolves nothing. The shape list is the fast path; the guarantee is the
-  backstop and the text guard together: on a Mac, a wrongly cased path (`DOCS/x.md`) in code
-  only the Mac compiles passes the backstop, and only the text guard, run on Linux, refuses it
-  ([#816](https://github.com/AndresHG/hyperme/issues/816)). A file counts as documentation if it is, as written or where a link leads. Known
+  and fails if it resolves nothing. The shape list is the fast path; the backstop maps each
+  path read to the letter case git tracks before it looks, so on a Mac, whose file system ignores
+  case, a wrongly cased path (`DOCS/x.md`) in code only the Mac compiles fails the build too; its
+  cases run in the Mac job ([#816](https://github.com/AndresHG/hyperme/issues/816), T-2 AC-8). A file counts as documentation if it is, as written or where a link leads. Known
   limits: code no CI job compiles (another platform, a feature not built), doc tests (rustdoc
   writes no list), and what a build script, a proc macro or a test reads while it runs (a build
   script that reads a document without `rerun-if-changed` is seen nowhere); none of these reads
@@ -414,8 +414,16 @@ WebKit's libraries; no test had run. The fix runs the page tests in Playwright's
 186 Mac jobs waited 10 to 58 minutes and were cancelled with no step run ("The job was not
 acquired by Runner of type hosted even after multiple attempts"), while GitHub's status page
 showed no incident; it was their capacity, not our limit of five Mac jobs at once. On such a
-day push once, rerun only the failed jobs (`gh run rerun <id> --failed`), one pull request at
-a time. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
+day push once, one pull request at a time. `rerun-cancelled.yml` (T-2 AC-7) re-runs such a job
+once by itself, when CI finishes: only a Mac job cancelled with no runner and no step, only in
+the run's first attempt, only in the newest CI run of its branch, and never beside another
+failure (the CI gate aside, which fails on it). A second cancel fails that workflow with the
+job named, and the CI run stays red. It holds `actions: write` and no secret, and runs only the
+default branch's script. Two limits: a run someone cancelled by hand while its Mac jobs still
+waited looks the same and is re-run (Mac minutes only, never a green); and whether GitHub starts
+it again when the re-run, made with the workflow's own token, finishes is not known until the
+first real case, so a second cancel may show only as CI's red gate. Try it on a recorded run with its script and a `gh` that only prints
+`run rerun`: `GH=<that gh> REPO=AndresHG/HyperMe sh scripts/ci-rerun-cancelled.sh <run id>`. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
 labels do not, is observed from the queued jobs on 8 December 2026, not checked against
 GitHub's documentation; the Intel labels test another architecture than the one we ship.
 
@@ -452,6 +460,28 @@ fixtures the seeder puts there (`examples/test_account.rs`, T-3 PR 1, #856; the 
 `tests/fake_oauth` and `tests/fake_google`, which fails a test on any send, permanent delete or
 unknown route. The hand-run tools in `examples/` share one Keychain helper,
 `examples/support/keychain.rs`, each under a service of its own.
+The connector check (`test_account -- check`, T-3 PR 2, #884) is hand-run for now: a nightly
+that holds a test-account token in GitHub waits for the owner (#881), and its workflow belongs
+to the workflow thread. `tests/fake_shapes.rs` holds the fake MCP answers of
+`tests/fake_mcp/google.rs` to the committed live shapes on every pull request, so a test cannot
+lean on a key Google no longer sends.
+
+**A hands-on pass is recorded, not remembered** (test-system plan T-4, issue 857). The
+version's steps file tags every step (`[run]`, `[mac]`, `[m]`, `[person: P<n>]`;
+[specs/README.md](../../specs/README.md)); the coordinator's own session drives "HyperMe Dev"
+and records every verdict with `scripts/hands-on.sh`, following `.claude/agents/hands-on.md`.
+The script starts and stops only the pid it recorded, refuses any bundle but
+`org.hyperme.HyperMe.dev` and any dirty build, refuses the dictation keys while the installed
+app runs, and refuses paid steps without the owner's yes for the estimate. Its `report`
+refuses a run of another app, commit, bundle or steps file, and a step with no record, no
+screenshot (a private page: no passing check) or a failed precondition is "not run". Its
+`reset` deletes a fixed list under `HyperMe Dev` only. Screenshots stay in the run folder on
+the Mac; records hold ids, verdicts, reason codes, counts and paths only, and the table names
+no path typed by hand. After an interrupt, nothing reads as evidence until `start --resume`,
+and the interrupted step passes only on states and screenshots taken after it. Store reads
+follow PR 840's rule (immutable with no `-wal`, the `-shm` read-only while the app runs, a
+`-wal` without its `-shm` refused). A control the desktop tools cannot work (the native
+dropdowns of a connector's tools, issue 870) is "not run (cannot-drive)", never failed.
 
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
@@ -479,6 +509,14 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default
   the 1.0 s / 1.5 s line, red until met. Key-down per kind of input waits on spec 671 slice 2b
   (AC-18), which puts the kind on the trace ([#860](https://github.com/AndresHG/hyperme/issues/860)).
+- `scripts/test-hands-on.sh` is not yet run by CI: `ci.yml` has one writer in the test-system
+  version (T-2), asked to add `shellcheck scripts/hands-on.sh scripts/test-hands-on.sh` and
+  `sh scripts/test-hands-on.sh` beside the ledger's step. What only the real Mac shows (the
+  `ps` listing, `open --env`, the window list by pid, `screencapture -l`) is unproved until
+  the first pass (T-4 AC-8). A run folder is not deleted after 30 days by anything yet.
+- A Chat question asked on the dev app before its first mail sync answered that it had no
+  access to mail, with the account connected (first pass, 10 December 2026): a product
+  question, not designed around.
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).

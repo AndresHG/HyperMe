@@ -1,0 +1,18 @@
+{
+  "events?": [
+    {
+      "id": "string",
+      "summary?": "string",
+      "start": {"dateTime?": "string", "date?": "string", "timeZone?": "string"},
+      "end": {"dateTime?": "string", "date?": "string", "timeZone?": "string"},
+      "conferenceUrl?": "string",
+      "htmlLink?": "string",
+      "status?": "string",
+      "organizer?": {"email?": "string", "displayName?": "string", "self?": "boolean"},
+      "attendees?": [
+        {"email?": "string", "displayName?": "string", "resource?": "boolean"}
+      ]
+    }
+  ],
+  "nextPageToken?": "string"
+}

@@ -24,7 +24,7 @@ root=$(cd "$here/.." && pwd -P)
 target=$(cd "$target" && pwd -P)
 
 reads=$(mktemp)
-trap 'rm -f "$reads" "$reads.bad" "$reads.all" "$reads.real" "$reads.index"' EXIT
+trap 'rm -f "$reads" "$reads.bad" "$reads.all" "$reads.real" "$reads.index" "$reads.rel" "$reads.tracked" "$reads.cased"' EXIT
 
 # Every dependency of every rule, one a line: drop the rule's target, undo `\ ` escapes.
 # shellcheck disable=SC2016  # the dollar signs are Perl's
@@ -77,20 +77,33 @@ perl -0 -ne 'chomp; print "$1\n" if /^120000 \S+ \d+\t(.*)$/s' "$reads.index" |
     fi
   done > "$reads.bad"
 
-while IFS= read -r path; do
-  case "$path" in
-    "$target"/*) continue ;;
-    "$root"/*) relative=${path#"$root"/} ;;
-    *) continue ;;
-  esac
+# Each repository path in the letter case git keeps (issue 816): on a Mac's case-insensitive disk
+# rustc and realpath keep the case as written, so `DOCS/x.md` would pass for code although it is
+# docs/x.md. A path git does not track keeps its own case. On the Mac the repository's own folder
+# may be written in another case too, so its prefix is compared without case there.
+fold=0
+[ "$(uname -s)" != Darwin ] || fold=1
+# under <file>: the paths under the repository's folder (`all`: also those under the target).
+under() {
+  awk -v root="$root/" -v target="$target/" -v fold="$fold" -v all="${2:-}" '
+    function low(s) { return fold ? tolower(s) : s }
+    index(low($0), low(target)) == 1 && all == "" { next }
+    index(low($0), low(root)) == 1 { print substr($0, length(root) + 1) }' "$1"
+}
+under "$reads.real" > "$reads.rel"
+# shellcheck disable=SC2016  # the dollar signs are Perl's
+perl -0 -ne 'chomp; print "$1\n" if /^\d+ \S+ \d+\t(.*)$/s' "$reads.index" > "$reads.tracked"
+awk 'NR == FNR { k = tolower($0); if (!(k in kept)) kept[k] = $0; next }
+  { k = tolower($0); print ((k in kept) ? kept[k] : $0) }' "$reads.tracked" "$reads.rel" > "$reads.cased"
+while IFS= read -r relative; do
   if [ "$(printf '%s\n' "$relative" | sh "$here/ci-docs-only.sh")" != true ]; then
     echo "ci-build-reads: the build read $relative, which scripts/ci-docs-only.sh treats as documentation" >&2
     echo bad
   fi
-done < "$reads.real" >> "$reads.bad"
+done < "$reads.cased" >> "$reads.bad"
 bad=0
 [ ! -s "$reads.bad" ] || bad=1
-seen=$(grep -c "^$root/" "$reads.real" || true)
+seen=$(under "$reads.real" all | wc -l | tr -d ' ')
 echo "ci-build-reads: $seen files of the repository read by the build, $rules dependencies listed"
 if [ "$seen" -eq 0 ]; then
   echo "ci-build-reads: the build read no file of the repository; the check saw nothing" >&2

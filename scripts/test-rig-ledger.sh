@@ -811,26 +811,31 @@ expect "T-2 AC-1 a merge commit's page report needs its folder to name the head"
 
 # T-2 AC-2: --from-ci, with a stand-in for gh and the set above as the run's artifacts.
 cp -R "$CI" "$work/artifacts"
+# It answers only the exact calls the ledger should make, with the repository named in each; any
+# other call fails and is logged (the verifier of PR 875: a stand-in that ignored its arguments
+# let a call without the workflow pass).
 cat > "$work/gh-ci" << EOF
 #!/bin/sh
 echo "\$*" >> "$work/gh-ci.log"
-case "\$1 \$2" in
-  "run list") cat << 'JSON'
-[{"databaseId": 900, "status": "completed", "conclusion": "failure", "createdAt": "2026-12-10T09:00:00Z", "event": "pull_request", "attempt": 1},
- {"databaseId": 901, "status": "completed", "conclusion": "success", "createdAt": "2026-12-10T10:00:00Z", "event": "pull_request", "attempt": 2},
- {"databaseId": 902, "status": "in_progress", "conclusion": "", "createdAt": "2026-12-10T11:00:00Z", "event": "pull_request", "attempt": 1}]
+runs="repos/owner/name/actions/workflows/ci.yml/runs?head_sha=$H&per_page=100"
+case "\$*" in
+  "repo view --json nameWithOwner -q .nameWithOwner") echo owner/name ;;
+  "api \$runs") cat << 'JSON'
+{"workflow_runs": [
+ {"id": 900, "status": "completed", "conclusion": "failure", "created_at": "2026-12-10T09:00:00Z", "event": "pull_request", "run_attempt": 1, "path": ".github/workflows/ci.yml", "head_repository": {"full_name": "owner/name"}},
+ {"id": 901, "status": "completed", "conclusion": "success", "created_at": "2026-12-10T10:00:00Z", "event": "pull_request", "run_attempt": 2, "path": ".github/workflows/ci.yml", "head_repository": {"full_name": "Owner/Name"}},
+ {"id": 902, "status": "in_progress", "conclusion": null, "created_at": "2026-12-10T11:00:00Z", "event": "pull_request", "run_attempt": 1, "path": ".github/workflows/ci.yml", "head_repository": {"full_name": "owner/name"}},
+ {"id": 903, "status": "completed", "conclusion": "success", "created_at": "2026-12-10T12:00:00Z", "event": "pull_request", "run_attempt": 1, "path": ".github/workflows/ci.yml", "head_repository": {"full_name": "someone/fork"}},
+ {"id": 904, "status": "completed", "conclusion": "success", "created_at": "2026-12-10T13:00:00Z", "event": "pull_request", "run_attempt": 1, "path": ".github/workflows/other.yml", "head_repository": {"full_name": "owner/name"}}]}
 JSON
   ;;
-  "api --paginate")
-    case "\$3" in
-      */runs/901/artifacts) printf '%s\n' '{"name":"rig-reports-macos","expired":false}' '{"name":"rig-reports-linux","expired":false}' '{"name":"rig-reports-pages","expired":false}' '{"name":"rig-reports-swift-macos","expired":true}' '{"name":"tested-tree-abc","expired":false}' '{"name":"rig-reports-../x","expired":false}' ;;
-      *) exit 1 ;;
-    esac ;;
-  "run download")
-    [ "\$3" = 901 ] || exit 1
-    name=\$5; dir=\$7
+  "api repos/owner/name/actions/workflows/ci.yml/runs?head_sha="*"&per_page=100") echo '{"workflow_runs": []}' ;;
+  "api --paginate repos/owner/name/actions/runs/901/artifacts --jq .artifacts[] | {name, expired}")
+    printf '%s\n' '{"name":"rig-reports-macos","expired":false}' '{"name":"rig-reports-linux","expired":false}' '{"name":"rig-reports-pages","expired":false}' '{"name":"rig-reports-swift-macos","expired":true}' '{"name":"tested-tree-abc","expired":false}' '{"name":"rig-reports-../x","expired":false}' ;;
+  "run download 901 --repo owner/name --name "*" --dir "*)
+    name=\$7; dir=\$9
     mkdir -p "\$dir" && cp -R "$work/artifacts/\${name#rig-reports-}/." "\$dir/" ;;
-  *) exit 1 ;;
+  *) echo "UNEXPECTED \$*" >> "$work/gh-ci.log"; exit 1 ;;
 esac
 EOF
 chmod +x "$work/gh-ci"
@@ -852,18 +857,69 @@ has "T-2 AC-2 a newer run not finished is noted" "$work/from-ci.out" "a newer CI
 has "T-2 AC-2 an expired artifact is named" "$work/from-ci.out" "artifact 'rig-reports-swift-macos' has expired"
 has "T-2 AC-2 a runner name that climbs is refused" "$work/from-ci.out" "artifact 'rig-reports-../x' not read"
 lacks "T-2 AC-2 an older run is never downloaded" "$work/gh-ci.log" "run download 900"
+lacks "T-2 AC-2 a fork's run of the same commit is never read" "$work/gh-ci.log" "runs/903"
+lacks "T-2 AC-2 another workflow's run is never read" "$work/gh-ci.log" "runs/904"
+lacks "T-2 AC-2 every call to GitHub is one the ledger means to make" "$work/gh-ci.log" "UNEXPECTED"
 has "T-2 AC-2 a merge commit that cannot be fetched is said so" "$work/from-ci.out" "the merge commit $(printf '%.7s' "$M") could not be fetched"
 lacks "T-2 AC-2 another kind of artifact is never downloaded" "$work/gh-ci.log" "tested-tree"
 if [ "$status" -eq 1 ]; then ok "T-2 AC-2 exits 1 when a line is not passed"; else not_ok "T-2 AC-2 exits 1 when a line is not passed"; echo "#   exit $status"; fi
 status=0
-RIG_LEDGER_GH="$work/gh" sh "$ledger" --root "$work/repo" --from-ci "$D" --no-github "$work/repo/specs/2-ci" > "$work/from-ci-none.out" 2>&1 || status=$?
+RIG_LEDGER_GH="$work/gh-ci" sh "$ledger" --root "$work/repo" --from-ci "$D" --no-github "$work/repo/specs/2-ci" > "$work/from-ci-none.out" 2>&1 || status=$?
 if [ "$status" -eq 1 ] && grep -q "no finished CI run" "$work/from-ci-none.out"; then ok "T-2 AC-2 a commit with no finished run is said so"; else not_ok "T-2 AC-2 a commit with no finished run is said so"; sed 's/^/#   /' "$work/from-ci-none.out"; fi
 status=0
 RIG_LEDGER_GH=false sh "$ledger" --root "$work/repo" --from-ci "$H" "$work/repo/specs/2-ci" > "$work/from-ci-down.out" 2>&1 || status=$?
 if [ "$status" -eq 1 ] && grep -q "could not ask GitHub" "$work/from-ci-down.out"; then ok "T-2 AC-2 GitHub out of reach is said so"; else not_ok "T-2 AC-2 GitHub out of reach is said so"; sed 's/^/#   /' "$work/from-ci-down.out"; fi
+# GitHub naming no plain owner/name for the checkout: nothing is asked with it (the verifier of
+# PR 876, L6).
+cat > "$work/gh-bad" << EOF
+#!/bin/sh
+echo "\$*" >> "$work/gh-bad.log"
+[ "\$1 \$2" = "repo view" ] && echo "not a/repo name" && exit 0
+exit 1
+EOF
+chmod +x "$work/gh-bad"
+status=0
+RIG_LEDGER_GH="$work/gh-bad" sh "$ledger" --root "$work/repo" --from-ci "$H" --no-github "$work/repo/specs/2-ci" > "$work/from-ci-bad.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && grep -q "GitHub named no repository" "$work/from-ci-bad.out"; then ok "T-2 AC-2 a repository name that is not owner/name is refused"; else not_ok "T-2 AC-2 a repository name that is not owner/name is refused"; sed 's/^/#   /' "$work/from-ci-bad.out"; fi
+lacks "T-2 AC-2 nothing is asked with a malformed repository name" "$work/gh-bad.log" "api"
 status=0
 sh "$ledger" --root "$work/repo" --from-ci "$H" --reports "$CI" "$work/repo/specs/2-ci" > /dev/null 2>&1 || status=$?
 if [ "$status" -eq 2 ]; then ok "T-2 AC-2 --from-ci takes no other reports folder"; else not_ok "T-2 AC-2 --from-ci takes no other reports folder"; fi
+
+# T-2 AC-2: the merge commit a pull request's jobs ran on is fetched from origin (the verifier of
+# PR 875: skipping the fetch failed no case). The origin has a commit the clone lacks.
+O="$work/origin"
+mkdir -p "$O/specs/5-fetch"
+cat > "$O/specs/5-fetch/spec.md" << 'EOF'
+- **AC-1** `[check: scripts/test-fetched.sh]`
+EOF
+printf '/target/\n' > "$O/.gitignore"
+git -C "$O" init -q && git -C "$O" add -A && git -C "$O" -c user.name=t -c user.email=t@example.invalid commit -qm base
+git -C "$O" config uploadpack.allowAnySHA1InWant true
+FH=$(git -C "$O" rev-parse HEAD)
+git clone -q "$O" "$work/clone"
+git -C "$O" checkout -q -b merged && git -C "$O" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "the merge commit"
+FM=$(git -C "$O" rev-parse HEAD)
+mkdir -p "$work/fetch-art/linux"
+printf '%s\n%s\n' "$FM" "$FH" > "$work/fetch-art/linux/commit"
+printf '# scripts/test-fetched.sh\nok fetched\n# exit 0\n' > "$work/fetch-art/linux/scripts__test-fetched.sh.tap"
+cat > "$work/gh-fetch" << EOF
+#!/bin/sh
+case "\$*" in
+  "repo view --json nameWithOwner -q .nameWithOwner") echo owner/name ;;
+  "api repos/owner/name/actions/workflows/ci.yml/runs?head_sha=$FH&per_page=100")
+    echo '{"workflow_runs": [{"id": 7, "status": "completed", "conclusion": "success", "created_at": "2026-12-10T09:00:00Z", "event": "pull_request", "run_attempt": 1, "path": ".github/workflows/ci.yml", "head_repository": {"full_name": "owner/name"}}]}' ;;
+  "api --paginate repos/owner/name/actions/runs/7/artifacts --jq .artifacts[] | {name, expired}") echo '{"name":"rig-reports-linux","expired":false}' ;;
+  "run download 7 --repo owner/name --name rig-reports-linux --dir "*) mkdir -p "\$9" && cp -R "$work/fetch-art/linux/." "\$9/" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$work/gh-fetch"
+if git -C "$work/clone" cat-file -e "$FM^{commit}" 2> /dev/null; then not_ok "T-2 AC-2 the clone lacks the merge commit before"; else ok "T-2 AC-2 the clone lacks the merge commit before"; fi
+RIG_LEDGER_GH="$work/gh-fetch" sh "$ledger" --root "$work/clone" --from-ci "$FH" --no-github "$work/clone/specs/5-fetch" > "$work/fetch.out" 2>&1 || true
+if git -C "$work/clone" cat-file -e "$FM^{commit}" 2> /dev/null; then ok "T-2 AC-2 the merge commit is fetched"; else not_ok "T-2 AC-2 the merge commit is fetched"; sed 's/^/#   /' "$work/fetch.out"; fi
+lacks "T-2 AC-2 a fetched merge commit is not called missing" "$work/fetch.out" "could not be fetched"
+expect "T-2 AC-2 a record of the merge commit counts for the head" "$work/fetch.out" AC-1 "passed"
 
 # T-2 AC-3: a page report run with --ignore-snapshots. The page tests' file is read at the
 # report's commit, from a repository made here.

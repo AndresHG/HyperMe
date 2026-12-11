@@ -7,6 +7,7 @@
 //! cargo run -p hyperme-providers --example test_account -- sign-in <client.json>
 //! cargo run -p hyperme-providers --example test_account -- seed [--dry-run]
 //! cargo run -p hyperme-providers --example test_account -- clean [--dry-run]
+//! cargo run -p hyperme-providers --example test_account -- check google:<label> [--record <dir>]
 //! ```
 //!
 //! Every subcommand needs `HYPERME_TEST_ACCOUNT` (the test account's address) and
@@ -30,6 +31,26 @@
 //!   30 days) and deletes only events that carry the property, reading each item's own mark
 //!   again before it acts. It never deletes mail for good and never revokes a grant.
 //! - `--dry-run` checks the account and prints what would be done; it writes nothing.
+//! - `check google:<label>` (T-3 pull request 2, issue #884) runs the app's own connector path
+//!   on the test account with the dev copy's grant: the Google preset, `setup::account_auth`,
+//!   one `RemoteServer` per server and an `McpCaller` allowed one tool at a time, as the app
+//!   builds them. It runs the mail pull (`sync::pull_mail`, not mirrored into tasks; it must
+//!   list the seeded mail, so run `seed` first) and the calendar pull (`sync::fetch_range`),
+//!   makes a draft with `create_draft` (the app's own arguments, to the test account itself)
+//!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft
+//!   through the app's mail search and the event through the calendar pull, and compares each
+//!   answer's shape with `tests/fixtures/live-shapes/`. The app never deletes, so the draft and
+//!   the event are removed with **the seeder's own grant** (`gmail.modify`, `calendar.events`),
+//!   only after the seeder's account check and after it reads the item again: its subject or
+//!   summary must be exactly [`check_title`]. When an item it made could not be found again or
+//!   removed, it says "an item may be left in the test account" and fails. Exit codes: 0
+//!   passed, 1 a step failed, 2 usage, 3 not run (refused before the first step). The dev
+//!   copy's grant is read from its Keychain
+//!   service, [`DEV_SERVICE`], through a read-only store: a refreshed token stays in memory,
+//!   nothing is written to or deleted from that service, and the installed app's service is
+//!   never opened. Both accounts are checked before the first MCP call. GitHub and Linear are
+//!   listed and reported "not set up" until their test accounts exist. `--record <dir>`
+//!   writes the live shapes and their differences there, for a pull request.
 //!
 //! Scopes: `gmail.modify` (insert, labels, list, trash; it "does not allow immediate, permanent
 //! deletion", [scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)) and
@@ -37,25 +58,41 @@
 //!
 //! Output is counts and yes or no only: never an id, a subject, a sender or a token.
 
+#[path = "support/shapes.rs"]
+mod shapes;
+
 #[path = "support/keychain.rs"]
 mod keychain;
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE;
+use hyperme_core::registry::{Auth, Connector, Pull, Registry, Transport};
+use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{SecretError, SecretStore};
+use hyperme_core::sync::{self, MemoryMail, SyncError, ToolCaller};
+use hyperme_core::tasks::{
+    Finish, NewTask, RevertStep, Task, TaskError, TaskId, TaskStore, TaskUpdate,
+};
+use hyperme_providers::mcp::{AccountAuth, McpCaller, RemoteServer};
 use hyperme_providers::oauth::{
     Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig, OAuthError, SystemBrowser,
 };
 use keychain::Keychain;
 use reqwest::{Method, Url};
 use serde_json::{Map, Value, json};
-use time::{Date, Duration, UtcDateTime};
+use time::{Date, Duration, UtcDateTime, UtcOffset};
 
 /// This tool's own Keychain service; the only one it opens.
 const SERVICE: &str = "ai.hyperme.test-seeder";
+/// The dev copy's connector service, read-only and by `check` only. Never the installed app's
+/// `ai.hyperme.connector`.
+const DEV_SERVICE: &str = "ai.hyperme.connector.dev";
+/// The one item that holds all of a connector service's keys (hyperme-platform's keychain.rs).
+const SHARED_ITEM: &str = "HyperMe keys";
 const TOKEN_ITEM: &str = "google:test-seeder";
 const CLIENT_ITEM: &str = "google-client";
 /// The label on every mail and the private extended property on every event this tool makes.
@@ -82,6 +119,10 @@ struct Endpoints {
     gmail: String,
     /// Calendar's `calendars/primary/events`.
     calendar: String,
+    /// For `check`, the dev copy's OAuth endpoints (auth, token); `None` keeps the preset's.
+    dev_oauth: Option<(String, String)>,
+    /// For `check`, MCP server addresses by server id; a server not named keeps the preset's.
+    mcp: Vec<(String, String)>,
 }
 
 impl Endpoints {
@@ -91,6 +132,8 @@ impl Endpoints {
             token_url: "https://oauth2.googleapis.com/token".to_owned(),
             gmail: "https://gmail.googleapis.com/gmail/v1/users/me".to_owned(),
             calendar: "https://www.googleapis.com/calendar/v3/calendars/primary/events".to_owned(),
+            dev_oauth: None,
+            mcp: Vec::new(),
         }
     }
 }
@@ -145,17 +188,35 @@ impl Out {
         self.0
             .push(format!("{what}: {}", if value { "yes" } else { "no" }));
     }
+
+    fn line(&mut self, what: &'static str) {
+        self.0.push(what.to_owned());
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
-    SignIn { client_file: String },
-    Seed { dry_run: bool },
-    Clean { dry_run: bool },
+    SignIn {
+        client_file: String,
+    },
+    Seed {
+        dry_run: bool,
+    },
+    Clean {
+        dry_run: bool,
+    },
+    Check {
+        account: String,
+        record: Option<String>,
+    },
 }
 
-const USAGE: &str =
-    "usage: test_account sign-in <client.json> | seed [--dry-run] | clean [--dry-run]";
+/// `check`'s exit code when it stopped before its first step (a refused account, no grant),
+/// apart from 1, a check that ran and failed.
+const NOT_RUN: i32 = 3;
+
+const USAGE: &str = "usage: test_account sign-in <client.json> | seed [--dry-run] | \
+     clean [--dry-run] | check google:<label> [--record <dir>]";
 
 fn parse_args(args: &[String]) -> Result<Cmd, &'static str> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -167,6 +228,14 @@ fn parse_args(args: &[String]) -> Result<Cmd, &'static str> {
         ["seed", "--dry-run"] => Ok(Cmd::Seed { dry_run: true }),
         ["clean"] => Ok(Cmd::Clean { dry_run: false }),
         ["clean", "--dry-run"] => Ok(Cmd::Clean { dry_run: true }),
+        ["check", account] if account.starts_with("google:") => Ok(Cmd::Check {
+            account: (*account).to_owned(),
+            record: None,
+        }),
+        ["check", account, "--record", dir] if account.starts_with("google:") => Ok(Cmd::Check {
+            account: (*account).to_owned(),
+            record: Some((*dir).to_owned()),
+        }),
         _ => Err(USAGE),
     }
 }
@@ -174,7 +243,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, &'static str> {
 /// The Keychain service a subcommand may open: this tool's own, for each of them.
 fn service_for(cmd: &Cmd) -> &'static str {
     match cmd {
-        Cmd::SignIn { .. } | Cmd::Seed { .. } | Cmd::Clean { .. } => SERVICE,
+        Cmd::SignIn { .. } | Cmd::Seed { .. } | Cmd::Clean { .. } | Cmd::Check { .. } => SERVICE,
     }
 }
 
@@ -193,10 +262,75 @@ fn store_for(cmd: &Cmd, program: &'static str) -> Result<Keychain, Failure> {
     open_store(service_for(cmd), program)
 }
 
+/// The dev copy's connector keys, for `check` only, read-only: its service is
+/// [`DEV_SERVICE`], called only from [`cli`].
+fn dev_store_for(cmd: &Cmd, program: &'static str) -> Option<DevStore> {
+    matches!(cmd, Cmd::Check { .. }).then(|| DevStore {
+        keychain: Keychain::new(DEV_SERVICE, program),
+        keys: OnceLock::new(),
+        kept: Mutex::default(),
+    })
+}
+
+/// The dev copy's connector keys as a [`SecretStore`] that never writes: reads come from the
+/// service's shared item (or an older item of the key's own), and a write or delete, such as
+/// a rotated refresh token, stays in this process.
+struct DevStore {
+    keychain: Keychain,
+    keys: OnceLock<Map<String, Value>>,
+    kept: Mutex<BTreeMap<String, Option<String>>>,
+}
+
+impl DevStore {
+    fn shared(&self) -> Result<&Map<String, Value>, SecretError> {
+        if let Some(keys) = self.keys.get() {
+            return Ok(keys);
+        }
+        let keys = match self.keychain.get(SHARED_ITEM)? {
+            Some(raw) => serde_json::from_str(&raw)
+                .map_err(|_| SecretError("the dev copy's keys are not readable".to_owned()))?,
+            None => Map::new(),
+        };
+        Ok(self.keys.get_or_init(|| keys))
+    }
+}
+
+impl SecretStore for DevStore {
+    fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
+        if let Some(kept) = self
+            .kept
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(account)
+        {
+            return Ok(kept.clone());
+        }
+        if let Some(value) = self.shared()?.get(account).and_then(Value::as_str) {
+            return Ok(Some(value.to_owned()));
+        }
+        self.keychain.get(account)
+    }
+
+    fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
+        let mut kept = self.kept.lock().unwrap_or_else(|p| p.into_inner());
+        kept.insert(account.to_owned(), Some(value.to_owned()));
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), SecretError> {
+        let mut kept = self.kept.lock().unwrap_or_else(|p| p.into_inner());
+        kept.insert(account.to_owned(), None);
+        Ok(())
+    }
+}
+
 /// The two addresses the tool is run with.
 struct Env {
     test_account: Option<String>,
     owner_accounts: Option<String>,
+    /// The GitHub and Linear test accounts, for `check`'s list; unset until they exist.
+    github_account: Option<String>,
+    linear_account: Option<String>,
 }
 
 impl Env {
@@ -204,6 +338,8 @@ impl Env {
         Env {
             test_account: std::env::var("HYPERME_TEST_ACCOUNT").ok(),
             owner_accounts: std::env::var("HYPERME_OWNER_ACCOUNTS").ok(),
+            github_account: std::env::var("HYPERME_TEST_GITHUB_ACCOUNT").ok(),
+            linear_account: std::env::var("HYPERME_TEST_LINEAR_ACCOUNT").ok(),
         }
     }
 }
@@ -622,6 +758,43 @@ impl Google<'_> {
         Ok(events)
     }
 
+    /// The subject of the draft `id`, for `check`'s mark test.
+    async fn draft_subject(&self, id: &str) -> Result<String, Failure> {
+        let url = Self::url(
+            &self.endpoints.gmail,
+            &format!("/drafts/{id}"),
+            &[("format", "metadata"), ("metadataHeaders", "Subject")],
+        )?;
+        let answer = self.call(Method::GET, url, None, "read draft").await?;
+        let headers = answer["message"]["payload"]["headers"].as_array().cloned();
+        Ok(headers
+            .unwrap_or_default()
+            .iter()
+            .find(|h| {
+                h["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("subject"))
+            })
+            .and_then(|h| h["value"].as_str())
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    /// Deletes the draft `id`: a draft `check` made, never a message.
+    async fn delete_draft(&self, id: &str) -> Result<(), Failure> {
+        let url = Self::url(&self.endpoints.gmail, &format!("/drafts/{id}"), &[])?;
+        self.call(Method::DELETE, url, None, "delete draft")
+            .await
+            .map(|_| ())
+    }
+
+    /// The summary of the event `id`, for `check`'s mark test.
+    async fn event_summary(&self, id: &str) -> Result<String, Failure> {
+        let url = Self::url(&self.endpoints.calendar, &format!("/{id}"), &[])?;
+        let answer = self.call(Method::GET, url, None, "read event").await?;
+        Ok(answer["summary"].as_str().unwrap_or_default().to_owned())
+    }
+
     async fn delete_event(&self, id: &str) -> Result<(), Failure> {
         let url = Self::url(
             &self.endpoints.calendar,
@@ -763,27 +936,7 @@ async fn run(
         return Ok(out);
     }
 
-    let client: Value = store
-        .get(CLIENT_ITEM)?
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .ok_or(Failure::Refused("not signed in: run sign-in first"))?;
-    let oauth = oauth_client(
-        endpoints,
-        client["client_id"].as_str().unwrap_or_default(),
-        client["client_secret"].as_str().unwrap_or_default(),
-        &guard.test_account,
-    );
-    let access = oauth
-        .refresh(store, TOKEN_ITEM)
-        .await
-        .map_err(oauth_failure)?;
-    let google = Google {
-        http: http(),
-        endpoints,
-        token: access.secret().to_owned(),
-        cut_short: Default::default(),
-    };
-    guard.admit(&google.profile().await?)?;
+    let google = seeder_google(store, endpoints, &guard).await?;
     out.yes_no("signed in as the test account", true);
 
     match *cmd {
@@ -856,9 +1009,424 @@ async fn run(
             out.count("unmarked items listed and left alone", left);
             out.yes_no("a list stopped at the page limit", google.cut_short.get());
         }
-        Cmd::SignIn { .. } => {}
+        Cmd::SignIn { .. } | Cmd::Check { .. } => {}
     }
     Ok(out)
+}
+
+/// The seeder's own grant, refreshed from its Keychain service and admitted: the signed-in
+/// account must be the test account before anything else happens.
+async fn seeder_google<'a>(
+    store: &(dyn SecretStore + Sync),
+    endpoints: &'a Endpoints,
+    guard: &Guard,
+) -> Result<Google<'a>, Failure> {
+    let client: Value = store
+        .get(CLIENT_ITEM)?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .ok_or(Failure::Refused("not signed in: run sign-in first"))?;
+    let oauth = oauth_client(
+        endpoints,
+        client["client_id"].as_str().unwrap_or_default(),
+        client["client_secret"].as_str().unwrap_or_default(),
+        &guard.test_account,
+    );
+    let access = oauth
+        .refresh(store, TOKEN_ITEM)
+        .await
+        .map_err(oauth_failure)?;
+    let google = Google {
+        http: http(),
+        endpoints,
+        token: access.secret().to_owned(),
+        cut_short: Default::default(),
+    };
+    guard.admit(&google.profile().await?)?;
+    Ok(google)
+}
+
+/// The exact subject of `check`'s draft and summary of its event: the seeder removes an item
+/// only when its title is exactly this.
+fn check_title() -> String {
+    format!("{MARK}: connector check")
+}
+
+/// The calendar in UTC, for the check's own pulls.
+struct Utc;
+
+impl Zone for Utc {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
+
+/// The mail pull runs with `mirror` off, so no task is ever asked for; each call fails.
+struct NoTasks;
+
+fn no_task<T>() -> Result<T, TaskError> {
+    Err(TaskError::NotFound(0))
+}
+
+impl TaskStore for NoTasks {
+    async fn add(&self, _: NewTask) -> Result<TaskId, TaskError> {
+        no_task()
+    }
+    async fn update(&self, _: TaskId, _: TaskUpdate) -> Result<(), TaskError> {
+        no_task()
+    }
+    async fn finish(&self, _: TaskId, _: Finish, _: i64) -> Result<(), TaskError> {
+        no_task()
+    }
+    async fn reopen(&self, _: TaskId) -> Result<(), TaskError> {
+        no_task()
+    }
+    async fn reopen_arrived(&self, _: TaskId, _: i64, _: i64, _: Date) -> Result<bool, TaskError> {
+        no_task()
+    }
+    async fn finish_from_source(&self, _: TaskId, _: Finish, _: i64) -> Result<(), TaskError> {
+        no_task()
+    }
+    async fn reopen_source_closed(&self, _: TaskId) -> Result<bool, TaskError> {
+        no_task()
+    }
+    async fn open(&self) -> Result<Vec<Task>, TaskError> {
+        no_task()
+    }
+    async fn task(&self, _: TaskId) -> Result<Option<Task>, TaskError> {
+        no_task()
+    }
+    async fn finished_since(&self, _: i64) -> Result<Vec<Task>, TaskError> {
+        no_task()
+    }
+    async fn remove(&self, _: TaskId) -> Result<(), TaskError> {
+        no_task()
+    }
+    async fn upsert_mirror(&self, _: NewTask, _: Option<i64>) -> Result<TaskId, TaskError> {
+        no_task()
+    }
+    async fn block(&self, _: TaskId, _: TaskId) -> Result<(), TaskError> {
+        no_task()
+    }
+    async fn unblock(&self, _: TaskId, _: TaskId) -> Result<(), TaskError> {
+        no_task()
+    }
+    async fn revert(&self, _: Vec<RevertStep>, _: bool) -> Result<usize, TaskError> {
+        no_task()
+    }
+    async fn roll_over(&self, _: Date) -> Result<Vec<TaskId>, TaskError> {
+        no_task()
+    }
+    async fn snapshot(&self, _: Date, _: i64) -> Result<Vec<Task>, TaskError> {
+        no_task()
+    }
+}
+
+/// An `McpCaller` that keeps the shape of each answer, by tool.
+struct Recorded<'a> {
+    caller: McpCaller,
+    shapes: &'a Mutex<BTreeMap<String, Value>>,
+}
+
+impl ToolCaller for Recorded<'_> {
+    async fn call(&self, server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
+        let answer = self.caller.call(server, tool, args).await?;
+        let mut shapes = self.shapes.lock().unwrap_or_else(|p| p.into_inner());
+        shapes.insert(tool.to_owned(), shapes::shape(&answer));
+        Ok(answer)
+    }
+}
+
+/// The committed shapes, by tool (T-3 AC-8).
+const LIVE_SHAPES: [(&str, &str); 4] = [
+    (
+        "search_threads",
+        include_str!("../tests/fixtures/live-shapes/search_threads.json"),
+    ),
+    (
+        "list_events",
+        include_str!("../tests/fixtures/live-shapes/list_events.json"),
+    ),
+    (
+        "create_draft",
+        include_str!("../tests/fixtures/live-shapes/create_draft.json"),
+    ),
+    (
+        "create_event",
+        include_str!("../tests/fixtures/live-shapes/create_event.json"),
+    ),
+];
+
+/// The app's Google preset, with a test's addresses when `endpoints` names them.
+fn google_connector(endpoints: &Endpoints) -> Result<Connector, Failure> {
+    let registry =
+        Registry::load(None, &[]).map_err(|_| Failure::Refused("the app's presets do not load"))?;
+    let mut google = registry
+        .connectors()
+        .iter()
+        .find(|c| c.id == "google")
+        .cloned()
+        .ok_or(Failure::Refused("the app has no Google preset"))?;
+    if let (Some((auth, token)), Auth::OAuth(oauth)) = (&endpoints.dev_oauth, &mut google.auth) {
+        oauth.auth_url = auth.clone();
+        oauth.token_url = token.clone();
+    }
+    for server in &mut google.servers {
+        if let Some((_, url)) = endpoints.mcp.iter().find(|(id, _)| *id == server.id) {
+            server.transport = Transport::Http(url.clone());
+        }
+    }
+    Ok(google)
+}
+
+/// A caller for the account's `server`, allowed `tool` only, as the app builds one.
+fn caller_for(
+    connector: &Connector,
+    server: &str,
+    tool: &str,
+    auth: &Arc<AccountAuth>,
+) -> Result<McpCaller, Failure> {
+    let Some(Transport::Http(url)) = connector.server(server).map(|s| &s.transport) else {
+        return Err(Failure::Refused("the Google preset has no such server"));
+    };
+    let remote = RemoteServer::new(
+        server,
+        url,
+        auth.clone(),
+        Arc::new(hyperme_core::connectors::MemoryRequestLog::default()),
+        Arc::new(|| UtcDateTime::now().date()),
+    );
+    Ok(McpCaller::new(vec![remote], vec![tool.to_owned()]))
+}
+
+fn pull_into<'a>(connector: &'a Connector, into: &str) -> Result<&'a Pull, Failure> {
+    connector
+        .pulls
+        .iter()
+        .find(|p| p.into == into)
+        .ok_or(Failure::Refused("the Google preset has no such pull"))
+}
+
+/// `check` (T-3 PR 2): see the module's notes. The answer is the output and whether every
+/// step passed.
+async fn run_check(
+    account: &str,
+    record: Option<&str>,
+    env: &Env,
+    store: &(dyn SecretStore + Sync),
+    dev_store: Arc<DevStore>,
+    endpoints: &Endpoints,
+) -> Result<(Out, bool), Failure> {
+    let guard = Guard::new(env)?;
+    let mut out = Out::default();
+    let seeder = seeder_google(store, endpoints, &guard).await?;
+    out.yes_no("seeder signed in as the test account", true);
+
+    let connector = google_connector(endpoints)?;
+    let auth = Arc::new(
+        hyperme_providers::setup::account_auth(&connector, dev_store, account)
+            .map_err(|_| Failure::Refused("the dev copy has no Google client saved"))?,
+    );
+    let token = auth
+        .token()
+        .await
+        .map_err(|_| Failure::Refused("the dev copy is not signed in to the test account"))?;
+    let dev = Google {
+        http: http(),
+        endpoints,
+        token: token.secret().to_owned(),
+        cut_short: Default::default(),
+    };
+    guard
+        .admit(&dev.profile().await?)
+        .map_err(|_| Failure::Refused("the dev copy's account is not HYPERME_TEST_ACCOUNT"))?;
+    out.yes_no("dev copy signed in as the test account", true);
+
+    let shapes = Mutex::new(BTreeMap::new());
+    let recorded = |server: &str, tool: &str| -> Result<Recorded<'_>, Failure> {
+        Ok(Recorded {
+            caller: caller_for(&connector, server, tool, &auth)?,
+            shapes: &shapes,
+        })
+    };
+    let now = UtcDateTime::now();
+    let tomorrow = now.date().next_day().unwrap_or(now.date());
+    let mut passed = true;
+    // Something the check made may still be in the test account: said, and the run fails.
+    let mut left = false;
+    let mut step = |out: &mut Out, what: &'static str, ok: bool| {
+        out.yes_no(what, ok);
+        passed &= ok;
+    };
+
+    let mut mail = pull_into(&connector, "mail")?.clone();
+    mail.mirror = false;
+    let pulled = sync::pull_mail(
+        &recorded(&mail.server, &mail.tool)?,
+        &MemoryMail::default(),
+        &NoTasks,
+        account,
+        &mail,
+        now,
+        &Utc,
+    )
+    .await;
+    // The test account holds the seeded mail (inserted with today's date), so a real pull
+    // lists threads; an empty or shapeless answer fails.
+    step(
+        &mut out,
+        "mail pull lists the seeded mail",
+        pulled.is_ok_and(|report| report.threads > 0),
+    );
+
+    let events = pull_into(&connector, "events")?;
+    let calendar = recorded(&events.server, &events.tool)?;
+    let listed = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc).await;
+    step(&mut out, "calendar pull", listed.is_ok());
+
+    let fields = hyperme_core::mail::draft::ReplyFields {
+        to: vec![guard.test_account.clone()],
+        subject: check_title(),
+        reply_to_message_id: None,
+        reply_to_differs: false,
+    };
+    let body = "Invented text from the HyperMe connector check. Nothing to do.";
+    let answer = recorded(&mail.server, "create_draft")?
+        .call(
+            &mail.server,
+            "create_draft",
+            hyperme_core::mail::draft::arguments(&fields, body),
+        )
+        .await;
+    let draft = made_id(&answer, &mut left);
+    step(&mut out, "draft made", draft.is_some());
+    if let (Some(id), Ok(answer)) = (draft.as_deref(), &answer) {
+        // The app's own mail search finds this run's draft by its thread.
+        let thread = answer["threadId"].as_str().unwrap_or_default();
+        let mut search = Value::Object(mail.args.clone().into_iter().collect());
+        search["query"] = format!("in:draft subject:\"{}\"", check_title()).into();
+        let found = !thread.is_empty()
+            && recorded(&mail.server, &mail.tool)?
+                .call(&mail.server, &mail.tool, search)
+                .await
+                .is_ok_and(|listed| {
+                    listed["threads"]
+                        .as_array()
+                        .is_some_and(|t| t.iter().any(|t| t["id"].as_str() == Some(thread)))
+                });
+        step(&mut out, "draft found by the mail search", found);
+        let marked = seeder
+            .draft_subject(id)
+            .await
+            .is_ok_and(|subject| subject == check_title());
+        step(
+            &mut out,
+            "draft found with its exact title (seeder's grant)",
+            marked,
+        );
+        let removed = marked && seeder.delete_draft(id).await.is_ok();
+        if marked {
+            step(&mut out, "draft removed (seeder's grant)", removed);
+        }
+        left |= !removed;
+    }
+
+    // Midday in the calendar's own zone, as the app's event plan (commands/event.rs) sends a
+    // time with no offset; midday stays inside tomorrow's UTC day for zones within 12 hours.
+    let start = format!("{tomorrow}T12:00:00");
+    let end = format!("{tomorrow}T12:15:00");
+    let arguments = json!({
+        "calendarId": "primary",
+        "summary": check_title(),
+        "startTime": start,
+        "endTime": end,
+        "notificationLevel": "NONE",
+    });
+    let answer = recorded(&events.server, "create_event")?
+        .call(&events.server, "create_event", arguments)
+        .await;
+    let made = made_id(&answer, &mut left);
+    step(&mut out, "event made", made.is_some());
+    if let Some(id) = made.as_deref() {
+        let found = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc)
+            .await
+            .is_ok_and(|list| list.iter().any(|e| e.id == id));
+        step(&mut out, "event found by the calendar pull", found);
+        let marked = seeder
+            .event_summary(id)
+            .await
+            .is_ok_and(|summary| summary == check_title());
+        step(
+            &mut out,
+            "event found with its exact title (seeder's grant)",
+            marked,
+        );
+        let removed = marked && seeder.delete_event(id).await.is_ok();
+        if marked {
+            step(&mut out, "event removed (seeder's grant)", removed);
+        }
+        left |= !removed;
+    }
+    if left {
+        out.line("an item may be left in the test account");
+        passed = false;
+    }
+
+    let live = shapes.into_inner().unwrap_or_else(|p| p.into_inner());
+    let mut differences = Vec::new();
+    for (tool, committed) in LIVE_SHAPES {
+        if let Some(shape) = live.get(tool) {
+            let committed: Value = serde_json::from_str(committed).unwrap_or(Value::Null);
+            for found in shapes::differences(&committed, shape) {
+                differences.push(format!("{tool}: {found}"));
+            }
+        }
+    }
+    out.count("answers compared with the committed shapes", live.len());
+    out.count("shape differences", differences.len());
+    passed &= differences.is_empty();
+    if let Some(dir) = record {
+        let written = record_shapes(dir, &live, &differences);
+        out.yes_no("shapes written for a pull request", written.is_ok());
+    }
+
+    for (name, account) in [
+        ("github", &env.github_account),
+        ("linear", &env.linear_account),
+    ] {
+        let set_up = account.as_deref().is_some_and(|a| !a.trim().is_empty());
+        out.line(match (name, set_up) {
+            ("github", false) => "github: not set up",
+            ("github", true) => "github: set up, no check yet",
+            (_, false) => "linear: not set up",
+            (_, true) => "linear: set up, no check yet",
+        });
+    }
+    Ok((out, passed))
+}
+
+/// The id of what a create call made, when the seeder can use it. An answer without a usable
+/// id means something was made that the check cannot find again, so `left` is set; a failed
+/// call made nothing.
+fn made_id(answer: &Result<Value, SyncError>, left: &mut bool) -> Option<String> {
+    let answer = answer.as_ref().ok()?;
+    let id = answer["id"].as_str().filter(|id| safe_id(id).is_some());
+    *left |= id.is_none();
+    id.map(str::to_owned)
+}
+
+/// Writes each live shape as `<tool>.json` and the differences as `differences.txt` in `dir`:
+/// key names and types only.
+fn record_shapes(
+    dir: &str,
+    live: &BTreeMap<String, Value>,
+    differences: &[String],
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for (tool, shape) in live {
+        let text = serde_json::to_string_pretty(shape).unwrap_or_default();
+        std::fs::write(format!("{dir}/{tool}.json"), text + "\n")?;
+    }
+    std::fs::write(format!("{dir}/differences.txt"), differences.join("\n"))
 }
 
 /// Everything `main` does but print: parses the arguments, reads the client file for
@@ -881,6 +1449,24 @@ async fn cli(
         _ => None,
     };
     let store = store_for(&cmd, security).map_err(|f| (1, f.to_string()))?;
+    if let (Cmd::Check { account, record }, Some(dev)) = (&cmd, dev_store_for(&cmd, security)) {
+        let (out, passed) = run_check(
+            account,
+            record.as_deref(),
+            env,
+            &store,
+            Arc::new(dev),
+            endpoints,
+        )
+        .await
+        .map_err(|f| (NOT_RUN, f.to_string()))?;
+        if passed {
+            return Ok(out);
+        }
+        let mut words = out.0;
+        words.push("the connector check failed".to_owned());
+        return Err((1, words.join("\n")));
+    }
     run(
         &cmd,
         env,
@@ -921,6 +1507,10 @@ mod fake_oauth;
 #[cfg(test)]
 #[path = "../tests/fake_google/mod.rs"]
 mod fake_google;
+
+#[cfg(test)]
+#[path = "../tests/fake_mcp/mod.rs"]
+mod fake_mcp;
 
 #[cfg(test)]
 mod tests {
@@ -968,6 +1558,8 @@ mod tests {
                 token_url: oauth.token_url(),
                 gmail: google.gmail_url(),
                 calendar: google.calendar_url(),
+                dev_oauth: None,
+                mcp: Vec::new(),
             };
             Rig {
                 oauth,
@@ -1016,6 +1608,8 @@ mod tests {
         Env {
             test_account: test.map(str::to_owned),
             owner_accounts: owners.map(str::to_owned),
+            github_account: None,
+            linear_account: None,
         }
     }
 
@@ -1534,8 +2128,29 @@ mod tests {
         }
     }
 
-    /// A fake `security` program: records each call's arguments up to `-a` (so no value is
-    /// written down) in `<itself>.log`, finds no
+    /// The fake `security`: logs each call's arguments up to `-w` (so no value is written
+    /// down), answers a find from `items/<service>__<account>` beside it, else "no item"
+    /// (44), and accepts any other call.
+    const FAKE_SECURITY: &str = r#"#!/bin/sh
+s=; a=; prev=
+for x; do
+  [ "$x" = -w ] && break
+  case "$prev" in -s) s=$x ;; -a) a=$x ;; esac
+  prev=$x
+  printf '%s ' "$x" >> "$0.log"
+done
+echo >> "$0.log"
+case "$1" in
+  find-generic-password)
+    f="$(dirname "$0")/items/${s}__${a}"
+    [ -f "$f" ] && { cat "$f"; exit 0; }
+    exit 44 ;;
+esac
+exit 0
+"#;
+
+    /// A fake `security` program (see [`FAKE_SECURITY`]) in its own new folder under the
+    /// system's temporary folder; logs to `<itself>.log`. Finds no
     /// item and saves any. Lives in its own new folder under the system's temporary folder.
     #[cfg(unix)]
     fn fake_security(name: &str) -> std::path::PathBuf {
@@ -1550,13 +2165,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join("security");
-        std::fs::write(
-            &program,
-            "#!/bin/sh\nfor a; do [ \"$a\" = -a ] && break; printf '%s ' \"$a\"; done >> \"$0.log\"\n\
-             echo >> \"$0.log\"\n\
-             case \"$1\" in find-generic-password) exit 44;; esac\nexit 0\n",
-        )
-        .unwrap();
+        std::fs::write(&program, FAKE_SECURITY).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         program
     }
@@ -1649,6 +2258,700 @@ mod tests {
         for scope in SCOPES {
             assert!(!refused.iter().any(|r| r == scope), "{scope}");
         }
+    }
+
+    /// The dev copy's account key in its shared item, as the app names one.
+    const DEV_ACCOUNT: &str = "google:test";
+
+    /// The connector check's world: the seeder signed in (its own fake OAuth server), the dev
+    /// copy's grant on a second fake OAuth server, and Google's Gmail and Calendar MCP servers
+    /// as fakes that accept only the dev grant's tokens. The fake MCP answers are the shared
+    /// ones of `tests/fake_mcp/google.rs`, with the draft and event the check makes.
+    struct CheckRig {
+        rig: Rig,
+        dev: FakeOAuth,
+        gmail: super::fake_mcp::FakeMcp,
+        calendar: super::fake_mcp::FakeMcp,
+        endpoints: Endpoints,
+        /// The dev copy's shared Keychain item, as JSON.
+        dev_keys: Value,
+    }
+
+    impl CheckRig {
+        async fn new() -> CheckRig {
+            use super::fake_mcp::{FakeMcp, google};
+            let rig = Rig::new(TEST).await.signed_in().await;
+            let dev = FakeOAuth::start().await;
+            dev.set_token_prefix("dev");
+            dev.require_client("dev-client");
+            rig.google.also_accept(dev.clone());
+            let accept = {
+                let dev = dev.clone();
+                Arc::new(move |t: &str| dev.issued_access_tokens().iter().any(|i| i == t))
+            };
+            let gmail = FakeMcp::start_stateless(accept.clone()).await;
+            let calendar = FakeMcp::start_stateless(accept).await;
+            gmail.answer_tool("search_threads", &google::search_threads().to_string());
+            gmail.answer_tool(
+                "create_draft",
+                &google::create_draft("draft-check-1").to_string(),
+            );
+            let title = check_title();
+            calendar.set_answer(&google::list_events(&[("event-check-1", &title)]).to_string());
+            calendar.answer_tool(
+                "create_event",
+                &google::create_event("event-check-1", &title).to_string(),
+            );
+            rig.google.add_draft("draft-check-1", &title);
+            rig.google
+                .add_event_with_id("event-check-1", json!({ "summary": title }));
+            let endpoints = Endpoints {
+                auth_url: rig.oauth.auth_url(),
+                token_url: rig.oauth.token_url(),
+                gmail: rig.google.gmail_url(),
+                calendar: rig.google.calendar_url(),
+                dev_oauth: Some((dev.auth_url(), dev.token_url())),
+                mcp: vec![
+                    ("gmail".to_owned(), gmail.url().to_owned()),
+                    ("calendar".to_owned(), calendar.url().to_owned()),
+                ],
+            };
+            // The dev copy's own sign-in, as the app makes it, gives the refresh token.
+            let signing = Memory::default();
+            let oauth = OAuthClient::new(OAuthConfig {
+                auth_url: dev.auth_url(),
+                token_url: dev.token_url(),
+                revoke_url: None,
+                client_id: "dev-client".to_owned(),
+                client_secret: Some("dev-secret".to_owned()),
+                extra_auth_params: Vec::new(),
+            });
+            oauth
+                .sign_in(
+                    &AllowingBrowser,
+                    &signing,
+                    DEV_ACCOUNT,
+                    &["gmail"],
+                    DEFAULT_LISTEN_TIMEOUT,
+                )
+                .await
+                .expect("the dev copy's sign-in");
+            let dev_keys = json!({
+                "google-client": json!({"client_id": "dev-client", "client_secret": "dev-secret"})
+                    .to_string(),
+                DEV_ACCOUNT: signing.get(DEV_ACCOUNT).unwrap().unwrap(),
+            });
+            CheckRig {
+                rig,
+                dev,
+                gmail,
+                calendar,
+                endpoints,
+                dev_keys,
+            }
+        }
+
+        /// The dev store with the shared item already read; its Keychain program finds nothing.
+        fn dev_store(&self) -> Arc<DevStore> {
+            let keys = OnceLock::new();
+            let _ = keys.set(self.dev_keys.as_object().unwrap().clone());
+            Arc::new(DevStore {
+                keychain: Keychain::new(DEV_SERVICE, "false"),
+                keys,
+                kept: Mutex::default(),
+            })
+        }
+
+        async fn check_with(
+            &self,
+            env: &Env,
+            record: Option<&str>,
+        ) -> Result<(Out, bool), Failure> {
+            run_check(
+                DEV_ACCOUNT,
+                record,
+                env,
+                &self.rig.store,
+                self.dev_store(),
+                &self.endpoints,
+            )
+            .await
+        }
+
+        async fn check(&self) -> Result<(Out, bool), Failure> {
+            self.check_with(&env(Some(TEST), Some(OWNER)), None).await
+        }
+    }
+
+    fn bearer_of(rig: &CheckRig, request_start: &str) -> Vec<String> {
+        rig.rig
+            .google
+            .requests_with_bearer()
+            .into_iter()
+            .filter(|(r, _)| r.starts_with(request_start))
+            .map(|(_, b)| b)
+            .collect()
+    }
+
+    /// AC-7, AC-11 (issue #884): `check` runs the app's path with the dev copy's grant (the mail
+    /// pull with the preset's arguments, the calendar pull, a draft to the test account itself,
+    /// a guestless event found again by the calendar pull), and removes the draft and the event
+    /// with the seeder's own grant only. GitHub and Linear are listed "not set up".
+    #[tokio::test]
+    async fn ac7_check_runs_the_apps_path_and_removes_only_with_the_seeders_grant() {
+        let rig = CheckRig::new().await;
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(passed, "{:?}", out.0);
+        for line in [
+            "seeder signed in as the test account: yes",
+            "dev copy signed in as the test account: yes",
+            "mail pull lists the seeded mail: yes",
+            "calendar pull: yes",
+            "draft made: yes",
+            "draft found with its exact title (seeder's grant): yes",
+            "draft removed (seeder's grant): yes",
+            "event made: yes",
+            "event found by the calendar pull: yes",
+            "event found with its exact title (seeder's grant): yes",
+            "event removed (seeder's grant): yes",
+            "answers compared with the committed shapes: 4",
+            "shape differences: 0",
+            "github: not set up",
+            "linear: not set up",
+        ] {
+            assert!(out.0.contains(&line.to_owned()), "{line}: {:?}", out.0);
+        }
+        let printed = out.0.join("\n");
+        for planted in [
+            "draft-check-1",
+            "event-check-1",
+            TEST,
+            "dev-secret",
+            "dev-access",
+            MARK,
+        ] {
+            assert!(!printed.contains(planted), "AC-4: {planted}");
+        }
+        assert_eq!(
+            rig.gmail.calls(),
+            ["search_threads", "create_draft", "search_threads"]
+        );
+        let search = &rig.gmail.arguments()[2];
+        assert_eq!(
+            search["query"],
+            format!("in:draft subject:\"{}\"", check_title())
+        );
+        assert_eq!(
+            rig.calendar.calls(),
+            ["list_events", "create_event", "list_events"]
+        );
+        let connector = google_connector(&rig.endpoints).unwrap();
+        let mail = pull_into(&connector, "mail").unwrap();
+        let pulled = &rig.gmail.arguments()[0];
+        for (key, value) in &mail.args {
+            assert_eq!(&pulled[key], value, "{key}");
+        }
+        assert_eq!(search["view"], mail.args["view"]);
+        let draft = &rig.gmail.arguments()[1];
+        assert_eq!(draft["to"], json!([TEST]));
+        assert_eq!(draft["subject"], check_title());
+        assert!(draft.get("cc").is_none() && draft.get("bcc").is_none());
+        let event = &rig.calendar.arguments()[1];
+        assert_eq!(event["notificationLevel"], "NONE");
+        assert!(event.get("attendees").is_none() && event.get("attendeeEmails").is_none());
+
+        assert_eq!(rig.rig.google.deleted_drafts(), ["draft-check-1"]);
+        assert_eq!(rig.rig.google.deleted_events(), ["event-check-1"]);
+        let seeder = rig.rig.oauth.issued_access_tokens();
+        for bearer in [
+            bearer_of(&rig, "DELETE"),
+            bearer_of(&rig, "GET /gmail/v1/users/me/drafts"),
+        ]
+        .concat()
+        {
+            assert!(seeder.contains(&bearer), "{bearer}");
+        }
+        assert_eq!(bearer_of(&rig, "DELETE").len(), 2);
+        let dev = rig.dev.issued_access_tokens();
+        for header in [rig.gmail.auth_headers(), rig.calendar.auth_headers()].concat() {
+            let token = header.trim_start_matches("Bearer ").to_owned();
+            assert!(dev.contains(&token), "{header}");
+        }
+        assert!(rig.rig.oauth.revoked().is_empty() && rig.dev.revoked().is_empty());
+        rig.rig.google.assert_clean();
+    }
+
+    /// AC-2 (issue #884): a dev grant on another account is refused after the profile read and
+    /// before any MCP call or write.
+    #[tokio::test]
+    async fn ac2_check_refuses_a_dev_grant_on_another_account_before_any_mcp_call() {
+        let rig = CheckRig::new().await;
+        rig.rig.google.set_also_email(OTHER);
+        assert_eq!(
+            rig.check().await.unwrap_err(),
+            Failure::Refused("the dev copy's account is not HYPERME_TEST_ACCOUNT")
+        );
+        assert!(rig.gmail.calls().is_empty() && rig.calendar.calls().is_empty());
+        assert!(rig.rig.google.writes().is_empty());
+        rig.rig.google.set_also_email(TEST);
+        rig.rig.google.set_email(OTHER);
+        assert!(rig.check().await.is_err());
+        assert!(rig.gmail.calls().is_empty() && rig.calendar.calls().is_empty());
+    }
+
+    /// AC-7 (issue #884): only an item titled exactly as the check's own is removed: a seeded
+    /// item (the shared `hyperme-test` prefix) and an unmarked one are left alone.
+    #[tokio::test]
+    async fn ac7_check_removes_nothing_without_the_mark() {
+        let rig = CheckRig::new().await;
+        let google = &rig.rig.google;
+        // The ids the fakes answer now point at the user's own draft and event.
+        google.add_draft("draft-user", &format!("{MARK}: invented seeded item"));
+        let seeded = format!("{MARK}: invented seeded event");
+        google.add_event_with_id("event-user", json!({ "summary": seeded }));
+        rig.gmail.answer_tool(
+            "create_draft",
+            &super::fake_mcp::google::create_draft("draft-user").to_string(),
+        );
+        rig.calendar.answer_tool(
+            "create_event",
+            &super::fake_mcp::google::create_event("event-user", &seeded).to_string(),
+        );
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"draft found with its exact title (seeder's grant): no".to_owned())
+        );
+        assert!(
+            out.0
+                .contains(&"event found with its exact title (seeder's grant): no".to_owned())
+        );
+        assert!(
+            out.0
+                .contains(&"event found by the calendar pull: no".to_owned())
+        );
+        assert!(left_said(&out));
+        assert!(google.deleted_drafts().is_empty() && google.deleted_events().is_empty());
+        google.assert_clean();
+    }
+
+    fn left_said(out: &Out) -> bool {
+        out.0
+            .contains(&"an item may be left in the test account".to_owned())
+    }
+
+    /// AC-7 (issue #884): the title must match exactly: one in other letter case, or inside a
+    /// longer title, is not the check's own, for the draft and for the event.
+    #[tokio::test]
+    async fn ac7_a_title_in_other_case_or_inside_another_is_not_removed() {
+        let upper = check_title().to_uppercase();
+        let inside = format!("Re: {}", check_title());
+        for (draft, event) in [(&upper, &inside), (&inside, &upper)] {
+            let rig = CheckRig::new().await;
+            let google = &rig.rig.google;
+            google.add_draft("draft-other", draft);
+            google.add_event_with_id("event-other", json!({ "summary": event }));
+            rig.gmail.answer_tool(
+                "create_draft",
+                &super::fake_mcp::google::create_draft("draft-other").to_string(),
+            );
+            rig.calendar.answer_tool(
+                "create_event",
+                &super::fake_mcp::google::create_event("event-other", event).to_string(),
+            );
+            let (out, passed) = rig.check().await.expect("check");
+            assert!(!passed && left_said(&out), "{:?}", out.0);
+            assert!(google.deleted_drafts().is_empty(), "{draft}");
+            assert!(google.deleted_events().is_empty(), "{event}");
+        }
+    }
+
+    /// AC-7 (issue #884): a draft alone, or an event alone, that is not removed is enough
+    /// for the output to say an item may be left.
+    #[tokio::test]
+    async fn ac7_one_item_left_alone_is_said() {
+        let seeded = format!("{MARK}: invented seeded item");
+        let rig = CheckRig::new().await;
+        rig.rig.google.add_draft("draft-other", &seeded);
+        rig.gmail.answer_tool(
+            "create_draft",
+            &super::fake_mcp::google::create_draft("draft-other").to_string(),
+        );
+        let (out, _) = rig.check().await.expect("check");
+        assert!(
+            out.0
+                .contains(&"event removed (seeder's grant): yes".to_owned())
+        );
+        assert!(left_said(&out), "draft alone: {:?}", out.0);
+
+        let rig = CheckRig::new().await;
+        rig.rig
+            .google
+            .add_event_with_id("event-other", json!({ "summary": seeded }));
+        rig.calendar.answer_tool(
+            "create_event",
+            &super::fake_mcp::google::create_event("event-other", &seeded).to_string(),
+        );
+        let (out, _) = rig.check().await.expect("check");
+        assert!(
+            out.0
+                .contains(&"draft removed (seeder's grant): yes".to_owned())
+        );
+        assert!(left_said(&out), "event alone: {:?}", out.0);
+    }
+
+    /// AC-7 (issue #884): an empty mail pull fails (the test account always holds the seeded
+    /// mail), and so does a draft the app's mail search does not list.
+    #[tokio::test]
+    async fn ac7_an_empty_pull_or_an_unlisted_draft_fails_the_check() {
+        let rig = CheckRig::new().await;
+        rig.gmail.answer_tool("search_threads", "{}");
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(
+            out.0
+                .contains(&"draft found by the mail search: no".to_owned())
+        );
+
+        let rig = CheckRig::new().await;
+        let mut inbox = super::fake_mcp::google::search_threads();
+        inbox["threads"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|t| t["id"] != "thread-fake-2");
+        rig.gmail.answer_tool("search_threads", &inbox.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: yes".to_owned())
+        );
+        assert!(
+            out.0
+                .contains(&"draft found by the mail search: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+    }
+
+    /// AC-7 (issue #884): a mail pull or a calendar pull that fails is reported "no".
+    #[tokio::test]
+    async fn ac7_a_failed_pull_fails_the_check() {
+        let rig = CheckRig::new().await;
+        rig.gmail.fail_next(1000);
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(out.0.contains(&"calendar pull: yes".to_owned()));
+
+        let rig = CheckRig::new().await;
+        rig.calendar.fail_next(1000);
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"calendar pull: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(
+            out.0
+                .contains(&"mail pull lists the seeded mail: yes".to_owned())
+        );
+    }
+
+    /// AC-7 (issue #884): a removal that fails is reported "no", and the output says an item
+    /// may be left in the test account.
+    #[tokio::test]
+    async fn ac7_a_failed_removal_says_an_item_may_be_left() {
+        let rig = CheckRig::new().await;
+        rig.rig.google.fail_deletes();
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed && left_said(&out), "{:?}", out.0);
+        assert!(
+            out.0
+                .contains(&"draft removed (seeder's grant): no".to_owned())
+        );
+        assert!(
+            out.0
+                .contains(&"event removed (seeder's grant): no".to_owned())
+        );
+    }
+
+    /// AC-5, AC-2 (issue #884): the check refuses to run while HYPERME_OWNER_ACCOUNTS is unset
+    /// or empty, and through `cli` a check that did not run exits 3, not 1.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ac5_without_owner_accounts_the_check_does_not_run_and_exits_3() {
+        let rig = CheckRig::new().await;
+        for owners in [None, Some(""), Some(" , ")] {
+            assert_eq!(
+                rig.check_with(&env(Some(TEST), owners), None)
+                    .await
+                    .unwrap_err(),
+                Failure::Refused("HYPERME_OWNER_ACCOUNTS is not set or empty"),
+                "{owners:?}"
+            );
+        }
+        assert!(rig.gmail.calls().is_empty() && rig.calendar.calls().is_empty());
+        let program = fake_security("not-run");
+        let _cleanup = Cleanup(program.parent().unwrap().to_owned());
+        let program: &'static str =
+            Box::leak(program.to_str().unwrap().to_owned().into_boxed_str());
+        let args: Vec<String> = ["check", DEV_ACCOUNT]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect();
+        let (code, _) = cli(
+            &args,
+            &env(Some(TEST), None),
+            &AllowingBrowser,
+            &rig.endpoints,
+            program,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code, NOT_RUN);
+        assert_ne!(NOT_RUN, 1);
+    }
+
+    /// AC-7 (issue #884): an id the seeder would not put in a path, or an answer with no id,
+    /// counts as nothing made that can be found again: the check fails, says an item may be
+    /// left, and nothing is read or removed.
+    #[tokio::test]
+    async fn ac7_an_unusable_id_fails_the_check_and_removes_nothing() {
+        let rig = CheckRig::new().await;
+        rig.gmail.answer_tool(
+            "create_draft",
+            &super::fake_mcp::google::create_draft("../messages/x").to_string(),
+        );
+        let mut no_id = super::fake_mcp::google::create_event("x", &check_title());
+        no_id.as_object_mut().unwrap().remove("id");
+        rig.calendar.answer_tool("create_event", &no_id.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(out.0.contains(&"draft made: no".to_owned()), "{:?}", out.0);
+        assert!(out.0.contains(&"event made: no".to_owned()));
+        assert!(left_said(&out));
+        assert!(rig.rig.google.deleted_drafts().is_empty());
+        assert!(bearer_of(&rig, "GET /gmail/v1/users/me/drafts").is_empty());
+    }
+
+    /// AC-5 (issue #884): a dev copy with no saved grant for the account stops the check with
+    /// words about the dev copy, before any MCP call.
+    #[tokio::test]
+    async fn ac5_check_without_the_dev_grant_names_the_dev_copy() {
+        let mut rig = CheckRig::new().await;
+        rig.dev_keys.as_object_mut().unwrap().remove(DEV_ACCOUNT);
+        assert_eq!(
+            rig.check().await.unwrap_err(),
+            Failure::Refused("the dev copy is not signed in to the test account")
+        );
+        assert!(rig.gmail.calls().is_empty() && rig.calendar.calls().is_empty());
+    }
+
+    /// AC-7 (issue #884): when Google asks for an approval, the check answers nothing itself;
+    /// the step fails and the draft is not made.
+    #[tokio::test]
+    async fn ac7_check_never_answers_googles_approval_itself() {
+        let rig = CheckRig::new().await;
+        rig.gmail.script(vec![json!({
+            "resultType": "input_required",
+            "inputRequests": {"approval_choice": {
+                "method": "elicitation/create",
+                "params": {"mode": "form", "message": "Allow?", "requestedSchema": {
+                    "type": "object",
+                    "properties": {"choice": {"type": "string", "enum": ["ALLOW_ONCE"]}}
+                }}
+            }},
+            "requestState": "state-1"
+        })]);
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(out.0.contains(&"draft made: no".to_owned()));
+        assert_eq!(
+            rig.gmail
+                .calls()
+                .iter()
+                .filter(|c| *c == "create_draft")
+                .count(),
+            1
+        );
+        assert!(rig.rig.google.deleted_drafts().is_empty());
+    }
+
+    /// AC-8 (issue #884): a key the committed shape lacks fails the check, and `--record`
+    /// writes the live shapes and the difference as key names, never a value.
+    #[tokio::test]
+    async fn ac8_a_changed_shape_fails_the_check_and_is_recorded_without_values() {
+        let rig = CheckRig::new().await;
+        let mut answer = super::fake_mcp::google::search_threads();
+        answer["newKey"] = json!("planted-value-xyz");
+        rig.gmail.answer_tool("search_threads", &answer.to_string());
+        let dir = std::env::temp_dir().join(format!("hyperme-shapes-{}", std::process::id()));
+        let _cleanup = Cleanup(dir.clone());
+        let (out, passed) = rig
+            .check_with(&env(Some(TEST), Some(OWNER)), dir.to_str())
+            .await
+            .expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 1".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(
+            out.0
+                .contains(&"shapes written for a pull request: yes".to_owned())
+        );
+        let differences = std::fs::read_to_string(dir.join("differences.txt")).unwrap();
+        assert_eq!(
+            differences,
+            "search_threads: newKey: not in the committed shape"
+        );
+        let written = std::fs::read_to_string(dir.join("search_threads.json")).unwrap();
+        assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
+    }
+
+    /// AC-11 (issue #884): a GitHub or Linear entry is never reported as passed: "not set up"
+    /// without an account, "set up, no check yet" with one.
+    #[tokio::test]
+    async fn ac11_github_and_linear_are_never_reported_passed() {
+        let rig = CheckRig::new().await;
+        let mut with = env(Some(TEST), Some(OWNER));
+        with.github_account = Some("invented-github".to_owned());
+        with.linear_account = Some("  ".to_owned());
+        let (out, _) = rig.check_with(&with, None).await.expect("check");
+        assert!(out.0.contains(&"github: set up, no check yet".to_owned()));
+        assert!(out.0.contains(&"linear: not set up".to_owned()));
+        assert!(
+            !out.0
+                .iter()
+                .any(|l| l.starts_with("github: yes") || l.starts_with("linear: yes"))
+        );
+    }
+
+    /// AC-5 (issue #884): the dev store keeps a rotated or removed token in memory and never
+    /// writes or deletes in its Keychain service.
+    #[cfg(unix)]
+    #[test]
+    fn ac5_the_dev_store_never_writes_or_deletes_its_service() {
+        let program = fake_security("dev-store");
+        let dir = program.parent().unwrap().to_owned();
+        let _cleanup = Cleanup(dir.clone());
+        let program: &'static str =
+            Box::leak(program.to_str().unwrap().to_owned().into_boxed_str());
+        let store = dev_store_for(
+            &Cmd::Check {
+                account: DEV_ACCOUNT.to_owned(),
+                record: None,
+            },
+            program,
+        )
+        .expect("a store for check");
+        assert!(dev_store_for(&Cmd::Seed { dry_run: false }, program).is_none());
+        store.set(DEV_ACCOUNT, "rotated").unwrap();
+        assert_eq!(store.get(DEV_ACCOUNT).unwrap().as_deref(), Some("rotated"));
+        store.delete(DEV_ACCOUNT).unwrap();
+        assert_eq!(store.get(DEV_ACCOUNT).unwrap(), None);
+        assert_eq!(store.get("google-client").unwrap(), None);
+        let calls = std::fs::read_to_string(format!("{program}.log")).unwrap();
+        assert!(!calls.is_empty());
+        for call in calls.lines() {
+            assert!(
+                call.starts_with("find-generic-password -s ai.hyperme.connector.dev "),
+                "{call}"
+            );
+        }
+    }
+
+    /// AC-5 (issue #884) through `cli`, the function `main` is one call into: `check` reads the
+    /// dev copy's grant from `ai.hyperme.connector.dev` only by finds, never writes or deletes
+    /// there even when Google rotates the refresh token, and never opens the installed app's
+    /// `ai.hyperme.connector`; its other calls are under the seeder's own service.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ac5_check_through_cli_only_reads_the_dev_service() {
+        let rig = CheckRig::new().await;
+        rig.dev.rotate_refresh_tokens();
+        let program = fake_security("check");
+        let dir = program.parent().unwrap().to_owned();
+        let _cleanup = Cleanup(dir.clone());
+        let items = dir.join("items");
+        std::fs::create_dir_all(&items).unwrap();
+        let seeder = |account: &str| rig.rig.store.get(account).unwrap().unwrap();
+        for (service, account, value) in [
+            (SERVICE, CLIENT_ITEM, seeder(CLIENT_ITEM)),
+            (SERVICE, TOKEN_ITEM, seeder(TOKEN_ITEM)),
+            (DEV_SERVICE, SHARED_ITEM, rig.dev_keys.to_string()),
+        ] {
+            std::fs::write(items.join(format!("{service}__{account}")), value).unwrap();
+        }
+        let program: &'static str =
+            Box::leak(program.to_str().unwrap().to_owned().into_boxed_str());
+        let args: Vec<String> = ["check", DEV_ACCOUNT]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect();
+        let out = cli(
+            &args,
+            &env(Some(TEST), Some(OWNER)),
+            &AllowingBrowser,
+            &rig.endpoints,
+            program,
+        )
+        .await
+        .expect("check through cli");
+        assert!(
+            out.0
+                .contains(&"draft removed (seeder's grant): yes".to_owned())
+        );
+        let calls = std::fs::read_to_string(format!("{program}.log")).unwrap();
+        let mut dev_finds = 0;
+        for call in calls.lines() {
+            let service = call.split(' ').skip_while(|a| *a != "-s").nth(1);
+            match service {
+                Some("ai.hyperme.connector.dev") => {
+                    assert!(call.starts_with("find-generic-password "), "{call}");
+                    dev_finds += 1;
+                }
+                Some("ai.hyperme.test-seeder") => {}
+                other => panic!("{other:?}: {call}"),
+            }
+        }
+        assert!(dev_finds >= 1);
+        assert!(
+            rig.dev.issued_refresh_tokens().len() >= 2,
+            "a refresh rotated the token"
+        );
+
+        // A second run finds the draft already removed: the check fails, with exit code 1.
+        let (code, words) = cli(
+            &args,
+            &env(Some(TEST), Some(OWNER)),
+            &AllowingBrowser,
+            &rig.endpoints,
+            program,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code, 1);
+        assert!(words.ends_with("the connector check failed"), "{words}");
+        assert!(
+            words.contains("draft found with its exact title (seeder's grant): no"),
+            "{words}"
+        );
     }
 
     /// The guard the other tests rely on: the fake fails a test on a send, a permanent delete

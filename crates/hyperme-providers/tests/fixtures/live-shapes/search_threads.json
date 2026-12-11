@@ -1,0 +1,19 @@
+{
+  "threads?": [
+    {
+      "id": "string",
+      "messages?": [
+        {
+          "subject?": "string",
+          "sender?": "string",
+          "snippet?": "string",
+          "internalDate?": "string|number",
+          "labelIds?": ["string"]
+        }
+      ]
+    }
+  ],
+  "omittedContent?": "any",
+  "resultCountEstimate?": "number|string",
+  "nextPageToken?": "string"
+}
