@@ -53,7 +53,7 @@ pub fn can_continue(step: Step, checks: &Checks) -> bool {
 }
 
 /// [`can_continue`] for a copy that listens to the dictation key or not. A copy that does not
-/// (the dev app without `HYPERME_DEV_KEYS=1`, #842) can never paste a dictation in the Try it
+/// (a test copy without `HYPERME_DEV_KEYS=1`, #842, T-1) can never paste a dictation in the Try it
 /// box, so Done is ready there without one; its page says why (#849 AC-1, card #850). Every
 /// other screen, and every copy that listens, is exactly [`can_continue`].
 pub fn can_continue_for(step: Step, checks: &Checks, listens_to_keys: bool) -> bool {

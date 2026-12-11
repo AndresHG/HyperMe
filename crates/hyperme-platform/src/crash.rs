@@ -41,7 +41,8 @@ pub trait CrashFiles {
     fn system_reports(&self) -> Vec<CrashText>;
 }
 
-/// HyperMe's crash folder, `~/Library/Logs/HyperMe/crashes/` on macOS.
+/// HyperMe's crash folder, `crashes` in the app's log folder (`~/Library/Logs/HyperMe` on macOS,
+/// `~/Library/Logs/HyperMe Dev` for a test copy).
 #[derive(Debug, Clone)]
 pub struct CrashFolder {
     dir: PathBuf,
@@ -56,6 +57,11 @@ impl CrashFolder {
             home,
             version: version.to_owned(),
         }
+    }
+
+    /// The folder the crash files are written to.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// Installs the panic hook: write the crash file, then run the hook that was there before,
@@ -248,18 +254,15 @@ impl LocalCrashFiles {
         }
     }
 
-    /// The folders for this system and home folder: on macOS, `~/Library/Logs/HyperMe/crashes`
-    /// and `~/Library/Logs/DiagnosticReports`.
-    pub fn for_home(home: &Path, version: &str) -> Self {
-        let logs = home.join("Library").join("Logs");
+    /// The folders for this system and home folder: HyperMe's own crash files in `app_logs`'s
+    /// `crashes` (the app's log folder, `~/Library/Logs/HyperMe` or a test copy's
+    /// `~/Library/Logs/HyperMe Dev`, #843), and on macOS `~/Library/Logs/DiagnosticReports`.
+    pub fn for_home(home: &Path, app_logs: &Path, version: &str) -> Self {
         let home_text = Some(home.to_string_lossy().into_owned());
-        let reports = cfg!(target_os = "macos").then(|| logs.join("DiagnosticReports"));
+        let reports = cfg!(target_os = "macos")
+            .then(|| home.join("Library").join("Logs").join("DiagnosticReports"));
         LocalCrashFiles::new(
-            CrashFolder::new(
-                logs.join("HyperMe").join("crashes"),
-                home_text.clone(),
-                version,
-            ),
+            CrashFolder::new(app_logs.join("crashes"), home_text.clone(), version),
             reports,
             home_text,
         )

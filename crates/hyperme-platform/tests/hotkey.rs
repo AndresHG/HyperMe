@@ -213,3 +213,23 @@ fn key_names() {
         "names are lowercase, as the config stores them"
     );
 }
+
+/// T-1 AC-3: a listener's permit goes to the installed app always, and to any other copy only
+/// with its keys switch set to `1`.
+#[test]
+fn only_the_installed_app_or_the_switch_gets_a_listen_permit() {
+    use hyperme_platform::hotkey::ListenPermit;
+    use std::ffi::OsStr;
+    for switch in [None, Some(OsStr::new("1")), Some(OsStr::new("0"))] {
+        assert!(ListenPermit::check(true, switch).is_some(), "{switch:?}");
+    }
+    for off in [
+        None,
+        Some(OsStr::new("0")),
+        Some(OsStr::new("")),
+        Some(OsStr::new("yes")),
+    ] {
+        assert!(ListenPermit::check(false, off).is_none(), "{off:?}");
+    }
+    assert!(ListenPermit::check(false, Some(OsStr::new("1"))).is_some());
+}

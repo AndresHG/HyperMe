@@ -17,6 +17,8 @@
 # --build names the commit of the binary measured. Without it the commit is read when the app
 # starts, from the git tree the binary sits in, and marked when it may not match (#194).
 set -eu
+# An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
+export HYPERME_REQUIRE_TEST_COPY=1
 # shellcheck source=scripts/sample-lib.sh
 . "$(dirname "$0")/sample-lib.sh"
 

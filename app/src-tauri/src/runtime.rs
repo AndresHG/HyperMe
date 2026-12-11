@@ -20,9 +20,11 @@ use hyperme_core::traits::{
     DictationId, Error, ErrorKind, History, Inserter, TimingLine, TimingLog,
 };
 use hyperme_core::warnings::{Stderr, WarningsLayer};
-use hyperme_platform::card_keys::{CardKeys, CardSlot, macos::MacCardKeyTap};
+use hyperme_platform::card_keys::{CardKeys, CardSlot};
+
+use crate::global_keys::{self, CardTap};
+use crate::install::LogFolder;
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
-use hyperme_platform::hotkey::macos::HotkeyListener;
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
@@ -59,11 +61,11 @@ struct Shared {
     /// The bead at rest instead of nothing (U-13, brought forward by the owner).
     show_while_idle: bool,
     /// Hotkey listening must live as long as the app.
-    _hotkey: Option<HotkeyListener>,
+    _hotkey: Option<global_keys::Listener>,
     /// The optional command key's listener (spec 27, R-26).
-    _command_hotkey: Option<HotkeyListener>,
+    _command_hotkey: Option<global_keys::Listener>,
     /// The quick-sheet shortcut's listener (spec 391, R-6).
-    _sheet_hotkey: Option<HotkeyListener>,
+    _sheet_hotkey: Option<global_keys::Listener>,
     /// Replaces the providers the next dictation uses (specs/96-provider-settings, R-8).
     providers: Option<watch::Sender<Arc<Providers<any::Speech, any::Cleanup>>>>,
     /// The timing log, whose provider and model names follow a switch.
@@ -82,7 +84,7 @@ struct Shared {
     dictionary: Option<DictionaryUpdates>,
     /// The card on screen, while it is: the morning card or an alert (#92, R-19, R-36).
     /// With the keys it holds: clearing or replacing the card drops its tap (card keys).
-    card: CardSlot<pill::Card, MacCardKeyTap>,
+    card: CardSlot<pill::Card, CardTap>,
     /// The thread of an answer card a new dictation replaced: a question in that dictation
     /// continues it (spec 271, R-5); otherwise it is closed when the dictation ends (R-20).
     follow_up: Option<i64>,
@@ -117,7 +119,7 @@ struct Shared {
     mute: MuteSettings,
     /// The quick sheet's keys while it is open (spec 391, R-25): dropped when any other view
     /// takes the panel (`set_view`).
-    sheet_keys: CardKeys<MacCardKeyTap>,
+    sheet_keys: CardKeys<CardTap>,
     /// The last key or touch on the open sheet, for its two quiet minutes (R-26).
     sheet_touched: Instant,
     /// The sheet's ask box has the cursor (spec 391, R-24): the pill's panel is key. Cleared
@@ -190,11 +192,11 @@ pub fn flush_exports() {
     }
 }
 
-/// The warnings and errors file, `~/Library/Logs/HyperMe/warnings.log` (spec 182, R-14), with
-/// information and above echoed to standard error.
+/// The warnings and errors file, `warnings.log` in the app's log folder (spec 182, R-14; a test
+/// copy's own folder, #843), with information and above echoed to standard error.
 fn warnings_layer(app: &AppHandle) -> WarningsLayer {
     let home = app.path().home_dir().ok();
-    let file = RotatingFile::new(warnings_path(app), log_file::LIMIT);
+    let file = warnings_file(&log_folder(app));
     WarningsLayer::new(
         Arc::new(file),
         home.map(|h| h.to_string_lossy().into_owned()),
@@ -202,13 +204,22 @@ fn warnings_layer(app: &AppHandle) -> WarningsLayer {
     .echo(Arc::new(Stderr))
 }
 
-/// `~/Library/Logs/HyperMe/warnings.log`, or the data folder's `logs` without a home folder.
-pub fn warnings_path(app: &AppHandle) -> PathBuf {
-    app.path()
-        .home_dir()
-        .map(|home| home.join("Library").join("Logs").join("HyperMe"))
-        .unwrap_or_else(|_| data_dir(app).join("logs"))
-        .join("warnings.log")
+/// The file the warnings layer writes: `warnings.log` in `logs`.
+pub(crate) fn warnings_file(logs: &LogFolder) -> RotatingFile {
+    RotatingFile::new(logs.warnings(), log_file::LIMIT)
+}
+
+/// The log folder `main` made at start (`install::Logs`): every log writer and reader takes it
+/// from here, so none makes a log path of its own (#843).
+pub fn log_folder<R: tauri::Runtime>(app: &AppHandle<R>) -> LogFolder {
+    app.state::<crate::install::Logs>().0.clone()
+}
+
+/// `warnings.log` in this process's log folder (`~/Library/Logs/HyperMe`, or a test copy's
+/// `~/Library/Logs/HyperMe Dev`, #843): the warnings layer writes it; Diagnostics and Report a
+/// problem read it.
+pub fn warnings_path<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
+    log_folder(app).warnings()
 }
 
 /// The trace store, when it opened (spec 182).
@@ -228,7 +239,7 @@ pub fn config(app: &AppHandle) -> Result<Arc<Config>, ConfigError> {
 }
 
 /// A test copy started from a build folder uses `HyperMe Dev` instead (`install.rs`).
-pub fn data_dir(app: &AppHandle) -> PathBuf {
+pub fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
     data_dir_in(app.path().data_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
@@ -238,15 +249,6 @@ fn data_dir_in(support: PathBuf) -> PathBuf {
     support.join(crate::install::data_folder_name(
         crate::install::running_test_copy(),
     ))
-}
-
-/// The timing log (R-30): `~/Library/Logs/HyperMe/timing.tsv`, the app's log folder. Written
-/// only while timing is on in Settings.
-pub fn timing_path() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join("Library/Logs/HyperMe/timing.tsv")
 }
 
 /// Where the pill's top-left corner goes for a given width.
@@ -259,7 +261,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
     let history = Arc::new(Mutex::new(HistoryInner::default()));
     // Spec 182: every dictation's spans go to the trace layer; its timing sink writes the timing
     // log (R-30) while timing is on. Nothing here leaves the Mac.
-    let timing = Arc::new(Mutex::new(timing_log(&Config::default())));
+    let timing = Arc::new(Mutex::new(timing_log(&log_folder(app), &Config::default())));
     let timing_on = Arc::new(AtomicBool::new(false));
     let mut sinks: Vec<Arc<dyn TraceSink>> = vec![
         Arc::new(TimingSink::new(
@@ -306,7 +308,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         home_retry: None,
         history_enabled: self::config(app).map_or(true, |config| config.history.enabled),
         dictionary: None,
-        card: CardSlot::new(MacCardKeyTap),
+        card: CardSlot::new(global_keys::card_tap()),
         follow_up: None,
         question_card: false,
         own: None,
@@ -319,7 +321,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         microphones: Default::default(),
         last_microphone: Default::default(),
         mute: MuteSettings::new(true),
-        sheet_keys: CardKeys::new(MacCardKeyTap),
+        sheet_keys: CardKeys::new(global_keys::card_tap()),
         sheet_touched: Instant::now(),
         ask_cursor: false,
         dictation_target: crate::sheet_panel::Target::App,
@@ -432,7 +434,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
             shared.traces.clone(),
         )
     };
-    *timing.lock().unwrap_or_else(PoisonError::into_inner) = timing_log(&config);
+    *timing.lock().unwrap_or_else(PoisonError::into_inner) = timing_log(&log_folder(app), &config);
     timing_on.store(config.timing.log, Ordering::Relaxed);
     if let Some(store) = traces {
         store.set_labels(labels(&config));
@@ -443,8 +445,9 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let (events, events_rx) = mpsc::channel(1024);
     // The microphone's frames pass through a task that feeds the level meter.
     let (mic_tx, mic_rx) = mpsc::channel(1024);
-    // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy: it keeps its
-    // key listeners, so idle costs compare with 0.1, but sends the presses of both keys nowhere.
+    // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy and sends the
+    // presses of both keys nowhere. Since T-1 a test copy starts no key listener unless started
+    // with `HYPERME_DEV_KEYS=1`, so its idle costs leave out the listeners' event taps.
     #[cfg(feature = "gate391")]
     let hotkey_events = if crate::gate391::on() {
         mpsc::channel(1).0
@@ -453,11 +456,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     };
     #[cfg(not(feature = "gate391"))]
     let hotkey_events = events.clone();
-    let keys = global_key_listeners(|| {
-        let hotkey = HotkeyListener::start(&config.dictation.hotkey, hotkey_events.clone())
+    let keys = global_keys::listeners(|permit| {
+        let hotkey = global_keys::listen(permit, &config.dictation.hotkey, hotkey_events.clone())
             .map_err(|e| e.message)?;
-        let command_hotkey = command_key_listener(&config, &hotkey_events);
-        let sheet_hotkey = sheet_shortcut_listener(app, &config);
+        let command_hotkey = command_key_listener(permit, &config, &hotkey_events);
+        let sheet_hotkey = sheet_shortcut_listener(permit, app, &config);
         Ok((hotkey, command_hotkey, sheet_hotkey))
     })?;
     let (hotkey, command_hotkey, sheet_hotkey) = match keys {
@@ -562,44 +565,16 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     Ok(())
 }
 
-/// The switch that lets the dev app listen to the global keys (#841, card #842).
-const DEV_KEYS_SWITCH: &str = "HYPERME_DEV_KEYS";
-
-/// Whether a copy of `kind` listens to the dictation key, the command key and the quick-sheet
-/// shortcut, with [`DEV_KEYS_SWITCH`] set to `switch`. The dev app (`HyperMe Dev.app`) hears none
-/// of them unless started with `HYPERME_DEV_KEYS=1`, so a press meant for the installed app,
-/// running beside it, never records or pastes twice (#841 AC-7; default of card #842). The
-/// installed app and a test copy by its place listen as before.
-fn listens_to_global_keys(kind: crate::install::Kind, switch: Option<&std::ffi::OsStr>) -> bool {
-    kind != crate::install::Kind::DevApp || switch == Some(std::ffi::OsStr::new("1"))
-}
-
-/// Whether this process listens to the global keys ([`listens_to_global_keys`] for its kind and
-/// its environment). The walkthrough's Try it step asks it too (#849 AC-1).
-pub fn listens_to_global_keys_now() -> bool {
-    listens_to_global_keys(
-        crate::install::running_kind(),
-        std::env::var_os(DEV_KEYS_SWITCH).as_deref(),
-    )
-}
-
-/// The global key listeners `start` makes, or none, without calling it, where this process
-/// must not listen ([`listens_to_global_keys`]).
-fn global_key_listeners<L>(start: impl FnOnce() -> Result<L, String>) -> Result<Option<L>, String> {
-    if listens_to_global_keys_now() {
-        start().map(Some)
-    } else {
-        tracing::info!("the dev app listens to no global key; start it with {DEV_KEYS_SWITCH}=1");
-        Ok(None)
-    }
-}
-
 /// The optional command key (spec 27, R-26): only with a key set. Its key-down starts a dictation routed as a command without the name; its key-up ends it like the
 /// dictation key's. A key that cannot be listened to leaves dictation working without it.
-fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option<HotkeyListener> {
+fn command_key_listener(
+    permit: &global_keys::Permit,
+    config: &Config,
+    events: &mpsc::Sender<Event>,
+) -> Option<global_keys::Listener> {
     let key = config.dictation.command_hotkey.as_ref()?;
     let (tx, mut rx) = mpsc::channel(64);
-    let listener = match HotkeyListener::start(key, tx) {
+    let listener = match global_keys::listen(permit, key, tx) {
         Ok(listener) => listener,
         Err(error) => {
             tracing::warn!("command key not listened to: {}", error.message);
@@ -624,7 +599,11 @@ fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option
 /// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
 /// Right Option, and is then not listened to until another is chosen in Settings). Each press
 /// opens the sheet with the cursor in the ask box, or closes it.
-fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyListener> {
+fn sheet_shortcut_listener(
+    permit: &global_keys::Permit,
+    app: &AppHandle,
+    config: &Config,
+) -> Option<global_keys::Listener> {
     if let Some(what) = config.dictation.sheet_shortcut_clash() {
         tracing::warn!("quick-sheet shortcut not listened to: it overlaps the {what}");
         return None;
@@ -632,7 +611,7 @@ fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyLis
     // Turned off in Settings: nothing is listened to.
     let shortcut = config.dictation.sheet_shortcut()?;
     let (tx, mut rx) = mpsc::channel(8);
-    let listener = match HotkeyListener::start(&shortcut, tx) {
+    let listener = match global_keys::listen(permit, &shortcut, tx) {
         Ok(listener) => listener,
         Err(error) => {
             tracing::warn!("quick-sheet shortcut not listened to: {}", error.message);
@@ -831,7 +810,7 @@ pub fn reload_providers(app: &AppHandle) -> Result<(), String> {
             shared.traces.clone(),
         )
     };
-    *timing.lock().unwrap_or_else(PoisonError::into_inner) = timing_log(&config);
+    *timing.lock().unwrap_or_else(PoisonError::into_inner) = timing_log(&log_folder(app), &config);
     timing_on.store(config.timing.log, Ordering::Relaxed);
     if let Some(store) = traces {
         store.set_labels(labels(&config));
@@ -882,10 +861,11 @@ fn labels(config: &Config) -> Labels {
     }
 }
 
-/// The timing log, labelled with the config's providers and models.
-fn timing_log(config: &Config) -> FileTimingLog {
+/// The timing log (R-30), `timing.tsv` in `logs` (a test copy's under `HyperMe Dev`, #843),
+/// labelled with the config's providers and models. Written only while timing is on in Settings.
+pub(crate) fn timing_log(logs: &LogFolder, config: &Config) -> FileTimingLog {
     FileTimingLog::new(
-        timing_path(),
+        logs.timing(),
         Names {
             speech_provider: config.speech.provider.clone(),
             speech_model: config.speech.model.clone(),
@@ -4448,41 +4428,57 @@ mod tests {
         assert_eq!(data_dir_in(support.clone()), support.join("HyperMe"));
     }
 
-    /// #841 AC-7: only the dev app's switch decides, and only for the dev app: it listens with
-    /// `HYPERME_DEV_KEYS=1` and with nothing else; the installed app and a test copy by its place
-    /// always listen.
+    /// #843 AC-1, the readers: Diagnostics and Report a problem read the warnings log in the
+    /// log folder `main` made and the app manages.
     #[test]
-    fn only_the_dev_app_needs_its_switch_to_listen_to_the_keys() {
-        use crate::install::Kind;
-        use std::ffi::OsStr;
-        for switch in [None, Some(OsStr::new("1")), Some(OsStr::new("0"))] {
-            assert!(
-                listens_to_global_keys(Kind::Installed, switch),
-                "{switch:?}"
+    fn the_log_readers_take_the_one_log_folder() {
+        use crate::install::{Kind, Logs, forced};
+        let home = std::path::Path::new("/Users/someone");
+        let _home = forced::home(home);
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
+            let _forced = forced::kind(kind);
+            let logs = LogFolder::of_this_process();
+            let app = tauri::test::mock_builder()
+                .manage(Logs(logs.clone()))
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .unwrap();
+            assert_eq!(log_folder(app.handle()), logs, "{kind:?}");
+            assert_eq!(
+                warnings_path(app.handle()),
+                home.join("Library/Logs").join(folder).join("warnings.log"),
+                "{kind:?}"
             );
-            assert!(listens_to_global_keys(Kind::TestCopy, switch), "{switch:?}");
         }
-        assert!(!listens_to_global_keys(Kind::DevApp, None));
-        assert!(!listens_to_global_keys(Kind::DevApp, Some(OsStr::new("0"))));
-        assert!(!listens_to_global_keys(Kind::DevApp, Some(OsStr::new(""))));
-        assert!(listens_to_global_keys(Kind::DevApp, Some(OsStr::new("1"))));
     }
 
-    /// #841 AC-7: the dev app (no switch in the test's environment) starts no listener at all;
-    /// the installed app and a test copy by its place start them.
+    /// #843 AC-1, AC-6: from a home with no folders, the warnings file and the timing log, given
+    /// the log folder, create only their file in it.
     #[test]
-    fn the_dev_app_starts_no_global_key_listener() {
+    fn the_warnings_and_timing_logs_create_nothing_else() {
+        use crate::install::scratch_home::{Home, one_log};
         use crate::install::{Kind, forced};
-        assert!(std::env::var_os(DEV_KEYS_SWITCH).is_none());
-        {
-            let _forced = forced::kind(Kind::DevApp);
-            let keys: Option<()> =
-                global_key_listeners(|| panic!("the dev app started a key listener")).unwrap();
-            assert!(keys.is_none());
-        }
-        for kind in [Kind::Installed, Kind::TestCopy] {
+        use hyperme_core::traits::TimingLog as _;
+        use hyperme_core::warnings::LineSink as _;
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
             let _forced = forced::kind(kind);
-            assert_eq!(global_key_listeners(|| Ok(7)), Ok(Some(7)), "{kind:?}");
+            let home = Home::new("warnings");
+            let _home = forced::home(home.path());
+            warnings_file(&LogFolder::of_this_process()).write_line("a warning");
+            assert_eq!(home.created(), one_log(folder, "warnings.log"), "{kind:?}");
+
+            let home = Home::new("timing");
+            let _home = forced::home(home.path());
+            timing_log(&LogFolder::of_this_process(), &Config::default())
+                .record(&crate::install::scratch_home::timing_line());
+            assert_eq!(home.created(), one_log(folder, "timing.tsv"), "{kind:?}");
         }
     }
 

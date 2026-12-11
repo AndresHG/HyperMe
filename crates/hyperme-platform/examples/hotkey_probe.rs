@@ -6,10 +6,13 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         use hyperme_core::config::Hotkey;
+        use hyperme_platform::hotkey::ListenPermit;
         use hyperme_platform::hotkey::macos::HotkeyListener;
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        let _listener = match HotkeyListener::start(&Hotkey::Fn, tx) {
+        // A probe run by hand from a terminal listens as the installed app does.
+        let permit = ListenPermit::check(true, None).expect("the installed app's permit");
+        let _listener = match HotkeyListener::start(&permit, &Hotkey::Fn, tx) {
             Ok(listener) => listener,
             Err(error) => {
                 eprintln!("{error}");

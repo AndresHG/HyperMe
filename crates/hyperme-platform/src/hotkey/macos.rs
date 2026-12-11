@@ -117,8 +117,12 @@ pub struct HotkeyListener {
 }
 
 impl HotkeyListener {
-    /// Starts listening for `hotkey` and Esc, sending events to `events`.
-    pub fn start(hotkey: &Hotkey, events: mpsc::Sender<Event>) -> Result<Self, Error> {
+    /// Starts listening for `hotkey` and Esc, sending events to `events`: only with a permit.
+    pub fn start(
+        _permit: &super::ListenPermit,
+        hotkey: &Hotkey,
+        events: mpsc::Sender<Event>,
+    ) -> Result<Self, Error> {
         let matcher = Matcher::new(hotkey)?;
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()

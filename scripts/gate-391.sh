@@ -45,6 +45,8 @@
 # It keeps a copy of the test copies' config ("HyperMe Dev") and puts it back at the end. Stopped early (Ctrl-C or TERM), it stops the copy, writes the
 # report with what it measured so far (marked as stopped), puts the config back and exits.
 set -eu
+# An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
+export HYPERME_REQUIRE_TEST_COPY=1
 
 out=""
 only=""

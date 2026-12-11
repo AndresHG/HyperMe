@@ -19,6 +19,8 @@
 # Local only, never in CI: it needs a display, the release app and the Microphone permission
 # (run it from a terminal that has it, or point it at a bundled build). Numbers only. macOS only.
 set -eu
+# An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
+export HYPERME_REQUIRE_TEST_COPY=1
 
 presses=20
 out=""

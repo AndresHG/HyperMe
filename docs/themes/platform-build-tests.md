@@ -249,9 +249,36 @@ screen. A thread that needs any of these asks the coordinator.
 
 **Test copies.** Copy the binary to `$TMPDIR`, sign it with `sign_test_binary`
 (`scripts/signing.sh`), start it, and stop it by its own pid. One at a time, only in the slot
-the coordinator gives, and no window unless the check needs one. A test copy listens to the same
-key as his app, so it records and pastes beside it
-([0.2 plan](../plans/2026-11-29-v0-2.md)). A test copy of a fresh build reads his provider keys,
+the coordinator gives, and no window unless the check needs one. A test copy listened to the same
+key as his app, so it recorded and pasted beside it ([0.2 plan](../plans/2026-11-29-v0-2.md)); on
+10 December 2026 a build a measuring script started from `target/` recorded five of his
+dictations while his app was closed. Since T-1 of the [test-system list](../plans/2026-12-10-test-system.md)
+no test copy of either kind (a build by its place, or the dev app) starts a global key listener or
+holds a card's Enter and Esc unless started with `HYPERME_DEV_KEYS=1`: `global_keys.rs` is the
+only file that starts a listener or makes the card-key tap, and both need a `Permit` that a test
+copy without the switch never gets; no launching script passes the switch (card [#842](https://github.com/AndresHG/hyperme/issues/842)'s default,
+[#845](https://github.com/AndresHG/hyperme/issues/845)); measuring scripts tap the key inside the app
+(`HYPERME_PERF_TAPS`), which no listener gates. So an idle measurement of a test copy
+(`measure-idle.sh`, `gate-391.sh`'s idle windows, T-9) leaves out the three listen-only event taps
+the installed app runs: compare only builds that both contain T-1, and read an absolute idle number
+as slightly under the installed app's. Every script that launches a copy exports
+`HYPERME_REQUIRE_TEST_COPY=1` (and passes it with `open --env`, as `open` hands over no shell
+variable), and an installed copy started with it exits with status 3 before its crash hook, data
+folder, keychain or log is touched ([#820](https://github.com/AndresHG/hyperme/issues/820);
+`main`'s `head`; `launch_scripts_tests.rs` holds every launching script). A test copy's logs go to
+`~/Library/Logs/HyperMe Dev`: `warnings.log`, `crashes/`, `permissions.log` and `timing.tsv`.
+`main`'s `head` makes the one `install::LogFolder` once, and hands it to the crash hook and, as
+managed state, to every log writer and reader (Diagnostics, Report a problem, Settings); no other
+file names a log path. The installed app keeps `~/Library/Logs/HyperMe`
+([#843](https://github.com/AndresHG/hyperme/issues/843)). Known and not changed by T-1: a copy by
+its place reads the installed app's provider keys, read-only
+([#898](https://github.com/AndresHG/hyperme/issues/898)); `measure-voice-edits.sh` and
+`measure-commands.sh` read and write `~/Library/Logs/HyperMe`, since they measure the installed
+app; and an installed app under a path containing `/target/` is judged a test copy, so it now also
+listens to no key.
+A `hyperme://` link from outside (`RunEvent::Opened`) that reaches a test copy is dropped
+(`connectors::PendingLinks`); the app's own links (a Setup row, an expired account's alert) still
+open. A test copy of a fresh build reads his provider keys,
 and macOS then shows a keychain password prompt (a new build's signature is new to the
 keychain). So a fresh build is never started as a test copy unless he is at the Mac and has
 been told first; he clicks Allow, not Always Allow, and no session clicks it (owner's 0.3.0
@@ -265,8 +292,9 @@ restart and relaunch through a fake that records quit, restart or relaunch). Two
 outside the code: any launch of a copy registers its bundle under `org.hyperme.HyperMe` with
 LaunchServices, and a test copy made by `ditto` of a release bundle declares the `hyperme://`
 scheme (`scripts/bundle-macos.sh` declares it only for `~/Applications` or `--register-scheme`), so
-a `hyperme://` link can reach either copy. Test copies should not declare it; stripping it and
-ignoring links in a test copy is [#835](https://github.com/AndresHG/hyperme/issues/835). Whether a copy is a test copy is judged from its path
+a `hyperme://` link can reach either copy. Test copies should not declare it; a test copy ignores
+such links since T-1, and stripping the declaration from copied bundles is the second part of
+[#835](https://github.com/AndresHG/hyperme/issues/835). Whether a copy is a test copy is judged from its path
 (`install::is_test_copy_launch`), once per process: on the path as launched and on where it really
 is (links and `..` followed), and either one looking like a test place, or a path that cannot be
 followed, makes it a test copy ([#788](https://github.com/AndresHG/hyperme/issues/788); the owner's
@@ -282,10 +310,11 @@ cannot flip it (a test holds the static). Every place that takes the verdict
 `install::running_test_copy`, and a test forces the verdict each way to hold each place. A script
 that starts copies resolves the path first and launches the resolved one, as
 `scripts/keydown-turns.sh` does; `scripts/test-copy-paths.txt` holds the table both text rules are
-tested on. Not closed ([#820](https://github.com/AndresHG/hyperme/issues/820)): a compiled launcher in a test
-place that execs the installed binary by its own path, and a hard link to or a plain copy of a
-`target/` build placed in an `.app` outside the test places, which counts as installed: the rule
-judges where a program is, never where it came from.
+tested on. A compiled launcher in a test place that execs the installed binary by its own path, and
+a hard link to or a plain copy of a `target/` build placed in an `.app` outside the test places,
+count as installed (the rule judges where a program is, never where it came from); since T-1 such a
+start from a test script is refused by `HYPERME_REQUIRE_TEST_COPY` (#820). An installed version
+older than T-1 does not know the variable and is not protected.
 
 **The dev app** ([#841](https://github.com/AndresHG/hyperme/issues/841)) is the test copy as an
 application of its own, so desktop tools can click in it and macOS keeps its grants apart:
@@ -308,9 +337,7 @@ rewrites his keys and causes no keychain prompt for them), and starts no global 
 Its first run asks for its own Microphone, Accessibility and Input Monitoring once; the numbered steps are
 in the pull request for #841. The normal bundle's Info.plist is held byte for byte to
 `app/src-tauri/tests/fixtures/bundle-plist/` (master d88ec96); never regenerate those fixtures from
-the script. Still shared with the installed app by every test copy, the dev app included: the log
-folder `~/Library/Logs/HyperMe` (warnings, crash files, permissions log;
-[#843](https://github.com/AndresHG/hyperme/issues/843)).
+the script. Its logs go to `~/Library/Logs/HyperMe Dev` since T-1 (#843).
 
 **The dev app's first run** ([#849](https://github.com/AndresHG/hyperme/issues/849), after the
 owner's run of 10 December 2026). Its name comes from one place, `install::app_name` ("HyperMe
@@ -355,8 +382,9 @@ and only a crash report written during the run proves the runner writes them. It
 only app paths: the core and providers run at start too) as the `app-start` job of `ci.yml`,
 under the CI gate, which reads a cancelled run (no runner acquired) as red; nightly on master;
 and by hand. Not covered: a microphone, the dictation key, real permission dialogs, keys and
-sign-ins, the installed app's updater, runs longer than 30 s. `~/Library/Logs/HyperMe` is
-reported, not failed, until #843. Slice 6 of spec 671 (the rig build) is still next.
+sign-ins, the installed app's updater, runs longer than 30 s. The evidence copies the dev app's
+own `~/Library/Logs/HyperMe Dev`; a `~/Library/Logs/HyperMe` after the run is reported as #843
+back. Slice 6 of spec 671 (the rig build) is still next.
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.

@@ -23,6 +23,8 @@
 # binary. No check here can tell that apart, and anyone who can build one can run the binary
 # directly; only the app could refuse it (#788).
 set -eu
+# An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
+export HYPERME_REQUIRE_TEST_COPY=1
 
 # Whether the app at this path counts itself a test copy, by the same places as the app's own
 # `install::is_test_copy` (app/src-tauri/src/install.rs): a Cargo `target` folder, `/tmp`, or

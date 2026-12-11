@@ -167,7 +167,7 @@ pub struct Permissions {
 #[tauri::command]
 #[specta::specta]
 pub fn onboarding_checks(app: AppHandle) -> Permissions {
-    log_permissions();
+    log_permissions(&crate::runtime::log_folder(&app));
     let config = crate::runtime::config(&app).ok();
     Permissions {
         accessibility: permissions::accessibility(),
@@ -218,10 +218,9 @@ pub fn onboarding_mic(app: AppHandle, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Appends the raw permission facts to `~/Library/Logs/HyperMe/permissions.log` whenever they
+/// Appends the raw permission facts to `permissions.log` in the app's log folder whenever they
 /// change, so a grant that does not show up can be diagnosed. Facts only, no user data.
-fn log_permissions() {
-    use std::io::Write;
+fn log_permissions(logs: &crate::install::LogFolder) {
     static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
     let line = permissions::diagnostics();
     let mut last = LAST
@@ -231,8 +230,14 @@ fn log_permissions() {
         return;
     }
     last.clone_from(&line);
-    let path = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-        .join("Library/Logs/HyperMe/permissions.log");
+    append_permissions(logs, &line);
+}
+
+/// Appends `line`, stamped, to `permissions.log` in `logs`: a test copy's, the dev app included,
+/// under `~/Library/Logs/HyperMe Dev` (#843).
+pub(crate) fn append_permissions(logs: &crate::install::LogFolder, line: &str) {
+    use std::io::Write;
+    let path = logs.permissions();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -327,7 +332,7 @@ pub struct ThisCopy {
 pub fn this_copy() -> ThisCopy {
     ThisCopy {
         name: crate::install::running_app_name().to_owned(),
-        listens_to_keys: crate::runtime::listens_to_global_keys_now(),
+        listens_to_keys: crate::global_keys::listens_now(),
     }
 }
 
@@ -525,7 +530,7 @@ pub fn onboarding_other_providers(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn onboarding_can_continue(step: onboarding::Step, checks: onboarding::Checks) -> bool {
-    onboarding::can_continue_for(step, &checks, crate::runtime::listens_to_global_keys_now())
+    onboarding::can_continue_for(step, &checks, crate::global_keys::listens_now())
 }
 
 #[tauri::command]
@@ -540,6 +545,34 @@ pub fn onboarding_done(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// #843 AC-1, AC-6: from a home with no folders, the permissions logger, given the log folder
+    /// of a test copy, the dev app included, creates only
+    /// `~/Library/Logs/HyperMe Dev/permissions.log`; the installed app's, only
+    /// `~/Library/Logs/HyperMe/permissions.log`, as before.
+    #[test]
+    fn the_permissions_log_goes_to_the_log_folder_and_nowhere_else() {
+        use crate::install::scratch_home::{Home, one_log};
+        use crate::install::{Kind, LogFolder, forced};
+        for (kind, folder) in [
+            (Kind::DevApp, "HyperMe Dev"),
+            (Kind::TestCopy, "HyperMe Dev"),
+            (Kind::Installed, "HyperMe"),
+        ] {
+            let _forced = forced::kind(kind);
+            let home = Home::new("permissions");
+            let _home = forced::home(home.path());
+            let logs = LogFolder::of_this_process();
+            append_permissions(&logs, "accessibility=1");
+            assert_eq!(
+                home.created(),
+                one_log(folder, "permissions.log"),
+                "{kind:?}"
+            );
+            let text = std::fs::read_to_string(logs.permissions()).unwrap();
+            assert!(text.ends_with(" accessibility=1\n"), "{text:?}");
+        }
+    }
+
     use super::*;
 
     /// #750 AC-3, AC-4: "Relaunch HyperMe" in a test copy only quits it; the installed app
@@ -594,28 +627,29 @@ mod tests {
         );
     }
 
-    /// #849 AC-1: Done on Try it follows whether this copy listens to the dictation key: the
-    /// dev app without `HYPERME_DEV_KEYS=1` (the test's environment has none) finishes without a
-    /// dictation; the installed app and a test copy by its place wait for one, as before.
+    /// #849 AC-1: Done on Try it follows whether this copy listens to the dictation key: a test
+    /// copy, the dev app or a build, without `HYPERME_DEV_KEYS=1` (the test's environment has
+    /// none) finishes without a dictation (T-1); the installed app waits for one, as before.
     #[test]
     fn try_it_waits_for_a_dictation_only_where_the_key_is_heard() {
         use crate::install::{Kind, forced};
         assert!(std::env::var_os("HYPERME_DEV_KEYS").is_none());
         let none = onboarding::Checks::default();
-        {
-            let _forced = forced::kind(Kind::DevApp);
-            assert!(onboarding_can_continue(onboarding::Step::Try, none));
-            assert!(!onboarding_can_continue(onboarding::Step::Keys, none));
-            assert!(!this_copy().listens_to_keys);
-        }
-        for kind in [Kind::Installed, Kind::TestCopy] {
+        for kind in [Kind::DevApp, Kind::TestCopy] {
             let _forced = forced::kind(kind);
             assert!(
-                !onboarding_can_continue(onboarding::Step::Try, none),
+                onboarding_can_continue(onboarding::Step::Try, none),
                 "{kind:?}"
             );
-            assert!(this_copy().listens_to_keys, "{kind:?}");
+            assert!(
+                !onboarding_can_continue(onboarding::Step::Keys, none),
+                "{kind:?}"
+            );
+            assert!(!this_copy().listens_to_keys, "{kind:?}");
         }
+        let _forced = forced::kind(Kind::Installed);
+        assert!(!onboarding_can_continue(onboarding::Step::Try, none));
+        assert!(this_copy().listens_to_keys);
     }
 
     /// #849 AC-3: the pages and the window title name the dev app "HyperMe Dev" and every other
