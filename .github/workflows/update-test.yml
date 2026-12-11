@@ -146,7 +146,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/candidate/update.app.tar.gz" -C "$stage"
           version=$(defaults read "$stage/HyperMe.app/Contents/Info" CFBundleShortVersionString)
           echo "CANDIDATE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "Candidate: $version (${CANDIDATE_TAG:-this commit's build})" >> "$GITHUB_STEP_SUMMARY"
+          echo "Candidate: $version (${CANDIDATE_TAG:-built from this commit})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: The driver and the checker
         run: |
