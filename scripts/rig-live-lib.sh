@@ -266,6 +266,22 @@ bubble_centre() {
   echo "$found"
 }
 
+# AC-31: the window numbers to capture, from the same list: the bubble's (the rule above), and the
+# pill's panel, which holds the pill and the cards (the app's one other window on screen above
+# normal windows). Each prints nothing, and fails, unless exactly one window matches.
+bubble_window() {
+  local found
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $1 }' "$1")
+  [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
+  echo "$found"
+}
+panel_window() {
+  local found
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 != $9 { print $1 }' "$1")
+  [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
+  echo "$found"
+}
+
 # moment <tag> <selection|->: needs `fx`, `flog` and `expect` from the caller. The moment is
 # expected; if the fixture wrote no state line for it within 5 s, a second moment `<tag>-late`
 # is expected too, which no state line ever answers: a state that arrives late describes a later
@@ -383,4 +399,46 @@ look_verdict() {
     esac
   done
   return "$status"
+}
+
+# Design 9: idle, with wide limits on a shared runner, to catch a leak or a busy loop; the budget
+# itself stays with layer 7 and the M runs. <kib>: the app's and its WebKit helpers' physical
+# footprint; <cpu>: their processor time over the sample, in percent of one core.
+IDLE_LIVE_KIB=133120
+IDLE_LIVE_CPU=2.00
+idle_verdict() {
+  local kib=$1 cpu=$2
+  if ! is_count "$kib" || ! [[ "$cpu" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "not measured: memory '$kib' KiB, processor '$cpu'%"
+    return 3
+  fi
+  if [ "$kib" -gt "$IDLE_LIVE_KIB" ] || awk -v c="$cpu" -v l="$IDLE_LIVE_CPU" 'BEGIN { exit !(c > l) }'; then
+    echo "idle at $kib KiB and $cpu%, over $IDLE_LIVE_KIB KiB or $IDLE_LIVE_CPU%"
+    return 1
+  fi
+  echo "idle at $kib KiB and $cpu%"
+}
+
+# Design 4.1: the budget report (`hyperme-quality budgets --require key_down --json <json>`) on the
+# run's own traces, with its <exit> status. Key-down must be measured: too few rows or none is red.
+# Its value against the owner's thresholds is said, not red: a shared runner is not his Mac, and
+# the budget stays with layer 7 (design 9). A report that could not read, or wrote nothing, is not
+# measured.
+budgets_verdict() {
+  local json=$1 status
+  if [ "$2" = 2 ] || [ ! -s "$json" ]; then
+    echo "not measured: the budget report could not read the run's traces (exit $2)"
+    return 3
+  fi
+  status=$(jq -r '.periods[0].measures.key_down.status // "missing"' "$json" 2> /dev/null)
+  local said
+  said=$(jq -r '.periods[0].measures.key_down | "key-down \(.count // "?") rows, median \(.p50_ms // "?") ms, 90th percentile \(.p90_ms // "?") ms"' "$json" 2> /dev/null)
+  case "$status" in
+    ok) echo "$said" ;;
+    red) echo "$said: over the owner's thresholds on this runner, said and not red (design 9)" ;;
+    *)
+      echo "key-down $status in the run's own traces (--require key_down)"
+      return 1
+      ;;
+  esac
 }

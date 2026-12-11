@@ -511,5 +511,42 @@ look_is 3 "AC-31: an unreadable result is not measured" "bubble diff x 1" "pill 
 look_is 3 "AC-31: no results at all are not measured" ""
 look_is 1 "AC-31: the share is a share of the window, not a count" "bubble diff 0 100" "pill diff 2 100" "card diff 0 100"
 
+# AC-31: which window is captured, from a window list (trial 6's shape: the bubble, the pill's
+# panel, and a window off screen).
+printf '42\t5433\thyperme\t0\t0\t0\t268\t500\t500\t\n41\t5433\thyperme\t19\t1\t464\t600\t96\t96\t\n39\t5433\thyperme\t25\t1\t332\t486\t360\t106\tTauri App\n7\t99\tFixture\t0\t1\t0\t0\t480\t200\tFixture\n' > "$scratch/w.tsv"
+window_is() { [ "$("$1" "$scratch/w.tsv" "$2")" = "$3" ]; }
+expect 0 "AC-31: the bubble's window is the square one above normal windows" window_is bubble_window 5433 41
+expect 0 "AC-31: the pill's panel is the app's other window on screen above normal windows" window_is panel_window 5433 39
+expect 1 "AC-31: another app's windows are never taken" window_is panel_window 99 7
+printf '39\t5433\thyperme\t25\t1\t0\t0\t360\t106\t\n40\t5433\thyperme\t25\t1\t0\t0\t360\t200\t\n' > "$scratch/w2.tsv"
+two_panels() { ! panel_window "$scratch/w2.tsv" 5433; }
+expect 0 "AC-31: two candidate panels are no answer" two_panels
+
+# --- Design 9: idle, with wide limits on a shared runner (130 MB, 2% of one core) --------------
+status_is 0 "design 9: idle at 120 MB and 1.5% is green" idle_verdict 122880 1.5
+status_is 1 "design 9: idle over 130 MB is red" idle_verdict 133121 0.1
+status_is 1 "design 9: idle over 2% is red" idle_verdict 100000 2.01
+status_is 0 "design 9: idle at exactly the limits is green" idle_verdict 133120 2.00
+status_is 3 "design 9: a memory reading it could not take is not measured" idle_verdict "" 0.5
+status_is 3 "design 9: a processor reading it could not take is not measured" idle_verdict 100000 "n/a"
+
+# --- Design 4.1: the budget report on the run's own traces, with --require key_down -------------
+bjson() { # <key_down status> <p50> <p90>
+  printf '{"verdict":"x","periods":[{"name":"window","measures":{"key_down":{"status":"%s","count":30,"p50_ms":%s,"p90_ms":%s}}}]}\n' "$1" "$2" "$3" > "$scratch/b.json"
+}
+budgets_is() { # <status> <case> <key_down status> <report exit>
+  bjson "$3" 60 90
+  status_is "$1" "$2" budgets_verdict "$scratch/b.json" "$4"
+}
+budgets_is 0 "design 4.1: key-down measured within its thresholds is green" ok 0
+budgets_is 0 "design 9: key-down measured over its thresholds is said, not red (the runner is not the owner's Mac)" red 1
+budgets_is 1 "design 4.1: key-down with too few rows is red (--require)" too_few 1
+budgets_is 1 "design 4.1: key-down not measured is red" not_measured 1
+budgets_is 3 "design 4.1: a report that could not read the store is not measured" ok 2
+no_json() { rm -f "$scratch/b.json"; budgets_verdict "$scratch/b.json" 0; }
+status_is 3 "design 4.1: no report written is not measured" no_json
+said_values() { bjson red 410 820; budgets_verdict "$scratch/b.json" 1 | grep -q "median 410 ms, 90th percentile 820 ms"; }
+expect 0 "design 4.1: the report's key-down numbers are said" said_values
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
