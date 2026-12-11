@@ -345,3 +345,42 @@ unreliable_checks() {
       grep -qx "ok $name" "$2" && echo "$name"
     done
 }
+
+# AC-31: the native look. <results> holds one line a window of LOOK_WINDOWS, `<name> <result>`, as
+# rig-live.sh writes it from `swift scripts/rig-windows.swift compare <capture> <approved>`:
+# `diff <differing pixels> <pixels>`, `size <capture WxH> <approved WxH>`, `no-capture` or
+# `no-approved`. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
+# is red; a window with no capture, no approved image, or no readable result is not measured
+# (status 3), never green. Says each window's result on stdout.
+LOOK_WINDOWS="bubble pill card"
+LOOK_MAX_PERMILLE=10
+look_verdict() {
+  local status=0 w line differing pixels
+  for w in $LOOK_WINDOWS; do
+    line=$(awk -v w="$w" '$1 == w { $1 = ""; sub(/^ /, ""); print; exit }' "$1" 2> /dev/null)
+    case "$line" in
+      "diff "*)
+        read -r _ differing pixels <<< "$line"
+        if ! is_count "$differing" || ! is_count "$pixels" || [ "$pixels" -eq 0 ]; then
+          echo "$w: not measured: the comparison said '$line'"
+          [ "$status" -eq 1 ] || status=3
+        elif [ $((differing * 1000)) -gt $((pixels * LOOK_MAX_PERMILLE)) ]; then
+          echo "$w: $differing of $pixels pixels changed, over $LOOK_MAX_PERMILLE in 1000"
+          status=1
+        else
+          echo "$w: $differing of $pixels pixels changed"
+        fi
+        ;;
+      "size "*)
+        read -r _ differing pixels <<< "$line"
+        echo "$w: captured at $differing points, the approved image is $pixels"
+        status=1
+        ;;
+      *)
+        echo "$w: not measured: ${line:-no result}"
+        [ "$status" -eq 1 ] || status=3
+        ;;
+    esac
+  done
+  return "$status"
+}

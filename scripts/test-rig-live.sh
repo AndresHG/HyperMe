@@ -490,5 +490,26 @@ printf '# live\nok one\n' > "$scratch/green.tap"
 none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.tap")" ]; }
 expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
 
+# --- AC-31: the native look ----------------------------------------------------------------------
+# look_verdict <results>: one line a window, `<name> <result>` as rig-live.sh writes it from
+# `rig-windows.swift compare`: `diff <differing> <total>`, `size <capture> <approved>`,
+# `no-capture` or `no-approved`.
+look_is() { # <status> <name> <result lines...>
+  local want=$1 name=$2
+  shift 2
+  printf '%s\n' "$@" > "$scratch/look.txt"
+  status_is "$want" "$name" look_verdict "$scratch/look.txt"
+}
+look_is 0 "AC-31: the three windows as approved are green" "bubble diff 0 36864" "pill diff 12 152640" "card diff 0 200000"
+look_is 1 "AC-31: a window over the share of changed pixels is red" "bubble diff 0 36864" "pill diff 2000 152640" "card diff 0 200000"
+look_is 1 "AC-31: a window of another size is red" "bubble size 96x96 128x128" "pill diff 0 1" "card diff 0 1"
+look_is 3 "AC-31: a window with no approved image is not measured" "bubble no-approved" "pill diff 0 1" "card diff 0 1"
+look_is 3 "AC-31: a window that could not be captured is not measured" "bubble diff 0 1" "pill no-capture" "card diff 0 1"
+look_is 1 "AC-31: red wins over not measured" "bubble size 1x1 2x2" "pill no-capture" "card diff 0 1"
+look_is 3 "AC-31: a window missing from the results is not measured" "bubble diff 0 1" "pill diff 0 1"
+look_is 3 "AC-31: an unreadable result is not measured" "bubble diff x 1" "pill diff 0 1" "card diff 0 1"
+look_is 3 "AC-31: no results at all are not measured" ""
+look_is 1 "AC-31: the share is a share of the window, not a count" "bubble diff 0 100" "pill diff 2 100" "card diff 0 100"
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
