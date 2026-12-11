@@ -312,6 +312,14 @@ run_gate
 only_red "AC-1 R-1 is red for a [run] step whose test no report holds" R-1
 
 fresh
+cp "$R/$TABLE" "$work/outside-table.md"
+grep -v '^hands-on ' "$REC" > "$REC.new" && mv "$REC.new" "$REC"
+echo "hands-on passed ../outside-table.md" >> "$REC"
+run_gate
+expect "AC-1 R-1 is red for a hands-on table outside the repository" R-1 red
+expect "AC-1 R-6 is red for that line's evidence outside the repository" R-6 red
+
+fresh
 grep -v '^hands-on ' "$REC" > "$REC.new" && mv "$REC.new" "$REC"
 run_gate
 only_red "AC-1 R-1 is red when the candidate record has no hands-on line" R-1
@@ -322,6 +330,18 @@ write_table "$C" passed passed
 sed -i.bak 's/Build it/Build it again/' "$STEPS"
 run_gate
 only_red "AC-1 R-1 is red when the hands-on table answers another steps file" R-1
+
+fresh
+write_table "$C" failed passed
+echo "| M-1 | mac | passed | the dev app on his Mac | ${C%"${C#???????}"} | shots/M-1.png |" >> "$R/$TABLE"
+run_gate
+only_red "AC-1 R-1 is red when the hands-on table lists a step twice (review of PR 910)" R-1
+
+fresh
+# shellcheck disable=SC2016 # the backticks are the table's, not the shell's
+sed -i.bak 's/SHA-256 `\([0-9a-f]\{4\}\)[0-9a-f]*`/SHA-256 `\1`/' "$R/$TABLE"
+run_gate
+only_red "AC-1 R-1 is red for a steps hash shorter than 12 characters" R-1
 
 fresh
 set +e
@@ -389,6 +409,42 @@ EOF
 run_gate
 expect "AC-2 R-2 holds only the rows of the version asked for" R-2 green
 
+fresh
+write_ledger <<'EOF'
+| 0.3.2 | A new fault | #2 | none | `hyperme_core::mail::the_fake_applies_the_jobs_allowlist` |
+EOF
+sed -i.bak 's/^## Found by the owner$/## Found by the owner (0.3.2)/' "$LEDGER_FILE"
+run_gate
+only_red "AC-2 R-2 is red when the Found by the owner heading is not found (review of PR 910)" R-2
+
+fresh
+write_ledger <<'EOF'
+| 0.3.2 | A new fault | #2 | none | `hyperme_core::mail::the_fake_applies_the_jobs_allowlist` |
+EOF
+sed -i.bak 's/| The check added |$/| Check |/' "$LEDGER_FILE"
+run_gate
+only_red "AC-2 R-2 is red when the table's last column is not The check added" R-2
+
+fresh
+write_ledger <<'EOF'
+| v0.3.2 | A new fault | #2 | none | `hyperme_core::mail::a_test_no_report_holds` |
+EOF
+run_gate
+only_red "AC-2 R-2 is red for a row whose version is not a bare version (v0.3.2)" R-2
+
+fresh
+write_ledger <<'EOF'
+| 0.3.2 (sitting 2) | A new fault | #2 | none | `hyperme_core::mail::a_test_no_report_holds` |
+EOF
+run_gate
+only_red "AC-2 R-2 is red for a row whose version has words after it" R-2
+
+fresh
+set +e
+sh "$gate" --root "$R" --commit "$C" --version v0.3.2 --steps "$STEPS" --reports "$REP" --no-github > "$OUT" 2>&1; code=$?
+set -e
+if [ "$code" = 2 ]; then ok "AC-2 --version v0.3.2 is a wrong call (exit 2)"; else not_ok "AC-2 --version v0.3.2 is a wrong call (exit 2), got $code"; fi
+
 # The repository's own ledger: every "Found by the owner" row is test names in code spans, each
 # name in the tree, and the 0.3.0 rows' tests are the ones PR 738 and PR 739 added.
 set +e
@@ -452,6 +508,11 @@ fresh
 python3 -c 'import json; print(json.dumps([{"databaseId":2,"status":"completed","conclusion":"success","event":"pull_request","createdAt":"2026-12-11T11:00:00Z","url":"u"}]))' > "$FIX/runs-app-start.yml.json"
 run_gate
 only_red "AC-1 R-3 does not take a pull request's run as the nightly" R-3
+
+fresh
+python3 -c 'import json; print(json.dumps([{"databaseId":3,"status":"completed","conclusion":"success","event":"workflow_dispatch","createdAt":"2026-12-11T11:00:00Z","url":"u"},{"databaseId":2,"status":"completed","conclusion":"failure","event":"schedule","createdAt":"2026-12-11T03:00:00Z","url":"u"}]))' > "$FIX/runs-app-start.yml.json"
+run_gate
+only_red "AC-1 R-3 does not let a hand-started green run hide a red night (review of PR 910)" R-3
 
 fresh
 BUDGET_VERDICT=red; export BUDGET_VERDICT
@@ -569,6 +630,17 @@ fresh
 echo "rehearsal green https://example.invalid" >> "$REC"
 run_gate
 only_red "AC-1 R-6 is red for a record line whose word is not passed, failed or not run" R-6
+
+fresh
+echo "update-test passed /etc/hosts" >> "$REC"
+run_gate
+only_red "AC-1 R-6 is red for evidence outside the repository (an absolute path)" R-6
+
+fresh
+echo "update-test passed ../outside.md" >> "$REC"
+echo x > "$R/../outside.md"
+run_gate
+only_red "AC-1 R-6 is red for evidence outside the repository (a ../ path)" R-6
 
 fresh
 printf '#!/bin/sh\necho "rig-ledger: refused" >&2\nexit 2\n' > "$work/refuse.sh"

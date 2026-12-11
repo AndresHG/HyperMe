@@ -24,7 +24,8 @@
 #                  row is one or more test names in code spans and nothing else; each name of a
 #                  row of --version is in the tree at the commit and passed in the ledger.
 #   R-3 nightly    scripts/nightly-jobs.txt (`<workflow file> <tracking issue title>`): the newest
-#                  finished scheduled or hand-started run on master of each, by `gh`; older than
+#                  finished scheduled run on master of each, by `gh` (a hand-started green run
+#                  never hides a red night); older than
 #                  36 hours is late, older than 60 hours red, and a newest run that is not a
 #                  success is red unless its tracking issue is open. Then budget-nightly.sh
 #                  --check, with the same 36 and 60 hours.
@@ -39,7 +40,7 @@
 #                  did not refuse, every `[run]` step the hands-on table calls passed is passed by
 #                  the ledger now, the table is of this commit, and every record line is
 #                  `<kind> <passed|failed|not run> <evidence>` with a known kind, and a passed
-#                  line's evidence exists (a file under --root or an https link).
+#                  line's evidence exists (a file inside --root or an https link).
 #
 # Exit codes: 0 no question red; 1 one or more red; 2 a wrong call.
 #
@@ -59,7 +60,8 @@ CODES_PERSON = {"P1", "P2", "P3", "P4", "P5", "P6", "P7"}  # spec 671 section 6,
 KINDS = {"hands-on", "provider-check", "update-test", "idle-compare", "rehearsal"}
 RELEASE_KINDS = ["update-test", "idle-compare", "rehearsal"]
 LATE_H, RED_H = 36, 60  # R-3, one rule (plan finding C7)
-EVENTS = {"schedule", "workflow_dispatch"}
+EVENTS = {"schedule"}  # a hand-started green run must not hide a red night (review of PR 910)
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
 def die(msg):
@@ -228,17 +230,27 @@ class Gate:
         if line is None:
             return None, None, {}, "the candidate record has no hands-on line"
         path = os.path.join(self.root, line[3])
+        if not self.under_root(path):
+            return None, None, {}, f"the hands-on table {line[3]} is outside the repository"
         if not os.path.isfile(path):
             return None, None, {}, f"the hands-on table {line[3]} is missing"
         text = open(path, encoding="utf-8").read()
         m = re.search(r"built from `([0-9a-f]+)`", text)
         sha = re.search(r"SHA-256 `([0-9a-f]+)`", text)
-        rows = {}
+        rows, twice = {}, []
         for l in text.splitlines():
             c = [x.strip() for x in l.strip().strip("|").split("|")]
             if len(c) == 6 and c[0] not in ("Step", "---") and not c[0].startswith("-"):
+                if c[0] in rows:
+                    twice.append(c[0])
                 rows[c[0]] = c[2]
+        if twice:
+            return None, None, {}, f"the hands-on table lists {', '.join(twice)} twice"
         return (m.group(1) if m else None), (sha.group(1) if sha else None), rows, None
+
+    def under_root(self, path):
+        real, top = os.path.realpath(path), os.path.realpath(self.root)
+        return real.startswith(top + os.sep)
 
     def same_commit(self, short):
         return bool(short) and len(short) >= 7 and self.commit.startswith(short.lower())
@@ -266,7 +278,7 @@ class Gate:
                 v = problem
             elif not self.same_commit(built):
                 v = f"the hands-on table is of {built or 'no commit'}"
-            elif not sha or not digest.startswith(sha):
+            elif not sha or len(sha) < 12 or not digest.startswith(sha):
                 v = "the hands-on table answers another steps file"
             else:
                 got = rows.get(sid)
@@ -291,25 +303,33 @@ class Gate:
         if hasattr(self, "_rows"):
             return self._rows
         path = os.path.join(self.root, "docs", "results", "sittings-ledger.md")
-        rows, problems, inside = [], [], False
+        rows, problems, inside, heading, header = [], [], False, False, False
         if not os.path.isfile(path):
             self._rows = ([], ["no sittings ledger"])
             return self._rows
         for n, line in enumerate(open(path, encoding="utf-8"), 1):
             if line.startswith("## "):
                 inside = line.strip() == "## Found by the owner"
+                heading = heading or inside
                 continue
             if not inside or not line.startswith("|"):
                 continue
             c = [x.strip() for x in line.strip().strip("|").split("|")]
-            if c[0] in ("Version",) or set(c[0]) <= set("- "):
+            if c[0] == "Version":
+                header = header or c[-1] == "The check added"
                 continue
+            if set(c[0]) <= set("- "):
+                continue
+            if not VERSION_RE.match(c[0]):
+                problems.append(f"line {n}'s version '{c[0]}' is not a bare version such as 0.3.2")
             cell = c[-1]
             if not re.fullmatch(r"`[^`]+`(\s*,\s*`[^`]+`)*", cell):
                 problems.append(f"line {n} ({c[0]}) is not test names in code spans")
                 rows.append({"version": c[0], "names": [], "cell": cell})
                 continue
             rows.append({"version": c[0], "names": re.findall(r"`([^`]+)`", cell), "cell": cell})
+        if not heading or not header:
+            problems.insert(0, "no '## Found by the owner' table whose last column is 'The check added'")
         self._rows = (rows, problems)
         return self._rows
 
@@ -514,7 +534,8 @@ class Gate:
             target = ev.split()[0]
             if target.startswith("https://"):
                 continue
-            if not os.path.isfile(os.path.join(self.root, target)):
+            path = os.path.join(self.root, target)
+            if not self.under_root(path) or not os.path.isfile(path):
                 bad.append(f"candidate record line {n} says {k} passed, but its evidence {target} is missing")
         led = self.ledger()
         if self.ledger_refused:
@@ -551,6 +572,8 @@ def main():
             die(f"unknown argument {a}")
     if o["from-ci"] and o["reports"]:
         die("--from-ci reads CI's reports: no --reports with it")
+    if o["version"] is not None and not VERSION_RE.match(o["version"]):
+        die(f"--version takes a bare version such as 0.3.2, not '{o['version']}'")
     o["root"] = os.path.abspath(o["root"])
     if o["steps"]:
         o["steps"] = os.path.abspath(o["steps"])

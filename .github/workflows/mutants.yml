@@ -108,7 +108,7 @@ jobs:
         run: |
           out=mutants.out
           [ -d "$out" ] || { echo "No mutants.out: nothing was measured." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
-          count() { [ -f "$out/$1.txt" ] && grep -c . "$out/$1.txt" || echo 0; }
+          count() { if [ -f "$out/$1.txt" ]; then grep -c . "$out/$1.txt" || true; else echo 0; fi; }
           {
             echo ""
             echo "| Caught | Missed | Timeout | Unviable |"
