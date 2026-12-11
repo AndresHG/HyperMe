@@ -103,8 +103,9 @@ Not here: the tools a command calls on a connector
   (`crates/hyperme-core/tests/fixtures/config-v*.toml`).
 - A day question ("what's on today?", "¿qué tengo hoy?", the `[commands.day]` rows) gets the
   day answer however it comes: spoken, or typed in the ask box with the name or without, before
-  the router or Chat is asked (spec 271, R-6). Only one that continues the thread the Chat tab
-  shows, or a spoken one with an answer card on screen, is a follow-up for Chat. The typed way had
+  the router or Chat is asked (spec 271, R-6), whatever thread the sheet's Chat tab shows: the
+  sheet reopens on Chat after any ask, so that thread is no sign of a conversation (second review
+  of PR 913). Only a spoken one with an answer card on screen is a follow-up for Chat. The typed way had
   no such check, so M-3 of the 0.3.1 pass got a model's answer with no mail line
   ([#902](https://github.com/AndresHG/hyperme/issues/902)). Plain text still never reaches the
   router (#617): the day check reads the whole words, as the spoken way does.

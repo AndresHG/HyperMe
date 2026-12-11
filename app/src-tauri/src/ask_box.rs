@@ -165,7 +165,7 @@ pub async fn sheet_ask(
         text,
         |words| {
             rows.as_ref()
-                .is_some_and(|rows| day_answer_for(rows, thread, words))
+                .is_some_and(|rows| day_answer_for(rows, words))
         },
         async |words: String| day_in_box(&app, &words).await,
         |step, card| crate::runtime::command_from_box(&app, *step, card),
@@ -175,15 +175,12 @@ pub async fn sheet_ask(
 }
 
 /// Whether typed `words` (the name taken off) get the day answer (issue 902; spec 271, R-6): a
-/// day question that continues no thread. One typed in the thread the Chat tab shows is a
-/// follow-up for Chat, as a spoken one with an answer card on screen is
-/// (`chats::ask_from_voice`).
-fn day_answer_for(
-    rows: &hyperme_core::commands::day::DayRows,
-    thread: Option<i64>,
-    words: &str,
-) -> bool {
-    thread.is_none() && rows.is_day_question(words)
+/// day question, whatever thread the Chat tab shows. The box sends that thread whenever the
+/// sheet is on the Chat tab, and it reopens there after any ask, so a thread there is no sign of
+/// a conversation (second review of PR 913). A day question is a whole fixed question, never a
+/// follow-up's words ("and tomorrow?" is not one).
+fn day_answer_for(rows: &hyperme_core::commands::day::DayRows, words: &str) -> bool {
+    rows.is_day_question(words)
 }
 
 /// The day answer for a question typed in the box: the day card takes the sheet's place, as a
@@ -572,9 +569,9 @@ mod tests {
         assert!(card_of(Typed::Chat).is_none());
     }
 
-    /// Where typed text went with the default config's day rows and `thread` continued: the
+    /// Where typed text went with the default config's day rows: the
     /// day answer, the router or Chat, each with the words it got.
-    async fn sent_with_day(text: &str, thread: Option<i64>) -> Vec<Went> {
+    async fn sent_with_day(text: &str) -> Vec<Went> {
         let config = hyperme_core::config::Config::parse(
             hyperme_core::config::DEFAULT_CONFIG,
             std::path::Path::new("config.toml"),
@@ -584,7 +581,7 @@ mod tests {
         let went = Mutex::new(Vec::new());
         ask_with(
             text,
-            |words| day_answer_for(&rows, thread, words),
+            |words| day_answer_for(&rows, words),
             async |words| {
                 went.lock().unwrap().push(Went::Day(words));
                 Ok(SheetAsked::Card)
@@ -619,39 +616,32 @@ mod tests {
             ("Hyper, qué hay hoy", "qué hay hoy"),
         ] {
             assert_eq!(
-                sent_with_day(text, None).await,
+                sent_with_day(text).await,
                 [Went::Day(words.to_owned())],
                 "{text:?}"
             );
         }
     }
 
-    /// Issue 902, AC-1: other words keep their way, and a day question that continues the
-    /// thread the Chat tab shows is a follow-up for Chat, as a spoken one with an answer card
-    /// on screen is (`chats::ask_from_voice`).
+    /// Issue 902, AC-1: other words keep their way. Whatever thread the Chat tab shows, the day
+    /// question still gets the day answer: `sheet_ask` decides with `day_answer_for`, which
+    /// takes no thread (second review of PR 913: the sheet reopens on Chat after any ask).
     #[tokio::test]
-    async fn issue902_other_words_and_follow_ups_keep_their_way() {
+    async fn issue902_other_words_keep_their_way() {
         assert_eq!(
-            sent_with_day("what is due today?", None).await,
+            sent_with_day("what is due today?").await,
             [Went::Chat("what is due today?".to_owned())]
         );
         assert_eq!(
-            sent_with_day("Hyper, what's on tomorrow?", None).await,
+            sent_with_day("Hyper, what's on tomorrow?").await,
             [
                 Went::Router("what's on tomorrow?".to_owned()),
                 Went::Chat("what's on tomorrow?".to_owned())
             ]
         );
         assert_eq!(
-            sent_with_day("what's on today?", Some(3)).await,
-            [Went::Chat("what's on today?".to_owned())]
-        );
-        assert_eq!(
-            sent_with_day("Hyper, what's on today?", Some(3)).await,
-            [
-                Went::Router("what's on today?".to_owned()),
-                Went::Chat("what's on today?".to_owned())
-            ]
+            sent_with_day("remind me what's on today").await,
+            [Went::Chat("remind me what's on today".to_owned())]
         );
     }
 }
