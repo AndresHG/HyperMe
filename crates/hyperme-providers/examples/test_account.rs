@@ -1248,6 +1248,15 @@ async fn run_check(
             shapes: &shapes,
         })
     };
+    // Every preset lookup and caller is made before the first step, so a check that started
+    // ends with its steps' result (exit 1), never "not run" (exit 3).
+    let mut mail = pull_into(&connector, "mail")?.clone();
+    mail.mirror = false;
+    let events = pull_into(&connector, "events")?;
+    let mail_search = recorded(&mail.server, &mail.tool)?;
+    let calendar = recorded(&events.server, &events.tool)?;
+    let drafts = recorded(&mail.server, "create_draft")?;
+    let new_events = recorded(&events.server, "create_event")?;
     let now = UtcDateTime::now();
     let tomorrow = now.date().next_day().unwrap_or(now.date());
     let mut passed = true;
@@ -1258,10 +1267,8 @@ async fn run_check(
         passed &= ok;
     };
 
-    let mut mail = pull_into(&connector, "mail")?.clone();
-    mail.mirror = false;
     let pulled = sync::pull_mail(
-        &recorded(&mail.server, &mail.tool)?,
+        &mail_search,
         &MemoryMail::default(),
         &NoTasks,
         account,
@@ -1278,8 +1285,6 @@ async fn run_check(
         pulled.is_ok_and(|report| report.threads > 0),
     );
 
-    let events = pull_into(&connector, "events")?;
-    let calendar = recorded(&events.server, &events.tool)?;
     let listed = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc).await;
     step(&mut out, "calendar pull", listed.is_ok());
 
@@ -1290,7 +1295,7 @@ async fn run_check(
         reply_to_differs: false,
     };
     let body = "Invented text from the HyperMe connector check. Nothing to do.";
-    let answer = recorded(&mail.server, "create_draft")?
+    let answer = drafts
         .call(
             &mail.server,
             "create_draft",
@@ -1305,7 +1310,7 @@ async fn run_check(
         let mut search = Value::Object(mail.args.clone().into_iter().collect());
         search["query"] = format!("in:draft subject:\"{}\"", check_title()).into();
         let found = !thread.is_empty()
-            && recorded(&mail.server, &mail.tool)?
+            && mail_search
                 .call(&mail.server, &mail.tool, search)
                 .await
                 .is_ok_and(|listed| {
@@ -1341,7 +1346,7 @@ async fn run_check(
         "endTime": end,
         "notificationLevel": "NONE",
     });
-    let answer = recorded(&events.server, "create_event")?
+    let answer = new_events
         .call(&events.server, "create_event", arguments)
         .await;
     let made = made_id(&answer, &mut left);
@@ -2599,6 +2604,28 @@ exit 0
                 .contains(&"draft removed (seeder's grant): yes".to_owned())
         );
         assert!(left_said(&out), "event alone: {:?}", out.0);
+    }
+
+    /// AC-7 (issue #884, D14): a `create_draft` answer with an empty `threadId` cannot be found
+    /// by the mail search, so the check fails.
+    #[tokio::test]
+    async fn ac7_an_empty_thread_id_fails_the_mail_search() {
+        let rig = CheckRig::new().await;
+        let mut answer = super::fake_mcp::google::create_draft("draft-check-1");
+        answer["threadId"] = json!("");
+        rig.gmail.answer_tool("create_draft", &answer.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0
+                .contains(&"draft found by the mail search: no".to_owned()),
+            "{:?}",
+            out.0
+        );
+        assert!(
+            out.0
+                .contains(&"draft removed (seeder's grant): yes".to_owned())
+        );
     }
 
     /// AC-7 (issue #884): an empty mail pull fails (the test account always holds the seeded

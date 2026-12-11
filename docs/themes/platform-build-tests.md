@@ -438,6 +438,16 @@ to the workflow thread. `tests/fake_shapes.rs` holds the fake MCP answers of
 `tests/fake_mcp/google.rs` to the committed live shapes on every pull request, so a test cannot
 lean on a key Google no longer sends.
 
+**Provider checks** (T-3 PR 3, #900) run on change and before a release, never on a schedule:
+`scripts/provider-check.sh --plan` shows the providers, calls and cost (about 1 US cent for the
+built-in catalogue, an unmeasured estimate), and `--run --yes-cost <cents>` makes one short real
+call per speech and cleanup provider in the owner's terminal, with the dev copy's keys
+(`HyperMe Dev`, read-only), never in CI. Results go to `docs/results/<date>-provider-check.md`
+and the candidate record. `scripts/provider-files.txt` says which files under
+`crates/hyperme-providers/src/` are provider code for R-4; a new file there must be added to it
+(a test fails otherwise). The logic is a Rust example so nextest runs its tests; shell tests run
+only when `ci.yml` names them.
+
 **A hands-on pass is recorded, not remembered** (test-system plan T-4, issue 857). The
 version's steps file tags every step (`[run]`, `[mac]`, `[m]`, `[person: P<n>]`;
 [specs/README.md](../../specs/README.md)); the coordinator's own session drives "HyperMe Dev"
