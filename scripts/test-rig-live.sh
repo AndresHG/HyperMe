@@ -443,6 +443,10 @@ verdict_for() {
     focus_stays) echo focus_verdict ;;
     paste_lands) echo paste_verdict ;;
     secure_field_is_silent) echo secure_verdict ;;
+    native_look) echo look_verdict ;;
+    soak) echo soak_verdict ;;
+    idle) echo idle_verdict ;;
+    budgets) echo budgets_verdict ;;
     *) return 1 ;;
   esac
 }

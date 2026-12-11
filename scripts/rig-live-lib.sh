@@ -81,6 +81,9 @@ live_verdict() { # <checks list> [quarantined]
 # or a reading or count it could not take), which is never green.
 SOAK_DICTATIONS=30
 SOAK_GROWTH_KIB=5120
+# 30 dictations over 30 minutes: one a minute.
+# shellcheck disable=SC2034 # read by scripts/rig-live.sh
+SOAK_GAP_MS=60000
 soak_verdict() {
   local traced=$1 first=$2 last=$3 crashes=$4
   if is_count "$crashes" && [ "$crashes" -gt 0 ]; then
@@ -406,6 +409,11 @@ look_verdict() {
 # footprint; <cpu>: their processor time over the sample, in percent of one core.
 IDLE_LIVE_KIB=133120
 IDLE_LIVE_CPU=2.00
+# After the soak: settle, then sample the processor time over this long.
+# shellcheck disable=SC2034 # read by scripts/rig-live.sh
+IDLE_SETTLE_S=30
+# shellcheck disable=SC2034 # read by scripts/rig-live.sh
+IDLE_SAMPLE_S=60
 idle_verdict() {
   local kib=$1 cpu=$2
   if ! is_count "$kib" || ! [[ "$cpu" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then

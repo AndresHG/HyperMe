@@ -3,7 +3,7 @@
 # rig build dictates into a fixture app in front while a helper posts real gestures at the
 # bubble, and the fixture's own log says whether it kept the front and its selection.
 #
-#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder>
+#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak]
 #
 # The rig build is e2e.yml's (`--features rig,custom-protocol` with app/src-tauri/rig/
 # tauri.rig.json as TAURI_CONFIG): the end-to-end driver is used only to read the pill's page
@@ -16,7 +16,13 @@
 # put in front and watched, so the app's start and the bubble appearing are watched moments:
 #   1. 20 scripted dictations into the fixture's text field, then one into its secure field;
 #      the bubble shown, a click on it (the quick sheet opens), Escape (it closes);
-#   2. one spoken question: an answer card shown, then Escape (it is dismissed).
+#   2. one spoken question: an answer card shown, then Escape (it is dismissed);
+#   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
+#      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
+#      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
+#      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
+# Windows captured on the way (AC-31): the bubble at rest, the pill saying "Not available in
+# password fields", the answer card; each compared with its approved image in rig/look/.
 # Writes <work>/live.tap for scripts/rig-ledger.sh (`# live`, one line per check of
 # rig/live-checks.txt, `# exit N` last), so its checks are named `live::<check>`. Exits non-zero
 # when any check is not ok or a listed check did not report exactly once (AC-29). The decisions
@@ -32,10 +38,12 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-live.sh
 
-if [ $# -ne 4 ]; then
-  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder>" >&2
+if [ $# -ne 4 ] && { [ $# -ne 5 ] || [ "$5" != --no-soak ]; }; then
+  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak]" >&2
   exit 2
 fi
+soak=1
+[ "${5:-}" = --no-soak ] && soak=0
 binary="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 fixture=$2
 gesture=$3
@@ -55,7 +63,15 @@ session=""
 . "$root/scripts/rig-e2e-lib.sh"
 # shellcheck source=scripts/rig-live-lib.sh
 . "$root/scripts/rig-live-lib.sh"
+# shellcheck source=scripts/sample-lib.sh
+. "$root/scripts/sample-lib.sh"
 echo "# live" > "$tap"
+# Crash files are counted from here, for the whole job (AC-8b-1).
+crash_mark="$work/crash-mark"
+: > "$crash_mark"
+mkdir -p "$work/look"
+look_results="$work/look/results.txt"
+: > "$look_results"
 checks="$root/rig/live-checks.txt"
 
 # The first scripted press, the gap between presses, and the press into the secure field, in ms
@@ -93,6 +109,39 @@ card_shown() { [ "$(js pill "const c = document.getElementById('card'); return !
 card_gone() { [ "$(js pill "const c = document.getElementById('card'); return !c || c.hidden")" = true ]; }
 # shellcheck disable=SC2329
 notice_shown() { page_has pill "not available in password fields"; }
+
+# look_capture <name> <window number>: the window's image, without its shadow, compared with its
+# approved one, rig/look/<name>.png (AC-31). A window not found or not captured is `no-capture`.
+look_capture() {
+  local png="$work/look/$1.png"
+  if [ -n "$2" ] && screencapture -x -o -l "$2" "$png" 2> /dev/null && [ -s "$png" ]; then
+    echo "$1 $(swift "$root/scripts/rig-windows.swift" compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
+  else
+    echo "$1 no-capture" >> "$look_results"
+  fi
+}
+# windows_now: the window list, for a capture.
+windows_now() { swift "$root/scripts/rig-windows.swift" list > "$work/windows-now.tsv" 2> /dev/null; }
+# The app's physical footprint with its WebKit helpers, in KiB; empty when the app's own cannot be
+# read (scripts/sample-lib.sh). app_pids: the app and the helpers macOS holds it responsible for.
+app_pids() { { echo "$pid"; hm_responsible_pids "$pid" || true; } | sort -u; }
+app_kib() {
+  local p k total=0
+  for p in $(app_pids); do
+    k=$(hm_footprint_kib "$p")
+    if [ "$p" = "$pid" ] && ! is_count "$k"; then return 0; fi
+    total=$((total + ${k:-0}))
+  done
+  echo "$total"
+}
+# The crash files of the job: the app's own (logs/crashes of each run) and the system's reports
+# of a HyperMe process since the job started.
+crash_count() {
+  {
+    find "$work" -path '*/logs/crashes/*' -type f 2> /dev/null
+    find "$HOME/Library/Logs/DiagnosticReports" -newer "$crash_mark" -iname 'hyperme*' 2> /dev/null
+  } | grep -c . || true
+}
 
 finish() {
   stop
@@ -225,6 +274,8 @@ bubble_up() {
 if until_n 30 bubble_up; then
   bubble=$(bubble_centre "$work/windows.tsv" "$pid")
   moment bubble_shown "$held"
+  sleep 2
+  look_capture bubble "$(bubble_window "$work/windows.tsv" "$pid")"
 else
   echo "bubble_shown -" >> "$expect"
   say "#   no bubble window of the app on screen in 30 s"
@@ -257,6 +308,8 @@ deadline=$((started + secure_ms / 1000 + 40))
 while [ "$(date +%s)" -le "$deadline" ]; do
   if notice_shown; then
     notice=1
+    windows_now
+    look_capture pill "$(panel_window "$work/windows-now.tsv" "$pid")"
     break
   fi
   sleep 0.3
@@ -326,6 +379,9 @@ at_ms = 25000
 hold_ms = 1600"; then
   if until_n 90 card_shown; then
     moment card_shown "$held"
+    sleep 1
+    windows_now
+    look_capture card "$(panel_window "$work/windows-now.tsv" "$pid")"
     # Evidence, not a verdict: the card's words, which say so when its keys are unavailable.
     js pill "return document.getElementById('card').innerText" > "$work/card.txt" 2>&1 || true
     "$gesture" key escape hid
@@ -344,5 +400,84 @@ else
 fi
 
 report_check focus_stays focus_verdict "$flog" "$expect" "$fixture_pid_logged"
+report_check native_look look_verdict "$look_results"
+
+# --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
+
+traced_soak=""
+kib_5th=""
+kib_30th=""
+idle_kib=""
+idle_cpu=""
+budgets_json="$work/run3/budgets.json"
+budgets_exit=""
+if [ "$soak" = 1 ]; then
+  soak_keys=""
+  for i in $(seq 0 $((SOAK_DICTATIONS - 1))); do
+    soak_keys="$soak_keys
+[[keys]]
+at_ms = $((first_ms + SOAK_GAP_MS * i))
+hold_ms = 1600"
+  done
+  front
+  data_dir="$work/run3/data"
+  if start_app run3 "data_dir = \"$data_dir\"
+logs_dir = \"$work/run3/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+$soak_keys"; then
+    started=$(date +%s)
+    for n in 5 "$SOAK_DICTATIONS"; do
+      deadline=$((started + (first_ms + SOAK_GAP_MS * (n - 1)) / 1000 + 40))
+      got=""
+      while [ "$(date +%s)" -le "$deadline" ]; do
+        got=$(done_count)
+        if is_count "$got" && [ "$got" -ge "$n" ]; then break; fi
+        sleep 1
+      done
+      if is_count "$got" && [ "$got" -ge "$n" ]; then
+        sleep 3
+        if [ "$n" = 5 ]; then kib_5th=$(app_kib); else kib_30th=$(app_kib); fi
+      else
+        say "#   soak: dictation $n not in the history by its deadline"
+      fi
+    done
+    traced_soak=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
+    # Idle: half a minute to settle, then a minute's processor time and the footprint.
+    sleep "$IDLE_SETTLE_S"
+    # shellcheck disable=SC2046 # one argument per pid
+    cpu_before=$(hm_cpu_seconds $(app_pids))
+    sleep "$IDLE_SAMPLE_S"
+    # shellcheck disable=SC2046
+    cpu_after=$(hm_cpu_seconds $(app_pids))
+    idle_cpu=$(awk -v a="$cpu_before" -v b="$cpu_after" -v s="$IDLE_SAMPLE_S" 'BEGIN { if (a == "" || b == "") exit; d = b - a; if (d < 0) d = 0; printf "%.2f", d * 100 / s }')
+    idle_kib=$(app_kib)
+    stop
+    # The run's own traces as a day: --now-ms a day ahead makes today the one whole day read.
+    if tool=$(hm_quality_tool); then
+      budgets_exit=0
+      "$tool" budgets --db "$data_dir/history/history.sqlite3" --days 1 --utc-offset +0000 \
+        --now-ms $(( ($(date +%s) + 86400) * 1000 )) --require key_down --json "$budgets_json" \
+        --out "$work/run3/budgets.md" > /dev/null 2>&1 || budgets_exit=$?
+    else
+      say "#   no hyperme-quality build for the budget report"
+    fi
+  else
+    say "#   run 3: the rig build's driver did not answer in 60 s"
+  fi
+  data_dir=""
+else
+  say "#   the retry leaves out the soak, idle and the budget report (design 9)"
+fi
+if [ "$soak" = 1 ]; then
+  report_check soak soak_verdict "$traced_soak" "$kib_5th" "$kib_30th" "$(crash_count)"
+  report_check idle idle_verdict "$idle_kib" "$idle_cpu"
+  report_check budgets budgets_verdict "$budgets_json" "$budgets_exit"
+else
+  for t in soak idle budgets; do report_measured "$t" 3 "not measured: not run on the retry (design 9)"; done
+fi
 fx quit
 finish

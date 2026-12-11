@@ -88,7 +88,8 @@ page_has() { # window text, case ignored
 }
 # sql <query>: one value from the scenario's history store, read-only; empty when there is none.
 sql() {
-  local db="$work/data/history/history.sqlite3"
+  # data_dir: the run's data folder, when a script starts more than one app (scripts/rig-live.sh).
+  local db="${data_dir:-$work/data}/history/history.sqlite3"
   [ -f "$db" ] && sqlite3 "file:$db?mode=ro" "$1" 2> /dev/null
 }
 
