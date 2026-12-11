@@ -167,9 +167,17 @@ impl LogFolder {
 
     /// This process's log folder, under [`home`] (the system's temporary folder in the case,
     /// never seen on a Mac, of a process with no home folder), by its verdict. Always one, so no
-    /// log writer can be handed "none". Called once, by `main`.
+    /// log writer can be handed "none". Called once, by `main`. A rig build's scenario names its
+    /// own (spec 671, AC-26).
     pub fn of_this_process() -> LogFolder {
         let home = home().unwrap_or_else(std::env::temp_dir);
+        #[cfg(feature = "rig")]
+        if let Some(scenario) = crate::rig::scenario() {
+            return LogFolder {
+                home,
+                dir: scenario.logs_dir.clone(),
+            };
+        }
         LogFolder::in_home(&home, running_test_copy())
     }
 
@@ -197,6 +205,19 @@ impl LogFolder {
     pub fn permissions(&self) -> PathBuf {
         self.dir.join("permissions.log")
     }
+}
+
+/// The folders of a real HyperMe under `home`: the installed app's and the dev app's data and log
+/// folders, which a rig scenario may not be, be inside or hold (spec 671, AC-26).
+#[cfg(all(target_os = "macos", feature = "rig"))]
+pub fn real_folders(home: &Path) -> Vec<PathBuf> {
+    let support = home.join("Library").join("Application Support");
+    let mut folders = Vec::new();
+    for test_copy in [false, true] {
+        folders.push(support.join(data_folder_name(test_copy)));
+        folders.push(LogFolder::in_home(home, test_copy).dir);
+    }
+    folders
 }
 
 /// The log folder `main` made at start, as the app's managed state: read by every log writer and

@@ -562,6 +562,42 @@ hold_ms = 1600
 - Slice 6 does not need slice 1: until the replay backend has merged, a scenario's microphone
   source can only be `system`.
 
+### 6.1 As built (slice 6, T-6)
+
+Where the build differs from the plan above, and why:
+
+- **Providers are the app's own clients on loopback stand-ins**, not trait implementations in
+  `rig.rs`. The app's engine takes the concrete `any::Speech` and `any::Cleanup`, so in-process
+  stand-ins would need a variant in `hyperme-providers/src/any.rs`, a `provider` file: R-4
+  (`scripts/version-gate.sh`) would then ask for a paid provider check before the next release
+  candidate, for a test-only change. Instead the rig writes two providers into the scenario's
+  first `config.toml` (`rig-speech`, Speechmatics' protocol on `ws://127.0.0.1:<port>/v2`;
+  `rig-cleanup`, OpenAI chat completions on `http://127.0.0.1:<port>/v1`, also every task's
+  model), both `key_required = false`, chosen through the same edits Settings makes. The
+  stand-ins answer with the scenario's words, so the run goes through the real provider code
+  with no key and no network beyond loopback, and no provider file changes. A restart within a
+  run finds the ports in that config.
+- **The keychain in memory** is `KeychainStore::in_memory` in `hyperme-platform` (feature `rig`),
+  one store shared by the provider and connector keychains, with a count of every call to the
+  real Keychain (`keychain_calls`). The two places that make keychain stores
+  (`settings::provider_keychain_for`, `connectors::connector_keychain`) return it under a
+  scenario. `scripts/rig-sealed.sh` reads the count from the cleanup stand-in
+  (`GET /rig/keychain-calls`) at the end of a real run.
+- **The guard** checks, besides the two variables, a macOS runner image and the login user
+  `runner` read with `id -un`, as `rig/probe/guard.sh` does; the scripts source that guard.
+- **Deferred to the slice that uses them:** the replay microphone (`source = "replay"`, the live
+  job, slice 8), the shared focus log (slice 8, its first user), and `tauri-plugin-wdio` in the
+  release tree check (slice 7, which adds the plugin). The feature `rig` therefore does not turn
+  on `hyperme-platform/replay` yet.
+- **A real run, not only unit tests, backs AC-26:** the workflow `rig-build.yml` (a file of its
+  own; `ci.yml` has one writer) builds the rig build on `macos-26`, runs
+  `scripts/test-rig-guards.sh` against it, and runs `scripts/rig-sealed.sh`: one scripted press
+  dictates into History, the real folders are compared before and after, and the Keychain count
+  is zero. "The real folders" there are the installed and dev apps' data and log folders and,
+  under their two bundle identifiers, what macOS and WebKit keep per app: `~/Library/WebKit`,
+  `Caches`, `HTTPStorages` and `Preferences`. A rig build run from `target/` has no bundle;
+  anything WebKit keeps for it under its executable's name is the rig's own, on a fresh runner.
+
 ## 7. End to end (slice 7)
 
 - WebdriverIO with `@wdio/tauri-service`, `driverProvider: 'embedded'`. The two Rust plugins are

@@ -1,0 +1,858 @@
+//! Spec 671, slice 6 (R-27, AC-26, AC-27): the rig build's scenario. Compiled only with the
+//! feature `rig`, which no release script passes (AC-6, `tests/release_build.rs`).
+//!
+//! A rig build started with `HYPERME_RIG=<scenario.toml>` first checks that it runs on a
+//! GitHub-hosted macOS runner and stops with a message if not (AC-27): a rig build opens windows
+//! and dictates, so setting one variable on a person's Mac must never be enough. Then it reads
+//! the scenario:
+//!
+//! ```toml
+//! data_dir = "/tmp/rig-1/data"    # config, history, traces
+//! logs_dir = "/tmp/rig-1/logs"    # warnings, timing log, crash files
+//! [microphone]
+//! source = "system"               # the only source until the live job (slice 8)
+//! [speech]
+//! transcript = "add a task to call the bank"   # invented
+//! delay_ms = 120
+//! [cleanup]
+//! text = "Add a task to call the bank."
+//! [[keys]]                        # presses sent where the hotkey listener sends them
+//! at_ms = 2000
+//! hold_ms = 1600
+//! ```
+//!
+//! and seals the run (AC-26): data and logs go only to the scenario's folders, which may not be
+//! or hold the installed app's or the dev app's folders; every keychain store is in memory and
+//! empty at start (`KeychainStore::in_memory`). Speech and cleanup are the app's own provider
+//! clients talking to stand-ins on loopback that answer with the scenario's words: a
+//! Speechmatics-shaped WebSocket and an OpenAI-shaped chat completions endpoint, written into the
+//! scenario's `config.toml` as providers that need no key. No key, no network beyond loopback,
+//! and no change to the provider code. With the feature on and no `HYPERME_RIG`, nothing here
+//! runs and the build is a test copy like any other.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+/// The variable that names the scenario file.
+pub const ENV: &str = "HYPERME_RIG";
+
+/// The exit status of a rig build that refused its scenario (as the shell guards').
+pub const REFUSED_EXIT: i32 = 2;
+
+/// The provider names the rig writes into the scenario's config.
+pub const SPEECH: &str = "rig-speech";
+pub const CLEANUP: &str = "rig-cleanup";
+
+/// One run's scenario (R-27).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub data_dir: PathBuf,
+    pub logs_dir: PathBuf,
+    #[serde(default)]
+    pub microphone: Microphone,
+    pub speech: Speech,
+    pub cleanup: Cleanup,
+    #[serde(default)]
+    pub keys: Vec<Press>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Microphone {
+    #[serde(default)]
+    pub source: Source,
+}
+
+/// Where the audio comes from. The replay microphone joins with the live job (slice 8).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    #[default]
+    System,
+}
+
+/// What the speech stand-in answers, and after how long.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Speech {
+    pub transcript: String,
+    #[serde(default)]
+    pub delay_ms: u64,
+}
+
+/// What the cleanup stand-in answers to every request.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cleanup {
+    pub text: String,
+}
+
+/// One press of the dictation key: down `at_ms` after the dictation is wired, up `hold_ms` later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Press {
+    pub at_ms: u64,
+    pub hold_ms: u64,
+}
+
+impl Press {
+    pub fn at(&self) -> Duration {
+        Duration::from_millis(self.at_ms)
+    }
+    pub fn hold(&self) -> Duration {
+        Duration::from_millis(self.hold_ms)
+    }
+}
+
+static SCENARIO: OnceLock<Scenario> = OnceLock::new();
+
+/// This process's scenario, once [`begin`] accepted one.
+pub fn scenario() -> Option<&'static Scenario> {
+    #[cfg(test)]
+    if let Some(forced) = forced::get() {
+        return Some(forced);
+    }
+    SCENARIO.get()
+}
+
+/// Whether `var` and `user` are a GitHub-hosted macOS runner's (AC-27): `GITHUB_ACTIONS=true`,
+/// `RUNNER_ENVIRONMENT=github-hosted`, as the spec says; and, as `rig/probe/guard.sh` checks, a
+/// macOS runner image and the login user `runner`, read from the system rather than the
+/// environment, so exporting two variables on a person's Mac is not enough.
+pub fn on_hosted_runner(var: impl Fn(&str) -> Option<String>, user: &str) -> bool {
+    var("GITHUB_ACTIONS").as_deref() == Some("true")
+        && var("RUNNER_ENVIRONMENT").as_deref() == Some("github-hosted")
+        && var("ImageOS").is_some_and(|image| image.starts_with("macos"))
+        && user == "runner"
+}
+
+/// The login user, from the system (`id -un`), not from `USER`.
+fn login_user() -> String {
+    std::process::Command::new("/usr/bin/id")
+        .arg("-un")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// `path` with its deepest existing part resolved (links followed), and the rest as written.
+/// `None` for a relative path or one with `..`, which a scenario may not use.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
+        return None;
+    }
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            return Some(rest.iter().rev().fold(real, |p, part| p.join(part)));
+        }
+        rest.push(existing.file_name()?.to_owned());
+        existing = existing.parent()?;
+    }
+}
+
+/// Refuses a scenario folder that is, is inside, or holds one of `real` (AC-26): the installed
+/// app's and the dev app's data and log folders (`install::real_folders`).
+pub fn check_folders(scenario: &Scenario, real: &[PathBuf]) -> Result<(), String> {
+    for (what, folder) in [
+        ("data_dir", &scenario.data_dir),
+        ("logs_dir", &scenario.logs_dir),
+    ] {
+        let Some(mine) = resolved(folder) else {
+            return Err(format!(
+                "{what} must be an absolute path without `..`: {}",
+                folder.display()
+            ));
+        };
+        // APFS ignores case, so `hyperme dev` is `HyperMe Dev` (review 2 of PR 932).
+        let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let mine_folded = folded(&mine);
+        for theirs in real {
+            let theirs = resolved(theirs).unwrap_or_else(|| theirs.clone());
+            let theirs_folded = folded(&theirs);
+            if mine_folded.starts_with(&theirs_folded) || theirs_folded.starts_with(&mine_folded) {
+                return Err(format!(
+                    "{what} {} is, is inside or holds {}, a folder of a real HyperMe",
+                    folder.display(),
+                    theirs.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads and checks the scenario at `path` (AC-26, AC-27). The runner is checked first, so off
+/// a hosted runner the file is not even read.
+pub fn load(
+    path: &Path,
+    var: impl Fn(&str) -> Option<String>,
+    user: &str,
+    home: &Path,
+) -> Result<Scenario, String> {
+    if !on_hosted_runner(var, user) {
+        return Err(format!(
+            "a rig build runs a scenario only on a GitHub-hosted macOS runner (GITHUB_ACTIONS=true, \
+             RUNNER_ENVIRONMENT=github-hosted, ImageOS macos*, user runner); this machine is not \
+             one, so it starts nothing ({ENV} is set)"
+        ));
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read the scenario {}: {e}", path.display()))?;
+    let scenario: Scenario =
+        toml::from_str(&text).map_err(|e| format!("the scenario {}: {e}", path.display()))?;
+    check_folders(&scenario, &crate::install::real_folders(home))?;
+    Ok(scenario)
+}
+
+/// Called first thing in `main`: with `HYPERME_RIG` set, accepts the scenario and starts its
+/// stand-ins, or stops the process with a message and exit status 2 before anything starts.
+pub fn begin() {
+    let Some(path) = std::env::var_os(ENV) else {
+        return;
+    };
+    let home = crate::install::home().unwrap_or_else(std::env::temp_dir);
+    let started = load(
+        Path::new(&path),
+        |name| std::env::var(name).ok(),
+        &login_user(),
+        &home,
+    )
+    .and_then(|scenario| {
+        prepare(&scenario)?;
+        Ok(scenario)
+    });
+    match started {
+        Ok(scenario) => {
+            let _ = SCENARIO.set(scenario);
+        }
+        Err(why) => {
+            eprintln!("REFUSED: HyperMe rig: {why}");
+            std::process::exit(REFUSED_EXIT);
+        }
+    }
+}
+
+/// Makes the scenario's folders, binds the stand-ins' ports and starts them, and writes the
+/// providers into a new `config.toml`. A config already there (a restart within one run) keeps
+/// its text, and the stand-ins take the ports it names, so a setting changed before the restart
+/// stays.
+fn prepare(scenario: &Scenario) -> Result<(), String> {
+    for dir in [&scenario.data_dir, &scenario.logs_dir] {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    }
+    let config = scenario.data_dir.join("config.toml");
+    // A config already there is one this rig wrote, still sending every role and task to the
+    // stand-ins; any other could send the scenario's dictations to a real provider (review 1 of
+    // PR 932), so it is refused.
+    let (speech_port, cleanup_port) = if config.exists() {
+        ports_in(&config).ok_or_else(|| {
+            format!(
+                "{} does not send speech, cleanup and every task to the rig's stand-ins",
+                config.display()
+            )
+        })?
+    } else {
+        (0, 0)
+    };
+    let speech = bind(speech_port)?;
+    let cleanup = bind(cleanup_port)?;
+    if !config.exists() {
+        let text = config_text(port_of(&speech)?, port_of(&cleanup)?)?;
+        std::fs::write(&config, text)
+            .map_err(|e| format!("cannot write {}: {e}", config.display()))?;
+    }
+    stand_ins::start(speech, cleanup, scenario.clone());
+    Ok(())
+}
+
+fn bind(port: u16) -> Result<std::net::TcpListener, String> {
+    std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))
+}
+
+fn port_of(listener: &std::net::TcpListener) -> Result<u16, String> {
+    listener
+        .local_addr()
+        .map(|a| a.port())
+        .map_err(|e| e.to_string())
+}
+
+/// The ports of the two stand-ins in a config the rig wrote, or `None` when the config does not
+/// choose them for speech, cleanup and every task, all on loopback.
+fn ports_in(config: &Path) -> Option<(u16, u16)> {
+    use hyperme_core::config::Task;
+    let text = std::fs::read_to_string(config).ok()?;
+    let config = hyperme_core::config::Config::parse(&text, config).ok()?;
+    let loopback = |endpoint: &str| {
+        endpoint.is_empty()
+            || endpoint.starts_with("http://127.0.0.1:")
+            || endpoint.starts_with("ws://127.0.0.1:")
+    };
+    // No fallback either: a fallback is another provider, reached when the stand-in fails.
+    let chosen = config.speech.provider == SPEECH
+        && config.speech.fallback.is_none()
+        && config.cleanup.fallback.is_none()
+        && loopback(&config.speech.endpoint)
+        && config.cleanup.provider == CLEANUP
+        && loopback(&config.cleanup.endpoint)
+        && Task::ALL.iter().all(|&task| {
+            let task = config.task(task);
+            task.provider == CLEANUP && loopback(&task.endpoint) && !task.endpoint.is_empty()
+        });
+    if !chosen {
+        return None;
+    }
+    let port = |name: &str| -> Option<u16> {
+        let endpoint = &config.provider(name)?.endpoint;
+        let after = endpoint
+            .strip_prefix("ws://127.0.0.1:")
+            .or_else(|| endpoint.strip_prefix("http://127.0.0.1:"))?;
+        after.split('/').next()?.parse().ok()
+    };
+    Some((port(SPEECH)?, port(CLEANUP)?))
+}
+
+/// The scenario's first `config.toml`: the app's default config with two providers added on the
+/// stand-ins, neither needing a key, and chosen as Settings would choose them, for speech,
+/// cleanup and every task.
+pub fn config_text(speech_port: u16, cleanup_port: u16) -> Result<String, String> {
+    use hyperme_core::config::{self as edit, DEFAULT_CONFIG, Role, Task};
+    let providers = format!(
+        r#"
+# Added by a rig build (spec 671, R-27): speech and cleanup on loopback stand-ins that answer
+# with the scenario's words. No key, no network.
+[providers.{SPEECH}]
+name = "Rig speech"
+protocol = "speechmatics-rt"
+endpoint = "ws://127.0.0.1:{speech_port}/v2"
+roles = ["speech"]
+key_required = false
+
+[[providers.{SPEECH}.models]]
+id = "rig"
+
+[providers.{CLEANUP}]
+name = "Rig cleanup"
+protocol = "openai-chat"
+endpoint = "http://127.0.0.1:{cleanup_port}/v1"
+roles = ["cleanup", "tasks"]
+key_required = false
+
+[[providers.{CLEANUP}.models]]
+id = "rig"
+tools = true
+"#
+    );
+    let text = format!("{DEFAULT_CONFIG}{providers}");
+    let text =
+        edit::choose_provider(&text, Role::Speech, SPEECH, "rig").map_err(|e| e.to_string())?;
+    let mut text =
+        edit::choose_provider(&text, Role::Cleanup, CLEANUP, "rig").map_err(|e| e.to_string())?;
+    for task in Task::ALL {
+        text = edit::choose_task_model(&text, task, CLEANUP, "rig", None)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(text)
+}
+
+/// The loopback stand-ins for speech and cleanup.
+mod stand_ins {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::tungstenite::Message;
+
+    use super::Scenario;
+
+    /// Serves both stand-ins on the app's async runtime, for as long as the process lives.
+    pub fn start(
+        speech: std::net::TcpListener,
+        cleanup: std::net::TcpListener,
+        scenario: Scenario,
+    ) {
+        tauri::async_runtime::spawn(async move {
+            let (Some(speech), Some(cleanup)) = (listener(speech), listener(cleanup)) else {
+                tracing::warn!("rig: the stand-ins could not start");
+                return;
+            };
+            tokio::join!(
+                serve_speech(speech, scenario.speech.clone()),
+                serve_cleanup(cleanup, scenario.cleanup.text.clone())
+            );
+        });
+    }
+
+    fn listener(listener: std::net::TcpListener) -> Option<TcpListener> {
+        listener.set_nonblocking(true).ok()?;
+        TcpListener::from_std(listener).ok()
+    }
+
+    /// Speechmatics' real-time protocol, as far as the app's client uses it: `RecognitionStarted`
+    /// for `StartRecognition`; for `ForceEndOfUtterance`, after the scenario's delay, its
+    /// transcript as one forced `AddTranscript`; `EndOfTranscript` for `EndOfStream`.
+    pub async fn serve_speech(listener: TcpListener, speech: super::Speech) {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let speech = speech.clone();
+            tokio::spawn(async move {
+                let Ok(mut socket) = tokio_tungstenite::accept_async(tcp).await else {
+                    return;
+                };
+                while let Some(Ok(message)) = socket.next().await {
+                    let Message::Text(text) = message else {
+                        continue;
+                    };
+                    let Ok(got) = serde_json::from_str::<Value>(text.as_str()) else {
+                        continue;
+                    };
+                    for reply in speech_replies(&got, &speech).await {
+                        if socket.send(Message::text(reply.to_string())).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    async fn speech_replies(got: &Value, speech: &super::Speech) -> Vec<Value> {
+        match got["message"].as_str() {
+            Some("StartRecognition") => {
+                vec![json!({"message": "RecognitionStarted", "id": "rig"})]
+            }
+            Some("ForceEndOfUtterance") => {
+                tokio::time::sleep(std::time::Duration::from_millis(speech.delay_ms)).await;
+                let words: Vec<Value> = speech
+                    .transcript
+                    .split_whitespace()
+                    .map(|w| json!({"type": "word", "alternatives": [{"content": w, "language": "en"}]}))
+                    .collect();
+                vec![
+                    json!({"message": "AddTranscript", "forced": true, "results": words}),
+                    json!({"message": "EndOfUtterance", "forced": true}),
+                ]
+            }
+            Some("EndOfStream") => vec![json!({"message": "EndOfTranscript"})],
+            _ => Vec::new(),
+        }
+    }
+
+    /// An OpenAI-compatible chat completions endpoint that answers every request with `text`,
+    /// streamed when asked; `GET /v1/models` lists the one model, `rig`. `GET
+    /// /rig/keychain-calls` answers how many times this process called the real Keychain, for
+    /// `scripts/rig-sealed.sh` (AC-26).
+    pub async fn serve_cleanup(listener: TcpListener, text: String) {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let text = text.clone();
+            tokio::spawn(async move {
+                let _ = answer(tcp, &text).await;
+            });
+        }
+    }
+
+    async fn answer(mut tcp: TcpStream, text: &str) -> std::io::Result<()> {
+        let request = read_request(&mut tcp).await?;
+        let (content_type, body) = if request.starts_with("GET /rig/keychain-calls ") {
+            (
+                "text/plain",
+                hyperme_platform::keychain::keychain_calls().to_string(),
+            )
+        } else if request.starts_with("GET ") {
+            (
+                "application/json",
+                json!({"object": "list", "data": [{"id": "rig", "object": "model"}]}).to_string(),
+            )
+        } else if streamed(&request) {
+            let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+            let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+            (
+                "text/event-stream",
+                format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
+            )
+        } else {
+            (
+                "application/json",
+                json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
+                    .to_string(),
+            )
+        };
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        tcp.write_all(response.as_bytes()).await?;
+        tcp.shutdown().await
+    }
+
+    /// Whether the request's JSON body asks for a stream.
+    fn streamed(request: &str) -> bool {
+        request
+            .split_once("\r\n\r\n")
+            .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+            .is_some_and(|body| body["stream"] == true)
+    }
+
+    /// The request's head and its body, by its `content-length`.
+    async fn read_request(tcp: &mut TcpStream) -> std::io::Result<String> {
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = tcp.read(&mut buffer).await?;
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..read]);
+            let text = String::from_utf8_lossy(&bytes);
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|l| {
+                        let (name, value) = l.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break;
+                }
+            }
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// For tests: a scenario on this thread only, as `install::forced` does for the copy's kind.
+#[cfg(test)]
+pub mod forced {
+    use super::Scenario;
+    use std::cell::Cell;
+
+    thread_local! {
+        static FORCED: Cell<Option<&'static Scenario>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn get() -> Option<&'static Scenario> {
+        FORCED.with(Cell::get)
+    }
+
+    /// Until the guard drops, [`super::scenario`] on this thread answers `scenario`.
+    #[must_use]
+    pub fn scenario(scenario: Scenario) -> Guard {
+        FORCED.with(|f| f.set(Some(Box::leak(Box::new(scenario)))));
+        Guard
+    }
+
+    pub struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            FORCED.with(|f| f.set(None));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyperme_core::secrets::SecretStore;
+
+    /// A scratch home with the real folders' parents made, removed when dropped.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(name: &str) -> Home {
+            let dir =
+                std::env::temp_dir().join(format!("hyperme-rig-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Home(std::fs::canonicalize(dir).unwrap())
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scenario_in(data: PathBuf, logs: PathBuf) -> Scenario {
+        Scenario {
+            data_dir: data,
+            logs_dir: logs,
+            microphone: Microphone::default(),
+            speech: Speech {
+                transcript: "add a task to call the bank".to_owned(),
+                delay_ms: 0,
+            },
+            cleanup: Cleanup {
+                text: "Add a task to call the bank.".to_owned(),
+            },
+            keys: vec![Press {
+                at_ms: 2000,
+                hold_ms: 1600,
+            }],
+        }
+    }
+
+    fn hosted(name: &str) -> Option<String> {
+        match name {
+            "GITHUB_ACTIONS" => Some("true".to_owned()),
+            "RUNNER_ENVIRONMENT" => Some("github-hosted".to_owned()),
+            "ImageOS" => Some("macos26".to_owned()),
+            _ => None,
+        }
+    }
+
+    /// AC-27: a scenario runs only on a GitHub-hosted macOS runner, by both variables, the
+    /// image and the login user; any one missing refuses, and the file is not read first (a
+    /// path that does not exist gets the runner's refusal, not a read error).
+    #[test]
+    fn a_scenario_needs_a_hosted_runner() {
+        assert!(on_hosted_runner(hosted, "runner"));
+        let without = |missing: &'static str| {
+            move |name: &str| if name == missing { None } else { hosted(name) }
+        };
+        for missing in ["GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "ImageOS"] {
+            assert!(!on_hosted_runner(without(missing), "runner"), "{missing}");
+        }
+        assert!(!on_hosted_runner(hosted, "owner"), "another user");
+        let self_hosted = |name: &str| match name {
+            "RUNNER_ENVIRONMENT" => Some("self-hosted".to_owned()),
+            other => hosted(other),
+        };
+        assert!(!on_hosted_runner(self_hosted, "runner"));
+        let linux = |name: &str| match name {
+            "ImageOS" => Some("ubuntu24".to_owned()),
+            other => hosted(other),
+        };
+        assert!(!on_hosted_runner(linux, "runner"));
+        let home = Home::new("guard");
+        let refused = load(&home.0.join("none.toml"), |_| None, "owner", &home.0).unwrap_err();
+        assert!(refused.contains("GitHub-hosted"), "{refused}");
+        let read = load(&home.0.join("none.toml"), hosted, "runner", &home.0).unwrap_err();
+        assert!(read.contains("cannot read"), "{read}");
+    }
+
+    /// AC-26: a scenario whose data or log folder is, is inside, or holds a real HyperMe's
+    /// folder is refused; a relative path or one with `..` is refused; folders of its own pass.
+    #[test]
+    fn a_real_folder_is_refused() {
+        let home = Home::new("real");
+        let real = crate::install::real_folders(&home.0);
+        let own = home.0.join("rig");
+        let fine = scenario_in(own.join("data"), own.join("logs"));
+        assert_eq!(check_folders(&fine, &real), Ok(()));
+        let mut refused = Vec::new();
+        for folder in &real {
+            refused.push(folder.clone());
+            refused.push(folder.join("inside"));
+            refused.push(folder.parent().unwrap().to_path_buf());
+        }
+        refused.push(home.0.clone());
+        // Another case of a real folder's name is the same folder on APFS.
+        refused.push(PathBuf::from(real[1].to_string_lossy().to_lowercase()));
+        for bad in refused {
+            for scenario in [
+                scenario_in(bad.clone(), own.join("logs")),
+                scenario_in(own.join("data"), bad.clone()),
+            ] {
+                assert!(
+                    check_folders(&scenario, &real).is_err(),
+                    "{bad:?} was accepted"
+                );
+            }
+        }
+        for bad in [PathBuf::from("rig/data"), own.join("..").join("data")] {
+            assert!(check_folders(&scenario_in(bad.clone(), own.join("logs")), &real).is_err());
+        }
+        // Through a link: a folder of its own that is a link into the dev app's is refused.
+        let dev = &real[1];
+        std::fs::create_dir_all(dev).unwrap();
+        let link = home.0.join("link");
+        std::os::unix::fs::symlink(dev, &link).unwrap();
+        let through = scenario_in(link.join("data"), own.join("logs"));
+        assert!(check_folders(&through, &real).is_err());
+        // The whole load refuses a real folder too, on a runner.
+        let file = home.0.join("scenario.toml");
+        std::fs::write(
+            &file,
+            format!(
+                "data_dir = {:?}\nlogs_dir = {:?}\n[speech]\ntranscript = \"x\"\n[cleanup]\ntext = \"X.\"\n",
+                real[0].join("rig"),
+                own.join("logs")
+            ),
+        )
+        .unwrap();
+        assert!(load(&file, hosted, "runner", &home.0).is_err());
+    }
+
+    /// AC-26: with a scenario, the data folder, the log folder and both keychains are the
+    /// scenario's: nothing is written under the real folders, and the keychain stores, read,
+    /// written and cleared, never call the real Keychain.
+    #[test]
+    fn a_scenario_is_sealed() {
+        let home = Home::new("sealed");
+        let _home = crate::install::forced::home(&home.0);
+        let own = home.0.join("rig");
+        let _scenario = forced::scenario(scenario_in(own.join("data"), own.join("logs")));
+        let support = home.0.join("Library").join("Application Support");
+        assert_eq!(crate::runtime::data_dir_in(support), own.join("data"));
+        let logs = crate::install::LogFolder::of_this_process();
+        assert_eq!(logs.dir(), own.join("logs"));
+        assert!(logs.warnings().starts_with(own.join("logs")));
+        assert!(logs.timing().starts_with(own.join("logs")));
+        assert!(logs.permissions().starts_with(own.join("logs")));
+
+        let before = hyperme_platform::keychain::keychain_calls();
+        for kind in [
+            crate::install::Kind::Installed,
+            crate::install::Kind::TestCopy,
+            crate::install::Kind::DevApp,
+        ] {
+            let keys = crate::settings::provider_keychain_for(kind);
+            // Checked before any write: a regression must fail here, never touch the Keychain.
+            assert!(keys.is_in_memory(), "{kind:?}: not the scenario's keychain");
+            assert!(!keys.is_read_only(), "{kind:?}");
+            keys.set("rig-test", "made-up").unwrap();
+            assert_eq!(keys.get("rig-test").unwrap().as_deref(), Some("made-up"));
+            keys.delete("rig-test").unwrap();
+        }
+        let connectors = crate::connectors::connector_keychain();
+        assert!(
+            connectors.is_in_memory(),
+            "not the scenario's connector keychain"
+        );
+        assert_eq!(connectors.get("google").unwrap(), None);
+        assert_eq!(hyperme_platform::keychain::keychain_calls(), before);
+        for real in crate::install::real_folders(&home.0) {
+            assert!(!real.exists(), "{real:?} was made");
+        }
+    }
+
+    /// R-27: the scenario file reads as written in the module's documentation, and an unknown
+    /// key is refused rather than ignored.
+    #[test]
+    fn a_scenario_reads_as_documented() {
+        let text = r#"
+data_dir = "/tmp/rig-1/data"
+logs_dir = "/tmp/rig-1/logs"
+[microphone]
+source = "system"
+[speech]
+transcript = "add a task to call the bank"
+delay_ms = 120
+[cleanup]
+text = "Add a task to call the bank."
+[[keys]]
+at_ms = 2000
+hold_ms = 1600
+"#;
+        let scenario: Scenario = toml::from_str(text).unwrap();
+        assert_eq!(scenario.speech.delay_ms, 120);
+        assert_eq!(
+            scenario.keys,
+            [Press {
+                at_ms: 2000,
+                hold_ms: 1600
+            }]
+        );
+        assert!(toml::from_str::<Scenario>(&format!("{text}\nkeychain = true\n")).is_err());
+    }
+
+    /// R-27, R-1: the config the rig writes resolves to the app's own speech and cleanup
+    /// clients with no key, and through them the stand-ins answer the scenario's words: the
+    /// transcript after the forced end of utterance, the cleaned text streamed and not.
+    #[test]
+    fn the_stand_ins_answer_through_the_real_clients() {
+        use hyperme_core::traits::{CleanupProvider, LiveSession, SpeechProvider};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let speech = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let text = config_text(
+                speech.local_addr().unwrap().port(),
+                cleanup.local_addr().unwrap().port(),
+            )
+            .unwrap();
+            let scenario = scenario_in("/a".into(), "/b".into());
+            tokio::spawn(stand_ins::serve_speech(speech, scenario.speech.clone()));
+            tokio::spawn(stand_ins::serve_cleanup(
+                cleanup,
+                scenario.cleanup.text.clone(),
+            ));
+
+            let config =
+                hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let mut session = providers.speech.open().await.unwrap();
+            session.send_audio(&[0; 480]).await.unwrap();
+            let transcript = session.finish().await.unwrap();
+            assert_eq!(transcript.text, scenario.speech.transcript);
+
+            let mut cleaned = String::new();
+            providers
+                .cleanup
+                .clean(&transcript.text, None, &mut |piece| cleaned.push_str(piece))
+                .await
+                .unwrap();
+            assert_eq!(cleaned, scenario.cleanup.text);
+        });
+    }
+
+    /// A restart within one run finds the ports in the config the rig wrote.
+    #[test]
+    fn a_restart_finds_the_stand_ins_ports() {
+        let home = Home::new("ports");
+        let config = home.0.join("config.toml");
+        std::fs::write(&config, config_text(41001, 41002).unwrap()).unwrap();
+        assert_eq!(ports_in(&config), Some((41001, 41002)));
+        std::fs::write(&config, "").unwrap();
+        assert_eq!(ports_in(&config), None);
+        // A config that sends cleanup elsewhere is not the rig's (review 1 of PR 932).
+        let elsewhere = hyperme_core::config::choose_provider(
+            &config_text(41001, 41002).unwrap(),
+            hyperme_core::config::Role::Cleanup,
+            "groq",
+            "openai/gpt-oss-20b",
+        )
+        .unwrap();
+        std::fs::write(&config, elsewhere).unwrap();
+        assert_eq!(ports_in(&config), None);
+        // A fallback is another provider, reached when a stand-in fails: a config that names
+        // one, for speech or for cleanup, is not the rig's either (verifier of PR 932). Each
+        // such config parses and holds its fallback, so the refusal is for the fallback alone.
+        let rig = config_text(41001, 41002).unwrap();
+        for (section, fallback) in [
+            (
+                "[speech]",
+                r#"fallback = { provider = "openai-speech", model = "gpt-live-transcribe" }"#,
+            ),
+            (
+                "[cleanup]",
+                r#"fallback = { provider = "groq", model = "openai/gpt-oss-20b" }"#,
+            ),
+        ] {
+            let text = rig.replacen(section, &format!("{section}\n{fallback}"), 1);
+            let parsed = hyperme_core::config::Config::parse(&text, &config).unwrap();
+            assert!(parsed.speech.fallback.is_some() || parsed.cleanup.fallback.is_some());
+            std::fs::write(&config, text).unwrap();
+            assert_eq!(
+                ports_in(&config),
+                None,
+                "{section} with a fallback was accepted"
+            );
+        }
+    }
+}

@@ -425,7 +425,20 @@ under the CI gate, which reads a cancelled run (no runner acquired) as red; nigh
 and by hand. Not covered: a microphone, the dictation key, real permission dialogs, keys and
 sign-ins, the installed app's updater, runs longer than 30 s. The evidence copies the dev app's
 own `~/Library/Logs/HyperMe Dev`; a `~/Library/Logs/HyperMe` after the run is reported as #843
-back. Slice 6 of spec 671 (the rig build) is still next.
+back.
+
+**The rig build** (spec 671 slice 6, T-6): `cargo build -p hyperme-app --features rig` and
+`HYPERME_RIG=<scenario.toml>` start a copy whose data and logs go only to the scenario's folders,
+whose keys are in memory (`KeychainStore::in_memory`, a count of every real Keychain call), whose
+speech and cleanup are the app's own clients talking to loopback stand-ins that answer the
+scenario's words, and whose dictation key is pressed by the scenario. It refuses, with exit 2 and
+`REFUSED`, unless it runs on a GitHub-hosted macOS runner (both variables, a macOS image, the
+login user `runner`), and refuses a scenario folder that is, is inside or holds a real HyperMe's
+(`rig::check_folders`). The workflow `rig-build.yml` lints and tests the feature, runs
+`scripts/test-rig-guards.sh` against the build, and makes one sealed run
+(`scripts/rig-sealed.sh`). Never in a release: `scripts/release-symbols.sh` fails on the rig's
+symbols, and `release_build.rs` on the feature. What differs from the design is in
+[design.md 6.1](../../specs/671-test-rig/design.md). Slice 7 (end to end) is next.
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
@@ -630,6 +643,9 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
   on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
   `ci.yml`, whose one writer in this version is T-2.
+- `rig-build.yml`'s reports (`rig-reports-rig-build`) are not read by `rig-ledger.sh --from-ci`,
+  which reads `ci.yml`'s runs only: T-2 is asked to call the file from `ci.yml`
+  (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).

@@ -1,7 +1,9 @@
 #!/bin/sh
 # Spec 671 AC-6, the binary half (issue 702): the app binary built with the release's features
 # holds no symbol from the replay microphone (`hyperme_platform::microphone::replay` and
-# `::clips`, compiled only for tests and the `replay` feature). It first finds a symbol it knows
+# `::clips`, compiled only for tests and the `replay` feature), nor from the rig build (the app's
+# `rig` module and the keychain in memory, `KeychainStore::in_memory`, `is_in_memory` and `keychain_calls`,
+# compiled only with the `rig` feature; slice 6). It first finds a symbol it knows
 # is there (`hyperme_platform::microphone`), so a stripped binary, or a listing that failed,
 # cannot pass. The tree half is `release_build::no_rig_in_a_release` (app/src-tauri/tests).
 #
@@ -37,10 +39,13 @@ fi
 # module names after one count too, and the replay types by their own names.
 rig='(10microphone|B[0-9A-Za-z]*_)(6replay|5clips)|13ReplayBackend|12ReplayStream|12ReplayDevice'
 rig="$rig"'|hyperme_platform\.\.microphone\.\.(replay|clips)\.\.'
+# The rig build (slice 6): the app crate is `hyperme` (its binary), so its module is `7hyperme3rig`,
+# or `3rig` after a back-reference in v0, or `hyperme..rig..` inside a generic type.
+rig="$rig"'|(7hyperme|B[0-9A-Za-z]*_)3rig[0-9]|hyperme\.\.rig\.\.|13KeychainStore(9in_memory|12is_in_memory)|14keychain_calls'
 found=$(grep -Ec "$rig" "$symbols" || true)
 if [ "$found" -ne 0 ]; then
-  echo "The release binary holds $found symbols of the replay microphone, for example:" >&2
+  echo "The release binary holds $found symbols of the replay microphone or the rig, for example:" >&2
   grep -E "$rig" "$symbols" | head -3 >&2
   exit 1
 fi
-echo "No replay symbol in the binary; $(grep -Ec "$known" "$symbols") symbols of the microphone found."
+echo "No replay or rig symbol in the binary; $(grep -Ec "$known" "$symbols") symbols of the microphone found."

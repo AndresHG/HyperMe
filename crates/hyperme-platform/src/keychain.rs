@@ -61,8 +61,27 @@ trait Items: Send + Sync {
 /// The login keychain.
 struct Keychain;
 
+/// Spec 671 (R-27, AC-26): every call this process made to the real Keychain, in a rig build
+/// only, so a run with a scenario can show it made none.
+#[cfg(feature = "rig")]
+static KEYCHAIN_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many times this process has called the real Keychain (a rig build only).
+#[cfg(feature = "rig")]
+pub fn keychain_calls() -> usize {
+    KEYCHAIN_CALLS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+impl Keychain {
+    fn count(&self) {
+        #[cfg(feature = "rig")]
+        KEYCHAIN_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl Items for Keychain {
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.count();
         match get_generic_password(service, account) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.code() == ITEM_NOT_FOUND => Ok(None),
@@ -70,10 +89,38 @@ impl Items for Keychain {
         }
     }
     fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Error> {
+        self.count();
         set_generic_password(service, account, bytes)
     }
     fn delete(&self, service: &str, account: &str) -> Result<(), Error> {
+        self.count();
         delete_generic_password(service, account)
+    }
+}
+
+/// The keychain's items in memory: for this module's tests, and the rig's scenario (spec 671,
+/// R-27), which starts with no key and never touches the real Keychain.
+#[cfg(any(test, feature = "rig"))]
+#[derive(Default)]
+struct MemoryItems(Mutex<BTreeMap<(String, String), Vec<u8>>>);
+
+#[cfg(any(test, feature = "rig"))]
+impl Items for MemoryItems {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, Error> {
+        let items = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(items.get(&(service.into(), account.into())).cloned())
+    }
+    fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Error> {
+        let mut items = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        items.insert((service.into(), account.into()), bytes.to_vec());
+        Ok(())
+    }
+    fn delete(&self, service: &str, account: &str) -> Result<(), Error> {
+        let mut items = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match items.remove(&(service.into(), account.into())) {
+            Some(_) => Ok(()),
+            None => Err(Error::from_code(ITEM_NOT_FOUND)),
+        }
     }
 }
 
@@ -83,6 +130,9 @@ pub struct KeychainStore {
     service: String,
     read_only: bool,
     items: Arc<dyn Items>,
+    /// Made by [`KeychainStore::in_memory`] (a rig build only).
+    #[cfg(feature = "rig")]
+    in_memory: bool,
 }
 
 impl fmt::Debug for KeychainStore {
@@ -117,7 +167,27 @@ impl KeychainStore {
             service: service.to_owned(),
             read_only: false,
             items,
+            #[cfg(feature = "rig")]
+            in_memory: false,
         }
+    }
+
+    /// A store whose items live in this process's memory, empty at start and shared by every
+    /// such store, so a key saved through one is read through another (spec 671, R-27: a rig
+    /// build's scenario). It never calls the real Keychain.
+    #[cfg(feature = "rig")]
+    pub fn in_memory(service: &str) -> Self {
+        static MEMORY: std::sync::OnceLock<Arc<MemoryItems>> = std::sync::OnceLock::new();
+        let mut store = Self::with_items(service, MEMORY.get_or_init(Arc::default).clone());
+        store.in_memory = true;
+        store
+    }
+
+    /// Whether this store was made by [`KeychainStore::in_memory`], so a test can check it
+    /// before it writes anything (a rig build only).
+    #[cfg(feature = "rig")]
+    pub fn is_in_memory(&self) -> bool {
+        self.in_memory
     }
 
     /// The same store, but it only reads: saving or removing a key is refused, and a key an
@@ -252,6 +322,27 @@ impl SecretStore for KeychainStore {
 mod tests {
     use super::*;
 
+    /// Spec 671 AC-26: a rig scenario's stores share one set of items in memory, start empty,
+    /// and call the real Keychain not once, whatever they read, save or remove.
+    #[cfg(feature = "rig")]
+    #[test]
+    fn memory_stores_share_their_items_and_never_call_the_keychain() {
+        let before = keychain_calls();
+        let one = KeychainStore::in_memory("HyperMe");
+        let other = KeychainStore::in_memory("HyperMe");
+        assert!(one.is_in_memory() && other.is_in_memory());
+        assert!(!KeychainStore::with_service("HyperMe").is_in_memory());
+        assert_eq!(one.get("rig-test-provider").unwrap(), None);
+        one.set("rig-test-provider", "made-up").unwrap();
+        assert_eq!(
+            other.get("rig-test-provider").unwrap().as_deref(),
+            Some("made-up")
+        );
+        other.delete("rig-test-provider").unwrap();
+        assert_eq!(one.get("rig-test-provider").unwrap(), None);
+        assert_eq!(keychain_calls(), before);
+    }
+
     /// The shared item round-trips several providers' keys.
     #[test]
     fn keys_round_trip_through_the_shared_item() {
@@ -259,29 +350,6 @@ mod tests {
         keys.insert("groq".into(), "fake-key-aaaa".into());
         keys.insert("openai".into(), "fake-key-bbbb".into());
         assert_eq!(parse_keys(&encode_keys(&keys)).unwrap(), keys);
-    }
-
-    /// The keychain's items in memory, so these tests never touch the real Keychain.
-    #[derive(Default)]
-    struct MemoryItems(Mutex<BTreeMap<(String, String), Vec<u8>>>);
-
-    impl Items for MemoryItems {
-        fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, Error> {
-            let items = self.0.lock().unwrap();
-            Ok(items.get(&(service.into(), account.into())).cloned())
-        }
-        fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Error> {
-            let mut items = self.0.lock().unwrap();
-            items.insert((service.into(), account.into()), bytes.to_vec());
-            Ok(())
-        }
-        fn delete(&self, service: &str, account: &str) -> Result<(), Error> {
-            let mut items = self.0.lock().unwrap();
-            match items.remove(&(service.into(), account.into())) {
-                Some(_) => Ok(()),
-                None => Err(Error::from_code(ITEM_NOT_FOUND)),
-            }
-        }
     }
 
     fn memory_store(read_only: bool) -> (KeychainStore, Arc<MemoryItems>) {

@@ -50,6 +50,23 @@ expect pass "replayed is not replay" "$cpal" \
 expect pass "replayed is not replay, inside a generic type" "$cpal" \
   '0000000100abd500 t __ZN4core3ptr13drop_in_place$LT$hyperme_platform..microphone..replayed..Foo$GT$17h0123456789abcdefE'
 
+# The rig build (spec 671, slice 6): the app crate's `rig` module and the keychain in memory.
+expect fail "a rig function" "$cpal" \
+  '0000000100abe000 t __ZN7hyperme3rig5begin17h0123456789abcdefE'
+expect fail "a v0 rig function" "$v0" \
+  '0000000100abe100 t __RNvNtCs1a2b3c_7hyperme3rig5begin'
+expect fail "a v0 rig type after a back-reference" "$v0" \
+  '0000000100abe200 t __RINvNtCs1a2b3c_7hyperme3rig4loadNtB2_8ScenarioE'
+expect fail "rig inside a generic type" "$cpal" \
+  '0000000100abe300 t __ZN4core3ptr13drop_in_place$LT$hyperme..rig..Scenario$GT$17h0123456789abcdefE'
+expect fail "the keychain in memory" "$cpal" \
+  '0000000100abe400 t __ZN16hyperme_platform8keychain13KeychainStore9in_memory17h0123456789abcdefE'
+expect fail "the count of keychain calls" "$v0" \
+  '0000000100abe500 t __RNvNtCs1a2b3c_16hyperme_platform8keychain14keychain_calls'
+# A module of the app whose name only starts like it is not it.
+expect pass "rigging is not rig" "$cpal" \
+  '0000000100abe600 t __ZN7hyperme7rigging3foo17h0123456789abcdefE'
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures release-symbols checks failed" >&2
   exit 1
