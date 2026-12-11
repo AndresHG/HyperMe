@@ -9,9 +9,10 @@ name: Idle compare
 # rounds, as a person typing in another app: builds from before T-1 listen to every key through
 # their global taps, a test copy since T-1 to none (#839: its master round ran while the Mac was
 # in use). With `keys`, invented provider keys are written into the runner's login keychain
-# under the names builds from before T-1 read (service "HyperMe", account "HyperMe keys"), so
-# those builds start dictation's listeners, microphone and providers as on a set-up Mac; a clean
-# runner otherwise idles an app that never got that far. The keys are not real: no provider call
+# under the names builds from before T-1 read (service "HyperMe", account "HyperMe keys"), meant
+# to make those builds start dictation as on a set-up Mac. On the runner they did not: a bundle
+# started from the job's shell gets no Input Monitoring grant, so no key listener started
+# (docs/results/2026-12-11-idle-bisect-839.md). The keys are not real: no provider call
 # can succeed with them, and the runner is thrown away after the job.
 #
 # Builds from before T-1 run here only: idle-compare.sh refuses them anywhere but a GitHub-hosted
@@ -54,11 +55,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: tools
+          persist-credentials: false
       # The tree the builds come from.
       - uses: actions/checkout@v4
         with:
           path: src
           fetch-depth: 0
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools

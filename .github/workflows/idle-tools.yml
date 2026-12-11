@@ -27,5 +27,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: shellcheck -x scripts/idle-compare.sh scripts/test-idle-compare.sh scripts/sample-lib.sh
       - run: sh scripts/test-idle-compare.sh

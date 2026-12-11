@@ -19,8 +19,8 @@
 # The verdict is red (exit 1) when the after build's mean CPU or end footprint is above the
 # before build's by more than the before build's measured spread (its largest round minus its
 # smallest), with a floor of 0.01 percentage point of CPU and 1 MB of footprint; or when the after
-# build's own end footprint moves between rounds by more than that (#839: 7 MB between two runs
-# of one binary); or when its idle wake-ups per second are above the before build's by more than
+# build's footprint grows inside one round by more than that, beyond the before build's own
+# largest growth in a round (memory given back is not drift); or when its idle wake-ups per second are above the before build's by more than
 # the before build's range, with a floor of 1 a second (a timer that wakes the app every 100 ms
 # costs little CPU but ten wake-ups a second). The after build's noise never widens what is
 # allowed. Exit 0 is green;
@@ -33,7 +33,9 @@
 #     the installed app's log folder and listen to the dictation key (#843, #845). --runner waives
 #     this on a GitHub-hosted macOS runner only (rig/probe/guard.sh), where the bisect of #839
 #     runs builds from before T-1 (AC-1);
-#   - a bundle that is already running.
+#   - a bundle that is already running;
+#   - --rounds or --seconds that is not a whole number of at least 1, or --settle that is not a
+#     whole number (a run of no rounds would measure nothing and print a verdict).
 #
 # --stacks DIR keeps a 10 s `sample` of each round's process, taken after the window, to name what
 # wakes it. --out FILE also writes the report there. --record COMMIT (with --out, a path inside
@@ -76,6 +78,10 @@ done
 before="$1"; after="$2"
 
 refuse() { echo "REFUSED: $*" >&2; exit 2; }
+whole() { case "$1" in "" | *[!0-9]*) return 1 ;; esac; }
+whole "$rounds" && [ "$rounds" -ge 1 ] || refuse "--rounds takes a whole number of at least 1, not '$rounds'"
+whole "$seconds" && [ "$seconds" -ge 1 ] || refuse "--seconds takes a whole number of at least 1, not '$seconds'"
+whole "$settle" || refuse "--settle takes a whole number, not '$settle'"
 
 root=$(cd "$here/.." && pwd)
 if [ -n "$record" ]; then

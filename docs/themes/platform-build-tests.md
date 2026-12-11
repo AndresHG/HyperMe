@@ -493,11 +493,14 @@ wake-ups are above the before build's by more than the before build's own range,
 round by more than that. It refuses any bundle that is not `org.hyperme.HyperMe.dev`, any
 build without T-1 (except on a hosted runner, `--runner`), and a bundle already running. Old builds are
 compared only on a hosted runner: `idle-bisect.yml`, started by hand, or a push to a scratch
-branch `idle-bisect/...` before the file is on `master`. Each pull request that touches
-`app/src-tauri/src` or `crates/hyperme-platform` gets `idle-check.yml`, red on a worse head. It
-runs on a clean runner where dictation never starts, so it sees timers and work that run before
-dictation is wired. Anything that runs only once dictation, an account or saved jobs are set up
-is seen only by the candidate comparison on the owner's Mac (T-9 AC-5)
+branch `idle-bisect/...` before the file is on `master`. A pull request with the label
+`idle-check` gets `idle-check.yml`, red on a worse head, and it is run by hand before a release
+(`docs/RELEASING.md`); not on every push, as one comparison takes about 50 minutes of one of the
+five shared Mac runners. It runs on a clean runner where the key listener never starts, so it
+sees timers and work that run without it. An account and saved jobs are seen only by the
+candidate comparison on the owner's Mac (T-9 AC-5). The key listener is seen by neither: the
+test copy there starts none on purpose (since T-1, only with `HYPERME_DEV_KEYS=1`), so today no
+machine measures idle with it running ([#955](https://github.com/AndresHG/hyperme/issues/955))
 ([results](../results/2026-12-11-idle-bisect-839.md)).
 
 **Paid calls** on the owner's key need his yes, with the count and the cost. **His databases**
@@ -604,9 +607,11 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   and AC-1 stays open. The issue's numbers may fit its method's faults (a copy that heard the
   keys, dictations in the window, a busy Mac). That is tested by AC-2, master against itself on
   the owner's Mac while he is away; if it is not under 0.05% there, the bisect moves to his Mac
-  on builds with T-1 applied to each point. A copy
-  whose dictation did not start idles at 0.5% CPU on a WebKit display link
-  ([#947](https://github.com/AndresHG/hyperme/issues/947)).
+  on builds with T-1 applied to each point. AC-2 measures a copy with no key listener too, so
+  closing #839 waits on how to measure idle with the listener on
+  ([#955](https://github.com/AndresHG/hyperme/issues/955)). Clean copies idle at 0.02 to 0.04%
+  CPU; with invented keys in the keychain every build idles at about 0.5% on a WebKit display
+  link ([#947](https://github.com/AndresHG/hyperme/issues/947)).
 - Most test scripts print no `ok <case>` line yet, so a tag can name none of their cases
   (decisions, "CI's reports reach the ledger"); scripts gain cases as specs tag them.
 - Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the

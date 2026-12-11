@@ -129,7 +129,16 @@ one, and they never move an old per-key item into the shared one (issue 522).
    The bump also updates `Cargo.lock` and `spikes/flowbench/Cargo.lock`: flowbench keeps a
    lockfile of its own that names the workspace crates, and CI builds it with `--locked` (0.3.0
    failed CI until it did).
-2. On an up-to-date, clean `master`:
+2. Run the idle check on the release commit against the previous release, and wait for it to
+   be green (about 50 minutes on a hosted Mac; T-9 AC-4):
+
+   ```sh
+   gh workflow run idle-check.yml -f base=v<previous version> -f point=<release commit>
+   ```
+
+   The comparison of the candidate on the owner's Mac (`scripts/idle-compare.sh --record`, T-9
+   AC-5) is a step of its own, which `scripts/version-gate.sh release` reads (R-5).
+3. On an up-to-date, clean `master`:
 
    ```sh
    scripts/release-macos.sh --unsigned --notes notes.md --publish
@@ -148,9 +157,9 @@ one, and they never move an old per-key item into the shared one (issue 522).
 
    With Developer ID set up, drop `--unsigned`: the script then signs with the hardened runtime,
    notarises and staples the app and the DMG, and checks them with `spctl` and `stapler` too.
-3. Open the draft on GitHub, read it, and publish it. Publishing is what makes the update visible
+4. Open the draft on GitHub, read it, and publish it. Publishing is what makes the update visible
    to installed copies.
-4. Tag check: `gh release view v<version>` shows the five files.
+5. Tag check: `gh release view v<version>` shows the five files.
 
 ### Trial run
 
