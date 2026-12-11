@@ -314,5 +314,17 @@ expect 0 "AC-29: a run of an unreadable list ends its report '# exit 1'" exit_li
 expect 0 "AC-29: a run with a check missing ends its report non-zero" exit_line "$scratch/checks3.txt" "# exit 1"
 expect 0 "AC-29: a run with every listed check ok ends its report '# exit 0'" exit_line "$scratch/checks.txt" "# exit 0"
 
+# Issue 960: every event the gesture helper posts has its modifier flags set to none on the line
+# before, so a modifier left in the HID system state (the app's own ⌘V) never rides on a key or a
+# click. Read from the source, which this Linux job cannot build.
+bare_posts() { # <swift file>: each `.post(tap:` line has `.flags = []` on the line before
+  awk '/\.post\(tap:/ { n++; if (prev !~ /\.flags = \[\]$/) bad++ } { prev = $0 }
+       END { exit !(n > 0 && bad == 0) }' "$1"
+}
+gesture="$(cd "$(dirname "$0")/.." && pwd -P)/rig/fixture/Gesture.swift"
+expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$gesture"
+printf 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n' > "$scratch/g.swift"
+expect 1 "issue 960: a post with no flags line before it is refused" bare_posts "$scratch/g.swift"
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
