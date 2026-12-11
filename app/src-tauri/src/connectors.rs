@@ -499,6 +499,44 @@ fn save(
     after_save(&crate::runtime::config_file(app), &connectors, app)
 }
 
+/// What a Disconnect does on the Mac at once, before the provider is asked. Behind a trait so a
+/// test holds each call (#836 item 3).
+trait Disconnecting {
+    /// No client keeps a disconnected account's token (spec 382, PR 437).
+    fn forget_auth(&self, account: &str);
+    /// Its mail threads in Chat go (spec 381 R-31).
+    fn clear_mail(&self, account: &str);
+    /// Every open Draft whose account `may` refuses ends (issue 639).
+    fn end_drafts_of(&self, may: &dyn Fn(&str) -> bool);
+}
+
+impl Disconnecting for AppHandle {
+    fn forget_auth(&self, account: &str) {
+        crate::tasks::forget_auth(account);
+    }
+
+    fn clear_mail(&self, account: &str) {
+        if let Err(why) = crate::runtime::with_history_mut(self, |h| h.delete_mail_threads(account))
+        {
+            tracing::warn!("disconnect: chats not cleared: {why}");
+        }
+        crate::mail_summary::prune(self);
+    }
+
+    fn end_drafts_of(&self, may: &dyn Fn(&str) -> bool) {
+        crate::runtime::end_drafts_of(self, may);
+    }
+}
+
+/// The start of a Disconnect of `account`, whatever else fails after it: its token forgotten,
+/// its mail threads in Chat gone, and its open Draft ended, so one never outlives a Disconnect
+/// that fails later and leaves the account in the settings (issue 639).
+fn let_go_at_once(app: &impl Disconnecting, account: &str) {
+    app.forget_auth(account);
+    app.clear_mail(account);
+    app.end_drafts_of(&|open| open != account);
+}
+
 /// What a save of the connectors changes beside the file.
 trait ConnectorEffects {
     /// An account added, removed or switched brings or takes its sync jobs (#92).
@@ -1249,16 +1287,7 @@ pub fn connectors_cancel_sign_in() {
 #[specta::specta]
 pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<(), String> {
     let connector = account.split(':').next().unwrap_or_default().to_owned();
-    // No client keeps a disconnected account's token (spec 382, PR 437).
-    crate::tasks::forget_auth(&account);
-    // Spec 381 R-31: its mail threads in Chat go at once, whatever else fails below.
-    if let Err(why) = crate::runtime::with_history_mut(&app, |h| h.delete_mail_threads(&account)) {
-        tracing::warn!("disconnect: chats not cleared: {why}");
-    }
-    crate::mail_summary::prune(&app);
-    // Issue 639: its open Draft ends at once too, so one never outlives a Disconnect that fails
-    // below and leaves the account in the settings.
-    crate::runtime::end_drafts_of(&app, |open| open != account);
+    let_go_at_once(&app, &account);
     let preset = connector_of(&app, &connector)?;
     let store = connector_keychain();
     let data = account_data(&app)?;
@@ -1440,6 +1469,45 @@ mod tests {
             let may = self.may_draft();
             self.seen.lock().unwrap().push(("drafts", may));
         }
+    }
+
+    /// What a Disconnect did at once, in order, and which accounts its Drafts' check let stay.
+    #[derive(Default)]
+    struct LetGo(std::sync::Mutex<Vec<String>>);
+
+    impl Disconnecting for LetGo {
+        fn forget_auth(&self, account: &str) {
+            self.0.lock().unwrap().push(format!("forget {account}"));
+        }
+        fn clear_mail(&self, account: &str) {
+            self.0.lock().unwrap().push(format!("clear {account}"));
+        }
+        fn end_drafts_of(&self, may: &dyn Fn(&str) -> bool) {
+            let stay: Vec<&str> = ["google:personal", "google:work"]
+                .into_iter()
+                .filter(|account| may(account))
+                .collect();
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("drafts stay: {}", stay.join(", ")));
+        }
+    }
+
+    /// T-11 AC-3 (#836 item 3, issue 639): a Disconnect ends the open Draft of that account at
+    /// once, after its token and its mail threads go, and leaves another account's Draft.
+    #[test]
+    fn t11_ac3_a_disconnect_ends_that_accounts_draft_at_once() {
+        let app = LetGo::default();
+        let_go_at_once(&app, "google:personal");
+        assert_eq!(
+            *app.0.lock().unwrap(),
+            [
+                "forget google:personal",
+                "clear google:personal",
+                "drafts stay: google:work"
+            ]
+        );
     }
 
     /// Issue 639 AC-4 (spec 577 R-15b): every save of Settings → Connectors ends the Drafts

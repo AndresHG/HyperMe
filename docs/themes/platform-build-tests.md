@@ -79,6 +79,12 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `release_build::no_replay_in_a_workspace_build` (the feature tree of a workspace build without
   dev-dependencies). Without the feature `--input-delay-ms` is refused, never ignored. CI's
   Linux job lints and runs the harness with the feature on, so its code is compiled somewhere.
+- Runtime glue (T-11): a call site in `runtime.rs` that only a running app reaches is held by a
+  seam and a test, never by reading: the app's side behind a small trait, the logic over any
+  implementation, and a test's fake (`ask_box::BoxApp`, `status_panel::StatusApp`,
+  `tasks::LiveSettings`, `connectors::Disconnecting`, `runtime::CardPanel`). The verifier's named
+  mutation of each line is applied by hand and turns a test red; `mutants.yml` runs on the diff.
+  What stays untested is the app's own implementation of each trait, one call per method.
 - The harness's glue (T-13, [#808](https://github.com/AndresHG/hyperme/issues/808),
   [#817](https://github.com/AndresHG/hyperme/issues/817)): both replay paths, frames and late
   input, start a sample through one step (`replay::start`): drain, key-down, wait for Recording.

@@ -75,6 +75,8 @@ mod samples;
 mod settings;
 #[cfg(target_os = "macos")]
 mod sheet;
+#[cfg(target_os = "macos")]
+mod status_panel;
 // Spec 391, slice 3: the quick sheet on screen beside the native bubble.
 #[cfg(target_os = "macos")]
 mod sheet_panel;
@@ -1111,7 +1113,9 @@ mod tests {
     fn ac6a_577_a_finished_draft_parks_and_comes_back_after_the_dictation() {
         let runtime = include_str!("runtime.rs");
         let arm = body(runtime, "fn arm_command_card(");
-        let delivered = arm.find("draft_writes.arrives(").expect("delivered once");
+        let delivered = arm
+            .find("arrival(&mut shared.draft_writes")
+            .expect("delivered once");
         let ready = arm.find("pill::on_ready(").expect("on_ready");
         assert!(delivered < ready && ready < arm.find("if shared.busy").unwrap());
         assert!(arm.contains("park(app, &mut shared, step, parked, false)"));

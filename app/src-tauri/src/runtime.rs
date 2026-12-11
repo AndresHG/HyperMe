@@ -112,9 +112,6 @@ struct Shared {
     /// The preferred microphones (#221) and the Bluetooth switch (#645), which Settings
     /// changes; a change reaches the next dictation.
     microphones: hyperme_platform::microphone::MicSettings,
-    /// The microphone the last dictation recorded from, which Settings reads (#645); a change
-    /// reloads the open Settings line (#723 AC-5).
-    last_microphone: hyperme_platform::microphone::LastUsed,
     /// "Mute audio while dictating", which Settings changes for the next dictation (#221).
     mute: MuteSettings,
     /// The quick sheet's keys while it is open (spec 391, R-25): dropped when any other view
@@ -125,16 +122,9 @@ struct Shared {
     /// The sheet's ask box has the cursor (spec 391, R-24): the pill's panel is key. Cleared
     /// when the sheet ends (`set_view`).
     ask_cursor: bool,
-    /// Where the running dictation's words go, fixed at its first status (R-23, issue 561): the
-    /// ask box or a draft's Edit form when one held the keyboard then, else the app in front.
-    /// Until it is idle (review of PR 461).
-    dictation_target: crate::sheet_panel::Target,
-    /// The ask box's microphone sent the dictation's key-down (spec 391, R-16): a second click
-    /// sends its key-up. Until the engine is idle again.
-    box_mic: bool,
-    /// A dictation's message that a card on the panel kept from showing (issue 561, Q-1): it
-    /// shows as its pill once the card closes; the next dictation drops it.
-    card_message: Option<View>,
+    /// What the status loop changes for each status (issue 838): the dictation's target, the
+    /// box's microphone, the last microphone and the card's waiting message.
+    panel: crate::status_panel::StatusPanel,
     /// The draft's Edit form as typed, which the page keeps Rust told of (issue 561, Q-3).
     draft_buffer: Option<pill::DraftBuffer>,
     /// Esc in the box let go of it during a dictation, when the sheet takes no key: its keys come
@@ -323,14 +313,11 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         command_models: Err(crate::voice_commands::NO_PROVIDERS.to_owned()),
         edited: None,
         microphones: Default::default(),
-        last_microphone: Default::default(),
         mute: MuteSettings::new(true),
         sheet_keys: CardKeys::new(global_keys::card_tap()),
         sheet_touched: Instant::now(),
         ask_cursor: false,
-        dictation_target: crate::sheet_panel::Target::App,
-        box_mic: false,
-        card_message: None,
+        panel: Default::default(),
         sheet_keys_after: false,
         draft_buffer: None,
         parked_draft: None,
@@ -475,7 +462,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         let shared = lock(app);
         (
             shared.microphones.clone(),
-            shared.last_microphone.clone(),
+            shared.panel.last_microphone.clone(),
             shared.mute.clone(),
         )
     };
@@ -761,7 +748,7 @@ fn panel_with_moved(
 /// told once; the sheet's line when the sheet stays; and the card's waiting message, set when a
 /// card stays. Everything the status loop assigns from a status, without the app around it, so a
 /// test runs it.
-fn close_panel(
+pub(crate) fn close_panel(
     status: &Status,
     kind: Option<&str>,
     boxed: bool,
@@ -779,6 +766,47 @@ fn close_panel(
         *card_message = Some(message);
     }
     (change, line)
+}
+
+/// The status loop's app (issue 838): the panel's state under the app's lock, and the events to
+/// the pill's page. Each call is what the loop did here before [`crate::status_panel::one_status`]
+/// took the handling of a status; nothing is decided here.
+impl crate::status_panel::StatusApp for AppHandle {
+    fn locked<T>(
+        &self,
+        f: impl FnOnce(
+            &mut crate::status_panel::StatusPanel,
+            Option<&'static str>,
+            &mut dyn FnMut() -> bool,
+        ) -> T,
+    ) -> T {
+        let mut shared = lock(self);
+        let kind = shared.view.as_ref().map(|v| v.kind);
+        let shared = &mut *shared;
+        let (card, sheet_keys) = (&mut shared.card, &mut shared.sheet_keys);
+        f(&mut shared.panel, kind, &mut || {
+            let card_held = card.keys().holding();
+            let sheet = sheet_keys.holding();
+            card.keys().let_go();
+            sheet_keys.let_go();
+            card_held || sheet
+        })
+    }
+    fn held_field(&self) -> crate::sheet_panel::Target {
+        held_field()
+    }
+    fn keys_released(&self) {
+        let _ = events::CardKeys("click".to_owned()).emit_to(self, PILL);
+    }
+    fn touch_sheet(&self) {
+        touch_sheet(self);
+    }
+    fn ask_status(&self, line: String) {
+        let _ = events::AskStatus(line).emit_to(self, PILL);
+    }
+    fn ask_phase(&self, phase: crate::sheet_panel::BoxPhase) {
+        let _ = events::AskPhase(phase).emit_to(self, PILL);
+    }
 }
 
 /// Q-1 (owner, "Keep it open"): when the sheet or a card stays on the panel (`Keep`), the message
@@ -811,7 +839,7 @@ fn kept_words(
 
 /// The microphone the last dictation recorded from, for Settings (#645, AC-6).
 pub fn last_microphone(app: &AppHandle) -> Option<String> {
-    lock(app).last_microphone.get()
+    lock(app).panel.last_microphone.get()
 }
 
 /// "Mute audio while dictating", from Settings, for the next dictation (#221, AC-7).
@@ -1067,10 +1095,10 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         let idle_box = (status == Status::Idle).then(|| {
             let mut shared = lock(&app);
             shared.busy = false;
-            shared.box_mic = false;
+            shared.panel.box_mic = false;
             let keys_back = std::mem::take(&mut shared.sheet_keys_after) && !shared.ask_cursor;
             (
-                std::mem::take(&mut shared.dictation_target),
+                std::mem::take(&mut shared.panel.dictation_target),
                 keys_back.then_some(shared.generation),
             )
         });
@@ -1099,7 +1127,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             let pending = {
                 let mut shared = lock(&app);
                 shared.question_card = false;
-                shared.card_message = None;
+                shared.panel.card_message = None;
                 shared.command_pending.take()
             };
             if let Some((step, _)) = pending {
@@ -1214,51 +1242,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             release_stale_field(&app);
         }
         let hyper_shown = crate::native_bubble::mac::draws_dictation();
-        let (change, target, kind_is_sheet, released, line) = {
-            use crate::sheet_panel::{Target, latch};
-            let mut shared = lock(&app);
-            let kind = shared.view.as_ref().map(|v| v.kind);
-            if status == Status::Recording {
-                shared.dictation_target = latch(kind, held_field(), shared.box_mic);
-            }
-            let target = idle_box.unwrap_or(shared.dictation_target);
-            let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
-            let shared = &mut *shared;
-            let (change, line) = close_panel(
-                &status,
-                kind,
-                target == Target::AskBox,
-                hyper_shown,
-                &shared.last_microphone,
-                &mut shared.card_message,
-            );
-            // Issue 561: the sheet or card stays, so the keys it holds let go at Recording: Esc
-            // reaches only the engine and cancels the dictation, and a ↵ typed in the user's app
-            // afterwards never acts on the card (spec 27 R-13). Clicks still work.
-            let released = status == Status::Recording && change == Change::Keep && {
-                let card = shared.card.keys().holding();
-                let sheet = shared.sheet_keys.holding();
-                shared.card.keys().let_go();
-                shared.sheet_keys.let_go();
-                card || sheet
-            };
-            (change, target, kind_is_sheet, released, line)
-        };
-        if released {
-            let _ = events::CardKeys("click".to_owned()).emit_to(&app, PILL);
-        }
-        if target == crate::sheet_panel::Target::AskBox && kind_is_sheet {
-            touch_sheet(&app);
-        }
-        if let Some(line) = line {
-            let _ = events::AskStatus(line).emit_to(&app, PILL);
-        }
-        if target != crate::sheet_panel::Target::App {
-            // The box's microphone and ↵, and the Edit form's Esc and ⌘↵, wait while words are
-            // on their way into them (R-23, issue 561).
-            let phase = crate::sheet_panel::box_phase(&status);
-            let _ = events::AskPhase(phase).emit_to(&app, PILL);
-        }
+        let change = crate::status_panel::one_status(&app, &status, idle_box, hyper_shown);
         match change {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
@@ -1664,22 +1648,72 @@ impl crate::chats::PanelNow for Shared {
     }
 }
 
+/// The panel's state an answer card's stream reads: [`crate::chats::PanelNow`], and whether the
+/// card on screen is the one a key's `serial` names (#545).
+trait AnswerNow: crate::chats::PanelNow {
+    fn answers(&self, serial: Option<u64>) -> bool;
+}
+
+impl AnswerNow for Shared {
+    fn answers(&self, serial: Option<u64>) -> bool {
+        self.card.answers(serial)
+    }
+}
+
+/// What an answer card's stream reaches of the panel (#707): [`show_card_as`] and
+/// [`settle_when`] with what they are given, and the panel's state under its lock. The app's is
+/// below; the answer panel is built over any, so a test holds what it passes (#814 item 8).
+trait CardPanel {
+    type Now: AnswerNow;
+    fn show(
+        &self,
+        card: pill::Card,
+        update: bool,
+        question: bool,
+        own: Option<pill::OwnCard>,
+        may: impl FnOnce(&Self::Now) -> bool,
+        shown: impl FnOnce(u64),
+    ) -> CardFate;
+    fn settle_when(&self, may: impl FnOnce(&Self::Now) -> bool);
+    fn now<T>(&self, read: impl FnOnce(&Self::Now) -> T) -> T;
+}
+
+impl CardPanel for AppHandle {
+    type Now = Shared;
+    fn show(
+        &self,
+        card: pill::Card,
+        update: bool,
+        question: bool,
+        own: Option<pill::OwnCard>,
+        may: impl FnOnce(&Shared) -> bool,
+        shown: impl FnOnce(u64),
+    ) -> CardFate {
+        show_card_as(self, card, update, question, own, may, shown)
+    }
+    fn settle_when(&self, may: impl FnOnce(&Shared) -> bool) {
+        settle_when(self, may);
+    }
+    fn now<T>(&self, read: impl FnOnce(&Shared) -> T) -> T {
+        read(&lock(self))
+    }
+}
+
 /// The app's panel for an answer card's stream (#707): each call is one show or close, under the
 /// panel's lock, with the gate `chats` gives it. Nothing is decided here.
-impl crate::chats::AnswerPanel for AppHandle {
+impl<P: CardPanel> crate::chats::AnswerPanel for P {
     fn show_new(
         &self,
         card: pill::Card,
         serial: Option<u64>,
         shown: &mut dyn FnMut(pill::CardAt),
     ) -> bool {
-        show_card_as(
-            self,
+        self.show(
             card,
             false,
             true,
             None,
-            |s| s.card.answers(serial),
+            |s| s.answers(serial),
             |generation| shown(pill::CardAt::at(generation)),
         ) == CardFate::Shown
     }
@@ -1690,8 +1724,7 @@ impl crate::chats::AnswerPanel for AppHandle {
         may: &mut dyn FnMut(&dyn crate::chats::PanelNow) -> bool,
         shown: &mut dyn FnMut(pill::CardAt),
     ) -> bool {
-        show_card_as(
-            self,
+        self.show(
             card,
             true,
             true,
@@ -1702,16 +1735,16 @@ impl crate::chats::AnswerPanel for AppHandle {
     }
 
     fn close_when(&self, may: &mut dyn FnMut(&dyn crate::chats::PanelNow) -> bool) {
-        settle_when(self, |s| may(s));
+        self.settle_when(|s| may(s));
     }
 
     fn card_at(&self, serial: Option<u64>) -> Option<(pill::Card, pill::CardAt)> {
-        let shared = lock(self);
-        shared
-            .card
-            .card()
-            .filter(|_| shared.card.answers(serial))
-            .map(|card| (card.clone(), pill::CardAt::at(shared.generation)))
+        use crate::chats::PanelNow as _;
+        self.now(|s| {
+            s.card()
+                .filter(|_| s.answers(serial))
+                .map(|card| (card.clone(), pill::CardAt::at(s.generation())))
+        })
     }
 }
 
@@ -1860,7 +1893,7 @@ fn show_card_as(
     // Painted only if no later show has painted yet, in the order the shows took the lock
     // (#707): a show that lost the race to the page paints nothing, the later one being there.
     let frame = card_frame_for(app, &card);
-    pill::paint_in_order(&PAINTED, generation, || {
+    paint_in_order(generation, || {
         if let Some(frame) = frame {
             set_card_frame(app, frame);
         }
@@ -2207,6 +2240,21 @@ fn card_thread_gone(app: &AppHandle, thread: i64) {
 
 /// The generation of the last card painted to the page (#707), for [`pill::paint_in_order`].
 static PAINTED: Mutex<u64> = Mutex::new(0);
+
+/// Paints a show or a hide of the panel taken at `generation`, under the one gate they share
+/// ([`pill::paint_in_order`], #707): never after a later one has painted. Returns whether it
+/// painted.
+fn paint_in_order(generation: u64, paint: impl FnOnce()) -> bool {
+    pill::paint_in_order(&PAINTED, generation, paint)
+}
+
+/// The hide of the panel taken at `generation`: the page stops drawing the voice, so nothing runs
+/// while the pill is hidden, unless a card shown after it has painted already (#707, #814 item 7).
+fn paint_hidden<R: tauri::Runtime>(app: &AppHandle<R>, generation: u64) {
+    paint_in_order(generation, || {
+        let _ = events::PillHidden.emit_to(app, PILL);
+    });
+}
 
 /// The main screen's usable area in logical points, if it is known.
 fn primary_work_area(app: &AppHandle) -> Option<geometry::Rect> {
@@ -2587,6 +2635,21 @@ fn build_command_models(
         .map_err(|error| crate::voice_commands::no_commands_model(error.kind))
 }
 
+/// A command's card as it is armed (spec 577 W2, R-15c, issue 639): the result of a Draft write
+/// no longer wanted gives its step back, to be ended with nothing shown; any other card goes on
+/// with the write's id taken off its view. Over any step, so a test holds it (#836 item 3).
+fn arrival<S>(
+    writes: &mut crate::mail_draft::DraftWrites,
+    view: &mut pill::CommandView,
+    step: S,
+) -> Result<(S, Option<std::num::NonZeroU64>), S> {
+    let result = view.write.take();
+    if writes.arrives(result) == crate::mail_draft::Arrival::Dropped {
+        return Err(step);
+    }
+    Ok((step, result))
+}
+
 /// Holds `step` for a new card and shows it: the card carries the serial its answers need.
 fn arm_command_card(
     app: &AppHandle,
@@ -2603,12 +2666,14 @@ fn arm_command_card(
         // state was closed is dropped (R-15c). A Draft is parked while a dictation runs, never
         // turned into a notice (R-7c), and a finished one also while another card or the sheet
         // holds the panel (R-7d); a parked one holds no keys when it shows (R-7e).
-        let result = view.write.take();
-        if shared.draft_writes.arrives(result) == crate::mail_draft::Arrival::Dropped {
-            drop(shared);
-            crate::voice_commands::dropped(app, step);
-            return;
-        }
+        let (step, result) = match arrival(&mut shared.draft_writes, &mut view, step) {
+            Ok(going_on) => going_on,
+            Err(stale) => {
+                drop(shared);
+                crate::voice_commands::dropped(app, stale);
+                return;
+            }
+        };
         let own_writing = writing_shown(&shared);
         let kind = result.and(shared.view.as_ref().map(|v| v.kind));
         view = match pill::on_ready(view, shared.busy, kind, own_writing) {
@@ -3147,9 +3212,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // The page stops drawing the voice, so nothing runs while the pill is hidden. In the order
     // the shows and hides took the panel's lock (#707): a card shown after this hide is never
     // hidden by it, nor painted over by a card shown before it.
-    pill::paint_in_order(&PAINTED, generation, || {
-        let _ = events::PillHidden.emit_to(app, PILL);
-    });
+    paint_hidden(app, generation);
     if crate::native_bubble::mac::active() {
         // Spec 391, R-52: the empty panel stays on screen, at the pill's size beside the bubble,
         // so no invisible card-sized window is left and the next pill shows at once.
@@ -3166,7 +3229,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             sheet_ended,
             !replaced,
             shared.busy,
-            shared.card_message.is_some(),
+            shared.panel.card_message.is_some(),
             draft_parked(&shared),
             shared.fallback_notice.is_some(),
             !shared.held.is_empty(),
@@ -3200,7 +3263,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             shared.busy,
             kind,
             parked && writing_shown(&shared),
-            shared.card_message.is_some(),
+            shared.panel.card_message.is_some(),
             parked,
             shared.fallback_notice.is_some(),
         );
@@ -3209,7 +3272,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
         };
         shared.draft_buffer = None;
         match pick {
-            pill::Kept::Message => match shared.card_message.take() {
+            pill::Kept::Message => match shared.panel.card_message.take() {
                 Some(message) => Rises::Message(message),
                 None => return false,
             },
@@ -3412,7 +3475,7 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
         set_ask_cursor(shared, false);
         // The microphone's dictation has no key held to end it: the sheet going ends it, as
         // releasing the key would, and its words are only copied (R-23, `words_go`).
-        if shared.box_mic
+        if shared.panel.box_mic
             && let Some(events) = &shared.events
         {
             // Held: the key-up ends it; hands-free: the stop button's event (review of the
@@ -3489,7 +3552,8 @@ pub fn ask_mic(app: &AppHandle, cancel: bool) -> Result<bool, String> {
     use crate::sheet_panel::{Mic, mic_click};
     let (mic, ours, events) = {
         let shared = lock(app);
-        let ours = shared.box_mic || shared.dictation_target == crate::sheet_panel::Target::AskBox;
+        let ours = shared.panel.box_mic
+            || shared.panel.dictation_target == crate::sheet_panel::Target::AskBox;
         (
             mic_click(shared.view.as_ref().map(|v| v.kind), shared.busy, ours),
             ours,
@@ -3519,14 +3583,14 @@ pub fn ask_mic(app: &AppHandle, cancel: bool) -> Result<bool, String> {
             };
             {
                 let mut shared = lock(app);
-                if shared.busy || shared.box_mic || !shared.ask_cursor {
+                if shared.busy || shared.panel.box_mic || !shared.ask_cursor {
                     drop(shared);
                     return refuse("Hyper is busy; try again");
                 }
-                shared.box_mic = true;
+                shared.panel.box_mic = true;
             }
             if events.try_send(Event::KeyDown).is_err() {
-                lock(app).box_mic = false;
+                lock(app).panel.box_mic = false;
                 return refuse("HyperMe is busy; try again");
             }
             Ok(true)
@@ -3759,7 +3823,7 @@ pub fn to_field(app: &AppHandle, text: &str, panel_key: bool) -> crate::sheet_pa
     use crate::sheet_panel::{Target, Words, words_go};
     let (latched, field_shown) = {
         let shared = lock(app);
-        let latched = shared.dictation_target;
+        let latched = shared.panel.dictation_target;
         let shown = match latched {
             Target::AskBox => crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)),
             Target::EditForm => {
@@ -4404,6 +4468,187 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-11 AC-3 (#836 item 3, spec 577 R-15c, W2): as a command's card is armed, the result of
+    /// the Draft write in flight goes on once with its write's id; the same result again, or the
+    /// result of a write whose "Writing a draft…" state was closed, gives its step back to be
+    /// ended and shows nothing; a card that is no write's result goes on.
+    #[test]
+    fn t11_ac3_a_stale_draft_result_is_dropped_as_it_is_armed() {
+        let mut writes = crate::mail_draft::DraftWrites::default();
+        let result_of = |id: u64| pill::CommandView {
+            write: std::num::NonZeroU64::new(id),
+            ..crate::mail_draft::writing()
+        };
+        let first = writes.begin("google:personal").unwrap();
+        let mut view = result_of(first);
+        assert_eq!(
+            arrival(&mut writes, &mut view, "step"),
+            Ok(("step", std::num::NonZeroU64::new(first)))
+        );
+        assert_eq!(view.write, None, "taken off the view");
+        let mut again = result_of(first);
+        assert_eq!(arrival(&mut writes, &mut again, "step"), Err("step"));
+        let closed = writes.begin("google:personal").unwrap();
+        writes.cancel();
+        let mut late = result_of(closed);
+        assert_eq!(arrival(&mut writes, &mut late, "step"), Err("step"));
+        let mut plain = crate::mail_draft::writing();
+        assert_eq!(arrival(&mut writes, &mut plain, "step"), Ok(("step", None)));
+    }
+
+    /// T-11 AC-4 (#814 item 7, #707): the hide's paint goes through the gate the shows paint
+    /// under: a hide taken before a show that has painted already paints nothing, so it never
+    /// hides that card; a later hide paints. A gate of its own for the hide fails it.
+    #[test]
+    fn t11_ac4_a_hide_never_paints_after_a_later_show() {
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        let hidden = Arc::new(Mutex::new(0));
+        let heard = hidden.clone();
+        app.listen_any("pill-hidden", move |_| *heard.lock().unwrap() += 1);
+        // Above any generation the panel reaches in a test: no other test paints.
+        let show = 1 << 40;
+        assert!(paint_in_order(show, || {}));
+        paint_hidden(app.handle(), show - 1);
+        assert_eq!(*hidden.lock().unwrap(), 0, "an older hide painted");
+        paint_hidden(app.handle(), show + 1);
+        assert_eq!(*hidden.lock().unwrap(), 1);
+        assert!(!paint_in_order(show, || {}), "nor a show after that hide");
+    }
+
+    /// The panel's state as a test sets it: the card on screen, the generation, and the serial
+    /// of the key's card on screen.
+    struct FakeNow {
+        card: Option<pill::Card>,
+        generation: u64,
+        key: u64,
+    }
+
+    impl crate::chats::PanelNow for FakeNow {
+        fn card(&self) -> Option<&pill::Card> {
+            self.card.as_ref()
+        }
+        fn generation(&self) -> u64 {
+            self.generation
+        }
+    }
+
+    impl AnswerNow for FakeNow {
+        fn answers(&self, serial: Option<u64>) -> bool {
+            serial.is_none_or(|serial| serial == self.key)
+        }
+    }
+
+    /// The panel beneath an answer card's stream: it shows a card only while `may` holds, at
+    /// the next generation, and records what each call passed.
+    struct FakeCardPanel {
+        now: Mutex<FakeNow>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl CardPanel for FakeCardPanel {
+        type Now = FakeNow;
+        fn show(
+            &self,
+            card: pill::Card,
+            update: bool,
+            question: bool,
+            own: Option<pill::OwnCard>,
+            may: impl FnOnce(&FakeNow) -> bool,
+            shown: impl FnOnce(u64),
+        ) -> CardFate {
+            let mut now = self.now.lock().unwrap();
+            let fate = if may(&now) {
+                now.generation += 1;
+                now.card = Some(card);
+                shown(now.generation);
+                CardFate::Shown
+            } else {
+                CardFate::Refused
+            };
+            self.calls.lock().unwrap().push(format!(
+                "show update={update} question={question} own={} {fate:?}",
+                own.is_some()
+            ));
+            fate
+        }
+        fn settle_when(&self, may: impl FnOnce(&FakeNow) -> bool) {
+            let mut now = self.now.lock().unwrap();
+            if may(&now) {
+                now.generation += 1;
+                now.card = None;
+            }
+            self.calls.lock().unwrap().push("settle".to_owned());
+        }
+        fn now<T>(&self, read: impl FnOnce(&FakeNow) -> T) -> T {
+            read(&self.now.lock().unwrap())
+        }
+    }
+
+    /// T-11 AC-4 (#814 item 8): the answer card's panel passes each call through as the app's
+    /// panel takes it: a question's card is a new show (not an update) of a question, never one
+    /// that rose on its own, only in place of the key's card `serial`; an update is a show that
+    /// updates, under the stream's own check; a close settles under it; and the card on screen
+    /// is read with its generation, only while it is the key's.
+    #[test]
+    fn t11_ac4_the_answer_panel_passes_each_call_through() {
+        use crate::chats::{AnswerPanel, PanelNow};
+        let panel = FakeCardPanel {
+            now: Mutex::new(FakeNow {
+                card: None,
+                generation: 4,
+                key: 7,
+            }),
+            calls: Mutex::default(),
+        };
+        let card = || pill::edited_card("words");
+        let mut at = Vec::new();
+        assert!(!panel.show_new(card(), Some(6), &mut |c| at.push(c)));
+        assert!(panel.show_new(card(), Some(7), &mut |c| at.push(c)));
+        assert!(panel.show_new(card(), None, &mut |c| at.push(c)));
+        assert_eq!(at, [pill::CardAt::at(5), pill::CardAt::at(6)]);
+        assert_eq!(panel.card_at(Some(7)), Some((card(), pill::CardAt::at(6))));
+        assert_eq!(panel.card_at(Some(6)), None);
+        assert_eq!(panel.card_at(None), Some((card(), pill::CardAt::at(6))));
+        let mut seen = Vec::new();
+        assert!(!panel.show_update(
+            card(),
+            &mut |s: &dyn PanelNow| {
+                seen.push(s.generation());
+                false
+            },
+            &mut |c| at.push(c)
+        ));
+        assert!(panel.show_update(card(), &mut |_| true, &mut |c| at.push(c)));
+        assert_eq!(at.last(), Some(&pill::CardAt::at(7)));
+        panel.close_when(&mut |s| {
+            seen.push(s.generation());
+            false
+        });
+        assert_eq!(
+            panel.card_at(None).map(|(_, at)| at),
+            Some(pill::CardAt::at(7))
+        );
+        panel.close_when(&mut |s| s.card().is_some());
+        assert_eq!(panel.card_at(None), None);
+        assert_eq!(seen, [6, 7]);
+        assert_eq!(
+            *panel.calls.lock().unwrap(),
+            [
+                "show update=false question=true own=false Refused",
+                "show update=false question=true own=false Shown",
+                "show update=false question=true own=false Shown",
+                "show update=true question=true own=false Refused",
+                "show update=true question=true own=false Shown",
+                "settle",
+                "settle",
+            ]
+        );
+    }
 
     /// Issue 868, AC-2: a Commands model with no key, and no fallback to stand in, leaves
     /// commands saying so ("Commands have no key", where to add one), the reason the card
