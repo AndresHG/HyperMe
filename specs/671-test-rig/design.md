@@ -1,3 +1,25 @@
+- **Beyond AC-28**, two tests for steps of `docs/results/0-3-1-hands-on-steps.md`, as the
+  coordinator's verifier found them on the runner:
+  - **M-14 proven for the test copy:** `e2e::restart_quits_a_test_copy` clicks Settings'
+    "Restart HyperMe", and the test copy quits with status 0 and does not start again.
+  - **M-9 proven with a stand-in model:** `e2e::a_typed_question_reaches_chat` types "Hyper, what
+    is a leap year?". It reads the thread's question and title in the store, which must start
+    with "what is a leap year" and not with "Hyper", as the step's own checks do. Chat must then
+    show it. The real model stage is not in it: the cleanup stand-in answers fixed text.
+  - **Not proven:**
+    - M-1: the menu-bar menu is native;
+    - M-3: it needs a mail connector in the scenario;
+    - M-7, M-8 and M-10: they need a stand-in that answers with tool calls.
+
+  What it would take is #953.
+- **Every test reports once:** the tests are functions in `scripts/rig-e2e-lib.sh`. A run is red
+  unless each listed test printed exactly one `ok` or `not ok`, and `e2e.yml` also requires one
+  `ok` line per test from the report. `scripts/test-rig-e2e.sh` runs the tests offline against
+  stand-ins, in the Rig scripts lint job, and checks four things:
+  - a wait that times out fails;
+  - each test against an app that shows nothing prints `not ok`;
+  - a test needs every check it reads;
+  - a run with a test missing, doubled or none at all is red.
 # Design: the test rig
 
 Companion to `spec.md`. Written against `master` at 472fe20. Code is cited by name; line numbers
@@ -587,7 +609,7 @@ Where the build differs from the plan above, and why:
   `runner` read with `id -un`, as `rig/probe/guard.sh` does; the scripts source that guard.
 - **Deferred to the slice that uses them:** the replay microphone (`source = "replay"`, the live
   job, slice 8), the shared focus log (slice 8, its first user), and `tauri-plugin-wdio` in the
-  release tree check (slice 7, which adds the plugin). The feature `rig` therefore does not turn
+  release tree check (slice 7, which adds the plugin; done there, 7.1). The feature `rig` therefore does not turn
   on `hyperme-platform/replay` yet.
 - **A real run, not only unit tests, backs AC-26:** the workflow `rig-build.yml` (a file of its
   own; `ci.yml` has one writer) builds the rig build on `macos-26`, runs
@@ -628,6 +650,45 @@ Where the build differs from the plan above, and why:
 - Settings is a sheet inside Home's page, not a window: the driver reaches it in `home`, as
   the probe did with `.settings`.
 - Versions are pinned exactly, as `swift-rs` is.
+
+### 7.1 As built (slice 7, T-6)
+
+Where the build differs from the plan above, and why:
+
+- **curl over the W3C endpoints, not WebdriverIO** (allowed above). `scripts/rig-e2e.sh` talks to
+  the embedded server as `rig/probe/run-driver.sh` did, so there is no `app/e2e/`, no Node
+  package and no `@wdio/tauri-plugin` import in the pages (`vite.config.ts` is unchanged): the
+  W3C `execute/sync` call reaches each page without it. Its report is TAP with `# e2e` as its
+  first line, so the ledger names its tests `e2e::home_opens_once` and so on, as section 10's
+  table asks.
+- **The driver runs only under a scenario.** `tauri-plugin-wdio-webdriver` starts its server in
+  its own setup and needs no capability for `execute/sync`, so a capability is not the boundary:
+  `main.rs` registers the two plugins only when `rig::driver_on()`, that is, once `head` has
+  accepted a scenario, which it does only on a hosted runner. A rig build started without one
+  is a test copy with no driver (`rig::tests::the_driver_needs_a_scenario`; review 1 of PR 934).
+- **The capability** is `app/src-tauri/rig/tauri.rig.json`, the probe's file, passed as
+  `TAURI_CONFIG` to the e2e build only. The suite needs none of `wdio:*` today; the file stays
+  because it is the configuration the probe proved; a build without it has not been tried.
+  A capability list there replaces the one built from `capabilities/`, so it names every file
+  there; `rig::tests::the_rig_config_keeps_every_capability`
+  holds that, and that no shipped capability grants the driver.
+- **How the suite acts:** it calls the app's own Tauri commands from the pill's page
+  (`sheet_review` to open Home or History, `sheet_ask` for the box, `sheet_pop_out` for a Chat
+  thread), `window.openSettings`, a `change` event on Privacy's selects, and `click()` on the
+  Settings banner's Restart button. Home is closed with the W3C close-window call, which runs the
+  window's own close; `home_opens_once` fails if that leaves it open. It sends its two opens at
+  once and counts every window against the count before Home, so a second window under any label
+  is seen. The scripted press comes at 20 s, before any window is opened.
+- **Beyond AC-28**, two tests for steps of `docs/results/0-3-1-hands-on-steps.md`:
+  `e2e::a_typed_question_reaches_chat` (M-9: "Hyper, what is a leap year?" typed reaches a Chat
+  thread without the name) and `e2e::restart_quits_a_test_copy` (M-14: Settings' "Restart
+  HyperMe" quits a test copy, which does not start again). The other `[mac]` steps that passed by
+  hand on 11 December are not proven here: M-1 is the menu-bar menu, native, out of the driver's
+  reach; M-3 needs a connected mail account with a tool turned off; M-7, M-8 and M-10 need the
+  Commands model to answer with tool calls, and the cleanup stand-in answers text only.
+- **Never in a release:** `release_build::no_rig_in_a_release` also fails when
+  `tauri-plugin-wdio` is among the crates of a release build, and `scripts/release-symbols.sh`
+  fails on its symbols.
 
 ## 8. The probe (slice 5)
 

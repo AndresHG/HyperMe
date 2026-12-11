@@ -63,6 +63,8 @@ expect fail "the keychain in memory" "$cpal" \
   '0000000100abe400 t __ZN16hyperme_platform8keychain13KeychainStore9in_memory17h0123456789abcdefE'
 expect fail "the count of keychain calls" "$v0" \
   '0000000100abe500 t __RNvNtCs1a2b3c_16hyperme_platform8keychain14keychain_calls'
+expect fail "the end-to-end driver" "$v0" \
+  '0000000100abe700 t __RNvNtCs1a2b3c_29tauri_plugin_wdio_webdriver6server5start'
 # A module of the app whose name only starts like it is not it.
 expect pass "rigging is not rig" "$cpal" \
   '0000000100abe600 t __ZN7hyperme7rigging3foo17h0123456789abcdefE'

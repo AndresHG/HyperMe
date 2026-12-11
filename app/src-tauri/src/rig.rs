@@ -119,6 +119,13 @@ pub fn scenario() -> Option<&'static Scenario> {
     SCENARIO.get()
 }
 
+/// Whether the end-to-end driver's plugins are registered (slice 7): only under a scenario
+/// [`begin`] accepted, which it accepts only on a hosted runner. Their WebDriver server runs any
+/// script in any page, so a rig build without a scenario must not have it (review of PR 934).
+pub fn driver_on() -> bool {
+    scenario().is_some()
+}
+
 /// Whether `var` and `user` are a GitHub-hosted macOS runner's (AC-27): `GITHUB_ACTIONS=true`,
 /// `RUNNER_ENVIRONMENT=github-hosted`, as the spec says; and, as `rig/probe/guard.sh` checks, a
 /// macOS runner image and the login user `runner`, read from the system rather than the
@@ -854,5 +861,92 @@ hold_ms = 1600
                 "{section} with a fallback was accepted"
             );
         }
+    }
+
+    /// Slice 7: a capability list in TAURI_CONFIG replaces the one built from capabilities/, so
+    /// the rig's config names every file there, and grants the driver nowhere else (AC-28).
+    #[test]
+    fn the_rig_config_keeps_every_capability() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let rig: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("rig/tauri.rig.json")).unwrap())
+                .unwrap();
+        let listed = rig["app"]["security"]["capabilities"].as_array().unwrap();
+        let mut names: Vec<String> = listed
+            .iter()
+            .filter_map(|c| c.as_str().map(str::to_owned))
+            .collect();
+        names.sort();
+        let mut files: Vec<String> = std::fs::read_dir(dir.join("capabilities"))
+            .unwrap()
+            .map(|entry| {
+                let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+                let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+                file["identifier"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        files.sort();
+        assert_eq!(names, files);
+        for file in std::fs::read_dir(dir.join("capabilities")).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(
+                !text.contains("wdio"),
+                "a shipped capability grants the driver"
+            );
+        }
+    }
+
+    /// AC-26: the sealed run compares every real folder, and what macOS and WebKit keep per app
+    /// under the installed and dev apps' identifiers. Equal, not a subset: dropping a pair from
+    /// `scripts/rig-sealed.sh` fails here (verifier of PR 932).
+    #[test]
+    fn the_sealed_run_compares_every_real_place() {
+        let script = include_str!("../../../scripts/rig-sealed.sh");
+        let list = script
+            .split("snapshot() {")
+            .nth(1)
+            .and_then(|rest| rest.split("for folder in").nth(1))
+            .and_then(|rest| rest.split("; do").next())
+            .expect("rig-sealed.sh's snapshot loop");
+        let home = Path::new("/h");
+        let compared: std::collections::BTreeSet<PathBuf> = list
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(|p| PathBuf::from(p.replacen("$HOME", "/h", 1)))
+            .collect();
+        let library = home.join("Library");
+        let mut expected: std::collections::BTreeSet<PathBuf> =
+            crate::install::real_folders(home).into_iter().collect();
+        let installed = crate::install::INSTALLED_IDENTIFIER;
+        for id in [installed.to_string(), format!("{installed}.dev")] {
+            for kept in ["WebKit", "Caches", "HTTPStorages"] {
+                expected.insert(library.join(kept).join(&id));
+            }
+            expected.insert(library.join("Preferences").join(format!("{id}.plist")));
+        }
+        assert_eq!(compared, expected);
+    }
+
+    /// Slice 7 (review 1 of PR 934): the driver is registered only under an accepted scenario,
+    /// and main.rs registers it nowhere else.
+    #[test]
+    fn the_driver_needs_a_scenario() {
+        assert!(!driver_on());
+        let home = Home::new("driver");
+        let _forced = forced::scenario(scenario_in(home.0.join("data"), home.0.join("logs")));
+        assert!(driver_on());
+        let main = include_str!("main.rs");
+        assert_eq!(main.matches("tauri_plugin_wdio::init()").count(), 1);
+        assert_eq!(
+            main.matches("tauri_plugin_wdio_webdriver::init()").count(),
+            1
+        );
+        let guarded = main.split("if rig::driver_on() {").nth(1).unwrap_or("");
+        let block = guarded.split("} else {").next().unwrap_or("");
+        assert!(
+            block.contains("tauri_plugin_wdio::init()")
+                && block.contains("tauri_plugin_wdio_webdriver::init()")
+        );
     }
 }
