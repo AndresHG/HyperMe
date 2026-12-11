@@ -40,9 +40,9 @@ Numbers and steps only: every subject, body and phrase below is invented.
 
 | Group | Steps |
 | --- | --- |
-| MACHINE, on "HyperMe Dev" | 14 (6 with model calls) |
+| MACHINE, on "HyperMe Dev" | 7 (4 with model calls) |
 | OWNER: setup of "HyperMe Dev" | 10 |
-| OWNER: his pass | 45 |
+| OWNER: his pass | 48: O-1 to O-23 and O-28 to O-45 (41), and M-2, M-4, M-5, M-6, M-11, M-12 and M-13 (7) |
 | Paid runs, each on his yes | 3 runs |
 | Already run | 2 (listed at the end) |
 
@@ -91,6 +91,14 @@ mail, written here (S-9, S-10). His installed HyperMe keeps running throughout.
 All on "HyperMe Dev" after S-1 to S-10, never on the installed app. The ask box is the one in the
 quick sheet (click the bubble). Each step puts back what it changed before the next one.
 
+Seven steps below stay here with their words, but are the owner's since 11 December 2026 (his
+words in the coordinator's session, asked "pass M-2, M-4, M-5, M-6, M-11, M-12 and M-13 to your
+short pass … ?": "Sí a las dos"): M-2, M-4, M-5, M-6, M-11, M-12 and M-13. Each says in one line
+why a machine cannot run it. What a machine already saw of them, on `ae8c4e3`: the connector
+page's four lines of M-2, M-4, M-5 and M-6 read as written, by the settings-file way (below,
+"For the hands-on runner"); and M-11's first half, the Draft opening and parking on Hyper with
+the mark lit.
+
 ### The test copy itself
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
@@ -104,11 +112,11 @@ architect's answers on the issue (Ask before counts as off for a sync; a check t
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| M-2 | #745 AC-2 (written here) | Test account connected | Settings → Connectors → Google → Tools: set `search_threads` to Off | The connector's page shows the line "Mail is not updating: search_threads is Off." with "Set it to Read under Tools." under it | MACHINE [mac: M-2] | `crates/hyperme-core/src/sync.rs:135`, `:141`, `:148`; `app/web/src/settings/connectors/ConnectorPage.svelte:161` |
-| M-3 | #745 AC-3 (written here) | M-2 (`search_threads` Off) | Type in the ask box: "Hyper, what's on today?" | The day answer's mail line reads "Mail is not updating: check its tools in Settings", in place of a count | MACHINE [mac: M-3] | `app/src-tauri/src/pill.rs:634`, `:694` |
-| M-4 | #745 AC-1, architect finding 1 (written here) | M-3; then set `search_threads` to Ask before | Look at the connector's page | "Mail is not updating: search_threads is set to Ask before." Then set `search_threads` back to Read: the line goes | MACHINE [mac: M-4] | `crates/hyperme-core/src/sync.rs:136`, `:141` |
-| M-5 | #745 AC-5 (written here) | `search_threads` Read | Set `get_thread` to Off | "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off." Then set `get_thread` back to Read: the line goes | MACHINE [mac: M-5] | `crates/hyperme-core/src/sync.rs:135`, `:143`, `:148` |
-| M-6 | #745 AC-2 (written here) | Calendar on for the test account | Set `list_events` to Off | "Calendar is not updating: list_events is Off." Then set it back to Read: the line goes | MACHINE [mac: M-6] | `crates/hyperme-core/src/sync.rs:135`, `:142`, `:148` |
+| M-2 | #745 AC-2 (written here) | Test account connected | Settings → Connectors → Google → Tools: set `search_threads` to Off | The connector's page shows the line "Mail is not updating: search_threads is Off." with "Set it to Read under Tools." under it | OWNER: native dropdown. A machine cannot: the tool's mode is set with a native dropdown the desktop tools cannot work (issue 870, item 7). [person: P4] | `crates/hyperme-core/src/sync.rs:135`, `:141`, `:148`; `app/web/src/settings/connectors/ConnectorPage.svelte:161` |
+| M-3 | #745 AC-3 (written here) | `search_threads` Off (the settings-file way, below; or M-2 by hand) | Type in the ask box: "Hyper, what's on today?" | The day answer's mail line reads "Mail is not updating: check its tools in Settings", in place of a count | MACHINE [mac: M-3] | `app/src-tauri/src/pill.rs:634`, `:694` |
+| M-4 | #745 AC-1, architect finding 1 (written here) | M-3; then set `search_threads` to Ask before | Look at the connector's page | "Mail is not updating: search_threads is set to Ask before." Then set `search_threads` back to Read: the line goes | OWNER: native dropdown. A machine cannot: the tool's mode is set with a native dropdown the desktop tools cannot work (issue 870, item 7). [person: P4] | `crates/hyperme-core/src/sync.rs:136`, `:141` |
+| M-5 | #745 AC-5 (written here) | `search_threads` Read | Set `get_thread` to Off | "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off." Then set `get_thread` back to Read: the line goes | OWNER: native dropdown. A machine cannot: the tool's mode is set with a native dropdown the desktop tools cannot work (issue 870, item 7). [person: P4] | `crates/hyperme-core/src/sync.rs:135`, `:143`, `:148` |
+| M-6 | #745 AC-2 (written here) | Calendar on for the test account | Set `list_events` to Off | "Calendar is not updating: list_events is Off." Then set it back to Read: the line goes | OWNER: native dropdown. A machine cannot: the tool's mode is set with a native dropdown the desktop tools cannot work (issue 870, item 7). [person: P4] | `crates/hyperme-core/src/sync.rs:135`, `:142`, `:148` |
 
 ### Commands typed in the ask box (#748, #722, written here)
 
@@ -131,17 +139,17 @@ second account) and are in the owner's pass (O-16 to O-19).
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| M-11 | #639 (PR 822, step 3) | Drafts on; T-1 waiting | "With drafts back on, open a Draft and click Hyper so it parks (mark lit). Then set `create_draft` to Off in the connector's tools." (model calls) | "The mark goes out, and clicking Hyper shows no Draft." Then set `create_draft` back | MACHINE [mac: M-11] | — |
-| M-12 | #639 (PR 822, step 5) | Drafts on; T-2 waiting | "Press Draft, and while 'Writing a draft…' shows, switch the account off." (model calls) | "The state closes and no Draft appears later. If the thread read had not started, Gmail is not asked for it. If it had, the read finishes but nothing goes to the model." (A switch in the first few milliseconds, before the state shows, can leave the state up until Esc: #827.) Then switch the account back on | MACHINE [mac: M-12] | — |
+| M-11 | #639 (PR 822, step 3) | Drafts on; T-1 waiting | "With drafts back on, open a Draft and click Hyper so it parks (mark lit). Then set `create_draft` to Off in the connector's tools." (model calls) | "The mark goes out, and clicking Hyper shows no Draft." Then set `create_draft` back | OWNER: native dropdown. A machine cannot: `create_draft` is set with a native dropdown the desktop tools cannot work, and the settings-file way restarts the copy, which loses the parked Draft. Its first half (the Draft parks, the mark lit) was seen on `ae8c4e3` [person: P4] | — |
+| M-12 | #639 (PR 822, step 5) | Drafts on; T-2 waiting | "Press Draft, and while 'Writing a draft…' shows, switch the account off." (model calls) | "The state closes and no Draft appears later. If the thread read had not started, Gmail is not asked for it. If it had, the read finishes but nothing goes to the model." (A switch in the first few milliseconds, before the state shows, can leave the state up until Esc: #827.) Then switch the account back on | OWNER: a timed switch. A machine cannot: the account must be switched off while "Writing a draft…" shows, under two seconds, faster than the desktop tools act [person: P4] | — |
 
 ### Needs a dictation in "HyperMe Dev"'s History
 
-If History is empty, run this after the owner's pass, once a step of it has dictated into "HyperMe Dev"
-(O-7 to O-15 do when they run there, not on the installed app).
+The owner's step: he runs it after one of his own dictations into "HyperMe Dev" (O-7 to O-15 make
+one when they run there, not on the installed app).
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| M-13 | #634 AC-1 (written here; PR 777 left the real timing in the app's web view unchecked) | One dictation in History | Home → History: correct a dictation, change one word, do not save; then the menu-bar menu → "Quit HyperMe" | A sheet asks "Save your correction before quitting?"; the copy does not quit until it is answered. Answer Discard: the copy quits, and the coordinator starts it again with S-2's command | MACHINE [mac: M-13] | `app/web/src/home/History.svelte:635`; `app/src-tauri/src/main.rs:372` |
+| M-13 | #634 AC-1 (written here; PR 777 left the real timing in the app's web view unchecked) | One dictation in History | Home → History: correct a dictation, change one word, do not save; then the menu-bar menu → "Quit HyperMe" | A sheet asks "Save your correction before quitting?"; the copy does not quit until it is answered. Answer Discard: the copy quits, and the coordinator starts it again with S-2's command | OWNER: needs a dictation. A machine cannot: it needs a real dictation in the copy's History, and a machine cannot dictate [person: P1] | `app/web/src/home/History.svelte:635`; `app/src-tauri/src/main.rs:372` |
 
 ### Last: the copy's Restart
 
@@ -217,18 +225,14 @@ and M-10 cover the typed path with no tracker connected.
 | O-22 | #748 AC-2 (written here) | As O-21, then sign the Linear account out so its sign-in is gone (the mark comes from the mirror sync, minutes after start, PR 763) | Say: "Hyper, create a ticket in Linear: the export button is grey" | A card titled "Linear needs you to sign in again" with "Sign in again in Settings → Connectors → Linear"; no to-do saved | OWNER: Linear sign-in, voice [person: P4] | `crates/hyperme-core/src/commands/ticket.rs:133`, `:134`, `:135` |
 | O-23 | #722 AC-2, spoken half (written here) | "HyperMe Dev" with the dictation key, a text field focused | Say: "HyperMe, add buy oat milk to my list" | A to-do is made, not pasted; if the speech engine writes "Hyper me" as two words, the words are pasted as dictation (PR 798: "Hyper me" is not the name). Note which happened | OWNER: needs his voice [person: P1] | `crates/hyperme-core/src/commands/route.rs:37` |
 
-### Key-down marks before and after the replay microphone (#702 AC-7)
+### Key-down marks before and after the replay microphone (#702 AC-7): moved out of 0.3.1
 
-From the comment on issue 702 (posted 10 December 2026), which supersedes the earlier hand-over.
-Needs: the Microphone permission for the terminal that runs it, the built-in microphone as the
-input with no Bluetooth headset connected, and the display on. His installed HyperMe keeps running.
-
-| # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
-| --- | --- | --- | --- | --- | --- | --- |
-| O-24 | #702 (step 1) | A checkout of `master` | `git worktree add /tmp/kd-before e66f560`, `git worktree add /tmp/kd-after 1b70573`, then in each `CARGO_INCREMENTAL=0 cargo build --release -p hyperme-app --features custom-protocol` | Two builds (several minutes and a few GB each) | OWNER: terminal on his Mac [m: scripts/keydown-turns.sh] | — |
-| O-25 | #702 (step 2) | O-24 | `sh scripts/keydown-turns.sh --admit /tmp/kd-before/target/release/hyperme` and the same for `kd-after` | Each line prints the path it would launch; `refused` if a build is missing or not a test copy. Launches nothing | OWNER: terminal on his Mac [m: scripts/keydown-turns.sh] | `scripts/keydown-turns.sh:102` |
-| O-26 | #702 (step 3) | O-25 | `sh scripts/keydown-turns.sh --rounds 3 --taps 20 --out docs/results/<date>-keydown-turns.md /tmp/kd-before/target/release/hyperme /tmp/kd-after/target/release/hyperme` (about 5 min) | 6 runs of about 49 s; the pill flashes at each of the 120 taps. The last line is `AC-7 (within 5 ms): passed`, `failed`, or `not measured` (as the issue's comment writes it; the script prints `AC-7: not measured (…)`); exit status 0 only when passed | OWNER: real key presses [m: scripts/keydown-turns.sh] | `scripts/keydown-turns.sh:167`, `:171`, `:175` |
-| O-27 | #702 (step 4) | O-26 | `git worktree remove --force /tmp/kd-before && git worktree remove --force /tmp/kd-after` | If "HyperMe Dev" had a connector set up, check for a stray connector server | OWNER: terminal on his Mac [m: scripts/keydown-turns.sh] | — |
+O-24 to O-27 built two old commits (`e66f560` and `1b70573`) and compared their key-down in
+turns with `scripts/keydown-turns.sh` on his Mac. The test-system plan forbids it: no build older
+than T-1 runs on his Mac ([plan](../plans/2026-12-10-test-system.md)). They left 0.3.1 on the
+owner's word of 11 December 2026 ("Sí a las dos") and are now
+[issue 925](https://github.com/AndresHG/hyperme/issues/925), for a hosted runner, no milestone.
+The ids O-24 to O-27 are not reused.
 
 ### The installed app after the test-copy changes (#788, PR 821's steps)
 
@@ -309,7 +313,7 @@ A watch, not in the sitting (plan). Nobody wrote steps.
 | W-1 | #119 AC-2 (written here) | His Google Cloud client | In the Google Cloud console, read the OAuth consent screen's publishing status | "In production" or "Testing", written in issue 119 | OWNER: his Cloud client [person: P4] | — |
 | W-2 | #119 AC-1 (written here) | 14 days after the account was last connected | Look at Settings → Connectors → Google in the installed app, and at Mail | No sign-in asked for, and new mail still arrives | OWNER: his own account [person: P4] | — |
 
-These two are a watch over two weeks, not counted in the 45 steps of the pass.
+These two are a watch over two weeks, not counted in the 48 steps of the pass.
 
 ## Paid runs, each on his yes
 
@@ -340,20 +344,19 @@ the checks are counts read from "HyperMe Dev"'s own stores, read-only, beside ea
 one model call is taken as 0.1 US cents, an estimate rounded up from Run A of #641 (24 cleanup
 calls, under 1 US cent); the counts per step are estimates too (the router's classifier and field
 model, a Chat answer or a Draft). `hands-on.sh plan` prints the total before a run asks for the
-owner's yes. M-13 shows History, which can hold dictated text, so it is private: never captured,
-proved by its checks and the driving session's reading only. M-1 and M-13 work in the menu-bar menu,
-where the owner's HyperMe has an icon and a "Quit HyperMe" of its own: they run only while his
-HyperMe is closed (`needs: installed-closed`) and otherwise read "not run (your-hyperme-open)".
+owner's yes. M-1 works in the menu-bar menu, where the owner's HyperMe has an icon and a "Quit HyperMe" of its
+own: it runs only while his HyperMe is closed (`needs: installed-closed`) and otherwise reads "not
+run (your-hyperme-open)".
 
-M-2 to M-6 set a tool's mode with a native dropdown on the connector's page, and on 10 December
-2026 the desktop tools could not work those dropdowns, in the background or with full-screen
-control (issue 870, item 7). Until that changes, the driving session records each of them
-`not-run --reason cannot-drive`: not failed, and not passed. They are run instead this way, with
-the same words to expect: stop the copy (`hands-on.sh stop`), put the tool's name in the `off`
-list (or the `ask` list for M-4) of the test account's `tools` in "HyperMe Dev"'s `config.toml`,
-`hands-on.sh start --resume`, then read and capture the connector's page as the block says; take
-the name out again and resume to see the line go. That way proves the page's lines; the dropdown
-itself is then left to a page test or a person, and the table says which.
+M-2, M-4, M-5 and M-6 set a tool's mode with a native dropdown on the connector's page, and on
+10 December 2026 the desktop tools could not work those dropdowns, in the background or with
+full-screen control (issue 870, item 7). Since 11 December 2026 they are the owner's (above), and
+have no block here. The settings-file way proves their lines, and sets M-3's precondition: stop
+the copy (`hands-on.sh stop`), put the tool's name in the `off` list (or the `ask` list for M-4)
+of the test account's `tools` in "HyperMe Dev"'s `config.toml`, `hands-on.sh start --resume`,
+then read the connector's page; take the name out again and resume to see the line go. On
+`ae8c4e3` the four lines read as written that way. It does not prove the dropdown, which is why
+the owner sets it by hand. M-11 cannot use that way: the restart loses the parked Draft.
 
 ## Runner blocks
 
@@ -365,35 +368,10 @@ needs: installed-closed
 do: Open its menu-bar menu
 expect: The update line reads "Updates are off in a test copy" and is disabled; a click on it does nothing
 
-### M-2
-window: Home, Settings → Connectors → Google → Tools
-do: With the test account connected, set `search_threads` to Off
-expect: The connector's page shows the line "Mail is not updating: search_threads is Off." with "Set it to Read under Tools." under it
-
 ### M-3
 window: the quick sheet (click the bubble)
-do: With `search_threads` still Off (M-2), type in the ask box: "Hyper, what's on today?"
+do: With `search_threads` Off (the settings-file way above), type in the ask box: "Hyper, what's on today?"
 expect: The day answer's mail line reads "Mail is not updating: check its tools in Settings", in place of a count
-
-### M-4
-window: Home, Settings → Connectors → Google → Tools
-do: After M-3, set `search_threads` to Ask before, and look at the connector's page; then set `search_threads` back to Read
-expect: "Mail is not updating: search_threads is set to Ask before."
-expect: Set back to Read, the line goes
-
-### M-5
-window: Home, Settings → Connectors → Google → Tools
-do: With `search_threads` on Read, set `get_thread` to Off
-do: Then set `get_thread` back to Read
-expect: "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."
-expect: Set back to Read, the line goes
-
-### M-6
-window: Home, Settings → Connectors → Google → Tools
-do: With Calendar on for the test account, set `list_events` to Off
-do: Then set it back to Read
-expect: "Calendar is not updating: list_events is Off."
-expect: Set back to Read, the line goes
 
 ### M-7
 window: the quick sheet (click the bubble), then Home → Today
@@ -427,36 +405,6 @@ paid: 2 model-call
 check: after | tasks | SELECT COUNT(*) FROM task WHERE lower(title) LIKE '%oat milk%' AND status = 'open' | +1
 check: after | history | SELECT COUNT(*) FROM chat_turns WHERE lower(question) LIKE '%oat milk%' | +0
 restore: After `state M-10 after`, delete that to-do
-
-### M-11
-window: Home → Waiting and the Draft beside Hyper, then Settings → Connectors → Google → Tools
-needs: mail-synced
-do: With drafts on and T-1 waiting: open a Draft and click Hyper so it parks (mark lit). Then set `create_draft` to Off in the connector's tools
-expect: The mark goes out, and clicking Hyper shows no Draft
-paid: 1 model-call
-check: before | tasks | SELECT COUNT(*) FROM mail_meta WHERE to_answer = 1 AND subject = 'Lunch on Thursday?' | >= 1
-restore: Set `create_draft` back
-
-### M-12
-window: Home → Waiting, then Settings → Connectors → Google
-needs: mail-synced
-do: With drafts on and T-2 waiting: press Draft, and while "Writing a draft…" shows, switch the account off
-expect: The state closes and no Draft appears later. If the thread read had not started, Gmail is not asked for it. If it had, the read finishes but nothing goes to the model
-expect: (A switch in the first few milliseconds, before the state shows, can leave the state up until Esc: #827.)
-paid: 1 model-call
-check: before | tasks | SELECT COUNT(*) FROM mail_meta WHERE to_answer = 1 AND subject = 'Slides for the review' | >= 1
-restore: Switch the account back on
-
-### M-13
-window: Home → History, then the menu-bar menu
-needs: installed-closed
-private: yes
-do: Home → History: correct a dictation, change one word, do not save; then the menu-bar menu → "Quit HyperMe"
-expect: A sheet asks "Save your correction before quitting?"; the copy does not quit until it is answered
-expect: Answer Discard: the copy quits
-check: before | history | SELECT COUNT(*) FROM dictations WHERE state = 'done' | >= 1
-check: after | app | running | = 0
-restore: Start the copy again with `hands-on.sh start --resume`
 
 ### M-14
 window: Home, Settings
