@@ -83,7 +83,9 @@ sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true
 # shellcheck disable=SC2329
 sheet_closed() { ! sheet_open; }
 # shellcheck disable=SC2329
-card_shown() { [ "$(js pill "const c = document.getElementById('card'); return !!c && !c.hidden")" = true ]; }
+# The answer card, by its answer: the morning card (spec 92) rises on its own in a fresh data
+# folder and is another card (the second trial run, 11 December 2026).
+card_shown() { [ "$(js pill "const c = document.getElementById('card'); return !!c && !c.hidden && c.innerText.includes('$answer')")" = true ]; }
 # shellcheck disable=SC2329
 card_gone() { ! card_shown; }
 # shellcheck disable=SC2329
@@ -270,7 +272,11 @@ if [ -n "${bubble:-}" ]; then
   "$gesture" click $bubble
   sleep 1
   moment click "$held"
-  if until_n 10 sheet_open; then moment sheet_open "$held"; else echo "sheet_open $held" >> "$expect"; say "#   no quick sheet 10 s after the click"; fi
+  if until_n 10 sheet_open; then
+    moment sheet_open "$held"
+    # Evidence, not a verdict: the sheet's words, with its hint when it holds no keys.
+    js pill "return document.getElementById('sheet').innerText" > "$work/sheet.txt" 2>&1 || true
+  else echo "sheet_open $held" >> "$expect"; say "#   no quick sheet 10 s after the click"; fi
   "$gesture" key escape
   if until_n 10 sheet_closed; then moment sheet_closed "$held"; else echo "sheet_closed $held" >> "$expect"; say "#   the quick sheet still open 10 s after Escape"; fi
 else
@@ -322,6 +328,7 @@ hold_ms = 1600"; then
     if until_n 10 card_gone; then moment card_dismissed "$held"; else echo "card_dismissed $held" >> "$expect"; say "#   the card still shown 10 s after Escape"; fi
   else
     printf 'card_shown %s\ncard_dismissed %s\n' "$held" "$held" >> "$expect"
+    js pill "const c = document.getElementById('card'); return c ? c.innerText : 'no card'" > "$work/card.txt" 2>&1 || true
     say "#   no answer card in 90 s"
   fi
   fx "mark unwatch"
