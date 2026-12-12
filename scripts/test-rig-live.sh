@@ -481,7 +481,7 @@ memory_wiring() {
     && grep -q '^export HM_RESPONSIBLE_PID="$work/responsible-pid"' "$1" \
     && grep -q 'hm_responsible_pids "$pid"' "$1" && grep -q 'hm_footprint_exact_kib "$p"' "$1" \
     && ! grep -q 'hm_footprint_kib\|responsible-pid.swift" "$pid"\|helper_pids' "$1" \
-    && grep -q 'crash_files "$work" "$HOME/Library/Logs/DiagnosticReports" "$crash_mark"' "$1" \
+    && grep -qx 'crash_count() { crash_files "$work" "$HOME/Library/Logs/DiagnosticReports" "$crash_mark"; }' "$1" \
     && [ "$(grep -c 'hm_cpu_seconds $idle_pids' "$1")" -eq 2 ] && ! grep -q 'hm_cpu_seconds $(app_pids)' "$1"
 }
 expect 0 "AC-8b-1: rig-live.sh reads memory and crashes through the shared, tested rules" memory_wiring "$here/scripts/rig-live.sh"
@@ -709,6 +709,9 @@ expect 0 "R-10: an ok first stands, a red first takes the retry's ok, a soak red
 printf '# live\nok one\nok one\nnot ok two\nnot ok soak\n# exit 1\n' > "$scratch/m5.tap"
 printf '# live\nnot ok one\nok two # SKIP not measured: x\nok soak # SKIP y\n# exit 1\n' > "$scratch/m6.tap"
 merged_strict() { [ "$(merge_reports "$scratch/checks-m.txt" "$scratch/m5.tap" "$scratch/m6.tap" | tr '\n' '|')" = "# live|not ok one|not ok two|not ok soak|# exit 1|" ]; }
+printf '# live\nok one\nok two\nok soak # SKIP not measured: 12 of 30 dictations traced\n# exit 1\n' > "$scratch/m7.tap"
+merged_reason() { merge_reports "$scratch/checks-m.txt" "$scratch/m7.tap" "$scratch/m2.tap" | grep -qx "ok soak # SKIP not measured: 12 of 30 dictations traced"; }
+expect 0 "AC-8b-1: a soak not measured at the first try keeps its own reason after the retry" merged_reason
 expect 0 "R-10: a duplicated first ok is not taken, and a red first is not turned into a skip by the retry (review 1 of PR 962)" merged_strict
 # Design 9: only a red check the retry can change starts the retry (review 2 of PR 962).
 retry_is() { # <expected 0 retry, 1 none> <report lines (|)> <quarantined>
