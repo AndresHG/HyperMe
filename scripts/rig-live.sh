@@ -70,6 +70,11 @@ echo "# live" > "$tap"
 crash_mark="$work/crash-mark"
 : > "$crash_mark"
 mkdir -p "$work/look"
+# The window tool, compiled once: run as a script it compiles on each call (1.4 to 4.6 s), longer
+# than the 2 s secure-field notice the pill's capture must catch (trials 8 to 10).
+swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
+  || say "#   scripts/rig-windows.swift did not compile; the window list and captures are not taken"
+rw() { "$work/rig-windows" "$@"; }
 look_results="$work/look/results.txt"
 : > "$look_results"
 checks="$root/rig/live-checks.txt"
@@ -122,7 +127,7 @@ look_capture() {
   fi
   for i in 1 2 3 4 5 6 7; do
     if screencapture -x -o -l "$2" "$png" 2> /dev/null && [ -s "$png" ]; then
-      colours=$(swift "$root/scripts/rig-windows.swift" colours "$png" 2> /dev/null)
+      colours=$(rw colours "$png" 2> /dev/null)
       seen="$seen ${colours:-?}"
       if is_count "$colours" && [ "$colours" -gt 2 ]; then break; fi
     fi
@@ -133,14 +138,20 @@ look_capture() {
   elif ! is_count "$colours" || [ "$colours" -le 2 ]; then
     echo "$1 flat$seen" >> "$look_results"
   else
-    echo "$1 $(swift "$root/scripts/rig-windows.swift" compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
+    echo "$1 $(rw compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
   fi
 }
 # windows_now <name>: the window list at that capture, kept with the evidence.
-windows_now() { swift "$root/scripts/rig-windows.swift" list > "$work/look/windows-$1.tsv" 2> /dev/null; }
+windows_now() { rw list > "$work/look/windows-$1.tsv" 2> /dev/null; }
 # The app's physical footprint with its WebKit helpers, in KiB; empty when the app's own cannot be
 # read (scripts/sample-lib.sh). app_pids: the app and the helpers macOS holds it responsible for.
-app_pids() { { echo "$pid"; hm_responsible_pids "$pid" || true; } | sort -u; }
+app_pids() {
+  local helpers
+  helpers=$(hm_webkit_pids | tr '\n' ' ')
+  echo "$pid"
+  # shellcheck disable=SC2086 # one argument per pid
+  [ -z "$helpers" ] || swift "$root/scripts/responsible-pid.swift" "$pid" $helpers 2> /dev/null | helper_pids "$pid" || true
+}
 # app_kib <moment>: also keeps each reading in run3/memory.txt, with the evidence.
 app_kib() {
   local p readings=""
@@ -283,7 +294,7 @@ fi
 started=$(date +%s)
 # shellcheck disable=SC2329 # called through until_n
 bubble_up() {
-  swift "$root/scripts/rig-windows.swift" list > "$work/windows.tsv" 2> /dev/null
+  rw list > "$work/windows.tsv" 2> /dev/null
   bubble_centre "$work/windows.tsv" "$pid" > /dev/null
 }
 if until_n 30 bubble_up; then

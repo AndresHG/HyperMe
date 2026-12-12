@@ -438,6 +438,16 @@ printf '# live\nnot ok two;rm -rf ~ [x](http://y)\nnot ok Some_Words here\n' > "
 odd_names() { ! tracking_body "$scratch/odd.tap" | grep -q "rm\|http\|Some"; }
 expect 0 "AC-32: the body takes only check names, never other text of the report" odd_names
 
+# AC-31: the window tool is compiled once; `swift <script>` compiles on each call, 1.4 to 4.6 s,
+# longer than the 2 s secure-field notice (trials 8 to 10 captured the pill after it had gone).
+# shellcheck disable=SC2016 # written as is
+compiled_windows() {
+  [ "$(grep -c 'swift "$root/scripts/rig-windows.swift"' "$1")" -eq 0 ] \
+    && grep -q '^swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows"' "$1" \
+    && [ "$(grep -c '"$work/rig-windows"\|rw ' "$1")" -ge 5 ]
+}
+expect 0 "AC-31: rig-live.sh uses the window tool compiled once, never the script on each call" compiled_windows "$here/scripts/rig-live.sh"
+
 # --- The wiring: each verdict reaches its line (the verifier of PR 959) ------------------------
 # report_check runs a verdict and writes its check's line; stand-in verdicts give each status.
 pass_v() { echo "fine"; }
@@ -559,6 +569,15 @@ look_is 1 "AC-31: a blank capture with its attempts' colour counts is red" "bubb
 total_is() { # <expected> <app pid> <"pid kib" lines (|)>
   [ "$(printf '%s' "$3" | tr '|' '\n' | memory_total "$2")" = "$1" ]
 }
+# The helpers: those macOS holds responsible with the app. Run from a shell (the runner), the app
+# and its helpers are all held against the shell's app, never the app's own pid (trials 9, 10).
+helpers_are() { # <expected (space)> <app pid> <"pid responsible" lines (|)>
+  [ "$(printf '%s' "$3" | tr '|' '\n' | helper_pids "$2" | tr '\n' ' ' | sed 's/ $//')" = "$1" ]
+}
+expect 0 "AC-8b-1: a helper held against the app is the app's (an app launched from the Finder)" helpers_are "9" 7 "7 7|9 7|11 50"
+expect 0 "AC-8b-1: a helper held against the app's own responsible process is the app's (run from a shell)" helpers_are "9" 7 "7 3|9 3|11 50"
+expect 0 "AC-8b-1: with the app's own line missing, only helpers held against the app count" helpers_are "9" 7 "9 7|11 50"
+expect 0 "AC-8b-1: no helper is none" helpers_are "" 7 "7 3|11 50"
 expect 0 "AC-8b-1: the app and its helpers are summed" total_is 125000 7 "7 25000|9 100000"
 expect 0 "AC-8b-1: no helper read is no total (trial 9 read 24 MB)" total_is "" 7 "7 24576"
 expect 0 "AC-8b-1: the app not read is no total" total_is "" 7 "7 |9 100000"

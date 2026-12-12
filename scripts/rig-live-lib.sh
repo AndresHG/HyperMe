@@ -417,6 +417,19 @@ look_verdict() {
 # footprint; <cpu>: their processor time over the sample, in percent of one core.
 IDLE_LIVE_KIB=133120
 IDLE_LIVE_CPU=2.00
+# helper_pids <app pid>: reads "pid responsible-pid" lines (scripts/responsible-pid.swift, the app's
+# own line among them) and prints the helpers held responsible with the app: against the app itself
+# (an app opened from the Finder), or against the same process as the app (an app started from a
+# shell, as on the runner, where every process is held against the runner's agent; trials 9, 10).
+helper_pids() {
+  awk -v app="$1" '
+    { r[$1] = $2; order[++n] = $1 }
+    END {
+      own = (app in r) ? r[app] : app
+      for (i = 1; i <= n; i++) { p = order[i]; if (p != app && (r[p] == app || r[p] == own)) print p }
+    }'
+}
+
 # memory_total <app pid>: reads "pid kib" lines and prints the app's memory with its WebKit helpers,
 # in KiB; prints nothing when the app or any helper was not read, or no helper was found (a WebKit
 # app always has one; trial 9 read the app alone, 24 MB), so the soak and idle say not measured.
