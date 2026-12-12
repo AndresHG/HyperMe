@@ -250,6 +250,15 @@ expect 0 "the live workflow reads the repository and writes nothing" read_only "
 expect 0 "the live workflow keeps no credentials after checkout" no_credentials "$wf"
 expect 0 "the live workflow has a timeout" bounded "$wf"
 expect 0 "the live workflow has a concurrency group of its own, apart from e2e-<pull request>" own_group "$wf"
+# AC-8b-1: only a hand start may leave the soak out (to check the rest in minutes); a night never.
+# shellcheck disable=SC2016 # written as is
+night_soaks() {
+  grep -qx "          NO_SOAK: \${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}" "$1" \
+    && [ "$(grep -c 'NO_SOAK' "$1")" -eq 2 ] && grep -qx '          if \[ "\$NO_SOAK" = true \]; then soak_arg=(--no-soak); else soak_arg=(); fi' "$1"
+}
+expect 0 "AC-8b-1: the soak is left out only by a hand start that asks, never on the schedule" night_soaks "$wf"
+sed "s/github.event_name == 'workflow_dispatch' \&\& //" "$wf" > "$scratch/soakless.yml"
+expect 1 "AC-8b-1: a soak left out on the schedule too is caught" night_soaks "$scratch/soakless.yml"
 # The rules themselves catch what they are for, on made-up workflows.
 printf 'on:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  contents: read\n' > "$scratch/pr.yml"
 expect 1 "a workflow started by pull requests is caught" only_by_hand "$scratch/pr.yml"

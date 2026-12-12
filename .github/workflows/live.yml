@@ -30,6 +30,12 @@ on:
     # 03:00 UTC: away from midnight, so the soak's traces fall in one day for the budget report.
     - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      soak:
+        # Off: the checks of runs 1 and 2 in about 10 minutes, to try a change; a night always soaks.
+        description: Run the soak, idle and the budget report (about 35 minutes more)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -105,6 +111,9 @@ jobs:
           echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
+        env:
+          # A hand start may leave the soak out; a scheduled night never does.
+          NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
         run: |
           start=$(date +%s)
           v="$RUNNER_TEMP/verdict"
@@ -118,8 +127,9 @@ jobs:
           fi
           q=$(cat "$v/quarantined.txt")
           lib='. scripts/rig-e2e-lib.sh; . scripts/rig-live-lib.sh'
+          if [ "$NO_SOAK" = true ]; then soak_arg=(--no-soak); else soak_arg=(); fi
           bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
-            "$RUNNER_TEMP/live" || true
+            "$RUNNER_TEMP/live" "${soak_arg[@]}" || true
           first="$RUNNER_TEMP/live/live.tap"
           cp "$first" "$v/live.tap"
           : > "$v/unreliable.txt"

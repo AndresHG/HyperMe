@@ -69,7 +69,7 @@ echo "# live" > "$tap"
 # Crash files are counted from here, for the whole job (AC-8b-1).
 crash_mark="$work/crash-mark"
 : > "$crash_mark"
-mkdir -p "$work/look"
+mkdir -p "$work/look" "$work/run3"
 # The window tool, compiled once: run as a script it compiles on each call (1.4 to 4.6 s), longer
 # than the 2 s secure-field notice the pill's capture must catch (trials 8 to 10).
 swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
@@ -386,6 +386,9 @@ sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/outcomes.txt
 traced=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
 report_check dictations_traced traced_verdict "$traced"
 fx "mark unwatch"
+# Evidence, not a verdict: one memory reading of run 1, so a run without the soak still shows
+# whether the app's WebKit helpers were found (run3/memory.txt).
+app_kib run1 > /dev/null
 stop
 
 # --- Run 2: an answer card -----------------------------------------------------------------------
