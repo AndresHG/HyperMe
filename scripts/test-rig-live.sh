@@ -455,6 +455,9 @@ expect 0 "AC-29: a verdict that fails reports not ok" wired_line_is "not ok wire
 expect 0 "AC-29: a verdict not measured reports a SKIP" wired_line_is "ok wired # SKIP not measured: none" unmeasured_v
 wired_reason() { tap="$scratch/w.tap"; : > "$tap"; failures=0; report_check wired fail_v "the field" > /dev/null; grep -qF "broken: the field" "$tap" && [ "$failures" -eq 1 ]; }
 expect 0 "AC-29: a failing verdict's reason and count reach the report" wired_reason
+said_v() { echo "memory grew 12 KiB"; }
+wired_said() { tap="$scratch/w2.tap"; : > "$tap"; failures=0; report_check wired said_v > /dev/null; [ "$(cat "$tap")" = "$(printf 'ok wired\n#   memory grew 12 KiB')" ]; }
+expect 0 "AC-8b-1: a passing verdict's numbers stay in the report, as a comment" wired_said
 expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict "BlackHole 2ch" "BlackHole 2ch" 1
 expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
 expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
@@ -526,6 +529,12 @@ printf '# live\nok one\nok two\nok three\nnot ok four\n# exit 1\n' > "$scratch/s
 flaky_are() { [ "$(unreliable_checks "$scratch/first.tap" "$scratch/second.tap" | tr '\n' ' ')" = "$1" ]; }
 expect 0 "R-10: a check red first and ok on the retry is unreliable, a check red twice is not" flaky_are "three two "
 printf '# live\nok one\n' > "$scratch/green.tap"
+# The workflow calls these under bash -e: an answer of "none" is still status 0 (trial 8 stopped on it).
+printf '# live\nok one # SKIP not measured: no-approved\nnot ok two\n# exit 1\n' > "$scratch/e1.tap"
+printf '# live\nok one # SKIP not measured: no-approved\nnot ok two\n# exit 1\n' > "$scratch/e2.tap"
+printf 'live::one\nlive::two\n' > "$scratch/checks-e.txt"
+under_e() { bash -ec '. "$1/scripts/rig-e2e-lib.sh"; . "$1/scripts/rig-live-lib.sh"; unreliable_checks "$2" "$3" > /dev/null; merge_reports "$4" "$2" "$3" > /dev/null; tracking_body "$2" /dev/null > /dev/null' x "$here" "$scratch/e1.tap" "$scratch/e2.tap" "$scratch/checks-e.txt"; }
+expect 0 "R-10: unreliable_checks, merge_reports and tracking_body return 0 when nothing is unreliable, under bash -e" under_e
 none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.tap")" ]; }
 expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
 
@@ -544,6 +553,7 @@ look_is 1 "AC-31: a window over the share of changed pixels is red" "bubble diff
 look_is 1 "AC-31: a window of another size is red" "bubble size 96x96 128x128" "pill diff 0 1" "card diff 0 1"
 look_is 3 "AC-31: a window with no approved image is not measured" "bubble no-approved" "pill diff 0 1" "card diff 0 1"
 look_is 3 "AC-31: a window that could not be captured is not measured" "bubble diff 0 1" "pill no-capture" "card diff 0 1"
+look_is 1 "AC-31: a window captured blank (one or two colours for 3 s) is red" "bubble diff 0 1" "pill flat" "card diff 0 1"
 look_is 1 "AC-31: red wins over not measured" "bubble size 1x1 2x2" "pill no-capture" "card diff 0 1"
 look_is 3 "AC-31: a window missing from the results is not measured" "bubble diff 0 1" "pill diff 0 1"
 look_is 3 "AC-31: an unreadable result is not measured" "bubble diff x 1" "pill diff 0 1" "card diff 0 1"

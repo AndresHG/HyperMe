@@ -112,16 +112,31 @@ notice_shown() { page_has pill "not available in password fields"; }
 
 # look_capture <name> <window number>: the window's image, without its shadow, compared with its
 # approved one, rig/look/<name>.png (AC-31). A window not found or not captured is `no-capture`.
+# A capture of one or two colours is taken again, every half second for 3 s, since the page's text
+# can be there before the window is drawn (trial 8's pill); still that flat, it is `flat`.
 look_capture() {
-  local png="$work/look/$1.png"
-  if [ -n "$2" ] && screencapture -x -o -l "$2" "$png" 2> /dev/null && [ -s "$png" ]; then
-    echo "$1 $(swift "$root/scripts/rig-windows.swift" compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
-  else
+  local png="$work/look/$1.png" i colours=""
+  if [ -z "$2" ]; then
     echo "$1 no-capture" >> "$look_results"
+    return 0
+  fi
+  for i in 1 2 3 4 5 6 7; do
+    if screencapture -x -o -l "$2" "$png" 2> /dev/null && [ -s "$png" ]; then
+      colours=$(swift "$root/scripts/rig-windows.swift" colours "$png" 2> /dev/null)
+      if is_count "$colours" && [ "$colours" -gt 2 ]; then break; fi
+    fi
+    [ "$i" = 7 ] || sleep 0.5
+  done
+  if ! [ -s "$png" ]; then
+    echo "$1 no-capture" >> "$look_results"
+  elif ! is_count "$colours" || [ "$colours" -le 2 ]; then
+    echo "$1 flat" >> "$look_results"
+  else
+    echo "$1 $(swift "$root/scripts/rig-windows.swift" compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
   fi
 }
-# windows_now: the window list, for a capture.
-windows_now() { swift "$root/scripts/rig-windows.swift" list > "$work/windows-now.tsv" 2> /dev/null; }
+# windows_now <name>: the window list at that capture, kept with the evidence.
+windows_now() { swift "$root/scripts/rig-windows.swift" list > "$work/look/windows-$1.tsv" 2> /dev/null; }
 # The app's physical footprint with its WebKit helpers, in KiB; empty when the app's own cannot be
 # read (scripts/sample-lib.sh). app_pids: the app and the helpers macOS holds it responsible for.
 app_pids() { { echo "$pid"; hm_responsible_pids "$pid" || true; } | sort -u; }
@@ -308,8 +323,8 @@ deadline=$((started + secure_ms / 1000 + 40))
 while [ "$(date +%s)" -le "$deadline" ]; do
   if notice_shown; then
     notice=1
-    windows_now
-    look_capture pill "$(panel_window "$work/windows-now.tsv" "$pid")"
+    windows_now pill
+    look_capture pill "$(panel_window "$work/look/windows-pill.tsv" "$pid")"
     break
   fi
   sleep 0.3
@@ -380,8 +395,8 @@ hold_ms = 1600"; then
   if until_n 90 card_shown; then
     moment card_shown "$held"
     sleep 1
-    windows_now
-    look_capture card "$(panel_window "$work/windows-now.tsv" "$pid")"
+    windows_now card
+    look_capture card "$(panel_window "$work/look/windows-card.tsv" "$pid")"
     # Evidence, not a verdict: the card's words, which say so when its keys are unavailable.
     js pill "return document.getElementById('card').innerText" > "$work/card.txt" 2>&1 || true
     "$gesture" key escape hid

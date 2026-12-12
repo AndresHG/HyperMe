@@ -114,7 +114,11 @@ soak_verdict() {
 # run (scripts/rig-ledger.sh) and live_verdict as red (AC-8b-1).
 report_measured() { # <check> <status> <why>
   case "$2" in
-    0) ok "$1" ;;
+    0)
+      ok "$1"
+      # A passing check's numbers (the soak's growth, idle, key-down) stay in the report.
+      if [ -n "$3" ]; then while read -r l; do say "#   $l"; done <<< "$3"; fi
+      ;;
     # live_close turns the run's exit non-zero for it, through live_verdict.
     3) say "ok $1 # SKIP $(echo "$3" | tr '\n' ' ' | sed 's/ *$//')" ;;
     *) not_ok "$1" "$3" ;;
@@ -361,7 +365,7 @@ unreliable_checks() {
   local name
   grep -E '^not ok |^ok [^ ]+ # SKIP ' "$1" | sed -e 's/^not ok //' -e 's/^ok //' -e 's/ .*//' | sort -u \
     | while read -r name; do
-      grep -qx "ok $name" "$2" && echo "$name"
+      if grep -qx "ok $name" "$2"; then echo "$name"; fi
     done
 }
 
@@ -389,6 +393,10 @@ look_verdict() {
         else
           echo "$w: $differing of $pixels pixels changed"
         fi
+        ;;
+      flat)
+        echo "$w: captured blank, one or two colours for 3 s: the window is on screen but not drawn"
+        status=1
         ;;
       "size "*)
         read -r _ differing pixels <<< "$line"
