@@ -86,7 +86,7 @@ the full list is in the [changelog](CHANGELOG.md).
   You pay them per use.
   Keys live in the macOS keychain, never in files or logs.
 - 🔒 **A privacy boundary you can read.** Audio, the transcript, your dictionary, the app name and
-  the text before the cursor go to the providers you set up, and nothing else does. Text you
+  the text before the cursor go to the providers you set up. Beyond that, text you
   select goes to your cleanup provider only when you ask Hyper to edit it. Mail and calendar
   content goes to your own model provider only when a summary, answer or draft you asked for
   needs it. Never password fields. **No telemetry**: **Report a problem** builds a bundle you
@@ -108,8 +108,8 @@ the full list is in the [changelog](CHANGELOG.md).
 
 ## How it measures up
 
-Measured on the owner's Mac (MacBook Pro, M1 Pro) and voice, so one machine, one speaker and one
-network. Every number links to its record in [docs/results/](docs/results/); claims we have not
+Measured on the owner's Mac (MacBook Pro, M1 Pro) and voice, so one machine and one speaker;
+networks are not recorded. Every number links to its record in [docs/results/](docs/results/); claims we have not
 earned yet are tracked in the [claims ledger](docs/PITCH.md#claims-ledger).
 
 | | Target | Measured |
@@ -117,7 +117,7 @@ earned yet are tracked in the [claims ledger](docs/PITCH.md#claims-ledger).
 | Quality, edits per 100 characters on the owner's 50 samples | at or below Wispr Flow's | 9.1, against Wispr Flow's 11.6 on the same samples ([record](docs/results/2026-11-27-cleanup-levels.md)) |
 | Key release to cleaned text | under 800 ms | 563 ms median, 867 ms at the 90th percentile, in the owner's daily use over the 30 days to 9 December 2026 ([record](docs/results/2026-12-10-budgets-30-days.md)) |
 | Key-down to recording | under 50 ms | **Not met:** 83 ms median, and a quarter of presses over 150 ms, in the same 30 days |
-| Idle memory | under 100 MB | About 58 MB with its WebKit helpers, a build of 8 December 2026 with mail off ([record](docs/results/2026-12-08-draft-panel-ac18.md)) |
+| Idle memory | under 100 MB | About 58 MB with its WebKit helpers, a build of 8 December 2026 with mail off; 0.3.0 with its mail sync on is not measured yet ([record](docs/results/2026-12-08-draft-panel-ac18.md)) |
 | Idle CPU | near 0% | 0.0% in the same check |
 
 HyperMe has not yet been measured beside Wispr Flow or other apps for memory, nor timed beside
@@ -139,7 +139,7 @@ macOS 26), and API keys for the providers you
 choose. The walkthrough suggests [Speechmatics](https://www.speechmatics.com/) for speech and
 [Groq](https://groq.com/) for cleanup; others are in Settings.
 
-1. Download `HyperMe_0.3.0_aarch64.dmg` from the
+1. Download the `.dmg` (for example `HyperMe_0.3.0_aarch64.dmg`) from the
    [latest release](https://github.com/AndresHG/hyperme/releases/latest) and drag HyperMe to
    Applications.
 2. The build is not notarised by Apple, so macOS blocks its first open. Open it once from
