@@ -162,6 +162,8 @@ jobs:
             ${{ runner.temp }}/live-retry/*.tap
             ${{ runner.temp }}/live/look
             ${{ runner.temp }}/live/run3/budgets.*
+            ${{ runner.temp }}/live/run3/memory.txt
+            ${{ runner.temp }}/live-retry/look
             ${{ runner.temp }}/live/run3/logs
             ${{ runner.temp }}/live/*.tap
             ${{ runner.temp }}/live/*.log

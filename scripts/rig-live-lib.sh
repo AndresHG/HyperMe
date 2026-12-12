@@ -394,8 +394,8 @@ look_verdict() {
           echo "$w: $differing of $pixels pixels changed"
         fi
         ;;
-      flat)
-        echo "$w: captured blank, one or two colours for 3 s: the window is on screen but not drawn"
+      flat*)
+        echo "$w: captured blank, one or two colours for 3 s (colours per capture:${line#flat}): the window is on screen but not drawn"
         status=1
         ;;
       "size "*)
@@ -417,6 +417,15 @@ look_verdict() {
 # footprint; <cpu>: their processor time over the sample, in percent of one core.
 IDLE_LIVE_KIB=133120
 IDLE_LIVE_CPU=2.00
+# memory_total <app pid>: reads "pid kib" lines and prints the app's memory with its WebKit helpers,
+# in KiB; prints nothing when the app or any helper was not read, or no helper was found (a WebKit
+# app always has one; trial 9 read the app alone, 24 MB), so the soak and idle say not measured.
+memory_total() {
+  awk -v app="$1" '
+    { if ($2 !~ /^[0-9]+$/) bad = 1; else total += $2; if ($1 == app) seen = 1; else helpers++ }
+    END { if (!bad && seen && helpers > 0) print total }'
+}
+
 # The checks the retry leaves out (design 9), each reported as not measured, never ok: a red soak
 # on the first try stays red after merge_reports, since the retry's line is a skip.
 # shellcheck disable=SC2034 # read by scripts/rig-live.sh

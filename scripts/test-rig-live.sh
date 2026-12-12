@@ -554,6 +554,15 @@ look_is 1 "AC-31: a window of another size is red" "bubble size 96x96 128x128" "
 look_is 3 "AC-31: a window with no approved image is not measured" "bubble no-approved" "pill diff 0 1" "card diff 0 1"
 look_is 3 "AC-31: a window that could not be captured is not measured" "bubble diff 0 1" "pill no-capture" "card diff 0 1"
 look_is 1 "AC-31: a window captured blank (one or two colours for 3 s) is red" "bubble diff 0 1" "pill flat" "card diff 0 1"
+look_is 1 "AC-31: a blank capture with its attempts' colour counts is red" "bubble diff 0 1" "pill flat 1 1 2 1 1 1 1" "card diff 0 1"
+# AC-8b-1: the app's memory is the app with its WebKit helpers; without a helper it is not a total.
+total_is() { # <expected> <app pid> <"pid kib" lines (|)>
+  [ "$(printf '%s' "$3" | tr '|' '\n' | memory_total "$2")" = "$1" ]
+}
+expect 0 "AC-8b-1: the app and its helpers are summed" total_is 125000 7 "7 25000|9 100000"
+expect 0 "AC-8b-1: no helper read is no total (trial 9 read 24 MB)" total_is "" 7 "7 24576"
+expect 0 "AC-8b-1: the app not read is no total" total_is "" 7 "7 |9 100000"
+expect 0 "AC-8b-1: a helper not read is no total" total_is "" 7 "7 25000|9 "
 look_is 1 "AC-31: red wins over not measured" "bubble size 1x1 2x2" "pill no-capture" "card diff 0 1"
 look_is 3 "AC-31: a window missing from the results is not measured" "bubble diff 0 1" "pill diff 0 1"
 look_is 3 "AC-31: an unreadable result is not measured" "bubble diff x 1" "pill diff 0 1" "card diff 0 1"

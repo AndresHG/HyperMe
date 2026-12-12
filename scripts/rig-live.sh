@@ -115,7 +115,7 @@ notice_shown() { page_has pill "not available in password fields"; }
 # A capture of one or two colours is taken again, every half second for 3 s, since the page's text
 # can be there before the window is drawn (trial 8's pill); still that flat, it is `flat`.
 look_capture() {
-  local png="$work/look/$1.png" i colours=""
+  local png="$work/look/$1.png" i colours="" seen=""
   if [ -z "$2" ]; then
     echo "$1 no-capture" >> "$look_results"
     return 0
@@ -123,6 +123,7 @@ look_capture() {
   for i in 1 2 3 4 5 6 7; do
     if screencapture -x -o -l "$2" "$png" 2> /dev/null && [ -s "$png" ]; then
       colours=$(swift "$root/scripts/rig-windows.swift" colours "$png" 2> /dev/null)
+      seen="$seen ${colours:-?}"
       if is_count "$colours" && [ "$colours" -gt 2 ]; then break; fi
     fi
     [ "$i" = 7 ] || sleep 0.5
@@ -130,7 +131,7 @@ look_capture() {
   if ! [ -s "$png" ]; then
     echo "$1 no-capture" >> "$look_results"
   elif ! is_count "$colours" || [ "$colours" -le 2 ]; then
-    echo "$1 flat" >> "$look_results"
+    echo "$1 flat$seen" >> "$look_results"
   else
     echo "$1 $(swift "$root/scripts/rig-windows.swift" compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
   fi
@@ -140,14 +141,13 @@ windows_now() { swift "$root/scripts/rig-windows.swift" list > "$work/look/windo
 # The app's physical footprint with its WebKit helpers, in KiB; empty when the app's own cannot be
 # read (scripts/sample-lib.sh). app_pids: the app and the helpers macOS holds it responsible for.
 app_pids() { { echo "$pid"; hm_responsible_pids "$pid" || true; } | sort -u; }
+# app_kib <moment>: also keeps each reading in run3/memory.txt, with the evidence.
 app_kib() {
-  local p k total=0
-  for p in $(app_pids); do
-    k=$(hm_footprint_kib "$p")
-    if [ "$p" = "$pid" ] && ! is_count "$k"; then return 0; fi
-    total=$((total + ${k:-0}))
-  done
-  echo "$total"
+  local p readings=""
+  for p in $(app_pids); do readings="$readings$p $(hm_footprint_kib "$p")
+"; done
+  printf '# %s\n%s' "$1" "$readings" >> "$work/run3/memory.txt"
+  printf '%s' "$readings" | memory_total "$pid"
 }
 # The crash files of the job: the app's own (logs/crashes of each run) and the system's reports
 # of a HyperMe process since the job started.
@@ -435,6 +435,7 @@ at_ms = $((first_ms + SOAK_GAP_MS * i))
 hold_ms = 1600"
   done
   front
+  mkdir -p "$work/run3"
   data_dir="$work/run3/data"
   if start_app run3 "data_dir = \"$data_dir\"
 logs_dir = \"$work/run3/logs\"
@@ -455,7 +456,7 @@ $soak_keys"; then
       done
       if is_count "$got" && [ "$got" -ge "$n" ]; then
         sleep 3
-        if [ "$n" = 5 ]; then kib_5th=$(app_kib); else kib_30th=$(app_kib); fi
+        if [ "$n" = 5 ]; then kib_5th=$(app_kib 5th); else kib_30th=$(app_kib 30th); fi
       else
         say "#   soak: dictation $n not in the history by its deadline"
       fi
@@ -469,7 +470,7 @@ $soak_keys"; then
     # shellcheck disable=SC2046
     cpu_after=$(hm_cpu_seconds $(app_pids))
     idle_cpu=$(awk -v a="$cpu_before" -v b="$cpu_after" -v s="$IDLE_SAMPLE_S" 'BEGIN { if (a == "" || b == "") exit; d = b - a; if (d < 0) d = 0; printf "%.2f", d * 100 / s }')
-    idle_kib=$(app_kib)
+    idle_kib=$(app_kib idle)
     stop
     # The run's own traces as a day: --now-ms a day ahead makes today the one whole day read.
     if tool=$(hm_quality_tool); then
