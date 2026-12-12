@@ -250,6 +250,15 @@ expect 0 "the live workflow reads the repository and writes nothing" read_only "
 expect 0 "the live workflow keeps no credentials after checkout" no_credentials "$wf"
 expect 0 "the live workflow has a timeout" bounded "$wf"
 expect 0 "the live workflow has a concurrency group of its own, apart from e2e-<pull request>" own_group "$wf"
+# AC-8b-1: only a hand start may leave the soak out (to check the rest in minutes); a night never.
+# shellcheck disable=SC2016 # written as is
+night_soaks() {
+  grep -qx "          NO_SOAK: \${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}" "$1" \
+    && [ "$(grep -c 'NO_SOAK' "$1")" -eq 2 ] && grep -qx '          if \[ "\$NO_SOAK" = true \]; then soak_arg=(--no-soak); else soak_arg=(); fi' "$1"
+}
+expect 0 "AC-8b-1: the soak is left out only by a hand start that asks, never on the schedule" night_soaks "$wf"
+sed "s/github.event_name == 'workflow_dispatch' \&\& //" "$wf" > "$scratch/soakless.yml"
+expect 1 "AC-8b-1: a soak left out on the schedule too is caught" night_soaks "$scratch/soakless.yml"
 # The rules themselves catch what they are for, on made-up workflows.
 printf 'on:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  contents: read\n' > "$scratch/pr.yml"
 expect 1 "a workflow started by pull requests is caught" only_by_hand "$scratch/pr.yml"
@@ -262,6 +271,28 @@ printf 'permissions:\n  contents: read\n  issues: write\n' > "$scratch/write.yml
 expect 1 "a workflow that may write is caught" read_only "$scratch/write.yml"
 printf '      - uses: actions/checkout@v4\n' > "$scratch/creds.yml"
 expect 1 "a checkout that keeps its credentials is caught" no_credentials "$scratch/creds.yml"
+
+# AC-32: live-report.yml alone writes, and only issues: it starts when a "Live rig" run finishes,
+# acts on scheduled runs of master only, never checks out a pull request, and keeps no credentials.
+rwf="$root/.github/workflows/live-report.yml"
+report_rules() { # <workflow>
+  [ "$(triggers "$1" | tr '\n' ' ')" = "workflow_run " ] || { echo "triggers: $(triggers "$1")"; return 1; }
+  grep -qx '    workflows: \[Live rig\]' "$1" || { echo "not on Live rig"; return 1; }
+  [ "$(grep -E ':[[:space:]]*write' "$1")" = "  issues: write" ] || { echo "writes more than issues"; return 1; }
+  grep -qx "      github.event.workflow_run.head_branch == 'master' &&" "$1" || { echo "not master only"; return 1; }
+  grep -qx "      github.event.workflow_run.event == 'schedule' &&" "$1" || { echo "not scheduled runs only"; return 1; }
+  grep -qx "      github.event.workflow_run.head_repository.full_name == github.repository" "$1" || { echo "a fork's run"; return 1; }
+  ! grep -nE 'secrets\.|ref:|head_sha' "$1" || return 1
+  no_credentials "$1" && bounded "$1"
+}
+expect 0 "AC-32: live-report.yml writes issues only, for scheduled runs of master, with no secret" report_rules "$rwf"
+sed 's/  issues: write/  issues: write\n  contents: write/' "$rwf" | sed 's/\\n/\n/' > "$scratch/r1.yml"
+expect 1 "AC-32: a report workflow that may write contents is caught" report_rules "$scratch/r1.yml"
+grep -v "workflow_run.event == 'schedule'" "$rwf" > "$scratch/r2.yml"
+expect 1 "AC-32: a report workflow that acts on hand-started runs is caught" report_rules "$scratch/r2.yml"
+# shellcheck disable=SC2016 # written as is
+sed 's|          persist-credentials: false|          ref: ${{ github.event.workflow_run.head_sha }}|' "$rwf" > "$scratch/r3.yml"
+expect 1 "AC-32: a report workflow that checks out the run's commit is caught" report_rules "$scratch/r3.yml"
 
 # --- AC-30: what a press into the secure field may leave in the store -----------------------------
 
@@ -328,13 +359,344 @@ bare_posts() { # <swift file>: each post has `<same event>.flags = []` alone on 
        { prev = $0 }
        END { exit !(n > 0 && bad == 0) }' "$1"
 }
-gesture="$(cd "$(dirname "$0")/.." && pwd -P)/rig/fixture/Gesture.swift"
-expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$gesture"
+here="$(cd "$(dirname "$0")/.." && pwd -P)"
+expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$here/rig/fixture/Gesture.swift"
+expect 0 "issue 960: every event the probe posts carries no modifier" bare_posts "$here/rig/probe/Probe.swift"
 refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swift"; }
 expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
 expect 0 "issue 960: the flags of another event do not count" refused 'other.flags = []\nevent.post(tap: at)\n'
 expect 0 "issue 960: a post written another way is counted" refused 'event.flags = []\nevent.post(tap: at)\nCGEventPost(at, e)\n'
+# --- AC-8b-1: the soak -------------------------------------------------------------------------
+# soak_verdict <traced> <KiB at the 5th> <KiB at the 30th> <crash files>: 0 ok, 1 red, 3 not
+# measured (never green).
+status_is() { # <status> <case> <cmd...>
+  local want=$1 name=$2 got
+  shift 2
+  (cd "$scratch" && "$@") > "$scratch/out" 2>&1
+  got=$?
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (status $got; it said: $(tr '\n' ' ' < "$scratch/out" | head -c 300))"; fi
+}
+status_is 0 "AC-8b-1: 30 traced, 5 MB grown exactly, no crash file is green" soak_verdict 30 200000 205120 0
+status_is 1 "AC-8b-1: growth over 5 MB is red" soak_verdict 30 200000 205121 0
+status_is 1 "AC-8b-1: a crash file is red" soak_verdict 30 200000 200000 1
+status_is 1 "AC-8b-1: a crash file is red even when too few dictations were traced" soak_verdict 12 "" "" 2
+status_is 3 "AC-8b-1: 29 traced is not measured" soak_verdict 29 200000 200000 0
+status_is 3 "AC-8b-1: a traced count that could not be read is not measured" soak_verdict "Error: no such table" 200000 200000 0
+status_is 3 "AC-8b-1: a reading at the 5th it could not take is not measured" soak_verdict 30 "" 200000 0
+status_is 3 "AC-8b-1: a reading at the 30th it could not take is not measured" soak_verdict 30 200000 "" 0
+status_is 3 "AC-8b-1: crash files that could not be counted are not measured" soak_verdict 30 200000 200000 ""
+status_is 0 "AC-8b-1: memory that shrank is green" soak_verdict 30 205000 200000 0
+
+# The soak's line in the report: `ok soak`, `not ok soak`, or `ok soak # SKIP not measured: …`.
+soak_line_is() { # <status> <expected line>
+  tap="$scratch/s.tap"
+  echo "# live" > "$tap"
+  failures=0
+  report_measured soak "$1" "not measured: why" > /dev/null
+  [ "$(sed -n 2p "$tap")" = "$2" ]
+}
+expect 0 "AC-8b-1: a green soak reports ok" soak_line_is 0 "ok soak"
+expect 0 "AC-8b-1: a red soak reports not ok" soak_line_is 1 "not ok soak"
+expect 0 "AC-8b-1: a soak not measured reports a SKIP the ledger reads as not run" soak_line_is 3 "ok soak # SKIP not measured: why"
+
+# AC-29 with AC-8b-1: a check reported as not measured is reported once, and never green.
+printf 'live::one\nlive::soak\n' > "$scratch/checks-soak.txt"
+soak_run() { # <report lines...>
+  tap="$scratch/v.tap"
+  echo "# live" > "$tap"
+  for l in "$@"; do echo "$l" >> "$tap"; done
+  failures=0
+  live_verdict "$scratch/checks-soak.txt" > /dev/null
+}
+expect 0 "AC-8b-1: every check ok, the soak too, is green" soak_run "ok one" "ok soak"
+expect 1 "AC-8b-1: a soak not measured is never green" soak_run "ok one" "ok soak # SKIP not measured: 12 traced"
+skip_counted() { soak_run "ok one" "ok soak # SKIP not measured: x"; ! grep -q "reported 0 times" "$scratch/v.tap"; }
+expect 0 "AC-8b-1: a soak not measured counts as reported, once" skip_counted
+soak_exit() { tap="$scratch/e.tap"; echo "# live" > "$tap"; echo "ok one" >> "$tap"; failures=0; report_measured soak 3 "not measured: x" > /dev/null; live_close "$scratch/checks-soak.txt" > /dev/null; [ "$(tail -1 "$tap")" = "# exit 1" ]; }
+expect 0 "AC-8b-1: a run whose soak was not measured ends its report non-zero" soak_exit
+expect 1 "AC-8b-1: a soak reported both ok and not measured is red" soak_run "ok one" "ok soak" "ok soak # SKIP not measured: x"
+
+# --- AC-32: the tracking issue ------------------------------------------------------------------
+# tracking_action <red|green> <open issue number, or empty>: what the nightly does.
+action_is() { [ "$(tracking_action "$1" "$2")" = "$3" ]; }
+expect 0 "AC-32: a red run with no open issue opens one" action_is red "" open
+expect 0 "AC-32: a red run with an open issue adds to it" action_is red 412 "comment 412"
+expect 0 "AC-32: a green run closes the open issue" action_is green 412 "close 412"
+expect 0 "AC-32: a green run with no open issue does nothing" action_is green "" nothing
+expect 0 "R-10: a night green only on the retry opens the issue, to list what was unreliable" action_is unreliable "" open
+expect 0 "R-10: a night green only on the retry adds to the open issue" action_is unreliable 412 "comment 412"
+expect 1 "AC-32: a verdict that is neither red nor green is refused" tracking_action unknown ""
+expect 1 "AC-32: an open issue that is not a number is refused" tracking_action red "abc"
+
+# tracking_body <report>: the checks that were not green, by name, and the counts; no reason
+# lines, since a reason may quote a page.
+printf '# live\nok one\nnot ok two\n#   the field holds "secret words" 0 times\nok soak # SKIP not measured: 12 traced\n# exit 1\n' > "$scratch/red.tap"
+body_has() { tracking_body "$scratch/red.tap" | grep -qF -- "$1"; }
+body_lacks() { ! tracking_body "$scratch/red.tap" | grep -qF -- "$1"; }
+expect 0 "AC-32: the body names a failed check" body_has "live::two: failed"
+expect 0 "AC-32: the body names a check not measured" body_has "live::soak: not measured"
+expect 0 "AC-32: the body counts the checks" body_has "1 of 3 checks ok"
+expect 0 "AC-32: the body leaves out a green check" body_lacks "live::one"
+expect 0 "AC-32: the body never quotes a reason line" body_lacks "secret words"
+expect 0 "AC-32: the body never quotes a not measured reason" body_lacks "12 traced"
+printf 'two\nsoak\n' > "$scratch/unreliable.txt"
+unreliable_said() { tracking_body "$scratch/red.tap" "$scratch/unreliable.txt" | grep -qxF -- "- live::two: unreliable (red, then ok on the retry)"; }
+expect 0 "R-10: the body lists a check that passed only on the retry" unreliable_said
+printf '# live\nnot ok two;rm -rf ~ [x](http://y)\nnot ok Some_Words here\n' > "$scratch/odd.tap"
+odd_names() { ! tracking_body "$scratch/odd.tap" | grep -q "rm\|http\|Some"; }
+expect 0 "AC-32: the body takes only check names, never other text of the report" odd_names
+
+# AC-31: the window tool is compiled once; `swift <script>` compiles on each call, 1.4 to 4.6 s,
+# longer than the 2 s secure-field notice (trials 8 to 10 captured the pill after it had gone).
+# shellcheck disable=SC2016 # written as is
+compiled_windows() {
+  [ "$(grep -c 'swift "$root/scripts/rig-windows.swift"' "$1")" -eq 0 ] \
+    && grep -q '^swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows"' "$1" \
+    && [ "$(grep -c '"$work/rig-windows"\|rw ' "$1")" -ge 5 ]
+}
+expect 0 "AC-31: rig-live.sh uses the window tool compiled once, never the script on each call" compiled_windows "$here/scripts/rig-live.sh"
+
+# --- The wiring: each verdict reaches its line (the verifier of PR 959) ------------------------
+# report_check runs a verdict and writes its check's line; stand-in verdicts give each status.
+pass_v() { echo "fine"; }
+fail_v() { echo "broken: $1"; return 1; }
+unmeasured_v() { echo "not measured: none"; return 3; }
+wired_line_is() { # <expected line> <verdict...>
+  tap="$scratch/w.tap"
+  : > "$tap"
+  failures=0
+  report_check wired "${@:2}" > /dev/null
+  [ "$(head -1 "$tap")" = "$1" ]
+}
+expect 0 "AC-29: a verdict that passes reports ok" wired_line_is "ok wired" pass_v
+expect 0 "AC-29: a verdict that fails reports not ok" wired_line_is "not ok wired" fail_v x
+expect 0 "AC-29: a verdict not measured reports a SKIP" wired_line_is "ok wired # SKIP not measured: none" unmeasured_v
+wired_reason() { tap="$scratch/w.tap"; : > "$tap"; failures=0; report_check wired fail_v "the field" > /dev/null; grep -qF "broken: the field" "$tap" && [ "$failures" -eq 1 ]; }
+expect 0 "AC-29: a failing verdict's reason and count reach the report" wired_reason
+said_v() { echo "memory grew 12 KiB"; }
+wired_said() { tap="$scratch/w2.tap"; : > "$tap"; failures=0; report_check wired said_v > /dev/null; [ "$(cat "$tap")" = "$(printf 'ok wired\n#   memory grew 12 KiB')" ]; }
+expect 0 "AC-8b-1: a passing verdict's numbers stay in the report, as a comment" wired_said
+expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict "BlackHole 2ch" "BlackHole 2ch" 1
+expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
+expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
+
+# rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
+# verdict (the one this file tests for it), once. A listed check missing here is refused too.
+verdict_for() {
+  case "$1" in
+    virtual_input) echo input_verdict ;;
+    dictations_traced) echo traced_verdict ;;
+    focus_stays) echo focus_verdict ;;
+    paste_lands) echo paste_verdict ;;
+    secure_field_is_silent) echo secure_verdict ;;
+    native_look) echo look_verdict ;;
+    soak) echo soak_verdict ;;
+    idle) echo idle_verdict ;;
+    budgets) echo budgets_verdict ;;
+    *) return 1 ;;
+  esac
+}
+wiring() { # <script> <checks list>
+  if grep -nE '(^|[;&|]|then|else|do)[[:space:]]*ok[[:space:]]' "$1"; then return 1; fi
+  sed -n 's/^live::\([a-z_]*\)$/\1/p' "$2" | while read -r c; do
+    v=$(verdict_for "$c") || { echo "$c has no verdict in this test"; exit 1; }
+    [ "$(grep -cE "^[[:space:]]*report_check $c $v( |$)" "$1")" -eq 1 ] || { echo "$c is not reported once through $v"; exit 1; }
+  done
+}
+expect 0 "AC-29: rig-live.sh reports every listed check through its own verdict, once, and no bare ok" wiring "$here/scripts/rig-live.sh" "$here/rig/live-checks.txt"
+left_out_skips() { tap="$scratch/lo.tap"; : > "$tap"; failures=0; report_left_out soak > /dev/null; [ "$(cat "$tap")" = "ok soak # SKIP not measured: not run on the retry (design 9)" ] && [ "$failures" -eq 0 ]; }
+expect 0 "design 9: a check the retry leaves out is a skip, never ok" left_out_skips
+# shellcheck disable=SC2016 # written as is
+retry_branch() { [ "$RETRY_LEAVES_OUT" = "soak idle budgets" ] && grep -qx '  for t in $RETRY_LEAVES_OUT; do report_left_out "$t"; done' "$here/scripts/rig-live.sh"; }
+expect 0 "design 9: the retry reports the soak, idle and budgets through report_left_out" retry_branch
+printf '# live\nnot ok soak\n' > "$scratch/soak1.tap"; printf '# live\n' > "$scratch/soak2.tap"
+( tap="$scratch/soak2.tap"; report_left_out soak > /dev/null )
+printf 'live::soak\n' > "$scratch/soak-checks.txt"
+soak_stays_red() { merge_reports "$scratch/soak-checks.txt" "$scratch/soak1.tap" "$scratch/soak2.tap" > "$scratch/soakm.tap"; tap="$scratch/soakm.tap"; ! live_verdict "$scratch/soak-checks.txt" "" > /dev/null 2>&1; }
+expect 0 "AC-8b-1: a red soak stays red after the retry, which leaves it out" soak_stays_red
+printf 'x\nif true; then ok paste_lands; fi\n' > "$scratch/bare.sh"
+printf 'live::paste_lands\n' > "$scratch/one.txt"
+expect 1 "AC-29: a bare ok is refused" wiring "$scratch/bare.sh" "$scratch/one.txt"
+printf 'report_check paste_lands traced_verdict x\n' > "$scratch/other.sh"
+expect 1 "AC-29: a check reported through another check's verdict is refused" wiring "$scratch/other.sh" "$scratch/one.txt"
+printf 'report_check other paste_verdict\n' > "$scratch/none.sh"
+expect 1 "AC-29: a listed check with no report_check is refused" wiring "$scratch/none.sh" "$scratch/one.txt"
+
+# --- R-10: a quarantined check still runs and is reported, and does not turn the run red -------
+printf 'live::one\nlive::two\n' > "$scratch/checks-q.txt"
+q_run() { # <quarantined names> <report lines...>
+  tap="$scratch/q.tap"
+  echo "# live" > "$tap"
+  local q=$1
+  shift
+  for l in "$@"; do echo "$l" >> "$tap"; done
+  failures=0
+  live_verdict "$scratch/checks-q.txt" "$q" > "$scratch/q.out"
+}
+expect 0 "R-10: a quarantined check that failed does not turn the run red" q_run "two" "ok one" "not ok two"
+expect 0 "R-10: a quarantined check not measured does not turn the run red" q_run "two" "ok one" "ok two # SKIP not measured: x"
+expect 1 "R-10: another check that failed is still red" q_run "two" "not ok one" "ok two"
+expect 1 "R-10: a quarantined check that did not report is still red" q_run "two" "ok one"
+expect 1 "R-10: with nothing quarantined, a failure is red" q_run "" "ok one" "not ok two"
+q_said() { q_run "two" "ok one" "not ok two"; grep -qx "not ok two (quarantined)" "$scratch/q.out"; }
+expect 0 "R-10: a quarantined failure is still said, marked quarantined" q_said
+
+# --- Design 9: one retry; a check that passes only on the retry is unreliable ------------------
+printf '# live\nok one\nnot ok two\nok three # SKIP not measured: x\nnot ok four\n# exit 1\n' > "$scratch/first.tap"
+printf '# live\nok one\nok two\nok three\nnot ok four\n# exit 1\n' > "$scratch/second.tap"
+flaky_are() { [ "$(unreliable_checks "$scratch/first.tap" "$scratch/second.tap" | tr '\n' ' ')" = "$1" ]; }
+expect 0 "R-10: a check red first and ok on the retry is unreliable, a check red twice is not" flaky_are "three two "
+printf '# live\nok one\n' > "$scratch/green.tap"
+# The workflow calls these under bash -e: an answer of "none" is still status 0 (trial 8 stopped on it).
+printf '# live\nok one # SKIP not measured: no-approved\nnot ok two\n# exit 1\n' > "$scratch/e1.tap"
+printf '# live\nok one # SKIP not measured: no-approved\nnot ok two\n# exit 1\n' > "$scratch/e2.tap"
+printf 'live::one\nlive::two\n' > "$scratch/checks-e.txt"
+under_e() { bash -ec '. "$1/scripts/rig-e2e-lib.sh"; . "$1/scripts/rig-live-lib.sh"; unreliable_checks "$2" "$3" > /dev/null; merge_reports "$4" "$2" "$3" > /dev/null; tracking_body "$2" /dev/null > /dev/null' x "$here" "$scratch/e1.tap" "$scratch/e2.tap" "$scratch/checks-e.txt"; }
+expect 0 "R-10: unreliable_checks, merge_reports and tracking_body return 0 when nothing is unreliable, under bash -e" under_e
+none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.tap")" ]; }
+expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
+
+# --- AC-31: the native look ----------------------------------------------------------------------
+# look_verdict <results>: one line a window, `<name> <result>` as rig-live.sh writes it from
+# `rig-windows.swift compare`: `diff <differing> <total>`, `size <capture> <approved>`,
+# `no-capture` or `no-approved`.
+look_is() { # <status> <name> <result lines...>
+  local want=$1 name=$2
+  shift 2
+  printf '%s\n' "$@" > "$scratch/look.txt"
+  status_is "$want" "$name" look_verdict "$scratch/look.txt"
+}
+look_is 0 "AC-31: the three windows as approved are green" "bubble diff 0 36864" "pill diff 12 152640" "card diff 0 200000"
+look_is 1 "AC-31: a window over the share of changed pixels is red" "bubble diff 0 36864" "pill diff 2000 152640" "card diff 0 200000"
+look_is 1 "AC-31: a window of another size is red" "bubble size 96x96 128x128" "pill diff 0 1" "card diff 0 1"
+look_is 3 "AC-31: a window with no approved image is not measured" "bubble no-approved" "pill diff 0 1" "card diff 0 1"
+look_is 3 "AC-31: a window that could not be captured is not measured" "bubble diff 0 1" "pill no-capture" "card diff 0 1"
+look_is 1 "AC-31: a window captured blank (one or two colours for 3 s) is red" "bubble diff 0 1" "pill flat" "card diff 0 1"
+look_is 1 "AC-31: a blank capture with its attempts' colour counts is red" "bubble diff 0 1" "pill flat 1 1 2 1 1 1 1" "card diff 0 1"
+# AC-8b-1: the app's memory is the app with its WebKit helpers; without a helper it is not a total.
+total_is() { # <expected> <app pid> <"pid kib" lines (|)>
+  [ "$(printf '%s' "$3" | tr '|' '\n' | memory_total "$2")" = "$1" ]
+}
+# The helpers: those macOS holds responsible with the app. Run from a shell (the runner), the app
+# and its helpers are all held against the shell's app, never the app's own pid (trials 9, 10).
+helpers_are() { # <expected (space)> <app pid> <"pid responsible" lines (|)>
+  [ "$(printf '%s' "$3" | tr '|' '\n' | helper_pids "$2" | tr '\n' ' ' | sed 's/ $//')" = "$1" ]
+}
+expect 0 "AC-8b-1: a helper held against the app is the app's (an app launched from the Finder)" helpers_are "9" 7 "7 7|9 7|11 50"
+expect 0 "AC-8b-1: a helper held against the app's own responsible process is the app's (run from a shell)" helpers_are "9" 7 "7 3|9 3|11 50"
+expect 0 "AC-8b-1: with the app's own line missing, only helpers held against the app count" helpers_are "9" 7 "9 7|11 50"
+expect 0 "AC-8b-1: no helper is none" helpers_are "" 7 "7 3|11 50"
+expect 0 "AC-8b-1: the app and its helpers are summed" total_is 125000 7 "7 25000|9 100000"
+expect 0 "AC-8b-1: no helper read is no total (trial 9 read 24 MB)" total_is "" 7 "7 24576"
+expect 0 "AC-8b-1: the app not read is no total" total_is "" 7 "7 |9 100000"
+expect 0 "AC-8b-1: a helper not read is no total" total_is "" 7 "7 25000|9 "
+look_is 1 "AC-31: red wins over not measured" "bubble size 1x1 2x2" "pill no-capture" "card diff 0 1"
+look_is 3 "AC-31: a window missing from the results is not measured" "bubble diff 0 1" "pill diff 0 1"
+look_is 3 "AC-31: an unreadable result is not measured" "bubble diff x 1" "pill diff 0 1" "card diff 0 1"
+look_is 3 "AC-31: no results at all are not measured" ""
+look_is 1 "AC-31: the share is a share of the window, not a count" "bubble diff 0 100" "pill diff 2 100" "card diff 0 100"
+
+# AC-31: which window is captured, from a window list (trial 6's shape: the bubble, the pill's
+# panel, and a window off screen).
+printf '42\t5433\thyperme\t0\t0\t0\t268\t500\t500\t\n41\t5433\thyperme\t19\t1\t464\t600\t96\t96\t\n39\t5433\thyperme\t25\t1\t332\t486\t360\t106\tTauri App\n7\t99\tFixture\t0\t1\t0\t0\t480\t200\tFixture\n' > "$scratch/w.tsv"
+window_is() { [ "$("$1" "$scratch/w.tsv" "$2")" = "$3" ]; }
+expect 0 "AC-31: the bubble's window is the square one above normal windows" window_is bubble_window 5433 41
+expect 0 "AC-31: the pill's panel is the app's other window on screen above normal windows" window_is panel_window 5433 39
+expect 1 "AC-31: another app's windows are never taken" window_is panel_window 99 7
+printf '39\t5433\thyperme\t25\t1\t0\t0\t360\t106\t\n40\t5433\thyperme\t25\t1\t0\t0\t360\t200\t\n' > "$scratch/w2.tsv"
+two_panels() { ! panel_window "$scratch/w2.tsv" 5433; }
+expect 0 "AC-31: two candidate panels are no answer" two_panels
+
+# --- Design 9: idle, with wide limits on a shared runner (130 MB, 2% of one core) --------------
+status_is 0 "design 9: idle at 120 MB and 1.5% is green" idle_verdict 122880 1.5
+status_is 1 "design 9: idle over 130 MB is red" idle_verdict 133121 0.1
+status_is 1 "design 9: idle over 2% is red" idle_verdict 100000 2.01
+status_is 0 "design 9: idle at exactly the limits is green" idle_verdict 133120 2.00
+status_is 3 "design 9: a memory reading it could not take is not measured" idle_verdict "" 0.5
+status_is 3 "design 9: a processor reading it could not take is not measured" idle_verdict 100000 "n/a"
+
+# --- Design 4.1: the budget report on the run's own traces, with --require key_down -------------
+bjson() { # <key_down status> <p50> <p90>
+  printf '{"verdict":"x","periods":[{"name":"window","measures":{"key_down":{"status":"%s","count":30,"p50_ms":%s,"p90_ms":%s}}}]}\n' "$1" "$2" "$3" > "$scratch/b.json"
+}
+budgets_is() { # <status> <case> <key_down status> <report exit>
+  bjson "$3" 60 90
+  status_is "$1" "$2" budgets_verdict "$scratch/b.json" "$4"
+}
+budgets_is 0 "design 4.1: key-down measured within its thresholds is green" ok 0
+budgets_is 0 "design 9: key-down measured over its thresholds is said, not red (the runner is not the owner's Mac)" red 1
+budgets_is 1 "design 4.1: key-down with too few rows is red (--require)" too_few 1
+budgets_is 1 "design 4.1: key-down not measured is red" not_measured 1
+budgets_is 3 "design 4.1: a report that could not read the store is not measured" ok 2
+no_json() { rm -f "$scratch/b.json"; budgets_verdict "$scratch/b.json" 0; }
+status_is 3 "design 4.1: no report written is not measured" no_json
+said_values() { bjson red 410 820; budgets_verdict "$scratch/b.json" 1 | grep -q "median 410 ms, 90th percentile 820 ms"; }
+expect 0 "design 4.1: the report's key-down numbers are said" said_values
+
+# Design 9: the report read after the retry: each listed check's line from the first run when it
+# was ok there, else the retry's; `# live` first, `# exit N` last from the merged lines.
+printf 'live::one\nlive::two\nlive::soak\n' > "$scratch/checks-m.txt"
+printf '# live\nok one\nnot ok two\n#   why two\nnot ok soak\n# exit 1\n' > "$scratch/m1.tap"
+printf '# live\nnot ok one\nok two\nok soak # SKIP not measured: not run on the retry\n# exit 1\n' > "$scratch/m2.tap"
+merged_is() { [ "$(merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m2.tap" | tr '\n' '|')" = "$1" ]; }
+expect 0 "R-10: an ok first stands, a red first takes the retry's line, a soak red first stays red" merged_is "# live|ok one|ok two|ok soak # SKIP not measured: not run on the retry|# exit 1|"
+printf '# live\nok one\nok two\nok soak\n# exit 0\n' > "$scratch/m3.tap"
+merged_green() { [ "$(merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m3.tap" | tail -1)" = "# exit 0" ]; }
+expect 0 "R-10: all ok after the retry ends '# exit 0'" merged_green
+printf '# live\nok one\n# exit 1\n' > "$scratch/m4.tap"
+merged_missing() { merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m4.tap" | grep -qx "not ok two"; }
+expect 0 "R-10: a check red first and missing on the retry keeps its red line" merged_missing
+
+# --- The night's word for the tracking issue: red, green, or unreliable (green only on retry) ---
+printf 'live::one\nlive::two\n' > "$scratch/checks-n.txt"
+night_is() { # <expected word> <final report lines (|)> <unreliable names (|)> <quarantined>
+  printf '%s' "$2" | tr '|' '\n' > "$scratch/n.tap"
+  printf '%s' "$3" | tr '|' '\n' > "$scratch/n.unr"
+  [ "$(night_word "$scratch/checks-n.txt" "$scratch/n.tap" "$scratch/n.unr" "$4")" = "$1" ]
+}
+expect 0 "AC-32: every check ok at the first try is green" night_is green "# live|ok one|ok two|# exit 0|" "" ""
+expect 0 "R-10: ok after the retry, with a check red first, is unreliable" night_is unreliable "# live|ok one|ok two|# exit 0|" "two|" ""
+expect 0 "AC-32: a check red after the retry is red" night_is red "# live|ok one|not ok two|# exit 1|" "" ""
+expect 0 "R-10: a quarantined check red is not a red night" night_is green "# live|ok one|not ok two|# exit 1|" "" "two"
+expect 0 "AC-29: a check missing from the final report is red" night_is red "# live|ok one|# exit 1|" "" ""
+
+# --- AC-32: live-report.sh opens, adds to or closes the one tracking issue (a stand-in gh) -----
+cat > "$scratch/gh" <<'GH'
+#!/bin/bash
+echo "$*" >> "$GH_LOG"
+case "$1 $2" in
+  "issue list") cat "$GH_OPEN" ;;
+esac
+GH
+chmod +x "$scratch/gh"
+report_run() { # <night word, or "none" for no verdict> <open issues json>
+  rm -rf "$scratch/rv" && mkdir -p "$scratch/rv"
+  [ "$1" = none ] || { echo "$1" > "$scratch/rv/night.txt"; printf -- '- live::two: failed\n\n1 of 2 checks ok\n' > "$scratch/rv/body.md"; }
+  echo "$2" > "$scratch/open.json"
+  : > "$scratch/gh.log"
+  GH="$scratch/gh" GH_LOG="$scratch/gh.log" GH_OPEN="$scratch/open.json" RUN_URL=https://example/run/1 \
+    bash "$here/scripts/live-report.sh" "$scratch/rv" > /dev/null 2>&1
+}
+logged() { grep -qF -- "$1" "$scratch/gh.log"; }
+opened() { report_run red '[]' && logged 'issue create --title Nightly rig is red --label harness'; }
+expect 0 "AC-32: a red night with no open issue opens one, titled and labelled" opened
+added() { report_run red '[{"number":7,"title":"Nightly rig is red"}]' && logged 'issue comment 7' && ! logged 'issue create'; }
+expect 0 "AC-32: a red night adds to the open issue, and opens no second one" added
+closed() { report_run green '[{"number":7,"title":"Nightly rig is red"}]' && logged 'issue close 7'; }
+expect 0 "AC-32: a green night closes the open issue" closed
+quiet() { report_run green '[]' && ! logged 'issue create' && ! logged 'issue comment' && ! logged 'issue close'; }
+expect 0 "AC-32: a green night with no open issue does nothing" quiet
+other_title() { report_run green '[{"number":8,"title":"Nightly rig is red, again"}]' && ! logged 'issue close'; }
+expect 0 "AC-32: only the issue with exactly that title is the tracking issue" other_title
+no_verdict() { report_run none '[]' && logged 'issue create'; }
+expect 0 "AC-32: a run that left no verdict is a red night" no_verdict
+flaky_open() { report_run unreliable '[]' && logged 'issue create'; }
+expect 0 "R-10: a night green only on the retry opens the issue to list it" flaky_open
+links_run() { report_run red '[]' && logged 'https://example/run/1'; }
+expect 0 "AC-32: the issue links the run" links_run
+title_shared() { grep -qx 'live.yml Nightly rig is red' "$here/scripts/nightly-jobs.txt" && grep -q '^title="Nightly rig is red"$' "$here/scripts/live-report.sh"; }
+expect 0 "AC-32: R-3 reads the title live-report.sh writes (scripts/nightly-jobs.txt)" title_shared
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

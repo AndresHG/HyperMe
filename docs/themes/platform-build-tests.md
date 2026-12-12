@@ -479,8 +479,8 @@ A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` p
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
 8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
 
-**The live job** (spec 671 slice 8a, T-7): the workflow `live.yml`, started by hand only until
-slice 8b adds its schedule, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
+**The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
+and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
 and the gesture helper (`rig/fixture/Gesture.swift`), makes BlackHole the default input and
 output, and runs `scripts/rig-live.sh`: 20 scripted dictations into the fixture's text field and
 one into its secure field, a real click on the bubble that opens the quick sheet and Escape that
@@ -499,6 +499,17 @@ the rig's stand-ins. The script, the fixture and the gesture helper each refuse 
 runner (`scripts/test-rig-guards.sh`, run by `rig-build.yml`, calls each with arguments it would
 refuse past a broken guard, so the test itself never posts an event where it runs). What differs
 from the design is in [design.md 9.1](../../specs/671-test-rig/design.md).
+Slice 8b adds a third run of the app: 30 dictations a minute apart (`live::soak`: over 5 MB of
+growth from the 5th to the 30th, or a crash file, is red), then idle (`live::idle`, 130 MB and 2%
+on a shared runner) and the budget report on the run's own traces, which must measure key-down
+(`live::budgets`; the value is said, not red). The bubble, the pill and the answer card are
+captured and compared with `rig/look/` (`live::native_look`). A red first try runs once more
+without the soak; a check red then ok is "unreliable" (the run stays green and the check goes in
+the tracking issue), red twice is a red night. `live-report.yml`, the only part that may write
+(issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
+morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
+quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. Cost cap 0
+USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
 
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
@@ -764,9 +775,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   question, not designed around.
 - The version gate's inputs are partly made up until their threads merge: the idle comparison
   of a candidate (T-9 AC-5) writes no candidate line yet, so R-5 is red for every commit (the
-  rehearsal's and the update test's lines come from `scripts/candidate-record.sh fetch`); the live job (T-7: `live.yml`, from slice 8b, when it gets its schedule; R-3 then reads its
-  newest scheduled run on `master` and the open issue "Nightly rig is red") and the connector
-  checks (T-3 PR 2) are not in `scripts/nightly-jobs.txt` yet; `app-start.yml` opens no tracking
+  rehearsal's and the update test's lines come from `scripts/candidate-record.sh fetch`); the live job (T-7) is in `scripts/nightly-jobs.txt` from slice 8b, and R-3 is red for it until
+  its first scheduled night; the connector checks (T-3 PR 2) are not in it yet; `app-start.yml` opens no tracking
   issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
   on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
   `ci.yml`, whose one writer in this version is T-2.

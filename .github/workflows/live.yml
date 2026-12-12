@@ -7,11 +7,18 @@ name: Live rig
 # and its selection, each dictation lands once, the clipboard comes back, the secure field records
 # nothing, at least 20 dictations are traced (AC-29, AC-30).
 #
-# Started by hand only in slice 8a. Slice 8b adds the schedule (the owner's yes to Q-1 is in spec
-# 671 section 12; AC-33's guard reads it), the native look, idle, the soak and the tracking issue;
-# only then does scripts/nightly-jobs.txt list this file for the version gate's R-3. It never runs
-# on a pull request: macOS runners are scarce (issue 953), so its own scripts are tested offline
-# by live-tools.yml on Linux, and its guards by rig-build.yml.
+# Slice 8b adds the schedule (the owner's yes to Q-1 is in spec 671 section 12; AC-33's guard in
+# scripts/test-rig-guards.sh reads it), the native look (AC-31), the soak (AC-8b-1), idle and the
+# budget report (design 9, 4.1), the one retry and the quarantine (R-10). A red night opens or adds
+# to the tracking issue through live-report.yml, which alone may write (AC-32); this workflow
+# reads only. scripts/nightly-jobs.txt lists it for the version gate's R-3 and the morning report.
+# It never runs on a pull request: macOS runners are scarce (issue 953), so its own scripts are
+# tested offline by live-tools.yml on Linux, and its guards by rig-build.yml.
+#
+# The night: the checks once (about 45 minutes with the soak). When that is red, once more without
+# the soak (about 10 minutes), and the night is judged on the two merged (scripts/rig-live-lib.sh,
+# merge_reports): a check red first and ok on the retry makes the night "unreliable", which is a
+# green run that still lists the check in the tracking issue; a check red twice makes it red.
 #
 # Cost cap: 0 USD. No secret, no key and no provider: speech and cleanup are the rig's loopback
 # stand-ins (spec 671 R-1, rig.rs); the repository is public, so the runner's minutes are free
@@ -19,7 +26,16 @@ name: Live rig
 # other than a hand start (and, from 8b, the schedule).
 
 on:
+  schedule:
+    # 03:00 UTC: away from midnight, so the soak's traces fall in one day for the budget report.
+    - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      soak:
+        # Off: the checks of runs 1 and 2 in about 10 minutes, to try a change; a night always soaks.
+        description: Run the soak, idle and the budget report (about 35 minutes more)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -41,7 +57,8 @@ jobs:
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): a binary started from the
     # job's shell may post events, read focus, capture windows and record from the default input.
     runs-on: macos-26
-    timeout-minutes: 60
+    # The first try with its soak, the retry, and the builds.
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -78,7 +95,7 @@ jobs:
           brew install --cask blackhole-2ch
           brew install switchaudio-osx
           sudo killall coreaudiod || true
-          for _ in $(seq 1 20); do SwitchAudioSource -a -t input | grep -qx "BlackHole 2ch" && break; sleep 1; done
+          for _ in $(seq 1 20); do grep -qx "BlackHole 2ch" <<< "$(SwitchAudioSource -a -t input)" && break; sleep 1; done
           SwitchAudioSource -t input -s "BlackHole 2ch"
           SwitchAudioSource -t output -s "BlackHole 2ch"
 
@@ -89,22 +106,61 @@ jobs:
             cargo build -p hyperme-app --features rig,custom-protocol --locked
           swiftc -O rig/fixture/Fixture.swift -o "$RUNNER_TEMP/fixture"
           swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
+          # The budget report (design 4.1), found by scripts/sample-lib.sh in target/debug.
+          cargo build -p hyperme-quality --locked
           echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: The live checks (spec 671, AC-29, AC-30)
+      - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
+        env:
+          # A hand start may leave the soak out; a scheduled night never does.
+          NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
         run: |
           start=$(date +%s)
-          status=0
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v"
+          checks=rig/live-checks.txt
+          # R-10: the quarantined live checks; a list that fails its own check makes the night red.
+          if ! sh scripts/ci-quarantine.sh live > "$v/quarantined.txt"; then
+            echo "The quarantine list fails its check (scripts/ci-quarantine.sh check)." | tee -a "$GITHUB_STEP_SUMMARY"
+            : > "$v/quarantined.txt"
+            echo "live::quarantine_list" >> "$v/broken.txt"
+          fi
+          q=$(cat "$v/quarantined.txt")
+          lib='. scripts/rig-e2e-lib.sh; . scripts/rig-live-lib.sh'
+          if [ "$NO_SOAK" = true ]; then soak_arg=(--no-soak); else soak_arg=(); fi
           bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
-            "$RUNNER_TEMP/live" || status=$?
-          cp "$RUNNER_TEMP/live/live.tap" target/rig-reports/live/live.tap
-          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            "$RUNNER_TEMP/live" "${soak_arg[@]}" || true
+          first="$RUNNER_TEMP/live/live.tap"
+          cp "$first" "$v/live.tap"
+          : > "$v/unreliable.txt"
+          if ! bash -c "$lib; tap=\"\$1\"; live_verdict $checks \"\$2\"" verdict "$v/live.tap" "$q" > /dev/null; then
+            echo "Red at the first try: once more, without the soak (design 9)." >> "$GITHUB_STEP_SUMMARY"
+            bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+              "$RUNNER_TEMP/live-retry" --no-soak || true
+            bash -c "$lib; merge_reports $checks \"\$1\" \"\$2\"" merge "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/live.tap"
+            bash -c "$lib; unreliable_checks \"\$1\" \"\$2\"" unreliable "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/unreliable.txt"
+          fi
+          word=$(bash -c "$lib; night_word $checks \"\$1\" \"\$2\" \"\$3\"" night "$v/live.tap" "$v/unreliable.txt" "$q")
+          [ ! -s "$v/broken.txt" ] || word=red
+          echo "$word" > "$v/night.txt"
+          bash -c "$lib; tracking_body \"\$1\" \"\$2\"" body "$v/live.tap" "$v/unreliable.txt" > "$v/body.md"
+          cp "$v/live.tap" target/rig-reports/live/live.tap
+          { echo "Night: $word"; echo '```'; cat "$v/live.tap"; echo '```'; cat "$v/body.md"; } >> "$GITHUB_STEP_SUMMARY"
           echo "Live checks: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          # AC-29 again, from the report rather than the script's status: every listed check
-          # reported exactly once and ok, and the list not empty (scripts/rig-live-lib.sh).
-          bash -c '. scripts/rig-e2e-lib.sh; . scripts/rig-live-lib.sh; tap="$1"; live_verdict rig/live-checks.txt' \
-            verdict "$RUNNER_TEMP/live/live.tap" || status=1
-          exit "$status"
+          [ "$word" != red ]
+
+      # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
+      # numbers only.
+      - name: Keep the night's verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-verdict
+          path: |
+            ${{ runner.temp }}/verdict/night.txt
+            ${{ runner.temp }}/verdict/body.md
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Keep the run's evidence
         if: always()
@@ -112,6 +168,13 @@ jobs:
         with:
           name: live-evidence
           path: |
+            ${{ runner.temp }}/verdict
+            ${{ runner.temp }}/live-retry/*.tap
+            ${{ runner.temp }}/live/look
+            ${{ runner.temp }}/live/run3/budgets.*
+            ${{ runner.temp }}/live/run3/memory.txt
+            ${{ runner.temp }}/live-retry/look
+            ${{ runner.temp }}/live/run3/logs
             ${{ runner.temp }}/live/*.tap
             ${{ runner.temp }}/live/*.log
             ${{ runner.temp }}/live/*.txt

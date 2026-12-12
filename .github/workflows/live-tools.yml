@@ -13,9 +13,19 @@ on:
       - scripts/rig-live-lib.sh
       - scripts/test-rig-live.sh
       - scripts/rig-e2e-lib.sh
+      - scripts/live-report.sh
+      - scripts/sample-lib.sh
+      - scripts/rig-windows.swift
+      - scripts/nightly-jobs.txt
+      - scripts/ci-quarantine.sh
+      - scripts/test-rig-guards.sh
+      - .config/quarantine.txt
       - rig/live-checks.txt
       - rig/fixture/**
+      - rig/probe/Probe.swift
+      - specs/671-test-rig/spec.md
       - .github/workflows/live.yml
+      - .github/workflows/live-report.yml
       - .github/workflows/live-tools.yml
   workflow_dispatch:
 
@@ -35,8 +45,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: shellcheck -x scripts/rig-live.sh scripts/rig-live-lib.sh scripts/test-rig-live.sh
+      - run: shellcheck -x scripts/rig-live.sh scripts/rig-live-lib.sh scripts/test-rig-live.sh scripts/live-report.sh
       - name: The live job's decisions, offline (AC-29, AC-30)
         run: |
           command -v sqlite3 > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq sqlite3; }
           bash scripts/test-rig-live.sh
+      # AC-33 here too: the guard test runs on the Mac only when the rig build changes, and a
+      # schedule could be added with a change to live.yml or the spec alone. Its other cases need
+      # a rig build and swiftc, which this runner has not; only AC-33's lines are read.
+      - name: The live workflow's schedule waits for the owner's yes to Q-1 (AC-33)
+        run: |
+          out=$(sh scripts/test-rig-guards.sh 2>&1 || true)
+          echo "$out" | grep 'AC-33'
+          grep -q '^ok AC-33: the live workflow has a schedule only' <<< "$out"
+          ! grep -q '^not ok AC-33' <<< "$out"
