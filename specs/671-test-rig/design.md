@@ -852,6 +852,12 @@ Where the build differs from the plan above, and why:
   rig build. The app's physical footprint with its WebKit helpers (`scripts/sample-lib.sh`, as
   `budget-nightly.sh` samples it) after the 5th and after the 30th; the crash files of the job
   (each run's `logs/crashes`, and the system's reports of a HyperMe process since the job began).
+- **The app's memory** is the app with the WebKit helpers macOS holds responsible with it: held
+  against the app itself (opened from the Finder, as on the owner's Mac) or against the same
+  process as the app (started from a shell, as on the runner, where every process is held against
+  the runner's agent: trials 9 and 10 read the app alone, 24 MB). With no helper read it is not a
+  total, and the soak and idle say not measured (`helper_pids`, `memory_total`). Each reading is
+  kept in `run3/memory.txt`, and run 1 takes one too, so a run without the soak shows it.
 - **Idle (design 9's wide limits).** After the soak: 30 s to settle, a minute's processor time and
   the footprint; red over 130 MB or 2% of one core (`live::idle`).
 - **The budget report (4.1).** `hyperme-quality budgets --require key_down` on run 3's store,
@@ -866,7 +872,12 @@ Where the build differs from the plan above, and why:
   of another size, is red; one with no capture or no approved image is not measured. Approved
   images come from a green live run's evidence (`look/`), not from `approve-images.yml`: a
   capture needs the whole live run, which that workflow would repeat. The design gate reads
-  them before they are committed.
+  them before they are committed. The window tool is compiled once per run: as a script it
+  compiles on each call (1.4 to 4.6 s), longer than the 2 s secure-field notice, and trials 8 to 10
+  captured the pill after it had gone. A capture of one or two colours is taken again for 3 s, and
+  one still blank is red.
+- **A hand start may leave the soak out** (the `soak` input, default on), to check runs 1 and 2 in
+  about 10 minutes; a scheduled night always soaks (`scripts/test-rig-live.sh` holds that).
 - **Not measured** is TAP's skip (`ok <check> # SKIP not measured: …`): the ledger reads it as
   not run, and `live_verdict` as red. Every check reaches the report through `report_check` and
   the verdict `scripts/test-rig-live.sh` pins to it, never a bare `ok` (the verifier of PR 959).
