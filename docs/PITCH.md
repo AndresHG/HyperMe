@@ -1,7 +1,9 @@
 # HyperMe pitch and positioning
 
 **Status: 25 November 2026.** The owner chose to lead with the full copilot, and to keep the
-name HyperMe for the public launch. It builds on
+name HyperMe for the public launch. Brought up to what 0.3.0 does on 12 December 2026
+([#893](https://github.com/AndresHG/hyperme/issues/893)); the headline, the name and the
+positioning are unchanged, and the brand work may retouch them. It builds on
 [RESEARCH.md](RESEARCH.md) section 3, which it replaces as the place to edit the pitch.
 
 Every claim here must be earned before it appears in the README or a launch post. The ledger at
@@ -11,12 +13,15 @@ the end says which ones are earned today.
 
 > **HyperMe: the open-source voice copilot for your workday.**
 
-The headline leads with the full copilot (owner, 25 November 2026). Because only dictation will
-exist at first, the README says in its first paragraphs that it starts with dictation and that
-the rest arrives phase by phase. Repository description:
+The headline leads with the full copilot (owner, 25 November 2026). The README says in its first
+paragraphs that it starts with dictation. Since 0.3.0 voice commands, the to-do list, mail and
+the calendar exist too; meetings and memory do not yet. Repository description:
 
 > The open-source voice copilot for your workday. Starts with dictation as fast as Wispr Flow;
 > light, on your own keys.
+
+"As fast as Wispr Flow" is only partly earned: no side-by-side timing exists (see the
+[ledger](#claims-ledger)). Until it is, public text says what was measured instead.
 
 A dictation-only line stays available for a single-purpose launch post, where research found
 such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
@@ -34,8 +39,12 @@ such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
 > HyperMe does the same in a small native app you can read: hold a key, speak in English or
 > Spanish, and clean text lands at your cursor in under a second. It streams to the speech and
 > language models you choose, with your own keys, and keeps your data on your Mac. Then the same key
-> grows into a copilot: "Hyper, open a ticket for this", short answers, your day and your mail,
-> your meetings turned into tasks.
+> becomes a copilot: "Hyper, create a ticket for this", short answers, your to-dos, your calendar,
+> and draft replies to your mail. Next, your meetings turned into tasks.
+
+"Under a second" is the owner's daily use: 563 ms median and 867 ms at the 90th percentile from
+key release to cleaned text, over the 30 days to 9 December 2026
+([results](results/2026-12-10-budgets-30-days.md)). One Mac, one speaker.
 
 ## The vision (two sentences)
 
@@ -48,13 +57,14 @@ such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
 
 ## Who it is for first
 
-Working assumption, not yet confirmed by the owner: people who dictate all day into coding
-agents and chat apps, on a Mac, and want a tool that is open, light and under their own keys.
-In the one thread with usage reports, commenters described thousands of dictated prompts, mostly
-into coding agents ([RESEARCH.md](RESEARCH.md) section 2).
+Decided by the owner on 26 November 2026 ([PRD](PRD.md) section 3, Q-4): people who work in
+technology companies, on a Mac, developers first, because they dictate all day into coding agents
+and chat, already use GitHub and can get their own API keys. In the one thread with usage
+reports, commenters described thousands of dictated prompts, mostly into coding agents
+([RESEARCH.md](RESEARCH.md) section 2).
 
-Not for, at first: people who need offline or local models (later phase), Windows or Linux users
-(later phase), teams that need admin controls.
+Not for, at first: people who need offline or local models (later), Windows or Linux users
+(later), teams that need admin controls.
 
 ## Positioning against Wispr Flow
 
@@ -67,18 +77,18 @@ quality to be worth switching to.
 | Source | Closed | Open source, MIT OR Apache-2.0 |
 | Where your audio goes | Wispr's servers and its own models ([wisprflow.ai/canto-1-results](https://wisprflow.ai/canto-1-results)) | The providers you choose, with your own keys. History stays on your Mac, no telemetry |
 | Price | Subscription (current price not checked for this draft) | Free; you pay your providers per use. Estimated $9 to $100 a month for heavy use, depending on models ([RESEARCH.md](RESEARCH.md) section 1.4) |
-| Speed, key release to text | Under 700 ms, a vendor budget and p99 target, not a measurement ([Wispr, Sept 2025](https://wisprflow.ai/post/technical-challenges)) | 429 ms median, 595 ms p90 on 50 of the owner's samples, CLI only, wired ([results](results/2026-11-25-full-benchmark.md)). Not yet timed side by side with Wispr Flow |
-| Formatting quality | 79.3% zero-edit rate, Voice Arena, US English only ([voicearena.com](https://voicearena.com/dictation-bench)) | **Behind.** 3 of 50 exact against the owner's gold texts, a stricter measure that does not compare directly ([results](results/2026-11-25-full-benchmark.md)) |
-| Footprint | Electron plus a Swift helper (third-party teardown, unverified) | Rust core in Tauri 2; budget under 100 MB idle. No app yet |
+| Speed, key release to text | Under 700 ms, a vendor budget and p99 target, not a measurement ([Wispr, Sept 2025](https://wisprflow.ai/post/technical-challenges)). Its own history read 529 ms median, 680 ms p90 on the owner's 50 samples, from a start point that may not be key release ([results](results/2026-11-26-wispr-comparison.md)) | 563 ms median, 867 ms p90 in the owner's daily use of the app over 30 days ([results](results/2026-12-10-budgets-30-days.md)); 429 ms median on the 50 samples, CLI only, wired ([results](results/2026-11-25-full-benchmark.md)). Not timed side by side with Wispr Flow |
+| Formatting quality | 79.3% zero-edit rate, Voice Arena, US English only ([voicearena.com](https://voicearena.com/dictation-bench)). On the owner's 50 samples and gold texts: 11.6 edits per 100 characters, 4 of 50 exact ([results](results/2026-11-26-wispr-comparison.md)) | 9.1 edits per 100 characters on the same samples and gold, the 0.1 default ([results](results/2026-11-27-cleanup-levels.md)). One speaker, English and Spanish |
+| Footprint | Electron plus a Swift helper (third-party teardown, unverified) | Rust core in Tauri 2: about 58 MB idle with its WebKit helpers, 0.0% CPU ([results](results/2026-12-08-draft-panel-ac18.md)). Not measured beside Wispr Flow |
 | Languages | 21 languages (vendor claim, [RESEARCH.md](RESEARCH.md) section 4) | English and Spanish, detected per dictation |
-| Beyond dictation | Notetaker, MCP server, "Ask Wispr" drafts ([RESEARCH.md](RESEARCH.md) section 1.1) | Planned: one key for dictation, questions and previewed actions; a daily task list; meetings to tickets ([ROADMAP.md](ROADMAP.md)) |
+| Beyond dictation | Notetaker, MCP server, "Ask Wispr" drafts ([RESEARCH.md](RESEARCH.md) section 1.1, from the research of 24 November 2026; not re-checked) | Since 0.2 and 0.3: one key for dictation, questions and previewed actions; a to-do list; tickets in GitHub and Linear; mail waiting for you with draft-only replies; the calendar ([CHANGELOG](../CHANGELOG.md)). Meetings planned for 0.4 ([RELEASES.md](RELEASES.md)) |
 
 ### Against the open-source field
 
 | Project | What it is | How HyperMe differs |
 | --- | --- | --- |
-| Handy (MIT) | Light Tauri dictation, local models only | Cloud streaming and cleanup for Wispr-level speed and quality. HyperMe plans to build on Handy's crates |
-| OpenWhispr (MIT) | Electron app with dictation, commands, meetings | Native and light; sub-second previewed actions |
+| Handy (MIT) | Light Tauri dictation, local models only | Cloud streaming and cleanup for Wispr-level speed and quality; commands, to-dos, mail and calendar |
+| OpenWhispr (MIT) | Electron app with dictation, commands, meetings | Native and light; previewed actions; no meetings yet |
 | VoiceInk, FluidVoice (GPL-3.0) | Native Swift dictation | Permissive licence; cross-platform core |
 | SpeakoFlow, OpenTypeless (MIT) | Small Tauri apps that stream to cloud speech | Measured against Wispr Flow, then a copilot on top |
 
@@ -90,19 +100,25 @@ a launch post.
 
 1. **Fast.** Sub-second from key release to text, measured and published with the method.
 2. **Light and open.** A small native app you can read, under your own keys, your data on your Mac.
-3. **More than dictation, later.** The same key will do things, with a preview before anything
-   leaves the app.
+3. **More than dictation.** The same key answers, edits, files tickets, keeps your to-dos and
+   drafts your replies, with a preview before anything is created or sent outside the app.
 
 ## Claims ledger
 
-| Claim | Status on 25 November 2026 | What earns it |
+Updated 12 December 2026, for 0.3.0. A claim is earned when a record in [results/](results/), a
+release or an enforced rule backs it; the evidence names it.
+
+| Claim | Status on 12 December 2026 | Evidence, or what earns it |
 | --- | --- | --- |
-| "As fast as Wispr Flow" | Partly: our median is under Wispr's own budget, CLI only, one network | Wispr Flow timed on the same 50 clips ([#5](https://github.com/AndresHG/hyperme/issues/5)), then the Phase 1 app measured end to end, paste included |
-| "As good as Wispr Flow" | **Not earned.** 6% exact match against gold | Wispr Flow scored on the same gold; the Phase 2 gate |
-| "Light" | Not earned: no app yet | Idle memory and CPU of the Phase 1 app against Wispr Flow and OpenWhispr on the same Mac |
+| "As good as Wispr Flow" | **Earned on the owner's samples**: 9.1 edits per 100 characters against Wispr Flow's 11.6, the 0.1 gate; 26 of 30 internal names right. One speaker; not yet on anyone else's voice | [cleanup-levels](results/2026-11-27-cleanup-levels.md), [wispr-comparison](results/2026-11-26-wispr-comparison.md). Wider: samples from other speakers |
+| "As fast as Wispr Flow" | **Partly.** Our 563 ms median in daily use is under Wispr's own 700 ms budget, and close to the 529 ms its own history reported on the owner's 50 clips, but the clips and the start points differ | [budgets-30-days](results/2026-12-10-budgets-30-days.md), [wispr-comparison](results/2026-11-26-wispr-comparison.md). Earned by both timed on the same key presses. The side-by-side baseline was dropped by the owner on 26 November 2026 (PRD Q-13, [#5](https://github.com/AndresHG/hyperme/issues/5)), so this stays partly earned |
+| "Sub-second, key release to text" | **Earned in daily use**: 563 ms median, 867 ms at the 90th percentile, one Mac and network | [budgets-30-days](results/2026-12-10-budgets-30-days.md) |
+| "Light" | **Partly.** Idle about 58 MB and 0.0% CPU, under the 100 MB budget. Key-down to recording misses its 50 ms target (83 ms median, a quarter of presses over 150 ms) | [draft-panel-ac18](results/2026-12-08-draft-panel-ac18.md), [budgets-30-days](results/2026-12-10-budgets-30-days.md). Earned by key-down within budget, and for "lighter than Wispr Flow", both measured on the same Mac |
 | "Open source, your keys, your data on your Mac" | Earned by design; enforced by the privacy rules in `SECURITY.md` | Keep it true; a break is a vulnerability |
-| "One key for everything" | Not earned | Phase 3 |
-| "Knows you better every day" | Not earned; no design | A memory design; keep out of public text until then |
+| "One key for everything" | **Earned since 0.2.0**: dictation, questions, voice edits and commands on one key. "Hyper" is sometimes misheard, and the sentence is then pasted as text (a known issue of 0.3.0) | [0.2.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.2.0) and [record](results/2026-12-08-release-0-2-0.md) |
+| "Mail stays draft-only; nothing leaves without a preview" | **Earned by design since 0.3.0**: Gmail is read plus drafts, never send; tickets and events wait for Enter on a preview card | [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0); `CLAUDE.md`; [mail theme](themes/mail-calendar-connectors.md). Keep it true; a break is a vulnerability |
+| "Your meetings become tasks" | Not earned: no meetings yet | 0.4 |
+| "Knows you better every day" | Not earned; no design | Memory, after 1.0; keep out of public text until then |
 
 ## Name
 
