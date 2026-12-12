@@ -32,4 +32,8 @@
 #   macos hyperme-core::hints a_model_without_a_price_says_so @AndresHG #656 2026-12-20
 #   pages pages.spec.mjs home-today-and-hints @AndresHG #648 2026-12-20
 #   swift HyperMeBubbleTests BubbleTests/testDrag @AndresHG #700 2026-12-20
+#   live live focus_stays @AndresHG #960 2026-12-20
+#
+# live: a check of the nightly live job (spec 671 R-10), binary `live`, test a name of
+# rig/live-checks.txt. It still runs and is reported, and does not turn the job red until its date.
 all hyperme-providers::speechmatics_quota a_refusal_before_start_recognition_is_still_busy @AndresHG #810 2026-12-24

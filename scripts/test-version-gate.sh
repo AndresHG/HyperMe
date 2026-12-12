@@ -532,6 +532,30 @@ echo "[]" > "$FIX/runs-app-start.yml.json"
 run_gate
 only_red "AC-1 R-3 is red for a nightly with no run" R-3
 
+# T-7 (spec 671 slice 8b): the repository's own list, with the live job. Before its first scheduled
+# night R-3 is red for it; after a green night green; a red night with its issue open, reported.
+real_list() {
+  fresh
+  cp "$root/scripts/nightly-jobs.txt" "$R/scripts/nightly-jobs.txt"
+}
+real_list
+echo "[]" > "$FIX/runs-live.yml.json"
+run_gate
+only_red "T-7 R-3 with the repository's list is red until the live job's first night" R-3
+real_list
+run_at 10 success > "$FIX/runs-live.yml.json"
+run_gate
+expect "T-7 R-3 with the repository's list is green after a green live night" R-3 green
+real_list
+run_at 5 failure > "$FIX/runs-live.yml.json"
+echo '[{"number":9,"title":"Nightly rig is red"}]' > "$FIX/issues.json"
+run_gate
+expect "T-7 R-3 reads a red live night as reported while live-report.sh's issue is open" R-3 green
+real_list
+run_at 5 failure > "$FIX/runs-live.yml.json"
+run_gate
+only_red "T-7 R-3 is red for a red live night with no tracking issue" R-3
+
 fresh
 python3 -c 'import json; print(json.dumps([{"databaseId":2,"status":"completed","conclusion":"success","event":"pull_request","createdAt":"2026-12-11T11:00:00Z","url":"u"}]))' > "$FIX/runs-app-start.yml.json"
 run_gate

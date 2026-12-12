@@ -9,6 +9,7 @@
 #   sh scripts/ci-quarantine.sh exclude linux    # one filter for all of them, or nothing
 #   sh scripts/ci-quarantine.sh report linux     # run each one; warn on a failure, never fail
 #   sh scripts/ci-quarantine.sh run macos        # the blocking test run: all tests but those
+#   sh scripts/ci-quarantine.sh live             # the live job's quarantined checks, one a line
 #
 # `report` warns when a quarantined test fails and writes a line in the run's summary. It fails
 # when an entry matches no test (renamed, deleted or misspelt) or the test could not be run.
@@ -114,7 +115,14 @@ check() {
           *) problem "test '$test' is not a Swift test's exact name, such as BubbleTests/testDrag" ;;
         esac
         ;;
-      *) problem "platform must be linux, macos, all, pages or swift, not '$platform'" ;;
+      live)
+        # A check of the nightly live job (spec 671 R-10): `live`, then a name of rig/live-checks.txt.
+        # It still runs and is reported; scripts/rig-live-lib.sh's live_verdict reads it as not red.
+        [ "$binary" = live ] || problem "binary of a live entry must be 'live', not '$binary'"
+        grep -qx "live::$test" "$root/rig/live-checks.txt" 2> /dev/null \
+          || problem "no check '$test' in rig/live-checks.txt"
+        ;;
+      *) problem "platform must be linux, macos, all, pages, swift or live, not '$platform'" ;;
     esac
     case "$owner" in
       @?*) ;;
@@ -290,8 +298,12 @@ case "${1:-}" in
     check
     blocking "${2:-}"
     ;;
+  live)
+    check
+    entries | awk '$2 == "live" { print $4 }'
+    ;;
   *)
-    echo "usage: ci-quarantine.sh check | entries|exclude|report|run <linux|macos>" >&2
+    echo "usage: ci-quarantine.sh check | live | entries|exclude|report|run <linux|macos>" >&2
     exit 2
     ;;
 esac

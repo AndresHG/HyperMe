@@ -106,6 +106,13 @@ echo "[]" > "$FIX/runs-live.yml.json"
 report
 has "AC-3 a nightly with no finished run reads red" "live.yml: no finished nightly run   red"
 
+# T-7 (spec 671 slice 8b): the repository's own list names the live job, which the report prints.
+cp "$root/scripts/nightly-jobs.txt" "$R/scripts/nightly-jobs.txt"
+echo '[{"number":9,"title":"Nightly rig is red"}]' > "$FIX/issues.json"
+run_at 4 failure > "$FIX/runs-live.yml.json"
+report
+has "T-7 the report prints the live job from the repository's list, reported with its issue" "live.yml: failure, 4 h ago, reported, .*tracking issue #9"
+
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed"
   exit 1

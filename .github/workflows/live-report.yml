@@ -1,0 +1,57 @@
+name: Live rig report
+
+# Spec 671 AC-32 (slice 8b, T-7): the tracking issue of the nightly live job. When a scheduled
+# "Live rig" run (live.yml) of master finishes, scripts/live-report.sh reads its `live-verdict`
+# artifact and opens the one issue titled "Nightly rig is red" (label harness), adds to it, or
+# closes it on a green night. Check names and numbers only, never a reason line (tracking_body in
+# scripts/rig-live-lib.sh). The version gate's R-3 and the morning report read that title
+# (scripts/nightly-jobs.txt).
+#
+# Apart from live.yml so the job that starts the app and posts input holds no write permission.
+# Hand-started runs never touch the issue: R-3 reads scheduled runs only, and a hand-started green
+# run must not close a red night's issue. It checks out the default branch (workflow_run always
+# runs master's copy of this file and scripts), never the run's commit, and keeps no credentials;
+# gh uses this job's own token, which may write issues and nothing else. No secret, no provider.
+
+on:
+  workflow_run:
+    workflows: [Live rig]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: live-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Tracking issue
+    if: >-
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # A run that stopped before its verdict left none: live-report.sh reads that as a red night.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: live-verdict
+          path: verdict
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Open, add to or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: bash scripts/live-report.sh verdict

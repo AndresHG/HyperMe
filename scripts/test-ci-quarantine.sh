@@ -88,6 +88,16 @@ refuses "734: a Swift name with a pattern" "not a Swift test's exact name" "swif
 refuses "734: a Swift Testing name" "not a Swift test's exact name" "swift HyperMeBubbleTests Suite/check() @someone #1 2026-12-10"
 refuses "734: a Rust name for a page" "not a page test's exact title" "pages pages.spec.mjs a::b @someone #1 2026-12-10"
 refuses "734: a page file under linux" "not a test program's name" "linux pages.spec.mjs home @someone #1 2026-12-10"
+accepts "spec 671 R-10: a live check" "live live focus_stays @someone #1 2026-12-10"
+refuses "spec 671 R-10: a live check not in the list" "no check 'nosuch'" "live live nosuch @someone #1 2026-12-10"
+refuses "spec 671 R-10: a live entry with another binary" "must be 'live'" "live hyperme-core focus_stays @someone #1 2026-12-10"
+refuses "spec 671 R-10: an expired live entry" "expired on 2026-12-07" "live live focus_stays @someone #1 2026-12-07"
+printf '%s\n' "live live focus_stays @someone #1 2026-12-10" "all hyperme-core a::b @someone #1 2026-12-10" > "$work/list"
+[ "$(run live)" = focus_stays ] || { echo "FAIL: spec 671 R-10: live lists its checks only: $(run live)" >&2; failures=$((failures + 1)); }
+for platform in linux macos; do
+  [ "$(run entries $platform)" = "binary_id(=hyperme-core) & test(=a::b)" ] \
+    || { echo "FAIL: spec 671 R-10: a live entry reached the $platform filters" >&2; failures=$((failures + 1)); }
+done
 cat > "$work/list" <<LIST
 pages pages.spec.mjs home-today-and-hints @someone #1 2026-12-10
 swift HyperMeBubbleTests BubbleTests/testA @someone #1 2026-12-10

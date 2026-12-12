@@ -14,3 +14,13 @@ live::focus_stays
 live::paste_lands
 # AC-30: a dictation into the fixture's secure field records nothing.
 live::secure_field_is_silent
+# AC-31: window captures of the bubble, the pill and the answer card match their approved images
+# in rig/look/.
+live::native_look
+# AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
+# any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
+live::soak
+# Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
+live::idle
+# Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).
+live::budgets
