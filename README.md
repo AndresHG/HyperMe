@@ -7,9 +7,8 @@
 
 ### The open-source voice copilot for your workday
 
-Hold a key and speak: clean text in any app, short answers, your to-dos, your calendar and
-draft replies to your mail. Nothing is created or sent outside the app without a preview. On
-your own keys.
+Hold a key, speak, and get it done: clean text in any app, answers, previewed actions, your day
+and your mail. Light, native, and on your own keys.
 
 [![CI](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml/badge.svg)](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml)
 [![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-7C5CFF)](#licence)
@@ -33,7 +32,7 @@ your own keys.
 
 ## What it is
 
-HyperMe is a small companion at the bottom of your screen for what you say at work. It starts
+HyperMe is one small pill at the bottom of your screen for everything you say at work. It starts
 with dictation: hold a key, speak in English or Spanish, and clean text lands at your cursor in
 any app. Start with "Hyper" and the same key runs a command instead: "Hyper, remind me to call
 the dentist tomorrow at 10", "Hyper, what's on today?", "Hyper, make this shorter", "Hyper,
@@ -64,8 +63,8 @@ the full list is in the [changelog](CHANGELOG.md).
 - 💬 **"Hyper, …" on the same key.** Short answers in a card; voice edits of the text you select;
   tasks with due dates and dependencies, a morning card and nudges; **Chat**, **Commands** and
   **Insights** pages in the Home window.
-- 🎫 **Tickets in GitHub and Linear** by voice, after you sign in to each. The card shows the
-  ticket before anything is created.
+- 🎫 **Tickets in GitHub** by voice, after you sign in. The card shows the ticket before
+  anything is created.
 - 🫧 **Hyper**, a small animated companion you can drag anywhere, with a quick sheet of your day,
   what waits for you, Chat and recent dictations.
 
@@ -75,6 +74,7 @@ the full list is in the [changelog](CHANGELOG.md).
   thread in Gmail; **Draft** writes a reply you read before it is saved as a Gmail draft.
   **HyperMe never sends mail.** Ask Hyper about one thread in Chat for a summary.
 - 📅 **Calendar** in Home, with week and day views, and new events by voice behind a preview card.
+- 🎫 **Tickets in Linear** as in GitHub, after "Sign in with Linear".
 
 **Under it all**
 
@@ -108,8 +108,8 @@ the full list is in the [changelog](CHANGELOG.md).
 
 ## How it measures up
 
-Measured on the owner's Mac (MacBook Pro, M1 Pro) and voice, so one machine and one speaker;
-networks are not recorded. Every number links to its record in [docs/results/](docs/results/); claims we have not
+Measured on the owner's Mac (MacBook Pro, M1 Pro) and voice, so one machine and one speaker. The
+speed record from daily use does not record the network. Every number links to its record in [docs/results/](docs/results/); claims we have not
 earned yet are tracked in the [claims ledger](docs/PITCH.md#claims-ledger).
 
 | | Target | Measured |
