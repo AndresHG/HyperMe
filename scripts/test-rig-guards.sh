@@ -133,8 +133,12 @@ q1_yes() { # <spec>
   awk '/^### The owner.s answers/ { on = 1; next } /^#/ { on = 0 }
        on && /^- \*\*Q-1:\*\*/ && /option A/ { yes = 1 } END { exit !yes }' "$1"
 }
-scheduled() { # <workflow>: a `schedule:` trigger under `on:`
-  awk '/^on:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  schedule:/ { s = 1 } END { exit !s }' "$1"
+scheduled() { # <workflow>: a `schedule` trigger under `on`, in block or flow style, quoted or not
+  awk '
+    /^["'"'"']?on["'"'"']?[[:space:]]*:/ { on = 1; if ($0 ~ /schedule/) s = 1; next }
+    /^[^[:space:]#]/ { on = 0 }
+    on && /^[[:space:]]+["'"'"']?schedule["'"'"']?[[:space:]]*:/ { s = 1 }
+    END { exit !s }' "$1"
 }
 schedule_allowed() { # <workflow> <spec>
   ! scheduled "$1" || q1_yes "$2"
@@ -144,7 +148,13 @@ printf 'on:\n  workflow_dispatch:\njobs:\n  x:\n    schedule: no\n' > "$scratch/
 printf '## 12. Decisions\n### The owner'"'"'s answers, 8 December 2026\n\n- **Q-1:** "Yes, every night", option A.\n' > "$scratch/yes.md"
 printf '## 12. Decisions\n### The owner'"'"'s answers, 8 December 2026\n\n- **Q-1:** "Not yet", option B.\n' > "$scratch/no.md"
 printf '## 12. Decisions\n**Q-1. Should it run?**\n- **A. Yes, every night once it is built**, option A\n### The owner'"'"'s answers\n\n- **Q-2:** option A.\n' > "$scratch/none.md"
-for c in "allowed sched.yml yes.md" "refused sched.yml no.md" "refused sched.yml none.md" "allowed nosched.yml none.md"; do
+# The other ways YAML can write the trigger (review 2 of PR 962).
+printf 'on: [schedule, workflow_dispatch]\njobs: {}\n' > "$scratch/flow.yml"
+printf '"on":\n  schedule:\n    - cron: "0 3 * * *"\njobs: {}\n' > "$scratch/quoted.yml"
+printf 'on:\n    schedule:\n      - cron: "0 3 * * *"\njobs: {}\n' > "$scratch/deep.yml"
+printf "'on': {schedule: [{cron: '0 3 * * *'}]}\njobs: {}\n" > "$scratch/inline.yml"
+for c in "allowed sched.yml yes.md" "refused sched.yml no.md" "refused sched.yml none.md" "allowed nosched.yml none.md" \
+  "refused flow.yml none.md" "refused quoted.yml none.md" "refused deep.yml none.md" "refused inline.yml none.md"; do
   # shellcheck disable=SC2086 # three words
   set -- $c
   if schedule_allowed "$scratch/$2" "$scratch/$3"; then got=allowed; else got=refused; fi

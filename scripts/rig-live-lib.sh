@@ -345,7 +345,10 @@ tracking_action() {
 # AC-32: the tracking issue's words for one report: each check that was not green, by its name
 # and `failed` or `not measured`, and how many were ok. Check names and numbers only: reason
 # lines are never copied, since one may quote a page.
-tracking_body() { # <report> [unreliable checks, one a line]
+tracking_body() { # <report> [unreliable checks, one a line] [broken lists]
+  if [ -n "${3:-}" ] && [ -s "$3" ] && grep -qx "live::quarantine_list" "$3"; then
+    echo "- live::quarantine_list: failed (.config/quarantine.txt fails its check)"
+  fi
   if [ -n "${2:-}" ] && [ -s "$2" ]; then
     sed -n 's/^\([a-z_]*\)$/- live::\1: unreliable (red, then ok on the retry)/p' "$2"
   fi
@@ -417,19 +420,6 @@ look_verdict() {
 # footprint; <cpu>: their processor time over the sample, in percent of one core.
 IDLE_LIVE_KIB=133120
 IDLE_LIVE_CPU=2.00
-# helper_pids <app pid>: reads "pid responsible-pid" lines (scripts/responsible-pid.swift, the app's
-# own line among them) and prints the helpers held responsible with the app: against the app itself
-# (an app opened from the Finder), or against the same process as the app (an app started from a
-# shell, as on the runner, where every process is held against the runner's agent; trials 9, 10).
-helper_pids() {
-  awk -v app="$1" '
-    { r[$1] = $2; order[++n] = $1 }
-    END {
-      own = (app in r) ? r[app] : app
-      for (i = 1; i <= n; i++) { p = order[i]; if (p != app && (r[p] == app || r[p] == own)) print p }
-    }'
-}
-
 # memory_total <app pid>: reads "pid kib" lines and prints the app's memory with its WebKit helpers,
 # in KiB; prints nothing when the app or any helper was not read, or no helper was found (a WebKit
 # app always has one; trial 9 read the app alone, 24 MB), so the soak and idle say not measured.
@@ -437,6 +427,32 @@ memory_total() {
   awk -v app="$1" '
     { if ($2 !~ /^[0-9]+$/) bad = 1; else total += $2; if ($1 == app) seen = 1; else helpers++ }
     END { if (!bad && seen && helpers > 0) print total }'
+}
+
+# needs_retry <checks> <report> <quarantined>: status 0 when a check the retry runs again is red
+# (not ok, not measured or not reported once), leaving out the quarantined checks and the three the
+# retry leaves out: a red soak gains nothing from a second try (review 2 of PR 962).
+needs_retry() {
+  local tap=$2 failures=0
+  ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT" > /dev/null 2>&1
+}
+
+# judged_quarantine <no soak: true|false> <quarantined>: the checks a verdict leaves out. A hand
+# start without the soak leaves out the three it never ran; a night (no soak false) never does.
+judged_quarantine() {
+  echo "$2"
+  if [ "$1" = true ]; then echo "$RETRY_LEAVES_OUT" | tr ' ' '\n'; fi
+}
+
+# crash_files <work> <system reports folder> <mark>: the crash files of the job: the app's own
+# (each run's logs/crashes) and the system's reports since <mark> of a HyperMe process or of a
+# WebKit helper (only the app uses WebKit on the runner; a helper that crashes and starts again
+# would read as less memory).
+crash_files() {
+  {
+    find "$1" -path '*/logs/crashes/*' -type f 2> /dev/null
+    find "$2" -newer "$3" \( -iname 'hyperme*' -o -iname 'com.apple.WebKit.*' \) 2> /dev/null
+  } | grep -c . || true
 }
 
 # The checks the retry leaves out (design 9), each reported as not measured, never ok: a red soak
@@ -491,17 +507,28 @@ budgets_verdict() {
 # when it was `ok` there, else from the retry when the retry reported it, else the first's. Reason
 # lines are left out (the evidence keeps both reports). `# exit N` last, from the merged lines.
 merge_reports() { # <checks> <first> <retry>
-  local t line bad=0
+  local t line first retry n bad=0
   echo "# live"
   for t in $(live_names "$1"); do
-    line=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" | head -1)
-    case "$line" in
-      "ok $t") ;;
-      *)
-        line=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$3" | head -1 || true)
-        [ -n "$line" ] || line=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" | head -1)
-        ;;
-    esac
+    first=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" || true)
+    n=$(printf '%s' "$first" | grep -c . || true)
+    retry=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$3" | head -1 || true)
+    if [ "$n" -eq 1 ] && [ "$first" = "ok $t" ]; then
+      line=$first
+    elif [ "$n" -le 1 ] && [[ " $RETRY_LEAVES_OUT " == *" $t "* ]]; then
+      # The retry leaves it out: the first try's line, red or not measured, stands (review 2 of PR 962).
+      line=$first
+    elif [ "$retry" = "ok $t" ]; then
+      line=$retry
+    elif [ "$n" -gt 1 ]; then
+      # Reported more than once at the first try, and not ok on the retry (review 1 of PR 962).
+      line="not ok $t"
+    elif [ -n "$first" ] && [[ "$first" == "not ok $t" ]]; then
+      # A red first try stays red: a retry's skip does not turn a failure into "not measured".
+      line=$first
+    else
+      line=${retry:-$first}
+    fi
     [ -n "$line" ] || continue
     echo "$line"
     case "$line" in "ok $t") ;; *) bad=1 ;; esac

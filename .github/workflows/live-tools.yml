@@ -58,4 +58,4 @@ jobs:
           out=$(sh scripts/test-rig-guards.sh 2>&1 || true)
           echo "$out" | grep 'AC-33'
           grep -q '^ok AC-33: the live workflow has a schedule only' <<< "$out"
-          ! grep -q '^not ok AC-33' <<< "$out"
+          if grep -q '^not ok AC-33' <<< "$out"; then exit 1; fi

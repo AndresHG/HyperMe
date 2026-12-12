@@ -40,6 +40,25 @@ open=$("$gh" issue list --state open --label harness --limit 100 --json number,t
 }
 action=$(tracking_action "$word" "$open") || exit 1
 
+# R-10: a check unreliable on a second night within seven days is due for the quarantine. Its
+# earlier night may be on this issue or on one closed since, so every issue with the title is read.
+flaky=$(sed -n 's/^- live::\([a-z_]*\): unreliable (red, then ok on the retry)$/\1/p' <<< "$body")
+if [ -n "$flaky" ]; then
+  now=${LIVE_REPORT_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+  earlier=$("$gh" issue list --state all --label harness --limit 30 --json number,title,createdAt,body,comments \
+    | jq -r --arg t "$title" --arg now "$now" '
+        ($now | fromdateiso8601) as $n
+        | [.[] | select(.title == $t)
+           | ({createdAt, body}), (.comments[]? | {createdAt, body})]
+        | .[] | select(($n - (.createdAt | fromdateiso8601)) <= 7 * 86400) | .body') || earlier=""
+  while read -r c; do
+    [ -n "$c" ] || continue
+    if grep -qxF -- "- live::$c: unreliable (red, then ok on the retry)" <<< "$earlier"; then
+      body=$(printf '%s\n- live::%s: unreliable twice in 7 days: quarantine due (spec 671 R-10)' "$body" "$c")
+    fi
+  done <<< "$flaky"
+fi
+
 case "$word" in
   red) head="A red night." ;;
   unreliable) head="Green, but only on the retry: these checks are unreliable (spec 671 R-10)." ;;

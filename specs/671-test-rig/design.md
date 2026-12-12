@@ -847,7 +847,11 @@ Where the build differs from the plan above, and why:
   alone). The first try runs the three runs of the app below; when it is red, a second try runs
   runs 1 and 2 only (`--no-soak`), and the night is judged on the two merged
   (`merge_reports`). The design's "one retry of the whole job" became a retry without the soak:
-  the whole job is about 45 minutes, and the soak's result does not change on a second look.
+  the whole job is about 45 minutes, and the soak's result does not change on a second look. So
+  only a red check the retry runs again starts it (`needs_retry`), and the soak, idle and budgets
+  keep the first try's line, red or not measured, in the issue, the summary and the ledger. A hand
+  start without the soak is judged without those three (`judged_quarantine`); a night never is.
+  A broken quarantine list is named in the issue (`live::quarantine_list: failed`).
 - **Run 3, the soak (AC-8b-1).** 30 scripted dictations a minute apart into the fixture, in one
   rig build. The app's physical footprint with its WebKit helpers (`scripts/sample-lib.sh`, as
   `budget-nightly.sh` samples it) after the 5th and after the 30th; the crash files of the job
@@ -899,8 +903,12 @@ Where the build differs from the plan above, and why:
 is relied on: two hand-started runs of this pull request's head, both green or green only on the
 retry, with any unreliable check named (the evidence is in the pull request). After the merge,
 each night: a check red at the first try and ok on the retry is unreliable, which keeps the run
-green and puts it in the tracking issue; twice in seven days, a person moves it to the quarantine
-with an owner and a date; a check red twice in one night is a red night.
+green and puts it in the tracking issue; on its second unreliable night within seven days (read
+from every issue with the title, open or closed, `scripts/live-report.sh`) the issue says
+"quarantine due (spec 671 R-10)", and a person moves it to the quarantine with an owner and a
+date; a check red twice in one night is a red night. Memory is read in bytes (`footprint -f bytes`,
+not the whole MB it rounds to), and a crash report of a WebKit helper since the job began counts
+as a crash, since a helper that starts again reads as less memory.
 
 **The fixed waits**, each a floor on something the script cannot observe, every other wait is a
 poll with a deadline (`until_n`):

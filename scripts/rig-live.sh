@@ -75,6 +75,10 @@ mkdir -p "$work/look" "$work/run3"
 swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
   || say "#   scripts/rig-windows.swift did not compile; the window list and captures are not taken"
 rw() { "$work/rig-windows" "$@"; }
+# The responsible-process tool, compiled once likewise (scripts/sample-lib.sh reads it).
+swiftc -O "$root/scripts/responsible-pid.swift" -o "$work/responsible-pid" 2> "$work/responsible-pid-build.txt" \
+  || say "#   scripts/responsible-pid.swift did not compile; the app's helpers are not found"
+export HM_RESPONSIBLE_PID="$work/responsible-pid"
 look_results="$work/look/results.txt"
 : > "$look_results"
 checks="$root/rig/live-checks.txt"
@@ -146,28 +150,19 @@ windows_now() { rw list > "$work/look/windows-$1.tsv" 2> /dev/null; }
 # The app's physical footprint with its WebKit helpers, in KiB; empty when the app's own cannot be
 # read (scripts/sample-lib.sh). app_pids: the app and the helpers macOS holds it responsible for.
 app_pids() {
-  local helpers
-  helpers=$(hm_webkit_pids | tr '\n' ' ')
   echo "$pid"
-  # shellcheck disable=SC2086 # one argument per pid
-  [ -z "$helpers" ] || swift "$root/scripts/responsible-pid.swift" "$pid" $helpers 2> /dev/null | helper_pids "$pid" || true
+  hm_responsible_pids "$pid" || true
 }
 # app_kib <moment>: also keeps each reading in run3/memory.txt, with the evidence.
 app_kib() {
   local p readings=""
-  for p in $(app_pids); do readings="$readings$p $(hm_footprint_kib "$p")
+  for p in $(app_pids); do readings="$readings$p $(hm_footprint_exact_kib "$p")
 "; done
   printf '# %s\n%s' "$1" "$readings" >> "$work/run3/memory.txt"
   printf '%s' "$readings" | memory_total "$pid"
 }
-# The crash files of the job: the app's own (logs/crashes of each run) and the system's reports
-# of a HyperMe process since the job started.
-crash_count() {
-  {
-    find "$work" -path '*/logs/crashes/*' -type f 2> /dev/null
-    find "$HOME/Library/Logs/DiagnosticReports" -newer "$crash_mark" -iname 'hyperme*' 2> /dev/null
-  } | grep -c . || true
-}
+# The crash files of the job (scripts/rig-live-lib.sh, crash_files).
+crash_count() { crash_files "$work" "$HOME/Library/Logs/DiagnosticReports" "$crash_mark"; }
 
 finish() {
   stop
@@ -478,11 +473,13 @@ $soak_keys"; then
     traced_soak=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
     # Idle: half a minute to settle, then a minute's processor time and the footprint.
     sleep "$IDLE_SETTLE_S"
-    # shellcheck disable=SC2046 # one argument per pid
-    cpu_before=$(hm_cpu_seconds $(app_pids))
+    # The processes found before the window opens, so finding them is not inside it.
+    idle_pids=$(app_pids | tr '\n' ' ')
+    # shellcheck disable=SC2086 # one argument per pid
+    cpu_before=$(hm_cpu_seconds $idle_pids)
     sleep "$IDLE_SAMPLE_S"
-    # shellcheck disable=SC2046
-    cpu_after=$(hm_cpu_seconds $(app_pids))
+    # shellcheck disable=SC2086
+    cpu_after=$(hm_cpu_seconds $idle_pids)
     idle_cpu=$(awk -v a="$cpu_before" -v b="$cpu_after" -v s="$IDLE_SAMPLE_S" 'BEGIN { if (a == "" || b == "") exit; d = b - a; if (d < 0) d = 0; printf "%.2f", d * 100 / s }')
     idle_kib=$(app_kib idle)
     stop

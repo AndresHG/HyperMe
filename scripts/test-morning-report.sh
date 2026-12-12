@@ -78,7 +78,6 @@ has "AC-3 the report prints each nightly job's newest run and its age" "app-star
 has "AC-3 a nightly older than 36 hours reads late" "live.yml: success, 40 h ago, late"
 has "AC-3 a red nightly with its tracking issue open reads reported, with the issue" "connectors.yml: failure, 3 h ago, reported, .*tracking issue #77"
 has "AC-3 the report prints the budget nightly's check" "Budget nightly on his Mac: green \\(green\\)"
-
 has "AC-3 the report lists every open tracking issue, and only those" "Open tracking issues: #77 Nightly connectors are red$"
 has "AC-3 the report ends with R-3's word" "^R-3 late "
 if [ "$code" = 0 ]; then ok "AC-3 late is not red: exit 0"; else not_ok "AC-3 late is not red: exit 0, got $code"; fi
