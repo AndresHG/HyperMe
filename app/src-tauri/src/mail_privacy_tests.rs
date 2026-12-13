@@ -339,14 +339,14 @@ impl Drop for TempDir {
 
 /// The Draft write's world: the providers' fake MCP server behind a `gmail` server with a test
 /// token, the Google connector and an account with drafts on.
-struct GmailWrite {
-    mcp: hyperme_standin::FakeMcp,
-    server: hyperme_providers::mcp::RemoteServer,
-    registry: hyperme_core::registry::Registry,
-    account: hyperme_core::connector_settings::AccountEntry,
+pub(crate) struct GmailWrite {
+    pub(crate) mcp: hyperme_standin::FakeMcp,
+    pub(crate) server: hyperme_providers::mcp::RemoteServer,
+    pub(crate) registry: hyperme_core::registry::Registry,
+    pub(crate) account: hyperme_core::connector_settings::AccountEntry,
 }
 
-async fn gmail_server() -> GmailWrite {
+pub(crate) async fn gmail_server() -> GmailWrite {
     use hyperme_core::secrets::{MemorySecretStore, SecretStore};
     let mcp = hyperme_standin::FakeMcp::start_stateless(Arc::new(|_| true)).await;
     let store: Arc<dyn SecretStore + Send + Sync> = Arc::new(MemorySecretStore::default());

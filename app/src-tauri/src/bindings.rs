@@ -142,6 +142,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::connectors::connectors_disconnect,
         crate::connectors::connectors_review,
         crate::approvals::connectors_answer,
+        crate::approvals::connectors_approval_waiting,
         crate::connectors::connectors_open_url,
         crate::calendar::calendar_range,
         crate::calendar::calendar_view_get,

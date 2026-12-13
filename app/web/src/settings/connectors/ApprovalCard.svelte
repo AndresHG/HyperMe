@@ -74,17 +74,23 @@
     }
   }
 
+  async function show(view: ApprovalCard) {
+    if (card?.id === view.id) return;
+    if (s.section !== 'connectors') s.go('connectors');
+    card = view;
+    shownAt = Date.now();
+    await tick();
+    node?.scrollIntoView({ block: 'nearest' });
+  }
+
   onMount(() => {
-    const offs = [
-      on('connector-approval', async (view) => {
-        if (s.section !== 'connectors') s.go('connectors');
-        card = view;
-        shownAt = Date.now();
-        await tick();
-        node?.scrollIntoView({ block: 'nearest' });
-      }),
-      on('connector-approval-closed', (id) => close(id)),
-    ];
+    const offs = [on('connector-approval', show), on('connector-approval-closed', (id) => close(id))];
+    // Issue 978: the sheet says it is open before this page has loaded, so a card asked for in
+    // between reached no listener. Once listening, ask Rust for the card still waiting.
+    Promise.all(offs)
+      .then(() => commands.connectorsApprovalWaiting())
+      .then((view) => view && show(view))
+      .catch(s.fail);
     return () => offs.forEach((p) => p.then((off) => off()));
   });
 </script>
