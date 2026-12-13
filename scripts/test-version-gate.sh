@@ -1117,7 +1117,8 @@ for path in crates/hyperme-providers/src/speechmatics.rs Cargo.lock Cargo.toml a
   scripts/bundle-macos.sh scripts/release-macos.sh scripts/signing.sh scripts/ci-quarantine.sh \
   docs/config-rollback.md docs/made-up/include.rs .cargo/config.toml rust-toolchain.toml deny.toml \
   scripts/version-gate.sh scripts/release-may-differ.txt scripts/ci-docs-only.sh scripts/hands-on.sh \
-  scripts/candidate-record.sh scripts/rig-ledger.sh scripts/nightly-jobs.txt scripts/provider-files.txt; do
+  scripts/candidate-record.sh scripts/rig-ledger.sh scripts/nightly-jobs.txt scripts/provider-files.txt \
+  CHANGELOG.md; do
   fresh
   release_head "$path"
   run_gate --release-head "$H"

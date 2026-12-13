@@ -258,7 +258,7 @@ day too. Either one failing stops the release before anything is uploaded.
    candidate and may differ from it only in what does not ship. That is documentation as
    `scripts/ci-docs-only.sh` reads it (never a document the build reads, never Rust), and the
    test-system paths `scripts/release-may-differ.txt` lists. Never `app/`, `crates/`, `Cargo.toml`,
-   `Cargo.lock` or any other root file but Markdown, `.cargo/`, `.config/`, the scripts that build,
+   `Cargo.lock` or any other root file but Markdown, `CHANGELOG.md` (a test reads it), `.cargo/`, `.config/`, the scripts that build,
    sign, check or publish the release, or the gate's own files and inputs (`version-gate.sh`, that
    list, `ci-docs-only.sh`, `candidate-record.sh`, `hands-on.sh`, `rig-ledger.sh`,
    `nightly-jobs.txt`, `provider-files.txt`), whatever that list says. The gate runs from the

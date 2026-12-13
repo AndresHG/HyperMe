@@ -789,7 +789,10 @@ SHIPS = ["app/*", "crates/*", ".cargo/*", ".config/*", "*.rs",
          "scripts/signing.sh", "scripts/create-signing-identity.sh", "scripts/ci-quarantine.sh",
          "scripts/version-gate.sh", "scripts/release-may-differ.txt", "scripts/ci-docs-only.sh",
          "scripts/candidate-record.sh", "scripts/hands-on.sh", "scripts/rig-ledger.sh",
-         "scripts/nightly-jobs.txt", "scripts/provider-files.txt"]
+         "scripts/nightly-jobs.txt", "scripts/provider-files.txt",
+         # Read by a test (crates/hyperme-platform/tests/upgrade_fixtures.rs: a dated version is a
+         # released one); 0.3.1's records dated it and turned master's tests red (PR 989).
+         "CHANGELOG.md"]
 
 
 def ships(path):
