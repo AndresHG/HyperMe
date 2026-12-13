@@ -1,6 +1,6 @@
 # A stand-in mail and calendar connector for the test rig
 
-**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 and 2 in review.
+**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 and 2 merged (#986, #988); slice 3 in review.
 **Issue:** [#975](https://github.com/AndresHG/hyperme/issues/975), for #953. **Size:** L. It adds a
 module to the rig build, it changes what the rig build's connector layer talks to, and it needs
 more than one pull request.
@@ -248,9 +248,9 @@ nightly, hosted Mac). Section 8 gives the Mac minutes.
 - AC-12. A scenario with `[google]` writes one account per entry into the first `config.toml`, with
   the named features; the loaded registry's Google preset equals the shipped one except for its five
   addresses, which are the stand-in's (R-11, R-12). Mac Rust.
-  [check: rig::tests::the_google_preset_is_moved_and_nothing_else]
+  [check: rig::google::tests::the_google_preset_is_moved_and_nothing_else]
 - AC-13. Under that scenario the keychain holds the invented client and tokens and the real-Keychain
-  count stays 0 (R-13, spec 671 AC-26). Mac Rust. [check: rig::tests::a_google_scenario_is_sealed]
+  count stays 0 (R-13, spec 671 AC-26). Mac Rust. [check: rig::google::tests::a_google_scenario_is_sealed]
 - AC-14. The rig browser fetches the stand-in's sign-in page and the app's redirect, and refuses
   `https://accounts.google.com/...` and any address that is not one of those two (R-14). Mac Rust.
   [check: rig::tests::the_rig_browser_goes_nowhere_else]
@@ -258,18 +258,18 @@ nightly, hosted Mac). Section 8 gives the Mac minutes.
   record file, refills the in-memory keychain, and keeps the config's accounts and `granted_scopes`;
   a stand-in that cannot bind refuses the scenario with exit 2, and the registry is never built with
   Google's real addresses under a scenario (R-11, R-15). Mac Rust.
-  [check: rig::tests::a_restart_starts_the_google_stand_in_afresh, rig::tests::no_stand_in_no_run]
+  [check: rig::google::tests::a_restart_starts_the_google_stand_in_afresh, rig::google::tests::no_stand_in_no_run]
 - AC-15a. No app code outside the one registry function calls `connector_settings::registry` or
   `Registry::load`: a source test lists the call sites, as `main.rs`' own source tests do (R-12).
-  Mac Rust. [check: rig::tests::one_registry_builder]
+  Mac Rust. [check: rig::google::tests::one_registry_builder]
 - AC-16. A rig build without a scenario, or with one off a hosted runner, starts no stand-in (R-17).
   Mac Rust. [check: rig::tests::a_scenario_needs_a_hosted_runner]
 - AC-16a. Under a scenario, Linear's and GitHub's sign-ins go to the rig browser and fail with its
   refusal; none calls `SystemBrowser` (R-14). Without a scenario there is no `/rig/marks` (R-16,
   R-17). Mac Rust. [check: rig::tests::no_real_browser_under_a_scenario, rig::tests::marks_need_a_scenario]
 - AC-17. A release build holds no stand-in, no rig browser and no rmcp server code: the release
-  tree check (with `-e features -i rmcp`) fails on the stand-in's crate and on rmcp's `server`
-  feature, and the symbol check fails on their symbols (R-18). Mac Rust and the release rehearsal.
+  tree check (with `-e normal,features -i rmcp`: the stand-in is a dev-dependency, which turns rmcp's
+  server on in test builds only) fails on the stand-in's crate and on rmcp's `server` feature, and the symbol check fails on their symbols (R-18). Mac Rust and the release rehearsal.
   [check: release_build::no_rig_in_a_release, scripts/test-release-symbols.sh]
 
 ### Steps run end to end (E2E, hosted Mac)

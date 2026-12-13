@@ -10,7 +10,19 @@
 # behind their guards, run it against an app (the live job uses its helpers and `tally`).
 
 # The tests, in the order they run; each is a function of this name that prints its one line.
-tests="a_dictation_reaches_history home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat restart_quits_a_test_copy"
+# The Google ones (spec 975, slice 3) run against the stand-in Google connector the scenario's
+# `[google]` starts; the_google_stand_in_saw_nothing_forbidden ends the packet capture, so it
+# comes after every test that reaches the stand-in. Restart is last, since it ends the app.
+tests="a_dictation_reaches_history home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
+tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line the_google_stand_in_saw_nothing_forbidden"
+tests="$tests restart_quits_a_test_copy"
+# The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
+# updating (pill.rs, MAIL_OFF).
+account="google:rig"
+mail_off="Mail is not updating: check its tools in Settings"
+# A day question (the config's [commands.day]), typed after the name.
+day_question="Hyper, what is on today?"
 # A wait's step in seconds; the self-test sets 0.
 tick=${RIG_E2E_TICK:-0.5}
 failures=0
@@ -250,6 +262,197 @@ restart_quits_a_test_copy() {
     not_ok "restart_quits_a_test_copy" "it quit, then started again: pids $again"
     # shellcheck disable=SC2086 # one word per pid
     kill $again 2> /dev/null
+  fi
+}
+
+# --- Spec 975: the stand-in Google connector ---------------------------------------------------
+
+# The stand-in's record (rig/google.rs, RECORD): one JSON line per request, a `start` line at
+# each start after the first.
+record() { cat "${data_dir:-$work/data}/google-calls.jsonl" 2> /dev/null; }
+record_count() { record | grep -c .; }
+# calls_since <n> <tool>: how many calls of <tool> the record holds after its first <n> lines.
+calls_since() {
+  record | tail -n +"$(($1 + 1))" | jq -c --arg t "$2" 'select(.rpc == "tools/call" and .tool == $t)' 2> /dev/null | grep -c .
+}
+# A forbidden tool or a token the stand-in does not know was asked for (R-4, R-5).
+forbidden_lines() { record | jq -c 'select(.forbidden == true)' 2> /dev/null; }
+# review <server>: Review on the rig account's <server>, as the account page's button does
+# (`connectors_review`); runs its pulls now. Prints the command's answer.
+review() {
+  invoke "review_$1" connectors_review "{\"account\":\"$account\",\"server\":\"$1\"}"
+  answer "review_$1"
+}
+tool_select() { [ "$(js home "return !!document.querySelector('select[aria-label=\"$1\"]')")" = true ]; }
+tool_is() { [ "$(js home "return (document.querySelector('select[aria-label=\"$1\"]') || {}).value || null")" = "\"$2\"" ]; }
+# open_account: Settings → Connectors → the rig account, its Tools shown.
+open_account() {
+  open_home home
+  js home "window.openSettings('connectors/$account'); return true" > /dev/null
+  until_n 10 tool_select search_threads
+}
+# set_tool <tool> <read|ask|off>: through the tool's own <select>, as a person's change does.
+set_tool() {
+  js home "const s = document.querySelector('select[aria-label=\"$1\"]'); s.value = '$2';
+    s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
+  until_n 10 tool_is "$1" "$2"
+}
+line_gone() { ! page_has home "$1"; }
+
+# switched <test> <tool> <access> <line> [while]: sets <tool> to <access> on the account page;
+# the page must show <line> and "Set it to Read under Tools."; then runs <while>, a check of its
+# own, which prints why it failed; then sets the tool back to Read, and the line must go. Every
+# test also asserts the record holds no forbidden line.
+switched() {
+  local t=$1 tool=$2 access=$3 line=$4 check=${5:-} why=""
+  if ! open_account; then
+    not_ok "$t" "the account page showed no Tools: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
+    gone_home
+    return
+  fi
+  if ! set_tool "$tool" "$access"; then
+    why="the select of $tool did not take $access"
+  elif ! until_n 10 page_has home "$line"; then
+    why="no \"$line\" with $tool set to $access: $(js home 'return document.body.innerText.slice(0, 400)')"
+  elif ! page_has home "Set it to Read under Tools."; then
+    why="no \"Set it to Read under Tools.\" under the line"
+  elif [ -n "$check" ]; then
+    why=$("$check")
+  fi
+  # Back to Read whatever happened, so the next test starts from the shipped switches.
+  if ! set_tool "$tool" read; then
+    [ -n "$why" ] || why="the select of $tool did not go back to read"
+  elif [ -z "$why" ] && ! until_n 10 line_gone "$line"; then
+    why="\"$line\" still shows with $tool back to Read"
+  fi
+  if [ -z "$why" ] && [ -n "$(forbidden_lines)" ]; then
+    why="the stand-in recorded a forbidden call: $(forbidden_lines | head -1)"
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+  gone_home
+}
+
+# reviewed <off server> <on server> <off tool> <on tool>: Review on both servers; the record must
+# show the review's <on tool> (so the reviews ran) and no <off tool>.
+reviewed() {
+  local mark on off after
+  mark=$(record_count)
+  review "$1" > /dev/null
+  review "$2" > /dev/null
+  on=$(calls_since "$mark" "$4")
+  off=$(calls_since "$mark" "$3")
+  if [ "$on" -lt 1 ]; then
+    after=$(record | tail -n "+$((mark + 1))" | jq -c '[.path, .tool]' 2> /dev/null | tr '\n' ' ')
+    echo "the reviews made no $4 call, so they did not run (record since: $after)"
+  elif [ "$off" -ne 0 ]; then
+    echo "the reviews called $3 $off times while it was not Read"
+  fi
+}
+mail_reviewed_without_search() { reviewed mail calendar search_threads list_events; }
+calendar_reviewed_without_events() { reviewed calendar mail list_events search_threads; }
+
+# AC-18, M-2: search_threads Off.
+mail_tool_off_shows_its_line() {
+  switched mail_tool_off_shows_its_line search_threads off \
+    "Mail is not updating: search_threads is Off." mail_reviewed_without_search
+}
+
+# AC-19, M-3 (#953): with search_threads Off, the day answer says mail is not updating.
+day_says_mail_off() {
+  local asked
+  invoke day sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
+  asked=$(answer day)
+  if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
+    echo "the box answered: $asked, not the day card"
+  elif ! until_n 10 page_has pill "$mail_off"; then
+    echo "the day card does not say \"$mail_off\": $(js pill 'return document.body.innerText.slice(0, 400)')"
+  fi
+}
+the_day_answer_says_mail_is_not_updating() {
+  switched the_day_answer_says_mail_is_not_updating search_threads off \
+    "Mail is not updating: search_threads is Off." day_says_mail_off
+}
+
+# AC-20, M-4: search_threads set to Ask before.
+mail_tool_ask_before_shows_its_line() {
+  switched mail_tool_ask_before_shows_its_line search_threads ask \
+    "Mail is not updating: search_threads is set to Ask before."
+}
+
+# AC-21, M-5: get_thread Off.
+thread_read_off_shows_its_line() {
+  switched thread_read_off_shows_its_line get_thread off \
+    "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."
+}
+
+# AC-22, M-6: list_events Off.
+calendar_tool_off_shows_its_line() {
+  switched calendar_tool_off_shows_its_line list_events off \
+    "Calendar is not updating: list_events is Off." calendar_reviewed_without_events
+}
+
+# AC-32: the packet capture, as scripts/rig-app-start.sh runs it: every interface, with the
+# process of each packet. tcpdump writes its own pid first, since sudo does not pass on a signal
+# from this script's process group. Started by scripts/rig-e2e.sh before the app.
+capture_pid=""
+capture_job=""
+capture_start() {
+  # shellcheck disable=SC2024,SC2016
+  sudo -n sh -c 'echo $$ > "$1"; exec tcpdump -i pktap,all -k -n -l -U' capture "$work/tcpdump.pid" \
+    > "$work/packets.txt" 2> "$work/tcpdump.err" &
+  capture_job=$!
+  sleep 3
+  capture_pid=$(cat "$work/tcpdump.pid" 2> /dev/null || true)
+  if [ -z "$capture_pid" ] || ! kill -0 "$capture_job" 2> /dev/null; then
+    capture_pid=""
+    say "#   tcpdump did not start: $(tr '\n' ' ' < "$work/tcpdump.err" 2> /dev/null)"
+  fi
+}
+capture_stop() {
+  [ -n "$capture_pid" ] || return 0
+  sudo -n kill -INT "$capture_pid" 2> /dev/null || true
+  for _ in $(seq 1 100); do
+    kill -0 "$capture_job" 2> /dev/null || break
+    sleep 0.1
+  done
+  kill -0 "$capture_job" 2> /dev/null && sudo -n kill -KILL "$capture_pid" 2> /dev/null
+  capture_pid=""
+}
+# A packet line names its interface first, then its process and the one it acts for: "(en0,
+# proc curl:15922, eproc ...". The app talks to its own stand-ins and the driver on loopback, so
+# lo0's lines are not counted; anything else of the app's, by pid or by name, is.
+off_loopback() { grep -v '^[^(]*(lo0,' "$work/packets.txt" 2> /dev/null; }
+app_packets() { off_loopback | grep -E "proc [^,:]*:$1[,:)]|proc hyperme:"; }
+# The capture saw this script's own request to the internet, so an empty one cannot pass.
+capture_saw_curl() { off_loopback | grep -q 'proc curl:'; }
+
+# AC-32: no sign of a real account. The record holds calls and no forbidden line; the real
+# Keychain was not called; and the capture, which saw this script's own request to the internet,
+# saw no packet of the app beyond loopback. Ends the capture.
+the_google_stand_in_saw_nothing_forbidden() {
+  local port calls app_pid=$pid
+  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "$work/data/config.toml" 2> /dev/null)
+  calls=$(curl -s --max-time 5 "http://127.0.0.1:${port:-1}/rig/keychain-calls" || echo none)
+  if [ -n "$capture_pid" ]; then
+    curl -s -o /dev/null --max-time 10 https://github.com || true
+    sleep 2
+    capture_stop
+    capture_ran=yes
+  fi
+  if [ "$(record | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)" -lt 1 ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "the stand-in's record holds no tool call, so it cannot vouch for anything"
+  elif [ -n "$(forbidden_lines)" ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "a forbidden line in the record: $(forbidden_lines | head -1)"
+  elif [ "$calls" != 0 ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "the real Keychain was called (the rig counted: $calls)"
+  elif [ "${capture_ran:-}" != yes ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "no packet capture ran"
+  elif ! capture_saw_curl; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "the capture did not see this script's own request: it cannot vouch for the app's"
+  elif [ -n "$(app_packets "$app_pid")" ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "$(app_packets "$app_pid" | grep -c .) packets of the app beyond loopback, first: $(app_packets "$app_pid" | head -1)"
+  else
+    ok the_google_stand_in_saw_nothing_forbidden
   fi
 }
 

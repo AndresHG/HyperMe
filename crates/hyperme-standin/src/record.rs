@@ -44,6 +44,17 @@ impl Marks {
     }
 }
 
+/// Appends the line that marks a start to a record file a stand-in wrote before: a rig app
+/// started again within one run (R-15).
+pub(crate) fn start_line(file: &std::path::Path) -> std::io::Result<()> {
+    let at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default();
+    let mut f = std::fs::OpenOptions::new().append(true).open(file)?;
+    writeln!(f, "{}", json!({"at_ms": at_ms, "start": true}))
+}
+
 #[derive(Clone)]
 pub(crate) struct Record {
     lines: Arc<Mutex<Vec<Value>>>,

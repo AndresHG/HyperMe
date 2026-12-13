@@ -6,6 +6,7 @@
 //! server does not send. The tools in [`UNSHAPED`] have no committed shape: they answer in the
 //! shape the Google preset's comments quote, or an empty object where it quotes none.
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 /// The tools whose answers have a committed live shape, each with its file name.
@@ -68,14 +69,16 @@ pub(crate) fn tools_at(path: &str) -> Vec<&'static str> {
 
 /// One account's mail and calendar, as the run starts; the run's drafts and events are added to
 /// it (R-3).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Seed {
     pub threads: Vec<Thread>,
     pub drafts: Vec<Draft>,
     pub events: Vec<Event>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Thread {
     pub id: String,
     /// Oldest first.
@@ -85,7 +88,8 @@ pub struct Thread {
 }
 
 /// A message; a field left `None` is left out of every answer.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Message {
     pub id: Option<String>,
     pub subject: Option<String>,
@@ -98,7 +102,8 @@ pub struct Message {
     pub labels: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Draft {
     pub id: String,
     pub message_id: String,
@@ -109,7 +114,8 @@ pub struct Draft {
     pub body: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Event {
     pub id: String,
     pub summary: String,

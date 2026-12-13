@@ -347,13 +347,37 @@ impl StandIn {
     /// that account's seed, and the preset's forbidden tools refused and marked (R-4). The
     /// record is also appended to `record_file` as it grows, when one is given (R-6).
     pub async fn google(accounts: Vec<Account>, record_file: Option<PathBuf>) -> Self {
+        Self::try_google(accounts, record_file)
+            .await
+            .expect("loopback ports for the stand-in")
+    }
+
+    /// As [`StandIn::google`], with a port that cannot be bound as an error, so a rig scenario
+    /// is refused rather than run with Google's real addresses (R-11). A record file that
+    /// already exists is a restart within one run (R-15): a `start` line is appended to it first.
+    /// Each account's [`StandIn::refresh_token`] refreshes to its token at the OAuth end points,
+    /// so an account the scenario starts signed in works as one the app signed in (R-13).
+    pub async fn try_google(
+        accounts: Vec<Account>,
+        record_file: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
         let preset = hyperme_core::registry::Registry::load(None, &[])
             .expect("the built-in presets load")
             .get("google")
             .expect("the Google preset is built in")
             .clone();
+        match &record_file {
+            Some(file) if file.exists() => record::start_line(file)?,
+            // Made at the first start, so a restart finds it and marks itself.
+            Some(file) => drop(std::fs::File::create(file)?),
+            None => {}
+        }
         let tokens: Vec<String> = accounts.iter().map(|a| a.token.clone()).collect();
         let accept: Accept = Arc::new(move |token| tokens.iter().any(|t| t == token));
+        let fixed: Vec<(String, String)> = accounts
+            .iter()
+            .map(|a| (Self::refresh_token(&a.label), a.token.clone()))
+            .collect();
         let seen = Seen {
             google: Some(Google {
                 accounts,
@@ -363,11 +387,21 @@ impl StandIn {
             ..Seen::default()
         };
         let record = Record::new(record_file);
-        let oauth = oauth::FakeOAuth::start_with(Some(record.clone())).await;
-        StandIn {
-            oauth: Some(oauth),
-            ..Self::serve(accept, Mode::Stateless, seen, record).await
+        let oauth = oauth::FakeOAuth::try_start_with(Some(record.clone())).await?;
+        for (refresh, access) in &fixed {
+            oauth.fix_refresh(refresh, access);
         }
+        Ok(StandIn {
+            oauth: Some(oauth),
+            ..Self::try_serve(accept, Mode::Stateless, seen, record).await?
+        })
+    }
+
+    /// Google mode: the refresh token of the account `label`, which a rig scenario puts in the
+    /// in-memory keychain for an account it starts signed in (R-13). Invented, and the same for
+    /// every run.
+    pub fn refresh_token(label: &str) -> String {
+        format!("standin-refresh-{label}")
     }
 
     async fn start_with_mode(accept: Accept, mode: Mode) -> Self {
@@ -375,9 +409,20 @@ impl StandIn {
     }
 
     async fn serve(accept: Accept, mode: Mode, seen: Seen, record: Record) -> Self {
+        Self::try_serve(accept, mode, seen, record)
+            .await
+            .expect("a loopback port for the stand-in")
+    }
+
+    async fn try_serve(
+        accept: Accept,
+        mode: Mode,
+        seen: Seen,
+        record: Record,
+    ) -> std::io::Result<Self> {
         // R-7: loopback only, on a port the system picks.
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
         let url = format!("{base}/mcp");
         let seen = Arc::new(Mutex::new(seen));
         let tools = Tools { seen: seen.clone() };
@@ -411,13 +456,13 @@ impl StandIn {
                 });
             }
         });
-        StandIn {
+        Ok(StandIn {
             base,
             url,
             seen,
             record,
             oauth: None,
-        }
+        })
     }
 
     pub fn url(&self) -> &str {
