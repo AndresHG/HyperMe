@@ -700,7 +700,10 @@ folder the same way before the next one ships (`every_release_has_a_fixture` rea
 request that adds its fixture, and `CHANGELOG.md` counts as code for the documentation-only rule:
 PR 989 dated 0.3.1 with no fixture through a documentation-only pull request, which skipped the
 test, and turned `upgrade_fixtures` red until PR 991 undid it ([#994](https://github.com/AndresHG/hyperme/issues/994)).
-0.3.1's fill carries a task its source closed (`closed_by_source`, new in 0.3.1). On every pull request `upgrade_fixtures` (Linux and macOS) opens each folder
+0.3.1's fill carries a task its source closed (`closed_by_source`, new in 0.3.1). After publishing, the
+workspace version also moves past the published one (a working number, the next patch), or the
+release rehearsal's `version-new` refuses every pull request that runs it
+([#996](https://github.com/AndresHG/hyperme/issues/996); `docs/RELEASING.md`, step 6). On every pull request `upgrade_fixtures` (Linux and macOS) opens each folder
 with today's stores and checks every row, setting and connector account is kept and the saved
 jobs are rebuilt from code (PR 739); `the_check_sees_a_loss` proves the comparison fails on a
 dropped column, a lost row or a changed setting. `keychain_names_are_kept` pins the keychain

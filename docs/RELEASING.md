@@ -267,6 +267,14 @@ day too. Either one failing stops the release before anything is uploaded.
    draft on GitHub, read it, and publish it. Publishing is what makes the update visible
    to installed copies.
 5. Tag check: `gh release view v<version>` shows the five files.
+6. After publishing, one pull request:
+   - the version's upgrade fixture and its date in `CHANGELOG.md`, together (step 1);
+   - the workspace version moved past the published one, as a working number (the next patch:
+     `version` in the root `Cargo.toml`, then `Cargo.lock` and `spikes/flowbench/Cargo.lock`, as
+     in step 1, with no heading in `CHANGELOG.md`). The release rehearsal refuses a version that
+     is not above the newest published one (`version-new`), so until this merges every pull
+     request that starts the rehearsal is red (0.3.1, issue 996). The working number is not a
+     promise: the owner names the next release when it is cut, and step 1 sets it then.
 
 ### Trial run
 
