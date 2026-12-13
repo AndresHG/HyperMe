@@ -311,23 +311,26 @@ read the gate's file and follow it, and say in the pull request that you did.
 change that alters what the user sees or what HyperMe does brings, in its pull request, a check
 that runs the app itself, for each line that fits: an E2E test (`scripts/rig-e2e-lib.sh`,
 `e2e.yml`) when a page, a command, a setting, a typed or scripted ask, a scripted dictation, a
-connector or a model's answer reaches it, asserting the words on screen and what the stand-ins
-received; a live check (`scripts/rig-live.sh`, nightly) for a native window, the bubble, a drag, a
+connector or a model's answer reaches it, citing the item's `AC-n` and asserting the words on
+screen and what the stand-ins received (if `e2e.yml` filters the Google block by paths, the item's
+files are under that filter or the filter is widened; spec 975, section 8); a live check (`scripts/rig-live.sh`, nightly) for a native window, the bubble, a drag, a
 menu, focus, a paste or real key events, not done until one scheduled night is green; an approved
-image (`pages-look.yml`) for how a page looks; unit tests only for logic with nothing new on
+image (`pages-look.yml`) for how a page looks, with the design pass on the machine's images; unit tests only for logic with nothing new on
 screen. And without exception:
 
 1. A tool limit is never a reason. If the rig cannot reach the behaviour, the thread builds the
    missing rig piece first. Only the owner, on the item's own decision card, may accept the item
-   without it, and then its hands-on step reads "not automated yet, #<issue>". The thread never
-   decides that.
+   without it, and then its hands-on step reads "not automated yet, #<issue>" (never a P-code).
+   The thread never decides that.
 2. Only spec 671's P1 to P7 skip a machine (`specs/671-test-rig/spec.md`, section 6), and the step
    names its code.
 3. A fault the owner found gets the check that would have found it, failing first, in the fix's
    pull request; its row in `docs/results/sittings-ledger.md` names that check.
 4. The item's hands-on step is tagged `[run: e2e::<test>]` or `[run: live::<check>]`.
 5. A Google, Linear or GitHub behaviour checked against the stand-in is also covered by the live
-   connector check when the change alters what is sent to the service.
+   connector check (`examples/test_account.rs check` in `crates/hyperme-providers`, by hand until
+   `live-connectors.yml`, #881) when the change alters what is sent to the service: a new tool, new
+   arguments, a new scope.
 
 ## Spec first, test first
 
