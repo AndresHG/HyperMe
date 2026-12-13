@@ -1379,7 +1379,6 @@ fn a_report_while_the_app_writes() {
                      COMMIT;",
                     at(D + 7, 600)
                 ));
-                // Timed before the count moves, so the slowest write is in by the time it shows.
                 slowest = slowest.max(started.elapsed());
                 match result {
                     Ok(()) => {
