@@ -31,6 +31,11 @@
 #   [m: <script>]         a script run unattended on his Mac (spec 671's M); its record names
 #                         the file it wrote
 #   [person: P1..P7]      a person, with spec 671 section 6's code; never passed by a machine
+#   [not automated: #<n>] a machine could run it (the test copy, a test account) but the tools
+#                         cannot yet (a native dropdown, a timed switch, a sign-in a stand-in
+#                         could replace); #<n> is the issue that automates it. Never a person's
+#                         step, never passed; the version gate's R-1 is red while one remains
+#                         (#973)
 # Under a heading `## Runner blocks`, `price: <kind> <US cents>` lines, then one `### <id>` block
 # per `[mac]` step with `key: value` lines: window, do, expect, apps (fixture apps the step may
 # drive), needs (mail-synced, keys, installed-closed), paid (`<n> dictation` or `<n> model-call`), private (yes: a
@@ -62,7 +67,8 @@ ARGS = sys.argv[2:]
 DEV_ID = "org.hyperme.HyperMe.dev"
 INSTALLED_ID = "org.hyperme.HyperMe"
 CODES_PERSON = {"P1", "P2", "P3", "P4", "P5", "P6", "P7"}  # spec 671 section 6, a closed list
-TAG_RE = re.compile(r"\[(run|mac|m|person):\s*([^\]]*)\]")
+TAG_RE = re.compile(r"\[(run|mac|m|person|not automated):\s*([^\]]*)\]")
+ISSUE_RE = re.compile(r"^#[1-9]\d*$")
 ID_RE = re.compile(r"^[A-Z]+-\d+[a-z]?$")
 BLOCK_KEYS = {"window", "do", "expect", "apps", "needs", "paid", "private", "restore", "check"}
 NEEDS = {"mail-synced", "keys", "installed-closed"}
@@ -234,6 +240,11 @@ def parse_steps(path):
             errors.append(f"line {n}: step {sid} has {len(found)} tags; one only")
             continue
         kind, value = found[0][0], found[0][1].strip()
+        if kind == "not automated":
+            if not ISSUE_RE.match(value):
+                errors.append(f"line {n}: step {sid} is not automated with '{value}': it names an issue number (#123) that automates it")
+                continue
+            kind = "not-automated"
         if kind == "person" and value not in CODES_PERSON:
             errors.append(f"line {n}: step {sid} needs a person with '{value}', not a code P1 to P7 (M is an [m] step)")
             continue
@@ -303,6 +314,8 @@ def plan(path):
         k, v = st["kind"], st["value"]
         if k == "person":
             where = f"person {v}   needs a person"
+        elif k == "not-automated":
+            where = f"not-automated {v}   a machine could run it; the tools cannot yet"
         elif k == "run":
             where = f"run         {v} (the ledger, same commit)"
         elif k == "m":
@@ -1014,6 +1027,8 @@ def report(run, opts):
         rec = recs.get(sid)
         if kind == "person":
             v, where, ev = f"needs a person {st['value']}", "—", "—"
+        elif kind == "not-automated":
+            v, where, ev = f"not automated {st['value']}", "—", "—"
         elif kind == "run":
             v, ev = led.get(sid, ("not run", "the ledger has no line for it"))
             where = "the ledger"
@@ -1034,7 +1049,7 @@ def report(run, opts):
         if rec and rec["verdict"] == "interrupted" and interrupted_at is None:
             interrupted_at = sid
         table.append((sid, kind, v, where, ev))
-    runner = [t for t in table if t[1] != "person"]
+    runner = [t for t in table if t[1] not in ("person", "not-automated")]
     if any(t[2] == "failed" for t in runner):
         overall = "failed"
     elif all(t[2] == "passed" for t in runner):

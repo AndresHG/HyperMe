@@ -19,6 +19,7 @@
 #   identities.txt  what `security find-identity` prints (default: "HyperMe Local Signing")
 #   authority.txt   the Authority line `codesign -dvv` prints (default: HyperMe Local Signing)
 #   dirty.txt       what `git status --porcelain` prints (default: nothing, a clean tree)
+#   gate.txt        the exit code of the stand-in scripts/version-gate.sh (default: 0, all green)
 
 fake_release_root() {
   _fr=$1 _real=$2
@@ -40,6 +41,14 @@ done
 mkdir -p "$dest/HyperMe.app/Contents/MacOS"
 echo "a stand-in binary" > "$dest/HyperMe.app/Contents/MacOS/hyperme"
 echo "version 0.9.1" > "$dest/HyperMe.app/Contents/Info.plist"
+SH
+
+  # The version gate (#973 AC-9): records how it was called; exits with gate.txt's code.
+  cat > "$_fr/scripts/version-gate.sh" <<'SH'
+#!/bin/sh
+echo "version-gate $*" >> "$FAKE_ROOT/calls.log"
+echo "R-1 green steps: a stand-in"
+exit "$(cat "$FAKE_ROOT/gate.txt" 2>/dev/null || echo 0)"
 SH
 
   for _tool in cargo codesign hdiutil security git gh nm xcrun spctl; do
@@ -86,7 +95,7 @@ if [ -f "$FAKE_ROOT/nm.txt" ]; then cat "$FAKE_ROOT/nm.txt"
 else echo '0000000100abc000 t __ZN16hyperme_platform10microphone4cpal10CpalBackend6inputs17h0123456789abcdefE'; fi
 SH
   for _tool in gh xcrun spctl; do echo 'exit 0' >> "$_fr/bin/$_tool"; done
-  chmod +x "$_fr"/bin/* "$_fr/scripts/bundle-macos.sh"
+  chmod +x "$_fr"/bin/* "$_fr/scripts/bundle-macos.sh" "$_fr/scripts/version-gate.sh"
   # A throwaway key file for the rehearsal's own key setting.
   echo "a stand-in updater key" > "$_fr/rehearsal.key"
 }

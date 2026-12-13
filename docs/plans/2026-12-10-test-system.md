@@ -429,7 +429,11 @@ pass it anyway. `--in-diff <file>` mutates only lines a diff changed
 (its rows rewritten to exact test names), a new workflow `mutants.yml` (started by hand with a
 pull request number), one paragraph in `.claude/agents/verifier.md`. The gate calls
 `rig-ledger.sh` for every report and `budget-nightly.sh --check` for the nightly on his Mac; it
-parses no test report itself.
+parses no test report itself. (Amended by #973, 13 December 2026, after the audit of PR 972: R-3
+reads the hosted nights only, since the budget nightly is not installed on his Mac (#936); a step
+a machine could run is `[not automated: #n]` and keeps R-1 red; the owner's exceptions are lines
+of the candidate record; R-5 reads the runner's idle check; R-6 checks evidence by kind; and
+`release-macos.sh --publish` runs the gate.)
 
 | AC | Criterion | Check |
 | --- | --- | --- |

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests scripts/morning-report.sh (test-system plan, item T-12, AC-3): with stand-in `gh` answers
-# and a stand-in budget tool, it prints every nightly job's newest run and age, the budget
-# nightly's --check, and every open tracking issue; older than 36 hours reads "late", older than
+# it prints every nightly job's newest run and age and every open tracking issue, and calls no
+# tool on the owner's Mac (#936, #973 AC-6); older than 36 hours reads "late", older than
 # 60 hours "red" (R-3's one rule). The costly failure is a morning report that hides a red or
 # silent nightly from the coordinator.
 #
@@ -48,16 +48,12 @@ run_at() { # <hours before 2026-12-11T12:00Z> <conclusion>
 t=datetime.datetime(2026,12,11,12,tzinfo=datetime.timezone.utc)-datetime.timedelta(hours=float(sys.argv[1]))
 print(json.dumps([{"databaseId":5,"status":"completed","conclusion":sys.argv[2],"event":"schedule","createdAt":t.strftime("%Y-%m-%dT%H:%M:%SZ"),"url":"https://example.invalid/run/5"}]))' "$1" "$2"
 }
-cat > "$work/quality.sh" <<'EOF'
-#!/bin/sh
-if [ "${BUDGET_AGE_H:-1}" -gt "$5" ]; then echo "red: the last result is older than $5 hours"; exit 1; fi
-echo green
-EOF
-chmod +x "$work/quality.sh"
 export GATE_FIX="$FIX"
 export VERSION_GATE_GH="sh $work/gh.sh"
 export VERSION_GATE_NOW="2026-12-11T12:00:00Z"
-export VERSION_GATE_BUDGET="sh $root/scripts/budget-nightly.sh --check --tool $work/quality.sh --out-dir $work"
+# A tripwire: the old setting for the budget tool on his Mac must never be called (#936).
+printf '#!/bin/sh\ntouch "%s"\n' "$work/budget-called" > "$work/budget.sh"  # ignores any argument
+export VERSION_GATE_BUDGET="sh $work/budget.sh"
 
 OUT="$work/out"
 report() {
@@ -77,7 +73,8 @@ report
 has "AC-3 the report prints each nightly job's newest run and its age" "app-start.yml: success, 5 h ago, green, https://example.invalid/run/5"
 has "AC-3 a nightly older than 36 hours reads late" "live.yml: success, 40 h ago, late"
 has "AC-3 a red nightly with its tracking issue open reads reported, with the issue" "connectors.yml: failure, 3 h ago, reported, .*tracking issue #77"
-has "AC-3 the report prints the budget nightly's check" "Budget nightly on his Mac: green \\(green\\)"
+if grep -qi budget "$OUT" || [ -e "$work/budget-called" ]; then not_ok "#973 AC-6 the report reads no budget tool on his Mac (#936)"; sed 's/^/#   /' "$OUT"
+else ok "#973 AC-6 the report reads no budget tool on his Mac (#936)"; fi
 has "AC-3 the report lists every open tracking issue, and only those" "Open tracking issues: #77 Nightly connectors are red$"
 has "AC-3 the report ends with R-3's word" "^R-3 late "
 if [ "$code" = 0 ]; then ok "AC-3 late is not red: exit 0"; else not_ok "AC-3 late is not red: exit 0, got $code"; fi
@@ -92,14 +89,6 @@ has "AC-3 a red nightly with no open tracking issue reads red" "connectors.yml: 
 has "AC-3 no open tracking issue prints none" "Open tracking issues: none"
 has "AC-3 the report ends red" "^R-3 red "
 if [ "$code" = 1 ]; then ok "AC-3 a red nightly makes the report exit 1"; else not_ok "AC-3 a red nightly makes the report exit 1, got $code"; fi
-
-# The budget nightly 40 hours old is late; 61 hours, red.
-run_at 5 success > "$FIX/runs-live.yml.json"
-run_at 5 success > "$FIX/runs-connectors.yml.json"
-BUDGET_AGE_H=40 report
-has "AC-3 a budget result older than 36 hours reads late" "Budget nightly on his Mac: green \\(late\\)"
-BUDGET_AGE_H=61 report
-has "AC-3 a budget result older than 60 hours reads red" "Budget nightly on his Mac: red: the last result is older than 60 hours \\(red\\)"
 
 # A nightly with no run at all.
 echo "[]" > "$FIX/runs-live.yml.json"

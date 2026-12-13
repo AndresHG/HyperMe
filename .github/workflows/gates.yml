@@ -14,6 +14,7 @@ on:
       - scripts/nightly-jobs.txt
       - scripts/budget-nightly.sh
       - scripts/hands-on.sh
+      - scripts/candidate-record.sh
       - scripts/rig-ledger.sh
       - docs/results/sittings-ledger.md
       - .github/workflows/gates.yml
@@ -27,6 +28,7 @@ on:
       - scripts/nightly-jobs.txt
       - scripts/budget-nightly.sh
       - scripts/hands-on.sh
+      - scripts/candidate-record.sh
       - scripts/rig-ledger.sh
       - docs/results/sittings-ledger.md
       - .github/workflows/gates.yml

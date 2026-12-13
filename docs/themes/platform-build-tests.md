@@ -643,9 +643,14 @@ dropdowns of a connector's tools, issue 870) is "not run (cannot-drive)", never 
 of the plan's section 1, one line each, and exits 1 on any red. It has no parser of test
 reports: every test verdict is `scripts/rig-ledger.sh`'s for that commit (one call, through a
 made-up spec of `[check]` tags, as `hands-on.sh` does), the steps file goes through
-`hands-on.sh plan`, and the budget nightly through `budget-nightly.sh --check` (asked with
-`--max-age-hours 60`, then 36). Only `[person: P1..P7]` steps stand without a green result; an
-`[m]` or `[mac]` step needs "passed" in the hands-on table of that commit and steps file. The
+`hands-on.sh plan`, and every nightly is a hosted run read from GitHub: nothing on the owner's
+Mac is read (#936; the budget nightly left R-3 with [#973](https://github.com/AndresHG/hyperme/issues/973)).
+Only `[person: P1..P7]` steps stand without a green result; an
+`[m]` or `[mac]` step needs "passed" in the hands-on table of that commit and steps file. A step
+on the test copy or a test account that a machine could run but the tools cannot yet is
+`[not automated: #<issue>]`, never a person's code: R-1 counts and names those apart and is red
+while one remains (audit item 1, #973; 0.3.1's twelve wait on
+[#974](https://github.com/AndresHG/hyperme/issues/974)). The
 sittings ledger's "The check added" holds exact test names in code spans and nothing else (R-2
 refuses prose). R-3's one rule: a nightly older than 36 hours is late, older than 60 hours red,
 and a red newest run is red unless the open issue titled as in `scripts/nightly-jobs.txt` exists.
@@ -653,8 +658,18 @@ R-4 needs a passed provider check (`docs/results/*-provider-check.md`) at or aft
 provider file's last change since the last `v*` tag, and every file classified in
 `scripts/provider-files.txt`. Results that land after the commit go in
 `docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
-`scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word, the budget
-check and the open tracking issues: the coordinator's morning read.
+`scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word and the open
+tracking issues: the coordinator's morning read.
+**The gate binds the release** (#973). The owner may accept a red answer for one candidate: an
+`exception R-<n> <date> "<his words or the button text>"` line in its record, which turns that
+line into `red, excepted` and the exit into 0; only his own words go there, never a relay's
+paraphrase, and R-6 is never excepted. R-5 takes the runner's idle check (`idle-check.yml`, by
+hand, the candidate against the previous release) as `idle-compare` evidence, checked by
+`candidate-record.sh check-idle` from its report (#958); R-6 checks every passed line's evidence
+by kind (#920). `release-macos.sh --publish --candidate <commit>` runs the gate with
+`--release-head HEAD` before it builds and refuses on any exit but 0; the released commit may
+differ from the rehearsed candidate only under `docs/results/`, where the records pull request
+lands ([RELEASING.md](../RELEASING.md)).
 PR 918 (11 December 2026) added a case for each of three gate lines whose mutation survived,
 runs `gh` and the ledger in `--root`, and refuses a candidate record as its own evidence; that
 R-6 accepts any other existing file as evidence is [#920](https://github.com/AndresHG/hyperme/issues/920). The first run on a candidate
@@ -773,13 +788,16 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - A Chat question asked on the dev app before its first mail sync answered that it had no
   access to mail, with the account connected (first pass, 10 December 2026): a product
   question, not designed around.
-- The version gate's inputs are partly made up until their threads merge: the idle comparison
-  of a candidate (T-9 AC-5) writes no candidate line yet, so R-5 is red for every commit (the
-  rehearsal's and the update test's lines come from `scripts/candidate-record.sh fetch`); the live job (T-7) is in `scripts/nightly-jobs.txt` from slice 8b, and R-3 is red for it until
-  its first scheduled night; the connector checks (T-3 PR 2) are not in it yet; `app-start.yml` opens no tracking
-  issue, so a red night of it is red in R-3 until it does; the budget nightly is not installed
-  on his Mac (slice 2, step 5). Its tests and the morning report's run on `gates.yml`, not
-  `ci.yml`, whose one writer in this version is T-2.
+- The version gate's inputs: the rehearsal's and the update test's lines come from
+  `scripts/candidate-record.sh fetch`, and the idle line from a hand-started `idle-check.yml`
+  run (its artifact is kept 14 days: a gate run after that reads R-5 red until the check runs
+  again); the connector checks (T-3 PR 2) are not in `scripts/nightly-jobs.txt` yet;
+  `app-start.yml` opens no tracking issue, so a red night of it is red in R-3 until it does. The
+  budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
+  morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
+- Two cases of `scripts/test-hands-on.sh` (AC-8, M-4's block) fail on `master` since M-4 became
+  the owner's step: they read a block the steps file no longer has. No workflow runs that suite
+  yet (audit item 3).
 - `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
@@ -791,10 +809,9 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   cancel each other ([#721](https://github.com/AndresHG/hyperme/issues/721)); the quarantine's gaps ([#731](https://github.com/AndresHG/hyperme/issues/731), [#732](https://github.com/AndresHG/hyperme/issues/732), [#733](https://github.com/AndresHG/hyperme/issues/733), [#734](https://github.com/AndresHG/hyperme/issues/734)).
 - The rehearsal skips the release script's checks (fmt, clippy, tests: CI ran them on that
   commit) and its idle comparison: T-9's runner check takes dev-app bundles only, and a
-  candidate's idle line comes from the owner's Mac (T-9 AC-5), and whether the rehearsal should
-  call `idle-check.yml` is [#958](https://github.com/AndresHG/hyperme/issues/958). The gate's
-  `idle-compare` line has no run to check: what it still needs is on
-  [#920](https://github.com/AndresHG/hyperme/issues/920). A commit older than the rehearsal
+  candidate's idle line is a hand-started `idle-check.yml` run, which the gate checks (#973); the
+  rehearsal does not start it itself ([#958](https://github.com/AndresHG/hyperme/issues/958)'s
+  first proposal, not built). A commit older than the rehearsal
   cannot be rehearsed (it runs the commit's own release script).
 - The update test goes one step, from the newest release before the candidate; an update from
   an older release straight to the candidate is not tested. `rig/update/test-update-test.sh`

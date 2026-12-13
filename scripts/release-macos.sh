@@ -3,7 +3,7 @@
 # the signed update the in-app updater installs. GitHub Actions is blocked by billing, so releases
 # are made here (docs/RELEASING.md has the one-time setup and the whole procedure).
 #
-#   scripts/release-macos.sh [--unsigned] [--skip-checks] [--notes FILE] [--publish]
+#   scripts/release-macos.sh [--unsigned] [--skip-checks] [--notes FILE] [--publish --candidate COMMIT]
 #   scripts/release-macos.sh --unsigned --rehearse [--skip-checks] [--notes FILE]
 #   scripts/release-macos.sh --checks-only
 #
@@ -17,7 +17,15 @@
 #   --notes FILE   Release notes for latest.json and the GitHub release (default: a link to the
 #                  changelog).
 #   --publish      Upload to a draft GitHub release v<version> with gh. The owner reviews the draft
-#                  and publishes it; only a published release reaches the updater.
+#                  and publishes it; only a published release reaches the updater. It needs
+#                  --candidate, and runs the version gate first (#973).
+#   --candidate C  The rehearsed candidate's full commit. Before anything is built, --publish runs
+#                  `scripts/version-gate.sh --version <version> --steps
+#                  docs/results/<version, dots as dashes>-hands-on-steps.md --commit C
+#                  --release-head HEAD` and stops on any exit but 0: every question green or
+#                  excepted by the owner in C's candidate record, and HEAD differing from C only
+#                  under docs/results/ (the records that land after the rehearsal). --rehearse,
+#                  --checks-only and a build without --publish never run the gate.
 #   --rehearse     Every step of `--unsigned --publish` but the upload (T-10, the release rehearsal
 #                  on a hosted runner, .github/workflows/release-rehearsal.yml): the clean tree, the
 #                  local identity and its Authority, the DMG, the signed update, latest.json and
@@ -50,6 +58,7 @@ checks_only=0
 notes_file=""
 publish=0
 rehearse=0
+candidate=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --unsigned) unsigned=1; shift ;;
@@ -58,9 +67,18 @@ while [ $# -gt 0 ]; do
     --notes) notes_file="$2"; shift 2 ;;
     --publish) publish=1; shift ;;
     --rehearse) rehearse=1; shift ;;
+    --candidate) candidate="${2:-}"; shift 2 || shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+# #973 AC-9: a publish names the rehearsed candidate, which the version gate reads.
+if [ "$publish" = 1 ] && [ "$rehearse" = 0 ]; then
+  [ -n "$candidate" ] || { echo "--publish needs --candidate <the rehearsed commit>: the version gate reads its record (docs/RELEASING.md)." >&2; exit 2; }
+  echo "$candidate" | grep -Eq '^[0-9a-f]{40}$' || { echo "--candidate takes a full commit (40 hexadecimal characters), not '$candidate'." >&2; exit 2; }
+elif [ -n "$candidate" ]; then
+  echo "--candidate is used only with --publish." >&2
+  exit 2
+fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -127,6 +145,19 @@ out="dist/$tag"
 if { [ "$unsigned" = 0 ] || [ "$as_published" = 1 ]; } && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "Commit or stash your changes first: a release is built from a clean tree." >&2
   exit 1
+fi
+
+# #973 AC-9, AC-10: a publish goes on only when the version gate passes for the candidate and this
+# commit differs from it only under docs/results/. Before the long build and any upload.
+if [ "$publish" = 1 ]; then
+  steps="docs/results/$(echo "$version" | tr . -)-hands-on-steps.md"
+  say "Version gate of $version on the candidate ${candidate%"${candidate#???????}"}"
+  gate=0
+  sh scripts/version-gate.sh --version "$version" --steps "$steps" --commit "$candidate" --release-head HEAD || gate=$?
+  if [ "$gate" != 0 ]; then
+    echo "The version gate refused (exit $gate): nothing was built or uploaded. Fix each red line, or record the owner's exception in docs/results/candidates/$candidate.md (docs/RELEASING.md)." >&2
+    exit 1
+  fi
 fi
 
 # Signing settings, checked before the long build.
@@ -267,7 +298,7 @@ This build is not notarised by Apple, so macOS blocks it the first time. Open it
     "$dmg" "$out/$archive" "$out/$archive.sig" "$out/latest.json" "$out/SHA256SUMS"
   echo "Review the draft on GitHub, then publish it. The updater sees only published releases."
 elif [ "$unsigned" = 1 ]; then
-  echo "Unsigned build in $out (not notarised). Run again with --unsigned --publish --skip-checks to upload a draft."
+  echo "Unsigned build in $out (not notarised). Run again with --unsigned --publish --candidate <the rehearsed commit> --skip-checks to upload a draft."
 else
-  echo "Release $version is in $out. Run again with --publish --skip-checks to upload a draft."
+  echo "Release $version is in $out. Run again with --publish --candidate <the rehearsed commit> --skip-checks to upload a draft."
 fi

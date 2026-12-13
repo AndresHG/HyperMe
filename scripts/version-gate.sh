@@ -1,25 +1,39 @@
 #!/bin/sh
 # The version gate (test-system plan, item T-12, section 1's R-1 to R-6). It answers, for a
 # release candidate's commit, the six questions a machine answers about "robust", one line each,
-# and exits 1 when any is red. It parses no test report: every test's verdict comes from
-# scripts/rig-ledger.sh for that commit, and the nightly on the owner's Mac from
-# scripts/budget-nightly.sh --check.
+# and exits 1 when any is red and not excepted by the owner. It parses no test report: every
+# test's verdict comes from scripts/rig-ledger.sh for that commit, and every nightly from GitHub.
 #
 #   sh scripts/version-gate.sh --version <v> --steps <steps file> [--commit <sha>]
 #                              [--reports <dir> | --from-ci] [--no-github] [--since <ref>]
-#                              [--root <dir>] [--detail] [steps|ledger|nightly|providers|release|reports]...
+#                              [--root <dir>] [--detail] [--release-head <ref>]
+#                              [steps|ledger|nightly|providers|release|reports]...
 #
 # With no question named, all six are answered, R-1 to R-6 in order. Each line is
 # `R-<n> <green|late|red> <question>: <why>`; only R-3 can be "late" (a nightly older than 36
 # hours), which is not red. --detail prints what each answer read before its line (the morning
 # report, scripts/morning-report.sh, is `--detail nightly`).
 #
+# Exceptions (#973). The owner may accept a red answer for one candidate: a line of its record
+# `exception R-<n> <YYYY-MM-DD> "<his words or the button text>"` (anything after the closing
+# quote is a note). A red answer whose question has one prints `R-<n> red, excepted <question>:
+# <why>; excepted by the owner on <date>: "<words>"` and does not fail the gate. R-6 is never
+# excepted: a check that ran nothing is never read as passed. A malformed exception line is
+# no exception, and R-6 is red for it.
+#
+# --release-head <ref> (#973, the release script's call): the commit to be released may differ
+# from the candidate (--commit) only by files under docs/results/, the records that land after the
+# rehearsal, and must contain it. One more line, `Release <green|red> released: <why>`; red exits
+# 1 and no exception lifts it.
+#
 # What each question reads (records from the working tree of --root, code from the commit):
 #   R-1 steps      the version's steps file through `hands-on.sh plan` (which refuses a step with
 #                  no tag or a person code outside P1 to P7), the hands-on table named by the
 #                  candidate record's `hands-on` line, and the ledger for `[run]` steps. A
 #                  `[person: Pn]` step stands with its code; `[run]`, `[mac]` and `[m]` steps
-#                  need "passed" on this commit.
+#                  need "passed" on this commit. A `[not automated: #n]` step (a machine could run
+#                  it, the tools cannot yet) is counted apart and named, and R-1 is red while one
+#                  remains (#973).
 #   R-2 ledger     docs/results/sittings-ledger.md, "Found by the owner": the last column of every
 #                  row is one or more test names in code spans and nothing else; each name of a
 #                  row of --version is in the tree at the commit and passed in the ledger.
@@ -27,8 +41,8 @@
 #                  finished scheduled run on master of each, by `gh` (a hand-started green run
 #                  never hides a red night); older than
 #                  36 hours is late, older than 60 hours red, and a newest run that is not a
-#                  success is red unless its tracking issue is open. Then budget-nightly.sh
-#                  --check, with the same 36 and 60 hours.
+#                  success is red unless its tracking issue is open. Hosted nights only: nothing
+#                  on the owner's Mac is read (#936, #973).
 #   R-4 providers  every file under crates/hyperme-providers/src/ at the commit is classified by
 #                  scripts/provider-files.txt; every `provider` file changed since --since (by
 #                  default the newest v* tag before the commit) has a passed provider check
@@ -36,24 +50,34 @@
 #                  after its last change and at or before the candidate.
 #   R-5 release    the candidate record docs/results/candidates/<commit>.md holds `update-test`,
 #                  `idle-compare` and `rehearsal`, each passed (the last line of a kind counts).
-#                  A passed `rehearsal` line, and a passed `update-test` line whose evidence is a
-#                  link, must name a run that `scripts/candidate-record.sh check` finds to be a
-#                  hand-started release-rehearsal.yml run of this very commit that concluded
-#                  success (#920); a run gh cannot read is red, never green.
+#                  A passed `rehearsal` or `update-test` line must name a run that
+#                  `scripts/candidate-record.sh check` finds to be a hand-started
+#                  release-rehearsal.yml run of this very commit that concluded success (#920).
+#                  A passed `idle-compare` line whose evidence is a link must name a run that
+#                  `candidate-record.sh check-idle` finds to be a hand-started idle-check.yml run
+#                  that concluded success, measured this commit against the previous release (the
+#                  newest v* tag before it) and reads GREEN (#958). A run gh cannot read is red,
+#                  never green.
 #   R-6 reports    nothing the gate read counted a check that ran nothing as passed: the ledger
 #                  did not refuse, every `[run]` step the hands-on table calls passed is passed by
 #                  the ledger now, the table is of this commit, and every record line is
-#                  `<kind> <passed|failed|not run> <evidence>` with a known kind, and a passed
-#                  line's evidence exists (a file inside --root, not a candidate record, or an
-#                  https link; for `rehearsal` and `update-test` a link must pass the same run
-#                  check as R-5).
+#                  `<kind> <passed|failed|not run> <evidence>` with a known kind (or a well-formed
+#                  exception), and a passed line's evidence is of its kind (#920, #973): a file
+#                  inside --root that is not a candidate record, and
+#                    hands-on       a hands-on table, docs/results/<date>-hands-on-<version>.md
+#                    provider-check a provider check, docs/results/*-provider-check.md, of this
+#                                   commit (its `Commit:` line)
+#                    rehearsal,     a link only, to a run that passes R-5's run check
+#                    update-test
+#                    idle-compare   a link that passes R-5's idle check, or an idle comparison
+#                                   report (scripts/idle-compare.sh) whose After is this commit
+#                                   and whose verdict is GREEN
 #
 # Exit codes: 0 no question red; 1 one or more red; 2 a wrong call.
 #
 # Stand-ins for scripts/test-version-gate.sh and scripts/test-morning-report.sh:
 # VERSION_GATE_LEDGER (rig-ledger), VERSION_GATE_GH (gh, also handed to candidate-record.sh as
-# CANDIDATE_RECORD_GH), VERSION_GATE_BUDGET (the budget check,
-# called with --max-age-hours <n> added), VERSION_GATE_NOW (an ISO time for "now").
+# CANDIDATE_RECORD_GH), VERSION_GATE_NOW (an ISO time for "now").
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -67,7 +91,9 @@ CODES_PERSON = {"P1", "P2", "P3", "P4", "P5", "P6", "P7"}  # spec 671 section 6,
 KINDS = {"hands-on", "provider-check", "update-test", "idle-compare", "rehearsal"}
 RELEASE_KINDS = ["update-test", "idle-compare", "rehearsal"]
 RUN_KINDS = {"rehearsal", "update-test"}  # written by a release-rehearsal.yml run, its link the evidence
-MUST_LINK = {"rehearsal"}  # never anything but a run link (#920)
+MUST_LINK = {"rehearsal", "update-test"}  # never anything but a run link (#920, #973)
+EXCEPTION_RE = re.compile(r'^exception (R-[1-6]) (\d{4}-\d{2}-\d{2}) "([^"]+)"(\s.*)?$')
+HANDS_ON_TABLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-hands-on-[0-9A-Za-z.]+\.md$")
 LATE_H, RED_H = 36, 60  # R-3, one rule (plan finding C7)
 EVENTS = {"schedule"}  # a hand-started green run must not hide a red night (review of PR 910)
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -124,10 +150,16 @@ class Gate:
         if self._record is None:
             path = os.path.join(self.root, "docs", "results", "candidates", f"{self.commit}.md")
             lines, bad = [], []
+            self.exceptions = {}
             if os.path.isfile(path):
                 for n, raw in enumerate(open(path, encoding="utf-8"), 1):
                     s = raw.strip()
                     if not s or s.startswith("#"):
+                        continue
+                    if s.split(" ", 1)[0] == "exception":
+                        why = self.exception_line(s)
+                        if why:
+                            bad.append(f"line {n} '{s[:60]}' is no exception: {why}")
                         continue
                     m = re.fullmatch(r"(\S+) (passed|failed|not run) (\S.*)", s)
                     if not m or m.group(1) not in KINDS:
@@ -137,6 +169,91 @@ class Gate:
             self._record = (lines, bad, path if os.path.isfile(path) else None)
         return self._record
 
+    def exception_line(self, s):
+        """None when the line is a well-formed exception (kept in self.exceptions), else why not."""
+        m = EXCEPTION_RE.match(s)
+        if not m:
+            return 'it is not `exception R-<n> <YYYY-MM-DD> "<the owner\'s words>"`'
+        q, date, words = m.group(1), m.group(2), m.group(3).strip()
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"{date} is not a date"
+        if not words:
+            return "it holds no words of the owner"
+        if q == "R-6":
+            return "R-6 is never excepted: a check that ran nothing is never read as passed"
+        self.exceptions[int(q[2:])] = (date, words)
+        return None
+
+    def previous_release(self):
+        tag = git(self.root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", f"{self.commit}^").stdout.strip()
+        return git(self.root, "rev-parse", "--verify", "--quiet", tag + "^{commit}").stdout.strip() if tag else ""
+
+    def idle_check(self, evidence):
+        """(True, why) when a link is a green hand-started idle check of this commit against the
+        previous release (#958)."""
+        target = evidence.split()[0]
+        key = ("idle", target)
+        if key not in self._runs:
+            base = self.previous_release()
+            if not base:
+                self._runs[key] = (False, "no release tag before the commit to compare against")
+                return self._runs[key]
+            self._runs[key] = self.candidate_record("check-idle", self.commit, target, base)
+        return self._runs[key]
+
+    def candidate_record(self, *args):
+        env = dict(os.environ)
+        if os.environ.get("VERSION_GATE_GH"):
+            env["CANDIDATE_RECORD_GH"] = os.environ["VERSION_GATE_GH"]
+        cmd = ["sh", os.path.join(REPO, "scripts", "candidate-record.sh"), *args]
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=self.root, env=env)
+        out = (p.stdout.strip() + "\n" + p.stderr.strip()).strip().splitlines()
+        why = out[-1] if out else f"exit {p.returncode}"
+        return (p.returncode == 0, why.removeprefix("candidate-record: "))
+
+    def evidence(self, kind, evidence):
+        """(True, why) when a passed line's evidence is of its kind (R-6; #920, #973)."""
+        target = evidence.split()[0]
+        if target.startswith("https://"):
+            if kind in RUN_KINDS:
+                return self.run_check(kind, evidence)
+            if kind == "idle-compare":
+                return self.idle_check(evidence)
+            return False, f"its evidence {target} is a link; {kind} evidence is a file"
+        if kind in MUST_LINK:
+            return False, f"its evidence {target} is not a run link"
+        path = os.path.join(self.root, target)
+        records = os.path.join(self.root, "docs", "results", "candidates")
+        # Same file, not same spelling: a Mac disk ignores capitals and a hard link has its own name.
+        if os.path.isfile(path) and any(os.path.samefile(path, r) for r in glob.glob(os.path.join(records, "*"))):
+            return False, f"its evidence {target} is a candidate record, not a result"
+        if not self.under_root(path) or not os.path.isfile(path):
+            return False, f"its evidence {target} is missing"
+        results = os.path.realpath(os.path.join(self.root, "docs", "results"))
+        in_results = os.path.dirname(os.path.realpath(path)) == results
+        name = os.path.basename(path)
+        text = open(path, encoding="utf-8", errors="replace").read()
+        if kind == "hands-on":
+            if not (in_results and HANDS_ON_TABLE_RE.match(name)):
+                return False, f"its evidence {target} is not a hands-on table (docs/results/<date>-hands-on-<version>.md)"
+        elif kind == "provider-check":
+            m = re.search(r"^Commit:\s*([0-9a-f]{7,40})\s*$", text, re.M)
+            if not (in_results and name.endswith("-provider-check.md")):
+                return False, f"its evidence {target} is not a provider check (docs/results/*-provider-check.md)"
+            if not m or not self.same_commit(m.group(1)):
+                return False, f"its evidence {target} is a provider check of {m.group(1) if m else 'no commit'}, not {self.commit[:7]}"
+        elif kind == "idle-compare":
+            after = re.search(r"^- After: ([0-9a-f]{7,40})\b", text, re.M)
+            if not text.lstrip().startswith("# Idle comparison"):
+                return False, f"its evidence {target} is not an idle comparison report"
+            if not after or not self.same_commit(after.group(1)):
+                return False, f"its evidence {target} measured {after.group(1) if after else 'no commit'}, not {self.commit[:7]}"
+            if not re.search(r"^verdict: GREEN$", text, re.M):
+                return False, f"its evidence {target} does not read GREEN"
+        return True, "file evidence of its kind"
+
     def run_check(self, kind, evidence):
         """(True, why) when a passed line's run is a green rehearsal of this commit (#920)."""
         target = evidence.split()[0]
@@ -145,14 +262,7 @@ class Gate:
                 return False, f"its evidence {target} is not a run link"
             return True, "file evidence, judged by R-6"
         if target not in self._runs:
-            env = dict(os.environ)
-            if os.environ.get("VERSION_GATE_GH"):
-                env["CANDIDATE_RECORD_GH"] = os.environ["VERSION_GATE_GH"]
-            cmd = ["sh", os.path.join(REPO, "scripts", "candidate-record.sh"), "check", self.commit, target]
-            p = subprocess.run(cmd, capture_output=True, text=True, cwd=self.root, env=env)
-            out = (p.stdout.strip() + "\n" + p.stderr.strip()).strip().splitlines()
-            why = out[-1] if out else f"exit {p.returncode}"
-            self._runs[target] = (p.returncode == 0, why.removeprefix("candidate-record: "))
+            self._runs[target] = self.candidate_record("check", self.commit, target)
         return self._runs[target]
 
     def last_of(self, kind):
@@ -239,11 +349,11 @@ class Gate:
             return self._steps
         out = []
         for line in p.stdout.splitlines():
-            m = re.match(r"^(\S+)\s+(person|run|mac|m)\s+(.*)$", line)
+            m = re.match(r"^(\S+)\s+(person|run|mac|m|not-automated)\s+(.*)$", line)
             if not m:
                 continue
             sid, kind, rest = m.groups()
-            if kind == "person":
+            if kind in ("person", "not-automated"):
                 value = rest.split()[0]
             elif kind == "run":
                 value = re.sub(r"\s*\(the ledger, same commit\)$", "", rest).strip()
@@ -291,9 +401,13 @@ class Gate:
         built, sha, rows, problem = self.table()
         digest = hashlib.sha256(open(self.o["steps"], "rb").read()).hexdigest()
         led = self.ledger()
-        bad, counts = [], {}
+        bad, counts, later = [], {}, []
         for st in steps:
             sid, kind = st["id"], st["kind"]
+            if kind == "not-automated":
+                later.append(f"{sid} {st['value']}")
+                self.say(f"{sid:<6} not-automated {st['value']}: a machine could run it, the tools cannot yet")
+                continue
             if kind == "person":
                 if st["value"] not in CODES_PERSON:
                     v = f"a person code '{st['value']}', not P1 to P7"
@@ -319,11 +433,20 @@ class Gate:
             self.say(f"{sid:<6} {kind:<6} {v or ('needs a person ' + st['value'] if kind == 'person' else 'passed')}")
         if not steps:
             return "red", "the steps file has no step"
+        if later:
+            counts["not automated"] = len(later)
+        tally = ", ".join(f"{n} {k}" for k, n in counts.items())
+        notes = []
         if bad:
             shown = "; ".join(f"{s} [{k}] {v}" for s, k, v in bad[:6])
             more = f"; and {len(bad) - 6} more" if len(bad) > 6 else ""
-            return "red", f"{len(bad)} of {len(steps)} steps neither passed nor a person: {shown}{more}"
-        return "green", f"{len(steps)} steps: " + ", ".join(f"{n} {k}" for k, n in counts.items())
+            notes.append(f"{len(bad)} of {len(steps)} steps neither passed nor a person: {shown}{more}")
+        if later:
+            notes.append(f"{len(later)} not automated (a machine could run them, the tools cannot yet): {', '.join(later)}")
+        if notes:
+            return "red", "; ".join(notes) + f" ({len(steps)} steps: {tally})"
+        return "green", f"{len(steps)} steps: {tally}"
+
 
     # ------------------------------------------------------------ R-2
 
@@ -403,12 +526,6 @@ class Gate:
             raise RuntimeError((p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1])
         return json.loads(p.stdout or "[]")
 
-    def budget(self, hours):
-        cmd = cmd_of("VERSION_GATE_BUDGET", ["sh", os.path.join(REPO, "scripts", "budget-nightly.sh"), "--check"])
-        p = subprocess.run(cmd + ["--max-age-hours", str(hours)], capture_output=True, text=True)
-        out = (p.stdout.strip() or p.stderr.strip()).splitlines()
-        return p.returncode, (out[-1] if out else f"exit {p.returncode}")
-
     def r3(self):
         path = os.path.join(self.root, "scripts", "nightly-jobs.txt")
         jobs = []
@@ -460,25 +577,13 @@ class Gate:
                     red.append(f"{wf}: newest run {r.get('conclusion')} with no open issue '{title}'")
             self.say(f"{wf}: {r.get('conclusion')}, {age:.0f} h ago, {word}, {r.get('url', '')}"
                      + (f", tracking issue #{issue}" if issue else ""))
-        code, text = self.budget(RED_H)
-        if code == 0:
-            code36, _ = self.budget(LATE_H)
-            if code36 == 0:
-                word = "green"
-            else:
-                word = "late"
-                late.append("budget nightly: result older than 36 h")
-        else:
-            word = "red"
-            red.append(f"budget nightly: {text}")
-        self.say(f"Budget nightly on his Mac: {text} ({word})")
         listed = [(n, ti) for ti, n in open_titles.items() if ti in {j[1] for j in jobs}]
         self.say("Open tracking issues: " + (", ".join(f"#{n} {ti}" for n, ti in sorted(listed)) or "none"))
         if red:
             return "red", "; ".join(red)
         if late:
             return "late", "; ".join(late)
-        return "green", f"{len(jobs)} nightly job(s) and the budget nightly ran in the last {LATE_H} h, each green or reported"
+        return "green", f"{len(jobs)} hosted nightly job(s) ran in the last {LATE_H} h, each green or reported"
 
     # ------------------------------------------------------------ R-4
 
@@ -548,8 +653,9 @@ class Gate:
                 bad.append(f"{k} missing")
             elif l[2] != "passed":
                 bad.append(f"{k} {l[2]}")
-            elif k in RUN_KINDS:
-                good, why = self.run_check(k, l[3])
+            elif k in RUN_KINDS or l[3].startswith("https://"):
+                # A link is checked here; a file (idle-compare only) is judged by kind at R-6.
+                good, why = self.evidence(k, l[3])
                 self.say(f"{k}: {why}")
                 if not good:
                     bad.append(f"{k} reads passed, but {why}")
@@ -562,26 +668,14 @@ class Gate:
     def r6(self):
         bad = []
         lines, malformed, path = self.record()
-        bad += [f"candidate record {m} is not '<kind> <passed|failed|not run> <evidence>' of a known kind" for m in malformed]
+        bad += [f"candidate record {m}" if " is no exception: " in m else
+                f"candidate record {m} is not '<kind> <passed|failed|not run> <evidence>' of a known kind" for m in malformed]
         for n, k, word, ev in lines:
             if word != "passed":
                 continue
-            target = ev.split()[0]
-            if k in RUN_KINDS and (target.startswith("https://") or k in MUST_LINK):
-                good, why = self.run_check(k, ev)
-                if not good:
-                    bad.append(f"candidate record line {n} says {k} passed, but {why}")
-                continue
-            if target.startswith("https://"):
-                continue
-            path = os.path.join(self.root, target)
-            records = os.path.join(self.root, "docs", "results", "candidates")
-            # Same file, not same spelling: a Mac disk ignores capitals and a hard link has its own name.
-            if os.path.isfile(path) and any(os.path.samefile(path, r) for r in glob.glob(os.path.join(records, "*"))):
-                bad.append(f"candidate record line {n} says {k} passed, but its evidence {target} is a candidate record, not a result")
-                continue
-            if not self.under_root(path) or not os.path.isfile(path):
-                bad.append(f"candidate record line {n} says {k} passed, but its evidence {target} is missing")
+            good, why = self.evidence(k, ev)
+            if not good:
+                bad.append(f"candidate record line {n} says {k} passed, but {why}")
         led = self.ledger()
         if self.ledger_refused:
             bad.append(f"the ledger refused: {self.ledger_refused}")
@@ -600,11 +694,11 @@ class Gate:
 
 def main():
     o = {"version": None, "steps": None, "commit": None, "reports": None, "from-ci": False,
-         "no-github": False, "since": None, "root": REPO, "detail": False}
+         "no-github": False, "since": None, "root": REPO, "detail": False, "release-head": None}
     wanted = []
     it = iter(ARGS)
     for a in it:
-        if a in ("--version", "--steps", "--commit", "--reports", "--since", "--root"):
+        if a in ("--version", "--steps", "--commit", "--reports", "--since", "--root", "--release-head"):
             try:
                 o[a[2:]] = next(it)
             except StopIteration:
@@ -632,12 +726,37 @@ def main():
     asks = [q for q in QUESTIONS if q in wanted] or QUESTIONS
     print(f"Version gate of {o['version'] or '(no version)'} on {full[:7]} ({full})")
     red = False
+    g.record()
     for q in asks:
         n = QUESTIONS.index(q) + 1
         word, why = getattr(g, f"r{n}")()
+        if word == "red" and n in g.exceptions:
+            date, words = g.exceptions[n]
+            print(f"R-{n} red, excepted {q}: {why}; excepted by the owner on {date}: \"{words}\"")
+            continue
         red = red or word == "red"
         print(f"R-{n} {word:<5} {q}: {why}")
+    if o["release-head"]:
+        word, why = released(o["root"], full, o["release-head"])
+        red = red or word == "red"
+        print(f"Release {word:<5} released: {why}")
     return 1 if red else 0
+
+
+def released(root, candidate, ref):
+    """The released commit may differ from the candidate only under docs/results/ (#973)."""
+    head = git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}").stdout.strip()
+    if not head:
+        return "red", f"no commit '{ref}'"
+    if not is_ancestor(root, candidate, head):
+        return "red", f"{head[:7]} does not contain the candidate {candidate[:7]}: rehearse the commit you release"
+    names = git(root, "diff", "--name-only", "--no-renames", candidate, head).stdout.split("\n")
+    names = [x for x in names if x]
+    other = [x for x in names if not x.startswith("docs/results/")]
+    if other:
+        shown = ", ".join(other[:6]) + (f" and {len(other) - 6} more" if len(other) > 6 else "")
+        return "red", f"{head[:7]} differs from the candidate {candidate[:7]} outside docs/results/: {shown}"
+    return "green", f"{head[:7]} differs from the candidate {candidate[:7]} only under docs/results/ ({len(names)} file(s))"
 
 
 sys.exit(main())
