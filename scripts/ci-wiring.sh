@@ -20,12 +20,44 @@ gap() {
 
 # listed <workflow file>: the names in its `workflows: [...]` line, one per line.
 listed() { sed -n 's/^ *workflows: *\[\(.*\)\] *$/\1/p' "$wf/$1" | tr ',' '\n' | sed 's/^ *//; s/ *$//'; }
-# on_master_push <file>: true when its `on:` has a `push:` whose branches name master.
+# on_master_push <file>: true when its `on:` runs it on a push to master. Read in every shape
+# GitHub takes (`on: push`, `on: [push, ...]`, a `push:` block with `branches` inline or as a
+# list, quoted or not) and failing closed: a push with no branch filter, with `branches-ignore`,
+# or with a branch pattern of `*` or `**`, counts as master's; only `branches` without master,
+# or tags alone, does not (review of PR 981).
 on_master_push() {
-  awk '/^on:/ { on = 1; next } on && /^[^ #]/ { on = 0 }
-       on && /^  push:/ { push = 1; next } on && /^  [a-z_]+:/ { push = 0 }
-       on && push && /branches:.*(\[|, *|- *)master([],]| *$)/ { found = 1 }
-       END { exit found ? 0 : 1 }' "$1"
+  awk '
+    function unq(v) { gsub(/["'"'"' \t]/, "", v); return v }
+    function take(list,   n, i, a) {
+      n = split(list, a, ",")
+      for (i = 1; i <= n; i++) { v = unq(a[i]); if (v != "") { has_list = 1; if (v == "master" || v == "*" || v == "**") hit = 1 } }
+    }
+    /^[ \t]*#/ { next }
+    /^on:[ \t]*[^ \t#]/ {
+      if ($0 ~ /^on:[ \t]*\[?[^]]*push/) { push = 1; nofilter = 1 }
+      on = 0; next
+    }
+    /^on:/ { on = 1; next }
+    on && /^[^ ]/ { on = 0 }
+    on && /^  [a-z_-]+:/ {
+      inpush = ($0 ~ /^  push:/); key = ""
+      if (inpush) { push = 1; seen = 1 }
+      next
+    }
+    on && inpush && /^    [a-z_-]+:/ {
+      key = $0; sub(/^ +/, "", key); sub(/:.*/, "", key)
+      if (key == "branches") { bkey = 1; rest = $0; sub(/^[^:]*:/, "", rest); gsub(/[][]/, "", rest); take(rest) }
+      else if (key == "branches-ignore") ignore = 1
+      else if (key == "tags") tags = 1
+      next
+    }
+    on && inpush && key == "branches" && /^ +- / { v = $0; sub(/^ +- /, "", v); take(v); next }
+    END {
+      if (!push) exit 1
+      if (nofilter || ignore || hit) exit 0
+      if (!bkey && !tags) exit 0
+      exit 1
+    }' "$1"
 }
 
 # shellcheck source=scripts/ci-runs-lib.sh
@@ -41,7 +73,8 @@ for f in "$wf"/*.yml; do
   on_master_push "$f" || continue
   printf '%s\n' "$report" | grep -qxF -- "$name" \
     || gap "$file ('$name') runs on push to master but master-report.yml does not follow it"
-  if grep -qE '^ *runs-on: *macos' "$f"; then
+  # Any macOS label on a line that is not a comment: runs-on, a list or a matrix.
+  if grep -v '^[[:space:]]*#' "$f" | grep -qE 'macos-(latest|[0-9]+)'; then
     printf '%s\n' "$rerun" | grep -qxF -- "$name" \
       || gap "$file ('$name') has a macOS job but rerun-cancelled.yml does not follow it"
     case " $RERUN_WORKFLOWS " in
@@ -56,7 +89,8 @@ done | grep . && gaps=$((gaps + 1))
 
 for t in "$root"/scripts/test-*.sh; do
   b=$(basename "$t")
-  grep -qF -- "scripts/$b" "$wf"/*.yml || gap "scripts/$b is run by no workflow"
+  # Named on a line that is not a comment (a comment runs nothing).
+  cat "$wf"/*.yml | grep -v '^[[:space:]]*#' | grep -qF -- "scripts/$b" || gap "scripts/$b is run by no workflow"
 done
 
 if [ "$gaps" -gt 0 ]; then exit 1; fi

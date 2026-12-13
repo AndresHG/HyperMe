@@ -5,20 +5,24 @@
 #     The morning report's section on master's head commit (AC-1): every workflow run on it
 #     started by push or schedule, the newest of each workflow, with its conclusion, attempt, a
 #     word (green, running or red) and its link; then the open tracking issue, if any; then one
-#     line, `Master: green`, `Master: running` or `Master: red (<every red run>)`. A failed, timed
-#     out, unstarted or cancelled run is red: cancelled is never green. Exit 1 when anything is
-#     red, when the head has no run, or when GitHub does not answer.
+#     line, `Master: green`, `Master: running` or `Master: red (<every red thing>)`. A failed,
+#     timed out, unstarted or cancelled run is red: cancelled is never green. An open tracking
+#     issue is red too: a workflow whose paths the head did not touch has no run on it, and its
+#     red run would otherwise read green (review of PR 981). Exit 1 when anything is red, when the
+#     head has no run, or when GitHub does not answer.
 #
 #   REPO=owner/name sh scripts/master-checks.sh track <run id>
 #     Run by .github/workflows/master-report.yml when a run of a workflow that runs on push to
-#     master finishes (AC-2). For a push run on master of this repository: a failed, timed out or
-#     unstarted run, a cancel in an attempt after the first, or a first cancel that nothing will
-#     re-run while it is still the newest run of its workflow, opens the one issue titled "Master
-#     checks are red" (label harness) or adds to it. A first cancel of Mac jobs no runner took, in
-#     a workflow scripts/ci-rerun-cancelled.sh re-runs, waits for that re-run; a cancel a newer
-#     push replaced says nothing. A green run closes the issue when the newest finished push run
-#     on master of every workflow is green. Anything else, and every other branch, event or
-#     repository, writes nothing. The nightly jobs keep their own issues (scripts/nightly-jobs.txt).
+#     master finishes (AC-2). For a push run on master of this repository it reads that run and
+#     the newest finished push run on master of every workflow, so a report run that GitHub
+#     dropped from its queue costs nothing (review of PR 981). Each of those runs that failed,
+#     timed out or did not start, or was cancelled while still the newest run of its workflow (in
+#     a later attempt, or in the first with anything but Mac jobs no runner took, which
+#     scripts/ci-rerun-cancelled.sh re-runs), is a line; the lines the one issue titled "Master
+#     checks are red" (label harness) does not hold yet open it or are added to it. A cancel a
+#     newer run replaced is no line. With no line, the issue is closed once every workflow's
+#     newest finished push run on master is green. Every other branch, event or repository
+#     writes nothing. The nightly jobs keep their own issues (scripts/nightly-jobs.txt).
 #
 # Lines hold workflow names, files, conclusions, short commits and links only. Anything it cannot
 # read fails it (exit 1), never a silent pass. GH names the `gh` command (tests give a fake);
@@ -54,10 +58,10 @@ word() {
   esac
 }
 
-# open_issue: the number of the open tracking issue, or nothing.
+# open_issue: the open tracking issue as one line of JSON ({number, body}), or nothing.
 open_issue() {
   list=$("$GH" api "repos/$repo/issues?state=open&labels=harness&per_page=100") || return 1
-  printf '%s' "$list" | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty'
+  printf '%s' "$list" | jq -c --arg t "$title" '[.[] | select(.title == $t) | {number, body: (.body // "")}] | first // empty'
 }
 
 report() {
@@ -99,11 +103,17 @@ report() {
   done << EOF
 $lines
 EOF
-  if ! issue=$(open_issue); then
+  if ! found=$(open_issue); then
     echo "Master: red (could not ask GitHub for the tracking issue)"
     exit 1
   fi
-  if [ -n "$issue" ]; then echo "Tracking issue: #$issue $title"; else echo "Tracking issue: none open"; fi
+  if [ -n "$found" ]; then
+    issue=$(printf '%s' "$found" | jq -r .number)
+    echo "Tracking issue: #$issue $title"
+    red="$red${red:+; }tracking issue #$issue open"
+  else
+    echo "Tracking issue: none open"
+  fi
   if [ -n "$red" ]; then
     echo "Master: red ($red)"
     exit 1
@@ -111,38 +121,65 @@ EOF
   if [ -n "$running" ]; then echo "Master: running"; else echo "Master: green"; fi
 }
 
-# write <line>: opens the tracking issue with that line, or adds it to the open one.
-write() {
-  issue=$(open_issue) || broken "the tracking issue cannot be read"
-  if [ -n "$issue" ]; then
-    "$GH" api -X POST "repos/$repo/issues/$issue/comments" -f "body=$1" > /dev/null \
-      || broken "GitHub refused the comment on issue #$issue"
-    echo "master-checks: added to issue #$issue: $1"
-  else
-    "$GH" api -X POST "repos/$repo/issues" -f "title=$title" -f "labels[]=harness" -f "body=$1" > /dev/null \
-      || broken "GitHub refused to open the tracking issue"
-    echo "master-checks: opened the tracking issue: $1"
+# line_of <run json>: the issue's line for a run.
+line_of() {
+  printf '%s' "$1" | jq -r --arg what "$2" '"\(.name | gsub("[\t\n\r]"; " ")) (\(.path | sub("^\\.github/workflows/"; ""))): \($what) on master at \((.head_sha // "") | .[0:7]), attempt \(.run_attempt): \(.html_url)"'
+}
+
+# red_line <run json>: the issue's line for a finished push run on master, or nothing when it is
+# green, was replaced by a newer run of its workflow, or is a cancel ci-rerun-cancelled.sh re-runs.
+red_line() {
+  f=$(printf '%s' "$1" | jq -r '[(.id | tostring), (.conclusion // "none"), (.run_attempt | tostring),
+      (.path | sub("^\\.github/workflows/"; ""))] | join("\n")') || broken "a run is not what was expected"
+  rid=$(printf '%s\n' "$f" | sed -n 1p)
+  rc=$(printf '%s\n' "$f" | sed -n 2p)
+  ra=$(printf '%s\n' "$f" | sed -n 3p)
+  rf=$(printf '%s\n' "$f" | sed -n 4p)
+  case "$ra" in "" | *[!0-9]*) broken "run $rid has no attempt number ('$ra')" ;; esac
+  case "$rc" in
+    success | skipped | neutral) return 0 ;;
+    cancelled) ;;
+    *)
+      line_of "$1" "$rc"
+      return 0
+      ;;
+  esac
+  # A cancel: asked as scripts/ci-rerun-cancelled.sh asks it, the newest run of any event.
+  newest=$("$GH" api "repos/$repo/actions/workflows/$rf/runs?branch=master&per_page=1") \
+    || broken "the newest $rf run on master cannot be read"
+  newest_id=$(printf '%s' "$newest" | jq -r '.workflow_runs[0].id // empty') \
+    || broken "the newest $rf run on master is not what was expected"
+  if [ -n "$newest_id" ] && [ "$newest_id" != "$rid" ]; then
+    echo "master-checks: run $newest_id replaced cancelled run $rid on master." >&2
+    return 0
   fi
+  if [ "$ra" -gt 1 ]; then
+    line_of "$1" "cancelled twice"
+    return 0
+  fi
+  case " $RERUN_WORKFLOWS " in
+    *" $rf "*)
+      jobs=$("$GH" api --paginate "repos/$repo/actions/runs/$rid/attempts/$ra/jobs?per_page=100") \
+        || broken "the jobs of run $rid cannot be read"
+      kinds=$(printf '%s' "$jobs" | job_kinds) || broken "the jobs of run $rid are not what was expected"
+      if [ -n "$(kind_names unrun)" ] && [ -z "$(kind_names other)" ]; then
+        echo "master-checks: run $rid holds only Mac jobs no runner took; rerun-cancelled.yml re-runs it once." >&2
+        return 0
+      fi
+      ;;
+  esac
+  line_of "$1" cancelled
 }
 
 track() {
   id=$1
   run=$("$GH" api "repos/$repo/actions/runs/$id") || broken "run $id cannot be read"
-  fields=$(printf '%s' "$run" | jq -r '[(.repository.full_name // ""), .head_branch, .event, .status,
-      (.conclusion // "none"), (.run_attempt | tostring), (.name | gsub("[\t\n\r]"; " ")), .path,
-      (.head_sha // ""), .html_url] | join("\n")') || broken "run $id is not what was expected"
+  fields=$(printf '%s' "$run" | jq -r '[(.repository.full_name // ""), .head_branch, .event, .status]
+      | join("\n")') || broken "run $id is not what was expected"
   owner=$(printf '%s\n' "$fields" | sed -n 1p)
   branch=$(printf '%s\n' "$fields" | sed -n 2p)
   event=$(printf '%s\n' "$fields" | sed -n 3p)
   status=$(printf '%s\n' "$fields" | sed -n 4p)
-  conclusion=$(printf '%s\n' "$fields" | sed -n 5p)
-  attempt=$(printf '%s\n' "$fields" | sed -n 6p)
-  name=$(printf '%s\n' "$fields" | sed -n 7p)
-  path=$(printf '%s\n' "$fields" | sed -n 8p)
-  sha=$(printf '%s\n' "$fields" | sed -n 9p | cut -c1-7)
-  url=$(printf '%s\n' "$fields" | sed -n 10p)
-  file=${path#.github/workflows/}
-
   if [ "$repo" != "{owner}/{repo}" ] && [ "$owner" != "$repo" ]; then
     echo "master-checks: run $id is a run of '$owner'; nothing to do."
     exit 0
@@ -155,59 +192,77 @@ track() {
     echo "master-checks: run $id has not finished ($status); nothing to do."
     exit 0
   fi
-  case "$attempt" in "" | *[!0-9]*) broken "run $id has no attempt number ('$attempt')" ;; esac
-  line="$name ($file): $conclusion on master at $sha, attempt $attempt: $url"
 
-  case "$conclusion" in
-    success | skipped | neutral)
-      issue=$(open_issue) || broken "the tracking issue cannot be read"
-      if [ -z "$issue" ]; then
-        echo "master-checks: run $id is green and no tracking issue is open."
-        exit 0
-      fi
-      pushed=$("$GH" api "repos/$repo/actions/runs?branch=master&event=push&status=completed&per_page=100") \
-        || broken "the finished push runs on master cannot be read"
-      reds=$(printf '%s' "$pushed" | jq -r '.workflow_runs | group_by(.path) | map(max_by(.id))
-          | map(select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral"))
-          | map(.name) | join("; ")') || broken "the finished push runs on master are not what was expected"
-      if [ -n "$reds" ]; then
-        echo "master-checks: run $id is green; the issue stays open for: $reds"
-        exit 0
-      fi
-      "$GH" api -X POST "repos/$repo/issues/$issue/comments" -f "body=$line" > /dev/null \
-        || broken "GitHub refused the comment on issue #$issue"
-      "$GH" api -X PATCH "repos/$repo/issues/$issue" -f state=closed > /dev/null \
-        || broken "GitHub refused to close issue #$issue"
-      echo "master-checks: every workflow's newest push run on master is green; closed issue #$issue."
-      ;;
-    cancelled)
-      if [ "$attempt" -gt 1 ]; then
-        write "$name ($file): cancelled twice on master at $sha, attempt $attempt: $url"
-        exit 0
-      fi
-      newest=$("$GH" api "repos/$repo/actions/workflows/$file/runs?branch=master&event=push&per_page=1") \
-        || broken "the newest $file run on master cannot be read"
-      newest_id=$(printf '%s' "$newest" | jq -r '.workflow_runs[0].id // empty') \
-        || broken "the newest $file run on master is not what was expected"
-      if [ -n "$newest_id" ] && [ "$newest_id" != "$id" ]; then
-        echo "master-checks: run $newest_id replaced run $id on master; nothing to do."
-        exit 0
-      fi
-      case " $RERUN_WORKFLOWS " in
-        *" $file "*)
-          jobs=$("$GH" api --paginate "repos/$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100") \
-            || broken "the jobs of run $id cannot be read"
-          kinds=$(printf '%s' "$jobs" | job_kinds) || broken "the jobs of run $id are not what was expected"
-          if [ -n "$(kind_names unrun)" ] && [ -z "$(kind_names other)" ]; then
-            echo "master-checks: run $id holds only Mac jobs no runner took; rerun-cancelled.yml re-runs it once."
-            exit 0
-          fi
-          ;;
-      esac
-      write "$line"
-      ;;
-    *) write "$line" ;;
-  esac
+  found=$(open_issue) || broken "the tracking issue cannot be read"
+  issue=""
+  known=""
+  if [ -n "$found" ]; then
+    issue=$(printf '%s' "$found" | jq -r .number)
+    comments=$("$GH" api "repos/$repo/issues/$issue/comments?per_page=100") \
+      || broken "the comments of issue #$issue cannot be read"
+    known=$(printf '%s' "$found" | jq -r .body; printf '%s' "$comments" | jq -r '.[].body // ""') \
+      || broken "the comments of issue #$issue are not what was expected"
+  fi
+  pushed=$("$GH" api "repos/$repo/actions/runs?branch=master&event=push&status=completed&per_page=100") \
+    || broken "the finished push runs on master cannot be read"
+  newest=$(printf '%s' "$pushed" | jq -c '.workflow_runs | group_by(.path) | map(max_by(.id))') \
+    || broken "the finished push runs on master are not what was expected"
+
+  # This run, then the newest finished push run on master of every other workflow.
+  lines=$(red_line "$run") || exit 1
+  others=$(printf '%s' "$newest" | jq -c --argjson id "$id" '.[] | select(.id != $id)')
+  if [ -n "$others" ]; then
+    while IFS= read -r other; do
+      l=$(red_line "$other") || exit 1
+      [ -z "$l" ] || lines="$lines${lines:+
+}$l"
+    done << EOF
+$others
+EOF
+  fi
+
+  if [ -z "$lines" ]; then
+    if [ -z "$issue" ]; then
+      echo "master-checks: nothing red on master, and no tracking issue is open."
+      exit 0
+    fi
+    not_green=$(printf '%s' "$newest" | jq -r 'map(select(.conclusion != "success" and .conclusion != "skipped"
+        and .conclusion != "neutral") | .name) | join("; ")')
+    if [ -n "$not_green" ]; then
+      echo "master-checks: issue #$issue stays open until these are green on master: $not_green"
+      exit 0
+    fi
+    "$GH" api -X POST "repos/$repo/issues/$issue/comments" -f "body=$(line_of "$run" "$(printf '%s' "$run" | jq -r .conclusion)")" > /dev/null \
+      || broken "GitHub refused the comment on issue #$issue"
+    "$GH" api -X PATCH "repos/$repo/issues/$issue" -f state=closed > /dev/null \
+      || broken "GitHub refused to close issue #$issue"
+    echo "master-checks: every workflow's newest push run on master is green; closed issue #$issue."
+    exit 0
+  fi
+
+  # Only the lines the issue does not hold yet, each known by its attempt and link.
+  todo=""
+  while IFS= read -r l; do
+    if printf '%s\n' "$known" | grep -qF -- "attempt ${l##*, attempt }"; then continue; fi
+    todo="$todo${todo:+
+}$l"
+  done << EOF
+$lines
+EOF
+  if [ -z "$todo" ]; then
+    echo "master-checks: issue #$issue already holds every red run on master."
+    exit 0
+  fi
+  if [ -n "$issue" ]; then
+    "$GH" api -X POST "repos/$repo/issues/$issue/comments" -f "body=$todo" > /dev/null \
+      || broken "GitHub refused the comment on issue #$issue"
+    echo "master-checks: added to issue #$issue:"
+  else
+    "$GH" api -X POST "repos/$repo/issues" -f "title=$title" -f "labels[]=harness" -f "body=$todo" > /dev/null \
+      || broken "GitHub refused to open the tracking issue"
+    echo "master-checks: opened the tracking issue:"
+  fi
+  printf '%s\n' "$todo"
 }
 
 case "${1:-}" in

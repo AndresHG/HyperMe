@@ -8,8 +8,8 @@
 #   REPO=owner/name sh scripts/ci-rerun-cancelled.sh <run id>
 #
 # It re-runs (`gh run rerun <id> --failed`) only when all of these hold:
-# - the run is a finished run of one of those workflows in this repository, and the newest run of
-#   that workflow on its branch. The branch name, which a fork chooses, is only ever passed as an argument
+# - the run is a finished run of one of those workflows in this repository, from a head in this
+#   repository (never a fork's pull request), and the newest run of that workflow on its branch. The branch name, which a fork chooses, is only ever passed as an argument
 #   (encoded for the URL), never read by a shell;
 # - every job that did not pass or was not skipped is a Mac job (a `macos` label) that was
 #   cancelled with no runner and no step, or the CI gate, which fails on such a job. A real failure beside it is never re-run: `--failed`
@@ -43,7 +43,7 @@ broken() {
 }
 
 run=$("$GH" api "repos/$repo/actions/runs/$id") || broken "run $id cannot be read"
-fields=$(printf '%s' "$run" | jq -r '[.path, .status, (.run_attempt | tostring), .head_branch, .html_url, (.repository.full_name // ""), (.conclusion // "")] | join("\n")') \
+fields=$(printf '%s' "$run" | jq -r '[.path, .status, (.run_attempt | tostring), .head_branch, .html_url, (.repository.full_name // ""), (.conclusion // ""), (.head_repository.full_name // "")] | join("\n")') \
   || broken "run $id is not what was expected"
 path=$(printf '%s\n' "$fields" | sed -n 1p)
 state=$(printf '%s\n' "$fields" | sed -n 2p)
@@ -52,8 +52,15 @@ branch=$(printf '%s\n' "$fields" | sed -n 4p)
 url=$(printf '%s\n' "$fields" | sed -n 5p)
 owner=$(printf '%s\n' "$fields" | sed -n 6p)
 conclusion=$(printf '%s\n' "$fields" | sed -n 7p)
+head_owner=$(printf '%s\n' "$fields" | sed -n 8p)
 
 [ "$owner" = "$repo" ] || broken "run $id is a run of '$owner', not of $repo"
+# A fork's pull request runs here as a run of this repository: its head is someone else's, and
+# its Mac minutes are not this script's to spend again (issue 977, review of PR 981).
+if [ "$head_owner" != "$repo" ]; then
+  echo "ci-rerun-cancelled: run $id is from '$head_owner', not from $repo; it is not re-run."
+  exit 0
+fi
 file=${path#.github/workflows/}
 case " $RERUN_WORKFLOWS " in
   *" $file "*) [ "$path" = ".github/workflows/$file" ] || broken "run $id is a run of '$path'" ;;

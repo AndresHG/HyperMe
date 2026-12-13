@@ -72,6 +72,43 @@ jobs:
 EOF
 if out=$(sh "$repo/scripts/ci-wiring.sh" --root "$work/root" 2>&1); then ok "AC-4 a push to other branches is not master's"; else not_ok "AC-4 a push to other branches is not master's: $out"; fi
 
+# Every way a workflow can say it runs on push to master is read; one it cannot read counts as
+# master's (review of PR 981, finding 3).
+n=0
+for on in '  push:\n    branches:\n      - master' "  push:\n    branches: ['master']" '  push:\n    branches: ["master", "release/**"]' \
+  '  push:' '  push:\n    branches-ignore: [wip]' '  push:\n    branches: ["**"]' 'ON-INLINE'; do
+  n=$((n + 1))
+  fresh
+  if [ "$on" = ON-INLINE ]; then
+    printf 'name: Shape %s\non: [push, pull_request]\njobs:\n  a:\n    runs-on: ubuntu-latest\n' "$n" > "$W/shape.yml"
+  else
+    printf 'name: Shape %s\non:\n%b\njobs:\n  a:\n    runs-on: ubuntu-latest\n' "$n" "$on" > "$W/shape.yml"
+  fi
+  fails "AC-4 a push to master written as shape $n is read" "shape.yml ('Shape $n') runs on push to master but master-report.yml does not follow it"
+done
+fresh
+printf 'name: Tags\non:\n  push:\n    tags: ["v*"]\njobs:\n  a:\n    runs-on: macos-26\n' > "$W/tags.yml"
+if out=$(sh "$repo/scripts/ci-wiring.sh" --root "$work/root" 2>&1); then ok "AC-4 a push of tags only is not master's"; else not_ok "AC-4 a push of tags only is not master's: $out"; fi
+
+# A macOS job is found however runs-on names it (review of PR 981, finding 6).
+fresh
+cat > "$W/matrix.yml" <<'EOF'
+name: Matrix
+on:
+  push:
+    branches: [master]
+jobs:
+  a:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: true
+EOF
+edit master-report.yml 's/workflows: \[CI, /workflows: [CI, Matrix, /'
+fails "AC-4 a macOS job in a matrix is found" "matrix.yml ('Matrix') has a macOS job but rerun-cancelled.yml does not follow it"
+
 fresh
 edit rerun-cancelled.yml 's/workflows: \[CI, End to end, Look, Rig build\]/workflows: [CI, End to end, Look]/'
 fails "AC-4 a master Mac workflow left out of rerun-cancelled.yml" "rig-build.yml ('Rig build') has a macOS job but rerun-cancelled.yml does not follow it"
@@ -87,6 +124,12 @@ fails "AC-4 master-report.yml following a workflow that does not exist" "master-
 fresh
 printf '#!/bin/sh\necho ok\n' > "$work/root/scripts/test-new-thing.sh"
 fails "AC-4 a test script run by no workflow" "scripts/test-new-thing.sh is run by no workflow"
+
+# A test script named only in a comment is not run (review of PR 981, finding 5).
+fresh
+printf '#!/bin/sh\necho ok\n' > "$work/root/scripts/test-new-thing.sh"
+printf '      # TODO: sh scripts/test-new-thing.sh\n' >> "$W/ci.yml"
+fails "AC-4 a test script named only in a comment is not run" "scripts/test-new-thing.sh is run by no workflow"
 
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed"

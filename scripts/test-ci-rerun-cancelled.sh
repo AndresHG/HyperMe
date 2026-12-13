@@ -67,7 +67,7 @@ run() {
     --arg path "${4:-.github/workflows/ci.yml}" --arg branch "${5:-feature/one}" --arg repo "${6:-owner/name}" \
     --arg conclusion "${7:-failure}" \
     '{id: $id, run_attempt: $attempt, status: $status, conclusion: $conclusion, path: $path,
-      head_branch: $branch, repository: {full_name: $repo}, html_url: "https://example.invalid/runs/\($id)"}' \
+      head_branch: $branch, repository: {full_name: $repo}, head_repository: {full_name: $repo}, html_url: "https://example.invalid/runs/\($id)"}' \
     > "$api/repos_owner_name_actions_runs_$1"
 }
 # newest <id> [encoded branch] [workflow file]: the newest run of that workflow on that branch.
@@ -306,6 +306,14 @@ fresh; run 943 1 completed .github/workflows/pages-look.yml master; newest 943 m
 job "Page images (WebKit, macos-26)" cancelled "GitHub Actions 7" 18 macos-26; jobs 943 1
 answer 943
 expect 0 "" "#977 AC-3 a Look run cancelled after it ran"
+
+# #977: a fork's pull request run is never re-run (it is a run of this repository, from a head
+# someone else holds; review of PR 981, finding 8).
+fresh; run 950 1 completed .github/workflows/pages-look.yml feature/one; newest 950 feature%2Fone pages-look.yml
+jq '.head_repository.full_name = "someone/fork"' "$api/repos_owner_name_actions_runs_950" > "$api/x" && mv "$api/x" "$api/repos_owner_name_actions_runs_950"
+job "Page images (WebKit, macos-26)" cancelled "" 0 macos-26; jobs 950 1
+answer 950
+expect 0 "" "#977 a fork's pull request run is not re-run" "someone/fork"
 
 # T-2 AC-7: GitHub cannot be read, or refuses the re-run: the workflow fails, never a silent pass.
 fresh

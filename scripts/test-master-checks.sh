@@ -44,6 +44,9 @@ H=abcdef1234567890abcdef1234567890abcdef12
 fresh() {
   rm -rf "$api"
   mkdir "$api"
+  # By default: no other finished push run on master, and issue 70 has no comment.
+  printf '{"workflow_runs":[]}' > "$api/$(f "repos/owner/name/actions/runs?branch=master&event=push&status=completed&per_page=100")"
+  echo '[]' > "$api/$(f "repos/owner/name/issues/70/comments?per_page=100")"
 }
 f() { printf '%s' "$1" | tr '/?&=' '____'; }
 # head_is <sha>: master's head commit.
@@ -68,9 +71,10 @@ pushed() {
 }
 # one <run json>: the run as `actions/runs/<id>` gives it.
 one() { printf '%s' "$1" > "$api/$(f "repos/owner/name/actions/runs/$(printf '%s' "$1" | jq -r .id)")"; }
-# newest_of <file> <id>: the newest push run of that workflow on master.
+# newest_of <file> <id>: the newest run of that workflow on master, of any event, as
+# scripts/ci-rerun-cancelled.sh asks it (review of PR 981, finding 4).
 newest_of() {
-  printf '{"workflow_runs":[{"id":%s}]}' "$2" > "$api/$(f "repos/owner/name/actions/workflows/$1/runs?branch=master&event=push&per_page=1")"
+  printf '{"workflow_runs":[{"id":%s}]}' "$2" > "$api/$(f "repos/owner/name/actions/workflows/$1/runs?branch=master&per_page=1")"
 }
 # jobs_of <id> <attempt> <json jobs array>
 jobs_of() { printf '{"jobs":%s}' "$3" > "$api/$(f "repos/owner/name/actions/runs/$1/attempts/$2/jobs?per_page=100")"; }
@@ -113,8 +117,15 @@ has "AC-1 a failed run reads red, by name" "^Look \\(pages-look.yml\\): failure,
 has "AC-1 a cancelled run reads red, with its attempt" "^Rig build \\(rig-build.yml\\): cancelled, attempt 2, red"
 has "AC-1 a run still going reads running" "^End to end \\(e2e.yml\\): in_progress, attempt 1, running"
 has "AC-1 the report names the open tracking issue" "^Tracking issue: #70 Master checks are red$"
-has "AC-1 the last line names every red run" "^Master: red \\(Look: failure; Rig build: cancelled\\)$"
+has "AC-1 the last line names every red run and the open issue" "^Master: red \\(Look: failure; Rig build: cancelled; tracking issue #70 open\\)$"
 exits "AC-1 a red run exits 1" 1
+
+# An open tracking issue is never green, even when every run on the head is (a workflow whose
+# paths the head did not touch has no run on it; review of PR 981, finding 2).
+fresh; head_is "$H"; issues "$GH_ISSUE"; on_head "$(r 25 ci.yml CI push completed success)"
+go report
+has "AC-1 an open tracking issue reads red" "^Master: red \\(tracking issue #70 open\\)$"
+exits "AC-1 an open tracking issue exits 1" 1
 
 # Only the newest run of a workflow on the head counts: a re-run that passed replaces the cancel.
 fresh; head_is "$H"; issues '[]'
@@ -146,7 +157,7 @@ exits "AC-1 the issues not answering exits 1" 1
 
 # ------------------------------------------------------------------ track (AC-2)
 
-issue_red='[{"number":70,"title":"Master checks are red"}]'
+issue_red='[{"number":70,"title":"Master checks are red","body":"opened"}]'
 
 # A failed push run on master opens the issue when none is open.
 fresh; issues '[]'; one "$(r 101 pages-look.yml Look push completed failure)"
@@ -166,9 +177,14 @@ for c in startup_failure action_required; do
 done
 
 # A second cancel is tracked as one.
-fresh; issues '[]'; one "$(r 104 e2e.yml "End to end" push completed cancelled 2)"
+fresh; issues '[]'; one "$(r 104 e2e.yml "End to end" push completed cancelled 2)"; newest_of e2e.yml 104
 go track 104
 wrote "AC-2 a cancel in a later attempt is tracked" "body=End to end \\(e2e.yml\\): cancelled twice on master at abcdef1, attempt 2"
+
+# A second cancel a newer push replaced says nothing either (review of PR 981, finding 7).
+fresh; issues '[]'; one "$(r 114 e2e.yml "End to end" push completed cancelled 2)"; newest_of e2e.yml 198
+go track 114
+wrote_nothing "AC-2 a superseded second cancel opens nothing"
 
 # A first cancel that a newer push replaced says nothing.
 fresh; issues '[]'; one "$(r 105 pages-look.yml Look push completed cancelled)"; newest_of pages-look.yml 199
@@ -202,7 +218,8 @@ wrote "AC-2 green everywhere closes the issue" "^-X PATCH repos/owner/name/issue
 wrote "AC-2 the closing comment names the run" "^-X POST repos/owner/name/issues/70/comments -f body=Look \\(pages-look.yml\\): success on master at abcdef1, attempt 1: https://example.invalid/runs/110"
 
 # ... and leaves it open while another workflow's newest is red.
-fresh; issues "$issue_red"; one "$(r 111 pages-look.yml Look push completed success)"
+fresh; issues '[{"number":70,"title":"Master checks are red","body":"End to end (e2e.yml): failure on master at abcdef1, attempt 1: https://example.invalid/runs/108"}]'
+one "$(r 111 pages-look.yml Look push completed success)"
 pushed "$(r 111 pages-look.yml Look push completed success)" "$(r 108 e2e.yml "End to end" push completed failure)"
 go track 111
 wrote_nothing "AC-2 a green run leaves the issue open while another workflow is red"
@@ -210,6 +227,37 @@ wrote_nothing "AC-2 a green run leaves the issue open while another workflow is 
 fresh; issues '[]'; one "$(r 112 ci.yml CI push completed success)"
 go track 112
 wrote_nothing "AC-2 a green run with no issue open writes nothing"
+
+# A report run that was dropped (GitHub keeps one waiting run per concurrency group and cancels
+# the one before) costs nothing: each run reads every workflow's newest finished push run on
+# master and writes any red one the issue does not hold yet (review of PR 981, finding 1).
+fresh; issues '[]'; one "$(r 140 ci.yml CI push completed success)"
+pushed "$(r 140 ci.yml CI push completed success)" "$(r 139 gates.yml Gates push completed failure)"
+go track 140
+wrote "AC-2 a red run whose own report was lost is written by the next" "body=Gates \\(gates.yml\\): failure on master at abcdef1, attempt 1: https://example.invalid/runs/139$"
+# ... once: a line the issue already holds, in its body or a comment, is not written again.
+fresh; issues '[{"number":70,"title":"Master checks are red","body":"Gates (gates.yml): failure on master at abcdef1, attempt 1: https://example.invalid/runs/139"}]'
+one "$(r 141 ci.yml CI push completed success)"
+pushed "$(r 141 ci.yml CI push completed success)" "$(r 139 gates.yml Gates push completed failure)"
+go track 141
+wrote_nothing "AC-2 a red run already in the issue's body is not written again"
+fresh; issues "$issue_red"; echo '[{"body":"Gates (gates.yml): failure on master at abcdef1, attempt 1: https://example.invalid/runs/139"}]' > "$api/$(f "repos/owner/name/issues/70/comments?per_page=100")"
+one "$(r 142 ci.yml CI push completed success)"
+pushed "$(r 142 ci.yml CI push completed success)" "$(r 139 gates.yml Gates push completed failure)"
+go track 142
+wrote_nothing "AC-2 a red run already in a comment is not written again"
+# A red run on an older commit is written even when a newer run of its workflow is green: a
+# failure with no change to the code is what the flakiness count needs (#941).
+fresh; issues '[]'; one "$(r 143 pages-look.yml Look push completed failure)"
+pushed "$(r 144 pages-look.yml Look push completed success)" "$(r 143 pages-look.yml Look push completed failure)"
+go track 143
+wrote "AC-2 a red run replaced by a green one is still written" "body=Look \\(pages-look.yml\\): failure on master at abcdef1, attempt 1: https://example.invalid/runs/143$"
+# A cancel still being re-run keeps the issue open: it is neither red nor green yet.
+fresh; issues "$issue_red"; one "$(r 145 ci.yml CI push completed success)"
+pushed "$(r 145 ci.yml CI push completed success)" "$(r 146 pages-look.yml Look push completed cancelled)"
+newest_of pages-look.yml 146; jobs_of 146 1 "$unrun"
+go track 145
+wrote_nothing "AC-2 a cancel being re-run leaves the issue open, unwritten"
 
 # Never another branch, event or repository; never a run still going.
 fresh; issues '[]'; one "$(r 120 ci.yml CI pull_request completed failure 1 feature/x)"
