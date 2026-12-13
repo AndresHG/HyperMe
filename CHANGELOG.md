@@ -6,7 +6,7 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.3.1] - not yet released
+## [0.3.1] - 2026-12-13
 
 The leftovers of 0.2 and 0.3: HyperMe says why when it cannot do what you asked, a tool you
 switch off in Settings stops the background work that uses it, and mail, Today, Chat and the
