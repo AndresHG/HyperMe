@@ -26,9 +26,11 @@
 # R-6: a check that ran nothing is never read as passed. A malformed exception line is no
 # exception, and R-6 is red for it.
 #
-# --release-head <ref> (#973, the release script's call): the commit to be released may differ
-# from the candidate (--commit) only by files under docs/results/, the records that land after the
-# rehearsal, and must contain it. One more line, `Release <green|red> released: <why>`; red exits
+# --release-head <ref> (#973, the release script's call): the commit to be released must contain
+# the candidate (--commit) and may differ from it only in what does not ship: documentation by
+# scripts/ci-docs-only.sh, or a path scripts/release-may-differ.txt lists (the test system); never
+# app/, crates/, Cargo files, build settings or the scripts that build, sign or publish (SHIPS
+# below). Anything else is a new candidate, rehearsed again. One more line, `Release <green|red> released: <why>`; red exits
 # 1 and no exception lifts it.
 #
 # What each question reads (records from the working tree of --root, code from the commit):
@@ -38,7 +40,9 @@
 #                  `[person: Pn]` step stands with its code; `[run]`, `[mac]` and `[m]` steps
 #                  need "passed" on this commit. A `[not automated: #n]` step (a machine could run
 #                  it, the tools cannot yet) is counted apart and named, and R-1 is red while one
-#                  remains (#973).
+#                  remains (#973). Passes are counted by tag: a `[mac]` pass is "unattended" only
+#                  when the table says so (its record took `--unattended`), else "with the owner
+#                  present", since full-screen control needs him at his Mac to approve it.
 #   R-2 ledger     docs/results/sittings-ledger.md, "Found by the owner": the last column of every
 #                  row is one or more test names in code spans and nothing else; each name of a
 #                  row of --version is in the tree at the commit and passed in the ledger.
@@ -87,7 +91,7 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 exec python3 - "$root" "$@" <<'PY'
-import datetime, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
+import datetime, fnmatch, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
 
 REPO = sys.argv[1]
 ARGS = sys.argv[2:]
@@ -139,6 +143,7 @@ class Gate:
         self.commit = o["commit"]
         self.detail = o["detail"]
         self._steps = None
+        self.where = {}
         self._ledger = None
         self._record = None
         self.ledger_refused = None
@@ -384,6 +389,7 @@ class Gate:
         if not os.path.isfile(path):
             return None, None, {}, f"the hands-on table {line[3]} is missing"
         text = open(path, encoding="utf-8").read()
+        self.where = {}
         m = re.search(r"built from `([0-9a-f]+)`", text)
         sha = re.search(r"SHA-256 `([0-9a-f]+)`", text)
         rows, twice = {}, []
@@ -393,6 +399,7 @@ class Gate:
                 if c[0] in rows:
                     twice.append(c[0])
                 rows[c[0]] = c[2]
+                self.where[c[0]] = c[3]
         if twice:
             return None, None, {}, f"the hands-on table lists {', '.join(twice)} twice"
         return (m.group(1) if m else None), (sha.group(1) if sha else None), rows, None
@@ -438,8 +445,13 @@ class Gate:
                 v = None if got == "passed" else f"'{got}' in the hands-on table" if got else "not in the hands-on table"
             if v:
                 bad.append((sid, kind, v))
+            elif kind == "mac":
+                # A [mac] pass is not a machine's alone unless its record says unattended (#973).
+                alone = "unattended" in self.where.get(sid, "")
+                key = "mac passed unattended" if alone else "mac passed with the owner present"
+                counts[key] = counts.get(key, 0) + 1
             elif kind != "person":
-                counts["passed"] = counts.get("passed", 0) + 1
+                counts[f"{kind} passed"] = counts.get(f"{kind} passed", 0) + 1
             self.say(f"{sid:<6} {kind:<6} {v or ('needs a person ' + st['value'] if kind == 'person' else 'passed')}")
         if not steps:
             return "red", "the steps file has no step"
@@ -767,8 +779,36 @@ def main():
     return 1 if red else 0
 
 
+# What a release builds, signs, checks or publishes: never allowed to differ from the candidate,
+# whatever scripts/release-may-differ.txt says (#973).
+SHIPS = ["app/*", "crates/*", "Cargo.toml", "Cargo.lock", ".cargo/*", ".config/*", "*.rs",
+         "scripts/bundle-macos.sh", "scripts/release-macos.sh", "scripts/release-symbols.sh",
+         "scripts/signing.sh", "scripts/create-signing-identity.sh", "scripts/ci-quarantine.sh"]
+
+
+def may_differ(paths):
+    """The paths a released commit may change after the candidate: documentation by
+    scripts/ci-docs-only.sh, or a glob of scripts/release-may-differ.txt; never one of SHIPS."""
+    listed = os.environ.get("VERSION_GATE_MAY_DIFFER") or os.path.join(REPO, "scripts", "release-may-differ.txt")
+    globs = []
+    if os.path.isfile(listed):
+        globs = [l.strip() for l in open(listed, encoding="utf-8") if l.strip() and not l.lstrip().startswith("#")]
+    docs = os.path.join(REPO, "scripts", "ci-docs-only.sh")
+    ok = []
+    for p in paths:
+        if any(fnmatch.fnmatchcase(p, s) for s in SHIPS):
+            continue
+        if any(fnmatch.fnmatchcase(p, g) for g in globs):
+            ok.append(p)
+            continue
+        out = subprocess.run(["sh", docs], input=p + "\n", capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout.strip() == "false":
+            ok.append(p)
+    return ok
+
+
 def released(root, candidate, ref):
-    """The released commit may differ from the candidate only under docs/results/ (#973)."""
+    """The released commit may differ from the candidate only by what does not ship (#973)."""
     head = git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}").stdout.strip()
     if not head:
         return "red", f"no commit '{ref}'"
@@ -776,11 +816,14 @@ def released(root, candidate, ref):
         return "red", f"{head[:7]} does not contain the candidate {candidate[:7]}: rehearse the commit you release"
     names = git(root, "diff", "--name-only", "--no-renames", candidate, head).stdout.split("\n")
     names = [x for x in names if x]
-    other = [x for x in names if not x.startswith("docs/results/")]
+    allowed = set(may_differ(names))
+    other = [x for x in names if x not in allowed]
     if other:
         shown = ", ".join(other[:6]) + (f" and {len(other) - 6} more" if len(other) > 6 else "")
-        return "red", f"{head[:7]} differs from the candidate {candidate[:7]} outside docs/results/: {shown}"
-    return "green", f"{head[:7]} differs from the candidate {candidate[:7]} only under docs/results/ ({len(names)} file(s))"
+        return "red", (f"{head[:7]} differs from the candidate {candidate[:7]} in what may ship: {shown}; "
+                       f"rehearse {head[:7]} as the candidate")
+    return "green", (f"{head[:7]} differs from the candidate {candidate[:7]} only in documentation and the "
+                     f"test system ({len(names)} file(s))")
 
 
 sys.exit(main())

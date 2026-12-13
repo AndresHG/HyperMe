@@ -349,7 +349,7 @@ for f in hyperme.sqlite3-wal hyperme.sqlite3-shm history/history.sqlite3-wal his
   if [ -e "$DATA/$f" ]; then not_ok "AC-10 a check on a closed WAL store makes no $f"; else ok "AC-10 a check on a closed WAL store makes no $f"; fi
 done
 sh "$ho" shot --run "$R" M-2 > /dev/null
-sh "$ho" record --run "$R" M-2 passed > /dev/null
+sh "$ho" record --run "$R" M-2 passed --unattended > /dev/null
 lacks "AC-12 the state file holds no query text" "$R/state.txt" "oat milk"
 
 # M-3: mail not synced since the copy started: not run, then synced: two waiting.
@@ -374,6 +374,7 @@ sh "$ho" record --run "$R" M-5 passed > /dev/null
 
 # K-1 an m step, with its evidence file.
 echo "numbers" > "$W/k1.txt"
+code "#973 --unattended is for a [mac] step only (an [m] step is always a script)" 2 sh "$ho" record --run "$R" K-1 passed --evidence "$W/k1.txt" --unattended
 code "AC-2 an m step records its evidence file" 0 sh "$ho" record --run "$R" K-1 passed --evidence "$W/k1.txt"
 
 # ------------------------------------------------------------------ AC-2, AC-3, AC-7: report
@@ -389,6 +390,8 @@ verdict "AC-10 a failed precondition is not run, not failed" M-4 "not run (preco
 verdict "AC-4 a keys step in a run without the keys is not run" M-5 "not run"
 verdict "AC-2 an m step with evidence passes" K-1 "passed"
 has "AC-7 the table names the commit" "$TABLE" "1111111"
+has "#973 a [mac] step recorded without --unattended reads the owner present" "$TABLE" "| M-1 | mac | passed | the dev app on his Mac, the owner present (full-screen control) |"
+has "#973 a [mac] step recorded --unattended reads unattended" "$TABLE" "| M-2 | mac | passed | the dev app on his Mac, unattended (background control) |"
 has "AC-7 the table names the shot inside the run folder" "$TABLE" "run folder shots/M-1-1.png"
 lacks "AC-7 the table holds no run folder path" "$TABLE" "$R"
 lacks "AC-7 the table holds no step's words" "$TABLE" "oat milk"

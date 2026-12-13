@@ -151,6 +151,10 @@ samples wkafter "$same" "0.06 24576 24576 600;0.06 24576 24576 4200;0.06 24576 2
 [ "$(run flat --seconds 10m "$dev_a" "$dev_b")" = 2 ] &&
   grep -q "REFUSED: --seconds" "$work/out" &&
   pass "refuses --seconds that is not a whole number" || fail "--seconds 10m was not refused: $(cat "$work/out")"
+# T-9 (verifier on PR 948): a round of no time measures nothing.
+[ "$(run flat --seconds 0 "$dev_a" "$dev_b")" = 2 ] &&
+  grep -q "REFUSED: --seconds" "$work/out" && ! grep -q "verdict:" "$work/out" &&
+  pass "refuses --seconds 0" || fail "--seconds 0 was not refused: $(cat "$work/out")"
 # A bundle already running is refused: a stand-in that stays up, started from its own path.
 live=$(bundle live org.hyperme.HyperMe.dev yes)
 printf '#!/bin/sh\n# HYPERME_REQUIRE_TEST_COPY\nwhile :; do sleep 1; done\n' > "$live/Contents/MacOS/hyperme"
@@ -263,6 +267,22 @@ stay=$(bundle stay org.hyperme.HyperMe.dev yes)
 printf '#!/bin/sh\n# HYPERME_REQUIRE_TEST_COPY\nwhile :; do sleep 1; done\n' > "$stay/Contents/MacOS/hyperme"
 [ "$(real "$stay" "$stay")" = 2 ] && grep -q "NOT MEASURED: round 1 of before .*unreadable" "$work/out" && ! grep -q "verdict:" "$work/out" &&
   pass "a real round whose footprint cannot be read is never a verdict" || fail "an unreadable reading gave a verdict: $(cat "$work/out")"
+# T-9 (verifier on PR 948): a ps that cannot read the copy gave 0.00 s of CPU, a perfect idle.
+# With the footprint readable and ps failing, the round is not measured.
+mkdir -p "$work/nops"
+printf '#!/bin/sh
+exit 1
+' > "$work/nops/ps"
+printf '#!/bin/sh
+echo "hyperme [1]: 64-bit    Footprint: 24 MB"
+' > "$work/nops/footprint"
+chmod +x "$work/nops/ps" "$work/nops/footprint"
+set +e
+env -u HM_IDLE_SAMPLER PATH="$work/nops:$PATH" sh "$compare" --settle 1 --seconds 1 --rounds 1 "$stay" "$stay" >"$work/out" 2>&1
+code=$?
+set -e
+[ "$code" = 2 ] && grep -q "NOT MEASURED: round 1 of before .*unreadable" "$work/out" && ! grep -q "verdict:" "$work/out" &&
+  pass "a real round whose CPU time ps cannot read is never a verdict" || fail "a failed ps reading gave a verdict: $(cat "$work/out")"
 
 # The rounds alternate, so a drift of the machine falls on both sides.
 run flat "$dev_a" "$dev_b" >/dev/null

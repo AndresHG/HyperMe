@@ -253,10 +253,13 @@ day too. Either one failing stops the release before anything is uploaded.
    ```
 
    **The released commit and the rehearsed one** (#973). The records pull request always lands
-   after the rehearsed commit, so `master` is never the candidate itself. The rule: the commit
-   released may differ from the candidate only by files under `docs/results/`, and must contain
-   it. Anything else (a script, a workflow, a line of code) makes a new candidate, rehearsed
-   again. The release script holds the rule: it refuses to publish otherwise, and refuses an
+   after the rehearsed commit, and specs, theme files and test-system scripts merge all the time,
+   so `master` is never the candidate itself. The rule: the commit released must contain the
+   candidate and may differ from it only in what does not ship. That is documentation as
+   `scripts/ci-docs-only.sh` reads it (never a document the build reads, never Rust), and the
+   test-system paths `scripts/release-may-differ.txt` lists. Never `app/`, `crates/`, `Cargo.toml`,
+   `Cargo.lock`, `.cargo/`, `.config/`, or the scripts that build, sign, check or publish the release,
+   whatever that list says. Anything else makes a new candidate, rehearsed again. The release script holds the rule: it refuses to publish otherwise, and refuses an
    untracked file under `docs/results/` (the gate would read a record the release lacks).
 4. On an up-to-date, clean `master`:
 

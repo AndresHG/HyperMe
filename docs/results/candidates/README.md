@@ -33,7 +33,7 @@ rehearsal red. A red with no cause to name (a refused steps file, no record, Git
 is never excepted. Only his own words go between the quotes, never a summary of them; the note after
 the closing quote may say what the exception covers and its follow-up issue. R-6 is never
 excepted, and a malformed exception is no exception (R-6 red). Nothing excepts the release
-check of `--release-head`: the released commit differs from the candidate only under
-`docs/results/`.
+check of `--release-head`: the released commit differs from the candidate only in what does
+not ship ([RELEASING.md](../../RELEASING.md), `scripts/release-may-differ.txt`).
 
 A line starting with `#` is a comment.

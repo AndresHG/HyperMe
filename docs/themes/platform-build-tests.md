@@ -660,6 +660,13 @@ provider file's last change since the last `v*` tag, and every file classified i
 `docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
 `scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word and the open
 tracking issues: the coordinator's morning read.
+**A `[mac]` step is not unattended by default** (#973, 13 December 2026). On a fresh bundle at
+ce1982d the background desktop tools could not open the menu-bar menu (M-1) and took a click on
+the bubble for a drag, so M-3 and M-7 to M-10 need full-screen control, which the owner approves
+at his Mac. `hands-on.sh record` takes `--unattended` only when the background tools drove the
+step; the table then says "unattended", and otherwise "the owner present". R-1 counts `[mac]`
+passes apart from `[run]` and `[m]` passes, with how many needed the owner present, and never
+calls them machine-run.
 **The gate binds the release** (#973). The owner may accept one cause of a red answer for one
 candidate: an `exception R-<n>:<cause> <date> "<his words or the button text>"` line in its record;
 when every cause the answer prints is excepted, that line reads `red, excepted` and does not fail
@@ -669,8 +676,9 @@ hand, the candidate against the previous release) as `idle-compare` evidence, ch
 `candidate-record.sh check-idle` from its report (#958); R-6 checks every passed line's evidence
 by kind (#920). `release-macos.sh --publish --candidate <commit>` runs the gate with
 `--release-head HEAD` before it builds and refuses on any exit but 0; the released commit may
-differ from the rehearsed candidate only under `docs/results/`, where the records pull request
-lands ([RELEASING.md](../RELEASING.md)).
+differ from the rehearsed candidate only in what does not ship: documentation (`ci-docs-only.sh`)
+and the test-system paths of `scripts/release-may-differ.txt`, never `app/`, `crates/`, Cargo files,
+build settings or the release's own scripts ([RELEASING.md](../RELEASING.md)).
 PR 918 (11 December 2026) added a case for each of three gate lines whose mutation survived,
 runs `gh` and the ledger in `--root`, and refuses a candidate record as its own evidence; that
 R-6 accepts any other existing file as evidence is [#920](https://github.com/AndresHG/hyperme/issues/920). The first run on a candidate

@@ -1,0 +1,20 @@
+# What the released commit may change after the rehearsed candidate, besides documentation (#973).
+#
+# scripts/version-gate.sh --release-head allows a path that differs between the candidate and the
+# released commit when scripts/ci-docs-only.sh calls it documentation (docs/, specs/, .claude/,
+# Markdown at the root; never a document the build reads, never Rust), or when it matches one shell
+# glob below. Nothing here may ship: the gate refuses app/, crates/, Cargo.toml, Cargo.lock,
+# .cargo/, .config/, any .rs file, and the scripts that build, sign, check or publish the release
+# (bundle-macos.sh, release-macos.sh, release-symbols.sh, signing.sh, create-signing-identity.sh,
+# ci-quarantine.sh) whatever this list says. scripts/test-version-gate.sh holds both rules.
+#
+# The test system: its scripts, its stand-ins and CI's workflows run beside the app, never in it.
+.github/*
+rig/*
+scripts/test-*.sh
+scripts/version-gate.sh
+scripts/hands-on.sh
+scripts/candidate-record.sh
+scripts/morning-report.sh
+scripts/nightly-jobs.txt
+scripts/release-may-differ.txt

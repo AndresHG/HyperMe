@@ -16,6 +16,7 @@
 #   sh scripts/hands-on.sh wait-sync --run <dir> [--seconds <n>]
 #   sh scripts/hands-on.sh shot --run <dir> <step>
 #   sh scripts/hands-on.sh record --run <dir> <step> passed|failed|not-run [--reason <code>] [--evidence <file>]
+#                                 [--unattended]
 #   sh scripts/hands-on.sh interrupt --run <dir> <step>
 #   sh scripts/hands-on.sh stop --run <dir>
 #   sh scripts/hands-on.sh reset [--yes]
@@ -27,7 +28,10 @@
 #   [run: <test name>]    a test, e2e or live check proves it; its verdict comes from
 #                         scripts/rig-ledger.sh for the same commit (`[run: job <step>]` for a CI
 #                         job step)
-#   [mac: <id>]           run by the driving session on the dev app; its block (below) says how
+#   [mac: <id>]           run by the driving session on the dev app; its block (below) says how.
+#                         Its record says `--unattended` only when the background tools drove it
+#                         with nobody at the Mac; otherwise it took full-screen control, which the
+#                         owner approves at his Mac, and the table says "the owner present" (#973)
 #   [m: <script>]         a script run unattended on his Mac (spec 671's M); its record names
 #                         the file it wrote
 #   [person: P1..P7]      a person, with spec 671 section 6's code; never passed by a machine
@@ -455,7 +459,8 @@ def records(run):
     """{step: newest record}, and the steps in the order of their newest record."""
     out = {}
     for r in rows(run, "records.txt"):
-        out[r[0]] = {"verdict": r[1], "reason": r[2], "evidence": r[3], "time": int(r[4])}
+        out[r[0]] = {"verdict": r[1], "reason": r[2], "evidence": r[3], "time": int(r[4]),
+                     "unattended": len(r) > 5 and r[5] == "unattended"}
     return out
 
 
@@ -849,6 +854,8 @@ def record(run, sid, verdict, opts):
     reason = opts.get("reason") or "-"
     if reason != "-" and reason not in REASONS:
         die(f"a reason is one of {', '.join(sorted(REASONS))}: a record holds codes, never words")
+    if opts.get("unattended") and st["kind"] != "mac":
+        die("--unattended is for a [mac] step: an [m] step is a script, always unattended")
     if verdict == "passed":
         refuse_if_interrupted(run, info, "a passed record")
     evidence = opts.get("evidence") or "-"
@@ -865,7 +872,8 @@ def record(run, sid, verdict, opts):
             die(f"{evidence} is a file git has as committed: an [m] step counts only with a result written on this build "
                 "(checkout and rebase give committed files a new time)")
         evidence = os.path.realpath(evidence)
-    append(run, "records.txt", [sid, verdict, reason, evidence, now_ms()])
+    append(run, "records.txt", [sid, verdict, reason, evidence, now_ms(),
+                                "unattended" if opts.get("unattended") else "present"])
     print(f"{sid} {verdict}" + (f" ({reason})" if reason != "-" else ""))
     return 0
 
@@ -1045,6 +1053,9 @@ def report(run, opts):
                 v, ev = f"not run ({rec['reason'] if rec['reason'] != '-' else 'no evidence'})", "—"
         else:
             where = "the dev app on his Mac"
+            if rec:
+                where += (", unattended (background control)" if rec["unattended"]
+                          else ", the owner present (full-screen control)")
             v, ev = mac_verdict(run, info, st, blocks[sid], rec, interrupted_at)
         if rec and rec["verdict"] == "interrupted" and interrupted_at is None:
             interrupted_at = sid
@@ -1090,7 +1101,7 @@ def main():
     opts, pos = {}, []
     valued = {"--run", "--steps", "--bundle", "--yes-cost", "--version", "--reason", "--evidence",
               "--commit", "--out", "--candidates", "--reports", "--seconds"}
-    flags = {"--keys", "--skip-paid", "--resume", "--yes", "--no-github"}
+    flags = {"--keys", "--skip-paid", "--resume", "--yes", "--no-github", "--unattended"}
     it = iter(rest)
     for a in it:
         if a in valued:

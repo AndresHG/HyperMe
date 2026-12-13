@@ -263,6 +263,7 @@ fresh() {
   run_at 10 success > "$FIX/runs-app-start.yml.json"
   echo "[]" > "$FIX/issues.json"
   unset VERSION_GATE_LEDGER || true
+  unset VERSION_GATE_MAY_DIFFER || true  # sh keeps an assignment made before a function call
 }
 
 OUT="$work/out"
@@ -310,6 +311,18 @@ set +e
 sh "$gate" --root "$R" --bogus > "$OUT" 2>&1; code=$?
 set -e
 if [ "$code" = 2 ]; then ok "AC-1 an unknown argument is a wrong call (exit 2)"; else not_ok "AC-1 an unknown argument is a wrong call (exit 2), got $code"; fi
+
+# #973 (coordinator, 13 December 2026): a [mac] pass is counted apart from a [run] pass, and is a
+# machine's alone only when the table says unattended; otherwise the owner was present.
+fresh
+run_gate steps
+has "#973 AC-2 R-1 counts a [mac] pass with the owner present apart from the machine's" "1 mac passed with the owner present"
+has "#973 AC-2 R-1 counts a [run] pass as such" "1 run passed"
+
+fresh
+sed -i.bak 's/| M-1 | mac | passed | the dev app on his Mac |/| M-1 | mac | passed | the dev app on his Mac, unattended (background control) |/' "$R/$TABLE" && rm -f "$R/$TABLE.bak"
+run_gate steps
+has "#973 AC-2 R-1 counts a [mac] pass the table calls unattended as such" "1 mac passed unattended"
 
 # ------------------------------------------------------------------ AC-1, R-1: the steps
 
@@ -1067,7 +1080,8 @@ else not_ok "#973 AC-8 a provider check of the candidate is provider-check evide
 # ------------------------------------------------------------------ #973 AC-10: the released commit
 
 release_head() { # <file to change> -> a commit after the candidate changing only that file, in $H
-  git -C "$R" checkout -q -b "rel-$$-$1" "$C" 2>/dev/null || git -C "$R" checkout -q "rel-$$-$1"
+  b="rel-$$-$(printf '%s' "$1" | tr -c 'A-Za-z0-9' -)"  # a branch name cannot end in .lock
+  git -C "$R" checkout -q -b "$b" "$C" 2>/dev/null || git -C "$R" checkout -q "$b"
   mkdir -p "$R/$(dirname "$1")"
   echo "records" >> "$R/$1"
   git -C "$R" add -- "$1" && git -C "$R" commit -qm "records after the candidate" -- "$1"
@@ -1078,8 +1092,8 @@ fresh
 release_head docs/results/2026-12-13-records.md
 run_gate --release-head "$H"
 if [ "$code" = 0 ] && grep -q '^Release green ' "$OUT"; then
-  ok "#973 AC-10 a released commit that differs from the candidate only under docs/results/ is green"
-else not_ok "#973 AC-10 a released commit that differs from the candidate only under docs/results/ is green"; sed 's/^/#   /' "$OUT"; fi
+  ok "#973 AC-10 a released commit that differs from the candidate only in its records is green"
+else not_ok "#973 AC-10 a released commit that differs from the candidate only in its records is green"; sed 's/^/#   /' "$OUT"; fi
 
 fresh
 release_head scripts/made-up-later.sh
@@ -1088,10 +1102,33 @@ if [ "$code" = 1 ] && grep -q '^Release red ' "$OUT" && grep -qF 'scripts/made-u
   ok "#973 AC-10 a released commit with any other change is red, names the file, exit 1"
 else not_ok "#973 AC-10 a released commit with any other change is red, names the file, exit 1"; echo "#   exit $code"; sed 's/^/#   /' "$OUT"; fi
 
+# What may differ is what does not ship (coordinator, 13 December 2026): documentation, and the test
+# system scripts/release-may-differ.txt lists; never what the release builds, signs or publishes.
+for path in docs/plans/2026-12-13-later.md specs/975-made-up/spec.md docs/themes/made-up.md \
+  scripts/test-made-up-later.sh scripts/version-gate.sh .github/workflows/made-up.yml rig/made-up/x.sh; do
+  fresh
+  release_head "$path"
+  run_gate --release-head "$H"
+  expect "#973 AC-10 a released commit may change $path after the candidate" Release green
+done
+for path in crates/hyperme-providers/src/speechmatics.rs Cargo.lock Cargo.toml app/web/src/made-up.ts \
+  scripts/bundle-macos.sh scripts/release-macos.sh scripts/signing.sh scripts/ci-quarantine.sh \
+  docs/config-rollback.md docs/made-up/include.rs .cargo/config.toml; do
+  fresh
+  release_head "$path"
+  run_gate --release-head "$H"
+  expect "#973 AC-10 a released commit that changes $path (it ships, or the build reads it) is red" Release red
+done
+# The list cannot widen past what ships: a list that names everything still refuses the crates.
+printf '*\ncrates/*\n' > "$work/may-differ-all.txt"
 fresh
-release_head docs/results-other/x.md
-run_gate --release-head "$H"
-expect "#973 AC-10 a folder whose name only starts with docs/results is not docs/results/" Release red
+release_head crates/hyperme-providers/src/lib.rs
+VERSION_GATE_MAY_DIFFER="$work/may-differ-all.txt" run_gate --release-head "$H"
+expect "#973 AC-10 a list naming every path still refuses a change that ships" Release red
+fresh
+release_head scripts/made-up-later.sh
+VERSION_GATE_MAY_DIFFER="$work/may-differ-all.txt" run_gate --release-head "$H"
+expect "#973 AC-10 a path the list names is allowed (the list is read)" Release green
 
 fresh
 run_gate --release-head "$CHANGE"

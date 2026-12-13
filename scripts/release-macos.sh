@@ -148,7 +148,7 @@ if { [ "$unsigned" = 0 ] || [ "$as_published" = 1 ]; } && [ -n "$(git status --p
 fi
 
 # #973 AC-9, AC-10: a publish goes on only when the version gate passes for the candidate and this
-# commit differs from it only under docs/results/. Before the long build and any upload.
+# commit differs from it only in what does not ship. Before the long build and any upload.
 if [ "$publish" = 1 ]; then
   # The gate reads records from the tree: an untracked one would pass a release that lacks it.
   if [ -n "$(git status --porcelain --untracked-files=all -- docs/results)" ]; then
