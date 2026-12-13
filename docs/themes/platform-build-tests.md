@@ -475,6 +475,15 @@ Of the 11 December hands-on steps:
 - M-1 (native menu), M-3 (needs a mail connector in the scenario), and M-7, M-8 and M-10 (need a
   stand-in that answers with tool calls) still need the owner's Mac, until #953.
 
+A stand-in Google connector for the rig is specified in
+[spec 975](../../specs/975-rig-mail-standin/spec.md) (draft, 13 December 2026, not approved): a
+loopback MCP server with Google's tools, its OAuth end points, invented seed data, scripts (slow,
+failing, Gmail's approval card, a sign-in with Drafts unticked) and a record of every call. It
+would move M-2 to M-6, M-11, M-12 and O-16 to O-19 onto the end-to-end run, give #968 and #970
+their checks and the Save fault (#978) a check that may reproduce it. Linear (O-21, O-22) is #979. Its section 9 proposes the rule for the owner's feedback list (card #976): each item
+that changes what the user sees brings a machine check of the running app, and a tool limit is
+never a reason to hand a step to the owner.
+
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
 8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
