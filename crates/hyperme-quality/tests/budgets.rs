@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::Retention;
@@ -1343,6 +1343,11 @@ fn reads_without_writing_beside_a_writer() {
 /// with a writable `-shm` and shared with a read-only one (SQLite's `walIndexReadHdr`); either
 /// way the writer waits microseconds. A read-only `-shm` cannot repair the header, so that read
 /// fails and is made again (`budgets::read_store`).
+///
+/// The test is judged on what the store does, never on the runner's speed (issue 897): the
+/// reports start once the writer has written, the writer must write at least once while they
+/// run, and then no write may fail or take 1.5 s. How many writes fit is the runner's speed (a
+/// slow runner managed 10, and 6 under `taskpolicy -b`), so it is not counted.
 #[test]
 fn a_report_while_the_app_writes() {
     let dir = temp_dir("while-writing");
@@ -1352,14 +1357,16 @@ fn a_report_while_the_app_writes() {
     }
     let path = made.close();
     let stop = Arc::new(AtomicBool::new(false));
+    let writes = Arc::new(AtomicU64::new(0));
     let writer = {
         let path = path.clone();
         let stop = stop.clone();
+        let writes = writes.clone();
         std::thread::spawn(move || {
             let db = Connection::open(&path).unwrap();
             db.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
             db.busy_timeout(Duration::from_secs(2)).unwrap();
-            let (mut writes, mut slowest) = (0u64, Duration::ZERO);
+            let mut slowest = Duration::ZERO;
             let mut failures = Vec::new();
             while !stop.load(Ordering::SeqCst) {
                 let started = Instant::now();
@@ -1372,17 +1379,27 @@ fn a_report_while_the_app_writes() {
                      COMMIT;",
                     at(D + 7, 600)
                 ));
+                // Timed before the count moves, so the slowest write is in by the time it shows.
+                slowest = slowest.max(started.elapsed());
                 match result {
-                    Ok(()) => writes += 1,
+                    Ok(()) => {
+                        writes.fetch_add(1, Ordering::SeqCst);
+                    }
                     Err(e) => failures.push(e.to_string()),
                 }
-                slowest = slowest.max(started.elapsed());
                 std::thread::sleep(Duration::from_millis(2));
             }
-            (writes, slowest, failures)
+            (slowest, failures)
         })
     };
-    std::thread::sleep(Duration::from_millis(100));
+    // The reports start once the writer is writing, however slow the runner (a deadline, not a
+    // fixed wait: a writer that never writes fails here).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while writes.load(Ordering::SeqCst) == 0 && !writer.is_finished() {
+        assert!(Instant::now() < deadline, "the writer never wrote");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let before = writes.load(Ordering::SeqCst);
     for _ in 0..5 {
         let (out, json) = report(&path, &[]);
         assert!(
@@ -1390,10 +1407,11 @@ fn a_report_while_the_app_writes() {
             "{out:?} {json}"
         );
     }
+    let during = writes.load(Ordering::SeqCst) - before;
     stop.store(true, Ordering::SeqCst);
-    let (writes, slowest, failures) = writer.join().unwrap();
+    let (slowest, failures) = writer.join().unwrap();
     assert!(failures.is_empty(), "the writer failed: {failures:?}");
-    assert!(writes > 10, "only {writes} writes");
+    assert!(during > 0, "no write while the reports ran");
     assert!(
         slowest < Duration::from_millis(1500),
         "a write took {slowest:?}"
