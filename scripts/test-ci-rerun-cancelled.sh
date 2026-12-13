@@ -70,10 +70,10 @@ run() {
       head_branch: $branch, repository: {full_name: $repo}, html_url: "https://example.invalid/runs/\($id)"}' \
     > "$api/repos_owner_name_actions_runs_$1"
 }
-# newest <id> [encoded branch]: the newest CI run of that branch.
+# newest <id> [encoded branch] [workflow file]: the newest run of that workflow on that branch.
 newest() {
   printf '{"workflow_runs":[{"id":%s}]}' "$1" \
-    > "$api/repos_owner_name_actions_workflows_ci.yml_runs_branch_${2:-feature%2Fone}_per_page_1"
+    > "$api/repos_owner_name_actions_workflows_${3:-ci.yml}_runs_branch_${2:-feature%2Fone}_per_page_1"
 }
 # job <name> <conclusion> <runner name or empty> <steps> <label>: one job of the attempt's list.
 job() {
@@ -283,6 +283,30 @@ job "Rust (macOS)" cancelled "" 0 macos-latest; jobs 912 1
 answer 912
 expect 1 "" "a run of another workflow"
 
+# #977 AC-3: End to end, Look and Rig build are re-run by the same rules as CI (#964).
+for wf in e2e.yml pages-look.yml rig-build.yml; do
+  fresh; run 940 1 completed ".github/workflows/$wf" master; newest 940 master "$wf"
+  job "Page images (WebKit, macos-26)" cancelled "" 0 macos-26
+  job "Look scripts" success "GitHub Actions 2" 5 ubuntu-latest; jobs 940 1
+  answer 940
+  expect 0 "940 --failed --repo owner/name" "#977 AC-3 a Mac job of $wf cancelled with no runner"
+  # Its newest run is asked of its own workflow, never of CI's.
+  fresh; run 941 1 completed ".github/workflows/$wf" master; newest 941 master; newest 999 master "$wf"
+  job "Page images (WebKit, macos-26)" cancelled "" 0 macos-26; jobs 941 1
+  answer 941
+  expect 0 "" "#977 AC-3 a newer run of $wf on the branch" "999"
+  # A second cancel stays red, named, for the morning report and the tracking issue.
+  fresh; run 942 2 completed ".github/workflows/$wf" master; newest 942 master "$wf"
+  job "Page images (WebKit, macos-26)" cancelled "" 0 macos-26; jobs 942 2
+  answer 942
+  expect 1 "" "#977 AC-3 a second cancel of $wf" "Page images (WebKit, macos-26)"
+done
+# A superseded master run of Look (cancelled on its runner, after steps) is not re-run.
+fresh; run 943 1 completed .github/workflows/pages-look.yml master; newest 943 master pages-look.yml
+job "Page images (WebKit, macos-26)" cancelled "GitHub Actions 7" 18 macos-26; jobs 943 1
+answer 943
+expect 0 "" "#977 AC-3 a Look run cancelled after it ran"
+
 # T-2 AC-7: GitHub cannot be read, or refuses the re-run: the workflow fails, never a silent pass.
 fresh
 answer 913
@@ -321,7 +345,7 @@ else
     need "checks out only the default branch" '! grep -q "ref:" "$workflow"'
     need "leaves no token in the checkout" 'grep -q "persist-credentials: false" "$workflow"'
     need "uses actions by commit, not tag" '! grep -E "uses: [^ ]+@" "$workflow" | grep -vqE "@[0-9a-f]{40}( |$)"'
-    need "follows CI" 'grep -q "workflows: \[CI\]" "$workflow"'
+    need "follows CI, End to end, Look and Rig build (#977 AC-3)" 'grep -q "workflows: \[CI, End to end, Look, Rig build\]" "$workflow"'
     need "waits for CI to finish" 'grep -q "types: \[completed\]" "$workflow"'
     need "can be started by hand" 'grep -q "workflow_dispatch:" "$workflow"'
     need "acts once per CI run at a time" 'grep -q "^concurrency:" "$workflow"'
