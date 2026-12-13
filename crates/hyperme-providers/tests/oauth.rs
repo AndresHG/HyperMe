@@ -2,17 +2,15 @@
 //! server. Tests cite the acceptance criteria in `specs/97-google-connectors/spec.md`. No test
 //! calls Google or needs a key.
 
-mod fake_oauth;
-
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_oauth::FakeOAuth;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_providers::oauth::{
     Browser, DEFAULT_LISTEN_TIMEOUT, Loopback, OAuthClient, OAuthConfig, OAuthError,
 };
+use hyperme_standin::oauth::FakeOAuth;
 use reqwest::Url;
 
 const ACCOUNT: &str = "google:personal";

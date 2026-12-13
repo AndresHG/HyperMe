@@ -1996,13 +1996,16 @@ dependencies = [
 name = "hyperme-standin"
 version = "0.3.1"
 dependencies = [
+ "base64 0.22.1",
  "http-body-util",
  "hyper",
  "hyper-util",
  "hyperme-core",
  "rmcp",
  "serde_json",
+ "sha2 0.11.0",
  "tokio",
+ "url",
 ]
 
 [[package]]

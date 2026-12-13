@@ -1,20 +1,27 @@
-//! Slice 1 of specs/975-rig-mail-standin: the stand-in Google connector on Linux, driven by the
+//! Slices 1 and 2 of specs/975-rig-mail-standin: the stand-in Google connector on Linux, driven by the
 //! app's own MCP client and core's sync code. Each test cites the `AC-n` it proves. No network
 //! beyond loopback, no key, invented mail only.
 
 mod no_tasks;
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver};
+use hyperme_core::config::Connectors;
+use hyperme_core::connector_settings as cs;
+use hyperme_core::connector_setup as core_setup;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::registry::{Connector, Registry, send_like};
 use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::sync::{self, EventStore, MailStore, MemoryEvents, MemoryMail, ToolCaller};
-use hyperme_providers::mcp::{AccountAuth, McpCaller, RemoteServer};
+use hyperme_providers::mcp::{AccountAuth, ConnectorError, McpCaller, RemoteServer};
+use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT};
+use hyperme_providers::setup::{self, ClientCredentials};
 use hyperme_standin::google::{Message, Seed, Thread};
-use hyperme_standin::{Account, StandIn};
+use hyperme_standin::{Account, Failure, Script, StandIn};
 use no_tasks::NoTasks;
 use serde_json::{Value, json};
 use time::{Date, Month, Time, UtcDateTime, UtcOffset};
@@ -468,4 +475,344 @@ async fn accounts_are_kept_apart() {
         .map(|l| l["account"].clone())
         .collect();
     assert_eq!(accounts, ["rig", "other"]);
+}
+
+/// An approver that answers from a list and keeps what it was asked.
+#[derive(Default)]
+struct Answers {
+    answers: Mutex<VecDeque<Approval>>,
+    asked: Mutex<Vec<ApprovalAsk>>,
+}
+
+impl Answers {
+    fn new(choices: &[&str]) -> Self {
+        Answers {
+            answers: Mutex::new(
+                choices
+                    .iter()
+                    .map(|c| Approval::Choice((*c).to_owned()))
+                    .collect(),
+            ),
+            asked: Mutex::default(),
+        }
+    }
+}
+
+impl Approver for Answers {
+    fn answer(&self, ask: ApprovalAsk) -> ApprovalFuture<'_> {
+        self.asked.lock().unwrap().push(ask);
+        let answer = self
+            .answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Approval::NoAnswer);
+        Box::pin(std::future::ready(answer))
+    }
+}
+
+/// The record's lines for `tool`: (HTTP status, scripted).
+fn lines_of(standin: &StandIn, tool: &str) -> Vec<(u64, bool)> {
+    standin
+        .record()
+        .iter()
+        .filter(|l| l["tool"] == tool)
+        .map(|l| {
+            (
+                l["status"].as_u64().unwrap(),
+                l["scripted"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// AC-8: a delay on `get_thread` holds its answer at least 2,000 ms and no other tool's (on the
+/// real clock: a paused clock fires the client's own timeouts while loopback IO is in flight); `fail = 2` on `list_events` gives two 503s and then a normal answer; an approval
+/// script asks with Google's four-choice form, completes on `ALLOW_ONCE` and ends as an error on
+/// `DENY_ONCE`. Every scripted answer is marked in the record, and no other.
+#[tokio::test]
+async fn scripts_change_only_their_tool() {
+    let standin = standin().await;
+    standin.add_script(Script::Delay {
+        tool: "get_thread".to_owned(),
+        delay: Duration::from_millis(2000),
+    });
+    standin.add_script(Script::Fail {
+        tool: "list_events".to_owned(),
+        count: 2,
+        how: Failure::Http503,
+    });
+    standin.add_script(Script::Approval {
+        tool: "create_draft".to_owned(),
+        count: 2,
+    });
+    let gmail = server("gmail", &standin.gmail_url(), TOKEN);
+    let calendar = server("calendar", &standin.calendar_url(), TOKEN);
+    let allow: Vec<String> = [
+        "get_thread",
+        "search_threads",
+        "list_events",
+        "create_draft",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+
+    let start = tokio::time::Instant::now();
+    gmail
+        .call_tool("search_threads", args(json!({"query": "in:inbox"})), &allow)
+        .await
+        .unwrap();
+    assert!(start.elapsed() < Duration::from_millis(2000));
+    let start = tokio::time::Instant::now();
+    gmail
+        .call_tool("get_thread", args(json!({"threadId": "thread-t1"})), &allow)
+        .await
+        .unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(2000));
+
+    let mut tries = 0;
+    while calendar
+        .call_tool("list_events", None, &allow)
+        .await
+        .is_err()
+    {
+        tries += 1;
+        assert!(tries < 5, "list_events never answered");
+    }
+    assert_eq!(
+        lines_of(&standin, "list_events"),
+        [(503, true), (503, true), (200, false)]
+    );
+
+    let draft = args(
+        json!({"to": ["sam.rivera@example.com"], "subject": "Re: Slides",
+                            "body": "Sent before Friday.", "threadId": "thread-t2"}),
+    );
+    let allowing = Answers::new(&["ALLOW_ONCE"]);
+    gmail
+        .call_tool_with("create_draft", draft.clone(), &allow, &allowing)
+        .await
+        .unwrap();
+    let asked = allowing.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].title, "Allow HyperMe to use create_draft?");
+    let choices: Vec<&str> = asked[0].choices.iter().map(|c| c.value.as_str()).collect();
+    assert_eq!(
+        choices,
+        [
+            "ALLOW_ONCE",
+            "ALLOW_OWNER_ALWAYS",
+            "ALLOW_TOOL_ALWAYS",
+            "DENY_ONCE"
+        ]
+    );
+    let denying = Answers::new(&["DENY_ONCE"]);
+    let denied = gmail
+        .call_tool_with("create_draft", draft, &allow, &denying)
+        .await;
+    assert!(
+        matches!(denied, Err(ConnectorError::Denied(_))),
+        "{denied:?}"
+    );
+    assert_eq!(
+        lines_of(&standin, "create_draft"),
+        [(200, true), (200, true), (200, true), (200, true)]
+    );
+    assert_eq!(lines_of(&standin, "search_threads"), [(200, false)]);
+    assert_eq!(lines_of(&standin, "get_thread"), [(200, true)]);
+
+    // R-8's other failure: one tool error, then the normal answer.
+    standin.add_script(Script::Fail {
+        tool: "list_drafts".to_owned(),
+        count: 1,
+        how: Failure::ToolError,
+    });
+    let allow = ["list_drafts".to_owned()];
+    let failed = gmail.call_tool("list_drafts", None, &allow).await;
+    assert!(
+        failed.as_ref().map_or(true, |r| r.is_error == Some(true)),
+        "{failed:?}"
+    );
+    let normal = gmail.call_tool("list_drafts", None, &allow).await.unwrap();
+    assert_ne!(normal.is_error, Some(true));
+    assert_eq!(
+        lines_of(&standin, "list_drafts"),
+        [(200, true), (200, false)]
+    );
+}
+
+/// AC-9: after an approval's round trip on `create_draft`, the seed holds exactly one new draft
+/// and `list_drafts` lists it. (The round trip itself is held by `approvals.rs`.)
+#[tokio::test]
+async fn an_approved_draft_is_kept_once() {
+    let standin = standin().await;
+    standin.add_script(Script::Approval {
+        tool: "create_draft".to_owned(),
+        count: 1,
+    });
+    let gmail = server("gmail", &standin.gmail_url(), TOKEN);
+    let allow = ["create_draft".to_owned(), "list_drafts".to_owned()];
+    let draft = args(
+        json!({"to": ["sam.rivera@example.com"], "subject": "Re: Lunch",
+                            "body": "Thursday at one works.", "threadId": "thread-t1"}),
+    );
+    // A call that leaves the form unanswered makes nothing, and the next call is asked again.
+    let silent = Answers::new(&[]);
+    let unanswered = gmail
+        .call_tool_with("create_draft", draft.clone(), &allow, &silent)
+        .await;
+    assert!(unanswered.is_err(), "{unanswered:?}");
+    assert_eq!(standin.seed("rig").unwrap().drafts, Seed::sample().drafts);
+    let allowing = Answers::new(&["ALLOW_ONCE"]);
+    gmail
+        .call_tool_with("create_draft", draft, &allow, &allowing)
+        .await
+        .unwrap();
+    assert_eq!(silent.asked.lock().unwrap().len(), 1);
+    assert_eq!(allowing.asked.lock().unwrap().len(), 1);
+    let seed = standin.seed("rig").unwrap();
+    let new: Vec<_> = seed
+        .drafts
+        .iter()
+        .filter(|d| !Seed::sample().drafts.contains(d))
+        .collect();
+    assert_eq!(new.len(), 1);
+    assert_eq!(new[0].thread_id, "thread-t1");
+    let listed = gmail.call_tool("list_drafts", None, &allow).await.unwrap();
+    let listed: Value = serde_json::from_str(&listed.content[0].as_text().unwrap().text).unwrap();
+    assert!(
+        listed["drafts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["id"] == new[0].id.as_str())
+    );
+}
+
+/// Follows the consent address as a person who presses Allow: the stand-in's sign-in page
+/// answers at once with the redirect to the app's own loopback address.
+#[derive(Debug)]
+struct AllowingBrowser;
+
+impl Browser for AllowingBrowser {
+    fn open(&self, url: &str) -> Result<(), String> {
+        let url = url.to_owned();
+        tokio::spawn(async move {
+            let _ = reqwest::get(url).await;
+        });
+        Ok(())
+    }
+}
+
+const READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+const COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
+
+/// The shipped Google preset with its five addresses moved to the stand-in, under the id
+/// `standingoogle` (a presets folder may not replace `google`).
+fn rehomed(standin: &StandIn, name: &str) -> Connector {
+    let oauth = standin.oauth().unwrap();
+    let text = include_str!("../../hyperme-core/presets/google.toml")
+        .replace(
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            &oauth.auth_url(),
+        )
+        .replace("https://oauth2.googleapis.com/token", &oauth.token_url())
+        .replace("https://oauth2.googleapis.com/revoke", &oauth.revoke_url())
+        .replace(
+            "https://calendarmcp.googleapis.com/mcp/v1self",
+            &standin.calendar_url(),
+        )
+        .replace(
+            "https://gmailmcp.googleapis.com/mcp/v1",
+            &standin.gmail_url(),
+        )
+        .replace("\nid = \"google\"\n", "\nid = \"standingoogle\"\n");
+    // One folder per run: the file holds this stand-in's ports, so a second run of the same
+    // test binary must never read it.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("standin")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("standingoogle.toml"), text).unwrap();
+    cs::registry(Some(&dir), &Connectors::default())
+        .unwrap()
+        .get("standingoogle")
+        .unwrap()
+        .clone()
+}
+
+/// AC-10: the app's own sign-in, through the stand-in's OAuth end points, asks for
+/// `gmail.readonly` and `gmail.compose`; by default both are granted and saved as
+/// `granted_scopes`; with `grant_only` read-only, only that scope is saved. The record holds the
+/// sign-in's requests by path, never a code or a token. (Whether Drafts then read as off is the
+/// app's rule, not the stand-in's: `connector_setup::granted` takes a saved switch as granted;
+/// see the spec's AC-10.)
+#[tokio::test]
+async fn a_sign_in_grants_what_the_script_says() {
+    let standin = standin().await;
+    let google = rehomed(&standin, "grants");
+    let store = MemorySecretStore::default();
+    setup::save_client(
+        &store,
+        "standingoogle",
+        &ClientCredentials {
+            client_id: "invented-client-id".to_owned(),
+            client_secret: Some("invented-client-secret".to_owned()),
+        },
+    )
+    .unwrap();
+    let client = setup::oauth_client(&google, &store).unwrap();
+    let features =
+        core_setup::sign_in_features(&google, &["gmail".to_owned(), "gmail.drafts".to_owned()]);
+    for (label, grant_only) in [("all", None), ("readonly", Some(READONLY))] {
+        if let Some(scope) = grant_only {
+            standin.grant_only(&[scope]);
+        }
+        let signed = setup::sign_in_account(
+            &client,
+            &google,
+            &AllowingBrowser,
+            &store,
+            label,
+            &features,
+            DEFAULT_LISTEN_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        let consent = standin.oauth().unwrap().authorize_queries().pop().unwrap();
+        let asked: Vec<&str> = consent["scope"].split(' ').collect();
+        assert!(
+            asked.contains(&READONLY) && asked.contains(&COMPOSE),
+            "{asked:?}"
+        );
+        let mut connectors = Connectors::default();
+        core_setup::add_account(
+            &mut connectors,
+            "standingoogle",
+            label,
+            &features,
+            Some(&signed.granted),
+        )
+        .unwrap();
+        let account = &connectors.accounts[0];
+        let saved = account.granted_scopes.clone().unwrap();
+        match grant_only {
+            None => {
+                assert!(saved.contains(&READONLY.to_owned()) && saved.contains(&COMPOSE.to_owned()))
+            }
+            Some(scope) => assert_eq!(saved, [scope]),
+        }
+    }
+
+    let paths: Vec<String> = standin
+        .record()
+        .iter()
+        .filter_map(|l| l["path"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(paths, ["/authorize", "/token", "/authorize", "/token"]);
+    let text = serde_json::to_string(&standin.record()).unwrap();
+    for secret in ["code", "fake-access", "fake-refresh", "invented-client"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
 }

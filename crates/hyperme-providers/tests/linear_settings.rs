@@ -4,18 +4,16 @@
 //! token from the kept client after a restart (R-7, R-8); Disconnect revokes, removes both
 //! Keychain items and the account's data (R-10). No test calls Linear or needs a key.
 
-mod fake_oauth;
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_oauth::FakeOAuth;
 use hyperme_core::connectors::{MemoryRequestLog, RequestLog};
 use hyperme_core::registry::{Auth, Connector, Registry, Transport};
 use hyperme_core::secrets::{SecretError, SecretStore};
 use hyperme_providers::oauth::Browser;
 use hyperme_providers::setup;
+use hyperme_standin::oauth::FakeOAuth;
 use reqwest::Url;
 
 #[derive(Debug, Default)]

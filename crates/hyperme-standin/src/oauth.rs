@@ -8,14 +8,14 @@
 //! (RFC 9728), the authorization server metadata (RFC 8414), a `register` endpoint (RFC 7591),
 //! `iss` in the redirect (RFC 9207), and switches that make each check of R-4 fail.
 
-#![allow(dead_code)]
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use reqwest::Url;
+use url::Url;
+
+use crate::record::{Marks, Record};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -28,7 +28,7 @@ struct Grant {
 }
 
 /// What the token answer's `scope` says was granted.
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub enum Granted {
     /// The scopes asked, as Google answers when the user grants them all.
     #[default]
@@ -89,10 +89,12 @@ struct State {
     prefix: String,
     /// A refresh answers with a new refresh token too, as a provider that rotates them.
     rotate: bool,
+    /// The stand-in's record, when this server plays Google's end points for it (R-5, R-9).
+    record: Option<Record>,
 }
 
 /// What the redirect carries as `iss` (RFC 9207).
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Iss {
     /// The issuer, as Linear sends it.
     #[default]
@@ -109,12 +111,27 @@ pub struct FakeOAuth {
     state: Arc<Mutex<State>>,
 }
 
+impl std::fmt::Debug for FakeOAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeOAuth")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
 impl FakeOAuth {
     pub async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    /// Serves on a random loopback port; with `record`, every request goes into that record by
+    /// its method and path, never its query or body (no code, no token).
+    pub(crate) async fn start_with(record: Option<Record>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(State {
             access_ttl: 3600,
+            record,
             ..State::default()
         }));
         let shared = state.clone();
@@ -574,6 +591,21 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
             _ => reply("404 Not Found", "", "{}"),
         }
     };
+    let record = state.lock().unwrap().record.clone();
+    if let Some(record) = record {
+        let status = response
+            .split(' ')
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or_default();
+        record.push(
+            method,
+            path,
+            status,
+            &serde_json::Value::Null,
+            &Marks::default(),
+        );
+    }
     let _ = stream.write_all(response.as_bytes()).await;
     let _ = stream.shutdown().await;
 }

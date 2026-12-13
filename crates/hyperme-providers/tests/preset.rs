@@ -3,17 +3,15 @@
 //! and a job's allowlist from that preset keeps write tools out. Tests cite
 //! `specs/97-google-connectors/spec.md`. No test calls Google or needs a key.
 
-mod fake_oauth;
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fake_oauth::FakeOAuth;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::registry::{Auth, Registry, Transport};
 use hyperme_core::secrets::MemorySecretStore;
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig};
+use hyperme_standin::oauth::FakeOAuth;
 use hyperme_standin::{FakeMcp, READ_TOOL, WRITE_TOOL};
 use time::{Date, Month};
 

@@ -20,7 +20,13 @@ hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 http-body-util = "0.1.5"
 serde_json.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
+# The OAuth end points (src/oauth.rs, moved from hyperme-providers' tests/fake_oauth): PKCE's
+# S256 check and the query parser. All three are already in the tree (base64 and sha2 through
+# hyperme-providers, url through reqwest); MIT OR Apache-2.0.
+base64 = "0.22.1"
+sha2 = "0.11.0"
+url = "2.5.9"
 
 [lints]
 workspace = true

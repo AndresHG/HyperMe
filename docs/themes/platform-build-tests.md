@@ -500,7 +500,9 @@ never a reason to hand a step to the owner. Slice 1 moved the connector tests' f
 into the crate `crates/hyperme-standin` (the tests and examples depend on it; it has no HTTP
 client) and gave it Google mode: accounts by token, a seed, the forbidden tools refused and
 marked, and the record at `/rig/calls`. Of the seven MACHINE steps of 0.3.1, slices 3 to 6 make
-only M-3 unattended (spec section 7.7).
+only M-3 unattended (spec section 7.7). Slice 2 moved the fake OAuth server in too (`hyperme_standin::oauth`),
+which plays Google's sign-in for the stand-in with a `grant_only` script, and added per-tool
+scripts: a delay, a failure (HTTP 503 or a tool error) and Gmail's approval form.
 
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
@@ -629,7 +631,7 @@ not count.
 **Test accounts.** Mail and calendar steps run on the project's test Google account with the
 fixtures the seeder puts there (`examples/test_account.rs`, T-3 PR 1, #856; the rule is in the
 [mail theme](mail-calendar-connectors.md)), not on mail anyone sent by hand. Its tests run against
-`tests/fake_oauth` and `tests/fake_google`, which fails a test on any send, permanent delete or
+`hyperme_standin::oauth` and `tests/fake_google`, which fails a test on any send, permanent delete or
 unknown route. The hand-run tools in `examples/` share one Keychain helper,
 `examples/support/keychain.rs`, each under a service of its own.
 The connector check (`test_account -- check`, T-3 PR 2, #884) is hand-run for now: a nightly

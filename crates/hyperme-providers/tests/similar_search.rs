@@ -3,17 +3,15 @@
 //! it never refreshes or renews one, and skips on a `401` or with no fresh token. Against the
 //! fake OAuth and MCP servers; no test reaches a tracker or needs a key. Names are invented.
 
-mod fake_oauth;
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use fake_oauth::FakeOAuth;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig};
 use hyperme_standin::FakeMcp;
+use hyperme_standin::oauth::FakeOAuth;
 
 const ACCOUNT: &str = "linear:test";
 const SEARCH: &str = "list_issues";
