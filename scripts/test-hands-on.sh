@@ -881,8 +881,19 @@ rm "$DATA"
 code "AC-8 the 0.3.1 steps file is valid" 0 sh "$ho" plan "$root/docs/results/0-3-1-hands-on-steps.md"
 has "AC-8 its machine steps run on the dev app" "$W/out" "M-14"
 has "AC-8 its paid steps are counted" "$W/out" "model-call"
+# How a block's expectations are kept is checked on M-4 as a machine step, with the block it had
+# (commit 4de5aa5): a quoted line first, then a line of its own. The 0.3.1 file moved M-4 to the
+# owner (P4) and dropped its block after this case was written, and the case went red with no
+# workflow running it (issue 977 AC-5); the case no longer hangs on where M-4 sits today.
+STEPS12="$W/2000-01-01-steps-m4.md"
+awk -F '|' 'BEGIN { OFS = "|" } $2 ~ /^ M-4 $/ { $7 = " MACHINE [mac: M-4] " }
+  /^### M-1$/ { print "### M-4"; print "window: Home, Settings → Connectors → Google → Tools"
+    print "do: After M-3, set `search_threads` to Ask before, and look at the connector'"'"'s page; then set `search_threads` back to Read"
+    print "expect: \"Mail is not updating: search_threads is set to Ask before.\""
+    print "expect: Set back to Read, the line goes"; print "" } { print }' \
+  "$root/docs/results/0-3-1-hands-on-steps.md" > "$STEPS12"
 R12="$W/run12"
-sh "$ho" start --run "$R12" --steps "$root/docs/results/0-3-1-hands-on-steps.md" --bundle "$DEV" --skip-paid > /dev/null
+sh "$ho" start --run "$R12" --steps "$STEPS12" --bundle "$DEV" --skip-paid > /dev/null
 # Every runner step before M-4 gets a verdict, so next names M-4.
 i=0
 while [ "$i" -lt 40 ]; do

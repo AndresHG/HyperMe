@@ -1,0 +1,48 @@
+name: Master report
+
+# Issue 977 AC-2: one tracking issue for master's health beyond the nightly jobs. When a run of a
+# workflow that runs on push to master finishes, scripts/master-checks.sh track reads it: a push
+# run on master that failed, timed out, did not start, or was cancelled with nothing to re-run it
+# (or cancelled again after the re-run of rerun-cancelled.yml) opens the one issue titled "Master
+# checks are red" (label harness), or adds to it; a green run closes it once the newest finished
+# push run on master of every workflow is green. The morning report names the same runs
+# (scripts/master-checks.sh report). scripts/test-ci-wiring.sh holds the list below against every
+# workflow with `push: branches: [master]`.
+#
+# workflow_run always runs the default branch's copy of this file and of the script, never the
+# run's commit; the checkout keeps no credentials. gh uses this job's own token, which may write
+# issues and read runs, nothing else. No secret.
+
+on:
+  workflow_run:
+    workflows: [CI, End to end, Gates, Look, Rig build, Security]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+# One at a time: two red runs at once would each open the issue.
+concurrency:
+  group: master-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Tracking issue
+    if: >-
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: sh scripts/master-checks.sh track "$RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
