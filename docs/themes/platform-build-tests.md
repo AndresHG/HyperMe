@@ -185,7 +185,7 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   Its first 11 push runs on master (11 and 12 December) were 3 green, 3 red on a page test with
   no page change and 5 cancelled ([results](../results/2026-12-13-look-on-master.md)); the two
   tests were fixed at their cause in [#977](https://github.com/AndresHG/hyperme/issues/977)
-  (a page's clock in the test, not real time; the radios macOS draws masked, their state checked).
+  (a page's clock in the test, not real time; the radios macOS draws hidden from the image, their state checked).
 - Master's health in one place ([#977](https://github.com/AndresHG/hyperme/issues/977), 13 December 2026, from the audit of PR 972). The
   morning report, after the nightly jobs, lists every run on master's head started by push or
   schedule, red and cancelled ones by name (`scripts/master-checks.sh report`); cancelled is red.
