@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use hyperme_core::connectors::MemoryRequestLog;
-use hyperme_core::registry::{Connector, Registry, ToolAccess, send_like};
+use hyperme_core::registry::{Connector, Registry, send_like};
 use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::sync::{self, EventStore, MailStore, MemoryEvents, MemoryMail, ToolCaller};
@@ -97,6 +97,13 @@ async fn lists_the_preset_tools() {
             listed.insert(tool.name.to_string());
         }
     }
+    // R-2: every tool listed is either held to a committed shape or named as having none.
+    let known: BTreeSet<String> = hyperme_standin::google::TOOLS
+        .iter()
+        .chain(&hyperme_standin::google::UNSHAPED)
+        .map(|t| t.to_string())
+        .collect();
+    assert_eq!(listed, known);
     let preset = preset();
     for tool in preset.tools.read.iter().map(String::as_str).chain([
         "create_draft",
@@ -228,7 +235,7 @@ async fn a_draft_is_kept_and_never_sent() {
     let seed = standin.seed("rig").unwrap();
     assert_eq!(seed.drafts.len(), Seed::sample().drafts.len() + 1);
     assert_eq!(seed.drafts[1].thread_id, "thread-t1");
-    assert!(recorded_tools(&standin).iter().all(|t| !send_like(t)));
+    assert_eq!(recorded_tools(&standin), ["create_draft", "list_drafts"]);
 }
 
 /// AC-5: a call to a name for each of the preset's `forbidden_tools`, and to a send-like name no
@@ -261,18 +268,12 @@ async fn forbidden_tools_are_refused_and_marked() {
         .collect();
     assert_eq!(marked, names);
 
+    // The app's own allowlist for a job never holds a forbidden tool, and its caller, given
+    // the preset pulls' allowlist, sends nothing for one.
+    assert!(preset.job_allowlist(&["send_message".to_owned()]).is_err());
     let before = standin.record().len();
-    let allowlist: Vec<String> = ["search_threads", "send_message"]
-        .into_iter()
-        .filter(|tool| preset.access(tool) != ToolAccess::Off)
-        .map(str::to_owned)
-        .collect();
-    let caller = McpCaller::new(
-        vec![server("gmail", &standin.gmail_url(), TOKEN)],
-        allowlist,
-    );
     assert!(
-        caller
+        caller(&standin, &preset)
             .call("gmail", "send_message", json!({"to": "x@example.com"}))
             .await
             .is_err()
