@@ -60,6 +60,8 @@ fn a_test_that_fails() {}
 fn a_test_no_report_holds() {}
 EOF
 printf '#!/bin/sh\necho case-a\n' > "$R/scripts/test-made-up.sh"
+# The candidate's list (#973): the repository's, less `rig/*`, so a case can tell which list is read.
+grep -vx 'rig/\*' "$root/scripts/release-may-differ.txt" > "$R/scripts/release-may-differ.txt"
 git -C "$R" add -A && git -C "$R" commit -qm base
 git -C "$R" tag v0.3.0
 BASE=$(git -C "$R" rev-parse HEAD)
@@ -1105,7 +1107,7 @@ else not_ok "#973 AC-10 a released commit with any other change is red, names th
 # What may differ is what does not ship (coordinator, 13 December 2026): documentation, and the test
 # system scripts/release-may-differ.txt lists; never what the release builds, signs or publishes.
 for path in docs/plans/2026-12-13-later.md specs/975-made-up/spec.md docs/themes/made-up.md \
-  scripts/test-made-up-later.sh scripts/version-gate.sh .github/workflows/made-up.yml rig/made-up/x.sh; do
+  scripts/test-made-up-later.sh scripts/morning-report.sh .github/workflows/made-up.yml; do
   fresh
   release_head "$path"
   run_gate --release-head "$H"
@@ -1113,12 +1115,31 @@ for path in docs/plans/2026-12-13-later.md specs/975-made-up/spec.md docs/themes
 done
 for path in crates/hyperme-providers/src/speechmatics.rs Cargo.lock Cargo.toml app/web/src/made-up.ts \
   scripts/bundle-macos.sh scripts/release-macos.sh scripts/signing.sh scripts/ci-quarantine.sh \
-  docs/config-rollback.md docs/made-up/include.rs .cargo/config.toml; do
+  docs/config-rollback.md docs/made-up/include.rs .cargo/config.toml rust-toolchain.toml deny.toml \
+  scripts/version-gate.sh scripts/release-may-differ.txt scripts/ci-docs-only.sh scripts/hands-on.sh \
+  scripts/candidate-record.sh scripts/rig-ledger.sh scripts/nightly-jobs.txt scripts/provider-files.txt; do
   fresh
   release_head "$path"
   run_gate --release-head "$H"
   expect "#973 AC-10 a released commit that changes $path (it ships, or the build reads it) is red" Release red
 done
+# The commit being released cannot widen the list: the gate reads the candidate's (review of 6a3cc8f).
+fresh
+b="rel-$$-widen"
+git -C "$R" checkout -q -b "$b" "$C"
+echo "scripts/made-up-later.sh" >> "$R/scripts/release-may-differ.txt"
+echo "later" > "$R/scripts/made-up-later.sh"
+git -C "$R" add -A scripts && git -C "$R" commit -qm "widens its own list"
+H=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q "$C"
+run_gate --release-head "$H"
+if grep -q '^Release red ' "$OUT" && grep -qF 'scripts/made-up-later.sh' "$OUT" && [ "$code" = 1 ]; then
+  ok "#973 AC-10 a released commit that widens the list and uses it is red: the candidate's list is read"
+else not_ok "#973 AC-10 a released commit that widens the list and uses it is red: the candidate's list is read"; sed 's/^/#   /' "$OUT"; fi
+fresh
+release_head rig/made-up/x.sh
+run_gate --release-head "$H"
+expect "#973 AC-10 a path only the gate's own tree lists, not the candidate's, is red" Release red
 # The list cannot widen past what ships: a list that names everything still refuses the crates.
 printf '*\ncrates/*\n' > "$work/may-differ-all.txt"
 fresh

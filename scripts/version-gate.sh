@@ -779,24 +779,37 @@ def main():
     return 1 if red else 0
 
 
-# What a release builds, signs, checks or publishes: never allowed to differ from the candidate,
-# whatever scripts/release-may-differ.txt says (#973).
-SHIPS = ["app/*", "crates/*", "Cargo.toml", "Cargo.lock", ".cargo/*", ".config/*", "*.rs",
+# What a release builds, signs, checks or publishes, and what this gate itself reads to judge it:
+# never allowed to differ from the candidate, whatever scripts/release-may-differ.txt says (#973).
+# The gate runs from the released tree, so a commit that could change the gate, its list or its
+# inputs could judge itself: those are the rehearsed candidate's or the candidate is rehearsed
+# again. Every file at the root but Markdown is here too (rust-toolchain.toml, deny.toml, ...).
+SHIPS = ["app/*", "crates/*", ".cargo/*", ".config/*", "*.rs",
          "scripts/bundle-macos.sh", "scripts/release-macos.sh", "scripts/release-symbols.sh",
-         "scripts/signing.sh", "scripts/create-signing-identity.sh", "scripts/ci-quarantine.sh"]
+         "scripts/signing.sh", "scripts/create-signing-identity.sh", "scripts/ci-quarantine.sh",
+         "scripts/version-gate.sh", "scripts/release-may-differ.txt", "scripts/ci-docs-only.sh",
+         "scripts/candidate-record.sh", "scripts/hands-on.sh", "scripts/rig-ledger.sh",
+         "scripts/nightly-jobs.txt", "scripts/provider-files.txt"]
 
 
-def may_differ(paths):
+def ships(path):
+    return ("/" not in path and not path.endswith(".md")) or any(fnmatch.fnmatchcase(path, s) for s in SHIPS)
+
+
+def may_differ(root, candidate, paths):
     """The paths a released commit may change after the candidate: documentation by
-    scripts/ci-docs-only.sh, or a glob of scripts/release-may-differ.txt; never one of SHIPS."""
-    listed = os.environ.get("VERSION_GATE_MAY_DIFFER") or os.path.join(REPO, "scripts", "release-may-differ.txt")
-    globs = []
-    if os.path.isfile(listed):
-        globs = [l.strip() for l in open(listed, encoding="utf-8") if l.strip() and not l.lstrip().startswith("#")]
+    scripts/ci-docs-only.sh, or a glob of the candidate's scripts/release-may-differ.txt; never one
+    of SHIPS."""
+    if os.environ.get("VERSION_GATE_MAY_DIFFER"):
+        text = open(os.environ["VERSION_GATE_MAY_DIFFER"], encoding="utf-8").read()
+    else:
+        # The candidate's list: the commit being released cannot widen it (it is in SHIPS too).
+        text = git(root, "show", f"{candidate}:scripts/release-may-differ.txt").stdout
+    globs = [l.strip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
     docs = os.path.join(REPO, "scripts", "ci-docs-only.sh")
     ok = []
     for p in paths:
-        if any(fnmatch.fnmatchcase(p, s) for s in SHIPS):
+        if ships(p):
             continue
         if any(fnmatch.fnmatchcase(p, g) for g in globs):
             ok.append(p)
@@ -816,7 +829,7 @@ def released(root, candidate, ref):
         return "red", f"{head[:7]} does not contain the candidate {candidate[:7]}: rehearse the commit you release"
     names = git(root, "diff", "--name-only", "--no-renames", candidate, head).stdout.split("\n")
     names = [x for x in names if x]
-    allowed = set(may_differ(names))
+    allowed = set(may_differ(root, candidate, names))
     other = [x for x in names if x not in allowed]
     if other:
         shown = ", ".join(other[:6]) + (f" and {len(other) - 6} more" if len(other) > 6 else "")

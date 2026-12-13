@@ -703,7 +703,10 @@ by kind (#920). `release-macos.sh --publish --candidate <commit>` runs the gate 
 `--release-head HEAD` before it builds and refuses on any exit but 0; the released commit may
 differ from the rehearsed candidate only in what does not ship: documentation (`ci-docs-only.sh`)
 and the test-system paths of `scripts/release-may-differ.txt`, never `app/`, `crates/`, Cargo files,
-build settings or the release's own scripts ([RELEASING.md](../RELEASING.md)).
+build settings, the release's own scripts, or the gate's own files and inputs: the gate runs from
+the released tree, so a commit that changed it could judge itself, and the list is read as the
+candidate has it ([RELEASING.md](../RELEASING.md)). A candidate older than the gate it is judged
+by (0.3.1's ce1982d against this gate) is therefore rehearsed again.
 PR 918 (11 December 2026) added a case for each of three gate lines whose mutation survived,
 runs `gh` and the ledger in `--root`, and refuses a candidate record as its own evidence; that
 R-6 accepts any other existing file as evidence is [#920](https://github.com/AndresHG/hyperme/issues/920). The first run on a candidate
@@ -829,9 +832,6 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   `app-start.yml` opens no tracking issue, so a red night of it is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
-- Two cases of `scripts/test-hands-on.sh` (AC-8, M-4's block) fail on `master` since M-4 became
-  the owner's step: they read a block the steps file no longer has. No workflow runs that suite
-  yet (audit item 3).
 - `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
