@@ -182,6 +182,20 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   comparison. Its first day found two wrong test fixtures, which had made wrong approved images
   ([#946](https://github.com/AndresHG/hyperme/issues/946)). Left open: [#937](https://github.com/AndresHG/hyperme/issues/937) to [#941](https://github.com/AndresHG/hyperme/issues/941) (the CI side) and
   [#943](https://github.com/AndresHG/hyperme/issues/943) to [#945](https://github.com/AndresHG/hyperme/issues/945) (what the images show; #944 and #945 are decision cards).
+  Its first 11 push runs on master (11 and 12 December) were 3 green, 3 red on a page test with
+  no page change and 5 cancelled ([results](../results/2026-12-13-look-on-master.md)); the two
+  tests were fixed at their cause in [#977](https://github.com/AndresHG/hyperme/issues/977)
+  (a page's clock in the test, not real time; the radios macOS draws hidden from the image, their state checked).
+- Master's health in one place ([#977](https://github.com/AndresHG/hyperme/issues/977), 13 December 2026, from the audit of PR 972). The
+  morning report, after the nightly jobs, lists every run on master's head started by push or
+  schedule, red and cancelled ones by name (`scripts/master-checks.sh report`); cancelled is red.
+  `master-report.yml` keeps one issue, "Master checks are red": a push run on master that
+  failed, or was cancelled with nothing to re-run it, or cancelled again after its re-run, opens
+  or adds to it; a green run closes it once every workflow's newest push run on master is green.
+  `rerun-cancelled.yml` re-runs a Mac job no runner took for CI, End to end, Look and Rig build
+  (#964); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`, which also holds the job
+  rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a workflow on push to
+  master is left out of either list, or a `scripts/test-*.sh` is run by no workflow.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -475,6 +489,15 @@ Of the 11 December hands-on steps:
 - M-1 (native menu), M-3 (needs a mail connector in the scenario), and M-7, M-8 and M-10 (need a
   stand-in that answers with tool calls) still need the owner's Mac, until #953.
 
+A stand-in Google connector for the rig is specified in
+[spec 975](../../specs/975-rig-mail-standin/spec.md) (draft, 13 December 2026, not approved): a
+loopback MCP server with Google's tools, its OAuth end points, invented seed data, scripts (slow,
+failing, Gmail's approval card, a sign-in with Drafts unticked) and a record of every call. It
+would move M-2 to M-6, M-11, M-12 and O-16 to O-19 onto the end-to-end run, give #968 and #970
+their checks and the Save fault (#978) a check that may reproduce it. Linear (O-21, O-22) is #979. Its section 9 proposes the rule for the owner's feedback list (card #976): each item
+that changes what the user sees brings a machine check of the running app, and a tool limit is
+never a reason to hand a step to the owner.
+
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
 8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
@@ -543,7 +566,8 @@ day push once, one pull request at a time. `rerun-cancelled.yml` (T-2 AC-7) re-r
 once by itself, when CI finishes: only a Mac job cancelled with no runner and no step, only in
 the run's first attempt, only in the newest CI run of its branch, and never beside another
 failure (the CI gate aside, which fails on it). A second cancel fails that workflow with the
-job named, and the CI run stays red. It holds `actions: write` and no secret, and runs only the
+job named, and the run stays red, in the morning report and on the tracking issue (#977). It
+covers End to end, Look and Rig build too since #977. It holds `actions: write` and no secret, and runs only the
 default branch's script. Two limits: a run someone cancelled by hand while its Mac jobs still
 waited looks the same and is re-run (Mac minutes only, never a green); and whether GitHub starts
 it again when the re-run, made with the workflow's own token, finishes is not known until the
@@ -659,7 +683,8 @@ provider file's last change since the last `v*` tag, and every file classified i
 `scripts/provider-files.txt`. Results that land after the commit go in
 `docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
 `scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word and the open
-tracking issues: the coordinator's morning read.
+tracking issues, then master's head (every push and scheduled run, #977): the coordinator's
+morning read.
 **A `[mac]` step is not unattended by default** (#973, 13 December 2026). On a fresh bundle at
 ce1982d the background desktop tools could not open the menu-bar menu (M-1) and took a click on
 the bubble for a drag, so M-3 and M-7 to M-10 need full-screen control, which the owner approves
@@ -810,7 +835,13 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
-- `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
+- Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on
+  another workflow's run without holding a runner, and GitHub enforces no required check here
+  (owner, 28 November 2026). Its red runs now reach the morning report and the tracking issue
+  (#977). What would let it in: ten push runs on master in a row with no page test red, then
+  `ci.yml` calls `pages-look.yml` (`workflow_call`) as it calls `app-start.yml`.
+- Scheduled nights start 13 to 16 hours after their cron time ([#982](https://github.com/AndresHG/hyperme/issues/982)); connector
+  files fall under no release rule ([#983](https://github.com/AndresHG/hyperme/issues/983)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
 - Faster checks, in milestone 0.3.1 (set 9 December 2026): gaps in the

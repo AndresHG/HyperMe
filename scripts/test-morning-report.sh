@@ -7,6 +7,9 @@
 #
 # Prints `ok <case>` or `not ok <case>` per case, and exits non-zero when any case failed.
 #
+# Issue 977 AC-1: after the nightly jobs it prints master's head section from
+# scripts/master-checks.sh report, and a red or cancelled run on master makes it red.
+#
 #   sh scripts/test-morning-report.sh
 set -eu
 
@@ -40,6 +43,7 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do [ "$1" = --workflow ] && wf=$2; shift; done
     cat "$GATE_FIX/runs-$wf.json" 2>/dev/null || echo "[]" ;;
   "issue list") cat "$GATE_FIX/issues.json" ;;
+  api\ *) f=$GATE_FIX/api-$(printf '%s' "$2" | tr '/?&=' '____'); [ -f "$f" ] && cat "$f" || exit 1 ;;
   *) exit 9 ;;
 esac
 EOF
@@ -51,6 +55,17 @@ print(json.dumps([{"databaseId":5,"status":"completed","conclusion":sys.argv[2],
 export GATE_FIX="$FIX"
 export VERSION_GATE_GH="sh $work/gh.sh"
 export VERSION_GATE_NOW="2026-12-11T12:00:00Z"
+chmod +x "$work/gh.sh"
+export GH="$work/gh.sh" REPO=owner/name
+# master_runs <conclusion>: master's head with one push run of Look that ended so.
+H=abcdef1234567890abcdef1234567890abcdef12
+master_runs() {
+  printf '{"sha":"%s"}' "$H" > "$FIX/api-repos_owner_name_commits_master"
+  printf '{"workflow_runs":[{"id":3,"name":"Look","path":".github/workflows/pages-look.yml","event":"push","status":"completed","conclusion":"%s","run_attempt":1,"html_url":"https://example.invalid/runs/3"}]}' "$1" \
+    > "$FIX/api-repos_owner_name_actions_runs_branch_master_head_sha_${H}_per_page_100"
+  echo '[]' > "$FIX/api-repos_owner_name_issues_state_open_labels_harness_per_page_100"
+}
+master_runs success
 # A tripwire: the old setting for the budget tool on his Mac must never be called (#936).
 printf '#!/bin/sh\ntouch "%s"\n' "$work/budget-called" > "$work/budget.sh"  # ignores any argument
 export VERSION_GATE_BUDGET="sh $work/budget.sh"
@@ -101,6 +116,32 @@ echo '[{"number":9,"title":"Nightly rig is red"}]' > "$FIX/issues.json"
 run_at 4 failure > "$FIX/runs-live.yml.json"
 report
 has "T-7 the report prints the live job from the repository's list, reported with its issue" "live.yml: failure, 4 h ago, reported, .*tracking issue #9"
+
+# Issue 977 AC-1: master's head, beside the nightly jobs, in the same report.
+cp "$root/scripts/nightly-jobs.txt" "$R/scripts/nightly-jobs.txt"
+echo '[]' > "$FIX/issues.json"
+run_at 4 success > "$FIX/runs-live.yml.json"
+run_at 4 success > "$FIX/runs-app-start.yml.json"
+master_runs success
+report
+has "#977 AC-1 the report lists master's head" "^Master's head abcdef1"
+has "#977 AC-1 the report lists each run on master's head" "^Look \\(pages-look.yml\\): success, attempt 1, green"
+has "#977 AC-1 the report says master is green" "^Master: green"
+if [ "$code" = 0 ]; then ok "#977 AC-1 green nights and a green master exit 0"; else not_ok "#977 AC-1 green nights and a green master exit 0, got $code"; fi
+master_runs failure
+report
+has "#977 AC-1 a red run on master is named" "^Master: red \\(Look: failure\\)"
+has "#977 AC-1 the nightly section is still there with a red master" "^R-3 green "
+if [ "$code" = 1 ]; then ok "#977 AC-1 a red run on master makes the report exit 1"; else not_ok "#977 AC-1 a red run on master makes the report exit 1, got $code"; fi
+master_runs cancelled
+report
+has "#977 AC-1 a cancelled run on master reads red" "^Master: red \\(Look: cancelled\\)"
+if [ "$code" = 1 ]; then ok "#977 AC-1 a cancelled run on master makes the report exit 1"; else not_ok "#977 AC-1 a cancelled run on master makes the report exit 1, got $code"; fi
+# A red night and a green master still exits 1; the nightly rule is unchanged.
+master_runs success
+run_at 3 failure > "$FIX/runs-live.yml.json"
+report
+if [ "$code" = 1 ]; then ok "#977 AC-1 a red night with a green master still exits 1"; else not_ok "#977 AC-1 a red night with a green master still exits 1, got $code"; fi
 
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed"
