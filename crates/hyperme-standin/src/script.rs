@@ -21,7 +21,9 @@ pub enum Script {
     /// The next `count` calls of `tool` are answered first with Google's approval form
     /// (`approval_choice`, spec 166): sent again with its `requestState` and an `ALLOW_*`
     /// choice, the call completes; with `DENY_ONCE`, or any other choice, it ends as Google's
-    /// "Action canceled." error result.
+    /// "Action canceled." error result. `count` falls only when a form is answered, so a call
+    /// that drops the form and simply tries again is asked again, as Google would. The
+    /// "always" choices are taken as `ALLOW_ONCE`: a later call is still asked.
     Approval { tool: String, count: usize },
 }
 
@@ -103,6 +105,15 @@ impl Scripts {
             && self.pending.get(state).is_some_and(|t| t == tool)
         {
             self.pending.remove(state);
+            for script in &mut self.list {
+                if let Script::Approval { tool: t, count } = script
+                    && t == tool
+                    && *count > 0
+                {
+                    *count -= 1;
+                    break;
+                }
+            }
             return Some(if choice.is_some_and(|c| c.starts_with("ALLOW_")) {
                 Turn::Allowed
             } else {
@@ -112,12 +123,11 @@ impl Scripts {
         if self.take_failure(tool, Failure::ToolError) {
             return Some(Turn::ToolError);
         }
-        for script in &mut self.list {
+        for script in &self.list {
             if let Script::Approval { tool: t, count } = script
                 && t == tool
                 && *count > 0
             {
-                *count -= 1;
                 self.asked += 1;
                 let state = format!("standin-state-{}", self.asked);
                 self.pending.insert(state.clone(), tool.to_owned());

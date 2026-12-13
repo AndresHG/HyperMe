@@ -130,7 +130,8 @@ fault (#978) a check that may or may not reproduce it: AC-28 says how that is to
   `scope`, the scopes granted, and never a `refresh_token_expires_in`: an expiry of 7 days or less
   makes the app treat the client as "in Testing" and remove it (`setup.rs:31`; architect 9). By
   default it grants what was asked; a script `grant_only` grants a subset, as a person unticking a box
-  on Google's consent screen does. A revoke is recorded and changes nothing else.
+  on Google's consent screen does. A revoke is recorded and, as at Google, ends that refresh token;
+  nothing else changes (slice 2: the moved OAuth server already did this, and older tests rely on it).
 - R-10. The stand-in shall serve one or more accounts, each with its own token and seed, so a check
   can tell which account a call was made for.
 

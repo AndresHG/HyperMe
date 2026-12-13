@@ -652,18 +652,24 @@ async fn an_approved_draft_is_kept_once() {
     });
     let gmail = server("gmail", &standin.gmail_url(), TOKEN);
     let allow = ["create_draft".to_owned(), "list_drafts".to_owned()];
+    let draft = args(
+        json!({"to": ["sam.rivera@example.com"], "subject": "Re: Lunch",
+                            "body": "Thursday at one works.", "threadId": "thread-t1"}),
+    );
+    // A call that leaves the form unanswered makes nothing, and the next call is asked again.
+    let silent = Answers::new(&[]);
+    let unanswered = gmail
+        .call_tool_with("create_draft", draft.clone(), &allow, &silent)
+        .await;
+    assert!(unanswered.is_err(), "{unanswered:?}");
+    assert_eq!(standin.seed("rig").unwrap().drafts, Seed::sample().drafts);
+    let allowing = Answers::new(&["ALLOW_ONCE"]);
     gmail
-        .call_tool_with(
-            "create_draft",
-            args(
-                json!({"to": ["sam.rivera@example.com"], "subject": "Re: Lunch",
-                        "body": "Thursday at one works.", "threadId": "thread-t1"}),
-            ),
-            &allow,
-            &Answers::new(&["ALLOW_ONCE"]),
-        )
+        .call_tool_with("create_draft", draft, &allow, &allowing)
         .await
         .unwrap();
+    assert_eq!(silent.asked.lock().unwrap().len(), 1);
+    assert_eq!(allowing.asked.lock().unwrap().len(), 1);
     let seed = standin.seed("rig").unwrap();
     let new: Vec<_> = seed
         .drafts
@@ -721,9 +727,11 @@ fn rehomed(standin: &StandIn, name: &str) -> Connector {
             &standin.gmail_url(),
         )
         .replace("\nid = \"google\"\n", "\nid = \"standingoogle\"\n");
+    // One folder per run: the file holds this stand-in's ports, so a second run of the same
+    // test binary must never read it.
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("standin")
-        .join(name);
+        .join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("standingoogle.toml"), text).unwrap();
@@ -804,8 +812,7 @@ async fn a_sign_in_grants_what_the_script_says() {
         .collect();
     assert_eq!(paths, ["/authorize", "/token", "/authorize", "/token"]);
     let text = serde_json::to_string(&standin.record()).unwrap();
-    assert!(
-        !text.contains("code") && !text.contains("fake-access"),
-        "{text}"
-    );
+    for secret in ["code", "fake-access", "fake-refresh", "invented-client"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
 }
