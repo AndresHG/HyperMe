@@ -145,8 +145,16 @@ red_line() {
       ;;
   esac
   # A cancel: asked as scripts/ci-rerun-cancelled.sh asks it, the newest run of any event.
-  newest=$("$GH" api "repos/$repo/actions/workflows/$rf/runs?branch=master&per_page=1") \
-    || broken "the newest $rf run on master cannot be read"
+  # A workflow file deleted since its run answers 404: nothing on master runs it any more.
+  if ! newest=$("$GH" api "repos/$repo/actions/workflows/$rf/runs?branch=master&per_page=1" 2>&1); then
+    case "$newest" in
+      *"HTTP 404"*)
+        echo "master-checks: $rf is gone from master; cancelled run $rid is not tracked." >&2
+        return 0
+        ;;
+    esac
+    broken "the newest $rf run on master cannot be read"
+  fi
   newest_id=$(printf '%s' "$newest" | jq -r '.workflow_runs[0].id // empty') \
     || broken "the newest $rf run on master is not what was expected"
   if [ -n "$newest_id" ] && [ "$newest_id" != "$rid" ]; then
@@ -198,9 +206,10 @@ track() {
   known=""
   if [ -n "$found" ]; then
     issue=$(printf '%s' "$found" | jq -r .number)
-    comments=$("$GH" api "repos/$repo/issues/$issue/comments?per_page=100") \
+    # Every page: past 100 comments a red line already written must still be found.
+    comments=$("$GH" api --paginate "repos/$repo/issues/$issue/comments?per_page=100") \
       || broken "the comments of issue #$issue cannot be read"
-    known=$(printf '%s' "$found" | jq -r .body; printf '%s' "$comments" | jq -r '.[].body // ""') \
+    known=$(printf '%s' "$found" | jq -r .body; printf '%s' "$comments" | jq -r -s '.[][].body // ""') \
       || broken "the comments of issue #$issue are not what was expected"
   fi
   pushed=$("$GH" api "repos/$repo/actions/runs?branch=master&event=push&status=completed&per_page=100") \

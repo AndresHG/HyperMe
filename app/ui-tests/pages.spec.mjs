@@ -1235,7 +1235,8 @@ test('settings-general-reset-position', async ({ page }) => {
 // Language model's two mode radios are drawn by macOS, not by the page (`appearance: auto`), and
 // Look run 48890521887 on master caught them drawn in another state with no change to the page:
 // the 344 differing pixels were those two buttons only. Which one is selected is checked here,
-// and the buttons themselves are masked out of the image (issue 977 AC-6).
+// and the buttons are hidden while the image is taken (issue 977 AC-6). Hidden, not masked: the
+// drawn ring is about 16 px across and spills past the 12 px box a mask covers.
 for (const name of ['speech', 'language']) {
   test(`settings-${name}`, async ({ page }) => {
     await open(page, 'home.html#home');
@@ -1247,7 +1248,8 @@ for (const name of ['speech', 'language']) {
       await expect(modes.nth(0)).toBeChecked();
       await expect(modes.nth(1)).not.toBeChecked();
     }
-    await expect(page).toHaveScreenshot(`settings-${name}.png`, { mask: [modes] });
+    await page.addStyleTag({ content: `#${name} .mode input[type=radio] { visibility: hidden; }` });
+    await expect(page).toHaveScreenshot(`settings-${name}.png`);
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
 }

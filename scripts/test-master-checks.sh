@@ -32,10 +32,13 @@ if [ "$1" = -X ]; then
   [ ! -f "$FAKE_API/write-fails" ] || exit 1
   exit 0
 fi
-[ "$1" != --paginate ] || shift
+all=no
+if [ "$1" = --paginate ]; then all=yes; shift; fi
 file=$FAKE_API/$(printf '%s' "$1" | tr '/?&=' '____')
+[ ! -f "$file.404" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 [ -f "$file" ] || { echo "gh: not found: $1" >&2; exit 1; }
-cat "$file"
+# A line "--page--" starts the next page; without --paginate only the first is served.
+if [ "$all" = yes ]; then grep -v '^--page--$' "$file"; else sed '/^--page--$/,$d' "$file"; fi
 EOF
 chmod +x "$work/gh"
 
@@ -246,6 +249,20 @@ one "$(r 142 ci.yml CI push completed success)"
 pushed "$(r 142 ci.yml CI push completed success)" "$(r 139 gates.yml Gates push completed failure)"
 go track 142
 wrote_nothing "AC-2 a red run already in a comment is not written again"
+# ... past 100 comments: `gh api --paginate` prints one array per page, and the second is read too.
+fresh; issues "$issue_red"
+{ echo '[{"body":"filler"}]'; echo --page--; echo '[{"body":"Gates (gates.yml): failure on master at abcdef1, attempt 1: https://example.invalid/runs/139"}]'; } > "$api/$(f "repos/owner/name/issues/70/comments?per_page=100")"
+one "$(r 147 ci.yml CI push completed success)"
+pushed "$(r 147 ci.yml CI push completed success)" "$(r 139 gates.yml Gates push completed failure)"
+go track 147
+wrote_nothing "AC-2 a red run in a comment on the second page is not written again"
+# A cancelled run of a workflow file since deleted (404) is not tracked, and does not break track.
+fresh; issues '[]'; one "$(r 148 ci.yml CI push completed success)"
+pushed "$(r 148 ci.yml CI push completed success)" "$(r 149 old.yml Old push completed cancelled)"
+touch "$api/$(f "repos/owner/name/actions/workflows/old.yml/runs?branch=master&per_page=1").404"
+go track 148
+exits "AC-2 a cancel of a deleted workflow does not break track" 0
+wrote_nothing "AC-2 a cancel of a deleted workflow is not tracked"
 # A red run on an older commit is written even when a newer run of its workflow is green: a
 # failure with no change to the code is what the flakiness count needs (#941).
 fresh; issues '[]'; one "$(r 143 pages-look.yml Look push completed failure)"
