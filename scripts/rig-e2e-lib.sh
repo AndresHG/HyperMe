@@ -439,7 +439,9 @@ capture_stop() {
 off_loopback() { grep -v '^[^(]*(lo0,' "$work/packets.txt" 2> /dev/null; }
 app_packets() { off_loopback | grep -E "proc [^,:]*:$1[,:)]|proc hyperme:"; }
 # The capture saw this script's own request to the internet, so an empty one cannot pass.
-capture_saw_curl() { off_loopback | grep -q 'proc curl:'; }
+# Counted, not `grep -q`: under rig-e2e.sh's pipefail an early exit of grep -q fails the pipe
+# with the first grep's SIGPIPE on a large capture (the third hosted run).
+capture_saw_curl() { [ "$(off_loopback | grep -c 'proc curl:')" -gt 0 ]; }
 
 # AC-32: no sign of a real account. The record holds calls and no forbidden line; the real
 # Keychain was not called; and the capture, which saw this script's own request to the internet,

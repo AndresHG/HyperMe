@@ -192,10 +192,15 @@ got="$got $(nothing_forbidden "$calls" "$curl_out
 $helper_out" 0)"
 got="$got $(nothing_forbidden "$calls" "$curl_out
 $app_lo" 0)"
-if [ "$got" = "no no no no no no no ok" ]; then
+other_out='12:00:04.000000 (en0, proc AssetCacheLocato:3815, svc BE, in) IP 17.0.0.1.443 > 10.0.0.2.50005'
+# A large capture, under rig-e2e.sh's pipefail: the curl line first, many after it.
+big="$curl_out
+$(for _ in $(seq 1 20000); do echo "$other_out"; done)"
+got="$got $(set -o pipefail; nothing_forbidden "$calls" "$big" 0)"
+if [ "$got" = "no no no no no no no ok ok" ]; then
   pass "the Google run is red on an empty record, a forbidden call, a Keychain call, a capture that saw nothing beyond loopback, or a packet of the app or its helper beyond it"
 else
-  fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean: $got, not no no no no no no no ok)"
+  fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean, clean and large under pipefail: $got, not no no no no no no no ok ok)"
 fi
 
 # Spec 975, AC-18 to AC-22: a switch test is ok only when its line shows with the tool switched
