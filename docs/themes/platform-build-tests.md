@@ -564,6 +564,13 @@ WebKit's libraries; no test had run. The fix runs the page tests in Playwright's
 (PR 718); PR 719 (short limit and three tries), the fallback, was closed unused
 ([#712](https://github.com/AndresHG/hyperme/issues/712)).
 
+**A timing test judges the behaviour, never how much fits in the time.** `budgets.rs`'s
+`a_report_while_the_app_writes` asserted more than 10 writes during five report runs and failed
+twice on the macOS runner with 10, with no write slow or failed. `taskpolicy -b` (efficiency
+cores, coalesced timers) reproduces such a runner on a Mac: 20 of 20 red. It now waits for the
+writer's first write, needs one write while the reports run, and judges failures and the slowest
+write ([#897](https://github.com/AndresHG/hyperme/issues/897)).
+
 **GitHub's Apple-silicon machines can run short.** On 8 December 2026, from 13:00 UTC, 31 of
 186 Mac jobs waited 10 to 58 minutes and were cancelled with no step run ("The job was not
 acquired by Runner of type hosted even after multiple attempts"), while GitHub's status page
