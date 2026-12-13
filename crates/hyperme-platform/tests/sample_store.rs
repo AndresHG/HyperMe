@@ -111,12 +111,19 @@ fn a_left_over_temporary_file_breaks_nothing() {
 }
 
 // #370: a file that does not parse is reported by kind and place, never with its text, which is
-// dictated text (serde's own message quotes it).
+// dictated text (serde's own message quotes it). The message names the folder, so the sentence's
+// marker is a word no path holds: "private" failed under macOS's /private/tmp (issue 994, AC-4).
 #[test]
 fn a_broken_file_is_reported_without_its_text() {
+    const MARKER: &str = "quillwort";
     let dir = temp_dir("broken");
+    assert!(!dir.to_string_lossy().contains(MARKER), "{}", dir.display());
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("gold.json"), r#""an invented private sentence""#).unwrap();
+    std::fs::write(
+        dir.join("gold.json"),
+        format!(r#""an invented {MARKER} sentence""#),
+    )
+    .unwrap();
     let message = match SampleStore::open(&dir) {
         Err(e) => e.message,
         Ok(mut store) => {
@@ -126,6 +133,6 @@ fn a_broken_file_is_reported_without_its_text() {
                 .message
         }
     };
-    assert!(!message.contains("private"), "{message}");
+    assert!(!message.contains(MARKER), "{message}");
     assert!(message.contains("Data error at line 1 column"), "{message}");
 }

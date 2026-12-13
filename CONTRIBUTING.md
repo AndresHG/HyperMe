@@ -48,6 +48,15 @@ scripts/rig-ledger.sh specs/<n>-<slug>` then prints what passed on the current c
 hands-on step reaches the maintainer only as `--steps` prints it: in the words of a page test
 that passed on the build he will use.
 
+A change to what the user sees or what HyperMe does brings a machine check of the running app,
+not only code tests (adopted 13 December 2026, #976): an end-to-end test on a hosted Mac for what
+a page, a command, a setting, a connector or a model's answer reaches; a nightly live check for
+the bubble, windows, menus, focus and pasting; an approved image for how a page looks. If the test
+setup cannot reach the behaviour, extend the setup first: "the tools cannot" is not a reason to
+hand someone a step. Only the maintainer may accept an item without its check, on that item, and
+its step then reads "not automated yet". The full rule, with where each check runs, is in
+`CLAUDE.md`, "The build path", and spec 975, section 9.
+
 ## Checks
 
 Run these in each crate you changed. CI runs the same, plus a secret scan and a licence and
