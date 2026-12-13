@@ -3,13 +3,11 @@
 //! `specs/166-gmail-approvals/spec.md`. No test calls Google or needs a key; forms and messages
 //! are synthetic, shaped like Google's guide.
 
-mod fake_mcp;
 mod fake_oauth;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use fake_mcp::{FakeMcp, READ_TOOL, THREAD_TOOL, WRITE_TOOL};
 use fake_oauth::FakeOAuth;
 use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver, Unattended};
 use hyperme_core::connectors::MemoryRequestLog;
@@ -17,6 +15,7 @@ use hyperme_core::secrets::MemorySecretStore;
 use hyperme_core::sync::{SyncError, ToolCaller};
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, McpCaller, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig};
+use hyperme_standin::{FakeMcp, READ_TOOL, THREAD_TOOL, WRITE_TOOL};
 use serde_json::{Value, json};
 use time::{Date, Month};
 

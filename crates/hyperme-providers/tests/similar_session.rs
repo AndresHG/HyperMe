@@ -4,15 +4,13 @@
 //! fixed delay on every request standing in for a far server's round trip, and hold the warm
 //! path to one request. No network, no key; the token is invented.
 
-mod fake_mcp;
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fake_mcp::FakeMcp;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_providers::mcp::{AccountAuth, KeptKey, KeptServers, RemoteServer};
+use hyperme_standin::FakeMcp;
 
 const ACCOUNT: &str = "github:test";
 const TOKEN: &str = "invented-device-token";

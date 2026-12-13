@@ -4,12 +4,9 @@
 //! without the write scope is reported as such. Tests cite AC-15, AC-17 and AC-18. Against the
 //! fake MCP server, which counts the calls. No test reaches Google or needs a token.
 
-mod fake_mcp;
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_mcp::{FakeMcp, ScopeRefusal};
 use hyperme_core::actions::Preview;
 use hyperme_core::commands::event::{self, CREATE_EVENT, EventPlan};
 use hyperme_core::config::Connectors;
@@ -23,6 +20,7 @@ use hyperme_providers::actions::{
     ActionError, Confirmer, Decision, EVENT_MAY_HAVE_BEEN_ADDED, EventEnd, run_event,
 };
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, RemoteServer};
+use hyperme_standin::{FakeMcp, ScopeRefusal};
 use serde_json::{Value, json};
 use time::{Date, Month, Time, UtcDateTime, UtcOffset};
 

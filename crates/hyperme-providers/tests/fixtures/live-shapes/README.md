@@ -4,7 +4,7 @@ The key names and JSON types of Google's MCP answers that HyperMe reads, one fil
 never a value (T-3 AC-8 and AC-9 of `docs/plans/2026-12-10-test-system.md`). The connector check
 (`examples/test_account.rs check`) compares each live answer with its file, and a difference
 fails the check. `tests/fake_shapes.rs` holds the fake MCP answers in
-`tests/fake_mcp/google.rs` to the same files, on every pull request. A new shape reaches the
+`crates/hyperme-standin/src/google.rs` to the same files, on every pull request. A new shape reaches the
 tree only by a pull request: `check --record <folder>` writes the live shapes there for one.
 
 Format (`examples/support/shapes.rs`): an object maps keys to shapes, an array holds its items'

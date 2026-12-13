@@ -1872,15 +1872,12 @@ version = "0.3.1"
 dependencies = [
  "dispatch2",
  "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
  "hyperme-core",
  "hyperme-devtrace",
  "hyperme-platform",
  "hyperme-providers",
+ "hyperme-standin",
  "plist",
- "rmcp",
  "semver",
  "serde",
  "serde_json",
@@ -1967,12 +1964,10 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.3.4",
- "http-body-util",
- "hyper",
- "hyper-util",
  "hyperme-core",
  "hyperme-platform",
  "hyperme-providers",
+ "hyperme-standin",
  "reqwest",
  "rmcp",
  "serde_json",
@@ -1994,6 +1989,19 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "time",
+ "tokio",
+]
+
+[[package]]
+name = "hyperme-standin"
+version = "0.3.1"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "hyperme-core",
+ "rmcp",
+ "serde_json",
  "tokio",
 ]
 

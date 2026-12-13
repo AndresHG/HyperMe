@@ -2,21 +2,21 @@
 //! client against the fake MCP server, with synthetic events. Tests cite
 //! `specs/97-google-connectors/spec.md`. No test calls Google or needs a key.
 
-mod fake_mcp;
 mod fake_oauth;
+mod no_tasks;
 
 use std::sync::Arc;
 
-use fake_mcp::{FakeMcp, READ_TOOL, WRITE_TOOL};
 use fake_oauth::FakeOAuth;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::registry::Pull;
 use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::MemorySecretStore;
 use hyperme_core::sync::{self, EventStore, MemoryEvents, ToolCaller};
-use hyperme_core::tasks::{Finish, NewTask, Task, TaskError, TaskId, TaskStore, TaskUpdate};
 use hyperme_providers::mcp::{AccountAuth, McpCaller, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig};
+use hyperme_standin::{FakeMcp, READ_TOOL, WRITE_TOOL};
+use no_tasks::NoTasks;
 use serde_json::json;
 use time::{Date, Month, Time, UtcDateTime, UtcOffset};
 
@@ -38,73 +38,6 @@ struct Plus1;
 impl Zone for Plus1 {
     fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
         UtcOffset::from_hms(1, 0, 0).unwrap()
-    }
-}
-
-/// A task store that must not be touched: this pull does not mirror.
-struct NoTasks;
-
-impl TaskStore for NoTasks {
-    async fn add(&self, _: NewTask) -> Result<TaskId, TaskError> {
-        unreachable!()
-    }
-    async fn update(&self, _: TaskId, _: TaskUpdate) -> Result<(), TaskError> {
-        unreachable!()
-    }
-    async fn finish(&self, _: TaskId, _: Finish, _: i64) -> Result<(), TaskError> {
-        unreachable!()
-    }
-    async fn reopen(&self, _: TaskId) -> Result<(), TaskError> {
-        unreachable!()
-    }
-    async fn reopen_arrived(
-        &self,
-        _: TaskId,
-        _: i64,
-        _: i64,
-        _: time::Date,
-    ) -> Result<bool, TaskError> {
-        unreachable!()
-    }
-    async fn finish_from_source(&self, _: TaskId, _: Finish, _: i64) -> Result<(), TaskError> {
-        unreachable!()
-    }
-    async fn reopen_source_closed(&self, _: TaskId) -> Result<bool, TaskError> {
-        unreachable!()
-    }
-    async fn open(&self) -> Result<Vec<Task>, TaskError> {
-        unreachable!()
-    }
-    async fn task(&self, _: TaskId) -> Result<Option<Task>, TaskError> {
-        unreachable!()
-    }
-    async fn finished_since(&self, _: i64) -> Result<Vec<Task>, TaskError> {
-        unreachable!()
-    }
-    async fn remove(&self, _: TaskId) -> Result<(), TaskError> {
-        unreachable!()
-    }
-    async fn upsert_mirror(&self, _: NewTask, _: Option<i64>) -> Result<TaskId, TaskError> {
-        unreachable!()
-    }
-    async fn block(&self, _: TaskId, _: TaskId) -> Result<(), TaskError> {
-        unreachable!()
-    }
-    async fn unblock(&self, _: TaskId, _: TaskId) -> Result<(), TaskError> {
-        unreachable!()
-    }
-    async fn revert(
-        &self,
-        _: Vec<hyperme_core::tasks::RevertStep>,
-        _: bool,
-    ) -> Result<usize, TaskError> {
-        unreachable!()
-    }
-    async fn roll_over(&self, _: Date) -> Result<Vec<TaskId>, TaskError> {
-        unreachable!()
-    }
-    async fn snapshot(&self, _: Date, _: i64) -> Result<Vec<Task>, TaskError> {
-        unreachable!()
     }
 }
 
