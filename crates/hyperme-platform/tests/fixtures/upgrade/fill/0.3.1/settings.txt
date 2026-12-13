@@ -1,0 +1,9 @@
+# <section>.<key> = <TOML value>: each replaces the default line of the release's own config.
+# Retention is unlimited so the invented November 2026 rows are never old enough to delete.
+dictation.min_hold_ms = 333
+dictation.double_tap_ms = 444
+dictation.sounds = false
+history.retention_days = "unlimited"
+history.chats_retention_days = "unlimited"
+tasks.day_start = "05:30"
+tasks.stale_after = 5
