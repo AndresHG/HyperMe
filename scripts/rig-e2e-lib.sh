@@ -297,7 +297,9 @@ set_tool() {
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
   until_n 10 tool_is "$1" "$2"
 }
-line_gone() { ! page_has home "$1"; }
+# line_gone <line> <tool>: the page is read (its tool's select is there) and shows no <line>, so
+# a page that cannot be read never passes for one without the line (review of PR 998).
+line_gone() { tool_select "$2" && ! page_has home "$1"; }
 
 # switched <test> <tool> <access> <line> [while]: sets <tool> to <access> on the account page;
 # the page must show <line> and "Set it to Read under Tools."; then runs <while>, a check of its
@@ -322,7 +324,7 @@ switched() {
   # Back to Read whatever happened, so the next test starts from the shipped switches.
   if ! set_tool "$tool" read; then
     [ -n "$why" ] || why="the select of $tool did not go back to read"
-  elif [ -z "$why" ] && ! until_n 10 line_gone "$line"; then
+  elif [ -z "$why" ] && ! until_n 10 line_gone "$line" "$tool"; then
     why="\"$line\" still shows with $tool back to Read"
   fi
   if [ -z "$why" ] && [ -n "$(forbidden_lines)" ]; then
@@ -332,24 +334,29 @@ switched() {
   gone_home
 }
 
-# reviewed <off server> <on server> <off tool> <on tool>: Review on both servers; the record must
-# show the review's <on tool> (so the reviews ran) and no <off tool>.
+# reviewed <off server> <on server> <off tool> <on tool>: Review on both servers (the preset's ids,
+# gmail and calendar); both must answer, and the record must show the review's <on tool> (so the
+# reviews ran) and no <off tool>.
 reviewed() {
-  local mark on off after
+  local mark on off after first second
   mark=$(record_count)
-  review "$1" > /dev/null
-  review "$2" > /dev/null
+  first=$(review "$1")
+  second=$(review "$2")
   on=$(calls_since "$mark" "$4")
   off=$(calls_since "$mark" "$3")
-  if [ "$on" -lt 1 ]; then
+  # Each Review must have answered, or one that failed before calling anything would pass for
+  # one that left the switched tool alone (the first run's "mail" was no server).
+  if ! echo "$first" | jq -e 'has("ok")' > /dev/null 2>&1 || ! echo "$second" | jq -e 'has("ok")' > /dev/null 2>&1; then
+    echo "a Review did not answer: $1 said $first; $2 said $second"
+  elif [ "$on" -lt 1 ]; then
     after=$(record | tail -n "+$((mark + 1))" | jq -c '[.path, .tool]' 2> /dev/null | tr '\n' ' ')
     echo "the reviews made no $4 call, so they did not run (record since: $after)"
   elif [ "$off" -ne 0 ]; then
     echo "the reviews called $3 $off times while it was not Read"
   fi
 }
-mail_reviewed_without_search() { reviewed mail calendar search_threads list_events; }
-calendar_reviewed_without_events() { reviewed calendar mail list_events search_threads; }
+mail_reviewed_without_search() { reviewed gmail calendar search_threads list_events; }
+calendar_reviewed_without_events() { reviewed calendar gmail list_events search_threads; }
 
 # AC-18, M-2: search_threads Off.
 mail_tool_off_shows_its_line() {
@@ -397,8 +404,12 @@ calendar_tool_off_shows_its_line() {
 capture_pid=""
 capture_job=""
 capture_start() {
+  # Every interface but loopback, where the app talks to its stand-ins and the driver all run
+  # long (the first run's capture held none of this script's own request among that traffic).
+  local ifs
+  ifs=$(ifconfig -l | tr ' ' '\n' | grep -vx lo0 | paste -sd, -)
   # shellcheck disable=SC2024,SC2016
-  sudo -n sh -c 'echo $$ > "$1"; exec tcpdump -i pktap,all -k -n -l -U' capture "$work/tcpdump.pid" \
+  sudo -n sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k -n -l -U' capture "$work/tcpdump.pid" "$ifs" \
     > "$work/packets.txt" 2> "$work/tcpdump.err" &
   capture_job=$!
   sleep 3
@@ -448,7 +459,7 @@ the_google_stand_in_saw_nothing_forbidden() {
   elif [ "${capture_ran:-}" != yes ]; then
     not_ok the_google_stand_in_saw_nothing_forbidden "no packet capture ran"
   elif ! capture_saw_curl; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "the capture did not see this script's own request: it cannot vouch for the app's"
+    not_ok the_google_stand_in_saw_nothing_forbidden "the capture did not see this script's own request: it cannot vouch for the app's ($(grep -c . "$work/packets.txt" 2> /dev/null) lines, $(grep -c curl "$work/packets.txt" 2> /dev/null) with curl; tcpdump: $(tail -3 "$work/tcpdump.err" 2> /dev/null | tr '\n' ' '); first: $(head -1 "$work/packets.txt" 2> /dev/null | cut -c1-160))"
   elif [ -n "$(app_packets "$app_pid")" ]; then
     not_ok the_google_stand_in_saw_nothing_forbidden "$(app_packets "$app_pid" | grep -c .) packets of the app beyond loopback, first: $(app_packets "$app_pid" | head -1)"
   else

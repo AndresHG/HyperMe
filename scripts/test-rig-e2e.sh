@@ -203,7 +203,7 @@ fi
 switch_with() { # line shown (yes/no), line gone after (yes/no), check's output -> the line
   (
     setup "switch-$1-$2" > /dev/null
-    shown=$1 goes=$2 said=$3
+    shown=$1 goes=$2 said=$3 unread=${4:-no}
     open_account() { true; }
     set_tool() { echo "$2" > "$work/access"; }
     page_has() {
@@ -212,17 +212,37 @@ switch_with() { # line shown (yes/no), line gone after (yes/no), check's output 
         *) if [ "$(cat "$work/access")" = read ]; then [ "$goes" = no ]; else [ "$shown" = yes ]; fi ;;
       esac
     }
+    tool_select() { [ "$unread" != yes ]; }
     a_check() { printf '%s' "$said"; }
     gone_home() { :; }
     switched mail_tool_off_shows_its_line search_threads off "Mail is not updating: search_threads is Off." a_check > /dev/null 2>&1
     grep -E '^(not )?ok mail_tool_off_shows_its_line$' "$tap" | cut -c1-2
   )
 }
-got="$(switch_with yes yes "") $(switch_with no yes "") $(switch_with yes no "") $(switch_with yes yes "no list_events call")"
-if [ "$got" = "ok no no no" ]; then
-  pass "a switch test needs its line shown, then gone, and its own check"
+got="$(switch_with yes yes "") $(switch_with no yes "") $(switch_with yes no "") $(switch_with yes yes "no list_events call") $(switch_with yes yes "" yes)"
+if [ "$got" = "ok no no no no" ]; then
+  pass "a switch test needs its line shown, then gone on a page it can read, and its own check"
 else
-  fail "a switch test needs its line shown, then gone, and its own check (all, not shown, not gone, check failed: $got, not ok no no no)"
+  fail "a switch test needs its line shown, then gone on a page it can read, and its own check (all, not shown, not gone, check failed, page unread: $got, not ok no no no no)"
 fi
 
+
+# Spec 975, AC-18 and AC-22: a Review that failed (a server id that is none) is red, even when the
+# other Review's call is in the record (the first hosted run passed M-2 on that).
+reviewed_with() { # first answer, second answer -> what reviewed printed, empty when it passed
+  (
+    setup "reviewed-$3" > /dev/null
+    one=$1 two=$2
+    printf '%s\n' '{"rpc":"tools/call","tool":"list_events"}' > "$work/data/google-calls.jsonl"
+    record_count() { echo 0; }
+    review() { if [ "$1" = gmail ]; then echo "$one"; else echo "$two"; fi; }
+    reviewed gmail calendar search_threads list_events
+  )
+}
+if [ -z "$(reviewed_with '{"ok":"not checked"}' '{"ok":"checked"}' a)" ] \
+  && [ -n "$(reviewed_with '{"err":"no server mail"}' '{"ok":"checked"}' b)" ]; then
+  pass "a failed Review is red, though the other Review's call is in the record"
+else
+  fail "a failed Review is red, though the other Review's call is in the record"
+fi
 exit "$total_failures"
