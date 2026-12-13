@@ -1232,11 +1232,23 @@ test('settings-general-reset-position', async ({ page }) => {
 });
 
 // The AI models pages (spec 257, R-16 to R-20), after docs/ux/settings-models/.
+// Language model's two mode radios are drawn by macOS, not by the page (`appearance: auto`), and
+// Look run 48890521887 on master caught them drawn in another state with no change to the page:
+// the 344 differing pixels were those two buttons only. Which one is selected is checked here,
+// and the buttons are hidden while the image is taken (issue 977 AC-6). Hidden, not masked: the
+// drawn ring is about 16 px across and spills past the 12 px box a mask covers.
 for (const name of ['speech', 'language']) {
   test(`settings-${name}`, async ({ page }) => {
     await open(page, 'home.html#home');
     await page.evaluate((place) => window.openSettings(place), name);
     await expect(page.locator(`#${name} .model`).first()).toBeVisible();
+    const modes = page.locator(`#${name} .mode input[type=radio]`);
+    if (name === 'language') {
+      await expect(modes).toHaveCount(2);
+      await expect(modes.nth(0)).toBeChecked();
+      await expect(modes.nth(1)).not.toBeChecked();
+    }
+    await page.addStyleTag({ content: `#${name} .mode input[type=radio] { visibility: hidden; }` });
     await expect(page).toHaveScreenshot(`settings-${name}.png`);
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
@@ -4907,28 +4919,46 @@ test('calendar-quick-leave-starts-nothing', async ({ page }) => {
 });
 
 // AC-6 (R-15) in Week: holding → across ten weeks fetches only the week stopped on, once,
-// after 300 ms; until then it says "Loading…".
-test('calendar-week-fetch-on-stop', async ({ page }) => {
-  await page.addInitScript((overrides) => {
-    window.__mockOverrides = {
-      ...overrides,
-      calendar_range: (args) =>
-        args.fetch ? new Promise((done) => setTimeout(() => done(window.__fixtureCalendar(args)), 1000)) : window.__fixtureCalendar(args),
-    };
-  }, withWeek(withCalendar));
-  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
-  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
-  await expect(page.locator('#calendar-range')).toHaveText('1 – 7 February 2027');
-  await expect(page.locator('#calendar-status')).toContainText('Loading…');
-  await expect(page.locator('#calendar-status')).toContainText('Updated');
-  const fetched = (await calendarCalls(page)).filter((a) => a.fetch);
-  expect(fetched).toEqual([{ from: '2027-02-01', to: '2027-02-08', fetch: true }]);
-  // ⌘R refetches it once, and a second ⌘R while that runs asks for nothing more.
-  await page.keyboard.press('Meta+r');
-  await page.keyboard.press('Meta+r');
-  await page.waitForTimeout(1500);
-  expect((await calendarCalls(page)).filter((a) => a.fetch)).toHaveLength(2);
-});
+// after 300 ms; until then it says "Loading…". The page's clock is the test's (issue 977): on a
+// loaded runner real time could pass 300 ms between two presses, and the week shown then was
+// fetched too (Look run 48825852611 fetched 11 January). `slow` presses with a pause after the
+// seventh, as that runner did, and the answer must not change.
+for (const slow of [false, true]) {
+  test(`calendar-week-fetch-on-stop${slow ? '-slow-presses' : ''}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      window.__mockOverrides = {
+        ...overrides,
+        calendar_range: (args) =>
+          args.fetch ? new Promise((done) => setTimeout(() => done(window.__fixtureCalendar(args)), 1000)) : window.__fixtureCalendar(args),
+      };
+    }, withWeek(withCalendar));
+    await page.clock.install({ time: new Date('2026-11-27T09:30:00+01:00') });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.goto('home.html#calendar');
+    await expect(page.locator('#calendar-range')).toHaveText('23 – 29 November 2026');
+    // The clock stands still from here: only runFor moves it.
+    await page.clock.pauseAt(new Date('2026-11-27T09:31:00+01:00'));
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press('ArrowRight');
+      if (slow && i === 6) await page.waitForTimeout(400);
+    }
+    await expect(page.locator('#calendar-range')).toHaveText('1 – 7 February 2027');
+    await expect(page.locator('#calendar-status')).toContainText('Loading…');
+    const fetches = async () => (await calendarCalls(page)).filter((a) => a.fetch);
+    await page.clock.runFor(299);
+    expect(await fetches()).toEqual([]);
+    await page.clock.runFor(1);
+    await expect.poll(fetches).toEqual([{ from: '2027-02-01', to: '2027-02-08', fetch: true }]);
+    await page.clock.runFor(1000);
+    await expect(page.locator('#calendar-status')).toContainText('Updated');
+    expect(await fetches()).toHaveLength(1);
+    // ⌘R refetches it once, and a second ⌘R while that runs asks for nothing more.
+    await page.keyboard.press('Meta+r');
+    await page.keyboard.press('Meta+r');
+    await page.clock.runFor(1500);
+    await expect.poll(async () => (await fetches()).length).toBe(2);
+  });
+}
 
 // AC-9 (R-22a): an event over several days has one key in each day it covers; ↓ walks each copy
 // in turn, day by day, and never jumps back to the first; only the copy reached is selected.
