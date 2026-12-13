@@ -19,7 +19,8 @@
 # `idle-compare` line (#958, #973): a hand-started .github/workflows/idle-check.yml run, finished,
 # concluded success, whose report (artifact idle-pull-request, report.md, written by
 # scripts/idle-compare.sh) measured <commit> (After) against <previous release commit> (Before)
-# and reads GREEN. Its artifact is kept 14 days: after that the run cannot be checked, and the
+# and reads GREEN. A run from another commit than <commit> counts only when its scripts/ and
+# .github/ are <commit>'s, as the run measures with its own tools. Its artifact is kept 14 days: after that the run cannot be checked, and the
 # idle check is run again.
 set -eu
 
@@ -141,6 +142,12 @@ check_idle() { # commit, link, previous release commit
   candidate_run "$id" "$IDLE_WORKFLOW"
   [ "$2" = "$link" ] || die "run $id is $link, not $2"
   [ "$conclusion" = success ] || die "run $id concluded $conclusion"
+  # The run measured with its own commit's tools: they must be the candidate's (#973 review).
+  if [ "$head" != "$1" ]; then
+    git cat-file -e "$head^{commit}" 2> /dev/null || die "run $id ran from $head, which this checkout lacks: fetch it, then check again"
+    git diff --quiet "$head" "$1" -- scripts .github \
+      || die "run $id ran from $head, whose scripts/ or .github/ differ from $1's: start it from the candidate"
+  fi
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   gh_ run download "$id" --repo "$repo" -n "$IDLE_ARTIFACT" -D "$work/a" > /dev/null 2>&1 \

@@ -660,9 +660,10 @@ provider file's last change since the last `v*` tag, and every file classified i
 `docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
 `scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word and the open
 tracking issues: the coordinator's morning read.
-**The gate binds the release** (#973). The owner may accept a red answer for one candidate: an
-`exception R-<n> <date> "<his words or the button text>"` line in its record, which turns that
-line into `red, excepted` and the exit into 0; only his own words go there, never a relay's
+**The gate binds the release** (#973). The owner may accept one cause of a red answer for one
+candidate: an `exception R-<n>:<cause> <date> "<his words or the button text>"` line in its record;
+when every cause the answer prints is excepted, that line reads `red, excepted` and does not fail
+the gate, and any other cause keeps it red; only his own words go there, never a relay's
 paraphrase, and R-6 is never excepted. R-5 takes the runner's idle check (`idle-check.yml`, by
 hand, the candidate against the previous release) as `idle-compare` evidence, checked by
 `candidate-record.sh check-idle` from its report (#958); R-6 checks every passed line's evidence

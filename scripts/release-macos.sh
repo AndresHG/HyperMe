@@ -150,12 +150,17 @@ fi
 # #973 AC-9, AC-10: a publish goes on only when the version gate passes for the candidate and this
 # commit differs from it only under docs/results/. Before the long build and any upload.
 if [ "$publish" = 1 ]; then
+  # The gate reads records from the tree: an untracked one would pass a release that lacks it.
+  if [ -n "$(git status --porcelain --untracked-files=all -- docs/results)" ]; then
+    echo "Commit the records under docs/results/ first: the gate reads them, and the release must hold them." >&2
+    exit 1
+  fi
   steps="docs/results/$(echo "$version" | tr . -)-hands-on-steps.md"
   say "Version gate of $version on the candidate ${candidate%"${candidate#???????}"}"
   gate=0
   sh scripts/version-gate.sh --version "$version" --steps "$steps" --commit "$candidate" --release-head HEAD || gate=$?
   if [ "$gate" != 0 ]; then
-    echo "The version gate refused (exit $gate): nothing was built or uploaded. Fix each red line, or record the owner's exception in docs/results/candidates/$candidate.md (docs/RELEASING.md)." >&2
+    echo "The version gate refused (exit $gate): nothing was built or uploaded. Fix each red line, or record the owner's exception of that cause in docs/results/candidates/$candidate.md (docs/RELEASING.md)." >&2
     exit 1
   fi
 fi

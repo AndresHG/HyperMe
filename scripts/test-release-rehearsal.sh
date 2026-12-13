@@ -175,6 +175,9 @@ refused "#973 AC-9 --candidate takes a full commit" "full commit" \
   eval 'fake_release "$r" --unsigned --skip-checks --publish --candidate abc123'
 refused "#973 AC-9 --candidate is only for --publish" "only with --publish" \
   eval 'fake_release "$r" --unsigned --skip-checks --candidate "$CAND"'
+refused "#973 AC-10 --publish refuses an untracked record under docs/results/ (the gate would read what the release lacks)" \
+  "commit the records" \
+  eval 'echo "?? docs/results/2026-12-13-provider-check.md" > "$r/untracked.txt" && fake_release "$r" --unsigned --skip-checks --publish --candidate "$CAND"'
 refused "rehearse refuses --publish (it can never upload)" "never uploads" \
   eval 'HYPERME_UPDATER_KEY="$r/rehearsal.key" HYPERME_UPDATER_KEY_PASSWORD=x fake_release "$r" --unsigned --skip-checks --rehearse --publish'
 refused "rehearse refuses without --unsigned (Developer ID needs the real notary account)" "is of an --unsigned release only" \

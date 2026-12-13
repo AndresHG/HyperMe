@@ -19,6 +19,8 @@
 #   identities.txt  what `security find-identity` prints (default: "HyperMe Local Signing")
 #   authority.txt   the Authority line `codesign -dvv` prints (default: HyperMe Local Signing)
 #   dirty.txt       what `git status --porcelain` prints (default: nothing, a clean tree)
+#   untracked.txt   what it prints with --untracked-files=all, the records check of a publish
+#                   (default: nothing)
 #   gate.txt        the exit code of the stand-in scripts/version-gate.sh (default: 0, all green)
 
 fake_release_root() {
@@ -85,7 +87,10 @@ exit 0
 SH
   cat >> "$_fr/bin/git" <<'SH'
 case "$1" in
-  status) cat "$FAKE_ROOT/dirty.txt" 2>/dev/null ;;
+  status) case "$*" in
+            *--untracked-files=all*) cat "$FAKE_ROOT/untracked.txt" 2>/dev/null ;;
+            *) cat "$FAKE_ROOT/dirty.txt" 2>/dev/null ;;
+          esac ;;
   rev-parse) echo 0123456789abcdef0123456789abcdef01234567 ;;
 esac
 exit 0

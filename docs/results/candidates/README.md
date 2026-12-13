@@ -20,12 +20,17 @@ whose evidence is not of its kind.
 
 ## The owner's exceptions
 
-A red answer the owner accepted for this candidate is one line (#973):
+One cause of a red answer the owner accepted for this candidate is one line (#973):
 
-    exception R-<n> <YYYY-MM-DD> "<his words or the button text, exactly>" <an optional note>
+    exception R-<n>:<cause> <YYYY-MM-DD> "<his words or the button text, exactly>" <an optional note>
 
-The gate then prints that question `red, excepted`, with the date and the words, and it does not
-fail the gate. Only his own words go between the quotes, never a summary of them; the note after
+A red answer prints its causes (`to except: R-5:idle-compare`): a step id or `not-automated`
+(R-1), an owner row's check (R-2), a nightly workflow such as `live.yml` (R-3), `provider-check`
+(R-4), a release kind (R-5). When every cause of that answer is excepted, the gate prints the
+question `red, excepted`, with the dates and the words, and it does not fail the gate. An
+exception never lifts a cause it does not name: an `R-5:idle-compare` exception leaves a failed
+rehearsal red. A red with no cause to name (a refused steps file, no record, GitHub unreachable)
+is never excepted. Only his own words go between the quotes, never a summary of them; the note after
 the closing quote may say what the exception covers and its follow-up issue. R-6 is never
 excepted, and a malformed exception is no exception (R-6 red). Nothing excepts the release
 check of `--release-head`: the released commit differs from the candidate only under

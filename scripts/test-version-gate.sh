@@ -69,6 +69,13 @@ CHANGE=$(git -C "$R" rev-parse HEAD)
 echo "v2" > "$R/crates/hyperme-providers/src/mcp.rs"
 git -C "$R" commit -qam "a connector change"
 C=$(git -C "$R" rev-parse HEAD)   # the candidate
+# A commit off the candidate whose measuring tools differ: an idle check run from it is not the
+# candidate's (#973 review).
+git -C "$R" checkout -q -b tools-changed
+echo "changed" > "$R/scripts/idle-compare.sh"
+git -C "$R" add -A && git -C "$R" commit -qm "changed tools"
+TOOLS=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q -
 
 # ------------------------------------------------------------------ reports for the candidate
 
@@ -153,10 +160,10 @@ rehearsal_run() { # <head commit> <conclusion> [<event>] [<workflow>]
 # The idle check run the record's idle-compare line names (#958): its fields as gh api answers,
 # and the report its artifact holds.
 IDLE=https://github.com/AndresHG/HyperMe/actions/runs/3
-idle_run() { # <conclusion> [<event>] [<workflow>] [<status>]
+idle_run() { # <conclusion> [<event>] [<workflow>] [<status>] [<head commit>]
   mkdir -p "$FIX"
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${3:-.github/workflows/idle-check.yml}" "${2:-workflow_dispatch}" \
-    "$(git -C "$R" rev-parse HEAD)" "${4:-completed}" "$1" "$IDLE" > "$FIX/run-3.tsv"
+    "$(git -C "$R" rev-parse "${5:-HEAD}")" "${4:-completed}" "$1" "$IDLE" > "$FIX/run-3.tsv"
 }
 idle_report() { # <before commit> <after commit> <verdict>
   mkdir -p "$FIX/artifact-3-idle-pull-request"
@@ -843,7 +850,7 @@ has "#973 AC-2 --detail prints a not-automated step as such" "N-1    not-automat
 
 fresh
 write_provider_check "$BASE" passed
-echo 'exception R-4 2026-12-13 "Excepción anotada"' >> "$REC"
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
 run_gate
 if [ "$code" = 0 ] && grep -q '^R-4 red, excepted providers: ' "$OUT" && grep -qF '2026-12-13' "$OUT" \
   && grep -qF '"Excepción anotada"' "$OUT"; then
@@ -855,20 +862,20 @@ fi
 
 fresh
 add_not_automated
-echo 'exception R-1 2026-12-13 "Sí a las dos"' >> "$REC"
+echo 'exception R-1:not-automated 2026-12-13 "Sí a las dos"' >> "$REC"
 run_gate
 if [ "$code" = 0 ] && grep -q '^R-1 red, excepted steps: ' "$OUT"; then ok "#973 AC-4 not-automated steps the owner excepted read red, excepted"
 else not_ok "#973 AC-4 not-automated steps the owner excepted read red, excepted"; sed 's/^/#   /' "$OUT"; fi
 
 fresh
 write_provider_check "$BASE" passed
-echo 'exception R-5 2026-12-13 "Excepción anotada"' >> "$REC"
+echo 'exception R-5:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
 run_gate
 only_red "#973 AC-4 an exception for another question leaves the red one red, exit 1" R-4
 
 fresh
 write_provider_check "$BASE" passed
-echo 'exception R-4 2026-12-13 "Excepción anotada"' >> "$REC"
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
 add_not_automated
 run_gate
 if [ "$code" = 1 ] && grep -q '^R-1 red ' "$OUT" && grep -q '^R-4 red, excepted ' "$OUT"; then
@@ -876,13 +883,15 @@ if [ "$code" = 1 ] && grep -q '^R-1 red ' "$OUT" && grep -q '^R-4 red, excepted 
 else not_ok "#973 AC-4 one excepted red does not hide another red: exit 1"; echo "#   exit $code"; sed 's/^/#   /' "$OUT"; fi
 
 fresh
-echo 'exception R-4 2026-12-13 "Excepción anotada"' >> "$REC"
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
 run_gate
 if [ "$code" = 0 ] && grep -q '^R-4 green ' "$OUT"; then ok "#973 AC-4 an exception for a green answer changes nothing"
 else not_ok "#973 AC-4 an exception for a green answer changes nothing"; sed 's/^/#   /' "$OUT"; fi
 
-for bad in 'exception R-4 2026-12-13 Excepción anotada' 'exception R-4 13 December 2026 "Excepción anotada"' \
-  'exception R-9 2026-12-13 "Excepción anotada"' 'exception R-4 2026-12-13 ""' 'exception R-4 2026-13-40 "Excepción anotada"'; do
+for bad in 'exception R-4:provider-check 2026-12-13 Excepción anotada' \
+  'exception R-4:provider-check 13 December 2026 "Excepción anotada"' 'exception R-9:provider-check 2026-12-13 "Excepción anotada"' \
+  'exception R-4:provider-check 2026-12-13 ""' 'exception R-4:provider-check 2026-13-40 "Excepción anotada"' \
+  'exception R-4 2026-12-13 "Excepción anotada"'; do
   fresh
   write_provider_check "$BASE" passed
   echo "$bad" >> "$REC"
@@ -894,13 +903,43 @@ done
 
 fresh
 echo "idle-compare passed docs/results/no-such-file.md" >> "$REC"
-echo 'exception R-6 2026-12-13 "Excepción anotada"' >> "$REC"
+echo 'exception R-6:idle-compare 2026-12-13 "Excepción anotada"' >> "$REC"
 run_gate
 if [ "$code" = 1 ] && grep -q '^R-6 red ' "$OUT" && grep -qF 'never excepted' "$OUT"; then
   ok "#973 AC-4 R-6 (a check that ran nothing read as passed) is never excepted"
 else not_ok "#973 AC-4 R-6 (a check that ran nothing read as passed) is never excepted"; sed 's/^/#   /' "$OUT"; fi
 
+# An exception lifts only the cause it names (#973 review): any other cause keeps the answer red.
+fresh
+write_provider_check "$BASE" passed
+run_gate
+has "#973 AC-4 a red answer names the cause an exception would name" "(to except: R-4:provider-check)"
+
+fresh
+idle_run failure
+echo 'exception R-5:idle-compare 2026-12-13 "Excepción anotada"' >> "$REC"
+sed -i.bak "s|^rehearsal passed .*|rehearsal failed $RUN|" "$REC" && rm -f "$REC.bak"
+run_gate
+if [ "$code" = 1 ] && grep -q '^R-5 red ' "$OUT" && grep -qF 'R-5:rehearsal' "$OUT"; then
+  ok "#973 AC-4 an idle-compare exception does not lift a failed rehearsal in the same answer"
+else not_ok "#973 AC-4 an idle-compare exception does not lift a failed rehearsal in the same answer"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+add_not_automated
+write_table "$C" failed passed
+echo 'exception R-1:not-automated 2026-12-13 "Sí a las dos"' >> "$REC"
+run_gate
+if [ "$code" = 1 ] && grep -q '^R-1 red ' "$OUT"; then
+  ok "#973 AC-4 a not-automated exception does not lift a failed [mac] step"
+else not_ok "#973 AC-4 a not-automated exception does not lift a failed [mac] step"; sed 's/^/#   /' "$OUT"; fi
+
 # ------------------------------------------------------------------ #973 AC-7: the hosted idle check
+
+fresh
+idle_run success workflow_dispatch .github/workflows/idle-check.yml completed "$TOOLS"
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check run from a commit whose scripts differ from the candidate's" R-5 red
+has "#973 AC-7 R-5 says the run's tools differ" "differ from"
 
 fresh
 idle_run failure
@@ -957,10 +996,10 @@ expect "#973 AC-7 R-5 is red for a rehearsal run given as the idle comparison" R
 
 # ------------------------------------------------------------------ #973 AC-8: evidence by kind
 
-idle_file() { # <after commit> <verdict> -> docs/results/2026-12-13-idle-candidate.md
-  a=$(git -C "$R" rev-parse "$1")
-  printf '# Idle comparison (T-9), 2026-12-13\n\n- Before: 1ad7d115 (a)\n- After: %s (b)\n\nverdict: %s\n' "${a%"${a#????????}"}" "$2" \
-    > "$R/docs/results/2026-12-13-idle-candidate.md"
+idle_file() { # <after commit> <verdict> [<before commit>] [<after suffix>] -> docs/results/2026-12-13-idle-candidate.md
+  a=$(git -C "$R" rev-parse "$1") b=$(git -C "$R" rev-parse "${3:-$BASE}")
+  printf '# Idle comparison (T-9), 2026-12-13\n\n- Before: %s (a)\n- After: %s%s (b)\n\nverdict: %s\n' \
+    "${b%"${b#????????}"}" "${a%"${a#????????}"}" "${4:-}" "$2" > "$R/docs/results/2026-12-13-idle-candidate.md"
   echo "idle-compare passed docs/results/2026-12-13-idle-candidate.md" >> "$REC"
 }
 fresh
@@ -978,6 +1017,17 @@ fresh
 idle_file "$C" RED
 run_gate
 only_red "#973 AC-8 R-6 is red for a passed idle line whose report is not GREEN" R-6
+
+fresh
+idle_file "$C" GREEN "$BASE" -dirty
+run_gate
+only_red "#973 AC-8 R-6 is red for an idle report of a build with uncommitted changes (-dirty)" R-6
+
+fresh
+idle_file "$C" GREEN "$CHANGE"
+run_gate
+only_red "#973 AC-8 R-6 is red for an idle report against another base than the previous release" R-6
+has "#973 AC-8 R-6 names the previous release" "not the previous release"
 
 fresh
 echo "idle-compare passed docs/results/2026-12-11-update-test.md" >> "$REC"
@@ -1053,7 +1103,7 @@ expect "#973 AC-10 the candidate itself is a released commit that differs by not
 
 fresh
 release_head scripts/made-up-later.sh
-echo 'exception R-4 2026-12-13 "Excepción anotada"' >> "$REC"
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
 run_gate --release-head "$H"
 if [ "$code" = 1 ]; then ok "#973 AC-10 no exception line lifts the released-commit rule"; else not_ok "#973 AC-10 no exception line lifts the released-commit rule"; fi
 

@@ -14,12 +14,17 @@
 # hours), which is not red. --detail prints what each answer read before its line (the morning
 # report, scripts/morning-report.sh, is `--detail nightly`).
 #
-# Exceptions (#973). The owner may accept a red answer for one candidate: a line of its record
-# `exception R-<n> <YYYY-MM-DD> "<his words or the button text>"` (anything after the closing
-# quote is a note). A red answer whose question has one prints `R-<n> red, excepted <question>:
-# <why>; excepted by the owner on <date>: "<words>"` and does not fail the gate. R-6 is never
-# excepted: a check that ran nothing is never read as passed. A malformed exception line is
-# no exception, and R-6 is red for it.
+# Exceptions (#973). The owner may accept one cause of a red answer for one candidate: a line of
+# its record `exception R-<n>:<cause> <YYYY-MM-DD> "<his words or the button text>"` (anything
+# after the closing quote is a note). A red answer names its causes (`to except: R-5:idle-compare`):
+# a step id or `not-automated` (R-1), an owner row's check (R-2), a nightly workflow (R-3),
+# `provider-check` (R-4), a release kind (R-5). Only when every cause of a red answer is excepted
+# does it print `R-<n> red, excepted <question>: <why>; excepted <cause> by the owner on <date>:
+# "<words>"`
+# and not fail the gate: an exception never lifts a red it did not name. A red with no cause to
+# name (a refused steps file, no candidate record, GitHub unreachable) is never excepted, nor is
+# R-6: a check that ran nothing is never read as passed. A malformed exception line is no
+# exception, and R-6 is red for it.
 #
 # --release-head <ref> (#973, the release script's call): the commit to be released may differ
 # from the candidate (--commit) only by files under docs/results/, the records that land after the
@@ -92,7 +97,7 @@ KINDS = {"hands-on", "provider-check", "update-test", "idle-compare", "rehearsal
 RELEASE_KINDS = ["update-test", "idle-compare", "rehearsal"]
 RUN_KINDS = {"rehearsal", "update-test"}  # written by a release-rehearsal.yml run, its link the evidence
 MUST_LINK = {"rehearsal", "update-test"}  # never anything but a run link (#920, #973)
-EXCEPTION_RE = re.compile(r'^exception (R-[1-6]) (\d{4}-\d{2}-\d{2}) "([^"]+)"(\s.*)?$')
+EXCEPTION_RE = re.compile(r'^exception (R-[1-6]):([A-Za-z0-9_.:/-]+) (\d{4}-\d{2}-\d{2}) "([^"]+)"(\s.*)?$')
 HANDS_ON_TABLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-hands-on-[0-9A-Za-z.]+\.md$")
 LATE_H, RED_H = 36, 60  # R-3, one rule (plan finding C7)
 EVENTS = {"schedule"}  # a hand-started green run must not hide a red night (review of PR 910)
@@ -173,8 +178,8 @@ class Gate:
         """None when the line is a well-formed exception (kept in self.exceptions), else why not."""
         m = EXCEPTION_RE.match(s)
         if not m:
-            return 'it is not `exception R-<n> <YYYY-MM-DD> "<the owner\'s words>"`'
-        q, date, words = m.group(1), m.group(2), m.group(3).strip()
+            return 'it is not `exception R-<n>:<cause> <YYYY-MM-DD> "<the owner\'s words>"`'
+        q, cause, date, words = m.group(1), m.group(2), m.group(3), m.group(4).strip()
         try:
             datetime.date.fromisoformat(date)
         except ValueError:
@@ -183,7 +188,7 @@ class Gate:
             return "it holds no words of the owner"
         if q == "R-6":
             return "R-6 is never excepted: a check that ran nothing is never read as passed"
-        self.exceptions[int(q[2:])] = (date, words)
+        self.exceptions[(int(q[2:]), cause)] = (date, words)
         return None
 
     def previous_release(self):
@@ -245,11 +250,16 @@ class Gate:
             if not m or not self.same_commit(m.group(1)):
                 return False, f"its evidence {target} is a provider check of {m.group(1) if m else 'no commit'}, not {self.commit[:7]}"
         elif kind == "idle-compare":
-            after = re.search(r"^- After: ([0-9a-f]{7,40})\b", text, re.M)
+            after = re.search(r"^- After: ([0-9a-f]{7,40})(?:\s|$)", text, re.M)
+            before = re.search(r"^- Before: ([0-9a-f]{7,40})(?:\s|$)", text, re.M)
+            base = self.previous_release()
             if not text.lstrip().startswith("# Idle comparison"):
                 return False, f"its evidence {target} is not an idle comparison report"
             if not after or not self.same_commit(after.group(1)):
                 return False, f"its evidence {target} measured {after.group(1) if after else 'no commit'}, not {self.commit[:7]}"
+            if not (before and base and len(before.group(1)) >= 7 and base.startswith(before.group(1))):
+                return False, (f"its evidence {target} compared against {before.group(1) if before else 'no commit'}, "
+                               f"not the previous release {base[:7] or '(no release tag)'}")
             if not re.search(r"^verdict: GREEN$", text, re.M):
                 return False, f"its evidence {target} does not read GREEN"
         return True, "file evidence of its kind"
@@ -444,7 +454,8 @@ class Gate:
         if later:
             notes.append(f"{len(later)} not automated (a machine could run them, the tools cannot yet): {', '.join(later)}")
         if notes:
-            return "red", "; ".join(notes) + f" ({len(steps)} steps: {tally})"
+            causes = [s for s, _, _ in bad] + (["not-automated"] if later else [])
+            return "red", "; ".join(notes) + f" ({len(steps)} steps: {tally})", causes
         return "green", f"{len(steps)} steps: {tally}"
 
 
@@ -500,20 +511,23 @@ class Gate:
             return "red", "no version named (--version)"
         rows, problems = self.owner_rows()
         bad = list(problems)
+        causes = [None] * len(problems)
         mine = [r for r in rows if r["version"] == self.o["version"]]
         led = self.ledger()
         for r in mine:
             for n in r["names"]:
                 if not self.in_tree(n):
                     bad.append(f"{n} is not in the tree at {self.commit[:7]}")
+                    causes.append(n)
                     self.say(f"{n}: absent")
                     continue
                 status, ev = led.get(n, ("not run", ""))
                 self.say(f"{n}: {status}")
                 if status != "passed":
                     bad.append(f"{n} {status} in the ledger")
+                    causes.append(n)
         if bad:
-            return "red", "; ".join(bad[:6]) + (f"; and {len(bad) - 6} more" if len(bad) > 6 else "")
+            return "red", "; ".join(bad[:6]) + (f"; and {len(bad) - 6} more" if len(bad) > 6 else ""), causes
         return "green", f"{len(mine)} row(s) of {self.o['version']} found by the owner, each with a check that passed"
 
     # ------------------------------------------------------------ R-3
@@ -580,7 +594,7 @@ class Gate:
         listed = [(n, ti) for ti, n in open_titles.items() if ti in {j[1] for j in jobs}]
         self.say("Open tracking issues: " + (", ".join(f"#{n} {ti}" for n, ti in sorted(listed)) or "none"))
         if red:
-            return "red", "; ".join(red)
+            return "red", "; ".join(red), [r.split(":", 1)[0] for r in red]
         if late:
             return "late", "; ".join(late)
         return "green", f"{len(jobs)} hosted nightly job(s) ran in the last {LATE_H} h, each green or reported"
@@ -604,6 +618,7 @@ class Gate:
         src = "crates/hyperme-providers/src/"
         files = git(self.root, "ls-tree", "-r", "--name-only", self.commit, "--", src).stdout.split()
         bad = [f"{f[len(src):]} is not classified" for f in files if kind(f[len(src):]) is None]
+        causes = [None] * len(bad)
         since = self.o["since"]
         if not since:
             since = git(self.root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", f"{self.commit}^").stdout.strip()
@@ -634,8 +649,9 @@ class Gate:
                 need.append(f[len(src):])
         if need:
             bad.append(f"no passed provider check since the last change of {', '.join(need)}")
+            causes.append("provider-check")
         if bad:
-            return "red", "; ".join(bad)
+            return "red", "; ".join(bad), causes
         n = sum(1 for f in changed if kind(f[len(src):]) != "connector")
         return "green", f"{n} provider file(s) changed since {since}, each checked at or after its change"
 
@@ -645,22 +661,25 @@ class Gate:
         lines, _, path = self.record()
         if path is None:
             return "red", f"no candidate record docs/results/candidates/{self.commit}.md"
-        bad = []
+        bad, causes = [], []
         for k in RELEASE_KINDS:
             l = self.last_of(k)
             self.say(f"{k}: {l[2] + ' ' + l[3] if l else 'missing'}")
             if l is None:
                 bad.append(f"{k} missing")
+                causes.append(k)
             elif l[2] != "passed":
                 bad.append(f"{k} {l[2]}")
+                causes.append(k)
             elif k in RUN_KINDS or l[3].startswith("https://"):
                 # A link is checked here; a file (idle-compare only) is judged by kind at R-6.
                 good, why = self.evidence(k, l[3])
                 self.say(f"{k}: {why}")
                 if not good:
                     bad.append(f"{k} reads passed, but {why}")
+                    causes.append(k)
         if bad:
-            return "red", "; ".join(bad)
+            return "red", "; ".join(bad), causes
         return "green", "the update test, the idle comparison and the rehearsal passed on this commit"
 
     # ------------------------------------------------------------ R-6
@@ -729,12 +748,17 @@ def main():
     g.record()
     for q in asks:
         n = QUESTIONS.index(q) + 1
-        word, why = getattr(g, f"r{n}")()
-        if word == "red" and n in g.exceptions:
-            date, words = g.exceptions[n]
-            print(f"R-{n} red, excepted {q}: {why}; excepted by the owner on {date}: \"{words}\"")
+        word, why, *rest = getattr(g, f"r{n}")()
+        causes = list(dict.fromkeys(rest[0])) if rest else []
+        nameable = bool(causes) and None not in causes
+        given = [g.exceptions.get((n, c)) for c in causes]
+        if word == "red" and nameable and all(given):
+            by = "; ".join(f"{c} by the owner on {d}: \"{w}\"" for c, (d, w) in zip(causes, given))
+            print(f"R-{n} red, excepted {q}: {why}; excepted {by}")
             continue
         red = red or word == "red"
+        if word == "red" and nameable:
+            why += " (to except: " + ", ".join(f"R-{n}:{c}" for c in causes) + ")"
         print(f"R-{n} {word:<5} {q}: {why}")
     if o["release-head"]:
         word, why = released(o["root"], full, o["release-head"])

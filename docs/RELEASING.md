@@ -232,7 +232,8 @@ day too. Either one failing stops the release before anything is uploaded.
    be green (about 50 minutes on a hosted Mac; T-9 AC-4). Then write its link as the
    candidate's `idle-compare` line; `scripts/version-gate.sh release` checks the run itself (R-5,
    `scripts/candidate-record.sh check-idle`: started by hand, green, the candidate measured
-   against the previous release). Its artifact is kept 14 days; after that, run it again.
+   against the previous release, from a commit whose `scripts/` and `.github/` are the
+   candidate's). Its artifact is kept 14 days; after that, run it again.
 
    ```sh
    gh workflow run idle-check.yml -f base=v<previous version> -f point=<release commit>
@@ -244,7 +245,8 @@ day too. Either one failing stops the release before anything is uploaded.
    same line with its report as evidence, when it can run.
 3. Write the candidate's records by one pull request that changes only `docs/results/` (the
    rehearsal's and the idle check's lines, the hands-on table, the owner's exceptions in his own
-   words), and run the gate on the candidate until it exits 0:
+   words, one `exception R-<n>:<cause>` line for each cause he accepted, as the gate prints it;
+   [the format](results/candidates/README.md)), and run the gate on the candidate until it exits 0:
 
    ```sh
    sh scripts/version-gate.sh --version <version> --steps docs/results/<version, dots as dashes>-hands-on-steps.md --commit <candidate>
@@ -254,7 +256,8 @@ day too. Either one failing stops the release before anything is uploaded.
    after the rehearsed commit, so `master` is never the candidate itself. The rule: the commit
    released may differ from the candidate only by files under `docs/results/`, and must contain
    it. Anything else (a script, a workflow, a line of code) makes a new candidate, rehearsed
-   again. The release script holds the rule: it refuses to publish otherwise.
+   again. The release script holds the rule: it refuses to publish otherwise, and refuses an
+   untracked file under `docs/results/` (the gate would read a record the release lacks).
 4. On an up-to-date, clean `master`:
 
    ```sh
