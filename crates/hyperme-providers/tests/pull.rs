@@ -2,12 +2,10 @@
 //! client against the fake MCP server, with synthetic events. Tests cite
 //! `specs/97-google-connectors/spec.md`. No test calls Google or needs a key.
 
-mod fake_oauth;
 mod no_tasks;
 
 use std::sync::Arc;
 
-use fake_oauth::FakeOAuth;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::registry::Pull;
 use hyperme_core::schedule::Zone;
@@ -15,6 +13,7 @@ use hyperme_core::secrets::MemorySecretStore;
 use hyperme_core::sync::{self, EventStore, MemoryEvents, ToolCaller};
 use hyperme_providers::mcp::{AccountAuth, McpCaller, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig};
+use hyperme_standin::oauth::FakeOAuth;
 use hyperme_standin::{FakeMcp, READ_TOOL, WRITE_TOOL};
 use no_tasks::NoTasks;
 use serde_json::json;

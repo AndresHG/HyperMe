@@ -9,7 +9,9 @@
 //! keep a record of every request ([`StandIn::record`], R-5, R-6).
 
 pub mod google;
+pub mod oauth;
 mod record;
+mod script;
 
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -34,6 +36,8 @@ use tokio::net::TcpListener;
 
 pub use google::Seed;
 use record::{Marks, Record};
+pub use script::{Failure, Script};
+use script::{Scripts, Turn};
 
 /// The tools the fake offers: one that reads, one that writes.
 pub const READ_TOOL: &str = "list_events";
@@ -75,6 +79,8 @@ struct Seen {
     forget_sessions: bool,
     /// Set when the stand-in plays Google ([`StandIn::google`]).
     google: Option<Google>,
+    /// Scripts on single tools (R-8).
+    scripts: Scripts,
 }
 
 /// Google mode: the accounts with their seeds, and the preset whose forbidden tools are refused.
@@ -176,6 +182,39 @@ impl ServerHandler for Tools {
             };
             return std::future::ready(Ok(response));
         }
+        let choice = request
+            .input_responses
+            .as_ref()
+            .and_then(|r| serde_json::to_value(r).ok())
+            .and_then(|r| {
+                r["approval_choice"]["content"]["approval_choice"]
+                    .as_str()
+                    .map(str::to_owned)
+            });
+        let turn = seen
+            .scripts
+            .turn(&name, request.request_state.as_deref(), choice.as_deref());
+        if turn.is_some() {
+            marks.set_scripted();
+        }
+        match turn {
+            Some(Turn::ToolError) => {
+                return std::future::ready(Ok(CallToolResponse::Complete(CallToolResult::error(
+                    vec![ContentBlock::text("A scripted failure")],
+                ))));
+            }
+            Some(Turn::Ask(form)) => {
+                return std::future::ready(Ok(CallToolResponse::InputRequired(
+                    serde_json::from_value(form).unwrap(),
+                )));
+            }
+            Some(Turn::Denied) => {
+                return std::future::ready(Ok(CallToolResponse::Complete(
+                    serde_json::from_value(script::canceled()).unwrap(),
+                )));
+            }
+            Some(Turn::Allowed) | None => {}
+        }
         if let Some(google) = seen.google.as_mut() {
             let result = match marks.account() {
                 Some(label) => google_call(google, &label, &name, &arguments),
@@ -261,6 +300,8 @@ pub struct StandIn {
     url: String,
     seen: Arc<Mutex<Seen>>,
     record: Record,
+    /// Google mode: Google's OAuth end points (R-9), on a port of their own, in the same record.
+    oauth: Option<oauth::FakeOAuth>,
 }
 
 impl std::fmt::Debug for StandIn {
@@ -321,7 +362,12 @@ impl StandIn {
             }),
             ..Seen::default()
         };
-        Self::serve(accept, Mode::Stateless, seen, Record::new(record_file)).await
+        let record = Record::new(record_file);
+        let oauth = oauth::FakeOAuth::start_with(Some(record.clone())).await;
+        StandIn {
+            oauth: Some(oauth),
+            ..Self::serve(accept, Mode::Stateless, seen, record).await
+        }
     }
 
     async fn start_with_mode(accept: Accept, mode: Mode) -> Self {
@@ -370,6 +416,7 @@ impl StandIn {
             url,
             seen,
             record,
+            oauth: None,
         }
     }
 
@@ -385,6 +432,21 @@ impl StandIn {
     /// Google mode: the Calendar server's address, which lists the Calendar tools.
     pub fn calendar_url(&self) -> String {
         format!("{}{}", self.base, google::CALENDAR_PATH)
+    }
+
+    /// Google mode: the OAuth end points that play Google's `auth_url`, `token_url` and
+    /// `revoke_url` (R-9). By default a sign-in is granted every scope it asks for, and no
+    /// refresh-token expiry is ever sent.
+    pub fn oauth(&self) -> Option<&oauth::FakeOAuth> {
+        self.oauth.as_ref()
+    }
+
+    /// Google mode: from now on a sign-in is granted only `scopes`, as a person unticking boxes
+    /// on Google's consent page (R-9, the `grant_only` script).
+    pub fn grant_only(&self, scopes: &[&str]) {
+        if let Some(oauth) = &self.oauth {
+            oauth.set_granted(oauth::Granted::These(scopes.join(" ")));
+        }
     }
 
     /// Where the record is served as JSON lines (R-6), with no token asked.
@@ -442,6 +504,11 @@ impl StandIn {
     /// Refuses calls of `tool` with HTTP 403 for a missing scope.
     pub fn refuse_scope(&self, tool: &str, how: ScopeRefusal) {
         self.seen.lock().unwrap().scope_refused = Some((tool.to_owned(), how));
+    }
+
+    /// Adds a script on one tool (R-8). Scripts are meant to be set before the calls they change.
+    pub fn add_script(&self, script: Script) {
+        self.seen.lock().unwrap().scripts.add(script);
     }
 
     /// Answers the next `n` requests with HTTP 503.
@@ -590,6 +657,22 @@ async fn answer(
         seen.lock().unwrap().messages.push(message.clone());
     }
     parts.extensions.insert(marks.clone());
+    if message["method"] == "tools/call"
+        && let Some(tool) = message["params"]["name"].as_str()
+    {
+        let delay = seen.lock().unwrap().scripts.delay(tool);
+        if let Some(delay) = delay {
+            marks.set_scripted();
+            tokio::time::sleep(delay).await;
+        }
+        if seen.lock().unwrap().scripts.take_http_failure(tool) {
+            marks.set_scripted();
+            return Response::builder()
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .body(Full::new(Bytes::new()).boxed())
+                .unwrap();
+        }
+    }
     let refusal = seen.lock().unwrap().scope_refused.clone();
     if let Some((tool, how)) = refusal
         && message["method"] == "tools/call"

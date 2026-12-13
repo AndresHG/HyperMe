@@ -2,12 +2,9 @@
 //! production" check, several accounts and Disconnect, against the fake OAuth and MCP servers.
 //! Tests cite `specs/97-google-connectors/spec.md`. No test calls Google or needs a key.
 
-mod fake_oauth;
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fake_oauth::FakeOAuth;
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::connector_setup as core_setup;
@@ -17,6 +14,7 @@ use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_providers::mcp::{AccountAuth, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthError};
 use hyperme_providers::setup::{self, ClientCredentials, SetupError};
+use hyperme_standin::oauth::FakeOAuth;
 use hyperme_standin::{FakeMcp, READ_TOOL};
 use time::{Date, Month};
 

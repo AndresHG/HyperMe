@@ -1506,10 +1506,6 @@ async fn main() {
 }
 
 #[cfg(test)]
-#[path = "../tests/fake_oauth/mod.rs"]
-mod fake_oauth;
-
-#[cfg(test)]
 #[path = "../tests/fake_google/mod.rs"]
 mod fake_google;
 
@@ -1519,8 +1515,8 @@ mod tests {
     //! no network, no key. Each names the criterion of issue #856 it proves.
 
     use super::fake_google::FakeGoogle;
-    use super::fake_oauth::FakeOAuth;
     use super::*;
+    use hyperme_standin::oauth::FakeOAuth;
 
     /// Invented addresses: the test account, the owner's, and another account.
     const TEST: &str = "fixtures-test@example.org";
@@ -1880,7 +1876,7 @@ mod tests {
     async fn ac1_sign_in_without_both_permissions_keeps_nothing() {
         let rig = Rig::new(TEST).await;
         rig.oauth
-            .set_granted(super::fake_oauth::Granted::These(SCOPES[0].to_owned()));
+            .set_granted(hyperme_standin::oauth::Granted::These(SCOPES[0].to_owned()));
         let sign_in = Cmd::SignIn {
             client_file: "client.json".to_owned(),
         };

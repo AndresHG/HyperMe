@@ -2,11 +2,8 @@
 //! Esc leaves nothing (R-23, AC-12 against the fake). Tests cite
 //! `specs/97-google-connectors/spec.md`. No test calls Google or needs a key.
 
-mod fake_oauth;
-
 use std::sync::{Arc, Mutex};
 
-use fake_oauth::FakeOAuth;
 use hyperme_core::actions::Preview;
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings::{self as cs, AccountEntry};
@@ -15,6 +12,7 @@ use hyperme_core::secrets::MemorySecretStore;
 use hyperme_providers::actions::{ActionError, Confirmer, Decision, run_action};
 use hyperme_providers::mcp::{AccountAuth, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig};
+use hyperme_standin::oauth::FakeOAuth;
 use hyperme_standin::{FakeMcp, READ_TOOL, WRITE_TOOL};
 use serde_json::json;
 use time::{Date, Month};
