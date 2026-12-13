@@ -5,7 +5,8 @@
 # Spec 671, AC-17: scripts/budget-nightly.sh, given stand-in stores and a stand-in app, writes the
 # report and latest.json in under 10 s, starts no program but the report and the samplers, and
 # its --check is red for a red result, for one that could not read and for one older than 36
-# hours, "no data" for no store, and green only for a fresh green result. Also runs
+# hours, "no data" for no store, and green only for a fresh green result. An idle reading ps
+# could not take, or one that fell, is not measured, never 0% CPU (issue 987). Also runs
 # scripts/measure-commands.sh and scripts/measure-questions.sh, which now take their rows from the
 # report. macOS only (footprint); run in CI's Mac job after the Rust tests.
 #
@@ -192,6 +193,26 @@ PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$work/panicking-t
 PATH="$shim" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$tool" --out-dir "$work/away" \
   --db "$work/green.sqlite3" --app "$work/Not There.app" --sample-seconds 1 2>/dev/null || fail "the nightly failed with no app"
 grep -q '"not_sampled"' "$work/away/latest.json" && pass "no app: not sampled" || fail "latest.json: $(cat "$work/away/latest.json")"
+
+# 6b. The app running but ps reading nothing (issue 987, AC-1), and 6c. a second reading below
+# the first, as when a process leaves during the window (AC-2): not measured, never 0% CPU.
+ps_standin() { # name, body of the stand-in ps
+  cp -R "$shim" "$work/shim-$1"
+  printf '#!/bin/sh\necho ps >> "%s"\n%s\n' "$log" "$2" > "$work/shim-$1/ps"
+  chmod +x "$work/shim-$1/ps"
+}
+ps_standin fails 'exit 1'
+ps_standin falls "if [ -e '$work/ps-read' ]; then echo '00:05.00'; else : > '$work/ps-read'; echo '00:10.00'; fi"
+for case in fails falls; do
+  : > "$log"
+  PATH="$work/shim-$case" /bin/sh "$root/scripts/budget-nightly.sh" --tool "$tool" --out-dir "$work/ps-$case" \
+    --db "$work/green.sqlite3" --app "$app" --sample-seconds 1 2> "$work/err" || fail "the nightly failed when ps $case"
+  grep -qx ps "$log" && pass "ps $case: ps was read" || fail "ps $case: ps not read: $(sort -u "$log" | tr '\n' ' ')"
+  grep -q '"not_sampled"' "$work/ps-$case/latest.json" && ! grep -q '"value"' "$work/ps-$case/latest.json" \
+    && pass "ps $case: the idle sample is not measured, not 0%" || fail "ps $case: latest.json: $(cat "$work/ps-$case/latest.json")"
+  grep -q 'not measured' "$work/err" && pass "ps $case: it says so" || fail "ps $case: standard error: $(cat "$work/err")"
+  [ "$(verdict "$work/ps-$case")" = green ] && pass "ps $case: the stored days are still read (green)" || fail "ps $case: verdict $(verdict "$work/ps-$case")"
+done
 
 # 7. The measure scripts take their rows from the report.
 # 7. The night's boundary follows the Mac's own UTC offset (date +%z), not UTC. Under UTC+14 the
