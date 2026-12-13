@@ -692,7 +692,11 @@ once on the runner, stops, and is filled with invented rows through SQL in that 
 schema (`fill/<v>/*.sql`, first line `-- db: <path>`) and invented settings
 (`fill/<v>/settings.txt`, `append.toml`); `made-<v>.txt` names the run. A new release gets its
 folder the same way before the next one ships (`every_release_has_a_fixture` reads
-`CHANGELOG.md`). On every pull request `upgrade_fixtures` (Linux and macOS) opens each folder
+`CHANGELOG.md`). The version is dated in `CHANGELOG.md` only after publishing, in the pull
+request that adds its fixture, and `CHANGELOG.md` counts as code for the documentation-only rule:
+PR 989 dated 0.3.1 with no fixture through a documentation-only pull request, which skipped the
+test, and turned `upgrade_fixtures` red until PR 991 undid it ([#994](https://github.com/AndresHG/hyperme/issues/994)).
+0.3.1's fill carries a task its source closed (`closed_by_source`, new in 0.3.1). On every pull request `upgrade_fixtures` (Linux and macOS) opens each folder
 with today's stores and checks every row, setting and connector account is kept and the saved
 jobs are rebuilt from code (PR 739); `the_check_sees_a_loss` proves the comparison fails on a
 dropped column, a lost row or a changed setting. `keychain_names_are_kept` pins the keychain
