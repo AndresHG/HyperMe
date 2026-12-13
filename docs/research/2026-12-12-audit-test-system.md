@@ -32,12 +32,16 @@ What is not yet true:
 1. **Most of a version's hands-on steps still go to the owner, and some of them did not have to.**
    In 0.3.1, 38 of 45 steps were marked "needs a person"; only 7 were run by a machine, and none
    was tied to an automated check (`[run]`). Twelve of the 38 run on the test copy with the test
-   accounts and were marked P4 ("his own accounts") although the real reason was a limit of the
-   desktop tools (a dropdown, a timed switch) or a sign-in the rig could stand in for. The version
-   gate counts the label, not whether the label is true, so R-1 read green.
+   accounts and were marked P4 ("his own accounts") although the reason was a limit of the
+   desktop tools (a dropdown, a timed switch) or a sign-in the rig could stand in for. The steps
+   file says each reason openly, and the owner agreed to take seven of them into his own pass
+   ("Sí a las dos", `docs/results/0-3-1-hands-on-steps.md`, lines 98 to 100); the fault is the
+   code, not a hidden reason. The version gate counts the label, not whether it fits spec 671's
+   list, so R-1 read green, and the gate cannot tell a person's step from a tool's limit.
 2. **Several checks can be red, or not run, and nobody is told.** The Look check (page images on
-   a Mac) is red on `master`'s head today and on 2 of its last 10 master runs, 6 more ended
-   cancelled; it is outside the CI gate (#940) and outside the morning report. The hands-on
+   a Mac) is red on `master`'s head today; 3 of its last 10 master runs failed a page test
+   (`settings-language` twice, `calendar-week-fetch-on-stop` once) and 6 had a cancelled job; it
+   is outside the CI gate (#940) and outside the morning report. The hands-on
    runner's own test suite, `scripts/test-hands-on.sh`, is run by no workflow at all.
 3. **The version gate is advice, not a gate.** Nothing in the release script runs it; on the 0.3.1
    candidate three of its six answers were red and were accepted as exceptions; one of its
@@ -49,7 +53,7 @@ What is not yet true:
 | # | Fix | Size | Tracked by |
 | --- | --- | --- | --- |
 | 1 | Make "needs a person" honest. A step on the test copy or a test account may not carry a P-code; it is "not automated yet" with an issue, counted apart, and R-1 is red while any such step remains for a version's own new work. The critic gate reads every P-code against spec 671 section 6. Re-tag 0.3.1's twelve | M | no issue (#953 covers part of the automation) |
-| 2 | Every Mac workflow that runs on `master` (Look, End to end, Rig build, Update test, Release rehearsal) reported in one place: under the CI gate or in the morning report, with cancelled re-run as CI's are; fix the red Look test `settings-language` now | S | #940, #941, #964; the `settings-language` failure: no issue |
+| 2 | Every Mac workflow that runs on `master` (Look, End to end, Rig build, Update test, Release rehearsal) reported in one place: under the CI gate or in the morning report, with cancelled re-run as CI's are; fix the red Look test `settings-language` now, and `calendar-week-fetch-on-stop` | S | #940, #941, #964; the two failing tests: no issue |
 | 3 | Run `scripts/test-hands-on.sh` (and `scripts/test-check-structure.sh`) in a workflow on every change to the scripts they test | S | no issue |
 | 4 | The release script refuses to publish while `version-gate.sh` is red, unless the candidate record holds an exception line the owner approved; R-5 also reads the runner idle check; R-6 checks evidence by kind | M | #958, #920; the refusal: no issue |
 | 5 | For each feedback item that changes what the user sees, the rig gets at least one end-to-end or live check, and the rig's scenario gets a stand-in mail connector so mail and command steps can run there | L | #953 |
@@ -71,7 +75,7 @@ it hold at the next release and as the feedback list grows.
 | --- | --- | --- | --- | --- |
 | Unit, engine, command tests | Logic of core, providers, platform and app code, against fakes and made-up clocks | Linux and macOS runners, every pull request with code (`ci.yml`) | Anything only a running app reaches: `runtime.rs` call sites still held "by reading only" (#957); fakes that drift from the real service (the PR 739 class), except Google's four recorded shapes | A documentation-only change skips every Rust job by design (`ci-docs-only.sh`, guarded by `ci-build-reads.sh`, #711, #816). On `master` the Mac Rust job is skipped when the merged pull request passed on the same tree (`ci-master-mac.sh`, #721): sound, but it means `master`'s own Mac run is not a fresh run |
 | Page tests (Playwright, WebKit) | Page behaviour against a mocked Tauri API | Linux, every pull request (`ci.yml` `pages`) | Real commands behind the pages; the mock's own drift from the Rust types (#946 cost two wrong approved images) | Image comparisons are skipped on Linux (`--ignore-snapshots`); T-2 makes the ledger read them "not run", correct |
-| Page images and the bubble's look (T-5) | Page screenshots on a Mac at 0 pixels (`ssim-cie94`), bubble renders | `pages-look.yml`, only on pull requests touching `app/web/**`, `app/ui-tests/**` or the Swift bubble, and on `master` | A change outside those paths that alters a page (for example a Rust command that changes what a page shows) | **Red on `master` now**: run 49006822493 at `ce1982d`, `settings-language` (dark) failed; run 48890521887 at `20230ba`, the same test (light). Of the last 10 master runs: 2 green, 2 red on that test, 6 with a cancelled job. It is not under the CI gate (#940), the morning report does not read it, and cancelled runs are not re-run (#964) |
+| Page images and the bubble's look (T-5) | Page screenshots on a Mac at 0 pixels (`ssim-cie94`), bubble renders | `pages-look.yml`, only on pull requests touching `app/web/**`, `app/ui-tests/**` or the Swift bubble, and on `master` | A change outside those paths that alters a page (for example a Rust command that changes what a page shows) | **Red on `master` now**: run 49006822493 at `ce1982d`, `settings-language` (dark) failed; run 48890521887 at `20230ba`, the same test (light). Of the last 10 master runs: 2 green, 3 failed a page test (`settings-language` twice, `calendar-week-fetch-on-stop` once in 48825852611 at `b20e520`), 6 had a cancelled job (that one included). It is not under the CI gate (#940), the morning report does not read it, and cancelled runs are not re-run (#964) |
 | Native look of the real windows | Window captures of bubble, pill and card against `rig/look/` | Nightly live job | Anything not in those three captures | Checked once a night only |
 | App start (#848) | The built dev app starts on a clean Mac, draws its pages, writes no crash file, opens its own folders, sends no packets (14 checks, `scripts/rig-app-start.sh:41`) | Every pull request with code, and nightly (`app-start.yml`, cron `17 3 * * *`) | Behaviour after start; anything needing grants | A check that did not report is red (`rig/probe/verdict.sh`), correct |
 | Rig build and its guards (T-6 slice 6) | The rig build refuses to run off a hosted runner; release builds hold no rig code | Pull requests touching the app or crates, and `master` | — | Cancelled on `master` and not re-run (#964) |
@@ -144,7 +148,7 @@ hardware only through the owner. Four machine-found bugs (#870) are still open.
 
 | Gap | Judgement |
 | --- | --- |
-| Hands-on machine steps run by desktop control on his Mac, not on a runner (#953) | **Blocks the feedback work, partly.** Desktop control on his Mac needs him away, is stopped by his use, can only be done by the coordinator's own session (`.claude/agents/hands-on.md`: a delegated agent's clicks came back "user interrupt"), and is judged by the same session that clicks. The end-to-end rig already sets `<select>` values (`scripts/rig-e2e-lib.sh:185`, `:227`), so the "native dropdown" steps M-2, M-4, M-5, M-6, M-11 are reachable on a runner once the scenario has a stand-in connector (#953 names exactly that). Until then, every feedback item about mail, commands or connectors will land on his Mac or on him |
+| Hands-on machine steps run by desktop control on his Mac, not on a runner (#953) | **Blocks the feedback work, partly.** Desktop control on his Mac needs him away, is stopped by his use, can only be done by the coordinator's own session (`.claude/agents/hands-on.md`: a delegated agent's clicks came back "user interrupt"), and is judged by the same session that clicks. The end-to-end rig already sets `<select>` values (`scripts/rig-e2e-lib.sh:185`, `:227`), so the "native dropdown" steps M-2, M-4, M-5, M-6, M-11 are reachable on a runner once the scenario has a stand-in connector. #953 names that stand-in for M-3; the dropdown steps would need it too, which #953 does not list. Until then, every feedback item about mail, commands or connectors will land on his Mac or on him |
 | Mutation testing on Linux misses macOS-only code (#956) | **Fix soon.** For the app crate a "missed" means "not compiled"; verifiers have been mutating by hand instead (PRs 895, 954, 931, 934 record it), which works but depends on the verifier's diligence. A macOS job costs Mac minutes; leaving the macOS-only files out of the Linux run with that said in the summary is the cheap half |
 | Untested runtime lines (#957) | **Fix soon** for the five on the live dictation path (lines 465, 1098, 1101, 1130 of `runtime.rs`, and the stale arm at 2673): a fault there reaches dictation and no check sees it. The trait forwards can wait: only a running app reaches them, and `app-start` and the nightly do |
 | Idle check can be skipped at release (#958) | **Fix soon** (fix item 4) |
@@ -192,7 +196,7 @@ What the sample shows:
   "merge only after the fixes are pushed and every check is green", not "after the verifier says
   passed on the head", so this is within the rules as written, but it means the verifier's verdict
   is not always on the head that merged. In 931 and 962 it is.
-- **Two of ten did not state a size** (934, 952); one S change had no review on record (905).
+- **Two of twelve did not state a size** (934, 952); one S change had no review on record (905).
   Small, but the build path says a step is never skipped without saying so.
 - **Nothing in the sample was ceremony that caught nothing.** The architect pass appears only
   where the path asks for it. If anything is light, it is the design pass on screenshots: the
@@ -213,7 +217,7 @@ What the sample shows:
 
 | Check | Noise seen | Effect |
 | --- | --- | --- |
-| Look, page images | `settings-language` failed twice on `master` (light on `20230ba`, dark on `ce1982d`) with no page change between; 0-pixel comparisons, no retries by design (#941) | Red `master`, unreported |
+| Look, page images | `settings-language` failed twice on `master` (light on `20230ba`, dark on `ce1982d`) with no change under `app/web` or `app/ui-tests` between; `calendar-week-fetch-on-stop` failed once (`b20e520`); 0-pixel comparisons, no retries by design (#941) | Red `master`, unreported |
 | Live job, soak | Margin of 600 to 1,800 KiB on two nights; never retried (#966) | Likely red nights from noise |
 | Live job, other checks | One retry; red then green reads "unreliable", which is a green run | A real intermittent fault can stay green for many nights, listed only in the tracking issue |
 | Mac runner allocation | 9 Mac jobs cancelled with no run time on 11 December; queue up to 69 minutes | CI re-runs once; other workflows not (#964) |
@@ -269,7 +273,7 @@ The path today, for an item that changes what the user sees:
 | Gap | Severity | Tracked by |
 | --- | --- | --- |
 | P-codes taken on trust; machine-runnable steps on the test copy go to the owner (12 in 0.3.1) | Blocks the feedback work | no issue |
-| Look red on `master` (`settings-language`), outside the CI gate and the morning report | Blocks the feedback work | #940, #941; the failure itself: no issue |
+| Look red on `master` (`settings-language`; also `calendar-week-fetch-on-stop` once), outside the CI gate and the morning report | Blocks the feedback work | #940, #941; the two failing tests: no issue |
 | Cancelled Mac runs of End to end, Look, Rig build never re-run | Blocks the feedback work | #964 |
 | `scripts/test-hands-on.sh` and `scripts/test-check-structure.sh` run by no workflow | Blocks the feedback work | no issue |
 | Morning report reads only `nightly-jobs.txt`, not `master`'s other workflows, although `ci-rerun-cancelled.sh` relies on it | Blocks the feedback work (part of fix item 2) | no issue |
