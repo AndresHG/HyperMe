@@ -16,6 +16,8 @@ import round3 as R3
 import round4 as R4
 import round5 as R5
 import shortlist as SL
+import round6 as R6
+import text6 as T6
 import text2 as T
 import text4 as T4
 import text5 as T5
@@ -98,6 +100,11 @@ def symbols():
     for key, _name, fn in R5.CHARACTERS:
         for state, _label in R5.STATES:
             out.append(f'<symbol id="c-{key}-{state}" viewBox="100 100 824 824">{fn(state)}</symbol>')
+    mask, body = R6.rocket_template()
+    out += [f'<symbol id="t-r6" viewBox="0 0 16 16">{mask}{body}</symbol>', f'<symbol id="t16-r6" viewBox="0 0 16 16">{mask}{body}</symbol>',
+            f'<symbol id="i0-r6" viewBox="100 100 824 824">{R6.rocket_icon()}</symbol>', f'<symbol id="i1-r6" viewBox="100 100 824 824">{R6.rocket_icon(True)}</symbol>']
+    for state, _label in R6.STATES:
+        out.append(f'<symbol id="c-r6-{state}" viewBox="100 100 824 824">{R6.robot(state)}</symbol>')
     out.append(f'<symbol id="i0-hl" viewBox="100 100 824 824">{SL.hyper_lamp_icon()}</symbol>')
     for state in ("rest", "listen", "out"):
         out.append(f'<symbol id="c-hl-{state}" viewBox="100 100 824 824">{SL.hyper_lamp(state)}</symbol>')
@@ -249,6 +256,20 @@ def shortlist():
     return SL.INTRO + f'<div class="marks">{cards}</div>' + SL.AFTER
 
 
+def round6():
+    mark = (f'<article class="mark" id="r6"><p class="idea">Style: today\'s pill, white on violet, turned into a rocket.</p>'
+            f'<div class="row">{menubar("r6", False)}{menubar("r6", True)}</div><div class="sizes">'
+            f'<figure class="tpl light">{use("t16-r6", 16)}{use("t-r6", 32)}{use("t-r6", 64)}<figcaption>template 16, 32, 64</figcaption></figure>'
+            f'<figure class="tpl dark">{use("t16-r6", 16)}{use("t-r6", 32)}{use("t-r6", 64)}<figcaption>template 16, 32, 64</figcaption></figure>'
+            f'<figure>{use("i0-r6", 32)}{use("i0-r6", 128)}{use("i1-r6", 128)}<figcaption>icon 32, 128, light and dark</figcaption></figure>'
+            f'<figure>{use("i0-now", 32)}{use("i0-now", 128)}<figcaption>today\'s icon, for comparison</figcaption></figure></div></article>')
+    robot = "".join(f'<figure class="with">{use(f"c-r6-{s}", 170)}<figcaption>{label}</figcaption></figure>' for s, label in R6.STATES)
+    small = "".join(use(f"c-r6-{s}", 64) for s, _l in R6.STATES)
+    robot = (f'<article class="mark" id="c-r6"><div class="sizes ladder">{robot}</div><div class="sizes"><figure class="with">{small}'
+             f'{hyper_img("hyper-rest-96-light.png", 64)}<figcaption>at the size of the bubble, beside today\'s character</figcaption></figure></div></article>')
+    return T6.R6_INTRO + T6.R6_MARK + mark + T6.R6_ROBOT + robot + T6.R6_NAME + T6.R6_AFTER
+
+
 def write_mark_files():
     out = HERE / "marks"
     out.mkdir(exist_ok=True)
@@ -264,6 +285,12 @@ def write_mark_files():
     for key, name, fn in R5.CHARACTERS:
         for state, label in R5.STATES:
             (out / f"r5-{key}-{state}.svg").write_text(f'<!-- {name} as the character, {label}. A study, not final art. -->\n' + head.format(vb="100 100 824 824", w=824) + fn(state) + '</svg>\n')
+    mask, body = R6.rocket_template()
+    (out / "r6-menubar.svg").write_text('<!-- The rocket. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
+    for dark in (False, True):
+        (out / f"r6-icon-{'dark' if dark else 'light'}.svg").write_text('<!-- The rocket. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + R6.rocket_icon(dark) + '</svg>\n')
+    for state, label in R6.STATES:
+        (out / f"r6-hyper-{state}.svg").write_text(f'<!-- Hyper with a jet pack, {label}. A study, not final art. -->\n' + head.format(vb="100 100 824 824", w=824) + R6.robot(state) + '</svg>\n')
     (out / "shortlist-hyper-lamp-icon.svg").write_text('<!-- Hyper with a lamp. A study, not final art. -->\n' + head.format(vb="0 0 1024 1024", w=1024) + SL.hyper_lamp_icon() + '</svg>\n')
     mask, body = R3.spark_template()
     (out / "s1-menubar.svg").write_text('<!-- H, the spark. One-colour template, 16-unit grid. -->\n' + head.format(vb="0 0 16 16", w=16) + f'<defs>{mask}</defs>{body}</svg>\n')
@@ -297,7 +324,7 @@ def main():
            f'{hyper_img("hyper-working-96-light.png", alt="Hyper working")}{hyper_img("hyper-waiting-done-96-dark.png", alt="Hyper with a done mark")}'
            f'<figcaption>the character today: at rest, listening, working, something done (the bubble\'s own test renders)</figcaption></figure></div>')
     html = P.PAGE.format(
-        css=P.CSS, symbols=symbols(), now=now, round2=round2(), round3=round3(), round4=round4(), round5=round5(), shortlist=shortlist(),
+        css=P.CSS, symbols=symbols(), now=now, round2=round2(), round3=round3(), round4=round4(), round5=round5(), shortlist=shortlist(), round6=round6(),
         directions="".join(direction(d) for d in P.DIRECTIONS),
         overview="".join(
             f'<a href="#{i}" title="{n}">{use("i0-" + i, 72)}<span>{n}</span></a>' for i, n, *_ in M.MARKS if i not in M.CUT),

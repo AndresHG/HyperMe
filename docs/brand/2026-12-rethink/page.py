@@ -143,6 +143,7 @@ __FIELD__
 {round3}
 {round4}
 {round5}
+{round6}
 <h2 id="cut">Cut after the critique</h2>
 <p class="sub">Drawn in the first round and dropped. Kept here so that nobody draws them again.</p>
 <table class="cut">{cut}</table>

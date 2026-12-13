@@ -200,3 +200,15 @@ One web search per name; not a trademark search.
 
 The first row of this round ("no assistant by this name found") was one web search and missed the
 GitHub projects above; the owner found them.
+
+## Round six (read on 14 December 2026)
+
+One web search and one GitHub search; not a trademark search.
+
+| Concept | Name or look | What it is | Closeness | Source | State |
+| --- | --- | --- | --- | --- | --- |
+| Rocket | RocketWhisper | a menu-bar voice input app for the Mac | direct | https://mojosoftjp.github.io/rocketwhisper-mac/en/ | read |
+| Rocket | Rocket (Rust) | a web framework for Rust, about 25,800 stars | direct for a Rust project | https://github.com/rwf2/Rocket | listing |
+| Rocket | Rocket.Chat | an open-source chat platform, about 46,600 stars | adjacent | https://github.com/RocketChat/Rocket.Chat | listing |
+| Rocket | the rocket emoji | used as decoration in many project descriptions (two of the top eight results for "rocket" on GitHub) | look only | the same GitHub search | listing |
+| Rocket | a rocket as an icon | many launch, deploy and startup products | look only | none | unverified |

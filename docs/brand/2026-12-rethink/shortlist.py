@@ -43,10 +43,10 @@ def hyper_lamp_icon():
 
 INTRO = """
 <h2 id="shortlist">The shortlist, side by side</h2>
-<p class="lede">Added on 11 December 2026, after five rounds. The owner settled one thing: <b>the program stays
+<p class="lede">Added on 11 December 2026 after five rounds; the rocket of round six (14 December) joined it. The owner settled one thing: <b>the program stays
 HyperMe</b>. What is open is the logo, and whether the character changes and what it is called aloud. These are the
-four he has liked or that readers kept, each at its real sizes: in the menu bar, as the app icon, and in the bubble.
-Only the second has a new drawing; the rest are from the rounds below.</p>
+finalists he has liked or that readers kept, each at its real sizes: in the menu bar, as the app icon, and in the bubble.
+Hyper with a lamp was drawn for this list; the rest are from the rounds below.</p>
 """
 
 AFTER = """
@@ -54,8 +54,9 @@ AFTER = """
 character itself, as the logo: it is the one mark that survived four outside readings in round one, and it follows
 the character whatever is decided about it. Keep Hyper, and if the story of the genie appeals, give Hyper the lamp
 as a home and a resting state, which changes little and adds a story. Choose the name said aloud by measuring, not
-by taste (the spoken-name card). The factotum and the hummingbird stay as alternatives the owner likes.</div>
-<div class="box"><b>Limits.</b> Hyper with the lamp is a first drawing that no fresh reader has seen. The hummingbird
+by taste (the spoken-name card). The factotum and the hummingbird stay as alternatives the owner likes. The rocket is the closest new mark to today's icon; both
+its readers asked for rework, and the redrawn one is shown here.</div>
+<div class="box"><b>Limits.</b> Hyper with the lamp, and the redrawn rocket and jet-pack Hyper, have not been read by anyone fresh. The hummingbird
 was never drawn as a character with states. Nothing is shown moving, in the round bubble, or on a dark desktop.
 No real person has seen any of these.</div>
 """
@@ -68,6 +69,8 @@ ROWS = [
      "j1", ("i0-hl",), ("c-hl-rest", "c-hl-listen", "c-hl-out"), "The menu bar would show the lamp, or stay with A1's Hyper."),
     ("figaro", "The factotum", "Round four and five: a new character with a hat and a moustache, called Fígaro.",
      "i1", ("i0-i1",), ("c-figaro-rest", "c-figaro-listen", "c-figaro-done"), "Replaces Hyper. Two readers against the picture; the name is crowded on GitHub."),
+    ("rocket", "The rocket (round six)", "Today's pill turned into a rocket; Hyper refined, with a jet pack. Name stays Hyper.",
+     "r6", ("i0-r6", "i1-r6"), ("c-r6-rest", "c-r6-listen", "c-r6-work"), "Closest to today: the same pill, white and violet, and the same Hyper."),
     ("bird", "The hummingbird", "Rounds two and three: ahead twice with readers, flat and in pixels.",
      "d1", ("i0-d1", "i0-px-bird"), None, "Replaces Hyper. Never drawn as a character with states."),
 ]

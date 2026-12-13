@@ -19,6 +19,7 @@ and no outside requests.
 | 6. Round three (11 December): one more concept and three hand-made styles (pixel, ink, print) | [06-round-three.md](06-round-three.md), with two reports in [critiques/](critiques/) (`round3-*.md`) |
 | 7. Round four (11 December): three companions taken from old stories (the factotum, the genie, the visitor) | [07-round-four.md](07-round-four.md), with two reports in [critiques/](critiques/) (`round4-*.md`) |
 | 8. Round five (11 December): the factotum and the genie as the character in the bubble, in four states; names said aloud | [08-round-five.md](08-round-five.md), with two reports in [critiques/](critiques/) (`round5-*.md`) |
+| 9. Round six (14 December): the rocket, built from today's pill, and Hyper with a jet pack | [09-round-six.md](09-round-six.md), with two reports in [critiques/](critiques/) (`round6-*.md`) |
 | 4. Critique and recommendation | [04-critique.md](04-critique.md), with the four reports unedited in [critiques/](critiques/) |
 
 The recommendation in one line: **make the character the brand (direction A, mark A1), say it in
@@ -43,6 +44,8 @@ voice, and someone with legal training has looked at it.**
 - `round4.py` and `text4.py` hold round four: the factotum (`i1`), the genie (`j1`), the visitor
   (`k1`) and the wing sketch (`marks/r4-messenger.svg`).
 - `round5.py` and `text5.py` hold round five: the two characters in four states (`marks/r5-*`).
+- `round6.py` and `text6.py` hold round six: the rocket (`marks/r6-icon-*`, `r6-menubar.svg`) and Hyper
+  with a jet pack (`marks/r6-hyper-*`).
 - `shortlist.py` holds the shortlist at the top of the page: four finalists at real sizes, and one
   new drawing, Hyper with a lamp (`marks/shortlist-hyper-lamp-icon.svg`).
 - The character's pictures on the page are the bubble's own approved test renders, embedded.
