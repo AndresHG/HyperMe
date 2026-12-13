@@ -14,7 +14,8 @@
 # job compiled (one platform, its features), so it runs as each Rust job's last step. Not seen
 # here: what a build script, a proc macro or a test reads while it runs (a build script that
 # reads a document without `rerun-if-changed` is seen nowhere), and doc tests (rustdoc writes no
-# `.d` file); today none reads a document.
+# `.d` file). One test reads a document when it runs: upgrade_fixtures.rs reads CHANGELOG.md,
+# which scripts/ci-docs-only.sh lists as code (issue 994).
 set -eu
 
 target=${1:?the target folder}

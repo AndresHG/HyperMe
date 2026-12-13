@@ -117,9 +117,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 
 ## Current phase
 
-**0.3.0 released on 9 December 2026** (email and calendar), after 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
+**0.3.1 released on 13 December 2026** (the leftovers of 0.2 and 0.3), after 0.3.0 on 9 December (email and calendar), 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
 
-Work now goes into 0.3.1, the leftovers list, under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
+Work now goes into the test system (`docs/plans/2026-12-10-test-system.md`), under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
 
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
@@ -306,6 +306,31 @@ read the gate's file and follow it, and say in the pull request that you did.
 | Clean-context review after the code | one | one | one, or two for input and dictation code |
 | Design pass on screenshots | if the user sees the change | if the user sees the change | if the user sees the change |
 | Verifier against each `AC-n` | its test passes; a full pass before any step goes to the owner | yes | yes, each slice |
+
+**A machine check of the running app** (owner, 13 December 2026, #976; spec 975, section 9). Every
+change that alters what the user sees or what HyperMe does brings, in its pull request, a check
+that runs the app itself, for each line that fits: an E2E test (`scripts/rig-e2e-lib.sh`,
+`e2e.yml`) when a page, a command, a setting, a typed or scripted ask, a scripted dictation, a
+connector or a model's answer reaches it, citing the item's `AC-n` and asserting the words on
+screen and what the stand-ins received (if `e2e.yml` filters the Google block by paths, the item's
+files are under that filter or the filter is widened; spec 975, section 8); a live check (`scripts/rig-live.sh`, nightly) for a native window, the bubble, a drag, a
+menu, focus, a paste or real key events, not done until one scheduled night is green; an approved
+image (`pages-look.yml`) for how a page looks, with the design pass on the machine's images; unit tests only for logic with nothing new on
+screen. And without exception:
+
+1. A tool limit is never a reason. If the rig cannot reach the behaviour, the thread builds the
+   missing rig piece first. Only the owner, on the item's own decision card, may accept the item
+   without it, and then its hands-on step reads "not automated yet, #<issue>" (never a P-code).
+   The thread never decides that.
+2. Only spec 671's P1 to P7 skip a machine (`specs/671-test-rig/spec.md`, section 6), and the step
+   names its code.
+3. A fault the owner found gets the check that would have found it, failing first, in the fix's
+   pull request; its row in `docs/results/sittings-ledger.md` names that check.
+4. The item's hands-on step is tagged `[run: e2e::<test>]` or `[run: live::<check>]`.
+5. A Google, Linear or GitHub behaviour checked against the stand-in is also covered by the live
+   connector check (`examples/test_account.rs check` in `crates/hyperme-providers`, by hand until
+   `live-connectors.yml`, #881) when the change alters what is sent to the service: a new tool, new
+   arguments, a new scope.
 
 ## Spec first, test first
 

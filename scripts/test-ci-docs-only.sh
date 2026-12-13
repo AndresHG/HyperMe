@@ -28,7 +28,7 @@ expect false "a mock-up" docs/ux/hyper.html
 expect false "a spec" specs/391-dot-quick-sheet/spec.md
 expect false "agent instructions" .claude/agents/reviewer.md
 expect false "root Markdown" README.md
-expect false "several documents" docs/PRD.md specs/README.md CLAUDE.md CHANGELOG.md
+expect false "several documents" docs/PRD.md specs/README.md CLAUDE.md
 
 # AC-2: anything else is code.
 expect true "Rust" crates/hyperme-core/src/lib.rs
@@ -52,6 +52,10 @@ expect true "a folder named docs inside code" app/docs/page.md
 expect true "a Markdown-like name" README.md.sh
 expect true "a path git quoted" '"docs/caf\303\251.md"'
 expect true "a document a test compiles in" docs/config-rollback.md
+# Issue 994, AC-5: upgrade_fixtures.rs reads the changelog when it runs; a version dated there
+# with no fixture turned master red through a documentation-only pull request (PR 989).
+expect true "the changelog a test reads (994, AC-5)" CHANGELOG.md
+expect true "the changelog beside documents (994, AC-5)" docs/PRD.md CHANGELOG.md
 # Issue 711, AC-3: Rust is code wherever it sits, so `include!` and `#[path]` cannot reach a
 # Rust file that the rule reads as documentation.
 expect true "Rust under docs (711, AC-3)" docs/snippets/example.rs
@@ -70,8 +74,8 @@ got=$(printf 'docs/PRD.md\nCargo.toml' | sh "$classify")
 # AC-3: every file a Rust source compiles in (include_str!, include_bytes!, include!) must count
 # as code, or a change to it would skip the test that reads it. The path is resolved from the
 # source file's folder, as rustc does. Not covered: a test that opens a document when it runs
-# (std::fs, Node's readFileSync). None does today; one that starts to must list the document in
-# scripts/ci-docs-only.sh.
+# (std::fs, Node's readFileSync). One does: upgrade_fixtures.rs reads CHANGELOG.md (issue 994),
+# which scripts/ci-docs-only.sh lists; another that starts to must be listed there too.
 resolve() {
   # resolve <folder> <relative path>: prints the path from the repository root.
   out=$1
