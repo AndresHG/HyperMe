@@ -182,6 +182,20 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   comparison. Its first day found two wrong test fixtures, which had made wrong approved images
   ([#946](https://github.com/AndresHG/hyperme/issues/946)). Left open: [#937](https://github.com/AndresHG/hyperme/issues/937) to [#941](https://github.com/AndresHG/hyperme/issues/941) (the CI side) and
   [#943](https://github.com/AndresHG/hyperme/issues/943) to [#945](https://github.com/AndresHG/hyperme/issues/945) (what the images show; #944 and #945 are decision cards).
+  Its first 11 push runs on master (11 and 12 December) were 3 green, 3 red on a page test with
+  no page change and 5 cancelled ([results](../results/2026-12-13-look-on-master.md)); the two
+  tests were fixed at their cause in [#977](https://github.com/AndresHG/hyperme/issues/977)
+  (a page's clock in the test, not real time; the radios macOS draws masked, their state checked).
+- Master's health in one place ([#977](https://github.com/AndresHG/hyperme/issues/977), 13 December 2026, from the audit of PR 972). The
+  morning report, after the nightly jobs, lists every run on master's head started by push or
+  schedule, red and cancelled ones by name (`scripts/master-checks.sh report`); cancelled is red.
+  `master-report.yml` keeps one issue, "Master checks are red": a push run on master that
+  failed, or was cancelled with nothing to re-run it, or cancelled again after its re-run, opens
+  or adds to it; a green run closes it once every workflow's newest push run on master is green.
+  `rerun-cancelled.yml` re-runs a Mac job no runner took for CI, End to end, Look and Rig build
+  (#964); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`, which also holds the job
+  rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a workflow on push to
+  master is left out of either list, or a `scripts/test-*.sh` is run by no workflow.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -543,7 +557,8 @@ day push once, one pull request at a time. `rerun-cancelled.yml` (T-2 AC-7) re-r
 once by itself, when CI finishes: only a Mac job cancelled with no runner and no step, only in
 the run's first attempt, only in the newest CI run of its branch, and never beside another
 failure (the CI gate aside, which fails on it). A second cancel fails that workflow with the
-job named, and the CI run stays red. It holds `actions: write` and no secret, and runs only the
+job named, and the run stays red, in the morning report and on the tracking issue (#977). It
+covers End to end, Look and Rig build too since #977. It holds `actions: write` and no secret, and runs only the
 default branch's script. Two limits: a run someone cancelled by hand while its Mac jobs still
 waited looks the same and is re-run (Mac minutes only, never a green); and whether GitHub starts
 it again when the re-run, made with the workflow's own token, finishes is not known until the
@@ -654,7 +669,8 @@ provider file's last change since the last `v*` tag, and every file classified i
 `scripts/provider-files.txt`. Results that land after the commit go in
 `docs/results/candidates/<commit>.md` ([its format](../results/candidates/README.md)).
 `scripts/morning-report.sh` is the gate's R-3 with each job's run, age and word, the budget
-check and the open tracking issues: the coordinator's morning read.
+check and the open tracking issues, then master's head (every push and scheduled run, #977):
+the coordinator's morning read.
 PR 918 (11 December 2026) added a case for each of three gate lines whose mutation survived,
 runs `gh` and the ledger in `--root`, and refuses a candidate record as its own evidence; that
 R-6 accepts any other existing file as evidence is [#920](https://github.com/AndresHG/hyperme/issues/920). The first run on a candidate
@@ -783,7 +799,13 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
-- `scripts/check-structure.sh` is not yet run by CI ([#682](https://github.com/AndresHG/hyperme/issues/682)).
+- Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on
+  another workflow's run without holding a runner, and GitHub enforces no required check here
+  (owner, 28 November 2026). Its red runs now reach the morning report and the tracking issue
+  (#977). What would let it in: ten push runs on master in a row with no page test red, then
+  `ci.yml` calls `pages-look.yml` (`workflow_call`) as it calls `app-start.yml`.
+- Scheduled nights start 13 to 16 hours after their cron time ([#982](https://github.com/AndresHG/hyperme/issues/982)); connector
+  files fall under no release rule ([#983](https://github.com/AndresHG/hyperme/issues/983)).
 - Installing is still done by hand from the steps above; the note asks for one script
   ([#684](https://github.com/AndresHG/hyperme/issues/684)).
 - Faster checks, in milestone 0.3.1 (set 9 December 2026): gaps in the
