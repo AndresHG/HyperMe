@@ -222,7 +222,14 @@ day too. Either one failing stops the release before anything is uploaded.
 
 1. Bump `version` in the root `Cargo.toml` (the app's version comes from there only; the
    numbering, including `-alpha.K` trial builds, is in [RELEASES.md](RELEASES.md)) and move the
-   `[Unreleased]` entries in `CHANGELOG.md` under the new version. Merge that pull request.
+   `[Unreleased]` entries in `CHANGELOG.md` under the new version, headed
+   `## [x.y.z] - not yet released`. Merge that pull request. The date is written only after
+   publishing (step 4), in the pull request that adds the version's upgrade fixture
+   (`.github/workflows/upgrade-fixtures.yml`, made on a hosted Mac): `upgrade_fixtures.rs` reads
+   `CHANGELOG.md`, and a dated version with no fixture turns it red (PR 989, undone by PR 991;
+   issue 994). A commit from before issue 994's fix of `sample_store.rs` (0.3.1 and older) fails
+   a test when its folder's path contains "private" (`/private/tmp` and the like): rehearse or
+   build such a commit in a folder outside that path.
    The bump also updates `Cargo.lock` and `spikes/flowbench/Cargo.lock`: flowbench keeps a
    lockfile of its own that names the workspace crates, and CI builds it with `--locked` (0.3.0
    failed CI until it did).

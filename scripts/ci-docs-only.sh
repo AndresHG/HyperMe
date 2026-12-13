@@ -17,8 +17,9 @@ while IFS= read -r path || [ -n "$path" ]; do
   seen=true
   case "$path" in
     # Documents the build reads. scripts/test-ci-docs-only.sh fails when a Rust file compiles in
-    # a document that is not listed here.
-    docs/config-rollback.md | docs/results/2026-12-10-budgets-30-days.md) code=true ;;
+    # a document that is not listed here. CHANGELOG.md is read by upgrade_fixtures.rs when it
+    # runs: a dated version needs its fixture (issue 994).
+    docs/config-rollback.md | docs/results/2026-12-10-budgets-30-days.md | CHANGELOG.md) code=true ;;
     # Rust is code wherever it sits: `include!` and `#[path]` can reach it in any folder
     # (issue 711).
     *.rs) code=true ;;
