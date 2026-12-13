@@ -406,8 +406,12 @@ capture_job=""
 capture_start() {
   # Every interface but loopback, where the app talks to its stand-ins and the driver all run
   # long (the first run's capture held none of this script's own request among that traffic).
+  # pktap takes at most 8 interfaces: those that are up, or all of them (loopback then left out
+  # by text, off_loopback) when there are more.
   local ifs
-  ifs=$(ifconfig -l | tr ' ' '\n' | grep -vx lo0 | paste -sd, -)
+  ifs=$(ifconfig -lu | tr ' ' '\n' | grep -vx lo0 | paste -sd, -)
+  if [ -z "$ifs" ] || [ "$(echo "$ifs" | tr ',' '\n' | grep -c .)" -gt 8 ]; then ifs=all; fi
+  say "#   capturing on pktap,$ifs"
   # shellcheck disable=SC2024,SC2016
   sudo -n sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k -n -l -U' capture "$work/tcpdump.pid" "$ifs" \
     > "$work/packets.txt" 2> "$work/tcpdump.err" &
