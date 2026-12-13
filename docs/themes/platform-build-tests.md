@@ -490,13 +490,19 @@ Of the 11 December hands-on steps:
   stand-in that answers with tool calls) still need the owner's Mac, until #953.
 
 A stand-in Google connector for the rig is specified in
-[spec 975](../../specs/975-rig-mail-standin/spec.md) (draft, 13 December 2026, not approved): a
+[spec 975](../../specs/975-rig-mail-standin/spec.md) (approved by the owner, 13 December 2026): a
 loopback MCP server with Google's tools, its OAuth end points, invented seed data, scripts (slow,
 failing, Gmail's approval card, a sign-in with Drafts unticked) and a record of every call. It
 would move M-2 to M-6, M-11, M-12 and O-16 to O-19 onto the end-to-end run, give #968 and #970
 their checks and the Save fault (#978) a check that may reproduce it. Linear (O-21, O-22) is #979. Its section 9 proposes the rule for the owner's feedback list (card #976): each item
 that changes what the user sees brings a machine check of the running app, and a tool limit is
-never a reason to hand a step to the owner.
+never a reason to hand a step to the owner. Slice 1 moved the connector tests' fake MCP server
+into the crate `crates/hyperme-standin` (the tests and examples depend on it; it has no HTTP
+client) and gave it Google mode: accounts by token, a seed, the forbidden tools refused and
+marked, and the record at `/rig/calls`. Of the seven MACHINE steps of 0.3.1, slices 3 to 6 make
+only M-3 unattended (spec section 7.7). Slice 2 moved the fake OAuth server in too (`hyperme_standin::oauth`),
+which plays Google's sign-in for the stand-in with a `grant_only` script, and added per-tool
+scripts: a delay, a failure (HTTP 503 or a tool error) and Gmail's approval form.
 
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
@@ -625,13 +631,13 @@ not count.
 **Test accounts.** Mail and calendar steps run on the project's test Google account with the
 fixtures the seeder puts there (`examples/test_account.rs`, T-3 PR 1, #856; the rule is in the
 [mail theme](mail-calendar-connectors.md)), not on mail anyone sent by hand. Its tests run against
-`tests/fake_oauth` and `tests/fake_google`, which fails a test on any send, permanent delete or
+`hyperme_standin::oauth` and `tests/fake_google`, which fails a test on any send, permanent delete or
 unknown route. The hand-run tools in `examples/` share one Keychain helper,
 `examples/support/keychain.rs`, each under a service of its own.
 The connector check (`test_account -- check`, T-3 PR 2, #884) is hand-run for now: a nightly
 that holds a test-account token in GitHub waits for the owner (#881), and its workflow belongs
 to the workflow thread. `tests/fake_shapes.rs` holds the fake MCP answers of
-`tests/fake_mcp/google.rs` to the committed live shapes on every pull request, so a test cannot
+`crates/hyperme-standin/src/google.rs` to the committed live shapes on every pull request, so a test cannot
 lean on a key Google no longer sends.
 
 **Provider checks** (T-3 PR 3, #900) run on change and before a release, never on a schedule:
@@ -723,7 +729,10 @@ folder the same way before the next one ships (`every_release_has_a_fixture` rea
 request that adds its fixture, and `CHANGELOG.md` counts as code for the documentation-only rule:
 PR 989 dated 0.3.1 with no fixture through a documentation-only pull request, which skipped the
 test, and turned `upgrade_fixtures` red until PR 991 undid it ([#994](https://github.com/AndresHG/hyperme/issues/994)).
-0.3.1's fill carries a task its source closed (`closed_by_source`, new in 0.3.1). On every pull request `upgrade_fixtures` (Linux and macOS) opens each folder
+0.3.1's fill carries a task its source closed (`closed_by_source`, new in 0.3.1). After publishing, the
+workspace version also moves past the published one (a working number, the next patch), or the
+release rehearsal's `version-new` refuses every pull request that runs it
+([#996](https://github.com/AndresHG/hyperme/issues/996); `docs/RELEASING.md`, step 6). On every pull request `upgrade_fixtures` (Linux and macOS) opens each folder
 with today's stores and checks every row, setting and connector account is kept and the saved
 jobs are rebuilt from code (PR 739); `the_check_sees_a_loss` proves the comparison fails on a
 dropped column, a lost row or a changed setting. `keychain_names_are_kept` pins the keychain

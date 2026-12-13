@@ -2,14 +2,12 @@
 //! so the bearer token and the tool call never leave the server the preset names. Against a
 //! local redirector and the fake MCP server; no network.
 
-mod fake_mcp;
-
 use std::sync::Arc;
 
-use fake_mcp::FakeMcp;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_providers::mcp::{AccountAuth, RemoteServer};
+use hyperme_standin::FakeMcp;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 

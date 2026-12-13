@@ -2,12 +2,9 @@
 //! Esc creates nothing, and a failed write is not retried. Against the fake MCP server, which
 //! counts the calls. No test reaches GitHub or needs a token.
 
-mod fake_mcp;
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use fake_mcp::FakeMcp;
 use hyperme_core::actions::Preview;
 use hyperme_core::commands::ticket::{self, TicketPlan};
 use hyperme_core::config::Config;
@@ -18,6 +15,7 @@ use hyperme_providers::actions::{
     ActionError, Confirmer, Decision, TicketEnd, run_ticket, run_ticket_within,
 };
 use hyperme_providers::mcp::{AccountAuth, RemoteServer};
+use hyperme_standin::FakeMcp;
 use serde_json::json;
 
 struct Card {

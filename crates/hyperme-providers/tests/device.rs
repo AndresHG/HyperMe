@@ -3,13 +3,11 @@
 //! Tests cite the issue's AC-n. No test reaches GitHub or needs a real token (AC-10).
 
 mod fake_device;
-mod fake_mcp;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fake_device::{FakeDevice, Poll};
-use fake_mcp::FakeMcp;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::registry::{Auth, Connector, DeviceEndpoints, Registry, Transport};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
@@ -17,6 +15,7 @@ use hyperme_providers::device::{DeviceClient, Pause};
 use hyperme_providers::mcp::RemoteServer;
 use hyperme_providers::oauth::OAuthError;
 use hyperme_providers::setup::{self, SetupError};
+use hyperme_standin::FakeMcp;
 
 /// Records each pause instead of sleeping, so a test runs at once.
 #[derive(Default)]

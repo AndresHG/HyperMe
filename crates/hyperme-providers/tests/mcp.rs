@@ -2,18 +2,15 @@
 //! fake MCP server and the fake OAuth server. Tests cite the acceptance criteria in
 //! `specs/97-google-connectors/spec.md`. No test calls Google or needs a key.
 
-mod fake_mcp;
-mod fake_oauth;
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use fake_mcp::{FakeMcp, READ_TOOL, WRITE_TOOL};
-use fake_oauth::FakeOAuth;
 use hyperme_core::connectors::{MemoryRequestLog, RequestLog};
 use hyperme_core::secrets::MemorySecretStore;
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT, OAuthClient, OAuthConfig};
+use hyperme_standin::oauth::FakeOAuth;
+use hyperme_standin::{FakeMcp, READ_TOOL, WRITE_TOOL};
 use time::{Date, Month};
 
 const ACCOUNT: &str = "google:personal";

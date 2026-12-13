@@ -1,6 +1,6 @@
 # A stand-in mail and calendar connector for the test rig
 
-**Status:** draft, 13 December 2026; architect and critic passes answered (section 15). Not approved: no production code until the owner approves.
+**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 and 2 in review.
 **Issue:** [#975](https://github.com/AndresHG/hyperme/issues/975), for #953. **Size:** L. It adds a
 module to the rig build, it changes what the rig build's connector layer talks to, and it needs
 more than one pull request.
@@ -130,7 +130,8 @@ fault (#978) a check that may or may not reproduce it: AC-28 says how that is to
   `scope`, the scopes granted, and never a `refresh_token_expires_in`: an expiry of 7 days or less
   makes the app treat the client as "in Testing" and remove it (`setup.rs:31`; architect 9). By
   default it grants what was asked; a script `grant_only` grants a subset, as a person unticking a box
-  on Google's consent screen does. A revoke is recorded and changes nothing else.
+  on Google's consent screen does. A revoke is recorded and, as at Google, ends that refresh token;
+  nothing else changes (slice 2: the moved OAuth server already did this, and older tests rely on it).
 - R-10. The stand-in shall serve one or more accounts, each with its own token and seed, so a check
   can tell which account a call was made for.
 
@@ -215,8 +216,9 @@ nightly, hosted Mac). Section 8 gives the Mac minutes.
 - AC-7. The stand-in's listener is on `127.0.0.1`, and `cargo tree -p hyperme-standin -e normal`
   lists no HTTP client crate (`reqwest`, `hyper`'s `client` feature, `ureq`) (R-7). Linux.
   [check: standin::listens_on_loopback_only, standin::has_no_http_client]
-- AC-8. Scripts: a 2,000 ms delay on `get_thread` delays its answer by at least 2,000 ms on a paused
-  clock; `fail = 2` gives two 503s then a normal answer; an approval script answers
+- AC-8. Scripts: a 2,000 ms delay on `get_thread` delays its answer by at least 2,000 ms and no
+  other tool's (on the real clock: a paused clock fires the client's own timeouts while loopback IO
+  is in flight, slice 2); `fail = 2` gives two 503s then a normal answer; an approval script answers
   `input_required` with a Google-shaped form of four choices, completes on the same `requestState`
   with `ALLOW_ONCE`, and ends with an error result on `DENY_ONCE`; each scripted answer is marked in
   the record (R-8). Linux. [check: standin::scripts_change_only_their_tool]
@@ -230,8 +232,14 @@ nightly, hosted Mac). Section 8 gives the Mac minutes.
   `GET /rig/requests` counts each kind (R-8a). Mac Rust. [check: rig::tests::the_cleanup_stand_in_knows_each_kind]
 - AC-10. The OAuth end points: the app's own `sign_in_account` with the stand-in's browser seam
   asks for `gmail.readonly` and `gmail.compose`; by default both are granted and saved as
-  `granted_scopes`; with `grant_only = ["gmail.readonly"]` only that one is saved and the account's
-  Drafts read as off (R-9). Linux. [check: standin::a_sign_in_grants_what_the_script_says]
+  `granted_scopes`; with `grant_only = ["gmail.readonly"]` only that one is saved (R-9). Linux.
+  [check: standin::a_sign_in_grants_what_the_script_says]
+  Slice 2 found that the first draft of this criterion was wrong: it also said "and the account's
+  Drafts read as off". The app does not do that today. `connector_setup::granted`
+  (`crates/hyperme-core/src/connector_setup.rs:84`) takes a saved Drafts switch as granted, whatever
+  Google granted. So an account whose Google consent unticked compose keeps Drafts on, and its
+  `create_draft` would meet Google's 403. What it should do is a question for the owner (raised by
+  slice 2's pull request); this spec does not change it.
 - AC-11. Two accounts with their own tokens: calls made for each carry that account in the record,
   and each sees only its own seed (R-10). Linux. [check: standin::accounts_are_kept_apart]
 
@@ -456,6 +464,25 @@ A page shows what the app says; the record shows what it did. AC-18 and AC-22 ch
 switched Off is not called; AC-25 that the model was never asked; AC-27 that a Draft with Drafts off
 reads nothing; AC-28 and AC-29 the exact calls of an approval. A reviewer of a feedback item should
 expect both halves in its E2E test.
+
+### 7.7 Today's seven machine steps, and what these slices change
+
+The 0.3.1 steps file (`docs/results/0-3-1-hands-on-steps.md`, totals) tags seven steps MACHINE:
+M-1, M-3, M-7, M-8, M-9, M-10 and M-14. They run on the owner's Mac with the desktop tools, which
+act in the background: there a click on the bubble is taken as a drag, and the menu-bar menu needs
+full-screen control (the coordinator, 13 December 2026). So none of the seven runs unattended
+today. What slices 3 to 6 change:
+
+| Step | What it needs | After slices 3 to 6 |
+| --- | --- | --- |
+| M-3 | The ask box, with `search_threads` Off | Unattended: AC-19 runs it end to end on a hosted Mac through `sheet_ask`, the command the box calls. No bubble click |
+| M-1 | The menu-bar menu, a native menu | Unchanged. A menu-bar menu is a live check (section 9's table), which these slices do not add |
+| M-7, M-8, M-9, M-10 | A typed ask and a model's answer; no Google account | Unchanged. They would need the cleanup stand-in to script a command or Chat answer, which no slice here adds; they belong to the audit's fix item 1 (tasks.md, "Not a slice") |
+| M-14 | A Settings button that quits the copy | Unchanged. An E2E test could press it and see the process end; also the audit's fix item 1 |
+| M-11's bubble half (an owner step, not one of the seven) | A real click on the bubble | Unattended in the nightly live job (AC-24, slice 6), which runs on a hosted Mac whose session the gesture helper owns, so the desktop tools' background click does not apply |
+
+So these slices make one of the seven unattended (M-3). The other six need the audit's fix item 1
+(M-7 to M-10 and M-14 as E2E tests) or a live check (M-1), and this spec adds neither.
 
 ## 8. Where each check runs, and what it costs
 

@@ -40,13 +40,8 @@ loopback-oauth-for-tests = []
 hyperme-providers = { path = ".", features = ["loopback-oauth-for-tests"] }
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }
-# The fake MCP server in tests/fake_mcp: rmcp's own streamable HTTP server behind a small hyper
-# server that checks the bearer token. hyper, hyper-util and http-body-util are already in the
-# tree through reqwest; all MIT.
-rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
-hyper = { version = "1.13.0", features = ["http1", "server"] }
-hyper-util = { version = "0.1.21", features = ["tokio"] }
-http-body-util = "0.1.5"
+# The stand-in MCP server the tests and examples run against (spec 975; it was tests/fake_mcp).
+hyperme-standin = { path = "../hyperme-standin" }
 # Spec 560 AC-15: a test captures every span field and log line of a Chat answer, to show its
 # thinking never reaches them. Already in the tree through hyperme-core; MIT.
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }

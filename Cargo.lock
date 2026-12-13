@@ -1868,19 +1868,16 @@ dependencies = [
 
 [[package]]
 name = "hyperme-app"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "dispatch2",
  "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
  "hyperme-core",
  "hyperme-devtrace",
  "hyperme-platform",
  "hyperme-providers",
+ "hyperme-standin",
  "plist",
- "rmcp",
  "semver",
  "serde",
  "serde_json",
@@ -1903,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "futures-util",
  "jsonschema",
@@ -1923,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-devtrace"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "hyperme-core",
  "opentelemetry",
@@ -1937,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-platform"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "block2",
  "core-foundation",
@@ -1962,17 +1959,15 @@ dependencies = [
 
 [[package]]
 name = "hyperme-providers"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.3.4",
- "http-body-util",
- "hyper",
- "hyper-util",
  "hyperme-core",
  "hyperme-platform",
  "hyperme-providers",
+ "hyperme-standin",
  "reqwest",
  "rmcp",
  "serde_json",
@@ -1986,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-quality"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "hyperme-core",
  "hyperme-platform",
@@ -1995,6 +1990,22 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "hyperme-standin"
+version = "0.3.2"
+dependencies = [
+ "base64 0.22.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "hyperme-core",
+ "rmcp",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "url",
 ]
 
 [[package]]

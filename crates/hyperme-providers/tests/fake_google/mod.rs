@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 
-use super::fake_oauth::{FakeOAuth, pairs, read_request, reply};
+use hyperme_standin::oauth::{FakeOAuth, pairs, read_request, reply};
 
 const GMAIL: &str = "/gmail/v1/users/me";
 const CALENDAR: &str = "/calendar/v3/calendars/primary/events";

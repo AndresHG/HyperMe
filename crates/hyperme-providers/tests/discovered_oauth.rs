@@ -3,20 +3,18 @@
 //! against the local fake OAuth server. Tests cite the acceptance criteria in
 //! `specs/382-linear/spec.md`. No test calls Linear or needs a key.
 
-mod fake_oauth;
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_oauth::{FakeOAuth, Iss};
 use hyperme_core::connector_setup::consent_scopes;
 use hyperme_core::registry::Registry;
 use hyperme_core::secrets::{SecretError, SecretStore};
 use hyperme_providers::mcp::AccountAuth;
 use hyperme_providers::oauth::discovery::{self, DiscoveredServer};
 use hyperme_providers::oauth::{Browser, OAuthError};
+use hyperme_standin::oauth::{FakeOAuth, Iss};
 use reqwest::Url;
 
 const ACCOUNT: &str = "linear:work";

@@ -2,7 +2,6 @@
 //! recorded Google tool has the committed live shape, so no test leans on a key the live
 //! server no longer sends (audit fault 21). Offline, on every pull request.
 
-mod fake_mcp;
 #[path = "../examples/support/shapes.rs"]
 mod shapes;
 
@@ -19,10 +18,10 @@ fn committed(tool: &str) -> Value {
 /// AC-9: each fake answer matches its committed shape, and every committed shape has a fake.
 #[test]
 fn fake_shapes_match_live() {
-    for tool in fake_mcp::google::TOOLS {
+    for tool in hyperme_standin::google::TOOLS {
         let found = shapes::differences(
             &committed(tool),
-            &shapes::shape(&fake_mcp::google::answer(tool)),
+            &shapes::shape(&hyperme_standin::google::answer(tool)),
         );
         assert!(found.is_empty(), "{tool}: {found:?}");
     }
@@ -33,7 +32,7 @@ fn fake_shapes_match_live() {
         .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
         .collect();
     files.sort();
-    let mut tools: Vec<String> = fake_mcp::google::TOOLS
+    let mut tools: Vec<String> = hyperme_standin::google::TOOLS
         .iter()
         .map(|t| t.to_string())
         .collect();

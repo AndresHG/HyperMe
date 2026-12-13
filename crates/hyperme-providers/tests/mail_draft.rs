@@ -4,12 +4,9 @@
 //! while Gmail's approval card is open. Tests cite AC-6, AC-8, AC-13 and AC-17a. Against the
 //! fake MCP server, which counts the calls. No test reaches Google or needs a token.
 
-mod fake_mcp;
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_mcp::{FakeMcp, WRITE_TOOL};
 use hyperme_core::actions::Preview;
 use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver, Unattended};
 use hyperme_core::config::Connectors;
@@ -22,6 +19,7 @@ use hyperme_providers::actions::{
     ActionError, Confirmer, DRAFT_MAY_HAVE_SAVED, Decision, DraftEnd, StillAllowed, run_draft,
 };
 use hyperme_providers::mcp::{AccountAuth, RemoteServer};
+use hyperme_standin::{FakeMcp, WRITE_TOOL};
 use serde_json::{Value, json};
 
 struct Card {
