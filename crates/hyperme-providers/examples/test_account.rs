@@ -1514,10 +1514,6 @@ mod fake_oauth;
 mod fake_google;
 
 #[cfg(test)]
-#[path = "../tests/fake_mcp/mod.rs"]
-mod fake_mcp;
-
-#[cfg(test)]
 mod tests {
     //! Every test runs against the fake OAuth server and the fake Google server on loopback;
     //! no network, no key. Each names the criterion of issue #856 it proves.
@@ -2271,12 +2267,12 @@ exit 0
     /// The connector check's world: the seeder signed in (its own fake OAuth server), the dev
     /// copy's grant on a second fake OAuth server, and Google's Gmail and Calendar MCP servers
     /// as fakes that accept only the dev grant's tokens. The fake MCP answers are the shared
-    /// ones of `tests/fake_mcp/google.rs`, with the draft and event the check makes.
+    /// ones of `hyperme_standin::google`, with the draft and event the check makes.
     struct CheckRig {
         rig: Rig,
         dev: FakeOAuth,
-        gmail: super::fake_mcp::FakeMcp,
-        calendar: super::fake_mcp::FakeMcp,
+        gmail: hyperme_standin::FakeMcp,
+        calendar: hyperme_standin::FakeMcp,
         endpoints: Endpoints,
         /// The dev copy's shared Keychain item, as JSON.
         dev_keys: Value,
@@ -2284,7 +2280,7 @@ exit 0
 
     impl CheckRig {
         async fn new() -> CheckRig {
-            use super::fake_mcp::{FakeMcp, google};
+            use hyperme_standin::{FakeMcp, google};
             let rig = Rig::new(TEST).await.signed_in().await;
             let dev = FakeOAuth::start().await;
             dev.set_token_prefix("dev");
@@ -2516,11 +2512,11 @@ exit 0
         google.add_event_with_id("event-user", json!({ "summary": seeded }));
         rig.gmail.answer_tool(
             "create_draft",
-            &super::fake_mcp::google::create_draft("draft-user").to_string(),
+            &hyperme_standin::google::create_draft("draft-user").to_string(),
         );
         rig.calendar.answer_tool(
             "create_event",
-            &super::fake_mcp::google::create_event("event-user", &seeded).to_string(),
+            &hyperme_standin::google::create_event("event-user", &seeded).to_string(),
         );
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
@@ -2559,11 +2555,11 @@ exit 0
             google.add_event_with_id("event-other", json!({ "summary": event }));
             rig.gmail.answer_tool(
                 "create_draft",
-                &super::fake_mcp::google::create_draft("draft-other").to_string(),
+                &hyperme_standin::google::create_draft("draft-other").to_string(),
             );
             rig.calendar.answer_tool(
                 "create_event",
-                &super::fake_mcp::google::create_event("event-other", event).to_string(),
+                &hyperme_standin::google::create_event("event-other", event).to_string(),
             );
             let (out, passed) = rig.check().await.expect("check");
             assert!(!passed && left_said(&out), "{:?}", out.0);
@@ -2581,7 +2577,7 @@ exit 0
         rig.rig.google.add_draft("draft-other", &seeded);
         rig.gmail.answer_tool(
             "create_draft",
-            &super::fake_mcp::google::create_draft("draft-other").to_string(),
+            &hyperme_standin::google::create_draft("draft-other").to_string(),
         );
         let (out, _) = rig.check().await.expect("check");
         assert!(
@@ -2596,7 +2592,7 @@ exit 0
             .add_event_with_id("event-other", json!({ "summary": seeded }));
         rig.calendar.answer_tool(
             "create_event",
-            &super::fake_mcp::google::create_event("event-other", &seeded).to_string(),
+            &hyperme_standin::google::create_event("event-other", &seeded).to_string(),
         );
         let (out, _) = rig.check().await.expect("check");
         assert!(
@@ -2611,7 +2607,7 @@ exit 0
     #[tokio::test]
     async fn ac7_an_empty_thread_id_fails_the_mail_search() {
         let rig = CheckRig::new().await;
-        let mut answer = super::fake_mcp::google::create_draft("draft-check-1");
+        let mut answer = hyperme_standin::google::create_draft("draft-check-1");
         answer["threadId"] = json!("");
         rig.gmail.answer_tool("create_draft", &answer.to_string());
         let (out, passed) = rig.check().await.expect("check");
@@ -2648,7 +2644,7 @@ exit 0
         );
 
         let rig = CheckRig::new().await;
-        let mut inbox = super::fake_mcp::google::search_threads();
+        let mut inbox = hyperme_standin::google::search_threads();
         inbox["threads"]
             .as_array_mut()
             .unwrap()
@@ -2761,9 +2757,9 @@ exit 0
         let rig = CheckRig::new().await;
         rig.gmail.answer_tool(
             "create_draft",
-            &super::fake_mcp::google::create_draft("../messages/x").to_string(),
+            &hyperme_standin::google::create_draft("../messages/x").to_string(),
         );
-        let mut no_id = super::fake_mcp::google::create_event("x", &check_title());
+        let mut no_id = hyperme_standin::google::create_event("x", &check_title());
         no_id.as_object_mut().unwrap().remove("id");
         rig.calendar.answer_tool("create_event", &no_id.to_string());
         let (out, passed) = rig.check().await.expect("check");
@@ -2823,7 +2819,7 @@ exit 0
     #[tokio::test]
     async fn ac8_a_changed_shape_fails_the_check_and_is_recorded_without_values() {
         let rig = CheckRig::new().await;
-        let mut answer = super::fake_mcp::google::search_threads();
+        let mut answer = hyperme_standin::google::search_threads();
         answer["newKey"] = json!("planted-value-xyz");
         rig.gmail.answer_tool("search_threads", &answer.to_string());
         let dir = std::env::temp_dir().join(format!("hyperme-shapes-{}", std::process::id()));

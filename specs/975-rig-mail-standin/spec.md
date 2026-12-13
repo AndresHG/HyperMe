@@ -1,6 +1,6 @@
 # A stand-in mail and calendar connector for the test rig
 
-**Status:** draft, 13 December 2026; architect and critic passes answered (section 15). Not approved: no production code until the owner approves.
+**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slice 1 in progress.
 **Issue:** [#975](https://github.com/AndresHG/hyperme/issues/975), for #953. **Size:** L. It adds a
 module to the rig build, it changes what the rig build's connector layer talks to, and it needs
 more than one pull request.
@@ -456,6 +456,25 @@ A page shows what the app says; the record shows what it did. AC-18 and AC-22 ch
 switched Off is not called; AC-25 that the model was never asked; AC-27 that a Draft with Drafts off
 reads nothing; AC-28 and AC-29 the exact calls of an approval. A reviewer of a feedback item should
 expect both halves in its E2E test.
+
+### 7.7 Today's seven machine steps, and what these slices change
+
+The 0.3.1 steps file (`docs/results/0-3-1-hands-on-steps.md`, totals) tags seven steps MACHINE:
+M-1, M-3, M-7, M-8, M-9, M-10 and M-14. They run on the owner's Mac with the desktop tools, which
+act in the background: there a click on the bubble is taken as a drag, and the menu-bar menu needs
+full-screen control (the coordinator, 13 December 2026). So none of the seven runs unattended
+today. What slices 3 to 6 change:
+
+| Step | What it needs | After slices 3 to 6 |
+| --- | --- | --- |
+| M-3 | The ask box, with `search_threads` Off | Unattended: AC-19 runs it end to end on a hosted Mac through `sheet_ask`, the command the box calls. No bubble click |
+| M-1 | The menu-bar menu, a native menu | Unchanged. A menu-bar menu is a live check (section 9's table), which these slices do not add |
+| M-7, M-8, M-9, M-10 | A typed ask and a model's answer; no Google account | Unchanged. They would need the cleanup stand-in to script a command or Chat answer, which no slice here adds; they belong to the audit's fix item 1 (tasks.md, "Not a slice") |
+| M-14 | A Settings button that quits the copy | Unchanged. An E2E test could press it and see the process end; also the audit's fix item 1 |
+| M-11's bubble half (an owner step, not one of the seven) | A real click on the bubble | Unattended in the nightly live job (AC-24, slice 6), which runs on a hosted Mac whose session the gesture helper owns, so the desktop tools' background click does not apply |
+
+So these slices make one of the seven unattended (M-3). The other six need the audit's fix item 1
+(M-7 to M-10 and M-14 as E2E tests) or a live check (M-1), and this spec adds neither.
 
 ## 8. Where each check runs, and what it costs
 

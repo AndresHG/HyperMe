@@ -641,7 +641,7 @@ impl Connector {
     /// The access for `tool`: the user's switch if there is one, else the default (R-5).
     /// A tool in `forbidden_tools` is always off, whatever the user switched.
     pub fn access(&self, tool: &str) -> ToolAccess {
-        if self.forbidden_tools.iter().any(|p| glob(p, tool)) {
+        if self.forbids(tool) {
             return ToolAccess::Off;
         }
         let access = self
@@ -652,6 +652,11 @@ impl Connector {
         } else {
             access
         }
+    }
+
+    /// Whether `tool` matches one of `forbidden_tools`, so it never runs.
+    pub fn forbids(&self, tool: &str) -> bool {
+        self.forbidden_tools.iter().any(|p| glob(p, tool))
     }
 
     /// Whether `tool` may run without a preview: not a guarded tool that sends or posts

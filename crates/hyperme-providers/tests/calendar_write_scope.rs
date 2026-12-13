@@ -3,13 +3,11 @@
 //! scope refused by the server as Google's is (an HTTP 403, not a tool answer). Tests cite
 //! `specs/232-calendar/spec.md`. No test calls Google or needs a key.
 
-mod fake_mcp;
 mod fake_oauth;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fake_mcp::{FakeMcp, ScopeRefusal};
 use fake_oauth::{FakeOAuth, Granted};
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
@@ -23,6 +21,7 @@ use hyperme_providers::actions::{ActionError, Confirmer, Decision, run_action};
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, McpCaller, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT};
 use hyperme_providers::setup::{self, ClientCredentials};
+use hyperme_standin::{FakeMcp, ScopeRefusal};
 use time::{Date, Month};
 
 const WRITE: &str = "https://www.googleapis.com/auth/calendar.events";

@@ -7,13 +7,11 @@
 //! (`setup::account_auth`), as in the app. No test reaches Linear or needs a token. Names are
 //! invented.
 
-mod fake_mcp;
 mod fake_oauth;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use fake_mcp::FakeMcp;
 use fake_oauth::FakeOAuth;
 use hyperme_core::actions::Preview;
 use hyperme_core::commands::ticket::{self, Created, TicketPlan};
@@ -29,6 +27,7 @@ use hyperme_providers::mcp::{AccountAuth, RemoteServer};
 use hyperme_providers::oauth::discovery::{self, DiscoveredServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT};
 use hyperme_providers::setup;
+use hyperme_standin::FakeMcp;
 use serde_json::json;
 
 const ACCOUNT: &str = "linear:test";

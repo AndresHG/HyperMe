@@ -1,20 +1,25 @@
-//! A fake remote MCP server on loopback for the connector tests (specs/97-google-connectors,
-//! design.md, "Tests"): rmcp's own streamable HTTP server with two canned tools, behind a small
-//! hyper server that answers 401 to any bearer token the test does not accept. No network, no
-//! key, synthetic data only.
-
-#![allow(dead_code)]
+//! A stand-in remote MCP server on loopback (specs/975-rig-mail-standin), first written as the
+//! connector tests' fake (specs/97-google-connectors, design.md, "Tests"): rmcp's own streamable
+//! HTTP server behind a small hyper server that answers 401 to any bearer token it does not
+//! accept. No network, no key, invented data only.
+//!
+//! Two kinds: [`StandIn::start`] and its siblings keep the fake's two canned tools for the tests
+//! that script every answer; [`StandIn::google`] plays Google's Gmail and Calendar servers for
+//! one or more accounts, each answering from its own [`google::Seed`] (R-1 to R-4, R-10). Both
+//! keep a record of every request ([`StandIn::record`], R-5, R-6).
 
 pub mod google;
+mod record;
 
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper::{Request, Response, StatusCode};
+use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rmcp::ErrorData;
 use rmcp::handler::server::ServerHandler;
@@ -26,6 +31,9 @@ use rmcp::service::{MaybeSendFuture, RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use tokio::net::TcpListener;
+
+pub use google::Seed;
+use record::{Marks, Record};
 
 /// The tools the fake offers: one that reads, one that writes.
 pub const READ_TOOL: &str = "list_events";
@@ -65,10 +73,41 @@ struct Seen {
     delay: std::time::Duration,
     /// Requests that name a session get HTTP 404, as a server that dropped its sessions.
     forget_sessions: bool,
+    /// Set when the stand-in plays Google ([`StandIn::google`]).
+    google: Option<Google>,
+}
+
+/// Google mode: the accounts with their seeds, and the preset whose forbidden tools are refused.
+struct Google {
+    accounts: Vec<Account>,
+    preset: hyperme_core::registry::Connector,
+    /// How many drafts and events the stand-in made, for their ids.
+    made: usize,
+}
+
+impl Google {
+    fn account(&mut self, label: &str) -> Option<&mut Account> {
+        self.accounts.iter_mut().find(|a| a.label == label)
+    }
+
+    /// R-4: a tool the preset forbids, or one whose name says it sends.
+    fn forbids(&self, tool: &str) -> bool {
+        self.preset.forbids(tool) || hyperme_core::registry::send_like(tool)
+    }
+}
+
+/// One Google account the stand-in serves (R-10): the token that names it and its seed.
+#[derive(Debug, Clone)]
+pub struct Account {
+    /// The name the record gives the account; never the token.
+    pub label: String,
+    /// The bearer token that names this account.
+    pub token: String,
+    pub seed: Seed,
 }
 
 /// How the fake says a token lacks a scope.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum ScopeRefusal {
     /// `WWW-Authenticate: Bearer error="insufficient_scope"`.
     Header,
@@ -96,34 +135,53 @@ impl ServerHandler for Tools {
     fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + MaybeSendFuture + '_ {
-        std::future::ready(Ok(ListToolsResult::with_all_items(vec![
-            tool(READ_TOOL),
-            tool(WRITE_TOOL),
-        ])))
+        let names: Vec<&'static str> = if self.seen.lock().unwrap().google.is_some() {
+            google::tools_at(path(&context))
+        } else {
+            vec![READ_TOOL, WRITE_TOOL]
+        };
+        std::future::ready(Ok(ListToolsResult::with_all_items(
+            names.into_iter().map(tool).collect(),
+        )))
     }
 
     fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<CallToolResponse, ErrorData>> + MaybeSendFuture + '_ {
         let name = request.name.to_string();
+        let marks = marks(&context);
         let mut seen = self.seen.lock().unwrap();
         seen.calls.push(name.clone());
-        seen.arguments.push(serde_json::Value::Object(
-            request.arguments.clone().unwrap_or_default(),
-        ));
+        let arguments = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
+        seen.arguments.push(arguments.clone());
+        if seen.google.as_ref().is_some_and(|g| g.forbids(&name)) {
+            marks.set_forbidden();
+            return std::future::ready(Err(ErrorData::invalid_request(
+                format!("{name} is forbidden: the stand-in never sends"),
+                None,
+            )));
+        }
         if (name == READ_TOOL || name == THREAD_TOOL || name == WRITE_TOOL)
             && let Some(scripted) = seen.script.pop_front()
         {
+            marks.set_scripted();
             let response = if scripted["resultType"] == "input_required" {
                 CallToolResponse::InputRequired(serde_json::from_value(scripted).unwrap())
             } else {
                 CallToolResponse::Complete(serde_json::from_value(scripted).unwrap())
             };
             return std::future::ready(Ok(response));
+        }
+        if let Some(google) = seen.google.as_mut() {
+            let result = match marks.account() {
+                Some(label) => google_call(google, &label, &name, &arguments),
+                None => CallToolResult::error(vec![ContentBlock::text("no account")]),
+            };
+            return std::future::ready(Ok(CallToolResponse::Complete(result)));
         }
         let text = match name.as_str() {
             READ_TOOL => seen
@@ -147,6 +205,44 @@ impl ServerHandler for Tools {
     }
 }
 
+/// The path the request was sent to, as rmcp hands it on (`http::request::Parts`).
+fn path(context: &RequestContext<RoleServer>) -> &str {
+    context
+        .extensions
+        .get::<hyper::http::request::Parts>()
+        .map(|parts| parts.uri.path())
+        .unwrap_or_default()
+}
+
+/// This request's marks, which the front server put in the request's own extensions.
+fn marks(context: &RequestContext<RoleServer>) -> Marks {
+    context
+        .extensions
+        .get::<hyper::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<Marks>())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// A Google tool call for `label`'s seed: a JSON answer as text, as Google's servers send it,
+/// or an error result.
+fn google_call(
+    google: &mut Google,
+    label: &str,
+    name: &str,
+    arguments: &serde_json::Value,
+) -> CallToolResult {
+    google.made += 1;
+    let made = google.made;
+    let Some(account) = google.account(label) else {
+        return CallToolResult::error(vec![ContentBlock::text("no account")]);
+    };
+    match google::call(&mut account.seed, name, arguments, made) {
+        Ok(answer) => CallToolResult::success(vec![ContentBlock::text(answer.to_string())]),
+        Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
+    }
+}
+
 /// Which lifecycles the fake speaks.
 #[derive(Clone, Copy)]
 enum Mode {
@@ -159,12 +255,26 @@ enum Mode {
 
 /// The running server.
 #[derive(Clone)]
-pub struct FakeMcp {
+pub struct StandIn {
+    /// `http://127.0.0.1:<port>`.
+    base: String,
     url: String,
     seen: Arc<Mutex<Seen>>,
+    record: Record,
 }
 
-impl FakeMcp {
+impl std::fmt::Debug for StandIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StandIn")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The fake's old name, kept so the tests that knew it read as before.
+pub type FakeMcp = StandIn;
+
+impl StandIn {
     /// Serves on a random loopback port, accepting the bearer tokens `accept` allows.
     pub async fn start(accept: Accept) -> Self {
         Self::start_with(accept, false).await
@@ -191,10 +301,39 @@ impl FakeMcp {
         Self::start_with_mode(accept, mode).await
     }
 
+    /// Plays Google's Gmail and Calendar servers for `accounts` (R-1, R-10): Google's stateless
+    /// lifecycle, a bearer token accepted only when it names an account, each tool answered from
+    /// that account's seed, and the preset's forbidden tools refused and marked (R-4). The
+    /// record is also appended to `record_file` as it grows, when one is given (R-6).
+    pub async fn google(accounts: Vec<Account>, record_file: Option<PathBuf>) -> Self {
+        let preset = hyperme_core::registry::Registry::load(None, &[])
+            .expect("the built-in presets load")
+            .get("google")
+            .expect("the Google preset is built in")
+            .clone();
+        let tokens: Vec<String> = accounts.iter().map(|a| a.token.clone()).collect();
+        let accept: Accept = Arc::new(move |token| tokens.iter().any(|t| t == token));
+        let seen = Seen {
+            google: Some(Google {
+                accounts,
+                preset,
+                made: 0,
+            }),
+            ..Seen::default()
+        };
+        Self::serve(accept, Mode::Stateless, seen, Record::new(record_file)).await
+    }
+
     async fn start_with_mode(accept: Accept, mode: Mode) -> Self {
+        Self::serve(accept, mode, Seen::default(), Record::new(None)).await
+    }
+
+    async fn serve(accept: Accept, mode: Mode, seen: Seen, record: Record) -> Self {
+        // R-7: loopback only, on a port the system picks.
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-        let seen = Arc::new(Mutex::new(Seen::default()));
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("{base}/mcp");
+        let seen = Arc::new(Mutex::new(seen));
         let tools = Tools { seen: seen.clone() };
         let mcp: StreamableHttpService<Tools, LocalSessionManager> = StreamableHttpService::new(
             move || Ok(tools.clone()),
@@ -202,17 +341,22 @@ impl FakeMcp {
             StreamableHttpServerConfig::default().with_json_response(true),
         );
         let shared = seen.clone();
+        let kept = record.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
                     return;
                 };
-                let (mcp, seen, accept) = (mcp.clone(), shared.clone(), accept.clone());
+                let (mcp, seen, accept, record) =
+                    (mcp.clone(), shared.clone(), accept.clone(), kept.clone());
                 tokio::spawn(async move {
                     let service = service_fn(move |request: Request<Incoming>| {
-                        let (mcp, seen, accept) = (mcp.clone(), seen.clone(), accept.clone());
+                        let (mcp, seen, accept, record) =
+                            (mcp.clone(), seen.clone(), accept.clone(), record.clone());
                         async move {
-                            Ok::<_, Infallible>(answer(request, &mcp, &seen, &accept, mode).await)
+                            Ok::<_, Infallible>(
+                                front(request, &mcp, &seen, &accept, mode, &record).await,
+                            )
                         }
                     });
                     let _ = http1::Builder::new()
@@ -221,11 +365,45 @@ impl FakeMcp {
                 });
             }
         });
-        FakeMcp { url, seen }
+        StandIn {
+            base,
+            url,
+            seen,
+            record,
+        }
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// Google mode: the Gmail server's address, which lists the Gmail tools.
+    pub fn gmail_url(&self) -> String {
+        format!("{}{}", self.base, google::GMAIL_PATH)
+    }
+
+    /// Google mode: the Calendar server's address, which lists the Calendar tools.
+    pub fn calendar_url(&self) -> String {
+        format!("{}{}", self.base, google::CALENDAR_PATH)
+    }
+
+    /// Where the record is served as JSON lines (R-6), with no token asked.
+    pub fn calls_url(&self) -> String {
+        format!("{}{}", self.base, record::CALLS_PATH)
+    }
+
+    /// Every request received, one JSON object each, in order (R-5).
+    pub fn record(&self) -> Vec<serde_json::Value> {
+        self.record.lines()
+    }
+
+    /// Google mode: `label`'s seed as it stands, with what the run changed (R-3).
+    pub fn seed(&self, label: &str) -> Option<Seed> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.google
+            .as_mut()?
+            .account(label)
+            .map(|account| account.seed.clone())
     }
 
     pub fn auth_headers(&self) -> Vec<String> {
@@ -307,13 +485,42 @@ impl FakeMcp {
     }
 }
 
+type Body = http_body_util::combinators::BoxBody<Bytes, Infallible>;
+
+/// The front server: serves the record, else answers the request and records it once.
+async fn front(
+    request: Request<Incoming>,
+    mcp: &StreamableHttpService<Tools, LocalSessionManager>,
+    seen: &Mutex<Seen>,
+    accept: &Accept,
+    mode: Mode,
+    record: &Record,
+) -> Response<Body> {
+    if request.method() == Method::GET && request.uri().path() == record::CALLS_PATH {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "application/jsonl")
+            .body(Full::new(Bytes::from(record.text())).boxed())
+            .unwrap();
+    }
+    let method = request.method().to_string();
+    let path = request.uri().path().to_owned();
+    let marks = Marks::default();
+    let mut message = serde_json::Value::Null;
+    let response = answer(request, mcp, seen, accept, mode, &marks, &mut message).await;
+    record.push(&method, &path, response.status().as_u16(), &message, &marks);
+    response
+}
+
 async fn answer(
     request: Request<Incoming>,
     mcp: &StreamableHttpService<Tools, LocalSessionManager>,
     seen: &Mutex<Seen>,
     accept: &Accept,
     mode: Mode,
-) -> Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    marks: &Marks,
+    message: &mut serde_json::Value,
+) -> Response<Body> {
     let delay = seen.lock().unwrap().delay;
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
@@ -338,11 +545,17 @@ async fn answer(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    let allowed = header
-        .strip_prefix("Bearer ")
-        .is_some_and(|token| accept(token));
+    let token = header.strip_prefix("Bearer ");
+    let allowed = token.is_some_and(|token| accept(token));
     {
         let mut seen = seen.lock().unwrap();
+        if allowed && let Some(google) = &seen.google {
+            let account = google
+                .accounts
+                .iter()
+                .find(|a| Some(a.token.as_str()) == token);
+            marks.set_account(account.map(|a| a.label.clone()));
+        }
         seen.auth.push(header);
         if !allowed {
             seen.unauthorized += 1;
@@ -365,16 +578,18 @@ async fn answer(
                 .unwrap();
         }
     }
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
     let bytes = body
         .collect()
         .await
         .map(|b| b.to_bytes())
         .unwrap_or_default();
-    let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    *message = serde_json::from_slice(&bytes).unwrap_or_default();
+    let message = &*message;
     if !message.is_null() {
         seen.lock().unwrap().messages.push(message.clone());
     }
+    parts.extensions.insert(marks.clone());
     let refusal = seen.lock().unwrap().scope_refused.clone();
     if let Some((tool, how)) = refusal
         && message["method"] == "tools/call"

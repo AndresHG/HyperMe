@@ -10,6 +10,7 @@ members = [
     "crates/hyperme-platform",
     "crates/hyperme-providers",
     "crates/hyperme-quality",
+    "crates/hyperme-standin",
 ]
 exclude = ["spikes"]
 

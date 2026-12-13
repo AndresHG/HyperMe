@@ -1,0 +1,539 @@
+//! Google's Gmail and Calendar tools as the stand-in plays them (R-1 to R-3), with invented
+//! values. Every answer is drawn by the functions here, from a [`Seed`] or from the fixed values
+//! the connector tests use. For the four tools with a committed live shape ([`TOOLS`]),
+//! `crates/hyperme-providers/tests/fake_shapes.rs` holds [`answer`] to its file in
+//! `tests/fixtures/live-shapes/` (T-3 AC-9, spec 975 AC-2), so no test leans on a key the live
+//! server does not send. The tools in [`UNSHAPED`] have no committed shape: they answer in the
+//! shape the Google preset's comments quote, or an empty object where it quotes none.
+
+use serde_json::{Map, Value, json};
+
+/// The tools whose answers have a committed live shape, each with its file name.
+pub const TOOLS: [&str; 4] = [
+    "search_threads",
+    "list_events",
+    "create_draft",
+    "create_event",
+];
+
+/// The tools the stand-in serves with no committed live shape (R-2: listed, not silent).
+pub const UNSHAPED: [&str; 10] = [
+    "get_thread",
+    "get_message",
+    "list_labels",
+    "list_drafts",
+    "get_draft",
+    "list_filters",
+    "get_event",
+    "list_calendars",
+    "search_events",
+    "suggest_time",
+];
+
+/// Where the Gmail server answers, as Google's `/mcp/v1`.
+pub const GMAIL_PATH: &str = "/gmail/mcp/v1";
+/// Where the Calendar server answers, as Google's `/mcp/v1self`.
+pub const CALENDAR_PATH: &str = "/calendar/mcp/v1self";
+
+const GMAIL_TOOLS: [&str; 8] = [
+    "search_threads",
+    "get_thread",
+    "get_message",
+    "list_labels",
+    "list_drafts",
+    "get_draft",
+    "list_filters",
+    "create_draft",
+];
+
+const CALENDAR_TOOLS: [&str; 6] = [
+    "list_events",
+    "get_event",
+    "list_calendars",
+    "search_events",
+    "suggest_time",
+    "create_event",
+];
+
+/// The tools listed at `path`: the Calendar server's, the Gmail server's, or both elsewhere.
+pub(crate) fn tools_at(path: &str) -> Vec<&'static str> {
+    if path.starts_with("/calendar") {
+        CALENDAR_TOOLS.to_vec()
+    } else if path.starts_with("/gmail") {
+        GMAIL_TOOLS.to_vec()
+    } else {
+        GMAIL_TOOLS.iter().chain(&CALENDAR_TOOLS).copied().collect()
+    }
+}
+
+/// One account's mail and calendar, as the run starts; the run's drafts and events are added to
+/// it (R-3).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Seed {
+    pub threads: Vec<Thread>,
+    pub drafts: Vec<Draft>,
+    pub events: Vec<Event>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Thread {
+    pub id: String,
+    /// Oldest first.
+    pub messages: Vec<Message>,
+    /// In the trash: only `in:trash` finds it.
+    pub trashed: bool,
+}
+
+/// A message; a field left `None` is left out of every answer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Message {
+    pub id: Option<String>,
+    pub subject: Option<String>,
+    pub sender: Option<String>,
+    pub to: Vec<String>,
+    pub snippet: Option<String>,
+    pub body: Option<String>,
+    /// Milliseconds since 1970, which Google sends as a string.
+    pub internal_date: Option<i64>,
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Draft {
+    pub id: String,
+    pub message_id: String,
+    pub thread_id: String,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Event {
+    pub id: String,
+    pub summary: String,
+    /// RFC 3339 times.
+    pub start: String,
+    pub end: String,
+    pub status: String,
+    pub html_link: Option<String>,
+    /// The organiser's address; the account's own when set.
+    pub organizer: Option<String>,
+}
+
+impl Seed {
+    /// Three invented threads (T-1 and T-2 of the 0.3.1 steps waiting in the inbox, one in the
+    /// trash), one draft and two events, all on 10 and 11 December 2026.
+    pub fn sample() -> Seed {
+        let message = |id: &str, subject: &str, sender: &str, body: &str, at: i64| Message {
+            id: Some(id.to_owned()),
+            subject: Some(subject.to_owned()),
+            sender: Some(sender.to_owned()),
+            to: vec!["rig@example.org".to_owned()],
+            snippet: Some(body.to_owned()),
+            body: Some(body.to_owned()),
+            internal_date: Some(at),
+            labels: vec!["INBOX".to_owned(), "UNREAD".to_owned()],
+        };
+        Seed {
+            threads: vec![
+                Thread {
+                    id: "thread-t1".to_owned(),
+                    messages: vec![message(
+                        "message-t1",
+                        "Lunch on Thursday?",
+                        "Sam Rivera <sam.rivera@example.com>",
+                        "Are you free for lunch on Thursday at one?",
+                        1_796_900_000_000,
+                    )],
+                    trashed: false,
+                },
+                Thread {
+                    id: "thread-t2".to_owned(),
+                    messages: vec![message(
+                        "message-t2",
+                        "Slides for the review",
+                        "Alex Moreno <alex.moreno@example.com>",
+                        "Could you send the slides before Friday?",
+                        1_796_903_600_000,
+                    )],
+                    trashed: false,
+                },
+                Thread {
+                    id: "thread-trashed".to_owned(),
+                    messages: vec![message(
+                        "message-trashed",
+                        "An old newsletter",
+                        "News <news@example.com>",
+                        "This week in invented news.",
+                        1_796_800_000_000,
+                    )],
+                    trashed: true,
+                },
+            ],
+            drafts: vec![Draft {
+                id: "draft-seed-1".to_owned(),
+                message_id: "message-draft-seed-1".to_owned(),
+                thread_id: "thread-draft-seed-1".to_owned(),
+                to: vec!["sam.rivera@example.com".to_owned()],
+                cc: Vec::new(),
+                subject: "Notes".to_owned(),
+                body: "An invented draft.".to_owned(),
+            }],
+            events: vec![
+                Event {
+                    id: "event-standup".to_owned(),
+                    summary: "Invented standup".to_owned(),
+                    start: "2026-12-11T09:00:00Z".to_owned(),
+                    end: "2026-12-11T09:15:00Z".to_owned(),
+                    status: "confirmed".to_owned(),
+                    html_link: Some("https://calendar.example/event-standup".to_owned()),
+                    organizer: Some("rig@example.org".to_owned()),
+                },
+                Event {
+                    id: "event-review".to_owned(),
+                    summary: "Invented review".to_owned(),
+                    start: "2026-12-11T15:00:00Z".to_owned(),
+                    end: "2026-12-11T16:00:00Z".to_owned(),
+                    status: "confirmed".to_owned(),
+                    html_link: None,
+                    organizer: None,
+                },
+            ],
+        }
+    }
+}
+
+/// The stand-in's answer for `tool`, one of [`TOOLS`], from [`Seed::sample`]: what
+/// `fake_shapes_match_live` holds to the committed shapes.
+pub fn answer(tool: &str) -> Value {
+    let mut seed = Seed::sample();
+    let args = match tool {
+        "search_threads" => json!({"query": "in:inbox", "view": "THREAD_VIEW_MINIMAL"}),
+        "create_draft" => json!({"to": ["sam.rivera@example.com"], "subject": "Re: Lunch",
+                                 "body": "Thursday works.", "threadId": "thread-t1"}),
+        "create_event" => json!({"summary": "Invented event",
+                                 "startTime": "2026-12-11T06:00:00Z",
+                                 "endTime": "2026-12-11T06:15:00Z"}),
+        _ => json!({}),
+    };
+    call(&mut seed, tool, &args, 1).unwrap_or_else(|e| panic!("no answer for {tool}: {e}"))
+}
+
+/// Answers one tool call from `seed`, changing it as Google would (R-3). `made` makes the ids of
+/// what the call creates unique for the run. An `Err` is the error result's text.
+pub(crate) fn call(
+    seed: &mut Seed,
+    tool: &str,
+    args: &Value,
+    made: usize,
+) -> Result<Value, String> {
+    let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
+    match tool {
+        "search_threads" => Ok(search(seed, args)),
+        "get_thread" => {
+            let id = text("threadId");
+            let thread = seed
+                .threads
+                .iter()
+                .find(|t| t.id == id)
+                .ok_or_else(|| format!("Thread {id} not found"))?;
+            Ok(json!({
+                "id": thread.id,
+                "messages": thread.messages.iter().map(full_message).collect::<Vec<_>>(),
+            }))
+        }
+        "list_drafts" => Ok(json!({
+            "drafts": seed.drafts.iter().map(listed_draft).collect::<Vec<_>>(),
+        })),
+        "get_draft" => {
+            let id = text("draftId");
+            seed.drafts
+                .iter()
+                .find(|d| d.id == id)
+                .map(listed_draft)
+                .ok_or_else(|| format!("Draft {id} not found"))
+        }
+        "create_draft" => {
+            let thread_id = args["threadId"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("thread-standin-{made}"));
+            let draft = Draft {
+                id: format!("draft-standin-{made}"),
+                message_id: format!("message-standin-{made}"),
+                thread_id,
+                to: addresses(&args["to"]),
+                cc: addresses(&args["cc"]),
+                subject: text("subject"),
+                body: text("body"),
+            };
+            let answer = created_draft(&draft);
+            seed.drafts.push(draft);
+            Ok(answer)
+        }
+        "list_events" => Ok(events(&seed.events)),
+        "get_event" => {
+            let id = text("eventId");
+            seed.events
+                .iter()
+                .find(|e| e.id == id)
+                .map(listed_event)
+                .ok_or_else(|| format!("Event {id} not found"))
+        }
+        "create_event" => {
+            let event = Event {
+                id: format!("event-standin-{made}"),
+                summary: text("summary"),
+                start: text("startTime"),
+                end: text("endTime"),
+                status: "confirmed".to_owned(),
+                html_link: Some("https://calendar.example/event".to_owned()),
+                organizer: Some("fixtures-test@example.org".to_owned()),
+            };
+            let answer = created_event(&event);
+            seed.events.push(event);
+            Ok(answer)
+        }
+        "get_message" | "list_labels" | "list_filters" | "list_calendars" | "search_events"
+        | "suggest_time" => Ok(json!({})),
+        other => Err(format!("The stand-in has no tool {other}")),
+    }
+}
+
+/// `search_threads` over the seed: `in:trash` finds the trashed threads, `in:inbox` the others
+/// with a message labelled `INBOX`, anything else every thread not trashed; newest first. The
+/// view `THREAD_VIEW_IDS_ONLY` sends only ids (issue #694), any other the minimal view.
+fn search(seed: &Seed, args: &Value) -> Value {
+    let query = args["query"].as_str().unwrap_or_default();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let mut found: Vec<&Thread> = seed
+        .threads
+        .iter()
+        .filter(|t| {
+            if words.contains(&"in:trash") {
+                t.trashed
+            } else if words.contains(&"in:inbox") {
+                !t.trashed
+                    && t.messages
+                        .iter()
+                        .any(|m| m.labels.iter().any(|l| l == "INBOX"))
+            } else {
+                !t.trashed
+            }
+        })
+        .collect();
+    let last = |t: &Thread| t.messages.last().and_then(|m| m.internal_date);
+    found.sort_by_key(|t| std::cmp::Reverse(last(t)));
+    if args["view"] == "THREAD_VIEW_IDS_ONLY" {
+        return json!({
+            "threads": found.iter().map(|t| json!({"id": t.id})).collect::<Vec<_>>(),
+            "resultCountEstimate": found.len(),
+        });
+    }
+    threads(&found)
+}
+
+/// Threads in the minimal view, as `search_threads` answers them.
+fn threads(found: &[&Thread]) -> Value {
+    let threads: Vec<Value> = found
+        .iter()
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "messages": t.messages.iter().map(minimal_message).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({ "threads": threads, "resultCountEstimate": found.len() })
+}
+
+fn minimal_message(m: &Message) -> Value {
+    let mut out = Map::new();
+    put(&mut out, "subject", &m.subject);
+    put(&mut out, "sender", &m.sender);
+    put(&mut out, "snippet", &m.snippet);
+    if let Some(at) = m.internal_date {
+        out.insert("internalDate".to_owned(), json!(at.to_string()));
+    }
+    if !m.labels.is_empty() {
+        out.insert("labelIds".to_owned(), json!(m.labels));
+    }
+    Value::Object(out)
+}
+
+/// A message as `get_thread` answers it, in the fields the preset's thread read names.
+fn full_message(m: &Message) -> Value {
+    let mut out = match minimal_message(m) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    put(&mut out, "id", &m.id);
+    put(&mut out, "plaintextBody", &m.body);
+    if !m.to.is_empty() {
+        out.insert("toRecipients".to_owned(), json!(m.to));
+    }
+    Value::Object(out)
+}
+
+fn put(out: &mut Map<String, Value>, key: &str, value: &Option<String>) {
+    if let Some(value) = value {
+        out.insert(key.to_owned(), json!(value));
+    }
+}
+
+/// `to` or `cc` as Google's tools take them: a list, or one string of addresses.
+fn addresses(value: &Value) -> Vec<String> {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect(),
+        Value::String(text) => text
+            .split(',')
+            .map(|a| a.trim().to_owned())
+            .filter(|a| !a.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn listed_draft(d: &Draft) -> Value {
+    json!({
+        "id": d.id,
+        "messageId": d.message_id,
+        "threadId": d.thread_id,
+        "subject": d.subject,
+        "toRecipients": d.to,
+    })
+}
+
+/// What `create_draft` answers for `d`.
+fn created_draft(d: &Draft) -> Value {
+    json!({
+        "id": d.id,
+        "messageId": d.message_id,
+        "threadId": d.thread_id,
+        "viewUrl": "https://mail.example/drafts/fake"
+    })
+}
+
+fn listed_event(e: &Event) -> Value {
+    let mut out = Map::new();
+    out.insert("id".to_owned(), json!(e.id));
+    out.insert("summary".to_owned(), json!(e.summary));
+    out.insert("start".to_owned(), json!({"dateTime": e.start}));
+    out.insert("end".to_owned(), json!({"dateTime": e.end}));
+    put(&mut out, "htmlLink", &e.html_link);
+    out.insert("status".to_owned(), json!(e.status));
+    if let Some(email) = &e.organizer {
+        out.insert(
+            "organizer".to_owned(),
+            json!({"email": email, "self": true}),
+        );
+    }
+    Value::Object(out)
+}
+
+/// `list_events`' answer for these events.
+fn events(events: &[Event]) -> Value {
+    json!({ "events": events.iter().map(listed_event).collect::<Vec<_>>() })
+}
+
+/// What `create_event` answers for `e`.
+fn created_event(e: &Event) -> Value {
+    let organizer = e
+        .organizer
+        .as_deref()
+        .unwrap_or("fixtures-test@example.org");
+    json!({
+        "created": "2026-12-10T20:00:00Z",
+        "creator": {"email": organizer, "self": true},
+        "end": {"dateTime": e.end, "timeZone": "UTC"},
+        "eventType": "default",
+        "htmlLink": e.html_link.as_deref().unwrap_or("https://calendar.example/event"),
+        "id": e.id,
+        "organizer": {"email": organizer, "self": true},
+        "start": {"dateTime": e.start, "timeZone": "UTC"},
+        "status": e.status,
+        "summary": e.summary,
+        "updated": "2026-12-10T20:00:00Z"
+    })
+}
+
+// The fixed answers the connector tests script, drawn by the same functions as the seed's.
+
+/// One inbox thread from an invented sender, and the thread of the draft `create_draft` makes.
+pub fn search_threads() -> Value {
+    let draft = Thread {
+        id: "thread-fake-2".to_owned(),
+        messages: vec![Message {
+            subject: Some("hyperme-test: connector check".to_owned()),
+            labels: vec!["DRAFT".to_owned()],
+            ..Message::default()
+        }],
+        trashed: false,
+    };
+    let inbox = Thread {
+        id: "thread-fake-1".to_owned(),
+        messages: vec![Message {
+            subject: Some("Invented subject".to_owned()),
+            sender: Some("Sam Rivera <sam.rivera@example.com>".to_owned()),
+            snippet: Some("Invented snippet".to_owned()),
+            internal_date: Some(1_796_900_000_000),
+            labels: vec!["INBOX".to_owned(), "UNREAD".to_owned()],
+            ..Message::default()
+        }],
+        trashed: false,
+    };
+    threads(&[&draft, &inbox])
+}
+
+/// One invented event, plus an event for each `(id, summary)` in `more`.
+pub fn list_events(more: &[(&str, &str)]) -> Value {
+    let mut all = vec![Event {
+        id: "event-fake-0".to_owned(),
+        summary: "Invented standup".to_owned(),
+        start: "2026-12-11T09:00:00Z".to_owned(),
+        end: "2026-12-11T09:15:00Z".to_owned(),
+        status: "confirmed".to_owned(),
+        html_link: Some("https://calendar.example/event-fake-0".to_owned()),
+        organizer: Some("fixtures-test@example.org".to_owned()),
+    }];
+    for (id, summary) in more {
+        all.push(Event {
+            id: (*id).to_owned(),
+            summary: (*summary).to_owned(),
+            start: "2026-12-11T06:00:00Z".to_owned(),
+            end: "2026-12-11T06:15:00Z".to_owned(),
+            status: "confirmed".to_owned(),
+            html_link: None,
+            organizer: None,
+        });
+    }
+    events(&all)
+}
+
+/// A draft `create_draft` made, with the id `id`.
+pub fn create_draft(id: &str) -> Value {
+    created_draft(&Draft {
+        id: id.to_owned(),
+        message_id: "message-fake-1".to_owned(),
+        thread_id: "thread-fake-2".to_owned(),
+        ..Draft::default()
+    })
+}
+
+/// An event `create_event` made, with the id `id`.
+pub fn create_event(id: &str, summary: &str) -> Value {
+    created_event(&Event {
+        id: id.to_owned(),
+        summary: summary.to_owned(),
+        start: "2026-12-11T06:00:00Z".to_owned(),
+        end: "2026-12-11T06:15:00Z".to_owned(),
+        status: "confirmed".to_owned(),
+        html_link: None,
+        organizer: None,
+    })
+}
