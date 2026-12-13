@@ -856,6 +856,10 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 | Idle CPU | near 0% | `scripts/measure-idle.sh`; nightly, `scripts/budget-nightly.sh`; a change against its base, `idle-check.yml` and `scripts/idle-compare.sh` |
 | Key-down, release to text, card, first word, replaced | spec 671 section 7.4, agreed from the owner's 30 days on 10 December 2026 ([BUDGETS.md](../BUDGETS.md)) | `hyperme-quality budgets` ([BUDGETS.md](../BUDGETS.md)) |
 | The budget report itself | under 10 s on 10,000 traces | `budgets::a_large_store_is_read_in_time` |
+
+An idle reading that could not be taken is never 0: `idle-compare.sh`, `rig-live.sh` and the
+nightly all count it as not measured, including a processor-time reading that falls during the
+window ([#987](https://github.com/AndresHG/hyperme/issues/987)).
 | One run of the checks | no target set yet. Before 8 December 2026: median 9.6 min, 90th percentile 19.3 min. After, slowest job with a warm cache: 6.9 min (was 15.3); a documentation-only pull request: about 40 s (was 14 to 46 min) | GitHub, [results](../results/2026-12-08-build-and-check-speed.md) |
 
 ## Links
