@@ -91,6 +91,9 @@ struct State {
     rotate: bool,
     /// The stand-in's record, when this server plays Google's end points for it (R-5, R-9).
     record: Option<Record>,
+    /// Refresh tokens that always refresh to the same access token: a rig account signed in
+    /// before the run, whose access token the stand-in knows (spec 975, R-13).
+    fixed: HashMap<String, String>,
 }
 
 /// What the redirect carries as `iss` (RFC 9207).
@@ -127,8 +130,15 @@ impl FakeOAuth {
     /// Serves on a random loopback port; with `record`, every request goes into that record by
     /// its method and path, never its query or body (no code, no token).
     pub(crate) async fn start_with(record: Option<Record>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        Self::try_start_with(record)
+            .await
+            .expect("a loopback port for the fake OAuth server")
+    }
+
+    /// As [`FakeOAuth::start_with`], with a port that cannot be bound as an error.
+    pub(crate) async fn try_start_with(record: Option<Record>) -> std::io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
         let state = Arc::new(Mutex::new(State {
             access_ttl: 3600,
             record,
@@ -146,7 +156,7 @@ impl FakeOAuth {
                 tokio::spawn(async move { serve(stream, shared, base).await });
             }
         });
-        FakeOAuth { base, state }
+        Ok(FakeOAuth { base, state })
     }
 
     pub fn auth_url(&self) -> String {
@@ -207,6 +217,16 @@ impl FakeOAuth {
             .iter()
             .filter(|r| r.get("grant_type").map(String::as_str) == Some("refresh_token"))
             .count()
+    }
+
+    /// From now on `refresh` refreshes, every time, to `access` (spec 975, R-13): an account a
+    /// rig scenario starts signed in.
+    pub fn fix_refresh(&self, refresh: &str, access: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .fixed
+            .insert(refresh.to_owned(), access.to_owned());
     }
 
     pub fn revoked(&self) -> Vec<String> {
@@ -476,7 +496,14 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                     }
                     Some("refresh_token") => {
                         let token = form.get("refresh_token").map_or("", |t| t);
-                        if s.refresh_tokens.contains(token) {
+                        if let Some(access) = s.fixed.get(token) {
+                            let body = serde_json::json!({
+                                "access_token": access,
+                                "expires_in": s.access_ttl,
+                                "token_type": "Bearer",
+                            });
+                            reply("200 OK", "", &body.to_string())
+                        } else if s.refresh_tokens.contains(token) {
                             s.next += 1;
                             let access = s.token("access", s.next);
                             s.issued_access.push(access.clone());

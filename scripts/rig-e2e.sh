@@ -8,7 +8,8 @@
 # The build is `cargo build -p hyperme-app --features rig,custom-protocol` with
 # TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)". It starts with a scenario (rig.rs): its
 # own folders, speech and cleanup on loopback stand-ins, the Keychain in memory, one scripted key
-# press; the driver is registered only under that scenario. Writes <work folder>/e2e.tap for
+# press, and the stand-in Google connector with one account signed in (spec 975); the driver is
+# registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
 # scripts/rig-ledger.sh (`# e2e`, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
 # listed in scripts/rig-e2e-lib.sh did not report exactly once. The tests themselves are in that
@@ -52,9 +53,10 @@ baseline=0
 . "$root/scripts/rig-e2e-lib.sh"
 echo "# e2e" > "$tap"
 
-trap stop EXIT
+trap 'stop; capture_stop' EXIT
 finish() {
   stop
+  capture_stop
   tally
   say "# exit $failures"
   if [ "$failures" -ne 0 ]; then
@@ -78,7 +80,15 @@ text = "$cleaned"
 [[keys]]
 at_ms = 20000
 hold_ms = 1600
+[google]
+seed = "$root/rig/google/two-threads.toml"
+[[google.accounts]]
+label = "rig"
+features = ["gmail", "gmail.drafts", "calendar"]
 SCENARIO
+
+# AC-32 (spec 975): every packet of the run, from before the app starts.
+capture_start
 
 HYPERME_RIG="$work/scenario.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app.out" 2>&1 &
 pid=$!

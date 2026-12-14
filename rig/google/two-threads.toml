@@ -1,0 +1,62 @@
+# Spec 975 (R-3, R-19): the stand-in Google connector's seed for the end-to-end run, invented.
+# T-1 and T-2 of the 0.3.1 steps wait in the inbox; one thread is in the trash; one draft and two
+# events. Only example.com and example.org addresses. Times are milliseconds since 1970.
+
+[[threads]]
+id = "thread-t1"
+[[threads.messages]]
+id = "message-t1"
+subject = "Lunch on Thursday?"
+sender = "Sam Rivera <sam.rivera@example.com>"
+to = ["rig@example.org"]
+snippet = "Are you free for lunch on Thursday at one?"
+body = "Hi, are you free for lunch on Thursday at one? Sam"
+internal_date = 1796900000000
+labels = ["INBOX", "UNREAD"]
+
+[[threads]]
+id = "thread-t2"
+[[threads.messages]]
+id = "message-t2"
+subject = "Slides for the review"
+sender = "Alex Moreno <alex.moreno@example.com>"
+to = ["rig@example.org"]
+snippet = "Could you send the slides before Friday?"
+body = "Could you send the slides for the review before Friday? Alex"
+internal_date = 1796903600000
+labels = ["INBOX"]
+
+[[threads]]
+id = "thread-trashed"
+trashed = true
+[[threads.messages]]
+id = "message-trashed"
+subject = "An old notice"
+sender = "Notices <notices@example.com>"
+to = ["rig@example.org"]
+snippet = "This one is in the trash."
+body = "This one is in the trash."
+internal_date = 1796800000000
+labels = ["TRASH"]
+
+[[drafts]]
+id = "draft-seed-1"
+message_id = "message-draft-seed-1"
+thread_id = "thread-t2"
+to = ["alex.moreno@example.com"]
+subject = "Re: Slides for the review"
+body = "Working on them."
+
+[[events]]
+id = "event-standup"
+summary = "Stand-up"
+start = "2026-12-11T09:30:00Z"
+end = "2026-12-11T09:45:00Z"
+status = "confirmed"
+
+[[events]]
+id = "event-review"
+summary = "Review"
+start = "2026-12-11T15:00:00Z"
+end = "2026-12-11T16:00:00Z"
+status = "confirmed"

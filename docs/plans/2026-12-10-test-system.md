@@ -368,9 +368,28 @@ merge. `idle-compare.sh` runs dev-app builds on his Mac and is not one of AC-27'
 | 4 | On a runner, three runs of the same rig build give a spread that is written down; if the spread is under 0.1% CPU, a runner job compares each pull request that touches `app/src-tauri/src` or `crates/hyperme-platform` with `master`; if not, the runner check is cut and the candidate check (AC-5) carries it alone | the results file of the three runs; the job, or a line in this plan saying it was cut |
 | 5 | Each release candidate is compared on his Mac, when he is away and before it reaches him, with a baseline that is a dev-app bundle (`bundle-macos.sh --dev`): the previous release's commit rebuilt with T-1's fixes applied, or, until a release contains T-1, `master` at T-1's merge. A published build never runs on his Mac | `version-gate.sh release` reads the result for that commit (R-5) |
 
+**Amended on 13 December 2026, to what exists** (the verifier on PR 948 answered NOT VERIFIED
+against the criteria as written above, with no fault in the code; #973):
+
+- **AC-1 is closed without naming the change.** The bisect never named the change behind #839.
+  It is closed by the measurement on issue 955 instead: 0.025% CPU and 24 MB at idle, inside the
+  budgets of `CLAUDE.md` (near 0% CPU, under 100 MB). No bisect is owed.
+- **AC-4 runs on a label or by hand, not on every pull request.** `idle-check.yml` compares a
+  pull request with its base when the label `idle-check` is put on it, and a candidate with the
+  previous release when started by hand before a release (`docs/RELEASING.md`). It does not run on
+  each change to `app/src-tauri/src` or `crates/hyperme-platform`. Cost: about 50 minutes of one
+  of the five shared Mac runners per comparison (two release builds, then rounds of 180 s).
+- **AC-5 is met on a hosted runner** as well as on his Mac. R-5 takes the hand-started
+  `idle-check.yml` run of the candidate against the previous release as `idle-compare` evidence,
+  checked by `candidate-record.sh check-idle` (#958, #973).
+- **The verifier's two small findings are tested.** `--seconds 0` is refused. A round whose CPU
+  time `ps` cannot read is "not measured", never 0.00 s: `hm_cpu_seconds` in
+  `scripts/sample-lib.sh` now prints nothing when `ps` read nothing
+  (`scripts/test-idle-compare.sh`).
+
 **Needs a person:** none; his Mac's time while he is away. **Cost:** about 40 minutes of his Mac
-per comparison; runner minutes about 35 per run if AC-4 keeps it. **Depends on:** T-1 (dev-app
-logs apart).
+per comparison; about 50 minutes of a shared Mac runner per comparison started by label or by
+hand (AC-4, amended). **Depends on:** T-1 (dev-app logs apart).
 
 ### T-10: The release rehearsal, M
 
@@ -429,7 +448,11 @@ pass it anyway. `--in-diff <file>` mutates only lines a diff changed
 (its rows rewritten to exact test names), a new workflow `mutants.yml` (started by hand with a
 pull request number), one paragraph in `.claude/agents/verifier.md`. The gate calls
 `rig-ledger.sh` for every report and `budget-nightly.sh --check` for the nightly on his Mac; it
-parses no test report itself.
+parses no test report itself. (Amended by #973, 13 December 2026, after the audit of PR 972: R-3
+reads the hosted nights only, since the budget nightly is not installed on his Mac (#936); a step
+a machine could run is `[not automated: #n]` and keeps R-1 red; the owner's exceptions are lines
+of the candidate record; R-5 reads the runner's idle check; R-6 checks evidence by kind; and
+`release-macos.sh --publish` runs the gate.)
 
 | AC | Criterion | Check |
 | --- | --- | --- |

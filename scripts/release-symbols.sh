@@ -45,6 +45,11 @@ rig="$rig"'|(7hyperme|B[0-9A-Za-z]*_)3rig[0-9]|hyperme\.\.rig\.\.|13KeychainStor
 # The end-to-end driver (slice 7): the crates tauri_plugin_wdio and tauri_plugin_wdio_webdriver,
 # `17tauri_plugin_wdio` or `29tauri_plugin_wdio_webdriver` mangled, or by name in a generic type.
 rig="$rig"'|tauri_plugin_wdio'
+# The stand-in Google connector (spec 975, AC-17): the crate hyperme_standin, and rmcp's server
+# half it uses (`handler::server`, `service::server`, `transport::streamable_http_server`). A
+# release has rmcp as a client only.
+rig="$rig"'|hyperme_standin|4rmcp(7handler|7service)6server|4rmcp9transport22streamable_http_server'
+rig="$rig"'|rmcp\.\.(handler|service)\.\.server\.\.|rmcp\.\.transport\.\.streamable_http_server'
 found=$(grep -Ec "$rig" "$symbols" || true)
 if [ "$found" -ne 0 ]; then
   echo "The release binary holds $found symbols of the replay microphone or the rig, for example:" >&2

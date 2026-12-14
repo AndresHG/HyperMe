@@ -349,7 +349,7 @@ for f in hyperme.sqlite3-wal hyperme.sqlite3-shm history/history.sqlite3-wal his
   if [ -e "$DATA/$f" ]; then not_ok "AC-10 a check on a closed WAL store makes no $f"; else ok "AC-10 a check on a closed WAL store makes no $f"; fi
 done
 sh "$ho" shot --run "$R" M-2 > /dev/null
-sh "$ho" record --run "$R" M-2 passed > /dev/null
+sh "$ho" record --run "$R" M-2 passed --unattended > /dev/null
 lacks "AC-12 the state file holds no query text" "$R/state.txt" "oat milk"
 
 # M-3: mail not synced since the copy started: not run, then synced: two waiting.
@@ -374,6 +374,7 @@ sh "$ho" record --run "$R" M-5 passed > /dev/null
 
 # K-1 an m step, with its evidence file.
 echo "numbers" > "$W/k1.txt"
+code "#973 --unattended is for a [mac] step only (an [m] step is always a script)" 2 sh "$ho" record --run "$R" K-1 passed --evidence "$W/k1.txt" --unattended
 code "AC-2 an m step records its evidence file" 0 sh "$ho" record --run "$R" K-1 passed --evidence "$W/k1.txt"
 
 # ------------------------------------------------------------------ AC-2, AC-3, AC-7: report
@@ -389,6 +390,8 @@ verdict "AC-10 a failed precondition is not run, not failed" M-4 "not run (preco
 verdict "AC-4 a keys step in a run without the keys is not run" M-5 "not run"
 verdict "AC-2 an m step with evidence passes" K-1 "passed"
 has "AC-7 the table names the commit" "$TABLE" "1111111"
+has "#973 a [mac] step recorded without --unattended reads the owner present" "$TABLE" "| M-1 | mac | passed | the dev app on his Mac, the owner present (full-screen control) |"
+has "#973 a [mac] step recorded --unattended reads unattended" "$TABLE" "| M-2 | mac | passed | the dev app on his Mac, unattended (background control) |"
 has "AC-7 the table names the shot inside the run folder" "$TABLE" "run folder shots/M-1-1.png"
 lacks "AC-7 the table holds no run folder path" "$TABLE" "$R"
 lacks "AC-7 the table holds no step's words" "$TABLE" "oat milk"
@@ -571,6 +574,7 @@ cat > "$S5" <<'EOF'
 | # | Item | Who |
 | --- | --- | --- |
 | S-1 | setup | [person: P4] |
+| N-1 | a dropdown | [not automated: #974] |
 | R-1 | a job | [run: job build step] |
 | M-1 | menu | [mac: M-1] |
 | M-2 | count | [mac: M-2] |
@@ -588,6 +592,15 @@ expect: one old to-do
 check: before | tasks | SELECT COUNT(*) FROM task | >= 1
 check: after | tasks | SELECT COUNT(*) FROM task WHERE title = 'an old to-do' | = 1
 EOF
+# #973 AC-1: a step a machine could run but the tools cannot yet is its own tag, with its issue.
+code "#973 AC-1 plan accepts a not-automated step with its issue" 0 sh "$ho" plan "$S5"
+has "#973 AC-1 plan prints the step as not automated with its issue" "$W/out" "not-automated #974"
+has "#973 AC-1 plan counts not-automated steps apart" "$W/out" "1 not-automated"
+sed 's/\[not automated: #974\]/[not automated: soon]/' "$S5" > "$W/na-noissue.md"
+code "#973 AC-1 a not-automated step with no issue number is refused" 2 sh "$ho" plan "$W/na-noissue.md"
+has "#973 AC-1 the refusal asks for an issue" "$W/out" "an issue number"
+sed 's/\[not automated: #974\]/[not automated: #]/' "$S5" > "$W/na-empty.md"
+code "#973 AC-1 a not-automated step with an empty issue is refused" 2 sh "$ho" plan "$W/na-empty.md"
 R5="$W/run5"
 report5() {
   code "$1" "$2" env LEDGER_SAYS=passed sh "$ho" report --run "$R5" --commit "$C" --out "$TABLE" --candidates "$W/cand" --no-github
@@ -597,7 +610,10 @@ sh "$ho" shot --run "$R5" M-1 > /dev/null
 sh "$ho" record --run "$R5" M-1 failed > /dev/null
 sh "$ho" record --run "$R5" M-2 not-run --reason not-reached > /dev/null
 sh "$ho" record --run "$R5" K-1 passed > /dev/null
+code "#973 AC-1 record refuses a not-automated step" 2 sh "$ho" record --run "$R5" N-1 passed
 report5 "AC-2 a pass with red steps" 1
+verdict "#973 AC-1 the table writes a not-automated step with its issue" N-1 "not automated #974"
+
 verdict "AC-2 a failed record reads failed" M-1 "failed"
 verdict "AC-2 a not-run record reads its reason" M-2 "not run (not-reached)"
 verdict "AC-2 an m step with no evidence file is not run" K-1 "not run (no evidence)"

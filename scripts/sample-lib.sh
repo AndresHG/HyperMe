@@ -13,7 +13,8 @@
 #   hm_footprint_exact_kib PID  the same, from footprint's bytes (scripts/rig-live.sh's soak, whose
 #                               limit is 5 MB)
 #   hm_footprint_parse          reads footprint's output on stdin, prints KiB
-#   hm_cpu_seconds PID...       the processor time the processes have used so far, in seconds
+#   hm_cpu_seconds PID...       the processor time the processes have used so far, in seconds;
+#                               nothing when ps read none of them (a failed reading is never 0)
 #   hm_idle_wakeups PID         the idle wake-ups of one process since it started
 #   hm_responsible_pids PID     the WebKit helpers macOS holds responsible with PID, one per line
 #                               (an app's web view runs in XPC helpers launchd starts, so they are
@@ -46,7 +47,7 @@ hm_cpu_seconds() {
       n = split(t, f, ":"); s = 0
       for (i = 1; i <= n; i++) s = s * 60 + f[i]
       total += s + d * 86400 }
-    END { printf "%.2f", total + 0 }'
+    END { if (NR) printf "%.2f", total + 0 }'
 }
 
 hm_helpers_of() {

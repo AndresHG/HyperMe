@@ -49,8 +49,8 @@ else
   fail "a wait that never succeeds fails, one that does succeeds"
 fi
 
-for t in a_dictation_reaches_history home_opens_once a_setting_reaches_the_config \
-  a_typed_question_reaches_chat restart_quits_a_test_copy; do
+# shellcheck disable=SC2154 # tests and failures are set by the sourced library
+for t in $(setup list > /dev/null && echo "$tests"); do
   out=$(
     setup "$t" > /dev/null
     "$t" > /dev/null 2>&1
@@ -151,10 +151,103 @@ ok home_opens_once"
 one_not_ok=${every/ok a_setting_reaches_the_config/not ok a_setting_reaches_the_config}
 missing=$(echo "$every" | grep -v '^ok restart_quits_a_test_copy$')
 got="$(tally_of "") $(tally_of "$every") $(tally_of "$twice") $(tally_of "$one_not_ok") $(tally_of "$missing")"
-if [ "$got" = "5 0 1 0 1" ]; then
+count=$(echo "$every" | grep -c .)
+if [ "$got" = "$count 0 1 0 1" ]; then
   pass "a run is red unless each listed test reported exactly once, and red with none"
 else
-  fail "a run is red unless each listed test reported exactly once, and red with none (none, all, one twice, one not ok, one missing: $got, not 5 0 1 0 1)"
+  fail "a run is red unless each listed test reported exactly once, and red with none (none, all, one twice, one not ok, one missing: $got, not $count 0 1 0 1)"
 fi
 
+# Spec 975, AC-32: the end-of-run check on the stand-in's record, the Keychain count and the
+# capture. Each case is a record and a capture; only the last is green.
+calls='{"rpc":"tools/call","tool":"list_events","forbidden":false}'
+forbidden='{"rpc":"tools/call","tool":"send_message","forbidden":true}'
+curl_out='12:00:00.000000 (en0, proc curl:4001, svc BE, out) IP 10.0.0.2.50000 > 140.82.121.4.443'
+app_lo='12:00:01.000000 (lo0, proc hyperme:4242, svc BE, out) IP 127.0.0.1.50001 > 127.0.0.1.50002'
+app_out='12:00:02.000000 (en0, proc hyperme:4242, svc BE, out) IP 10.0.0.2.50003 > 142.250.0.1.443'
+helper_out='12:00:03.000000 (en0, proc com.apple.WebKit.Networking:4300, eproc hyperme:4242, svc BE, out) IP 10.0.0.2.50004 > 142.250.0.1.443'
+nothing_forbidden() { # record, packets, keychain calls -> the test's line
+  (
+    setup forbidden > /dev/null
+    pid=4242
+    printf '%s\n' "$1" | grep . > "$work/data/google-calls.jsonl"
+    printf '%s\n' "$2" | grep . > "$work/packets.txt"
+    capture_pid=1
+    capture_stop() { capture_pid=""; }
+    keychain=$3
+    curl() { echo "$keychain"; }
+    the_google_stand_in_saw_nothing_forbidden > /dev/null 2>&1
+    grep -E '^(not )?ok the_google_stand_in_saw_nothing_forbidden$' "$tap" | cut -c1-2
+  )
+}
+got="$(nothing_forbidden "" "$curl_out" 0)"
+got="$got $(nothing_forbidden "$calls
+$forbidden" "$curl_out" 0)"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 1)"
+got="$got $(nothing_forbidden "$calls" "" 0)"
+got="$got $(nothing_forbidden "$calls" "$app_lo" 0)"
+got="$got $(nothing_forbidden "$calls" "$curl_out
+$app_out" 0)"
+got="$got $(nothing_forbidden "$calls" "$curl_out
+$helper_out" 0)"
+got="$got $(nothing_forbidden "$calls" "$curl_out
+$app_lo" 0)"
+other_out='12:00:04.000000 (en0, proc AssetCacheLocato:3815, svc BE, in) IP 17.0.0.1.443 > 10.0.0.2.50005'
+# A large capture, under rig-e2e.sh's pipefail: the curl line first, many after it.
+big="$curl_out
+$(for _ in $(seq 1 20000); do echo "$other_out"; done)"
+got="$got $(set -o pipefail; nothing_forbidden "$calls" "$big" 0)"
+if [ "$got" = "no no no no no no no ok ok" ]; then
+  pass "the Google run is red on an empty record, a forbidden call, a Keychain call, a capture that saw nothing beyond loopback, or a packet of the app or its helper beyond it"
+else
+  fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean, clean and large under pipefail: $got, not no no no no no no no ok ok)"
+fi
+
+# Spec 975, AC-18 to AC-22: a switch test is ok only when its line shows with the tool switched
+# and goes with it back on Read, and its own check passes.
+switch_with() { # line shown (yes/no), line gone after (yes/no), check's output -> the line
+  (
+    setup "switch-$1-$2" > /dev/null
+    shown=$1 goes=$2 said=$3 unread=${4:-no}
+    open_account() { true; }
+    set_tool() { echo "$2" > "$work/access"; }
+    page_has() {
+      case "$2" in
+        "Set it to Read under Tools.") [ "$(cat "$work/access")" != read ] ;;
+        *) if [ "$(cat "$work/access")" = read ]; then [ "$goes" = no ]; else [ "$shown" = yes ]; fi ;;
+      esac
+    }
+    tool_select() { [ "$unread" != yes ]; }
+    a_check() { printf '%s' "$said"; }
+    gone_home() { :; }
+    switched mail_tool_off_shows_its_line search_threads off "Mail is not updating: search_threads is Off." a_check > /dev/null 2>&1
+    grep -E '^(not )?ok mail_tool_off_shows_its_line$' "$tap" | cut -c1-2
+  )
+}
+got="$(switch_with yes yes "") $(switch_with no yes "") $(switch_with yes no "") $(switch_with yes yes "no list_events call") $(switch_with yes yes "" yes)"
+if [ "$got" = "ok no no no no" ]; then
+  pass "a switch test needs its line shown, then gone on a page it can read, and its own check"
+else
+  fail "a switch test needs its line shown, then gone on a page it can read, and its own check (all, not shown, not gone, check failed, page unread: $got, not ok no no no no)"
+fi
+
+
+# Spec 975, AC-18 and AC-22: a Review that failed (a server id that is none) is red, even when the
+# other Review's call is in the record (the first hosted run passed M-2 on that).
+reviewed_with() { # first answer, second answer -> what reviewed printed, empty when it passed
+  (
+    setup "reviewed-$3" > /dev/null
+    one=$1 two=$2
+    printf '%s\n' '{"rpc":"tools/call","tool":"list_events"}' > "$work/data/google-calls.jsonl"
+    record_count() { echo 0; }
+    review() { if [ "$1" = gmail ]; then echo "$one"; else echo "$two"; fi; }
+    reviewed gmail calendar search_threads list_events
+  )
+}
+if [ -z "$(reviewed_with '{"ok":"not checked"}' '{"ok":"checked"}' a)" ] \
+  && [ -n "$(reviewed_with '{"err":"no server mail"}' '{"ok":"checked"}' b)" ]; then
+  pass "a failed Review is red, though the other Review's call is in the record"
+else
+  fail "a failed Review is red, though the other Review's call is in the record"
+fi
 exit "$total_failures"

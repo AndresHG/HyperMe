@@ -42,6 +42,7 @@ rehearse() {
     fake_release "$r" --unsigned --skip-checks --rehearse "$@"
 }
 dist() { echo "$r/dist/v0.9.1"; }
+CAND=89abcdef0123456789abcdef0123456789abcdef  # the rehearsed candidate a publish names (#973 AC-9)
 FILES="HyperMe_0.9.1_${ARCH_UNDER_TEST:=$(uname -m | sed 's/arm64/aarch64/')}.dmg HyperMe_0.9.1_${ARCH_UNDER_TEST}.app.tar.gz HyperMe_0.9.1_${ARCH_UNDER_TEST}.app.tar.gz.sig latest.json SHA256SUMS"
 
 # A rehearsal makes every file a release uploads, and uploads nothing: gh is never called.
@@ -86,7 +87,7 @@ rehearsed=$r
 fresh
 mkdir -p "$r/home/.tauri"
 echo "a stand-in real key" > "$r/home/.tauri/hyperme-updater.key"
-if ! FAKE_HOME="$r/home" fake_release "$r" --unsigned --skip-checks --publish; then
+if ! FAKE_HOME="$r/home" fake_release "$r" --unsigned --skip-checks --publish --candidate "$CAND"; then
   bad "the publish run of the same script" "$(tail -3 "$r/out.txt")"
 else
   # The notes span lines: the upload's files are on its last line.
@@ -105,6 +106,54 @@ print(json.dumps(m, sort_keys=True))' "$1"; }
   fi
 fi
 
+# ------------------------------------------------- #973 AC-9: --publish runs the version gate
+
+# A publish runs the gate on the candidate before anything is built, and stops on any exit but 0.
+gate_called() { grep -q '^version-gate ' "$r/calls.log"; }
+fresh
+mkdir -p "$r/home/.tauri"
+echo "a stand-in real key" > "$r/home/.tauri/hyperme-updater.key"
+if ! FAKE_HOME="$r/home" fake_release "$r" --unsigned --skip-checks --publish --candidate "$CAND"; then
+  bad "#973 AC-9 a publish with a green gate goes on" "$(tail -3 "$r/out.txt")"
+elif ! grep -qx "version-gate --version 0.9.1 --steps docs/results/0-9-1-hands-on-steps.md --commit $CAND --release-head HEAD" "$r/calls.log"; then
+  bad "#973 AC-9 the gate is asked about the candidate, the version's steps and the released commit" "$(grep '^version-gate' "$r/calls.log" || echo "never called")"
+elif [ "$(grep -n '^version-gate ' "$r/calls.log" | cut -d: -f1)" -gt "$(grep -n '^bundle-macos ' "$r/calls.log" | cut -d: -f1)" ]; then
+  bad "#973 AC-9 the gate runs before the build" "it ran after bundle-macos"
+else
+  ok "#973 AC-9 --publish asks the gate about the candidate and the released commit before it builds"
+fi
+for gate_exit in 1 2; do
+  fresh
+  echo "$gate_exit" > "$r/gate.txt"
+  mkdir -p "$r/home/.tauri"
+  echo "a stand-in real key" > "$r/home/.tauri/hyperme-updater.key"
+  if FAKE_HOME="$r/home" fake_release "$r" --unsigned --skip-checks --publish --candidate "$CAND"; then
+    bad "#973 AC-9 a gate exit $gate_exit stops the publish" "it went on"
+  elif grep -qE '^(bundle-macos|gh )' "$r/calls.log"; then
+    bad "#973 AC-9 a gate exit $gate_exit stops the publish before anything is built or uploaded" "$(grep -E '^(bundle-macos|gh )' "$r/calls.log")"
+  elif ! grep -qi 'version gate' "$r/out.txt"; then
+    bad "#973 AC-9 a gate exit $gate_exit says the version gate refused" "$(tail -2 "$r/out.txt")"
+  else
+    ok "#973 AC-9 a gate exit $gate_exit stops --publish before anything is built or uploaded"
+  fi
+done
+# A rehearsal, a trial build and the checks alone never need the gate.
+fresh
+echo 1 > "$r/gate.txt"
+if ! rehearse || gate_called; then bad "#973 AC-9 --rehearse never runs the gate" "$(grep '^version-gate' "$r/calls.log" || tail -2 "$r/out.txt")"
+else ok "#973 AC-9 --rehearse never runs the gate"; fi
+fresh
+echo 1 > "$r/gate.txt"
+mkdir -p "$r/home/.tauri"
+echo "a stand-in real key" > "$r/home/.tauri/hyperme-updater.key"
+if ! fake_release "$r" --unsigned --skip-checks || gate_called; then bad "#973 AC-9 a trial build never runs the gate" "$(grep '^version-gate' "$r/calls.log" || tail -2 "$r/out.txt")"
+else ok "#973 AC-9 a trial build (no --publish) never runs the gate"; fi
+fresh
+echo 1 > "$r/gate.txt"
+printf '#!/bin/sh\necho "ci-quarantine $*" >> "$FAKE_ROOT/calls.log"\n' > "$r/scripts/ci-quarantine.sh"
+if ! fake_release "$r" --checks-only || gate_called; then bad "#973 AC-9 --checks-only never runs the gate" "$(grep '^version-gate' "$r/calls.log" || tail -2 "$r/out.txt")"
+else ok "#973 AC-9 --checks-only never runs the gate"; fi
+
 # Refusals, each before anything is built: the case, the arguments and environment, the reason.
 refused() { # name, expected words, command...
   _name=$1 _words=$2
@@ -120,6 +169,15 @@ refused() { # name, expected words, command...
     ok "$_name"
   fi
 }
+refused "#973 AC-9 --publish refuses without --candidate, the rehearsed commit" "needs --candidate" \
+  eval 'fake_release "$r" --unsigned --skip-checks --publish'
+refused "#973 AC-9 --candidate takes a full commit" "full commit" \
+  eval 'fake_release "$r" --unsigned --skip-checks --publish --candidate abc123'
+refused "#973 AC-9 --candidate is only for --publish" "only with --publish" \
+  eval 'fake_release "$r" --unsigned --skip-checks --candidate "$CAND"'
+refused "#973 AC-10 --publish refuses an untracked record under docs/results/ (the gate would read what the release lacks)" \
+  "commit the records" \
+  eval 'echo "?? docs/results/2026-12-13-provider-check.md" > "$r/untracked.txt" && fake_release "$r" --unsigned --skip-checks --publish --candidate "$CAND"'
 refused "rehearse refuses --publish (it can never upload)" "never uploads" \
   eval 'HYPERME_UPDATER_KEY="$r/rehearsal.key" HYPERME_UPDATER_KEY_PASSWORD=x fake_release "$r" --unsigned --skip-checks --rehearse --publish'
 refused "rehearse refuses without --unsigned (Developer ID needs the real notary account)" "is of an --unsigned release only" \

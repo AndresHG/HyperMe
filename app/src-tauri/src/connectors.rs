@@ -26,7 +26,7 @@ const KEYCHAIN_SERVICE: &str = "ai.hyperme.connector";
 /// service in one shared item, rewritten whole on each change (`hyperme-platform` keychain.rs),
 /// so a test copy on the installed app's service could overwrite a refresh token the installed
 /// app just rotated, and leave its own tokens in the owner's item (security review of PR 517).
-const TEST_COPY_KEYCHAIN_SERVICE: &str = "ai.hyperme.connector.dev";
+pub(crate) const TEST_COPY_KEYCHAIN_SERVICE: &str = "ai.hyperme.connector.dev";
 
 /// The connector keychain service for a copy that is, or is not, a test copy.
 pub fn keychain_service_for(test_copy: bool) -> &'static str {
@@ -53,13 +53,27 @@ fn presets_dir(app: &AppHandle) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// The one function that builds the app's connector registry (spec 975, R-12, AC-15a): the
+/// presets, the config's custom servers and tool switches. Under a rig scenario with `[google]`
+/// the Google preset's five addresses are moved to the scenario's stand-in, and nothing else.
+pub(crate) fn app_registry(
+    presets_dir: Option<&std::path::Path>,
+    connectors: &Connectors,
+) -> Result<Registry, String> {
+    #[cfg_attr(not(feature = "rig"), allow(unused_mut))]
+    let mut registry = cs::registry(presets_dir, connectors).map_err(|e| e.to_string())?;
+    #[cfg(feature = "rig")]
+    crate::rig::google::rehome_for_scenario(&mut registry)?;
+    Ok(registry)
+}
+
 /// The registry every Settings path reads: the presets, the config's custom servers and tool
 /// switches.
 fn settings_registry(
     presets_dir: Option<&std::path::Path>,
     config: &Config,
 ) -> Result<Registry, String> {
-    cs::registry(presets_dir, &config.connectors).map_err(|e| e.to_string())
+    app_registry(presets_dir, &config.connectors)
 }
 
 /// One account's or custom server's page.
@@ -459,7 +473,7 @@ pub fn connectors_view(app: AppHandle) -> View {
         pages: Vec::new(),
         sheets: Vec::new(),
         privacy: setup_core::privacy(
-            &cs::registry(None, &Connectors::default()).expect("built-in presets load"),
+            &app_registry(None, &Connectors::default()).expect("built-in presets load"),
             &Connectors::default(),
         ),
         error: Some(error),
@@ -468,7 +482,7 @@ pub fn connectors_view(app: AppHandle) -> View {
         Ok(loaded) => loaded,
         Err(error) => return empty(error),
     };
-    match cs::registry(presets_dir(&app).as_deref(), &config.connectors) {
+    match app_registry(presets_dir(&app).as_deref(), &config.connectors) {
         Ok(registry) => match account_data(&app) {
             Ok(data) => build_view(
                 &config.connectors,
@@ -483,7 +497,7 @@ pub fn connectors_view(app: AppHandle) -> View {
             ),
             Err(error) => empty(error),
         },
-        Err(error) => empty(error.to_string()),
+        Err(error) => empty(error),
     }
 }
 

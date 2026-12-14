@@ -1,0 +1,298 @@
+//! Spec 975, slice 3: the rig's `[google]` (AC-12, AC-13, AC-15, AC-15a). Mac Rust.
+
+use std::path::{Path, PathBuf};
+
+use hyperme_core::connector_settings as cs;
+use hyperme_core::registry::{Auth, Transport};
+use hyperme_core::secrets::SecretStore;
+use hyperme_platform::keychain::KeychainStore;
+use hyperme_standin::StandIn;
+
+use super::*;
+use crate::rig::{Cleanup, Microphone, Scenario, Speech, config_text, prepare};
+
+const READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+const COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
+
+fn seed_file() -> PathBuf {
+    std::fs::canonicalize(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rig/google/two-threads.toml"),
+    )
+    .unwrap()
+}
+
+fn google(seed: PathBuf) -> Google {
+    Google {
+        seed,
+        accounts: vec![
+            GoogleAccount {
+                label: "rig".to_owned(),
+                features: vec!["gmail".into(), "gmail.drafts".into(), "calendar".into()],
+                signed_in: true,
+            },
+            GoogleAccount {
+                label: "later".to_owned(),
+                features: vec!["gmail".into()],
+                signed_in: false,
+            },
+        ],
+        scripts: Vec::new(),
+    }
+}
+
+fn invented() -> Addresses {
+    Addresses {
+        gmail: "http://127.0.0.1:1/gmail/mcp/v1".to_owned(),
+        calendar: "http://127.0.0.1:1/calendar/mcp/v1self".to_owned(),
+        auth: "http://127.0.0.1:2/authorize".to_owned(),
+        token: "http://127.0.0.1:2/token".to_owned(),
+        revoke: "http://127.0.0.1:2/revoke".to_owned(),
+    }
+}
+
+/// A folder of its own under the temporary folder, removed when dropped.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir =
+            std::env::temp_dir().join(format!("hyperme-rig-google-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(std::fs::canonicalize(dir).unwrap())
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scenario(dir: &Path, google: Google) -> Scenario {
+    Scenario {
+        data_dir: dir.join("data"),
+        logs_dir: dir.join("logs"),
+        microphone: Microphone::default(),
+        speech: Speech {
+            transcript: "invented".to_owned(),
+            delay_ms: 0,
+        },
+        cleanup: Cleanup {
+            text: "Invented.".to_owned(),
+        },
+        keys: Vec::new(),
+        google: Some(google),
+    }
+}
+
+/// AC-12: the accounts are written into the first config with the features named (and the
+/// implied ones) and the scopes they need as granted; the registry the app builds moves the
+/// Google preset's five addresses to the stand-in, and every other field, and every other
+/// connector, is the shipped one.
+#[test]
+fn the_google_preset_is_moved_and_nothing_else() {
+    let text = with_accounts(&config_text(41001, 41002).unwrap(), &google(seed_file())).unwrap();
+    let config = hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+    let accounts = &config.connectors.accounts;
+    assert_eq!(accounts.len(), 2, "{accounts:?}");
+    let rig = accounts.iter().find(|a| a.label == "rig").unwrap();
+    assert_eq!(rig.connector, GOOGLE);
+    for feature in ["gmail", "gmail.drafts", "calendar"] {
+        assert!(
+            rig.features.iter().any(|f| f == feature),
+            "{feature}: {rig:?}"
+        );
+    }
+    let granted = rig.granted_scopes.clone().unwrap();
+    assert!(
+        granted.iter().any(|s| s == READONLY) && granted.iter().any(|s| s == COMPOSE),
+        "{granted:?}"
+    );
+
+    let _scenario =
+        crate::rig::forced::scenario(scenario(Path::new("/unused"), google(seed_file())));
+    let _addresses = forced::addresses(invented());
+    let moved = crate::connectors::app_registry(None, &config.connectors).unwrap();
+    let shipped = cs::registry(None, &config.connectors).unwrap();
+    let real = shipped.get(GOOGLE).unwrap();
+    let mut google = moved.get(GOOGLE).unwrap().clone();
+
+    let (Auth::OAuth(endpoints), Auth::OAuth(real_endpoints)) = (&mut google.auth, &real.auth)
+    else {
+        panic!("the Google preset is not OAuth")
+    };
+    assert_eq!(endpoints.auth_url, invented().auth);
+    assert_eq!(endpoints.token_url, invented().token);
+    assert_eq!(endpoints.revoke_url, Some(invented().revoke));
+    *endpoints = real_endpoints.clone();
+    let mut ids = Vec::new();
+    for (server, real_server) in google.servers.iter_mut().zip(&real.servers) {
+        let want = match server.id.as_str() {
+            "gmail" => invented().gmail,
+            "calendar" => invented().calendar,
+            other => panic!("a server the stand-in does not play: {other}"),
+        };
+        assert_eq!(server.transport, Transport::Http(want), "{}", server.id);
+        ids.push(server.id.clone());
+        server.transport = real_server.transport.clone();
+    }
+    ids.sort();
+    assert_eq!(ids, ["calendar", "gmail"]);
+    assert_eq!(&google, real, "a field besides the five addresses moved");
+    let others = |r: &Registry| {
+        r.connectors()
+            .iter()
+            .filter(|c| c.id != GOOGLE)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(others(&moved), others(&shipped));
+}
+
+/// AC-13: the keychain the scenario fills is the in-memory one; it holds the invented client and
+/// the refresh token of each account that starts signed in, none for one that does not; and the
+/// real Keychain is never called.
+#[test]
+fn a_google_scenario_is_sealed() {
+    let before = hyperme_platform::keychain::keychain_calls();
+    let store = KeychainStore::in_memory("ai.hyperme.rig-google-sealed-test");
+    assert!(store.is_in_memory());
+    seal(&google(seed_file()), &store).unwrap();
+    let client = hyperme_providers::setup::load_client(&store, GOOGLE)
+        .unwrap()
+        .unwrap();
+    assert_eq!(client.client_id, CLIENT_ID);
+    assert_eq!(
+        store.get("google:rig").unwrap(),
+        Some(StandIn::refresh_token("rig"))
+    );
+    assert_eq!(store.get("google:later").unwrap(), None);
+    assert_eq!(hyperme_platform::keychain::keychain_calls(), before);
+}
+
+/// AC-15: a restart within one run starts the stand-in on new ports from the seed, appends a
+/// start line to the record file, fills the in-memory keychain again, and keeps the config as it
+/// was, `granted_scopes` from an earlier sign-in included. A restart is a new process: here the
+/// first start is `prepare`, and the second is its Google part, `begin`, since the first start's
+/// speech and cleanup stand-ins still hold their ports in this test process.
+#[test]
+fn a_restart_starts_the_google_stand_in_afresh() {
+    let dir = Dir::new("restart");
+    let scenario = scenario(&dir.0, google(seed_file()));
+    prepare(&scenario).unwrap();
+    let first = super::addresses().unwrap();
+    let config = scenario.data_dir.join("config.toml");
+    let record = scenario.data_dir.join(RECORD);
+    assert!(record.exists(), "no record file at the first start");
+    // As a sign-in that granted less would leave it.
+    let text = std::fs::read_to_string(&config).unwrap();
+    let narrowed = text.replacen(&format!("\"{COMPOSE}\", "), "", 1);
+    assert_ne!(
+        narrowed, text,
+        "the config holds no compose scope to narrow"
+    );
+    std::fs::write(&config, &narrowed).unwrap();
+    let keychain = KeychainStore::in_memory(crate::connectors::TEST_COPY_KEYCHAIN_SERVICE);
+    keychain.delete("google:rig").unwrap();
+
+    begin(scenario.google.as_ref().unwrap(), &scenario.data_dir).unwrap();
+    let second = super::addresses().unwrap();
+    assert_ne!(first.gmail, second.gmail, "the same port after a restart");
+    assert_ne!(first.token, second.token);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), narrowed);
+    assert_eq!(
+        keychain.get("google:rig").unwrap(),
+        Some(StandIn::refresh_token("rig"))
+    );
+    let lines = std::fs::read_to_string(&record).unwrap();
+    assert!(
+        lines.lines().any(|l| l.contains("\"start\":true")),
+        "no start line: {lines}"
+    );
+}
+
+/// AC-15: a stand-in that cannot start refuses the scenario, and under `[google]` the registry
+/// is never built without the stand-in's addresses, so never with Google's real ones.
+#[test]
+fn no_stand_in_no_run() {
+    let dir = Dir::new("refused");
+    let missing = scenario(&dir.0, google(dir.0.join("no-such-seed.toml")));
+    let why = prepare(&missing).unwrap_err();
+    assert!(why.contains("cannot read the seed"), "{why}");
+    let relative = scenario(&dir.0, google(PathBuf::from("rig/google/two-threads.toml")));
+    let why = prepare(&relative).unwrap_err();
+    assert!(why.contains("absolute"), "{why}");
+
+    let connectors = hyperme_core::config::Connectors::default();
+    let shipped = cs::registry(None, &connectors).unwrap();
+    let mut registry = shipped.clone();
+    let why = rehome_if(&mut registry, true, None).unwrap_err();
+    assert!(why.contains("never used"), "{why}");
+    // AC-16: without `[google]`, nothing moves.
+    rehome_if(&mut registry, false, None).unwrap();
+    assert_eq!(registry.connectors(), shipped.connectors());
+}
+
+/// AC-15a: no app code outside `connectors::app_registry` builds the registry: every call of
+/// `connector_settings::registry` or `Registry::load` outside test modules is listed here, and
+/// there is one.
+#[test]
+fn one_registry_builder() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    assert!(
+        files.len() > 20,
+        "the app's sources were not found: {files:?}"
+    );
+    let mut calls = Vec::new();
+    for file in files {
+        let name = file
+            .strip_prefix(&src)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        // Test files and the rig's own: neither is app code a user runs.
+        if name.ends_with("tests.rs") || name.starts_with("rig") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let code = text
+            .find("\n#[cfg(test)]\nmod ")
+            .map_or(text.as_str(), |end| &text[..end]);
+        for (n, line) in code.lines().enumerate() {
+            if [
+                "connector_settings::registry(",
+                "cs::registry(",
+                "Registry::load(",
+            ]
+            .iter()
+            .any(|call| line.contains(call))
+            {
+                calls.push(format!("{name}:{}", n + 1));
+            }
+        }
+    }
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(calls[0].starts_with("connectors.rs:"), "{calls:?}");
+    let connectors = include_str!("../../connectors.rs");
+    let line: usize = calls[0].rsplit(':').next().unwrap().parse().unwrap();
+    let before = &connectors.lines().take(line).collect::<Vec<_>>().join("\n");
+    let last_fn = before.rfind("fn ").unwrap();
+    assert!(
+        before[last_fn..].starts_with("fn app_registry("),
+        "the one call is not in app_registry: {}",
+        &before[last_fn..last_fn + 40]
+    );
+}

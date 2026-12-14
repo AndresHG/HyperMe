@@ -1433,6 +1433,12 @@ impl Registry {
     pub fn get(&self, id: &str) -> Option<&Connector> {
         self.all.iter().find(|connector| connector.id == id)
     }
+
+    /// The connector `id`, to change: the app's rig build moves the Google preset's addresses
+    /// to its stand-in and nothing else (spec 975, R-12).
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Connector> {
+        self.all.iter_mut().find(|connector| connector.id == id)
+    }
 }
 
 #[cfg(test)]
