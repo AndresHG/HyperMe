@@ -36,6 +36,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+pub mod browser;
 pub mod google;
 
 /// The variable that names the scenario file.
@@ -122,6 +123,32 @@ pub fn scenario() -> Option<&'static Scenario> {
         return Some(forced);
     }
     SCENARIO.get()
+}
+
+/// The app's handle, for `/rig/marks` (spec 975 R-16). The stand-ins start in [`begin`], before
+/// Tauri exists, so the handle reaches them once `setup` keeps it, and only under a scenario.
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+/// Called in the app's `setup`: keeps its handle for `/rig/marks`, under a scenario only.
+pub fn keep_app(app: &tauri::AppHandle) {
+    if keeps_app() {
+        let _ = APP.set(app.clone());
+    }
+}
+
+/// Whether [`keep_app`] keeps the handle: only under a scenario [`begin`] accepted (R-17).
+fn keeps_app() -> bool {
+    scenario().is_some()
+}
+
+/// `/rig/marks` (R-16): whether Hyper's mark is lit and whether a Draft is parked, read from the
+/// waiting mark and the parked slot themselves. `None` until `setup` kept the handle.
+fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
+    let app = app?;
+    Some(serde_json::json!({
+        "lit": crate::waiting_mark::on(),
+        "parked": crate::runtime::draft_is_parked(app),
+    }))
 }
 
 /// Whether the end-to-end driver's plugins are registered (slice 7): only under a scenario
@@ -369,6 +396,18 @@ key_required = false
 [[providers.{CLEANUP}.models]]
 id = "rig"
 tools = true
+
+[[providers.{CLEANUP}.models]]
+id = "rig-commands"
+tools = true
+
+[[providers.{CLEANUP}.models]]
+id = "rig-chat"
+tools = true
+
+[[providers.{CLEANUP}.models]]
+id = "rig-email"
+tools = true
 "#
     );
     let text = format!("{DEFAULT_CONFIG}{providers}");
@@ -376,11 +415,19 @@ tools = true
         edit::choose_provider(&text, Role::Speech, SPEECH, "rig").map_err(|e| e.to_string())?;
     let mut text =
         edit::choose_provider(&text, Role::Cleanup, CLEANUP, "rig").map_err(|e| e.to_string())?;
+    // Each task on a model id of its own, so the cleanup stand-in tells the requests apart
+    // (spec 975 R-8a).
     for task in Task::ALL {
-        text = edit::choose_task_model(&text, task, CLEANUP, "rig", None)
+        text = edit::choose_task_model(&text, task, CLEANUP, &task_model(task), None)
             .map_err(|e| e.to_string())?;
     }
     Ok(text)
+}
+
+/// The model id the rig's first config gives `task` (spec 975 R-8a): `rig-commands`,
+/// `rig-chat`, `rig-email`; cleanup's is `rig`.
+pub fn task_model(task: hyperme_core::config::Task) -> String {
+    format!("rig-{}", task.key())
 }
 
 /// The loopback stand-ins for speech and cleanup.
@@ -465,10 +512,16 @@ mod stand_ins {
         }
     }
 
+    /// The requests the cleanup stand-in answered, by the model each named (spec 975 R-8a).
+    static REQUESTS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+
     /// An OpenAI-compatible chat completions endpoint that answers every request with `text`,
-    /// streamed when asked; `GET /v1/models` lists the one model, `rig`. `GET
-    /// /rig/keychain-calls` answers how many times this process called the real Keychain, for
-    /// `scripts/rig-sealed.sh` (AC-26).
+    /// streamed when asked, and counts each by the model it names; `GET /v1/models` lists the
+    /// four models (`rig` and one per task). `GET /rig/keychain-calls` answers how many times
+    /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
+    /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/marks` the mark's state
+    /// (R-16).
     pub async fn serve_cleanup(listener: TcpListener, text: String) {
         while let Ok((tcp, _)) = listener.accept().await {
             let text = text.clone();
@@ -480,29 +533,54 @@ mod stand_ins {
 
     async fn answer(mut tcp: TcpStream, text: &str) -> std::io::Result<()> {
         let request = read_request(&mut tcp).await?;
+        if request.starts_with("GET /rig/marks ") {
+            let response = match super::marks(super::APP.get()) {
+                Some(marks) => {
+                    let body = marks.to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                }
+                None => "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    .to_owned(),
+            };
+            tcp.write_all(response.as_bytes()).await?;
+            return tcp.shutdown().await;
+        }
         let (content_type, body) = if request.starts_with("GET /rig/keychain-calls ") {
             (
                 "text/plain",
                 hyperme_platform::keychain::keychain_calls().to_string(),
             )
+        } else if request.starts_with("GET /rig/requests ") {
+            let counts = REQUESTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            ("application/json", json!(counts).to_string())
         } else if request.starts_with("GET ") {
+            let models: Vec<Value> = std::iter::once("rig".to_owned())
+                .chain(hyperme_core::config::Task::ALL.map(super::task_model))
+                .map(|id| json!({"id": id, "object": "model"}))
+                .collect();
             (
                 "application/json",
-                json!({"object": "list", "data": [{"id": "rig", "object": "model"}]}).to_string(),
-            )
-        } else if streamed(&request) {
-            let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
-            let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
-            (
-                "text/event-stream",
-                format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
+                json!({"object": "list", "data": models}).to_string(),
             )
         } else {
-            (
-                "application/json",
-                json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
-                    .to_string(),
-            )
+            count(&request);
+            if streamed(&request) {
+                let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+                let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+                (
+                    "text/event-stream",
+                    format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
+                )
+            } else {
+                (
+                    "application/json",
+                    json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
+                        .to_string(),
+                )
+            }
         };
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -512,12 +590,27 @@ mod stand_ins {
         tcp.shutdown().await
     }
 
-    /// Whether the request's JSON body asks for a stream.
-    fn streamed(request: &str) -> bool {
+    /// Counts a completion request under the model its body names (R-8a).
+    fn count(request: &str) {
+        let model = body(request)
+            .and_then(|b| b["model"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        *REQUESTS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(model)
+            .or_default() += 1;
+    }
+
+    fn body(request: &str) -> Option<Value> {
         request
             .split_once("\r\n\r\n")
             .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
-            .is_some_and(|body| body["stream"] == true)
+    }
+
+    /// Whether the request's JSON body asks for a stream.
+    fn streamed(request: &str) -> bool {
+        body(request).is_some_and(|body| body["stream"] == true)
     }
 
     /// The request's head and its body, by its `content-length`.
@@ -962,5 +1055,255 @@ hold_ms = 1600
             block.contains("tauri_plugin_wdio::init()")
                 && block.contains("tauri_plugin_wdio_webdriver::init()")
         );
+    }
+
+    /// A loopback listener playing the app's redirect: answers 200 to each request and keeps
+    /// its request lines.
+    async fn redirect_listener() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                let mut buffer = [0u8; 4096];
+                let read = tcp.read(&mut buffer).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                kept.lock()
+                    .unwrap()
+                    .push(head.lines().next().unwrap_or_default().to_owned());
+                let _ = tcp
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                    )
+                    .await;
+            }
+        });
+        (port, seen)
+    }
+
+    fn sign_in_url(auth: &str, redirect: &str) -> String {
+        let mut url = url::Url::parse(auth).unwrap();
+        url.query_pairs_mut()
+            .append_pair("response_type", "code")
+            .append_pair("client_id", google::CLIENT_ID)
+            .append_pair("redirect_uri", redirect)
+            .append_pair("state", "rig-state")
+            .append_pair("code_challenge", "challenge")
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("scope", "https://www.googleapis.com/auth/gmail.readonly");
+        url.to_string()
+    }
+
+    /// Spec 975 AC-14 (R-14): the rig browser fetches the stand-in's sign-in page and then the
+    /// app's own `127.0.0.1` redirect the sign-in named, and refuses Google's real address, any
+    /// address that is not the stand-in's, and a redirect that is not the app's.
+    #[tokio::test]
+    async fn the_rig_browser_goes_nowhere_else() {
+        use browser::{admitted, follow};
+        let seed: hyperme_standin::google::Seed = toml::from_str(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rig/google/two-threads.toml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let standin = hyperme_standin::StandIn::try_google(
+            vec![hyperme_standin::Account {
+                label: "rig".to_owned(),
+                token: "standin-access-rig".to_owned(),
+                seed,
+            }],
+            None,
+        )
+        .await
+        .unwrap();
+        let auth = standin.oauth().unwrap().auth_url();
+        let (port, seen) = redirect_listener().await;
+        let redirect = format!("http://127.0.0.1:{port}/callback");
+
+        let fetched = follow(&sign_in_url(&auth, &redirect), Some(&auth))
+            .await
+            .unwrap();
+        assert!(
+            fetched.starts_with(&format!("{redirect}?code=")),
+            "{fetched}"
+        );
+        let lines = seen.lock().unwrap().clone();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("GET /callback?code=") && lines[0].contains("state=rig-state"),
+            "{lines:?}"
+        );
+
+        // Google's real sign-in, Linear's, GitHub's device page: refused before any fetch.
+        for elsewhere in [
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=x",
+            "https://linear.app/oauth/authorize?client_id=x",
+            "https://github.com/login/device",
+        ] {
+            let refused = admitted(elsewhere, Some(&auth)).unwrap_err();
+            assert!(refused.contains("rig browser opens only"), "{refused}");
+            assert!(
+                !refused.contains("client_id"),
+                "no query in the message: {refused}"
+            );
+            assert!(follow(elsewhere, Some(&auth)).await.is_err());
+        }
+        // Another loopback port, another path, or no stand-in at all: refused.
+        let other_port = auth.replace(
+            &format!(":{}/", url::Url::parse(&auth).unwrap().port().unwrap()),
+            &format!(":{port}/"),
+        );
+        assert!(admitted(&sign_in_url(&other_port, &redirect), Some(&auth)).is_err());
+        assert!(
+            admitted(
+                &sign_in_url(&auth.replace("/authorize", "/token"), &redirect),
+                Some(&auth)
+            )
+            .is_err()
+        );
+        assert!(admitted(&sign_in_url(&auth, &redirect), None).is_err());
+
+        // A redirect that is not on loopback is not followed, though the stand-in sends it.
+        let refused = follow(
+            &sign_in_url(&auth, "http://example.com/callback"),
+            Some(&auth),
+        )
+        .await
+        .unwrap_err();
+        assert!(refused.contains("only the app's own redirect"), "{refused}");
+        assert_eq!(seen.lock().unwrap().len(), 1, "nothing more was fetched");
+    }
+
+    /// Spec 975 AC-16a (R-14): under a scenario every sign-in's browser is the rig's, which
+    /// refuses Linear's and GitHub's pages; `SystemBrowser` is named once, in the one function
+    /// that picks the browser, and the device page is refused before GitHub is asked for a code.
+    /// The refusal is checked on the rig browser itself, never by opening the chosen browser, so a
+    /// wrong choice cannot open a real browser on the machine running the test.
+    #[test]
+    fn no_real_browser_under_a_scenario() {
+        use hyperme_providers::oauth::Browser;
+        for page in [
+            "https://linear.app/oauth/authorize?client_id=x",
+            "https://github.com/login/device",
+        ] {
+            let refused = browser::RigBrowser.open(page).unwrap_err();
+            assert!(refused.contains("rig browser opens only"), "{refused}");
+        }
+        let connectors = include_str!("connectors.rs");
+        assert_eq!(connectors.matches("SystemBrowser").count(), 1);
+        let picker = connectors
+            .split("fn sign_in_browser()")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .unwrap_or("");
+        assert!(picker.contains("SystemBrowser"), "{picker}");
+        let guard = picker.find("crate::rig::scenario().is_some()").unwrap();
+        let rig = picker.find("&crate::rig::browser::RigBrowser").unwrap();
+        let system = picker
+            .find("&hyperme_providers::oauth::SystemBrowser")
+            .unwrap();
+        assert!(guard < rig && rig < system, "{picker}");
+        assert_eq!(connectors.matches("sign_in_browser()").count(), 4);
+        let device = connectors
+            .split("pub async fn connectors_device_start(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .unwrap_or("");
+        let refused = device
+            .find("crate::rig::browser::admitted(&device.verification_page, None)?")
+            .unwrap();
+        assert!(refused < device.find(".start(&asked)").unwrap(), "{device}");
+        assert!(
+            device[..refused].contains("if crate::rig::scenario().is_some()"),
+            "{device}"
+        );
+    }
+
+    /// Spec 975 AC-16a (R-16, R-17): without a scenario the app's handle is not kept, so there is
+    /// no `/rig/marks`; until it is kept, `/rig/marks` has nothing to answer (503).
+    #[test]
+    fn marks_need_a_scenario() {
+        assert!(!keeps_app());
+        assert_eq!(marks(None), None);
+        let home = Home::new("marks");
+        let _forced = forced::scenario(scenario_in(home.0.join("data"), home.0.join("logs")));
+        assert!(keeps_app());
+        let main = include_str!("main.rs");
+        assert_eq!(main.matches(concat!("rig::", "keep_app(")).count(), 1);
+        let rig = include_str!("rig.rs");
+        assert_eq!(rig.matches(concat!("APP", ".set(")).count(), 1);
+    }
+
+    /// Spec 975 R-8a (its count; the delay by kind is slice 5's, AC-9a): the rig's first config
+    /// gives each task a model id of its own, the stand-in lists them, and `GET /rig/requests`
+    /// counts the completions by the model each named.
+    #[test]
+    fn the_cleanup_stand_in_counts_each_kind() {
+        use hyperme_core::config::Task;
+        let text = config_text(41001, 41002).unwrap();
+        let config = hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+        for task in Task::ALL {
+            assert_eq!(config.task(task).model, task_model(task), "{task:?}");
+        }
+        assert_eq!(config.cleanup.model, "rig");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(stand_ins::serve_cleanup(listener, "words".to_owned()));
+            let send = |request: String| async move {
+                let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                tcp.write_all(request.as_bytes()).await.unwrap();
+                let mut answer = String::new();
+                tcp.read_to_string(&mut answer).await.unwrap();
+                answer.split_once("\r\n\r\n").unwrap().1.to_owned()
+            };
+            let post = |model: &str| {
+                let body = serde_json::json!({"model": model, "messages": []}).to_string();
+                format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            // The counts are the process's; another test's stand-in may count `rig` meanwhile,
+            // so only the task models are compared, from before to after.
+            let counts = || async {
+                let counts: serde_json::Value =
+                    serde_json::from_str(&send("GET /rig/requests HTTP/1.1\r\n\r\n".into()).await)
+                        .unwrap();
+                ["rig-commands", "rig-chat", "rig-email"]
+                    .map(|model| counts[model].as_u64().unwrap_or(0))
+            };
+            let before = counts().await;
+            for model in ["rig", "rig-chat", "rig-chat", "rig-email"] {
+                send(post(model)).await;
+            }
+            let after = counts().await;
+            assert_eq!(
+                [0, 1, 2].map(|i| after[i] - before[i]),
+                [0, 2, 1],
+                "commands, chat, email"
+            );
+            let models = send("GET /v1/models HTTP/1.1\r\n\r\n".into()).await;
+            for id in [
+                "\"rig\"",
+                "\"rig-commands\"",
+                "\"rig-chat\"",
+                "\"rig-email\"",
+            ] {
+                assert!(models.contains(id), "{models}");
+            }
+        });
     }
 }
