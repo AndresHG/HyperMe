@@ -687,6 +687,7 @@ expect 0 "#1002: 0.6 s of processor time in a minute is 1.00%" cpu_is 10.0 10.6 
 expect 0 "#1002: no processor time in a minute is 0.00%" cpu_is 10.0 10.0 0.00
 expect 0 "#1002: a falling reading gives none" cpu_is 10.6 10.0 ""
 expect 0 "#1002: a sample it could not take gives none" cpu_is "" 10.0 ""
+expect 0 "#1002: a sample that is not a number gives none" cpu_is abc 10.0 ""
 fell_not_measured() { idle_verdict 100000 "$(idle_cpu_pct 10.6 10.0 60)" > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1002: a falling reading makes idle not measured" fell_not_measured
 

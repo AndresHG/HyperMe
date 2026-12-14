@@ -480,7 +480,10 @@ $soak_keys"; then
     sleep "$IDLE_SAMPLE_S"
     # shellcheck disable=SC2086
     cpu_after=$(hm_cpu_seconds $idle_pids)
-    idle_cpu=$(idle_cpu_pct "$cpu_before" "$cpu_after" "$IDLE_SAMPLE_S")
+    # No process found is no reading, never 0% (review of PR 1004).
+    if [ -n "${idle_pids// /}" ]; then
+      idle_cpu=$(idle_cpu_pct "$cpu_before" "$cpu_after" "$IDLE_SAMPLE_S")
+    fi
     idle_kib=$(app_kib idle)
     stop
     # The run's own traces as a day: --now-ms a day ahead makes today the one whole day read.
