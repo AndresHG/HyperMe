@@ -45,6 +45,8 @@ port=$((20000 + RANDOM % 20000))
 base="http://127.0.0.1:$port"
 cleaned="Remind me to water the plants on Friday."
 question="Hyper, what is a leap year?"
+# The words of a Draft in slice 4's own starts (the cleanup stand-in's answer).
+reply="Thanks, Thursday at one works."
 tap="$work/e2e.tap"
 pid=""
 session=""
@@ -67,44 +69,82 @@ finish() {
   exit 0
 }
 
-# The press comes 20 s after the start, before any window is opened, so nothing of the app's own
-# is in front when its words are pasted.
-cat > "$work/scenario.toml" << SCENARIO
-data_dir = "$work/data"
-logs_dir = "$work/logs"
-[speech]
-transcript = "remind me to water the plants on friday"
-delay_ms = 120
-[cleanup]
-text = "$cleaned"
-[[keys]]
-at_ms = 20000
-hold_ms = 1600
-[google]
-seed = "$root/rig/google/two-threads.toml"
-[[google.accounts]]
-label = "rig"
-features = ["gmail", "gmail.drafts", "calendar"]
-SCENARIO
+# scenario <start>: writes that start's scenario and prints its path. `main`: the scripted press
+# (20 s after the start, before any window is opened, so nothing of the app's own is in front when
+# its words are pasted) and one Google account. Spec 975 slice 4's own starts, each with its own
+# folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
+# (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30). Their
+# cleanup words are a reply, which a Draft's preview shows.
+scenario() {
+  local dir="$work" text="$cleaned"
+  if [ "$1" != main ]; then
+    dir="$work/$1"
+    text="$reply"
+  fi
+  mkdir -p "$dir"
+  {
+    echo "data_dir = \"$dir/data\""
+    echo "logs_dir = \"$dir/logs\""
+    echo "[speech]"
+    echo 'transcript = "remind me to water the plants on friday"'
+    echo "delay_ms = 120"
+    echo "[cleanup]"
+    echo "text = \"$text\""
+    if [ "$1" = main ]; then
+      printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
+    fi
+    echo "[google]"
+    echo "seed = \"$root/rig/google/two-threads.toml\""
+    if [ "$1" = two ]; then
+      printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
+    fi
+    printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
+    if [ "$1" != main ]; then
+      printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
+    fi
+    if [ "$1" = slow ]; then
+      printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
+    fi
+  } > "$dir/scenario.toml"
+  echo "$dir/scenario.toml"
+}
+
+# start_app <start>: stops the app running, starts it under that start's scenario and opens the
+# driver's session; the lib's reads (record, stores, config) follow its data folder. Fails when
+# the driver did not answer in 60 s.
+started=""
+# shellcheck disable=SC2329 # called through until_n
+ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
+# shellcheck disable=SC2329 # called through until_n
+pill_up() { [ "$(js pill "return document.readyState")" = '"complete"' ]; }
+start_app() {
+  local file
+  stop
+  file=$(scenario "$1")
+  if [ "$1" = main ]; then data_dir="$work/data"; else data_dir="$work/$1/data"; fi
+  if [ "$1" = main ]; then draft_words=$cleaned; else draft_words=$reply; fi
+  started=$1
+  say "#   start: $1"
+  HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  pid=$!
+  until_n 60 ready || return 1
+  session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
+  until_n 30 pill_up || say "#   the pill's page did not say complete in 30 s"
+  baseline=$(windows)
+  say "#   windows before Home: $baseline"
+}
 
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start
 
-HYPERME_RIG="$work/scenario.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app.out" 2>&1 &
-pid=$!
-# shellcheck disable=SC2329 # called through until_n
-ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
-if ! until_n 60 ready; then
-  for t in $tests; do not_ok "$t" "not run: the driver's server did not answer in 60 s"; done
-  finish
-fi
-session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
-# shellcheck disable=SC2329 # called through until_n
-pill_up() { [ "$(js pill "return document.readyState")" = '"complete"' ]; }
-until_n 30 pill_up || say "#   the pill's page did not say complete in 30 s"
-baseline=$(windows)
-say "#   windows before Home: $baseline"
-
-for t in $tests; do "$t"; done
+for t in $tests; do
+  want=$(start_of "$t")
+  if [ -n "$want" ] && [ "$want" != "$started" ] && ! start_app "$want"; then
+    not_ok "$t" "not run: the driver's server did not answer in 60 s (start $want)"
+    started=""
+    continue
+  fi
+  "$t"
+done
 
 finish

@@ -296,3 +296,25 @@ fn one_registry_builder() {
         &before[last_fn..last_fn + 40]
     );
 }
+
+/// Spec 975 AC-28, AC-29: `/rig/drafts` counts the drafts each account's seed holds, so a saved
+/// draft shows as one more; an account the stand-in does not serve is left out.
+#[tokio::test]
+async fn the_drafts_are_counted_per_account() {
+    let given = google(seed_file());
+    let seed = seed(&given).unwrap();
+    let standin = StandIn::try_google(
+        vec![hyperme_standin::Account {
+            label: "rig".to_owned(),
+            token: access_token("rig"),
+            seed: seed.clone(),
+        }],
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        drafts_of(&standin, &["rig", "nobody"]),
+        serde_json::json!({"rig": seed.drafts.len()})
+    );
+}

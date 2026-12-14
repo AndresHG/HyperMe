@@ -521,7 +521,7 @@ mod stand_ins {
     /// four models (`rig` and one per task). `GET /rig/keychain-calls` answers how many times
     /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/marks` the mark's state
-    /// (R-16).
+    /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28).
     pub async fn serve_cleanup(listener: TcpListener, text: String) {
         while let Ok((tcp, _)) = listener.accept().await {
             let text = text.clone();
@@ -552,6 +552,15 @@ mod stand_ins {
             (
                 "text/plain",
                 hyperme_platform::keychain::keychain_calls().to_string(),
+            )
+        } else if request.starts_with("GET /rig/drafts ") {
+            let labels: Vec<&str> = super::scenario()
+                .and_then(|s| s.google.as_ref())
+                .map(|g| g.accounts.iter().map(|a| a.label.as_str()).collect())
+                .unwrap_or_default();
+            (
+                "application/json",
+                super::google::drafts(&labels).to_string(),
             )
         } else if request.starts_with("GET /rig/requests ") {
             let counts = REQUESTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
