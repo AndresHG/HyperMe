@@ -80,8 +80,15 @@ if [ -n "$pid" ]; then
     k=$(hm_footprint_kib "$p")
     kib=$((kib + ${k:-0}))
   done
-  cpu=$(awk -v a="$cpu_before" -v b="$cpu_after" -v s="$sample_seconds" 'BEGIN { d = b - a; if (d < 0) d = 0; printf "%.3f", d * 100 / s }')
-  if [ "$kib" -gt 0 ]; then
+  # A reading ps could not take is empty, and a second sum below the first means a process left
+  # during the window: either way the sample is not measured, never 0% (issue 987).
+  cpu=""
+  if [ -n "$cpu_before" ] && [ -n "$cpu_after" ]; then
+    cpu=$(awk -v a="$cpu_before" -v b="$cpu_after" -v s="$sample_seconds" 'BEGIN { d = b - a; if (d >= 0) printf "%.3f", d * 100 / s }')
+  fi
+  if [ -z "$cpu" ]; then
+    echo "budget-nightly: the idle sample was not measured (processor time unreadable: '$cpu_before' then '$cpu_after')" >&2
+  elif [ "$kib" -gt 0 ]; then
     idle="--idle-memory-kib $kib --idle-cpu-percent $cpu"
   fi
 fi
