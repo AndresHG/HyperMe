@@ -40,8 +40,14 @@
     return out;
   });
 
+  // Cards answered or closed here: a fetch that left before that cannot bring one back (review
+  // of PR 1003). Ids only grow, so the last one is enough.
+  let done = 0;
+
   function close(id?: number) {
+    if (id !== undefined) done = Math.max(done, id);
     if (!card || (id !== undefined && card.id !== id)) return;
+    done = Math.max(done, card.id);
     card = null;
   }
 
@@ -75,7 +81,7 @@
   }
 
   async function show(view: ApprovalCard) {
-    if (card?.id === view.id) return;
+    if (card?.id === view.id || view.id <= done) return;
     if (s.section !== 'connectors') s.go('connectors');
     card = view;
     shownAt = Date.now();

@@ -107,20 +107,23 @@ impl Pending {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (sender, receiver) = oneshot::channel();
         self.lock().insert(id, sender);
+        // However the ask ends, its answer, a timeout or its task dropped, the card waits no
+        // more (R-20; review of PR 1003).
+        let _asked = Asked { pending: self, id };
         let view = view(id);
         *self.shown() = Some(view.clone());
         show(&view);
-        let answer = match tokio::time::timeout(wait, receiver).await {
+        match tokio::time::timeout(wait, receiver).await {
             Ok(Ok(Some(value))) => Approval::Choice(value),
             Ok(_) => Approval::NoAnswer,
             Err(_) => {
+                // Gone before the page is told, so a page that loads now does not find it.
                 self.lock().remove(&id);
+                self.forget(id);
                 close(id);
                 Approval::NoAnswer
             }
-        };
-        self.forget(id);
-        answer
+        }
     }
 
     /// The card waiting for an answer, if one is: what a page that loaded after it was shown
@@ -161,6 +164,19 @@ impl Pending {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, oneshot::Sender<Option<String>>>> {
         self.waiting.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// One ask's card in [`Pending`]: dropped, it takes the card and its waiting answer with it.
+struct Asked<'a> {
+    pending: &'a Pending,
+    id: u64,
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        self.pending.lock().remove(&self.id);
+        self.pending.forget(self.id);
     }
 }
 
@@ -388,8 +404,10 @@ mod tests {
         impl Approver for LatePage {
             fn answer(&self, ask: ApprovalAsk) -> ApprovalFuture<'_> {
                 Box::pin(async move {
+                    // A short wait, so a card the page never finds fails the test, not hangs it.
+                    let wait = Duration::from_secs(5);
                     self.0
-                        .ask(|id| card_view(id, &ask, "w", false), WAIT, |_| {}, |_| {})
+                        .ask(|id| card_view(id, &ask, "w", false), wait, |_| {}, |_| {})
                         .await
                 })
             }
@@ -449,6 +467,38 @@ mod tests {
             "asked once, then sent again with the choice: {calls:?}"
         );
         assert!(pending.waiting().is_none());
+    }
+
+    /// Issue 978 AC-2 (review of PR 1003, R-20): an ask dropped while it waits (its task stopped,
+    /// as a cancelled sign-in's check is) leaves no card for a page to find, and no waiting
+    /// answer to send.
+    #[tokio::test]
+    async fn issue978_ac2_a_dropped_ask_leaves_no_card() {
+        let pending = Arc::new(Pending::default());
+        let call = {
+            let pending = pending.clone();
+            tokio::spawn(async move {
+                pending
+                    .ask(|id| card_view(id, &ask(), "w", false), WAIT, |_| {}, |_| {})
+                    .await
+            })
+        };
+        let mut tries = 0;
+        let id = loop {
+            if let Some(view) = pending.waiting() {
+                break view.id;
+            }
+            tries += 1;
+            assert!(tries < 10_000, "no card waits");
+            tokio::task::yield_now().await;
+        };
+        call.abort();
+        let _ = call.await;
+        assert!(pending.waiting().is_none(), "the card went with its ask");
+        assert!(
+            !pending.answer(id, Some("ALLOW_ONCE".into())),
+            "nothing waits for it"
+        );
     }
 
     /// AC-6: Esc answers nothing; 5 minutes with no answer closes the card and answers nothing.
