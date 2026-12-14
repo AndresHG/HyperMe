@@ -465,6 +465,14 @@ report_left_out() { report_measured "$1" 3 "not measured: not run on the retry (
 IDLE_SETTLE_S=30
 # shellcheck disable=SC2034 # read by scripts/rig-live.sh
 IDLE_SAMPLE_S=60
+# idle_cpu_pct <cpu seconds before> <after> <window seconds>: the processes' share of one core over
+# the window, as a percentage with two decimals. Prints nothing when a sample is missing or the
+# second is smaller (a sampled process left inside the window): idle_verdict then says not
+# measured, never 0% (#1002).
+idle_cpu_pct() {
+  awk -v a="$1" -v b="$2" -v s="$3" 'BEGIN { if (a == "" || b == "") exit; d = b - a; if (d < 0) exit; printf "%.2f", d * 100 / s }'
+}
+
 idle_verdict() {
   local kib=$1 cpu=$2
   if ! is_count "$kib" || ! [[ "$cpu" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then

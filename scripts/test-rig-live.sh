@@ -680,6 +680,15 @@ status_is 1 "design 9: idle over 2% is red" idle_verdict 100000 2.01
 status_is 0 "design 9: idle at exactly the limits is green" idle_verdict 133120 2.00
 status_is 3 "design 9: a memory reading it could not take is not measured" idle_verdict "" 0.5
 status_is 3 "design 9: a processor reading it could not take is not measured" idle_verdict 100000 "n/a"
+# #1002: the idle processor reading from two samples of the processes' CPU seconds. A falling one
+# (a sampled process left inside the window) is not measured, never 0%.
+cpu_is() { [ "$(idle_cpu_pct "$1" "$2" 60)" = "$3" ]; }
+expect 0 "#1002: 0.6 s of processor time in a minute is 1.00%" cpu_is 10.0 10.6 1.00
+expect 0 "#1002: no processor time in a minute is 0.00%" cpu_is 10.0 10.0 0.00
+expect 0 "#1002: a falling reading gives none" cpu_is 10.6 10.0 ""
+expect 0 "#1002: a sample it could not take gives none" cpu_is "" 10.0 ""
+fell_not_measured() { idle_verdict 100000 "$(idle_cpu_pct 10.6 10.0 60)" > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1002: a falling reading makes idle not measured" fell_not_measured
 
 # --- Design 4.1: the budget report on the run's own traces, with --require key_down -------------
 bjson() { # <key_down status> <p50> <p90>
