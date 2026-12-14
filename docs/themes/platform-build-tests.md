@@ -502,7 +502,18 @@ client) and gave it Google mode: accounts by token, a seed, the forbidden tools 
 marked, and the record at `/rig/calls`. Of the seven MACHINE steps of 0.3.1, slices 3 to 6 make
 only M-3 unattended (spec section 7.7). Slice 2 moved the fake OAuth server in too (`hyperme_standin::oauth`),
 which plays Google's sign-in for the stand-in with a `grant_only` script, and added per-tool
-scripts: a delay, a failure (HTTP 503 or a tool error) and Gmail's approval form.
+scripts: a delay, a failure (HTTP 503 or a tool error) and Gmail's approval form. Slice 3 connects
+it to the rig: a scenario's `[google]` (a seed in `rig/google/`, accounts, scripts) starts it in
+`rig::prepare` on fresh loopback ports and refuses the scenario if it cannot start; the accounts
+go into the first config as the setup sheet adds them, an invented client and each account's
+refresh token into the in-memory keychain; and `connectors::app_registry`, now the only place the
+app builds its connector registry (a source test holds it to one), moves the Google preset's five
+addresses to the stand-in and nothing else. The E2E run starts it with one account and drives
+M-2 to M-6 through the account page's tool selects and Review, and ends with a check that the
+record holds no forbidden call, the real Keychain was not called, and a packet capture (with the
+same self-check as `rig-app-start.sh`, loopback left out) saw nothing of the app beyond loopback.
+A release holds neither the stand-in nor rmcp's server half (`release_build.rs`,
+`release-symbols.sh`).
 
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice

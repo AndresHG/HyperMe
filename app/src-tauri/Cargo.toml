@@ -40,6 +40,7 @@ rig = [
     "dep:toml",
     "dep:tokio-tungstenite",
     "dep:futures-util",
+    "dep:hyperme-standin",
     "tokio/net",
     "tokio/io-util",
     "tokio/rt",
@@ -92,6 +93,10 @@ dispatch2 = "0.3.1"
 toml = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+# Spec 975, slice 3: the stand-in Google connector a scenario with `[google]` starts (rig.rs),
+# the repository's own crate (crates/hyperme-standin), already a dev-dependency below. Its rmcp
+# server half and hyper server are in no release (release_build.rs, release-symbols.sh).
+hyperme-standin = { path = "../../crates/hyperme-standin", optional = true }
 # Spec 671, slice 7: the end-to-end driver's plugins (feature `rig`), pinned exactly as the probe
 # built them (design.md section 8.1): tauri-plugin-wdio is MIT OR Apache-2.0,
 # tauri-plugin-wdio-webdriver MIT. The 2.0 line needs a newer Rust than the workspace's minimum.

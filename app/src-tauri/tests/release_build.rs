@@ -113,7 +113,8 @@ fn release_features_are_read_whole() {
 /// scripts make names neither `replay` (the replay microphone) nor `rig`, and neither script
 /// asks for them. With the feature off, `microphone::replay` and `microphone::clips` are not
 /// compiled at all (`cfg(any(test, feature = "replay"))`). Nor is the end-to-end driver
-/// (`tauri-plugin-wdio`, slice 7) among its crates.
+/// (`tauri-plugin-wdio`, slice 7) among its crates. Nor the stand-in Google connector, nor
+/// rmcp's server half (spec 975, AC-17).
 #[test]
 fn no_rig_in_a_release() {
     for script in ["scripts/bundle-macos.sh", "scripts/release-macos.sh"] {
@@ -194,6 +195,50 @@ fn no_rig_in_a_release() {
         assert!(
             !line.starts_with("tauri-plugin-wdio"),
             "the release crate tree has the end-to-end driver: {line}"
+        );
+        // Spec 975 AC-17: nor the stand-in Google connector.
+        assert!(
+            !line.starts_with("hyperme-standin"),
+            "the release crate tree has the stand-in: {line}"
+        );
+    }
+    // Spec 975 AC-17 (R-18): rmcp is in a release as a client only; its server half, which the
+    // stand-in uses, is not turned on by anything a release builds.
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args([
+            "tree",
+            "--locked",
+            "--target",
+            "all",
+            "-p",
+            "hyperme-app",
+            // Normal edges only: the stand-in is a dev-dependency of the tests, which turn
+            // rmcp's server on in a test build, never in a release.
+            "-e",
+            "normal,features",
+            "--features",
+            "custom-protocol",
+            "-i",
+            "rmcp",
+            "--prefix",
+            "none",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let tree = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        tree.contains(r#"rmcp feature "client""#),
+        "the release feature tree of rmcp does not show its client feature, so it was not read; \
+         stdout: {tree:?}"
+    );
+    for line in tree.lines() {
+        assert!(
+            !line.contains(r#"rmcp feature "server""#)
+                && !line.contains(r#"rmcp feature "transport-streamable-http-server"#)
+                && !line.starts_with("hyperme-standin"),
+            "the release feature tree has rmcp's server or the stand-in: {line}"
         );
     }
 }

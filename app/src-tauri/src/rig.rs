@@ -36,6 +36,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+pub mod google;
+
 /// The variable that names the scenario file.
 pub const ENV: &str = "HYPERME_RIG";
 
@@ -58,6 +60,9 @@ pub struct Scenario {
     pub cleanup: Cleanup,
     #[serde(default)]
     pub keys: Vec<Press>,
+    /// Spec 975: the stand-in Google connector and its accounts (`rig/google.rs`).
+    #[serde(default)]
+    pub google: Option<google::Google>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -271,8 +276,16 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     };
     let speech = bind(speech_port)?;
     let cleanup = bind(cleanup_port)?;
+    // Spec 975 (R-11, R-13, R-15): the stand-in Google connector on fresh ports, before the
+    // connector layer starts; refused if it cannot start; the keychain filled at each start.
+    if let Some(g) = &scenario.google {
+        google::begin(g, &scenario.data_dir)?;
+    }
     if !config.exists() {
-        let text = config_text(port_of(&speech)?, port_of(&cleanup)?)?;
+        let mut text = config_text(port_of(&speech)?, port_of(&cleanup)?)?;
+        if let Some(g) = &scenario.google {
+            text = google::with_accounts(&text, g)?;
+        }
         std::fs::write(&config, text)
             .map_err(|e| format!("cannot write {}: {e}", config.display()))?;
     }
@@ -606,6 +619,7 @@ mod tests {
                 at_ms: 2000,
                 hold_ms: 1600,
             }],
+            google: None,
         }
     }
 

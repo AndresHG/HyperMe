@@ -86,11 +86,7 @@ fn registry(
     config: &hyperme_core::config::Config,
 ) -> Result<hyperme_core::registry::Registry, String> {
     let dir = crate::runtime::data_dir(app).join("presets");
-    hyperme_core::connector_settings::registry(
-        dir.is_dir().then_some(dir.as_path()),
-        &config.connectors,
-    )
-    .map_err(|e| e.to_string())
+    crate::connectors::app_registry(dir.is_dir().then_some(dir.as_path()), &config.connectors)
 }
 
 /// The connectors' registry, from the presets and the config (spec 27: tickets).
@@ -154,8 +150,7 @@ impl LiveSettings for SettingsFile {
         self.0.load().map_err(|e| e.to_string())
     }
     fn registry(&self) -> Result<hyperme_core::registry::Registry, String> {
-        hyperme_core::connector_settings::registry(None, &self.config()?.connectors)
-            .map_err(|e| e.to_string())
+        crate::connectors::app_registry(None, &self.config()?.connectors)
     }
 }
 

@@ -65,6 +65,19 @@ expect fail "the count of keychain calls" "$v0" \
   '0000000100abe500 t __RNvNtCs1a2b3c_16hyperme_platform8keychain14keychain_calls'
 expect fail "the end-to-end driver" "$v0" \
   '0000000100abe700 t __RNvNtCs1a2b3c_29tauri_plugin_wdio_webdriver6server5start'
+expect fail "the stand-in" "$v0" \
+  '0000000100abe800 t __RNvNtCs1a2b3c_15hyperme_standin6google4call'
+expect fail "rmcp's server handler" "$cpal" \
+  '0000000100abe900 t __ZN4rmcp7handler6server13ServerHandler4ping17h0123456789abcdefE'
+expect fail "rmcp's server service" "$v0" \
+  '0000000100abea00 t __RNvNtNtCs1a2b3c_4rmcp7service6server5serve'
+expect fail "rmcp's streamable HTTP server" "$v0" \
+  '0000000100abeb00 t __RNvNtNtCs1a2b3c_4rmcp9transport22streamable_http_server7session'
+expect fail "rmcp's server inside a generic type" "$cpal" \
+  '0000000100abec00 t __ZN4core3ptr13drop_in_place$LT$rmcp..service..server..Peer$GT$17h0123456789abcdefE'
+# rmcp's client half is in every release.
+expect pass "rmcp's client" "$v0" \
+  '0000000100abed00 t __RNvNtNtCs1a2b3c_4rmcp7service6client5serve'
 # A module of the app whose name only starts like it is not it.
 expect pass "rigging is not rig" "$cpal" \
   '0000000100abe600 t __ZN7hyperme7rigging3foo17h0123456789abcdefE'
