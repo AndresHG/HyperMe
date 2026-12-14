@@ -4,8 +4,9 @@
 # First, for every nightly job in scripts/nightly-jobs.txt, the newest finished run on master, its
 # age and its word (green; late when older than 36 hours; red when older than 60 hours, or not a
 # success with no open tracking issue; reported when not a success and its tracking issue is
-# open), then the budget nightly's `budget-nightly.sh --check`, then every open tracking issue. It
-# is the version gate's R-3 with --detail, so that rule lives in one place (scripts/version-gate.sh).
+# open), then every open tracking issue. Hosted nights only: nothing on the owner's Mac (#936,
+# #973). It is the version gate's R-3 with --detail, so that rule lives in one place
+# (scripts/version-gate.sh).
 #
 # Then master's head: every workflow run on it started by push or schedule (CI, End to end, Look,
 # Rig build, Gates, Security and the rest), red and cancelled ones named, and the tracking issue

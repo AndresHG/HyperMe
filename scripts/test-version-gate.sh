@@ -4,11 +4,13 @@
 # every case plants one bad input and expects that question, and only that one, red: an untagged
 # step, a person code outside P1 to P7, an `[m]` or `[mac]` step with no green result, an owner
 # row naming a test that does not exist or in prose, a stale or silent nightly, a provider change
-# with no check, a missing release record, a report that ran nothing read as passed.
+# with no check, a missing release record, a report that ran nothing read as passed. Since #973
+# also: a step not automated yet, the owner's exceptions, the hosted idle check, evidence by kind,
+# and the released commit's rule.
 #
 # Everything is made up: a throwaway git repository, reports in the ledger's own formats, a steps
-# file, a hands-on table, a candidate record, a stand-in `gh` and a stand-in budget tool. The
-# gate's own helpers run for real (hands-on.sh plan, rig-ledger.sh, budget-nightly.sh --check).
+# file, a hands-on table, a candidate record and a stand-in `gh` (runs, issues, artifacts). The
+# gate's own helpers run for real (hands-on.sh plan, rig-ledger.sh, candidate-record.sh).
 #
 # Prints `ok <case>` or `not ok <case>` per case, and exits non-zero when any case failed.
 #
@@ -58,6 +60,8 @@ fn a_test_that_fails() {}
 fn a_test_no_report_holds() {}
 EOF
 printf '#!/bin/sh\necho case-a\n' > "$R/scripts/test-made-up.sh"
+# The candidate's list (#973): the repository's, less `rig/*`, so a case can tell which list is read.
+grep -vx 'rig/\*' "$root/scripts/release-may-differ.txt" > "$R/scripts/release-may-differ.txt"
 git -C "$R" add -A && git -C "$R" commit -qm base
 git -C "$R" tag v0.3.0
 BASE=$(git -C "$R" rev-parse HEAD)
@@ -67,6 +71,13 @@ CHANGE=$(git -C "$R" rev-parse HEAD)
 echo "v2" > "$R/crates/hyperme-providers/src/mcp.rs"
 git -C "$R" commit -qam "a connector change"
 C=$(git -C "$R" rev-parse HEAD)   # the candidate
+# A commit off the candidate whose measuring tools differ: an idle check run from it is not the
+# candidate's (#973 review).
+git -C "$R" checkout -q -b tools-changed
+echo "changed" > "$R/scripts/idle-compare.sh"
+git -C "$R" add -A && git -C "$R" commit -qm "changed tools"
+TOOLS=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q -
 
 # ------------------------------------------------------------------ reports for the candidate
 
@@ -132,11 +143,13 @@ write_record() {
   echo "# made up" > "$R/docs/results/2026-12-11-update-test.md"
   cat > "$REC" <<EOF
 hands-on passed $TABLE
-update-test passed docs/results/2026-12-11-update-test.md
-idle-compare passed https://github.com/example/runs/1
+update-test passed $RUN
+idle-compare passed $IDLE
 rehearsal passed $RUN
 EOF
   rehearsal_run "$C" success
+  idle_run success
+  idle_report "$BASE" "$C" GREEN
 }
 # The rehearsal run the record's line names (#920), as gh api answers for it.
 RUN=https://github.com/AndresHG/HyperMe/actions/runs/2
@@ -144,6 +157,28 @@ rehearsal_run() { # <head commit> <conclusion> [<event>] [<workflow>]
   mkdir -p "$FIX"
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${4:-.github/workflows/release-rehearsal.yml}" "${3:-workflow_dispatch}" \
     "$(git -C "$R" rev-parse "$1")" completed "$2" "$RUN" > "$FIX/run-2.tsv"
+}
+
+# The idle check run the record's idle-compare line names (#958): its fields as gh api answers,
+# and the report its artifact holds.
+IDLE=https://github.com/AndresHG/HyperMe/actions/runs/3
+idle_run() { # <conclusion> [<event>] [<workflow>] [<status>] [<head commit>]
+  mkdir -p "$FIX"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${3:-.github/workflows/idle-check.yml}" "${2:-workflow_dispatch}" \
+    "$(git -C "$R" rev-parse "${5:-HEAD}")" "${4:-completed}" "$1" "$IDLE" > "$FIX/run-3.tsv"
+}
+idle_report() { # <before commit> <after commit> <verdict>
+  mkdir -p "$FIX/artifact-3-idle-pull-request"
+  b=$(git -C "$R" rev-parse "$1") a=$(git -C "$R" rev-parse "$2")
+  cat > "$FIX/artifact-3-idle-pull-request/report.md" <<EOF
+# Idle comparison (T-9), 2026-12-13
+
+- Machine: VirtualMac2,1, macOS 26.7.3
+- Before: ${b%"${b#????????}"} (/Users/runner/work/_temp/apps/base/HyperMe Dev.app)
+- After: ${a%"${a#????????}"} (/Users/runner/work/_temp/apps/point/HyperMe Dev.app)
+
+verdict: $3
+EOF
 }
 
 write_provider_check() { # <commit> <result>
@@ -188,6 +223,12 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do [ "$1" = --workflow ] && wf=$2; shift; done
     cat "$GATE_FIX/runs-$wf.json" 2>/dev/null || echo "[]" ;;
   "issue list") cat "$GATE_FIX/issues.json" 2>/dev/null || echo "[]" ;;
+  # candidate-record.sh check-idle downloads the run's artifact: `run download <id> --repo r -n <name> -D <dir>`.
+  "run download")
+    id=$3 name="" dir=""
+    while [ $# -gt 0 ]; do case "$1" in -n) name=$2 ;; -D) dir=$2 ;; esac; shift; done
+    [ -d "$GATE_FIX/artifact-$id-$name" ] || { echo "no artifact $name in run $id" >&2; exit 1; }
+    mkdir -p "$dir" && cp -R "$GATE_FIX/artifact-$id-$name/." "$dir/" ;;
   # candidate-record.sh check reads a run: its fields as the --jq of read_run prints them.
   "api repos/"*) id=${2##*/}; cat "$GATE_FIX/run-$id.tsv" 2>/dev/null || { echo "HTTP 404: no run $id" >&2; exit 1; } ;;
   *) echo "gh stand-in: $*" >&2; exit 9 ;;
@@ -203,27 +244,16 @@ printf 'app-start.yml Nightly app start is red\n' > "$R/scripts/nightly-jobs.txt
 run_at 10 success > "$FIX/runs-app-start.yml.json"
 echo "[]" > "$FIX/issues.json"
 
-# The budget nightly's report tool: --check answers from $BUDGET_VERDICT and $BUDGET_AGE_H.
-cat > "$work/quality.sh" <<'EOF'
-#!/bin/sh
-# budgets --check <file> --max-age-hours <n>
-[ "$1 $2" = "budgets --check" ] || { echo "stand-in: $*" >&2; exit 9; }
-[ "$4" = --max-age-hours ] || { echo "stand-in: no --max-age-hours" >&2; exit 9; }
-if [ "${BUDGET_AGE_H:-1}" -gt "$5" ]; then echo "red: the last result is older than $5 hours"; exit 1; fi
-case "${BUDGET_VERDICT:-green}" in
-  green) echo green; exit 0 ;;
-  red) echo red; exit 1 ;;
-  no_data) echo "no data"; exit 3 ;;
-esac
-EOF
-chmod +x "$work/quality.sh" "$work/gh.sh"
-mkdir -p "$work/budgets"
+chmod +x "$work/gh.sh"
 
 export GATE_FIX="$FIX"
 GATE_ROOT=$(cd "$R" && pwd -P); export GATE_ROOT
 export VERSION_GATE_GH="sh $work/gh.sh"
 export VERSION_GATE_NOW="$NOW"
-export VERSION_GATE_BUDGET="sh $root/scripts/budget-nightly.sh --check --tool $work/quality.sh --out-dir $work/budgets"
+# #973 AC-6 (#936): R-3 reads the hosted nights only. The old setting that named the budget tool on
+# the owner's Mac is a tripwire here: if the gate ever calls it, the marker file appears.
+printf '#!/bin/sh\ntouch "%s"\n' "$work/budget-called" > "$work/budget.sh"  # ignores any argument
+export VERSION_GATE_BUDGET="sh $work/budget.sh"
 
 fresh() {
   write_steps
@@ -234,7 +264,8 @@ fresh() {
   printf 'app-start.yml Nightly app start is red\n' > "$R/scripts/nightly-jobs.txt"
   run_at 10 success > "$FIX/runs-app-start.yml.json"
   echo "[]" > "$FIX/issues.json"
-  unset BUDGET_VERDICT BUDGET_AGE_H VERSION_GATE_LEDGER || true
+  unset VERSION_GATE_LEDGER || true
+  unset VERSION_GATE_MAY_DIFFER || true  # sh keeps an assignment made before a function call
 }
 
 OUT="$work/out"
@@ -282,6 +313,18 @@ set +e
 sh "$gate" --root "$R" --bogus > "$OUT" 2>&1; code=$?
 set -e
 if [ "$code" = 2 ]; then ok "AC-1 an unknown argument is a wrong call (exit 2)"; else not_ok "AC-1 an unknown argument is a wrong call (exit 2), got $code"; fi
+
+# #973 (coordinator, 13 December 2026): a [mac] pass is counted apart from a [run] pass, and is a
+# machine's alone only when the table says unattended; otherwise the owner was present.
+fresh
+run_gate steps
+has "#973 AC-2 R-1 counts a [mac] pass with the owner present apart from the machine's" "1 mac passed with the owner present"
+has "#973 AC-2 R-1 counts a [run] pass as such" "1 run passed"
+
+fresh
+sed -i.bak 's/| M-1 | mac | passed | the dev app on his Mac |/| M-1 | mac | passed | the dev app on his Mac, unattended (background control) |/' "$R/$TABLE" && rm -f "$R/$TABLE.bak"
+run_gate steps
+has "#973 AC-2 R-1 counts a [mac] pass the table calls unattended as such" "1 mac passed unattended"
 
 # ------------------------------------------------------------------ AC-1, R-1: the steps
 
@@ -567,25 +610,14 @@ run_gate
 only_red "AC-1 R-3 does not let a hand-started green run hide a red night (review of PR 910)" R-3
 
 fresh
-BUDGET_VERDICT=red; export BUDGET_VERDICT
-run_gate
-only_red "AC-1 R-3 is red when the budget nightly's check is red" R-3
-
-fresh
-BUDGET_VERDICT=no_data; export BUDGET_VERDICT
-run_gate
-only_red "AC-1 R-3 is red when the budget nightly has no data" R-3
-
-fresh
-BUDGET_AGE_H=40; export BUDGET_AGE_H
-run_gate
-if grep -q '^R-3 late ' "$OUT" && [ "$code" = 0 ]; then ok "AC-1 R-3 says late for a budget result 40 hours old"
-else not_ok "AC-1 R-3 says late for a budget result 40 hours old"; sed 's/^/#   /' "$OUT"; fi
-
-fresh
-BUDGET_AGE_H=61; export BUDGET_AGE_H
-run_gate
-only_red "AC-1 R-3 is red for a budget result older than 60 hours" R-3
+rm -f "$work/budget-called"
+run_gate --detail nightly
+if grep -q '^R-3 green ' "$OUT" && [ ! -e "$work/budget-called" ] && ! grep -qi 'budget' "$OUT"; then
+  ok "#973 AC-6 R-3 reads the hosted nights only and calls no tool on the owner's Mac (#936)"
+else
+  not_ok "#973 AC-6 R-3 reads the hosted nights only and calls no tool on the owner's Mac (#936)"
+  [ -e "$work/budget-called" ] && echo "#   the budget tool was called"; sed 's/^/#   /' "$OUT"
+fi
 
 fresh
 : > "$R/scripts/nightly-jobs.txt"
@@ -740,7 +772,7 @@ expect "AC-1 R-6 is red for a hands-on table of another commit" R-6 red
 expect "AC-1 R-1 is red too for a table of another commit" R-1 red
 
 fresh
-echo "update-test passed docs/results/no-such-file.md" >> "$REC"
+echo "idle-compare passed docs/results/no-such-file.md" >> "$REC"
 run_gate
 only_red "AC-1 R-6 is red for a record line that says passed with no evidence" R-6
 
@@ -750,18 +782,18 @@ run_gate
 only_red "AC-1 R-6 is red for a record line of no known kind" R-6
 
 fresh
-echo "update-test passed docs/results/candidates/$C.md" >> "$REC"
+echo "idle-compare passed docs/results/candidates/$C.md" >> "$REC"
 run_gate
 only_red "AC-1 R-6 is red for a passed line whose evidence is the record itself (follow-up of PR 910)" R-6
 
 fresh
-echo "update-test passed docs/Results/candidates/$C.md" >> "$REC"
+echo "idle-compare passed docs/Results/candidates/$C.md" >> "$REC"
 run_gate
 only_red "AC-1 R-6 is red for the record as its own evidence with its capitals changed (follow-up of PR 910)" R-6
 
 fresh
 ln "$REC" "$R/docs/results/hard-link.md"
-echo "update-test passed docs/results/hard-link.md" >> "$REC"
+echo "idle-compare passed docs/results/hard-link.md" >> "$REC"
 run_gate
 rm -f "$R/docs/results/hard-link.md"
 only_red "AC-1 R-6 is red for a hard link to the record as its evidence (follow-up of PR 910)" R-6
@@ -772,12 +804,12 @@ run_gate
 only_red "AC-1 R-6 is red for a record line whose word is not passed, failed or not run" R-6
 
 fresh
-echo "update-test passed /etc/hosts" >> "$REC"
+echo "idle-compare passed /etc/hosts" >> "$REC"
 run_gate
 only_red "AC-1 R-6 is red for evidence outside the repository (an absolute path)" R-6
 
 fresh
-echo "update-test passed ../outside.md" >> "$REC"
+echo "idle-compare passed ../outside.md" >> "$REC"
 echo x > "$R/../outside.md"
 run_gate
 only_red "AC-1 R-6 is red for evidence outside the repository (a ../ path)" R-6
@@ -808,6 +840,331 @@ sh "$gate" --root "$R" --commit "$C" --version 0.3.2 --steps "$STEPS" --reports 
 set -e
 expect "AC-1 R-1 is red when the only report is of another commit" R-1 red
 expect "AC-1 R-6 is red when the hands-on table's passed [run] step ran on another commit" R-6 red
+
+
+# ------------------------------------------------------------------ #973 AC-2: not automated yet
+
+add_not_automated() {
+  printf '| N-1 | dropdown | Set a tool to Off | a line | MACHINE could, the tools cannot [not automated: #974] |\n' > "$work/na-row"
+  awk -v row="$(cat "$work/na-row")" '{print} /^\| K-1 /{print row}' "$STEPS" > "$STEPS.new" && mv "$STEPS.new" "$STEPS"
+  write_table "$C" passed passed
+}
+fresh
+add_not_automated
+run_gate
+only_red "#973 AC-2 R-1 is red while a step is not automated yet" R-1
+has "#973 AC-2 R-1 counts the not-automated steps apart" "1 not automated"
+has "#973 AC-2 R-1 names each not-automated step with its issue" "N-1 #974"
+
+fresh
+add_not_automated
+run_gate --detail steps
+has "#973 AC-2 --detail prints a not-automated step as such" "N-1    not-automated #974"
+
+# ------------------------------------------------------------------ #973 AC-4: exceptions
+
+fresh
+write_provider_check "$BASE" passed
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
+run_gate
+if [ "$code" = 0 ] && grep -q '^R-4 red, excepted providers: ' "$OUT" && grep -qF '2026-12-13' "$OUT" \
+  && grep -qF '"Excepción anotada"' "$OUT"; then
+  ok "#973 AC-4 a red answer with the owner's exception reads red, excepted, with his words and date, and exits 0"
+else
+  not_ok "#973 AC-4 a red answer with the owner's exception reads red, excepted, with his words and date, and exits 0"
+  echo "#   exit $code"; sed 's/^/#   /' "$OUT"
+fi
+
+fresh
+add_not_automated
+echo 'exception R-1:not-automated 2026-12-13 "Sí a las dos"' >> "$REC"
+run_gate
+if [ "$code" = 0 ] && grep -q '^R-1 red, excepted steps: ' "$OUT"; then ok "#973 AC-4 not-automated steps the owner excepted read red, excepted"
+else not_ok "#973 AC-4 not-automated steps the owner excepted read red, excepted"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+write_provider_check "$BASE" passed
+echo 'exception R-5:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
+run_gate
+only_red "#973 AC-4 an exception for another question leaves the red one red, exit 1" R-4
+
+fresh
+write_provider_check "$BASE" passed
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
+add_not_automated
+run_gate
+if [ "$code" = 1 ] && grep -q '^R-1 red ' "$OUT" && grep -q '^R-4 red, excepted ' "$OUT"; then
+  ok "#973 AC-4 one excepted red does not hide another red: exit 1"
+else not_ok "#973 AC-4 one excepted red does not hide another red: exit 1"; echo "#   exit $code"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
+run_gate
+if [ "$code" = 0 ] && grep -q '^R-4 green ' "$OUT"; then ok "#973 AC-4 an exception for a green answer changes nothing"
+else not_ok "#973 AC-4 an exception for a green answer changes nothing"; sed 's/^/#   /' "$OUT"; fi
+
+for bad in 'exception R-4:provider-check 2026-12-13 Excepción anotada' \
+  'exception R-4:provider-check 13 December 2026 "Excepción anotada"' 'exception R-9:provider-check 2026-12-13 "Excepción anotada"' \
+  'exception R-4:provider-check 2026-12-13 ""' 'exception R-4:provider-check 2026-13-40 "Excepción anotada"' \
+  'exception R-4 2026-12-13 "Excepción anotada"'; do
+  fresh
+  write_provider_check "$BASE" passed
+  echo "$bad" >> "$REC"
+  run_gate
+  if [ "$code" = 1 ] && grep -q '^R-4 red ' "$OUT" && grep -q '^R-6 red ' "$OUT"; then
+    ok "#973 AC-4 a malformed exception is no exception and R-6 is red: $bad"
+  else not_ok "#973 AC-4 a malformed exception is no exception and R-6 is red: $bad"; sed 's/^/#   /' "$OUT"; fi
+done
+
+fresh
+echo "idle-compare passed docs/results/no-such-file.md" >> "$REC"
+echo 'exception R-6:idle-compare 2026-12-13 "Excepción anotada"' >> "$REC"
+run_gate
+if [ "$code" = 1 ] && grep -q '^R-6 red ' "$OUT" && grep -qF 'never excepted' "$OUT"; then
+  ok "#973 AC-4 R-6 (a check that ran nothing read as passed) is never excepted"
+else not_ok "#973 AC-4 R-6 (a check that ran nothing read as passed) is never excepted"; sed 's/^/#   /' "$OUT"; fi
+
+# An exception lifts only the cause it names (#973 review): any other cause keeps the answer red.
+fresh
+write_provider_check "$BASE" passed
+run_gate
+has "#973 AC-4 a red answer names the cause an exception would name" "(to except: R-4:provider-check)"
+
+fresh
+idle_run failure
+echo 'exception R-5:idle-compare 2026-12-13 "Excepción anotada"' >> "$REC"
+sed -i.bak "s|^rehearsal passed .*|rehearsal failed $RUN|" "$REC" && rm -f "$REC.bak"
+run_gate
+if [ "$code" = 1 ] && grep -q '^R-5 red ' "$OUT" && grep -qF 'R-5:rehearsal' "$OUT"; then
+  ok "#973 AC-4 an idle-compare exception does not lift a failed rehearsal in the same answer"
+else not_ok "#973 AC-4 an idle-compare exception does not lift a failed rehearsal in the same answer"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+add_not_automated
+write_table "$C" failed passed
+echo 'exception R-1:not-automated 2026-12-13 "Sí a las dos"' >> "$REC"
+run_gate
+if [ "$code" = 1 ] && grep -q '^R-1 red ' "$OUT"; then
+  ok "#973 AC-4 a not-automated exception does not lift a failed [mac] step"
+else not_ok "#973 AC-4 a not-automated exception does not lift a failed [mac] step"; sed 's/^/#   /' "$OUT"; fi
+
+# ------------------------------------------------------------------ #973 AC-7: the hosted idle check
+
+fresh
+idle_run success workflow_dispatch .github/workflows/idle-check.yml completed "$TOOLS"
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check run from a commit whose scripts differ from the candidate's" R-5 red
+has "#973 AC-7 R-5 says the run's tools differ" "differ from"
+
+fresh
+idle_run failure
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check run that did not conclude success" R-5 red
+
+fresh
+idle_run success pull_request
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check started by a pull request's label, not by hand" R-5 red
+
+fresh
+idle_run success workflow_dispatch .github/workflows/release-rehearsal.yml
+run_gate
+expect "#973 AC-7 R-5 is red for a run of another workflow as the idle comparison" R-5 red
+
+fresh
+idle_run "" workflow_dispatch .github/workflows/idle-check.yml in_progress
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check still running" R-5 red
+
+fresh
+idle_report "$BASE" "$CHANGE" GREEN
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check that measured another commit" R-5 red
+has "#973 AC-7 R-5 says which commit it measured" "measured"
+expect "#973 AC-8 R-6 is red for that idle check too" R-6 red
+
+fresh
+idle_report "$CHANGE" "$C" GREEN
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check against another base than the previous release" R-5 red
+
+fresh
+idle_report "$BASE" "$C" RED
+run_gate
+expect "#973 AC-7 R-5 is red for an idle check whose report is not GREEN" R-5 red
+
+fresh
+rm -rf "$FIX/artifact-3-idle-pull-request"
+run_gate
+expect "#973 AC-7 R-5 is red when the idle check's report cannot be read (an expired artifact)" R-5 red
+
+fresh
+rm -f "$FIX/run-3.tsv"
+run_gate
+expect "#973 AC-7 R-5 is red when gh cannot read the idle check run" R-5 red
+
+fresh
+grep -v '^idle-compare ' "$REC" > "$REC.new" && mv "$REC.new" "$REC"
+echo "idle-compare passed $RUN" >> "$REC"
+run_gate
+expect "#973 AC-7 R-5 is red for a rehearsal run given as the idle comparison" R-5 red
+
+# ------------------------------------------------------------------ #973 AC-8: evidence by kind
+
+idle_file() { # <after commit> <verdict> [<before commit>] [<after suffix>] -> docs/results/2026-12-13-idle-candidate.md
+  a=$(git -C "$R" rev-parse "$1") b=$(git -C "$R" rev-parse "${3:-$BASE}")
+  printf '# Idle comparison (T-9), 2026-12-13\n\n- Before: %s (a)\n- After: %s%s (b)\n\nverdict: %s\n' \
+    "${b%"${b#????????}"}" "${a%"${a#????????}"}" "${4:-}" "$2" > "$R/docs/results/2026-12-13-idle-candidate.md"
+  echo "idle-compare passed docs/results/2026-12-13-idle-candidate.md" >> "$REC"
+}
+fresh
+idle_file "$C" GREEN
+run_gate
+if [ "$code" = 0 ]; then ok "#973 AC-8 an idle comparison report of the candidate that reads GREEN is idle-compare evidence"
+else not_ok "#973 AC-8 an idle comparison report of the candidate that reads GREEN is idle-compare evidence"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+idle_file "$CHANGE" GREEN
+run_gate
+only_red "#973 AC-8 R-6 is red for an idle report of another commit" R-6
+
+fresh
+idle_file "$C" RED
+run_gate
+only_red "#973 AC-8 R-6 is red for a passed idle line whose report is not GREEN" R-6
+
+fresh
+idle_file "$C" GREEN "$BASE" -dirty
+run_gate
+only_red "#973 AC-8 R-6 is red for an idle report of a build with uncommitted changes (-dirty)" R-6
+
+fresh
+idle_file "$C" GREEN "$CHANGE"
+run_gate
+only_red "#973 AC-8 R-6 is red for an idle report against another base than the previous release" R-6
+has "#973 AC-8 R-6 names the previous release" "not the previous release"
+
+fresh
+echo "idle-compare passed docs/results/2026-12-11-update-test.md" >> "$REC"
+run_gate
+only_red "#973 AC-8 R-6 is red for any other file as idle-compare evidence" R-6
+
+fresh
+echo "update-test passed docs/results/2026-12-11-update-test.md" >> "$REC"
+run_gate
+expect "#973 AC-8 R-6 is red for a file as update-test evidence (only a rehearsal run writes it)" R-6 red
+
+fresh
+grep -v '^hands-on ' "$REC" > "$REC.new" && mv "$REC.new" "$REC"
+cp "$R/$TABLE" "$R/docs/results/2026-12-11-notes.md"
+echo "hands-on passed docs/results/2026-12-11-notes.md" >> "$REC"
+run_gate
+expect "#973 AC-8 R-6 is red for a hands-on line whose evidence is not a hands-on table" R-6 red
+
+fresh
+echo "hands-on passed https://example.invalid/table" >> "$REC"
+run_gate
+expect "#973 AC-8 R-6 is red for a link as hands-on evidence" R-6 red
+
+fresh
+write_provider_check "$CHANGE" passed
+echo "provider-check passed docs/results/2026-12-11-provider-check.md" >> "$REC"
+run_gate
+only_red "#973 AC-8 R-6 is red for a provider check of another commit as the candidate's" R-6
+
+fresh
+write_provider_check "$C" passed
+echo "provider-check passed docs/results/2026-12-11-provider-check.md" >> "$REC"
+run_gate
+if [ "$code" = 0 ]; then ok "#973 AC-8 a provider check of the candidate is provider-check evidence"
+else not_ok "#973 AC-8 a provider check of the candidate is provider-check evidence"; sed 's/^/#   /' "$OUT"; fi
+
+# ------------------------------------------------------------------ #973 AC-10: the released commit
+
+release_head() { # <file to change> -> a commit after the candidate changing only that file, in $H
+  b="rel-$$-$(printf '%s' "$1" | tr -c 'A-Za-z0-9' -)"  # a branch name cannot end in .lock
+  git -C "$R" checkout -q -b "$b" "$C" 2>/dev/null || git -C "$R" checkout -q "$b"
+  mkdir -p "$R/$(dirname "$1")"
+  echo "records" >> "$R/$1"
+  git -C "$R" add -- "$1" && git -C "$R" commit -qm "records after the candidate" -- "$1"
+  H=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" checkout -q "$C" 2>/dev/null
+}
+fresh
+release_head docs/results/2026-12-13-records.md
+run_gate --release-head "$H"
+if [ "$code" = 0 ] && grep -q '^Release green ' "$OUT"; then
+  ok "#973 AC-10 a released commit that differs from the candidate only in its records is green"
+else not_ok "#973 AC-10 a released commit that differs from the candidate only in its records is green"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+release_head scripts/made-up-later.sh
+run_gate --release-head "$H"
+if [ "$code" = 1 ] && grep -q '^Release red ' "$OUT" && grep -qF 'scripts/made-up-later.sh' "$OUT"; then
+  ok "#973 AC-10 a released commit with any other change is red, names the file, exit 1"
+else not_ok "#973 AC-10 a released commit with any other change is red, names the file, exit 1"; echo "#   exit $code"; sed 's/^/#   /' "$OUT"; fi
+
+# What may differ is what does not ship (coordinator, 13 December 2026): documentation, and the test
+# system scripts/release-may-differ.txt lists; never what the release builds, signs or publishes.
+for path in docs/plans/2026-12-13-later.md specs/975-made-up/spec.md docs/themes/made-up.md \
+  scripts/test-made-up-later.sh scripts/morning-report.sh .github/workflows/made-up.yml; do
+  fresh
+  release_head "$path"
+  run_gate --release-head "$H"
+  expect "#973 AC-10 a released commit may change $path after the candidate" Release green
+done
+for path in crates/hyperme-providers/src/speechmatics.rs Cargo.lock Cargo.toml app/web/src/made-up.ts \
+  scripts/bundle-macos.sh scripts/release-macos.sh scripts/signing.sh scripts/ci-quarantine.sh \
+  docs/config-rollback.md docs/made-up/include.rs .cargo/config.toml rust-toolchain.toml deny.toml \
+  scripts/version-gate.sh scripts/release-may-differ.txt scripts/ci-docs-only.sh scripts/hands-on.sh \
+  scripts/candidate-record.sh scripts/rig-ledger.sh scripts/nightly-jobs.txt scripts/provider-files.txt \
+  CHANGELOG.md; do
+  fresh
+  release_head "$path"
+  run_gate --release-head "$H"
+  expect "#973 AC-10 a released commit that changes $path (it ships, or the build reads it) is red" Release red
+done
+# The commit being released cannot widen the list: the gate reads the candidate's (review of 6a3cc8f).
+fresh
+b="rel-$$-widen"
+git -C "$R" checkout -q -b "$b" "$C"
+echo "scripts/made-up-later.sh" >> "$R/scripts/release-may-differ.txt"
+echo "later" > "$R/scripts/made-up-later.sh"
+git -C "$R" add -A scripts && git -C "$R" commit -qm "widens its own list"
+H=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q "$C"
+run_gate --release-head "$H"
+if grep -q '^Release red ' "$OUT" && grep -qF 'scripts/made-up-later.sh' "$OUT" && [ "$code" = 1 ]; then
+  ok "#973 AC-10 a released commit that widens the list and uses it is red: the candidate's list is read"
+else not_ok "#973 AC-10 a released commit that widens the list and uses it is red: the candidate's list is read"; sed 's/^/#   /' "$OUT"; fi
+fresh
+release_head rig/made-up/x.sh
+run_gate --release-head "$H"
+expect "#973 AC-10 a path only the gate's own tree lists, not the candidate's, is red" Release red
+# The list cannot widen past what ships: a list that names everything still refuses the crates.
+printf '*\ncrates/*\n' > "$work/may-differ-all.txt"
+fresh
+release_head crates/hyperme-providers/src/lib.rs
+VERSION_GATE_MAY_DIFFER="$work/may-differ-all.txt" run_gate --release-head "$H"
+expect "#973 AC-10 a list naming every path still refuses a change that ships" Release red
+fresh
+release_head scripts/made-up-later.sh
+VERSION_GATE_MAY_DIFFER="$work/may-differ-all.txt" run_gate --release-head "$H"
+expect "#973 AC-10 a path the list names is allowed (the list is read)" Release green
+
+fresh
+run_gate --release-head "$CHANGE"
+expect "#973 AC-10 a released commit that does not contain the candidate is red" Release red
+
+fresh
+run_gate --release-head "$C"
+expect "#973 AC-10 the candidate itself is a released commit that differs by nothing" Release green
+
+fresh
+release_head scripts/made-up-later.sh
+echo 'exception R-4:provider-check 2026-12-13 "Excepción anotada"' >> "$REC"
+run_gate --release-head "$H"
+if [ "$code" = 1 ]; then ok "#973 AC-10 no exception line lifts the released-commit rule"; else not_ok "#973 AC-10 no exception line lifts the released-commit rule"; fi
 
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed"

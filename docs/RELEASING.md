@@ -236,21 +236,52 @@ day too. Either one failing stops the release before anything is uploaded.
    Then rehearse that commit ("The release rehearsal", above) and bring its lines into the
    candidate record; `scripts/version-gate.sh release` reads them (R-5).
 2. Run the idle check on the release commit against the previous release, and wait for it to
-   be green (about 50 minutes on a hosted Mac; T-9 AC-4):
+   be green (about 50 minutes on a hosted Mac; T-9 AC-4). Then write its link as the
+   candidate's `idle-compare` line; `scripts/version-gate.sh release` checks the run itself (R-5,
+   `scripts/candidate-record.sh check-idle`: started by hand, green, the candidate measured
+   against the previous release, from a commit whose `scripts/` and `.github/` are the
+   candidate's). Its artifact is kept 14 days; after that, run it again.
 
    ```sh
    gh workflow run idle-check.yml -f base=v<previous version> -f point=<release commit>
+   # when it is green:
+   echo "idle-compare passed <that run's link>" >> docs/results/candidates/<release commit>.md
    ```
 
-   The comparison of the candidate on the owner's Mac (`scripts/idle-compare.sh --record`, T-9
-   AC-5) is a step of its own, which `scripts/version-gate.sh release` reads (R-5).
-3. On an up-to-date, clean `master`:
+   The comparison on the owner's Mac (`scripts/idle-compare.sh --record`, T-9 AC-5) writes the
+   same line with its report as evidence, when it can run.
+3. Write the candidate's records by one pull request that changes only `docs/results/` (the
+   rehearsal's and the idle check's lines, the hands-on table, the owner's exceptions in his own
+   words, one `exception R-<n>:<cause>` line for each cause he accepted, as the gate prints it;
+   [the format](results/candidates/README.md)), and run the gate on the candidate until it exits 0:
 
    ```sh
-   scripts/release-macos.sh --unsigned --notes notes.md --publish
+   sh scripts/version-gate.sh --version <version> --steps docs/results/<version, dots as dashes>-hands-on-steps.md --commit <candidate>
    ```
 
-   It runs fmt, clippy and the tests; the tests are CI's own command
+   **The released commit and the rehearsed one** (#973). The records pull request always lands
+   after the rehearsed commit, and specs, theme files and test-system scripts merge all the time,
+   so `master` is never the candidate itself. The rule: the commit released must contain the
+   candidate and may differ from it only in what does not ship. That is documentation as
+   `scripts/ci-docs-only.sh` reads it (never a document the build reads, never Rust), and the
+   test-system paths `scripts/release-may-differ.txt` lists. Never `app/`, `crates/`, `Cargo.toml`,
+   `Cargo.lock` or any other root file but Markdown, `CHANGELOG.md` (a test reads it), `.cargo/`, `.config/`, the scripts that build,
+   sign, check or publish the release, or the gate's own files and inputs (`version-gate.sh`, that
+   list, `ci-docs-only.sh`, `candidate-record.sh`, `hands-on.sh`, `rig-ledger.sh`,
+   `nightly-jobs.txt`, `provider-files.txt`), whatever that list says. The gate runs from the
+   released tree, so a change to it could judge itself; the list is read as the candidate has it.
+   Anything else makes a new candidate, rehearsed again. The release script holds the rule: it refuses to publish otherwise, and refuses an
+   untracked file under `docs/results/` (the gate would read a record the release lacks).
+4. On an up-to-date, clean `master`:
+
+   ```sh
+   scripts/release-macos.sh --unsigned --notes notes.md --publish --candidate <candidate>
+   ```
+
+   Before anything else is built it runs the version gate on the candidate, with
+   `--release-head HEAD` for the rule above, and stops on any exit but 0: every question green,
+   or red and excepted by the owner in the candidate's record. `--rehearse`, `--checks-only` and
+   a build without `--publish` never run the gate. Then it runs fmt, clippy and the tests; the tests are CI's own command
    (`sh scripts/ci-quarantine.sh run macos`, then `report macos`), so the tests on
    `.config/quarantine.txt` are left out of the run that can stop the release, run on their own,
    and a quarantined test that fails is printed as a warning; then the doc tests, as CI's own
@@ -263,11 +294,11 @@ day too. Either one failing stops the release before anything is uploaded.
 
    With Developer ID set up, drop `--unsigned`: the script then signs with the hardened runtime,
    notarises and staples the app and the DMG, and checks them with `spctl` and `stapler` too.
-4. Do the release-day checks of "What the rehearsal cannot prove" (above), 1 and 2, then open the
+5. Do the release-day checks of "What the rehearsal cannot prove" (above), 1 and 2, then open the
    draft on GitHub, read it, and publish it. Publishing is what makes the update visible
    to installed copies.
-5. Tag check: `gh release view v<version>` shows the five files.
-6. After publishing, two changes, in one pull request or two:
+6. Tag check: `gh release view v<version>` shows the five files.
+7. After publishing, two changes, in one pull request or two:
    - the workspace version moved past the published one, as a working number (the next patch:
      `version` in the root `Cargo.toml`, then `Cargo.lock` and `spikes/flowbench/Cargo.lock`;
      no heading in `CHANGELOG.md`). The release rehearsal refuses a version that is not above
