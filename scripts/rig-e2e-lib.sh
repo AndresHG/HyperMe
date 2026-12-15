@@ -431,8 +431,15 @@ marks_are() {
   rig_get /rig/marks | jq -e --argjson p "$1" --argjson l "$2" '.parked == $p and .lit == $l' > /dev/null 2>&1
 }
 marks_now() { rig_get /rig/marks || echo none; }
-# rig_count <path> <key>: a number from one of the rig's JSON answers, 0 when it has none.
-rig_count() { rig_get "$1" | jq -r --arg k "$2" '.[$k] // 0' 2> /dev/null || echo 0; }
+# rig_count <path> <key>: a number from one of the rig's JSON answers, 0 when the answer has no
+# such key, and empty when the rig gave no JSON answer: a check on it then fails, never passes
+# unread (review of PR 1007).
+rig_count() {
+  local body
+  body=$(rig_get "$1")
+  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg k "$2" '.[$k] // 0 | numbers' 2> /dev/null
+}
+is_number() { case $1 in "" | *[!0-9]*) return 1 ;; esac; }
 # task_db <query>: one value from the scenario's task store, read-only.
 task_db() {
   local db="${data_dir:-$work/data}/hyperme.sqlite3"
@@ -537,7 +544,7 @@ create_draft_off_ends_a_parked_draft() {
     elif ! until_n 5 marks_are false false; then
       why="5 s after create_draft Off the marks say $(marks_now)"
     fi
-    set_tool create_draft read || [ -n "$why" ] || why="create_draft did not go back to read"
+    set_tool create_draft ask || [ -n "$why" ] || why="create_draft did not go back to ask, the preset's"
     gone_home
   fi
   clear_pill
@@ -601,7 +608,8 @@ account_off_while_writing_ends_the_draft() {
   local why mark emails
   mark=$(record_count)
   emails=$(rig_count /rig/requests rig-email)
-  why=$(open_draft thread-t2 rig)
+  is_number "$emails" || why="the rig's request count was not read: $(rig_get /rig/requests)"
+  [ -n "$why" ] || why=$(open_draft thread-t2 rig)
   if [ -z "$why" ] && ! until_n 3 page_has pill "Writing a draft"; then
     why="no \"Writing a draft…\" on the card: $(pill_text)"
   fi
@@ -618,7 +626,7 @@ account_off_while_writing_ends_the_draft() {
         why="get_thread calls: $(calls_since "$mark" get_thread), not the one"
       elif [ "$(calls_since "$mark" create_draft)" -ne 0 ]; then
         why="the stand-in received create_draft"
-      elif [ "$(rig_count /rig/requests rig-email)" -ne "$emails" ]; then
+      elif [ "$(rig_count /rig/requests rig-email)" != "$emails" ]; then
         why="the model was asked for the draft: rig-email went from $emails to $(rig_count /rig/requests rig-email)"
       fi
     fi
@@ -705,6 +713,8 @@ drafts_off_for_one_account_keeps_the_other() {
       sleep 3
       if ! draft_shown; then
         why="B's Draft card went when A's drafts went off: $(pill_text)"
+      elif ! marks_are false true; then
+        why="B's mark is not lit, or the Draft is parked, after A's drafts went off: $(marks_now)"
       elif [ "$(calls_for "$mark" get_thread other)" -ne 0 ] || [ "$(calls_for "$mark" create_draft other)" -ne 0 ]; then
         why="calls for A after the switch: get_thread $(calls_for "$mark" get_thread other), create_draft $(calls_for "$mark" create_draft other)"
       fi
@@ -803,22 +813,34 @@ capture_saw_curl() { [ "$(off_loopback | grep -c 'proc curl:')" -gt 0 ]; }
 # AC-32: no sign of a real account. The record holds calls and no forbidden line; the real
 # Keychain was not called; and the capture, which saw this script's own request to the internet,
 # saw no packet of the app beyond loopback. Ends the capture.
+# keep_keychain <start>: the start's count of real Keychain calls, kept before scripts/rig-e2e.sh
+# stops it for the next start, so the end check, which runs in the last start, reads them all.
+keep_keychain() {
+  local calls
+  calls=$(rig_get /rig/keychain-calls)
+  echo "$1 ${calls:-none}" >> "$work/keychain-counts"
+}
+# Every start's record: the main start's and each start of its own (scripts/rig-e2e.sh).
+all_records() { cat "$work/data/google-calls.jsonl" "$work"/*/data/google-calls.jsonl 2> /dev/null; }
 the_google_stand_in_saw_nothing_forbidden() {
-  local calls app_pid=$pid
+  local calls earlier app_pid=$pid
   calls=$(rig_get /rig/keychain-calls)
   calls=${calls:-none}
+  earlier=$(awk '$2 != "0"' "$work/keychain-counts" 2> /dev/null | head -1)
   if [ -n "$capture_pid" ]; then
     curl -s -o /dev/null --max-time 10 https://github.com || true
     sleep 2
     capture_stop
     capture_ran=yes
   fi
-  if [ "$(record | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)" -lt 1 ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "the stand-in's record holds no tool call, so it cannot vouch for anything"
-  elif [ -n "$(forbidden_lines)" ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "a forbidden line in the record: $(forbidden_lines | head -1)"
+  if [ "$(all_records | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)" -lt 1 ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "the stand-in's records hold no tool call, so they cannot vouch for anything"
+  elif [ -n "$(all_records | jq -c 'select(.forbidden == true)' 2> /dev/null)" ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "a forbidden line in a record: $(all_records | jq -c 'select(.forbidden == true)' 2> /dev/null | head -1)"
   elif [ "$calls" != 0 ]; then
     not_ok the_google_stand_in_saw_nothing_forbidden "the real Keychain was called (the rig counted: $calls)"
+  elif [ -n "$earlier" ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "the real Keychain was called in an earlier start, or its count was not read (start and count: $earlier)"
   elif [ "${capture_ran:-}" != yes ]; then
     not_ok the_google_stand_in_saw_nothing_forbidden "no packet capture ran"
   elif ! capture_saw_curl; then

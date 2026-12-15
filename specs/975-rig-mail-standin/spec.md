@@ -302,7 +302,8 @@ command, as the page does, wherever they need a pull (architect 4).
   the line goes; a `connectors_review` while it is Off shows that review's `search_threads` in the
   record and no `list_events`. E2E. [check: e2e::calendar_tool_off_shows_its_line]
 - AC-23. **M-11, the state.** A Draft on the seeded T-1 thread opens (`tasks_draft`), its preview
-  card shows the cleanup stand-in's words, and is parked (the card's own command); `/rig/marks` says
+  card shows the cleanup stand-in's words, and is parked (a typed question's card takes the panel,
+  `sheet_ask`, as spec 577 R-8 parks it; no page command parks a Draft, slice 4); `/rig/marks` says
   parked and lit. `create_draft` set to Off through its `<select>`: within 5 s `/rig/marks` says not
   parked and not lit. E2E.
   [check: e2e::create_draft_off_ends_a_parked_draft]

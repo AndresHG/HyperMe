@@ -119,6 +119,7 @@ ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
 pill_up() { [ "$(js pill "return document.readyState")" = '"complete"' ]; }
 start_app() {
   local file
+  if [ -n "$started" ]; then keep_keychain "$started"; fi
   stop
   file=$(scenario "$1")
   if [ "$1" = main ]; then data_dir="$work/data"; else data_dir="$work/$1/data"; fi

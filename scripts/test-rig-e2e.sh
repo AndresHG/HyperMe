@@ -288,4 +288,47 @@ if [ "$(draft_with "Save draft")" = ok ] && [ -z "$(draft_with Save)" ]; then
 else
   fail "a Draft's preview needs its Save draft button"
 fi
+# Spec 975 slice 4, AC-32 over three starts (review of PR 1007): the end check runs in the last
+# start, so it reads each earlier start's Keychain count, kept before it stopped, and every
+# start's record.
+earlier_starts() { # earlier Keychain count, earlier record, last record -> the test's line
+  (
+    setup earlier > /dev/null
+    pid=4242
+    mkdir -p "$work/slow/data" "$work/two/data"
+    data_dir="$work/two/data"
+    echo "main $1" > "$work/keychain-counts"
+    printf '%s\n' "$2" | grep . > "$work/slow/data/google-calls.jsonl"
+    printf '%s\n' "$3" | grep . > "$work/two/data/google-calls.jsonl"
+    printf '%s\n' "$curl_out" > "$work/packets.txt"
+    capture_pid=1
+    capture_stop() { capture_pid=""; }
+    curl() { echo 0; }
+    the_google_stand_in_saw_nothing_forbidden > /dev/null 2>&1
+    grep -E '^(not )?ok the_google_stand_in_saw_nothing_forbidden$' "$tap" | cut -c1-2
+  )
+}
+got="$(earlier_starts 0 "$calls" "") $(earlier_starts 1 "$calls" "$calls") $(earlier_starts 0 "$forbidden" "$calls") $(earlier_starts none "$calls" "$calls")"
+if [ "$got" = "ok no no no" ]; then
+  pass "the end check reads every start: a Keychain call or a forbidden line in an earlier one is red"
+else
+  fail "the end check reads every start (calls only earlier, Keychain earlier, forbidden earlier, earlier count unread: $got, not ok no no no)"
+fi
+
+# Review of PR 1007: a count the rig did not answer is not a number, so a check on it fails
+# instead of passing unread (AC-25's model requests).
+count_unread() { # what /rig/requests answers -> rig_count's value
+  (
+    setup "count-$2" > /dev/null
+    answer_body=$1
+    rig_get() { printf '%s' "$answer_body"; }
+    rig_count /rig/requests rig-email
+  )
+}
+if [ "$(count_unread '{"rig-email":2}' a)" = 2 ] && [ "$(count_unread '{}' b)" = 0 ] \
+  && [ -z "$(count_unread '' c)" ] && [ -z "$(count_unread 'nope' d)" ]; then
+  pass "an unread count is not a number"
+else
+  fail "an unread count is not a number (2: $(count_unread '{"rig-email":2}' a), none: $(count_unread '{}' b), unread: $(count_unread '' c), bad: $(count_unread nope d))"
+fi
 exit "$total_failures"
