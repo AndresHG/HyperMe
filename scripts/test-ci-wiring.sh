@@ -21,7 +21,7 @@ fresh() {
   rm -rf "${work:?}/root"
   mkdir -p "$work/root/.github" "$work/root/scripts"
   cp -R "$repo/.github/workflows" "$work/root/.github/workflows"
-  cp "$repo"/scripts/test-*.sh "$repo/scripts/ci-runs-lib.sh" "$work/root/scripts/"
+  cp "$repo"/scripts/test-*.sh "$repo/scripts/ci-runs-lib.sh" "$repo/scripts/nightly-jobs.txt" "$work/root/scripts/"
 }
 # fails <case> <line it must print>
 fails() {
@@ -110,12 +110,35 @@ edit master-report.yml 's/workflows: \[CI, /workflows: [CI, Matrix, /'
 fails "AC-4 a macOS job in a matrix is found" "matrix.yml ('Matrix') has a macOS job but rerun-cancelled.yml does not follow it"
 
 fresh
-edit rerun-cancelled.yml 's/workflows: \[CI, End to end, Look, Rig build\]/workflows: [CI, End to end, Look]/'
+edit rerun-cancelled.yml 's/, Rig build\]/]/'
 fails "AC-4 a master Mac workflow left out of rerun-cancelled.yml" "rig-build.yml ('Rig build') has a macOS job but rerun-cancelled.yml does not follow it"
 
 fresh
 sed 's/^RERUN_WORKFLOWS=.*/RERUN_WORKFLOWS="ci.yml e2e.yml rig-build.yml"/' "$work/root/scripts/ci-runs-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/ci-runs-lib.sh"
 fails "AC-4 a master Mac workflow left out of RERUN_WORKFLOWS" "pages-look.yml has a macOS job but RERUN_WORKFLOWS in scripts/ci-runs-lib.sh does not name it"
+
+# A scheduled run is a run of master too (GitHub runs it on the default branch): the nightly App
+# start was cancelled with no runner on 14 December 2026 and nothing re-ran it.
+fresh
+sed 's/^RERUN_WORKFLOWS=.*/RERUN_WORKFLOWS="ci.yml e2e.yml live.yml pages-look.yml rig-build.yml"/' "$work/root/scripts/ci-runs-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/ci-runs-lib.sh"
+fails "a nightly Mac workflow left out of RERUN_WORKFLOWS" "app-start.yml has a macOS job but RERUN_WORKFLOWS in scripts/ci-runs-lib.sh does not name it"
+
+fresh
+edit rerun-cancelled.yml 's/App start, //'
+fails "a nightly Mac workflow left out of rerun-cancelled.yml" "app-start.yml ('App start') has a macOS job but rerun-cancelled.yml does not follow it"
+
+fresh
+printf 'name: Night\non:\n  schedule:\n    - cron: "0 4 * * *"\njobs:\n  a:\n    runs-on: ubuntu-latest\n' > "$W/night.yml"
+fails "a scheduled workflow no report follows" "night.yml ('Night') runs on a schedule on master but neither master-report.yml nor scripts/nightly-jobs.txt follows it"
+
+fresh
+printf 'name: Night\non: schedule\njobs:\n  a:\n    runs-on: ubuntu-latest\n' > "$W/night.yml"
+fails "a schedule written inline is read" "night.yml ('Night') runs on a schedule on master but neither master-report.yml nor scripts/nightly-jobs.txt follows it"
+
+fresh
+printf 'name: Night\non:\n  schedule:\n    - cron: "0 4 * * *"\njobs:\n  a:\n    runs-on: macos-26\n' > "$W/night.yml"
+printf 'night.yml Night is red\n' >> "$work/root/scripts/nightly-jobs.txt"
+fails "a nightly in nightly-jobs.txt with a Mac job still needs the re-run" "night.yml ('Night') has a macOS job but rerun-cancelled.yml does not follow it"
 
 fresh
 edit master-report.yml 's/workflows: \[CI, /workflows: [CI, Gone, /'

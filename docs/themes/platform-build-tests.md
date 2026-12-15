@@ -193,9 +193,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   failed, or was cancelled with nothing to re-run it, or cancelled again after its re-run, opens
   or adds to it; a green run closes it once every workflow's newest push run on master is green.
   `rerun-cancelled.yml` re-runs a Mac job no runner took for CI, End to end, Look and Rig build
-  (#964); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`, which also holds the job
-  rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a workflow on push to
-  master is left out of either list, or a `scripts/test-*.sh` is run by no workflow.
+  (#964), and the nightly App start and Live rig (#1008: the nightly App start of 14 December
+  2026 lost its runner and stayed red); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`,
+  which also holds the job rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a
+  workflow on push to master, or on a schedule (a nightly runs on master too), is left out of
+  either list or followed by no report, or a `scripts/test-*.sh` is run by no workflow.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
