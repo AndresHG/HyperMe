@@ -385,3 +385,95 @@ fn only_the_mail_line_ticks_mail() {
         ["calendar"]
     );
 }
+
+const DRAFTS_LINE: &str = "Sign in again to let Hyper save drafts";
+const MAIL_COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
+const DRAFTS_LABEL: &str = "Mail: write drafts for you to send";
+
+/// One invented account of `connector`, "work", with these saved switches and recorded scopes.
+fn account_of(connector: &str, features: &[&str], granted: &[&str]) -> cs::AccountEntry {
+    connectors(&format!(
+        "[[connectors.accounts]]\nconnector = \"{connector}\"\nlabel = \"work\"\nfeatures = {features:?}\ngranted_scopes = {granted:?}\n"
+    ))
+    .accounts
+    .remove(0)
+}
+
+/// #990 AC-1, AC-2: Drafts saved on but `gmail.compose` not granted (left unticked on Google's
+/// consent page): the account may not draft, its page shows the drafts line, whose sheet keeps
+/// Drafts ticked, and Privacy does not list drafts.
+#[test]
+fn issue990_drafts_not_granted_read_as_off_with_a_line() {
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let google = registry.get("google").unwrap();
+    let refused = google_account(&["gmail", "gmail.drafts"], Some(&[MAIL_READ]));
+    assert!(!setup::may_use(google, &refused, "gmail.drafts"));
+    assert!(setup::may_use(google, &refused, "gmail"));
+    assert_eq!(
+        setup::missing(google, &refused),
+        [pair("gmail.drafts", DRAFTS_LINE)]
+    );
+    assert!(
+        setup::features_for_missing(google, &refused, "gmail.drafts")
+            .contains(&"gmail.drafts".to_owned())
+    );
+    let connectors = Connectors {
+        accounts: vec![refused],
+        ..Connectors::default()
+    };
+    let reads = &setup::privacy(&registry, &connectors).accounts[0].reads;
+    assert_eq!(reads, &["Mail: read your inbox"]);
+}
+
+/// #990 AC-3, AC-4: no drafts line with `gmail.compose` granted, with Drafts switched off, or
+/// with no scopes recorded (an older account keeps its saved Drafts); with mail itself not
+/// granted, only the mail line shows (its sheet keeps Drafts ticked).
+#[test]
+fn issue990_no_drafts_line_when_granted_off_or_older() {
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let google = registry.get("google").unwrap();
+    let granted = google_account(&["gmail", "gmail.drafts"], Some(&[MAIL_READ, MAIL_COMPOSE]));
+    let switched_off = google_account(&["gmail"], Some(&[MAIL_READ]));
+    let older = google_account(&["gmail", "gmail.drafts"], None);
+    for (name, account) in [
+        ("granted", &granted),
+        ("off", &switched_off),
+        ("older", &older),
+    ] {
+        assert!(setup::missing(google, account).is_empty(), "{name}");
+    }
+    assert!(setup::may_use(google, &granted, "gmail.drafts"));
+    assert!(setup::may_use(google, &older, "gmail.drafts"));
+    let connectors = Connectors {
+        accounts: vec![granted],
+        ..Connectors::default()
+    };
+    assert!(
+        setup::privacy(&registry, &connectors).accounts[0]
+            .reads
+            .contains(&DRAFTS_LABEL.to_owned())
+    );
+    let no_mail = google_account(&["gmail", "gmail.drafts"], Some(&CALENDAR_READ));
+    assert_eq!(setup::missing(google, &no_mail), [pair("gmail", MAIL_LINE)]);
+    assert!(!setup::may_use(google, &no_mail, "gmail.drafts"));
+}
+
+/// #990 AC-5: every optional switch follows what was granted once scopes are recorded: Linear's
+/// write and GitHub's private repositories (`repo`, which also covers `public_repo`). Neither
+/// has a line of its own.
+#[test]
+fn issue990_every_optional_switch_follows_the_grant() {
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let linear = registry.get("linear").unwrap();
+    let github = registry.get("github").unwrap();
+    let read_only = account_of("linear", &["linear", "linear.write"], &["read"]);
+    let write = account_of("linear", &["linear", "linear.write"], &["read", "write"]);
+    assert!(!setup::may_use(linear, &read_only, "linear.write"));
+    assert!(setup::may_use(linear, &write, "linear.write"));
+    assert!(setup::missing(linear, &read_only).is_empty());
+    let public = account_of("github", &["issues", "issues.private"], &["public_repo"]);
+    let private = account_of("github", &["issues", "issues.private"], &["repo"]);
+    assert!(!setup::may_use(github, &public, "issues.private"));
+    assert!(setup::may_use(github, &private, "issues.private"));
+    assert!(setup::may_use(github, &private, "issues"));
+}

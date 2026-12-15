@@ -224,6 +224,12 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     to the model), and Disconnect ends the account's Draft at once even when the rest fails.
     Every outside action (ticket, event, Draft, preset action) checks its switches again right
     before the call, and Save checks again when Gmail's approval is answered;
+  - Drafts follow what Google granted ([#990](https://github.com/AndresHG/hyperme/issues/990),
+    owner, 16 December 2026): with scopes recorded, a saved optional switch the provider left out
+    reads as off (`connector_setup::granted`, the same rule for Linear's write and GitHub's private
+    repositories). A Google account whose Drafts were left unticked on the consent page may not
+    draft and shows "Sign in again to let Hyper save drafts" (the preset's `optional_missing`);
+    its sheet keeps Drafts ticked. An account with no scopes recorded keeps its saved Drafts;
   - card #703's default ([#703](https://github.com/AndresHG/hyperme/issues/703)): #749's net,
     plus the recheck asking about to-dos closed in the last 7 days when the pull's page of 50
     is not the whole inbox (a moved-back mail past that page);

@@ -334,6 +334,9 @@ pub struct Server {
     /// The account row's line when the account has not got the server, such
     /// as mail for an account connected before 0.3 (#668, as `Implied::missing`).
     pub missing: Option<String>,
+    /// The account row's line for an optional switch the user saved but the provider did not
+    /// grant, by feature, such as drafts left unticked on Google's consent page (#990).
+    pub optional_missing: BTreeMap<String, String>,
 }
 
 /// An optional feature with no switch of its own (spec 232 R-32, R-33, R-35a): signed in with
@@ -792,6 +795,8 @@ struct ServerFile {
     #[serde(default, rename = "preview")]
     _retired_preview: Retired,
     missing: Option<String>,
+    #[serde(default)]
+    optional_missing: BTreeMap<String, String>,
 }
 
 /// Words that make a tool name one that sends or posts, wherever they stand (#380).
@@ -974,6 +979,7 @@ impl CustomServer {
                 daily_units: None,
                 units: BTreeMap::new(),
                 missing: None,
+                optional_missing: BTreeMap::new(),
             }],
             tools: self.tools.clone(),
             unlisted: ToolAccess::Ask,
@@ -1177,6 +1183,14 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                 )));
             }
         }
+        for feature in server.optional_missing.keys() {
+            if !server.optional_labels.contains_key(feature) {
+                return Err(fail(format!(
+                    "server {}: optional_missing {feature} needs a switch (optional_labels)",
+                    server.id
+                )));
+            }
+        }
         servers.push(Server {
             id: server.id,
             transport: Transport::Http(server.url),
@@ -1189,6 +1203,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             daily_units: server.daily_units,
             units: server.units,
             missing: server.missing,
+            optional_missing: server.optional_missing,
         });
     }
     for action in &file.actions {

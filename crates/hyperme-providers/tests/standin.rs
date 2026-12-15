@@ -710,6 +710,14 @@ const COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
 /// The shipped Google preset with its five addresses moved to the stand-in, under the id
 /// `standingoogle` (a presets folder may not replace `google`).
 fn rehomed(standin: &StandIn, name: &str) -> Connector {
+    rehomed_registry(standin, name)
+        .get("standingoogle")
+        .unwrap()
+        .clone()
+}
+
+/// The registry holding [`rehomed`]'s connector, for checks that take a registry.
+fn rehomed_registry(standin: &StandIn, name: &str) -> Registry {
     let oauth = standin.oauth().unwrap();
     let text = include_str!("../../hyperme-core/presets/google.toml")
         .replace(
@@ -735,19 +743,83 @@ fn rehomed(standin: &StandIn, name: &str) -> Connector {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("standingoogle.toml"), text).unwrap();
-    cs::registry(Some(&dir), &Connectors::default())
-        .unwrap()
-        .get("standingoogle")
-        .unwrap()
-        .clone()
+    cs::registry(Some(&dir), &Connectors::default()).unwrap()
+}
+
+/// #990 AC-1, AC-2, AC-3: a sign-in with Drafts on, through the stand-in's OAuth end points.
+/// With `grant_only` read-only (Drafts left unticked on the consent page), the account may read
+/// mail but not draft (`may_draft` answers no, so a Draft stops before it reads or sends
+/// anything) and its page shows the drafts line; with both scopes granted, it may draft and
+/// shows no line.
+#[tokio::test]
+async fn issue990_a_sign_in_without_compose_reads_drafts_as_off() {
+    let standin = standin().await;
+    let registry = rehomed_registry(&standin, "drafts-grant");
+    let google = registry.get("standingoogle").unwrap().clone();
+    let store = MemorySecretStore::default();
+    setup::save_client(
+        &store,
+        "standingoogle",
+        &ClientCredentials {
+            client_id: "invented-client-id".to_owned(),
+            client_secret: Some("invented-client-secret".to_owned()),
+        },
+    )
+    .unwrap();
+    let client = setup::oauth_client(&google, &store).unwrap();
+    let features =
+        core_setup::sign_in_features(&google, &["gmail".to_owned(), "gmail.drafts".to_owned()]);
+    for (label, grant_only) in [("readonly", Some(READONLY)), ("all", None)] {
+        match grant_only {
+            Some(scope) => standin.grant_only(&[scope]),
+            None => standin.grant_only(&[READONLY, COMPOSE]),
+        }
+        let signed = setup::sign_in_account(
+            &client,
+            &google,
+            &AllowingBrowser,
+            &store,
+            label,
+            &features,
+            DEFAULT_LISTEN_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        let mut connectors = Connectors::default();
+        core_setup::add_account(
+            &mut connectors,
+            "standingoogle",
+            label,
+            &features,
+            Some(&signed.granted),
+        )
+        .unwrap();
+        let account = &connectors.accounts[0];
+        let may_draft =
+            hyperme_core::mail::draft::may_draft(&registry, &connectors.accounts, &account.id());
+        let lines = core_setup::missing(&google, account);
+        assert!(core_setup::may_use(&google, account, "gmail"), "{label}");
+        if grant_only.is_some() {
+            assert!(!may_draft, "{label}");
+            assert_eq!(
+                lines,
+                [(
+                    "gmail.drafts".to_owned(),
+                    "Sign in again to let Hyper save drafts".to_owned()
+                )]
+            );
+        } else {
+            assert!(may_draft, "{label}");
+            assert!(lines.is_empty(), "{lines:?}");
+        }
+    }
 }
 
 /// AC-10: the app's own sign-in, through the stand-in's OAuth end points, asks for
 /// `gmail.readonly` and `gmail.compose`; by default both are granted and saved as
 /// `granted_scopes`; with `grant_only` read-only, only that scope is saved. The record holds the
 /// sign-in's requests by path, never a code or a token. (Whether Drafts then read as off is the
-/// app's rule, not the stand-in's: `connector_setup::granted` takes a saved switch as granted;
-/// see the spec's AC-10.)
+/// app's rule, not the stand-in's: `issue990_a_sign_in_without_compose_reads_drafts_as_off`.)
 #[tokio::test]
 async fn a_sign_in_grants_what_the_script_says() {
     let standin = standin().await;

@@ -146,10 +146,11 @@
     <span style="white-space:nowrap"><button onclick={() => onsignin(page.features)}>Sign in again</button> <button onclick={disconnect}>Disconnect</button></span>
   </div>
   <!-- Spec 232 R-33: an older account may read events but not add them until it signs in again;
-       #668: one connected without mail may not read it. The line's sheet opens with what is
-       missing ticked; the app never asks on its own. -->
+       #668: one connected without mail may not read it; #990: one whose Drafts Google did not grant
+       may not save drafts. The line's sheet opens with what is missing ticked; the app never asks
+       on its own. -->
   {#each page.sign_in_lines as line (line.line)}
-    <div class="row" data-words="sign in again add events calendar write read mail">
+    <div class="row" data-words="sign in again add events calendar write read mail save drafts">
       <div class="what">{line.line}<small>Google adds the new access only with a new sign-in.</small></div>
       <button onclick={() => onsignin(line.features)}>Sign in</button>
     </div>
