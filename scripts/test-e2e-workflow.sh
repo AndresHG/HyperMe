@@ -50,7 +50,7 @@ step() {
   else
     cp "$root/scripts/rig-e2e-lib.sh" "$d/scripts/rig-e2e-lib.sh"
   fi
-  (cd "$d" && RUNNER_TEMP="$d/tmp" GITHUB_STEP_SUMMARY="$d/summary" bash "$work/step.sh" > "$d/out" 2>&1) \
+  (cd "$d" && RUNNER_TEMP="$d/tmp" GITHUB_STEP_SUMMARY="$d/summary" bash -eo pipefail "$work/step.sh" > "$d/out" 2>&1) \
     && echo 0 || echo $?
 }
 all_ok=$(for t in $listed; do printf 'ok %s\\n' "$t"; done)
