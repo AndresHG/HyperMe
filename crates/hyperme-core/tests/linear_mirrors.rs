@@ -950,3 +950,15 @@ async fn the_close_card_names_the_key_after_issue() {
         assert_eq!(offer.arguments["id"], "uuid-0042");
     }
 }
+
+/// #990 AC-5 (review of PR 1012): no offer when the write switch is saved but Linear did not
+/// grant `write` (recorded scopes "read" only), since `save_issue` would be refused.
+#[tokio::test]
+async fn issue990_no_close_offer_when_write_not_granted() {
+    let store = MemoryTaskStore::default();
+    let task = mirrored_task(&store).await;
+    let not_granted = config("[\"linear\", \"linear.write\"]\ngranted_scopes = [\"read\"]");
+    assert!(sync::close_offer(&task, &gated(&not_granted), &not_granted.connectors).is_none());
+    let granted = config("[\"linear\", \"linear.write\"]\ngranted_scopes = [\"read\", \"write\"]");
+    assert!(sync::close_offer(&task, &gated(&granted), &granted.connectors).is_some());
+}

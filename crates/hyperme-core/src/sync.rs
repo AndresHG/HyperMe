@@ -2966,7 +2966,8 @@ pub fn close_offer(
         .iter()
         .filter(|a| a.tool == tool)
         .find_map(|a| a.needs.as_ref())
-        && !crate::connector_setup::features_on(connector, entry).contains(needs)
+        // #990: switched on and granted, or the close would be refused.
+        && !crate::connector_setup::may_use(connector, entry, needs)
     {
         return None;
     }

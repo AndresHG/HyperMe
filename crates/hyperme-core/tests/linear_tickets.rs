@@ -702,3 +702,35 @@ fn a_short_key_counts_only_as_whole_words() {
     assert_eq!(tracker.account, "github:work");
     assert_eq!(tracker.flag, Some("last used"));
 }
+
+/// #990 AC-5 (review of PR 1012): a Linear account whose write switch is saved but not granted
+/// (recorded scopes "read" only) is no tracker: a ticket goes to GitHub, and with Linear alone a
+/// ticket, said "in Linear" or with no tracker named, is refused with "Linear needs you to sign
+/// in again", never "no tracker".
+#[test]
+fn issue990_a_linear_write_not_granted_takes_no_ticket() {
+    let not_granted = format!("{LINEAR}granted_scopes = [\"read\"]\n");
+    let config = config(&format!("{GITHUB}{not_granted}"));
+    let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
+    assert_eq!(plan.account, "github:work");
+    let alone = self::config(&not_granted);
+    for words in [
+        "create a ticket for this in Linear",
+        "create a ticket for this",
+    ] {
+        let refused = ticket::plan_said(
+            &json!({"title": "X"}),
+            &registry(&alone),
+            &alone.connectors,
+            &alone.connectors,
+            None,
+            words,
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused,
+            TicketError::SignInAgain("Linear".to_owned()),
+            "{words}"
+        );
+    }
+}

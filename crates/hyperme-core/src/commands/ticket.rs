@@ -23,7 +23,7 @@ use crate::actions::{Gate, Preview, gate, preview};
 use crate::commands::tools::ToolRegistry;
 use crate::config::Connectors;
 use crate::connector_settings::AccountEntry;
-use crate::connector_setup::features_on;
+use crate::connector_setup::{features_on, may_use};
 use crate::registry::{Action, Connector, CreatedPaths, Registry};
 
 /// The built-in tool's name.
@@ -283,11 +283,13 @@ fn trackers<'a>(registry: &'a Registry, connectors: &'a Connectors) -> Vec<Track
         .filter_map(|account| {
             let connector = registry.get(&account.connector)?;
             let action = tracker_action(connector)?;
-            let switched = action
+            // #990: switched on and granted; one saved but not granted is refused below with
+            // "sign in again" (`unready_tracker`, which reads the saved switch).
+            let usable = action
                 .needs
                 .as_ref()
-                .is_none_or(|needs| features_on(connector, account).contains(needs));
-            switched.then_some(Tracker {
+                .is_none_or(|needs| may_use(connector, account, needs));
+            usable.then_some(Tracker {
                 account,
                 connector,
                 action,
@@ -538,14 +540,34 @@ pub fn plan_said(
     if let Some(why) = unready_tracker(registry, all, ready, words) {
         return Err(why);
     }
-    // No tracker named and none ready, but one set up whose sign-in is gone: say so, as the
-    // preview card's ↵ would have failed before (fifth review).
+    // No tracker named and none ready, but one set up whose sign-in is gone, or whose tickets
+    // switch is saved but was not granted (#990): say so, as the preview card's ↵ would have
+    // failed before (fifth review).
     if trackers(registry, ready).is_empty()
-        && let Some(gone) = trackers(registry, all).first()
+        && let Some(gone) = trackers(registry, all)
+            .first()
+            .map(|t| t.connector)
+            .or_else(|| saved_tracker(registry, all))
     {
-        return Err(TicketError::SignInAgain(gone.connector.name.clone()));
+        return Err(TicketError::SignInAgain(gone.name.clone()));
     }
     plan_with(args, registry, ready, last_used, Some(words))
+}
+
+/// A tracker with an account on whose tickets switch is saved, granted or not (#990).
+fn saved_tracker<'a>(registry: &'a Registry, all: &Connectors) -> Option<&'a Connector> {
+    all.accounts
+        .iter()
+        .filter(|a| a.enabled)
+        .find_map(|account| {
+            let connector = registry.get(&account.connector)?;
+            let action = tracker_action(connector)?;
+            let saved = action
+                .needs
+                .as_ref()
+                .is_none_or(|needs| features_on(connector, account).contains(needs));
+            saved.then_some(connector)
+        })
 }
 
 /// The keyword row of tickets (`[[commands.keywords]]`, `command = "ticket"`).
