@@ -250,4 +250,42 @@ if [ -z "$(reviewed_with '{"ok":"not checked"}' '{"ok":"checked"}' a)" ] \
 else
   fail "a failed Review is red, though the other Review's call is in the record"
 fi
+# Issue 1006: Settings did not open on the first ask (Home's page was not ready), so the account
+# page never came and the test went red. open_account asks again while the page is not there.
+account_after() { # the ask that lands (1 = the first) -> ok when open_account reached the page
+  (
+    setup "account-$1" > /dev/null
+    lands=$1
+    : > "$work/asks"
+    open_home() { return 0; }
+    js() {
+      case "$2" in *openSettings*) echo x >> "$work/asks" ;; esac
+      echo true
+    }
+    tool_select() { [ "$(grep -c . "$work/asks")" -ge "$lands" ]; }
+    open_account && echo ok
+  )
+}
+if [ "$(account_after 1)" = ok ] && [ "$(account_after 3)" = ok ]; then
+  pass "open_account asks Settings again when its first ask is lost"
+else
+  fail "open_account asks Settings again when its first ask is lost (first: $(account_after 1), third: $(account_after 3))"
+fi
+
+# Spec 975 slice 4: a Draft's preview is its words and its enabled "Save draft" button (the label
+# DraftPanel.svelte shows; the first hosted run looked for "Save" and saw no preview).
+draft_with() { # label the page's button has -> ok when draft_shown passed
+  (
+    setup "draft-$1" > /dev/null
+    label=$1
+    page_has() { return 0; }
+    js() { case "$2" in *"\"$label\""*) echo true ;; *) echo false ;; esac; }
+    draft_shown && echo ok
+  )
+}
+if [ "$(draft_with "Save draft")" = ok ] && [ -z "$(draft_with Save)" ]; then
+  pass "a Draft's preview needs its Save draft button"
+else
+  fail "a Draft's preview needs its Save draft button"
+fi
 exit "$total_failures"

@@ -292,10 +292,16 @@ review() {
 tool_select() { [ "$(js home "return !!document.querySelector('select[aria-label=\"$1\"]')")" = true ]; }
 tool_is() { [ "$(js home "return (document.querySelector('select[aria-label=\"$1\"]') || {}).value || null")" = "\"$2\"" ]; }
 # open_account: Settings → Connectors → the rig account, its Tools shown.
+# Asks Settings for the account's page again on each tick until its tools show: an ask that
+# came before Home's page was ready was lost and Settings never opened (#1006).
 open_account() {
   open_home home
+  until_n 10 account_page_up
+}
+account_page_up() {
+  tool_select search_threads && return 0
   js home "window.openSettings('connectors/$account'); return true" > /dev/null
-  until_n 10 tool_select search_threads
+  tool_select search_threads
 }
 # set_tool <tool> <read|ask|off>: through the tool's own <select>, as a person's change does.
 set_tool() {
@@ -458,8 +464,10 @@ press_pill() { # label
   js pill "const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === $(jq -n --arg t "$1" '$t') && !b.disabled);
     if (b) b.click(); return !!b" > /dev/null
 }
-# A Draft's preview is on the pill: the cleanup stand-in's words and its Save.
-draft_shown() { page_has pill "$draft_words" && pill_button Save; }
+# A Draft's preview is on the pill: the cleanup stand-in's words and its button (DraftPanel's
+# `card.main`).
+save_label="Save draft"
+draft_shown() { page_has pill "$draft_words" && pill_button "$save_label"; }
 draft_gone() { ! page_has pill "$draft_words"; }
 pill_text() { js pill 'return document.body.innerText.slice(0, 300)'; }
 # sign_in <label> <features...>: "Sign in again" with those switches, through the rig browser
@@ -495,7 +503,7 @@ calls_for() {
   record | tail -n +"$(($1 + 1))" | jq -c --arg t "$2" --arg a "$3" 'select(.rpc == "tools/call" and .tool == $t and .account == $a)' 2> /dev/null | grep -c .
 }
 # The words a Draft's card shows: the cleanup stand-in's (scripts/rig-e2e.sh sets them per start).
-draft_words=${draft_words:-$cleaned}
+draft_words=${draft_words:-${cleaned:-}}
 # report <test> <why>: ok when there is no why; then no forbidden line in the record either.
 report() {
   local why=$2
@@ -602,7 +610,7 @@ account_off_while_writing_ends_the_draft() {
       why="the card still reads Writing a draft… 2 s after the account went off"
     else
       sleep 10
-      if page_has pill "$draft_words" || pill_button Save; then
+      if page_has pill "$draft_words" || pill_button "$save_label"; then
         why="a Draft card came after the account went off: $(pill_text)"
       elif [ "$(calls_since "$mark" get_thread)" -ne 1 ]; then
         why="get_thread calls: $(calls_since "$mark" get_thread), not the one"
@@ -635,7 +643,7 @@ save_on() {
   why=$(open_draft "$1" "$2")
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
   if [ -z "$why" ]; then
-    press_pill Save
+    press_pill "$save_label"
     if ! until_n 15 home_is_open; then
       why="#978: Save opened no Settings: $(pill_text)"
     elif ! until_n 15 approval_shown; then
