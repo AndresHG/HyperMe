@@ -1,6 +1,6 @@
 # A stand-in mail and calendar connector for the test rig
 
-**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 and 2 merged (#986, #988); slice 3 in review.
+**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 to 3 merged (#986, #988, #998); slice 4 in review (#1007).
 **Issue:** [#975](https://github.com/AndresHG/hyperme/issues/975), for #953. **Size:** L. It adds a
 module to the rig build, it changes what the rig build's connector layer talks to, and it needs
 more than one pull request.
@@ -154,7 +154,8 @@ fault (#978) a check that may or may not reproduce it: AC-28 says how that is to
   (`connectors.rs:876`), Linear's discovered sign-in (`:932`) and GitHub's device page (`:1111`). The
   rig browser may fetch only the stand-in's address and the app's own loopback redirect and refuses
   any other, so Linear and GitHub sign-ins fail under a scenario and never open a real browser
-  (architect 5). `Browser::open` is synchronous and the app's listener accepts only after it
+  (architect 5). GitHub's device flow asks GitHub for a code before it opens its page, so under a
+  scenario its page is refused first and GitHub is never asked (slice 4). `Browser::open` is synchronous and the app's listener accepts only after it
   returns, so the rig browser makes its fetches on a task of its own and returns at once
   (architect 3).
 - R-15. The stand-in shall take a fresh port at each start: its addresses live only in the loaded
@@ -441,7 +442,9 @@ must be the app's own `127.0.0.1` redirect). Nothing else changes: the app's PKC
 exchange and `add_account` run as for Google. The OAuth client the sign-in reads is the invented one
 in the in-memory keychain (R-13). Linear's discovered sign-in and GitHub's device page get the same
 `rig::Browser` under a scenario, which refuses their addresses: under a scenario no sign-in reaches
-a real browser (R-14).
+a real browser (R-14). The device flow's `connectors_device_start` asks GitHub for a code before
+it opens the page, so under a scenario it checks the page with the rig browser's rule first and
+refuses before any request leaves (slice 4).
 
 ### 7.5 Reading what the user would see
 
