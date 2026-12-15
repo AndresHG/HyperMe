@@ -1,6 +1,6 @@
 # A stand-in mail and calendar connector for the test rig
 
-**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 to 3 merged (#986, #988, #998); slice 4 in review (#1007).
+**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 to 3 merged (#986, #988, #998); slice 4 in review (#1007). Slices 5 and 6 cut by the owner on 16 December 2026 ("podemos saltarnos el 5 y el 6", as the coordinator relayed it): AC-9a, AC-24 and AC-31 are not built; slice 4 is the last. Slice 4 keeps R-8a's model ids and request count, which AC-25 reads.
 **Issue:** [#975](https://github.com/AndresHG/hyperme/issues/975), for #953. **Size:** L. It adds a
 module to the rig build, it changes what the rig build's connector layer talks to, and it needs
 more than one pull request.
@@ -228,7 +228,7 @@ nightly, hosted Mac). Section 8 gives the Mac minutes.
   slice 1 and is not tested twice (critic 10). What is new: after that round trip, the stand-in's
   seed holds exactly one new draft and `list_drafts` lists it (R-3, R-8). Linux.
   [check: standin::an_approved_draft_is_kept_once]
-- AC-9a. The cleanup stand-in answers each kind of request by its model id: a scenario delay on
+- AC-9a. *(Not built: slice 5, cut by the owner on 16 December 2026.)* The cleanup stand-in answers each kind of request by its model id: a scenario delay on
   `rig-chat` delays a Chat request and not a cleanup, command or draft request, and
   `GET /rig/requests` counts each kind (R-8a). Mac Rust. [check: rig::tests::the_cleanup_stand_in_knows_each_kind]
 - AC-10. The OAuth end points: the app's own `sign_in_account` with the stand-in's browser seam
@@ -307,7 +307,7 @@ command, as the page does, wherever they need a pull (architect 4).
   parked and lit. `create_draft` set to Off through its `<select>`: within 5 s `/rig/marks` says not
   parked and not lit. E2E.
   [check: e2e::create_draft_off_ends_a_parked_draft]
-- AC-24. **M-11, the bubble.** The same, with a real click on the bubble after the switch (the live
+- AC-24. *(Not built: slice 6, cut by the owner on 16 December 2026; M-11's bubble click stays in his pass, #1013.)* **M-11, the bubble.** The same, with a real click on the bubble after the switch (the live
   job's gesture helper): no Draft card opens, and the bubble's capture has no lit mark. Live.
   [check: live::a_click_after_drafts_off_opens_no_draft]
 - AC-25. **M-12.** `get_thread` scripted slow (4,000 ms). Draft on T-2; while the card reads
@@ -341,7 +341,7 @@ command, as the page does, wherever they need a pull (architect 4).
   switched off for A: B's Draft card stays and `/rig/marks` still says lit; the record shows no
   `get_thread` and no `create_draft` for A after the switch (A's mail and calendar stay on, so other
   reads for A are allowed; critic 9). E2E. [check: e2e::drafts_off_for_one_account_keeps_the_other]
-- AC-31. **O-20 and #970.** The cleanup stand-in scripted to wait 6,000 ms on `rig-chat` (R-8a). A
+- AC-31. *(Not built: slice 5, cut by the owner on 16 December 2026; O-20 stays in his pass, #970.)* **O-20 and #970.** The cleanup stand-in scripted to wait 6,000 ms on `rig-chat` (R-8a). A
   scripted dictation (the speech stand-in's transcript "Hyper, how many days are in a leap year?")
   opens the answer card. The test first asserts the card was seen on "Thinking…" for at least 1 s
   (so the delay did reach it; critic 4); then, while it shows, `sheet_ask` sends a typed question to
