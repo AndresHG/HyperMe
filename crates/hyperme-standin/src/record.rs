@@ -92,6 +92,14 @@ impl Record {
             "rpc": message.get("method").cloned().unwrap_or(Value::Null),
             "tool": if call { message["params"]["name"].clone() } else { Value::Null },
             "arguments": if call { message["params"]["arguments"].clone() } else { Value::Null },
+            // An approval's round trip (spec 166): the form's `requestState` the call carries
+            // again, and the choice it answers with (spec 975 AC-28).
+            "request_state": if call { message["params"]["requestState"].clone() } else { Value::Null },
+            "choice": if call {
+                message["params"]["inputResponses"]["approval_choice"]["content"]["approval_choice"].clone()
+            } else {
+                Value::Null
+            },
             "account": marked.account,
             "scripted": marked.scripted,
             "forbidden": marked.forbidden,

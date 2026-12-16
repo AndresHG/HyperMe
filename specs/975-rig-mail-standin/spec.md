@@ -1,6 +1,6 @@
 # A stand-in mail and calendar connector for the test rig
 
-**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 and 2 merged (#986, #988); slice 3 in review.
+**Status:** approved by the owner, 13 December 2026, by button in the coordinator's session: "Aprobada, que empiece (Recomendado)" (as the coordinator relayed it). Architect and critic passes answered (section 15). Slices 1 to 3 merged (#986, #988, #998); slice 4 in review (#1007). Slices 5 and 6 cut by the owner on 16 December 2026 ("podemos saltarnos el 5 y el 6", as the coordinator relayed it): AC-9a, AC-24 and AC-31 are not built; slice 4 is the last. Slice 4 keeps R-8a's model ids and request count, which AC-25 reads.
 **Issue:** [#975](https://github.com/AndresHG/hyperme/issues/975), for #953. **Size:** L. It adds a
 module to the rig build, it changes what the rig build's connector layer talks to, and it needs
 more than one pull request.
@@ -154,7 +154,8 @@ fault (#978) a check that may or may not reproduce it: AC-28 says how that is to
   (`connectors.rs:876`), Linear's discovered sign-in (`:932`) and GitHub's device page (`:1111`). The
   rig browser may fetch only the stand-in's address and the app's own loopback redirect and refuses
   any other, so Linear and GitHub sign-ins fail under a scenario and never open a real browser
-  (architect 5). `Browser::open` is synchronous and the app's listener accepts only after it
+  (architect 5). GitHub's device flow asks GitHub for a code before it opens its page, so under a
+  scenario its page is refused first and GitHub is never asked (slice 4). `Browser::open` is synchronous and the app's listener accepts only after it
   returns, so the rig browser makes its fetches on a task of its own and returns at once
   (architect 3).
 - R-15. The stand-in shall take a fresh port at each start: its addresses live only in the loaded
@@ -227,7 +228,7 @@ nightly, hosted Mac). Section 8 gives the Mac minutes.
   slice 1 and is not tested twice (critic 10). What is new: after that round trip, the stand-in's
   seed holds exactly one new draft and `list_drafts` lists it (R-3, R-8). Linux.
   [check: standin::an_approved_draft_is_kept_once]
-- AC-9a. The cleanup stand-in answers each kind of request by its model id: a scenario delay on
+- AC-9a. *(Not built: slice 5, cut by the owner on 16 December 2026.)* The cleanup stand-in answers each kind of request by its model id: a scenario delay on
   `rig-chat` delays a Chat request and not a cleanup, command or draft request, and
   `GET /rig/requests` counts each kind (R-8a). Mac Rust. [check: rig::tests::the_cleanup_stand_in_knows_each_kind]
 - AC-10. The OAuth end points: the app's own `sign_in_account` with the stand-in's browser seam
@@ -301,11 +302,12 @@ command, as the page does, wherever they need a pull (architect 4).
   the line goes; a `connectors_review` while it is Off shows that review's `search_threads` in the
   record and no `list_events`. E2E. [check: e2e::calendar_tool_off_shows_its_line]
 - AC-23. **M-11, the state.** A Draft on the seeded T-1 thread opens (`tasks_draft`), its preview
-  card shows the cleanup stand-in's words, and is parked (the card's own command); `/rig/marks` says
+  card shows the cleanup stand-in's words, and is parked (a typed question's card takes the panel,
+  `sheet_ask`, as spec 577 R-8 parks it; no page command parks a Draft, slice 4); `/rig/marks` says
   parked and lit. `create_draft` set to Off through its `<select>`: within 5 s `/rig/marks` says not
   parked and not lit. E2E.
   [check: e2e::create_draft_off_ends_a_parked_draft]
-- AC-24. **M-11, the bubble.** The same, with a real click on the bubble after the switch (the live
+- AC-24. *(Not built: slice 6, cut by the owner on 16 December 2026; M-11's bubble click stays in his pass, #1013.)* **M-11, the bubble.** The same, with a real click on the bubble after the switch (the live
   job's gesture helper): no Draft card opens, and the bubble's capture has no lit mark. Live.
   [check: live::a_click_after_drafts_off_opens_no_draft]
 - AC-25. **M-12.** `get_thread` scripted slow (4,000 ms). Draft on T-2; while the card reads
@@ -339,7 +341,7 @@ command, as the page does, wherever they need a pull (architect 4).
   switched off for A: B's Draft card stays and `/rig/marks` still says lit; the record shows no
   `get_thread` and no `create_draft` for A after the switch (A's mail and calendar stay on, so other
   reads for A are allowed; critic 9). E2E. [check: e2e::drafts_off_for_one_account_keeps_the_other]
-- AC-31. **O-20 and #970.** The cleanup stand-in scripted to wait 6,000 ms on `rig-chat` (R-8a). A
+- AC-31. *(Not built: slice 5, cut by the owner on 16 December 2026; O-20 stays in his pass, #970.)* **O-20 and #970.** The cleanup stand-in scripted to wait 6,000 ms on `rig-chat` (R-8a). A
   scripted dictation (the speech stand-in's transcript "Hyper, how many days are in a leap year?")
   opens the answer card. The test first asserts the card was seen on "Thinking…" for at least 1 s
   (so the delay did reach it; critic 4); then, while it shows, `sheet_ask` sends a typed question to
@@ -441,7 +443,9 @@ must be the app's own `127.0.0.1` redirect). Nothing else changes: the app's PKC
 exchange and `add_account` run as for Google. The OAuth client the sign-in reads is the invented one
 in the in-memory keychain (R-13). Linear's discovered sign-in and GitHub's device page get the same
 `rig::Browser` under a scenario, which refuses their addresses: under a scenario no sign-in reaches
-a real browser (R-14).
+a real browser (R-14). The device flow's `connectors_device_start` asks GitHub for a code before
+it opens the page, so under a scenario it checks the page with the rig browser's rule first and
+refuses before any request leaves (slice 4).
 
 ### 7.5 Reading what the user would see
 

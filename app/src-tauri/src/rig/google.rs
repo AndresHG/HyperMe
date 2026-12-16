@@ -171,6 +171,28 @@ pub fn start(google: &Google, data_dir: &Path) -> Result<Addresses, String> {
     Ok(addresses)
 }
 
+/// How many drafts each of `labels`' seeds holds now in the running stand-in, for the rig's
+/// `GET /rig/drafts` (spec 975 AC-28, AC-29): a saved draft is one more.
+pub fn drafts(labels: &[&str]) -> serde_json::Value {
+    let running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    match running.as_ref() {
+        Some((standin, _)) => drafts_of(standin, labels),
+        None => serde_json::json!({}),
+    }
+}
+
+/// [`drafts`] of one stand-in.
+fn drafts_of(standin: &StandIn, labels: &[&str]) -> serde_json::Value {
+    let counts = labels
+        .iter()
+        .filter_map(|label| {
+            let seed = standin.seed(label)?;
+            Some(((*label).to_owned(), seed.drafts.len().into()))
+        })
+        .collect();
+    serde_json::Value::Object(counts)
+}
+
 fn apply(standin: &StandIn, script: &GoogleScript) -> Result<(), String> {
     let wrong = || {
         format!("a google script that is none of delay_ms, fail, approval or sign_in: {script:?}")
