@@ -2,8 +2,11 @@
 # Holds the CI wiring together (issue 977 AC-4). Fails, with one line per gap, when:
 #   - a workflow that runs on push to master is missing from master-report.yml's list (its red
 #     runs would reach no tracking issue), or that list names a workflow that does not exist;
-#   - such a workflow has a macOS job and is missing from rerun-cancelled.yml's list or from
-#     RERUN_WORKFLOWS in scripts/ci-runs-lib.sh (a lost Mac runner would leave it cancelled);
+#   - a workflow that runs on a schedule (GitHub runs it on master) is followed by neither
+#     master-report.yml nor scripts/nightly-jobs.txt;
+#   - either kind has a macOS job and is missing from rerun-cancelled.yml's list or from
+#     RERUN_WORKFLOWS in scripts/ci-runs-lib.sh (a lost Mac runner would leave it cancelled: the
+#     nightly App start, 14 December 2026);
 #   - a scripts/test-*.sh is run by no workflow (its script would be tested by nobody).
 #
 #   sh scripts/ci-wiring.sh [--root <dir>]
@@ -60,6 +63,17 @@ on_master_push() {
     }' "$1"
 }
 
+# on_schedule <file>: true when its `on:` has a schedule, inline or as a key.
+on_schedule() {
+  awk '
+    /^[ \t]*#/ { next }
+    /^on:[ \t]*[^ \t#]/ { if ($0 ~ /schedule/) found = 1; on = 0; next }
+    /^on:/ { on = 1; next }
+    on && /^[^ ]/ { on = 0 }
+    on && /^  schedule:/ { found = 1 }
+    END { exit !found }' "$1"
+}
+
 # shellcheck source=scripts/ci-runs-lib.sh
 . "$root/scripts/ci-runs-lib.sh"
 report=$(listed master-report.yml 2> /dev/null || true)
@@ -70,9 +84,15 @@ for f in "$wf"/*.yml; do
   file=$(basename "$f")
   names="$names$name
 "
-  on_master_push "$f" || continue
-  printf '%s\n' "$report" | grep -qxF -- "$name" \
-    || gap "$file ('$name') runs on push to master but master-report.yml does not follow it"
+  if on_master_push "$f"; then
+    printf '%s\n' "$report" | grep -qxF -- "$name" \
+      || gap "$file ('$name') runs on push to master but master-report.yml does not follow it"
+  elif on_schedule "$f"; then
+    printf '%s\n' "$report" | grep -qxF -- "$name" || grep -q "^$file " "$root/scripts/nightly-jobs.txt" 2> /dev/null \
+      || gap "$file ('$name') runs on a schedule on master but neither master-report.yml nor scripts/nightly-jobs.txt follows it"
+  else
+    continue
+  fi
   # Any macOS label on a line that is not a comment: runs-on, a list or a matrix.
   if grep -v '^[[:space:]]*#' "$f" | grep -qE 'macos-(latest|[0-9]+)'; then
     printf '%s\n' "$rerun" | grep -qxF -- "$name" \
@@ -94,4 +114,4 @@ for t in "$root"/scripts/test-*.sh; do
 done
 
 if [ "$gaps" -gt 0 ]; then exit 1; fi
-echo "ci-wiring: every master workflow is followed, and every test script is run"
+echo "ci-wiring: every master and nightly workflow is followed, and every test script is run"
