@@ -250,4 +250,104 @@ if [ -z "$(reviewed_with '{"ok":"not checked"}' '{"ok":"checked"}' a)" ] \
 else
   fail "a failed Review is red, though the other Review's call is in the record"
 fi
+# Issue 1006: Settings did not open on the first ask (Home's page was not ready), so the account
+# page never came and the test went red. open_account asks again while the page is not there.
+account_after() { # the ask that lands (1 = the first) -> ok when open_account reached the page
+  (
+    setup "account-$1" > /dev/null
+    lands=$1
+    : > "$work/asks"
+    open_home() { return 0; }
+    js() {
+      case "$2" in *openSettings*) echo x >> "$work/asks" ;; esac
+      echo true
+    }
+    tool_select() { [ "$(grep -c . "$work/asks")" -ge "$lands" ]; }
+    open_account && echo ok
+  )
+}
+if [ "$(account_after 1)" = ok ] && [ "$(account_after 3)" = ok ]; then
+  pass "open_account asks Settings again when its first ask is lost"
+else
+  fail "open_account asks Settings again when its first ask is lost (first: $(account_after 1), third: $(account_after 3))"
+fi
+
+# Spec 975 slice 4: a Draft's preview is its words and its enabled "Save draft" button (the label
+# DraftPanel.svelte shows; the first hosted run looked for "Save" and saw no preview).
+draft_with() { # label the page's button has -> ok when draft_shown passed
+  (
+    setup "draft-$1" > /dev/null
+    label=$1
+    page_has() { return 0; }
+    js() { case "$2" in *"\"$label\""*) echo true ;; *) echo false ;; esac; }
+    draft_shown && echo ok
+  )
+}
+if [ "$(draft_with "Save draft")" = ok ] && [ -z "$(draft_with Save)" ]; then
+  pass "a Draft's preview needs its Save draft button"
+else
+  fail "a Draft's preview needs its Save draft button"
+fi
+# Spec 975 slice 4, AC-32 over three starts (review of PR 1007): the end check runs in the last
+# start, so it reads each earlier start's Keychain count, kept before it stopped, and every
+# start's record.
+earlier_starts() { # earlier Keychain count, earlier record, last record -> the test's line
+  (
+    setup earlier > /dev/null
+    pid=4242
+    mkdir -p "$work/slow/data" "$work/two/data"
+    data_dir="$work/two/data"
+    echo "main $1" > "$work/keychain-counts"
+    printf '%s\n' "$2" | grep . > "$work/slow/data/google-calls.jsonl"
+    printf '%s\n' "$3" | grep . > "$work/two/data/google-calls.jsonl"
+    printf '%s\n' "$curl_out" > "$work/packets.txt"
+    capture_pid=1
+    capture_stop() { capture_pid=""; }
+    curl() { echo 0; }
+    the_google_stand_in_saw_nothing_forbidden > /dev/null 2>&1
+    grep -E '^(not )?ok the_google_stand_in_saw_nothing_forbidden$' "$tap" | cut -c1-2
+  )
+}
+got="$(earlier_starts 0 "$calls" "") $(earlier_starts 1 "$calls" "$calls") $(earlier_starts 0 "$forbidden" "$calls") $(earlier_starts none "$calls" "$calls")"
+if [ "$got" = "ok no no no" ]; then
+  pass "the end check reads every start: a Keychain call or a forbidden line in an earlier one is red"
+else
+  fail "the end check reads every start (calls only earlier, Keychain earlier, forbidden earlier, earlier count unread: $got, not ok no no no)"
+fi
+
+# Review of PR 1007: a count the rig did not answer is not a number, so a check on it fails
+# instead of passing unread (AC-25's model requests).
+count_unread() { # what /rig/requests answers -> rig_count's value
+  (
+    setup "count-$2" > /dev/null
+    answer_body=$1
+    rig_get() { printf '%s' "$answer_body"; }
+    rig_count /rig/requests rig-email
+  )
+}
+if [ "$(count_unread '{"rig-email":2}' a)" = 2 ] && [ "$(count_unread '{}' b)" = 0 ] \
+  && [ -z "$(count_unread '' c)" ] && [ -z "$(count_unread 'nope' d)" ]; then
+  pass "an unread count is not a number"
+else
+  fail "an unread count is not a number (2: $(count_unread '{"rig-email":2}' a), none: $(count_unread '{}' b), unread: $(count_unread '' c), bad: $(count_unread nope d))"
+fi
+# Verifier of PR 1007: AC-28's and AC-29's draft counts fail unread, as AC-25's request count does.
+drafts_unread() { # test -> its tap
+  (
+    setup "drafts-$1" > /dev/null
+    rig_get() { :; }
+    "$1" > /dev/null 2>&1
+    cat "$tap"
+  )
+}
+got=""
+for t in save_asks_gmail_and_saves_once drafts_off_before_approval_saves_nothing; do
+  out=$(drafts_unread "$t")
+  if echo "$out" | grep -q "^not ok $t\$" && echo "$out" | grep -q "draft count was not read"; then got="$got ok"; else got="$got no"; fi
+done
+if [ "$got" = " ok ok" ]; then
+  pass "an unread draft count fails AC-28 and AC-29"
+else
+  fail "an unread draft count fails AC-28 and AC-29 ($got)"
+fi
 exit "$total_failures"

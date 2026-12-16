@@ -60,6 +60,8 @@ fn a_test_that_fails() {}
 fn a_test_no_report_holds() {}
 EOF
 printf '#!/bin/sh\necho case-a\n' > "$R/scripts/test-made-up.sh"
+# An end-to-end test, as scripts/rig-e2e-lib.sh defines one (PR 1003: the ledger names E2E checks).
+printf 'a_made_up_e2e_test() {\n  ok a_made_up_e2e_test\n}\n' > "$R/scripts/rig-e2e-lib.sh"
 # The candidate's list (#973): the repository's, less `rig/*`, so a case can tell which list is read.
 grep -vx 'rig/\*' "$root/scripts/release-may-differ.txt" > "$R/scripts/release-may-differ.txt"
 git -C "$R" add -A && git -C "$R" commit -qm base
@@ -96,6 +98,7 @@ cat > "$REP/linux/core.junit.xml" <<'EOF'
 EOF
 echo "$C" > "$REP/scripts/commit"
 printf '# scripts/test-made-up.sh\nok case-a\n# exit 0\n' > "$REP/scripts/made-up.tap"
+printf '# e2e\nok a_made_up_e2e_test\n# exit 0\n' > "$REP/scripts/e2e.tap"
 
 # ------------------------------------------------------------------ the version's records
 
@@ -468,6 +471,21 @@ write_ledger <<'EOF'
 EOF
 run_gate
 expect "AC-2 R-2 takes a shell test's case by its script and case name" R-2 green
+
+fresh
+write_ledger <<'EOF'
+| 0.3.2 | A new fault | #2 | none | `e2e::a_made_up_e2e_test` |
+EOF
+run_gate
+expect "AC-2 R-2 takes an end-to-end test by its e2e:: name, defined in scripts/rig-e2e-lib.sh" R-2 green
+
+fresh
+write_ledger <<'EOF'
+| 0.3.2 | A new fault | #2 | none | `e2e::an_e2e_test_that_does_not_exist` |
+EOF
+run_gate
+only_red "AC-2 R-2 is red for an e2e:: name that scripts/rig-e2e-lib.sh does not define" R-2
+has "AC-2 R-2 says the e2e test is not in the tree" "is not in the tree"
 
 fresh
 write_ledger <<'EOF'

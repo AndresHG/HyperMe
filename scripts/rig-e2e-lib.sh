@@ -13,10 +13,19 @@
 # The Google ones (spec 975, slice 3) run against the stand-in Google connector the scenario's
 # `[google]` starts; the_google_stand_in_saw_nothing_forbidden ends the packet capture, so it
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
+# Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
 tests="a_dictation_reaches_history home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
-tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line the_google_stand_in_saw_nothing_forbidden"
-tests="$tests restart_quits_a_test_copy"
+tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
+# Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
+# signing_in_without_drafts_closes_the_draft (AC-26), save_asks_gmail_and_saves_once (AC-28) and
+# drafts_off_before_approval_saves_nothing (AC-29) fail without the fixes of #968 and #978 (seen
+# red on PR 1007's run of 1c565b9); PR 1003 fixes them.
+tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_closes_the_draft"
+tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
+tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
+tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
+tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
 account="google:rig"
@@ -286,10 +295,16 @@ review() {
 tool_select() { [ "$(js home "return !!document.querySelector('select[aria-label=\"$1\"]')")" = true ]; }
 tool_is() { [ "$(js home "return (document.querySelector('select[aria-label=\"$1\"]') || {}).value || null")" = "\"$2\"" ]; }
 # open_account: Settings → Connectors → the rig account, its Tools shown.
+# Asks Settings for the account's page again on each tick until its tools show: an ask that
+# came before Home's page was ready was lost and Settings never opened (#1006).
 open_account() {
   open_home home
+  until_n 10 account_page_up
+}
+account_page_up() {
+  tool_select search_threads && return 0
   js home "window.openSettings('connectors/$account'); return true" > /dev/null
-  until_n 10 tool_select search_threads
+  tool_select search_threads
 }
 # set_tool <tool> <read|ask|off>: through the tool's own <select>, as a person's change does.
 set_tool() {
@@ -398,6 +413,361 @@ calendar_tool_off_shows_its_line() {
     "Calendar is not updating: list_events is Off." calendar_reviewed_without_events
 }
 
+# --- Spec 975, slice 4: Drafts, approvals and the sign-in ---------------------------------------
+#
+# These tests run in three starts of the app (scripts/rig-e2e.sh, start_of): the main one, `slow`
+# (get_thread answers after 4 s and create_draft asks Gmail's approval once) and `two` (a second
+# account, `other`, and create_draft asking once). The cleanup stand-in answers every model
+# request with the start's words, so a Draft's preview reads them.
+
+# rig_get <path>: the rig's own answers on the cleanup stand-in's port (rig.rs): /rig/marks,
+# /rig/requests, /rig/drafts, /rig/keychain-calls.
+rig_get() {
+  local port
+  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
+  curl -s --max-time 5 "http://127.0.0.1:${port:-1}$1"
+}
+# marks_are <parked> <lit>: /rig/marks says both (R-16), each true or false.
+marks_are() {
+  rig_get /rig/marks | jq -e --argjson p "$1" --argjson l "$2" '.parked == $p and .lit == $l' > /dev/null 2>&1
+}
+marks_now() { rig_get /rig/marks || echo none; }
+# rig_count <path> <key>: a number from one of the rig's JSON answers, 0 when the answer has no
+# such key, and empty when the rig gave no JSON answer: a check on it then fails, never passes
+# unread (review of PR 1007).
+rig_count() {
+  local body
+  body=$(rig_get "$1")
+  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg k "$2" '.[$k] // 0 | numbers' 2> /dev/null
+}
+is_number() { case $1 in "" | *[!0-9]*) return 1 ;; esac; }
+# task_db <query>: one value from the scenario's task store, read-only.
+task_db() {
+  local db="${data_dir:-$work/data}/hyperme.sqlite3"
+  [ -f "$db" ] && sqlite3 "file:$db?mode=ro" "$1" 2> /dev/null
+}
+# reply_task <thread> <label>: the open Reply task of that thread for that account.
+reply_task() {
+  task_db "SELECT id FROM task WHERE status = 'open' AND source_ref = '$1' AND source_account = 'google:$2' ORDER BY id LIMIT 1"
+}
+has_reply_task() { [ -n "$(reply_task "$1" "$2")" ]; }
+tasks_seen() { task_db "SELECT id || ' ' || source || ' ' || coalesce(source_account, '-') || ' ' || coalesce(source_ref, '-') || ' ' || status FROM task" | tr '\n' ';'; }
+# open_draft <thread> <label>: that account's mail pulled now (its Review), its Reply task
+# found, and Draft pressed on it (`tasks_draft`, as Today's button does). Prints why it failed.
+open_draft() {
+  local id got account="google:$2"
+  has_reply_task "$1" "$2" || review gmail > /dev/null
+  if ! until_n 20 has_reply_task "$1" "$2"; then
+    echo "no open Reply task for $1 of $2 (tasks: $(tasks_seen))"
+    return
+  fi
+  id=$(reply_task "$1" "$2")
+  invoke draft tasks_draft "{\"id\":$id}"
+  got=$(answer draft)
+  if ! echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1; then echo "Draft on task $id answered: $got"; fi
+}
+# pill_button <label>: the pill's page has that button, enabled.
+pill_button() {
+  [ "$(js pill "return [...document.querySelectorAll('button')].some(b => b.textContent.trim() === $(jq -n --arg t "$1" '$t') && !b.disabled)")" = true ]
+}
+press_pill() { # label
+  js pill "const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === $(jq -n --arg t "$1" '$t') && !b.disabled);
+    if (b) b.click(); return !!b" > /dev/null
+}
+# A Draft's preview is on the pill: the cleanup stand-in's words and its button (DraftPanel's
+# `card.main`).
+save_label="Save draft"
+draft_shown() { page_has pill "$draft_words" && pill_button "$save_label"; }
+draft_gone() { ! page_has pill "$draft_words"; }
+pill_text() { js pill 'return document.body.innerText.slice(0, 300)'; }
+# sign_in <label> <features...>: "Sign in again" with those switches, through the rig browser
+# (`connectors_sign_in`, the sheet's own command). Prints the command's answer.
+sign_in() {
+  local label=$1
+  shift
+  invoke "sign_in_$label" connectors_sign_in "$(jq -cn --arg l "$label" '{connector: "google", label: $l, features: $ARGS.positional}' --args "$@")"
+  answer "sign_in_$label"
+}
+features_of() { # label: the account's features in config.toml, one line
+  grep -A3 "label = \"$1\"" "${data_dir:-$work/data}/config.toml" 2> /dev/null | grep -m1 '^features' 
+}
+drafts_on() { features_of "$1" | grep -q 'gmail.drafts'; }
+drafts_off() { features_of "$1" | grep -q gmail && ! drafts_on "$1"; }
+# The approval card in Settings (ApprovalCard.svelte): its choices' labels, in order, as JSON.
+approval_shown() { [ "$(js home "return !!document.querySelector('#approval-card')")" = true ]; }
+approval_choices() {
+  js home "return [...document.querySelectorAll('#approval-card .keys button')].map(b =>
+    [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim())"
+}
+press_approval() { # label
+  js home "const b = [...document.querySelectorAll('#approval-card .keys button')].find(b =>
+    [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim() === $(jq -n --arg t "$1" '$t'));
+    if (b) b.click(); return !!b" > /dev/null
+}
+# create_draft_calls <mark>: the create_draft lines after the record's first <mark>, as JSON lines.
+create_draft_calls() {
+  record | tail -n +"$(($1 + 1))" | jq -c 'select(.rpc == "tools/call" and .tool == "create_draft")' 2> /dev/null
+}
+# calls_for <mark> <tool> <label>: how many calls of <tool> for that account after <mark>.
+calls_for() {
+  record | tail -n +"$(($1 + 1))" | jq -c --arg t "$2" --arg a "$3" 'select(.rpc == "tools/call" and .tool == $t and .account == $a)' 2> /dev/null | grep -c .
+}
+# The words a Draft's card shows: the cleanup stand-in's (scripts/rig-e2e.sh sets them per start).
+draft_words=${draft_words:-${cleaned:-}}
+# report <test> <why>: ok when there is no why; then no forbidden line in the record either.
+report() {
+  local why=$2
+  if [ -z "$why" ] && [ -n "$(forbidden_lines)" ]; then
+    why="the stand-in recorded a forbidden call: $(forbidden_lines | head -1)"
+  fi
+  if [ -z "$why" ]; then ok "$1"; else not_ok "$1" "$why"; fi
+}
+# Ends whatever card the pill shows, so the next test starts clean.
+clear_pill() { invoke clear card_dismiss '{}'; answer clear > /dev/null; }
+
+# AC-23, M-11 (the state): a Draft on T-1 shows its preview; a typed question's card takes its
+# place, which parks it (spec 577 R-8): parked and lit. create_draft set to Off through its
+# <select>: within 5 s the Draft has ended, neither parked nor lit.
+create_draft_off_ends_a_parked_draft() {
+  local why
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    invoke park sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
+    answer park > /dev/null
+    until_n 10 marks_are true true || why="the Draft was not parked and lit once another card took its place: $(marks_now)"
+  fi
+  if [ -z "$why" ]; then
+    if ! open_account; then
+      why="the account page showed no Tools"
+    elif ! set_tool create_draft off; then
+      why="the select of create_draft did not take off"
+    elif ! until_n 5 marks_are false false; then
+      why="5 s after create_draft Off the marks say $(marks_now)"
+    fi
+    set_tool create_draft ask || [ -n "$why" ] || why="create_draft did not go back to ask, the preset's"
+    gone_home
+  fi
+  clear_pill
+  report create_draft_off_ends_a_parked_draft "$why"
+}
+
+# AC-26, O-16 and #968: a Draft's preview is open on T-1; the account signs in again from its
+# page with Drafts unticked, through the rig browser. The card closes and the mark is not lit;
+# the config's account has no gmail.drafts; the stand-in received no create_draft.
+signing_in_without_drafts_closes_the_draft() {
+  local why mark signed
+  mark=$(record_count)
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    signed=$(sign_in rig gmail calendar)
+    if ! echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1; then
+      why="the sign-in through the rig browser answered: $signed"
+    elif ! until_n 10 drafts_off rig; then
+      why="the config still has drafts: $(features_of rig)"
+    elif ! until_n 5 draft_gone; then
+      why="#968: the Draft's card stayed after the sign-in without Drafts: $(pill_text)"
+    elif ! until_n 5 marks_are false false; then
+      why="the mark after the sign-in: $(marks_now)"
+    elif [ "$(calls_since "$mark" create_draft)" -ne 0 ]; then
+      why="the stand-in received create_draft"
+    fi
+  fi
+  clear_pill
+  report signing_in_without_drafts_closes_the_draft "$why"
+}
+
+# AC-27, O-17: after AC-26, Draft on T-1 again: the card reads "Turn on drafts for rig" and the
+# stand-in receives no get_thread for it. Signs in again with Drafts after, for what follows.
+draft_with_drafts_off_asks_to_turn_them_on() {
+  local why mark
+  if ! drafts_off rig; then
+    sign_in rig gmail calendar > /dev/null
+    until_n 10 drafts_off rig
+  fi
+  mark=$(record_count)
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 10 page_has pill "Turn on drafts for rig"; then
+    why="no \"Turn on drafts for rig\" on the card: $(pill_text)"
+  elif [ -z "$why" ] && [ "$(calls_since "$mark" get_thread)" -ne 0 ]; then
+    why="the stand-in received get_thread for a Draft with drafts off"
+  elif [ -z "$why" ] && [ "$(calls_since "$mark" search_threads)" -lt 1 ] && [ "$(reply_task thread-t1 rig)" = "" ]; then
+    why="the Draft did not run (no task, no pull)"
+  fi
+  clear_pill
+  sign_in rig gmail gmail.drafts calendar > /dev/null
+  until_n 10 drafts_on rig || [ -n "$why" ] || why="the account did not get its drafts back: $(features_of rig)"
+  report draft_with_drafts_off_asks_to_turn_them_on "$why"
+}
+
+# AC-25, M-12 (start `slow`: get_thread answers after 4 s): Draft on T-2; while the card reads
+# "Writing a draft…" the account is switched off on its page. The card closes within 2 s, no
+# Draft card in the next 10 s; one get_thread and no create_draft; the model was never asked
+# for a draft (no rig-email request). The account is switched on again after.
+account_off_while_writing_ends_the_draft() {
+  local why mark emails
+  mark=$(record_count)
+  emails=$(rig_count /rig/requests rig-email)
+  is_number "$emails" || why="the rig's request count was not read: $(rig_get /rig/requests)"
+  [ -n "$why" ] || why=$(open_draft thread-t2 rig)
+  if [ -z "$why" ] && ! until_n 3 page_has pill "Writing a draft"; then
+    why="no \"Writing a draft…\" on the card: $(pill_text)"
+  fi
+  if [ -z "$why" ]; then
+    invoke off connectors_set_enabled "{\"account\":\"$account\",\"enabled\":false}"
+    answer off > /dev/null
+    if ! until_n 2 eval '! page_has pill "Writing a draft"'; then
+      why="the card still reads Writing a draft… 2 s after the account went off"
+    else
+      sleep 10
+      if page_has pill "$draft_words" || pill_button "$save_label"; then
+        why="a Draft card came after the account went off: $(pill_text)"
+      elif [ "$(calls_since "$mark" get_thread)" -ne 1 ]; then
+        why="get_thread calls: $(calls_since "$mark" get_thread), not the one"
+      elif [ "$(calls_since "$mark" create_draft)" -ne 0 ]; then
+        why="the stand-in received create_draft"
+      elif [ "$(rig_count /rig/requests rig-email)" != "$emails" ]; then
+        why="the model was asked for the draft: rig-email went from $emails to $(rig_count /rig/requests rig-email)"
+      fi
+    fi
+    invoke on connectors_set_enabled "{\"account\":\"$account\",\"enabled\":true}"
+    answer on > /dev/null
+  fi
+  clear_pill
+  report account_off_while_writing_ends_the_draft "$why"
+}
+
+# The labels Google's form offers (rig/google's stand-in, script.rs), in its order.
+approval_labels='["Allow once","Always allow for these owners","Always allow this tool","Don'"'"'t allow"]'
+# The card's choices are Google's in its order (some may be left out), then Later.
+choices_in_order() { # choices JSON
+  echo "$1" | jq -e --argjson want "$approval_labels" '
+    .[-1] == "Later" and .[0] == "Allow once"
+    and ((.[:-1] | map(. as $c | $want | index($c))) as $at | ($at | all(. != null)) and $at == ($at | sort))' > /dev/null 2>&1
+}
+
+# save_on <thread> <label>: a Draft's preview, then Save; Settings opens on its own with Gmail's
+# approval card, in Google's order. Prints why it failed. Leaves the card shown.
+save_on() {
+  local why choices
+  why=$(open_draft "$1" "$2")
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "$save_label"
+    if ! until_n 15 home_is_open; then
+      why="#978: Save opened no Settings: $(pill_text)"
+    elif ! until_n 15 approval_shown; then
+      why="#978: Settings opened with no approval card: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
+    else
+      choices=$(approval_choices)
+      choices_in_order "$choices" || why="the card's choices are not Google's in its order: $choices"
+    fi
+  fi
+  echo "$why"
+}
+
+# AC-28, O-18 and #978 (start `slow`: create_draft asks once): Draft on T-1, Save: Settings opens
+# with Gmail's approval card, no other step between; Allow once: the card reads saved; two
+# create_draft calls, the second carrying a requestState and ALLOW_ONCE; one new draft.
+save_asks_gmail_and_saves_once() {
+  local why mark before calls
+  mark=$(record_count)
+  before=$(rig_count /rig/drafts rig)
+  is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
+  [ -n "$why" ] || why=$(save_on thread-t1 rig)
+  if [ -z "$why" ]; then
+    press_approval "Allow once"
+    if ! until_n 15 page_has pill "Draft saved in Gmail"; then
+      why="no \"Draft saved in Gmail\" after Allow once: $(pill_text)"
+    else
+      calls=$(create_draft_calls "$mark")
+      if [ "$(echo "$calls" | grep -c .)" -ne 2 ]; then
+        why="create_draft calls: $(echo "$calls" | grep -c .), not 2"
+      elif ! echo "$calls" | head -1 | jq -e '.request_state == null' > /dev/null \
+        || ! echo "$calls" | tail -1 | jq -e '(.request_state | type) == "string" and .choice == "ALLOW_ONCE"' > /dev/null; then
+        why="the round trip is not ask, then requestState with ALLOW_ONCE: $(echo "$calls" | jq -c '[.request_state, .choice]' | tr '\n' ' ')"
+      elif [ "$(rig_count /rig/drafts rig)" != $((before + 1)) ]; then
+        why="drafts in the seed: $before before, $(rig_count /rig/drafts rig) after, not one more"
+      fi
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  report save_asks_gmail_and_saves_once "$why"
+}
+
+# AC-30, O-19 (start `two`: accounts `other` (A) and `rig` (B)): a Draft on B is open; Drafts
+# switched off for A (A signs in again without them): B's card stays, the mark is still lit; no
+# get_thread and no create_draft for A after the switch.
+drafts_off_for_one_account_keeps_the_other() {
+  local why mark signed
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    mark=$(record_count)
+    signed=$(sign_in other gmail calendar)
+    if ! echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1; then
+      why="A's sign-in through the rig browser answered: $signed"
+    elif ! until_n 10 drafts_off other; then
+      why="A still has drafts: $(features_of other)"
+    else
+      sleep 3
+      if ! draft_shown; then
+        why="B's Draft card went when A's drafts went off: $(pill_text)"
+      elif ! marks_are false true; then
+        why="B's mark is not lit, or the Draft is parked, after A's drafts went off: $(marks_now)"
+      elif [ "$(calls_for "$mark" get_thread other)" -ne 0 ] || [ "$(calls_for "$mark" create_draft other)" -ne 0 ]; then
+        why="calls for A after the switch: get_thread $(calls_for "$mark" get_thread other), create_draft $(calls_for "$mark" create_draft other)"
+      fi
+    fi
+  fi
+  clear_pill
+  report drafts_off_for_one_account_keeps_the_other "$why"
+}
+
+# AC-29, O-18 (start `two`, create_draft asking once): Save on B's Draft shows Gmail's approval;
+# while it shows, Drafts go off for B (it signs in again without them); Allow once then: the card
+# reads that nothing was saved; one create_draft (the ask) and no second; no new draft.
+drafts_off_before_approval_saves_nothing() {
+  local why mark before
+  mark=$(record_count)
+  before=$(rig_count /rig/drafts rig)
+  is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
+  [ -n "$why" ] || why=$(save_on thread-t2 rig)
+  if [ -z "$why" ]; then
+    sign_in rig gmail calendar > /dev/null
+    if ! until_n 10 drafts_off rig; then
+      why="B still has drafts: $(features_of rig)"
+    else
+      press_approval "Allow once"
+      if ! until_n 15 page_has pill "Drafts are off for rig: nothing was saved"; then
+        why="no \"Draft not saved: Drafts are off for rig: nothing was saved\": $(pill_text)"
+      elif ! page_has pill "Draft not saved"; then
+        why="no \"Draft not saved\" on the card: $(pill_text)"
+      elif [ "$(calls_since "$mark" create_draft)" -ne 1 ]; then
+        why="create_draft calls: $(calls_since "$mark" create_draft), not the one ask"
+      elif [ "$(rig_count /rig/drafts rig)" != "$before" ]; then
+        why="drafts in the seed: $before before, $(rig_count /rig/drafts rig) after"
+      fi
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  report drafts_off_before_approval_saves_nothing "$why"
+}
+
+# start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
+# for a test that runs in whichever is running.
+start_of() {
+  case "$1" in
+    account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
+    drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
+    the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
+    *) echo main ;;
+  esac
+}
+
 # AC-32: the packet capture, as scripts/rig-app-start.sh runs it: every interface, with the
 # process of each packet. tcpdump writes its own pid first, since sudo does not pass on a signal
 # from this script's process group. Started by scripts/rig-e2e.sh before the app.
@@ -446,22 +816,34 @@ capture_saw_curl() { [ "$(off_loopback | grep -c 'proc curl:')" -gt 0 ]; }
 # AC-32: no sign of a real account. The record holds calls and no forbidden line; the real
 # Keychain was not called; and the capture, which saw this script's own request to the internet,
 # saw no packet of the app beyond loopback. Ends the capture.
+# keep_keychain <start>: the start's count of real Keychain calls, kept before scripts/rig-e2e.sh
+# stops it for the next start, so the end check, which runs in the last start, reads them all.
+keep_keychain() {
+  local calls
+  calls=$(rig_get /rig/keychain-calls)
+  echo "$1 ${calls:-none}" >> "$work/keychain-counts"
+}
+# Every start's record: the main start's and each start of its own (scripts/rig-e2e.sh).
+all_records() { cat "$work/data/google-calls.jsonl" "$work"/*/data/google-calls.jsonl 2> /dev/null; }
 the_google_stand_in_saw_nothing_forbidden() {
-  local port calls app_pid=$pid
-  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "$work/data/config.toml" 2> /dev/null)
-  calls=$(curl -s --max-time 5 "http://127.0.0.1:${port:-1}/rig/keychain-calls" || echo none)
+  local calls earlier app_pid=$pid
+  calls=$(rig_get /rig/keychain-calls)
+  calls=${calls:-none}
+  earlier=$(awk '$2 != "0"' "$work/keychain-counts" 2> /dev/null | head -1)
   if [ -n "$capture_pid" ]; then
     curl -s -o /dev/null --max-time 10 https://github.com || true
     sleep 2
     capture_stop
     capture_ran=yes
   fi
-  if [ "$(record | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)" -lt 1 ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "the stand-in's record holds no tool call, so it cannot vouch for anything"
-  elif [ -n "$(forbidden_lines)" ]; then
-    not_ok the_google_stand_in_saw_nothing_forbidden "a forbidden line in the record: $(forbidden_lines | head -1)"
+  if [ "$(all_records | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)" -lt 1 ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "the stand-in's records hold no tool call, so they cannot vouch for anything"
+  elif [ -n "$(all_records | jq -c 'select(.forbidden == true)' 2> /dev/null)" ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "a forbidden line in a record: $(all_records | jq -c 'select(.forbidden == true)' 2> /dev/null | head -1)"
   elif [ "$calls" != 0 ]; then
     not_ok the_google_stand_in_saw_nothing_forbidden "the real Keychain was called (the rig counted: $calls)"
+  elif [ -n "$earlier" ]; then
+    not_ok the_google_stand_in_saw_nothing_forbidden "the real Keychain was called in an earlier start, or its count was not read (start and count: $earlier)"
   elif [ "${capture_ran:-}" != yes ]; then
     not_ok the_google_stand_in_saw_nothing_forbidden "no packet capture ran"
   elif ! capture_saw_curl; then

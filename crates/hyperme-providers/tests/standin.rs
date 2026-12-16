@@ -670,6 +670,20 @@ async fn an_approved_draft_is_kept_once() {
         .unwrap();
     assert_eq!(silent.asked.lock().unwrap().len(), 1);
     assert_eq!(allowing.asked.lock().unwrap().len(), 1);
+    // Spec 975 AC-28: the record shows the round trip, the form's `requestState` sent again
+    // with `ALLOW_ONCE`; a first call carries neither.
+    let calls: Vec<Value> = standin
+        .record()
+        .into_iter()
+        .filter(|l| l["tool"] == "create_draft")
+        .collect();
+    assert_eq!(calls.len(), 3, "asked (unanswered), asked, allowed");
+    for asked in &calls[..2] {
+        assert_eq!(asked["request_state"], Value::Null);
+        assert_eq!(asked["choice"], Value::Null);
+    }
+    assert!(calls[2]["request_state"].is_string(), "{:?}", calls[2]);
+    assert_eq!(calls[2]["choice"], "ALLOW_ONCE");
     let seed = standin.seed("rig").unwrap();
     let new: Vec<_> = seed
         .drafts

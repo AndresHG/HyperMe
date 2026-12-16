@@ -3423,6 +3423,13 @@ fn draft_parked(shared: &Shared) -> bool {
             .is_some_and(|(serial, _)| shared.command.current() == Some(*serial))
 }
 
+/// Whether a Draft is parked, for the rig's `/rig/marks` (spec 975 R-16): [`draft_parked`] read
+/// behind the runtime's lock, never worked out a second time.
+#[cfg(feature = "rig")]
+pub(crate) fn draft_is_parked(app: &AppHandle) -> bool {
+    draft_parked(&lock(app))
+}
+
 /// Whether the card on the panel is a Draft's "Writing a draft…" state (spec 577 R-7c, R-15c).
 /// One Draft is written at a time (R-5), so it is the writing state of the write in flight.
 fn writing_shown(shared: &Shared) -> bool {

@@ -513,6 +513,11 @@ class Gate:
             path, case = name.split("::", 1)
             shown = git(self.root, "show", f"{self.commit}:{path}")
             return shown.returncode == 0 and case in shown.stdout
+        if name.startswith("e2e::"):
+            # An end-to-end test (`e2e::<test>`, scripts/rig-e2e.sh): a function of rig-e2e-lib.sh.
+            test = name.split("::", 1)[1]
+            shown = git(self.root, "show", f"{self.commit}:scripts/rig-e2e-lib.sh")
+            return shown.returncode == 0 and re.search(rf"^{re.escape(test)}\(\)", shown.stdout, re.M) is not None
         last = name.split("::")[-1]
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", last):
             return False
