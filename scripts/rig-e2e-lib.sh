@@ -55,6 +55,15 @@ js() {
   wd POST "/session/$session/window" "{\"handle\":\"$1\"}" > /dev/null
   wd POST "/session/$session/execute/sync" "$(jq -cn --arg s "$2" '{script: $s, args: []}')" | jq -c '.value'
 }
+# shot <window> <name>: the driver's snapshot of that window's page (WebKit's, no window of its
+# own) into <work folder>/shots/<name>.png, kept in the run's evidence for the design pass.
+# Prints a comment line when no image came back; a test never fails on it.
+shot() {
+  mkdir -p "$work/shots"
+  wd POST "/session/$session/window" "{\"handle\":\"$1\"}" > /dev/null
+  wd GET "/session/$session/screenshot" | jq -r '.value // empty' | base64 -d > "$work/shots/$2.png" 2> /dev/null
+  [ -s "$work/shots/$2.png" ] || say "#   no image for $2"
+}
 # invoke <slot> <command> <args json>: calls a Tauri command from the pill's page, as the page
 # itself does, without waiting; its answer is read from <slot> with `answer`.
 invoke() {
@@ -787,6 +796,9 @@ a_sign_in_without_compose_reads_drafts_as_off() {
       why="the account page showed no Tools"
     elif ! until_n 10 page_has home "Sign in again to let Hyper save drafts"; then
       why="no \"Sign in again to let Hyper save drafts\" on the account page: $(js home 'return document.body.innerText.slice(0, 600)')"
+    else
+      js home "document.querySelector('.row[data-words*=\"save drafts\"]')?.scrollIntoView({block: 'center'}); return true" > /dev/null
+      shot home account-drafts-not-granted
     fi
     gone_home
   fi
