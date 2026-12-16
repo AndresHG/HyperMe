@@ -196,6 +196,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   (#964); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`, which also holds the job
   rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a workflow on push to
   master is left out of either list, or a `scripts/test-*.sh` is run by no workflow.
+  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists (its `$tests`, so a test added
+  there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
+  the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
+  step itself against a stand-in).
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
