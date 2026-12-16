@@ -47,9 +47,9 @@ Numbers and steps only: every subject, body and phrase below is invented.
 | MACHINE, on "HyperMe Dev" | 7 (4 with model calls) |
 | Setup of "HyperMe Dev" | done on 11 December 2026 on this signing identity (S-1 to S-10); not steps of this pass |
 | OWNER: his pass | 21 person steps: O-1 to O-5, O-7 to O-15, O-23, O-28 to O-30, O-38, O-44, and M-13 |
-| NOT AUTOMATED, in his pass until [issue 974](https://github.com/AndresHG/hyperme/issues/974) | 4 steps on the test copy or a test account, a P4 code until 13 December 2026 (audit, PR 972): O-16, O-18 (their tests wait for PR 1003), O-21, O-22 |
+| NOT AUTOMATED, in his pass until [issue 974](https://github.com/AndresHG/hyperme/issues/974) | 2 steps on the test copy or a test account, a P4 code until 13 December 2026 (audit, PR 972): O-21, O-22 |
 | NOT AUTOMATED, by the owner's choice (spec 975 slices 5 and 6 cut, 16 December 2026) | 2 steps, in his pass: M-11 (the bubble click; #1013), O-20 (#970) |
-| E2E on the stand-in Google connector (spec 975) | 7 steps: M-2, M-4, M-5, M-6 (slice 3), M-12, O-17, O-19 (slice 4) |
+| E2E on the stand-in Google connector (spec 975) | 9 steps: M-2, M-4, M-5, M-6 (slice 3), M-12, O-16 to O-19 (slice 4; O-16 and O-18 with PR 1003) |
 | Paid runs, each on his yes | 2 runs (P-1, P-2) |
 | Moved out or cut on 11 December 2026 | O-24 to O-27, O-31 to O-37, O-40 and O-41 (issue 925), O-42 and O-43 (issue 935), O-45 (issue 936); P-3, O-39 and O-6 cut. Ids are not reused |
 | Already run | 2 (listed at the end) |
@@ -147,7 +147,8 @@ The ask box goes through the same router as a dictation (#748 AC-6), so these ru
 
 PR 822's steps for a person, "on a test copy with a Google account connected and drafts on". Its
 steps 1, 2, 4 and 6 need a Google sign-in (the drafts switch is in the sign-in sheet; step 4 needs a
-second account) and are in the owner's pass (O-16 to O-19).
+second account). They ran in the owner's pass until spec 975 slice 4 and PR 1003; all four are now
+E2E checks on the stand-in (O-16 to O-19).
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -211,9 +212,9 @@ key, or on the installed app once it holds 0.3.1.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| O-16 | #639 (step 1) | "HyperMe Dev", test account, drafts on, T-1 waiting | "Press Draft on a mail in Waiting. When the preview shows, open Settings → Connectors → Google and sign in again with 'Drafts' unchecked." | "The Draft panel closes and Hyper's mark is not lit." | NOT AUTOMATED (the owner's pass until #974): Google sign-in [not automated: #974] | — |
+| O-16 | #639 (step 1) | "HyperMe Dev", test account, drafts on, T-1 waiting | "Press Draft on a mail in Waiting. When the preview shows, open Settings → Connectors → Google and sign in again with 'Drafts' unchecked." | "The Draft panel closes and Hyper's mark is not lit." | MACHINE: E2E on the stand-in, signed in again through the rig browser without Drafts (spec 975 slice 4, AC-26). Failed on 13 December 2026 (issue 968: the Draft ended but its card stayed, as any connector save left it); the rule is also held by `hyperme_app::hyperme::mail_draft::issue639::issue968_ac1_the_ended_drafts_card_on_the_panel_closes` [run: e2e::signing_in_without_drafts_closes_the_draft] | — |
 | O-17 | #639 (step 2) | O-16 | "Press Draft again." | "Turn on drafts for <account>" | MACHINE: E2E on the stand-in, signed in again through the rig browser without Drafts (spec 975 slice 4) [run: e2e::draft_with_drafts_off_asks_to_turn_them_on] | `crates/hyperme-core/src/mail/draft.rs:893` |
-| O-18 | #639 (step 6) | Drafts back on; Gmail's approvals set to ask; T-1 or T-2 waiting | "Open a Draft and press Save so Gmail's approval card shows. Switch drafts off in Settings, then approve the card." | "Draft not saved: Drafts are off for <account>: nothing was saved", and no new draft in Gmail's Drafts folder | NOT AUTOMATED (the owner's pass until #974): Google sign-in [not automated: #974] | `app/src-tauri/src/mail_draft.rs:1136`, `:1196` |
+| O-18 | #639 (step 6) | Drafts back on; Google holds no "Always allow" for `create_draft` from this copy (HyperMe keeps no approval choice, spec 166 R-5: whether Gmail asks is Google's decision, so a saved "Always allow" means no card); T-1 or T-2 waiting | "Open a Draft and press Save so Gmail's approval card shows (Settings opens at Connectors with it). Switch drafts off in Settings, then approve the card." | "Draft not saved: Drafts are off for <account>: nothing was saved", and no new draft in Gmail's Drafts folder | MACHINE: E2E on the stand-in, Gmail asking for `create_draft` (spec 975 slice 4, AC-29; the card itself and Allow once saving once: AC-28, `e2e::save_asks_gmail_and_saves_once`). Not run on 13 December 2026: Save showed no card (issue 978: a card asked for while the Settings sheet was still loading reached no page) [run: e2e::drafts_off_before_approval_saves_nothing] | `app/src-tauri/src/mail_draft.rs:1136`, `:1196` |
 | O-19 | #639 (PR 822, step 4) | A second test Google account connected in "HyperMe Dev" (a Google sign-in), with T-3 (skip if none) | "With two accounts, open a Draft on account B and switch drafts off for account A." (model calls) | "B's Draft stays." | MACHINE: E2E on the stand-in with two accounts (spec 975 slice 4) [run: e2e::drafts_off_for_one_account_keeps_the_other] | — |
 
 ### An answer card left on Thinking (#707, written here)

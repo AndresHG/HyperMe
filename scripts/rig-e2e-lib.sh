@@ -19,11 +19,12 @@ tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updat
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
 # signing_in_without_drafts_closes_the_draft (AC-26), save_asks_gmail_and_saves_once (AC-28) and
-# drafts_off_before_approval_saves_nothing (AC-29) are written below but not listed: each fails
-# without the fixes of #968 and #978 (PR 1003; seen red on PR 1007's run of 1c565b9), and PR 1003
-# lists them.
-tests="$tests create_draft_off_ends_a_parked_draft draft_with_drafts_off_asks_to_turn_them_on"
-tests="$tests account_off_while_writing_ends_the_draft drafts_off_for_one_account_keeps_the_other"
+# drafts_off_before_approval_saves_nothing (AC-29) fail without the fixes of #968 and #978 (seen
+# red on PR 1007's run of 1c565b9); PR 1003 fixes them.
+tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_closes_the_draft"
+tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
+tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
+tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).

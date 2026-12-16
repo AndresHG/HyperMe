@@ -481,6 +481,11 @@ export const commands = {
 	connectorsReview: (account: string, server: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("connectors_review", { account, server }, options),
 	/**  The card's answer: a choice's value, or nothing for Esc (R-13). */
 	connectorsAnswer: (id: number, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("connectors_answer", { id, value }, options),
+	/**
+	 *  The card waiting for an answer, for the Connectors page as it loads (issue 978): the Settings
+	 *  sheet says it is open before its code has loaded, so a card shown then reached no page.
+	 */
+	connectorsApprovalWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<ApprovalCard_Serialize | null>("connectors_approval_waiting", undefined, options),
 	/**  Opens a page the setup sheet links to (the client setup or the production setting). */
 	connectorsOpenUrl: (connector: string, which: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_open_url", { connector, which }, options),
 	/**
