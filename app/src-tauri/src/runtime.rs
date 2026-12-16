@@ -2410,7 +2410,7 @@ pub fn draft_write_begins(app: &AppHandle, account: &str) -> Option<u64> {
 /// longer draft (`may` answers no) ends, on the panel, parked or still being written; its card
 /// settles if it is still on screen.
 pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
-    let (ending, generation) = {
+    let (mut ending, generation) = {
         let mut shared = lock(app);
         let writing = writing_shown(&shared);
         let generation = shared.generation;
@@ -2431,7 +2431,7 @@ pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
         }
         (ending, generation)
     };
-    for step in ending.steps {
+    for step in std::mem::take(&mut ending.steps) {
         crate::voice_commands::dropped(app, step);
     }
     if ending.writing_closes {
@@ -2439,8 +2439,9 @@ pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
         settle_when(app, |shared| {
             shared.generation == generation && writing_shown(shared)
         });
-    } else if let Some(serial) = ending.settle {
-        settle_for(app, Some(serial));
+    } else if ending.settle.is_some() {
+        // Issue 968: by the Draft's command serial, not a key's (`settle_for`).
+        settle_when(app, |shared| ending.closes(shared.card.card()));
     }
 }
 

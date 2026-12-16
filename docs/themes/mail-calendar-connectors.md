@@ -224,6 +224,14 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
     to the model), and Disconnect ends the account's Draft at once even when the rest fails.
     Every outside action (ticket, event, Draft, preset action) checks its switches again right
     before the call, and Save checks again when Gmail's approval is answered;
+  - two faults of the 0.3.1 sitting, fixed by the pull request for
+    [#968](https://github.com/AndresHG/hyperme/issues/968) and
+    [#978](https://github.com/AndresHG/hyperme/issues/978). Rules from them: a card closed by its
+    command serial is matched with `pill::shows_command` (`mail_draft::Ending::closes`), never
+    through `settle_for`, whose serial is the panel's key count; and a page that shows a card
+    Rust asks for (the approval card) asks Rust on load for the one waiting
+    (`connectors_approval_waiting`), since the Settings sheet reports itself open before its
+    code has loaded;
   - Drafts follow what Google granted ([#990](https://github.com/AndresHG/hyperme/issues/990),
     owner, 16 December 2026): with scopes recorded, a saved optional switch the provider left out
     reads as off (`connector_setup::granted`, the same rule for Linear's write and GitHub's private

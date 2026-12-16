@@ -367,10 +367,22 @@ pub struct Ending {
     pub steps: Vec<crate::voice_commands::Step>,
     /// The parking slot changed: Hyper's mark follows.
     pub parked_changed: bool,
-    /// The card to settle, if it is still on screen: the ended Draft's.
+    /// The command serial of the ended Draft's card, closed while it is still on screen
+    /// ([`Ending::closes`]). A command serial, never a key's: the panel's keys count apart.
     pub settle: Option<u64>,
     /// The "Writing a draft…" state on the panel is the ended write's: it closes.
     pub writing_closes: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl Ending {
+    /// Whether `on_screen`, the card on the panel now, is the ended Draft's card, to close
+    /// (issue 968): matched by its command serial, as Drop and Close on a Draft are
+    /// ([`crate::pill::shows_command`]); a card that took the panel since stays.
+    pub fn closes(&self, on_screen: Option<&crate::pill::Card>) -> bool {
+        self.settle
+            .is_some_and(|serial| crate::pill::shows_command(on_screen, serial))
+    }
 }
 
 /// Ends every Draft whose account may no longer draft (`may` answers no; issue 639, spec 577
@@ -2086,6 +2098,49 @@ mod tests {
                     "the Edit form's typing goes with it"
                 );
             }
+        }
+
+        /// Issue 968 AC-1 (spec 577 R-15b): the ended Draft's card closes when it is the card on
+        /// the panel, though the panel's key serial differs from the command's serial (the cards
+        /// before it, an alert or the morning card, move one and not the other). Before the fix the
+        /// runtime asked `answers(Some(command serial))`, a key serial: the step ended but its card
+        /// stayed on screen, as seen after signing in again with Drafts unticked.
+        #[test]
+        fn issue968_ac1_the_ended_drafts_card_on_the_panel_closes() {
+            use hyperme_platform::card_keys::{CardSlot, macos::MacCardKeyTap};
+            let mut cards = CardSlot::new(MacCardKeyTap);
+            // Cards shown before the Draft: the panel's serial moves, the command's does not.
+            cards.show(crate::pill::Card::Command(writing()), false);
+            cards.show(crate::pill::Card::Command(writing()), false);
+            let mut slots = Slots::new();
+            let (serial, _) = slots.command.arm(mail_step(card_of(PERSONAL)));
+            let mut view = writing();
+            view.serial = serial;
+            cards.show(crate::pill::Card::Command(view), false);
+            assert!(
+                !cards.answers(Some(serial)),
+                "the command serial is not the panel's key serial"
+            );
+            let ended = slots.end(false);
+            assert!(ended.closes(cards.card()), "its card closes");
+
+            // Another card took the panel since: it stays.
+            cards.show(crate::pill::Card::Command(writing()), false);
+            assert!(!ended.closes(cards.card()));
+            // Nothing on the panel: nothing to close.
+            assert!(!ended.closes(None));
+        }
+
+        /// Issue 968 AC-2: an ending that ended no Draft on the panel closes no card, even the
+        /// one whose serial is the command slot's current.
+        #[test]
+        fn issue968_ac2_no_draft_ended_closes_nothing() {
+            let mut slots = Slots::new();
+            let (serial, _) = slots.command.arm(mail_step(card_of(WORK)));
+            let mut view = writing();
+            view.serial = serial;
+            let ended = slots.end(false);
+            assert!(!ended.closes(Some(&crate::pill::Card::Command(view))));
         }
 
         /// Issue 639 AC-1: a parked Draft of that account is dropped and the slot empties (Hyper's

@@ -40,8 +40,14 @@
     return out;
   });
 
+  // Cards answered or closed here: a fetch that left before that cannot bring one back (review
+  // of PR 1003). Ids only grow, so the last one is enough.
+  let done = 0;
+
   function close(id?: number) {
+    if (id !== undefined) done = Math.max(done, id);
     if (!card || (id !== undefined && card.id !== id)) return;
+    done = Math.max(done, card.id);
     card = null;
   }
 
@@ -74,17 +80,23 @@
     }
   }
 
+  async function show(view: ApprovalCard) {
+    if (card?.id === view.id || view.id <= done) return;
+    if (s.section !== 'connectors') s.go('connectors');
+    card = view;
+    shownAt = Date.now();
+    await tick();
+    node?.scrollIntoView({ block: 'nearest' });
+  }
+
   onMount(() => {
-    const offs = [
-      on('connector-approval', async (view) => {
-        if (s.section !== 'connectors') s.go('connectors');
-        card = view;
-        shownAt = Date.now();
-        await tick();
-        node?.scrollIntoView({ block: 'nearest' });
-      }),
-      on('connector-approval-closed', (id) => close(id)),
-    ];
+    const offs = [on('connector-approval', show), on('connector-approval-closed', (id) => close(id))];
+    // Issue 978: the sheet says it is open before this page has loaded, so a card asked for in
+    // between reached no listener. Once listening, ask Rust for the card still waiting.
+    Promise.all(offs)
+      .then(() => commands.connectorsApprovalWaiting())
+      .then((view) => view && show(view))
+      .catch(s.fail);
     return () => offs.forEach((p) => p.then((off) => off()));
   });
 </script>
