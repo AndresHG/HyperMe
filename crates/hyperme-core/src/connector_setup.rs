@@ -79,8 +79,9 @@ pub fn sign_in_features(connector: &Connector, chosen: &[String]) -> Vec<String>
 /// covering a narrower one (spec 232 R-33). For an implied feature (`server.feature`), an
 /// account with no scopes recorded signed in before they were, so it has not. A server
 /// (`gmail`) is checked against its own scopes only once scopes are recorded (#668), so an
-/// older account that saved it keeps it. A switch the user saved (drafts, Linear's write) is
-/// taken as granted, as before scopes were recorded.
+/// older account that saved it keeps it. So is a switch the user saved (drafts, Linear's write,
+/// GitHub's private repositories, #990): one the provider left out reads as off, and an account
+/// with no scopes recorded keeps it, as before.
 fn granted(connector: &Connector, account: &AccountEntry, feature: &str) -> bool {
     let (server_id, optional) = match feature.split_once('.') {
         Some((server, optional)) => (server, Some(optional)),
@@ -91,14 +92,13 @@ fn granted(connector: &Connector, account: &AccountEntry, feature: &str) -> bool
     };
     let scopes = match optional {
         None => &server.scopes,
-        Some(optional) if server.implied.contains_key(optional) => server
+        Some(optional) => server
             .optional_scopes
             .get(optional)
             .map_or(&[][..], Vec::as_slice),
-        Some(_) => return true,
     };
     let Some(granted) = &account.granted_scopes else {
-        return optional.is_none();
+        return optional.is_none_or(|optional| !server.implied.contains_key(optional));
     };
     scopes.iter().all(|scope| {
         granted.contains(scope)
@@ -130,7 +130,9 @@ pub fn may_use(connector: &Connector, account: &AccountEntry, feature: &str) -> 
 /// account row's line: an implied feature whose server is on ("Sign in again to let Hyper add
 /// events", spec 232 R-33), and a server with a `missing` line that the account has
 /// not saved or, with scopes recorded, was not granted ("Sign in again to let Hyper read your
-/// mail", #668). The app never asks on its own, and nothing here writes or signs in.
+/// mail", #668), and a saved switch with an `optional_missing` line that, with scopes recorded,
+/// was not granted while its server may be used ("Sign in again to let Hyper save drafts",
+/// #990). The app never asks on its own, and nothing here writes or signs in.
 pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<(String, String)> {
     let on = features_on(connector, account);
     let implied = implied(connector)
@@ -140,8 +142,20 @@ pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<(String, St
         .servers
         .iter()
         .filter_map(|server| Some((server.id.clone(), server.missing.as_ref()?)));
+    // #990: a saved switch the provider left out, while its server may be used (otherwise the
+    // server's own line, whose sheet keeps the switch ticked, is the one to show).
+    let switches = connector.servers.iter().flat_map(|server| {
+        server
+            .optional_missing
+            .iter()
+            .map(move |(feature, line)| (server, format!("{}.{feature}", server.id), line))
+    });
+    let switches = switches
+        .filter(|(server, id, _)| on.contains(id) && may_use(connector, account, &server.id))
+        .map(|(_, id, line)| (id, line));
     implied
         .chain(servers)
+        .chain(switches)
         .filter(|(id, _)| !may_use(connector, account, id))
         .map(|(id, line)| (id, line.clone()))
         .collect()
@@ -410,6 +424,8 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
             let reads = features(connector)
                 .into_iter()
                 .filter(|f| on.contains(&f.id))
+                // #990: an optional switch only where it was granted (drafts left unticked).
+                .filter(|f| !f.id.contains('.') || may_use(connector, account, &f.id))
                 .map(|f| match connector.server(&f.id) {
                     Some(server) => server
                         .implied

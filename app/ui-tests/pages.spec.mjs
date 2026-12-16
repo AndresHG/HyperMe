@@ -5197,6 +5197,29 @@ test('connector-google-events', async ({ page }) => {
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
+// #990 AC-2: an account whose Drafts Google did not grant shows the drafts line; its Sign in
+// opens the sheet with Drafts still ticked (the line's features, from Rust). Invented account.
+test('connector-google-drafts', async ({ page }) => {
+  const view = googleView();
+  Object.assign(view.pages[0], {
+    features: ['calendar', 'gmail', 'gmail.drafts'],
+    default_events: null,
+    sign_in_lines: [{ line: 'Sign in again to let Hyper save drafts', features: ['calendar', 'gmail', 'gmail.drafts'] }],
+  });
+  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors/google:work'));
+  const account = page.locator('#connectors');
+  await expect(account.getByRole('heading', { name: 'Google · work' })).toBeVisible();
+  const line = account.locator('.row[data-words*="save drafts"]');
+  await expect(line).toHaveCount(1);
+  await expect(line).toContainText('Sign in again to let Hyper save drafts');
+  await expect(line).toContainText('Google adds the new access only with a new sign-in.');
+  await expect(line.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page).toHaveScreenshot('connector-google-drafts.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
 test('connect-dialog-events', async ({ page }) => {
   await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView());
   await open(page, 'home.html#home');

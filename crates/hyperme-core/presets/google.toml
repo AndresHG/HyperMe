@@ -74,6 +74,9 @@ scopes = ["https://www.googleapis.com/auth/gmail.readonly"]
 # R-14: only when drafts are switched on. Never gmail.send, gmail.modify or mail.google.com.
 optional_scopes = { drafts = ["https://www.googleapis.com/auth/gmail.compose"] }
 optional_labels = { drafts = "Mail: write drafts for you to send" }
+# #990 (owner, 16 December 2026): Drafts saved on but gmail.compose not granted (left unticked on
+# Google's consent page) read as off, and the account shows this line; its sheet keeps Drafts ticked.
+optional_missing = { drafts = "Sign in again to let Hyper save drafts" }
 
 # Defaults; the user changes them per tool in Settings. A tool no list names is "ask"; when a
 # tool matches more than one list, the strictest wins (off, then ask, then read). `*` matches

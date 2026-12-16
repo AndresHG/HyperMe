@@ -25,6 +25,8 @@ tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_clo
 tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
 tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
+# #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
+tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -52,6 +54,15 @@ wd() { # method path [json]
 js() {
   wd POST "/session/$session/window" "{\"handle\":\"$1\"}" > /dev/null
   wd POST "/session/$session/execute/sync" "$(jq -cn --arg s "$2" '{script: $s, args: []}')" | jq -c '.value'
+}
+# shot <window> <name>: the driver's snapshot of that window's page (WebKit's, no window of its
+# own) into <work folder>/shots/<name>.png, kept in the run's evidence for the design pass.
+# Prints a comment line when no image came back; a test never fails on it.
+shot() {
+  mkdir -p "$work/shots"
+  wd POST "/session/$session/window" "{\"handle\":\"$1\"}" > /dev/null
+  wd GET "/session/$session/screenshot" | jq -r '.value // empty' | base64 -d > "$work/shots/$2.png" 2> /dev/null
+  [ -s "$work/shots/$2.png" ] || say "#   no image for $2"
 }
 # invoke <slot> <command> <args json>: calls a Tauri command from the pill's page, as the page
 # itself does, without waiting; its answer is read from <slot> with `answer`.
@@ -757,12 +768,62 @@ drafts_off_before_approval_saves_nothing() {
   report drafts_off_before_approval_saves_nothing "$why"
 }
 
+# #990 AC-1, AC-2, O-46: the account signs in again from its page with Drafts ticked, through the
+# rig browser, and Google grants mail and calendar but not compose (the `grant` start's
+# grant_only). The account keeps Drafts saved, but its page shows "Sign in again to let Hyper save
+# drafts"; a Draft on T-1 stops at "Turn on drafts for rig", with no get_thread and no create_draft
+# sent, and the seed holds no new draft.
+granted_of() { # label: the account's recorded scopes in config.toml, one line
+  grep -A8 "label = \"$1\"" "${data_dir:-$work/data}/config.toml" 2> /dev/null | grep -m1 '^granted_scopes'
+}
+a_sign_in_without_compose_reads_drafts_as_off() {
+  local why="" mark before signed granted
+  before=$(rig_count /rig/drafts rig)
+  is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
+  if [ -z "$why" ]; then
+    signed=$(sign_in rig gmail gmail.drafts calendar)
+    granted=$(granted_of rig)
+    if ! echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1; then
+      why="the sign-in through the rig browser answered: $signed"
+    elif ! until_n 10 drafts_on rig; then
+      why="the sign-in did not save Drafts, so nothing here is checked: $(features_of rig)"
+    elif ! echo "$granted" | grep -q 'gmail.readonly' || echo "$granted" | grep -q 'gmail.compose'; then
+      why="the recorded scopes are not mail without compose: $granted"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    if ! open_account; then
+      why="the account page showed no Tools"
+    elif ! until_n 10 page_has home "Sign in again to let Hyper save drafts"; then
+      why="no \"Sign in again to let Hyper save drafts\" on the account page: $(js home 'return document.body.innerText.slice(0, 600)')"
+    else
+      js home "document.querySelector('.row[data-words*=\"save drafts\"]')?.scrollIntoView({block: 'center'}); return true" > /dev/null
+      shot home account-drafts-not-granted
+    fi
+    gone_home
+  fi
+  mark=$(record_count)
+  [ -n "$why" ] || why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 10 page_has pill "Turn on drafts for rig"; then
+    why="no \"Turn on drafts for rig\" on the card: $(pill_text)"
+  elif [ -z "$why" ] && [ "$(calls_since "$mark" get_thread)" -ne 0 ]; then
+    why="the stand-in received get_thread for a Draft whose drafts Google did not grant"
+  elif [ -z "$why" ] && [ "$(calls_since "$mark" create_draft)" -ne 0 ]; then
+    why="the stand-in received create_draft"
+  elif [ -z "$why" ] && [ "$(rig_count /rig/drafts rig)" != "$before" ]; then
+    why="drafts in the seed: $before before, $(rig_count /rig/drafts rig) after"
+  fi
+  clear_pill
+  report a_sign_in_without_compose_reads_drafts_as_off "$why"
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
   case "$1" in
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
+    a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac

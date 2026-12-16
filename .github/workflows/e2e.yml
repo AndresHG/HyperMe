@@ -119,6 +119,7 @@ jobs:
             ${{ runner.temp }}/e2e/data/google-calls.jsonl
             ${{ runner.temp }}/e2e/packets.txt
             ${{ runner.temp }}/e2e/tcpdump.err
+            ${{ runner.temp }}/e2e/shots
           retention-days: 7
           if-no-files-found: warn
 

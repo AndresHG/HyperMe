@@ -236,11 +236,11 @@ nightly, hosted Mac). Section 8 gives the Mac minutes.
   `granted_scopes`; with `grant_only = ["gmail.readonly"]` only that one is saved (R-9). Linux.
   [check: standin::a_sign_in_grants_what_the_script_says]
   Slice 2 found that the first draft of this criterion was wrong: it also said "and the account's
-  Drafts read as off". The app does not do that today. `connector_setup::granted`
-  (`crates/hyperme-core/src/connector_setup.rs:84`) takes a saved Drafts switch as granted, whatever
-  Google granted. So an account whose Google consent unticked compose keeps Drafts on, and its
-  `create_draft` would meet Google's 403. What it should do is a question for the owner (raised by
-  slice 2's pull request); this spec does not change it.
+  Drafts read as off". The app did not do that then: `connector_setup::granted` took a saved Drafts
+  switch as granted, whatever Google granted. The owner decided on 16 December 2026 that such an
+  account reads Drafts as off, with "Sign in again to let Hyper save drafts" (#990, PR 1012). That
+  rule is checked by `standin::issue990_a_sign_in_without_compose_reads_drafts_as_off`, not by this
+  spec.
 - AC-11. Two accounts with their own tokens: calls made for each carry that account in the record,
   and each sees only its own seed (R-10). Linux. [check: standin::accounts_are_kept_apart]
 
