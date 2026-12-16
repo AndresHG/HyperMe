@@ -41,6 +41,7 @@ rig = [
     "dep:tokio-tungstenite",
     "dep:futures-util",
     "dep:hyperme-standin",
+    "dep:url",
     "tokio/net",
     "tokio/io-util",
     "tokio/rt",
@@ -97,6 +98,9 @@ futures-util = { workspace = true, optional = true }
 # the repository's own crate (crates/hyperme-standin), already a dev-dependency below. Its rmcp
 # server half and hyper server are in no release (release_build.rs, release-symbols.sh).
 hyperme-standin = { path = "../../crates/hyperme-standin", optional = true }
+# Spec 975, slice 4: the rig browser (rig/browser.rs) reads the sign-in's addresses with the url
+# crate, already in the tree through the core and Tauri (MIT OR Apache-2.0).
+url = { version = "2.5", optional = true }
 # Spec 671, slice 7: the end-to-end driver's plugins (feature `rig`), pinned exactly as the probe
 # built them (design.md section 8.1): tauri-plugin-wdio is MIT OR Apache-2.0,
 # tauri-plugin-wdio-webdriver MIT. The 2.0 line needs a newer Rust than the workspace's minimum.

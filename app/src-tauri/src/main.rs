@@ -255,6 +255,10 @@ fn main() {
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             specta.mount_events(app);
+            // Spec 975 R-16: the rig's `/rig/marks` reads the app through its handle, kept here
+            // under a scenario only (the stand-ins start before Tauri does).
+            #[cfg(all(target_os = "macos", feature = "rig"))]
+            rig::keep_app(app.handle());
             // One shared config.toml for every command (read once, reloaded when it changes).
             // Spec 560 (R-32, R-33): an older file's models move to [models] first, once.
             #[cfg(target_os = "macos")]

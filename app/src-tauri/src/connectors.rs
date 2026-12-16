@@ -887,7 +887,7 @@ pub async fn connectors_sign_in(
             let signed = setup::sign_in_account(
                 &oauth,
                 &preset,
-                &hyperme_providers::oauth::SystemBrowser,
+                sign_in_browser(),
                 &*store,
                 &label,
                 &features,
@@ -917,6 +917,16 @@ pub async fn connectors_sign_in(
     .await
 }
 
+/// The browser every sign-in opens: the user's own, or under a rig scenario the rig's, which
+/// goes nowhere but the stand-in Google connector (spec 975 R-14).
+fn sign_in_browser() -> &'static (dyn hyperme_providers::oauth::Browser + Sync) {
+    #[cfg(feature = "rig")]
+    if crate::rig::scenario().is_some() {
+        return &crate::rig::browser::RigBrowser;
+    }
+    &hyperme_providers::oauth::SystemBrowser
+}
+
 /// "Sign in with Linear" (spec 382 R-3 to R-9): the server's published sign-in, registering
 /// HyperMe on this Mac's first sign-in, with the scopes the write switch asks for. Cancel stops
 /// it as it does Google's.
@@ -943,7 +953,7 @@ async fn sign_in_discovered(
         tauri::async_runtime::spawn(async move {
             let signed = setup::sign_in_discovered(
                 &preset,
-                &hyperme_providers::oauth::SystemBrowser,
+                sign_in_browser(),
                 &*store,
                 &label,
                 &features,
@@ -1109,20 +1119,24 @@ pub async fn connectors_device_start(
     connector: String,
     features: Vec<String>,
 ) -> Result<DeviceStart, String> {
-    use hyperme_providers::oauth::Browser;
     let preset = device_preset(&app, &connector)?;
     let scopes = setup_core::consent_scopes(&preset, &features)?;
     let asked: Vec<&str> = scopes.iter().map(String::as_str).collect();
+    // The page is the preset's; `start` refused an answer naming another.
+    let Auth::Device(device) = &preset.auth else {
+        return Err("not a device-flow connector".to_owned());
+    };
+    // Under a rig scenario the page is refused before GitHub is asked for a code (spec 975 R-14).
+    #[cfg(feature = "rig")]
+    if crate::rig::scenario().is_some() {
+        crate::rig::browser::admitted(&device.verification_page, None)?;
+    }
     let code = setup::device_client(&preset)
         .map_err(|e| e.to_string())?
         .start(&asked)
         .await
         .map_err(|e| e.to_string())?;
-    // The page is the preset's; `start` refused an answer naming another.
-    let Auth::Device(device) = &preset.auth else {
-        return Err("not a device-flow connector".to_owned());
-    };
-    hyperme_providers::oauth::SystemBrowser.open(&device.verification_page)?;
+    sign_in_browser().open(&device.verification_page)?;
     let start = DeviceStart {
         user_code: code.user_code.clone(),
         verification_uri: code.verification_uri.clone(),

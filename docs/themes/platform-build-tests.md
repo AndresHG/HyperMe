@@ -193,9 +193,15 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   failed, or was cancelled with nothing to re-run it, or cancelled again after its re-run, opens
   or adds to it; a green run closes it once every workflow's newest push run on master is green.
   `rerun-cancelled.yml` re-runs a Mac job no runner took for CI, End to end, Look and Rig build
-  (#964); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`, which also holds the job
-  rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a workflow on push to
-  master is left out of either list, or a `scripts/test-*.sh` is run by no workflow.
+  (#964), and the nightly App start and Live rig (#1008: the nightly App start of 14 December
+  2026 lost its runner and stayed red); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`,
+  which also holds the job rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a
+  workflow on push to master, or on a schedule (a nightly runs on master too), is left out of
+  either list or followed by no report, or a `scripts/test-*.sh` is run by no workflow.
+  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists (its `$tests`, so a test added
+  there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
+  the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
+  step itself against a stand-in).
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -513,7 +519,16 @@ M-2 to M-6 through the account page's tool selects and Review, and ends with a c
 record holds no forbidden call, the real Keychain was not called, and a packet capture (with the
 same self-check as `rig-app-start.sh`, loopback left out) saw nothing of the app beyond loopback.
 A release holds neither the stand-in nor rmcp's server half (`release_build.rs`,
-`release-symbols.sh`).
+`release-symbols.sh`). Slice 4 (#1007) adds the rig browser: under a scenario every sign-in,
+Google's, Linear's and GitHub's, goes through `rig::browser::RigBrowser`. It fetches only the
+stand-in's sign-in page and the app's own loopback redirect, and refuses the rest; GitHub's
+device page is refused before GitHub is asked for a code. The slice also adds `/rig/marks`
+(Hyper's mark and the parked Draft, read through an app handle `setup` keeps under a scenario
+only), per-task model ids with `/rig/requests`, and `/rig/drafts`. The E2E run now starts the
+app three times: `main`, then `slow` (a slow `get_thread`, and Gmail's approval on
+`create_draft`), then `two` (two accounts). Each start has its own folders. Four of its tests run now: M-11's state, M-12, O-17 and
+O-19. Three more are written and were seen red on #968 and #978 (O-16, O-18). PR 1003 lists
+them, since it fixes both.
 
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice

@@ -30,6 +30,8 @@ on:
       - "scripts/test-rig-e2e.sh"
       - "scripts/rig-ledger.sh"
       - "rig/probe/guard.sh"
+      # The Google stand-in's seed and scenario (spec 975): its tests read them (issue 999).
+      - "rig/google/**"
       - ".github/workflows/e2e.yml"
   push:
     branches: [master]
@@ -93,8 +95,12 @@ jobs:
           cp "$RUNNER_TEMP/e2e/e2e.tap" target/rig-reports/e2e/e2e.tap
           cat "$RUNNER_TEMP/e2e/e2e.tap" >> "$GITHUB_STEP_SUMMARY"
           # Each test passed exactly once, read from the report rather than the script's status.
-          for t in a_dictation_reaches_history home_opens_once a_setting_reaches_the_config \
-            a_typed_question_reaches_chat restart_quits_a_test_copy; do
+          # The list is the script's own ($tests), so a test it adds is checked here with no
+          # change to this file; a list that cannot be read is red (issue 999,
+          # scripts/test-e2e-workflow.sh).
+          tests=$(bash -c '. scripts/rig-e2e-lib.sh && printf "%s" "$tests"') || tests=""
+          [ -n "$tests" ] || { echo "::error::no test list read from scripts/rig-e2e-lib.sh"; status=1; }
+          for t in $tests; do
             [ "$(grep -cx "ok $t" "$RUNNER_TEMP/e2e/e2e.tap")" = 1 ] \
               || { echo "::error::$t did not report ok exactly once"; status=1; }
           done
@@ -110,6 +116,9 @@ jobs:
             ${{ runner.temp }}/e2e/*.json
             ${{ runner.temp }}/e2e/app.out
             ${{ runner.temp }}/e2e/logs
+            ${{ runner.temp }}/e2e/data/google-calls.jsonl
+            ${{ runner.temp }}/e2e/packets.txt
+            ${{ runner.temp }}/e2e/tcpdump.err
           retention-days: 7
           if-no-files-found: warn
 
