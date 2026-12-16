@@ -331,4 +331,23 @@ if [ "$(count_unread '{"rig-email":2}' a)" = 2 ] && [ "$(count_unread '{}' b)" =
 else
   fail "an unread count is not a number (2: $(count_unread '{"rig-email":2}' a), none: $(count_unread '{}' b), unread: $(count_unread '' c), bad: $(count_unread nope d))"
 fi
+# Verifier of PR 1007: AC-28's and AC-29's draft counts fail unread, as AC-25's request count does.
+drafts_unread() { # test -> its tap
+  (
+    setup "drafts-$1" > /dev/null
+    rig_get() { :; }
+    "$1" > /dev/null 2>&1
+    cat "$tap"
+  )
+}
+got=""
+for t in save_asks_gmail_and_saves_once drafts_off_before_approval_saves_nothing; do
+  out=$(drafts_unread "$t")
+  if echo "$out" | grep -q "^not ok $t\$" && echo "$out" | grep -q "draft count was not read"; then got="$got ok"; else got="$got no"; fi
+done
+if [ "$got" = " ok ok" ]; then
+  pass "an unread draft count fails AC-28 and AC-29"
+else
+  fail "an unread draft count fails AC-28 and AC-29 ($got)"
+fi
 exit "$total_failures"

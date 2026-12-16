@@ -673,7 +673,8 @@ save_asks_gmail_and_saves_once() {
   local why mark before calls
   mark=$(record_count)
   before=$(rig_count /rig/drafts rig)
-  why=$(save_on thread-t1 rig)
+  is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
+  [ -n "$why" ] || why=$(save_on thread-t1 rig)
   if [ -z "$why" ]; then
     press_approval "Allow once"
     if ! until_n 15 page_has pill "Draft saved in Gmail"; then
@@ -685,7 +686,7 @@ save_asks_gmail_and_saves_once() {
       elif ! echo "$calls" | head -1 | jq -e '.request_state == null' > /dev/null \
         || ! echo "$calls" | tail -1 | jq -e '(.request_state | type) == "string" and .choice == "ALLOW_ONCE"' > /dev/null; then
         why="the round trip is not ask, then requestState with ALLOW_ONCE: $(echo "$calls" | jq -c '[.request_state, .choice]' | tr '\n' ' ')"
-      elif [ "$(rig_count /rig/drafts rig)" -ne $((before + 1)) ]; then
+      elif [ "$(rig_count /rig/drafts rig)" != $((before + 1)) ]; then
         why="drafts in the seed: $before before, $(rig_count /rig/drafts rig) after, not one more"
       fi
     fi
@@ -731,7 +732,8 @@ drafts_off_before_approval_saves_nothing() {
   local why mark before
   mark=$(record_count)
   before=$(rig_count /rig/drafts rig)
-  why=$(save_on thread-t2 rig)
+  is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
+  [ -n "$why" ] || why=$(save_on thread-t2 rig)
   if [ -z "$why" ]; then
     sign_in rig gmail calendar > /dev/null
     if ! until_n 10 drafts_off rig; then
@@ -744,7 +746,7 @@ drafts_off_before_approval_saves_nothing() {
         why="no \"Draft not saved\" on the card: $(pill_text)"
       elif [ "$(calls_since "$mark" create_draft)" -ne 1 ]; then
         why="create_draft calls: $(calls_since "$mark" create_draft), not the one ask"
-      elif [ "$(rig_count /rig/drafts rig)" -ne "$before" ]; then
+      elif [ "$(rig_count /rig/drafts rig)" != "$before" ]; then
         why="drafts in the seed: $before before, $(rig_count /rig/drafts rig) after"
       fi
     fi
