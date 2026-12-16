@@ -73,8 +73,9 @@ finish() {
 # (20 s after the start, before any window is opened, so nothing of the app's own is in front when
 # its words are pasted) and one Google account. Spec 975 slice 4's own starts, each with its own
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
-# (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30). Their
-# cleanup words are a reply, which a Draft's preview shows.
+# (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
+# every sign-in granted mail and calendar but not compose (#990). Their cleanup words are a reply,
+# which a Draft's preview shows.
 scenario() {
   local dir="$work" text="$cleaned"
   if [ "$1" != main ]; then
@@ -104,6 +105,13 @@ scenario() {
     fi
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
+    fi
+    if [ "$1" = grant ]; then
+      printf '[[google.scripts]]\nsign_in = "grant_only"\nscopes = ["%s", "%s", "%s", "%s"]\n' \
+        https://www.googleapis.com/auth/gmail.readonly \
+        https://www.googleapis.com/auth/calendar.calendarlist.readonly \
+        https://www.googleapis.com/auth/calendar.events.readonly \
+        https://www.googleapis.com/auth/calendar.events
     fi
   } > "$dir/scenario.toml"
   echo "$dir/scenario.toml"
