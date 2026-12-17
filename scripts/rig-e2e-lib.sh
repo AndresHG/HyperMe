@@ -225,7 +225,7 @@ a_limit_is_cleaned_by_the_fallback() {
   # The notice rises after the first dictation (20 s); it is read before the second (30 s).
   if ! until_n 90 fallback_cleaned 1; then
     not_ok "a_limit_is_cleaned_by_the_fallback" "no done dictation with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
-  elif ! until_n 8 limit_card "Rig cleanup cleans your text until the limit resets."; then
+  elif ! until_n 8 limit_card "rig-spare cleans your text until the limit resets."; then
     not_ok "a_limit_is_cleaned_by_the_fallback" "no limit notice on the pill: $(js pill 'return document.body.innerText.slice(0, 300)')"
   elif ! shot pill limit-with-fallback || ! until_n 30 fallback_cleaned 2; then
     not_ok "a_limit_is_cleaned_by_the_fallback" "not two done dictations with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
