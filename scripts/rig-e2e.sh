@@ -80,8 +80,9 @@ finish() {
 # transcript that opens with a near form of the name no list holds. Spec 975 slice 4's own starts, each with its own
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
-# every sign-in granted mail and calendar but not compose (#990). Their cleanup words are a reply,
-# which a Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
+# every sign-in granted mail and calendar but not compose (#990); `lang`, the cleanup stand-in
+# answering by the language Chat's rules name (#971). Their cleanup words are a reply, which a
+# Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Every start scripts the two
 # add_tasks calls of #1027.
 scenario() {
@@ -111,6 +112,10 @@ scenario() {
     esac
     if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
+    fi
+    if [ "$1" = lang ]; then
+      printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
+      printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
     fi
     if [ "$1" = limit ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n[[keys]]\nat_ms = 30000\nhold_ms = 1600\n'

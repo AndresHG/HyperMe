@@ -36,17 +36,90 @@ const ES_WORDS: &[&str] = &[
     "ni", "otro", "otra", "tu", "te", "estoy", "tengo", "tiene", "tenemos", "hacer", "hace",
     "quiero", "necesito", "vamos", "ella", "ellos", "nosotros", "mucho", "poco", "bien", "ahora",
     "luego", "entonces", "gracias", "hola", "puedes", "puedo", "son", "fue", "ser", "estar", "hoy",
-    "todos", "cada", "tres", "dos", "uno", "primero", "segundo",
+    "todos", "cada", "tres", "dos", "uno", "primero", "segundo", "traduce", "traducir",
 ];
 
 const EN_WORDS: &[&str] = &[
-    "the", "of", "and", "to", "in", "is", "it", "you", "that", "was", "for", "on", "are", "with",
-    "as", "i", "they", "be", "at", "have", "this", "from", "or", "by", "not", "but", "what", "all",
-    "were", "we", "when", "your", "can", "there", "an", "which", "do", "how", "their", "if",
-    "will", "about", "then", "them", "these", "so", "some", "would", "like", "into", "more", "my",
-    "than", "been", "who", "now", "did", "get", "want", "need", "please", "should", "could",
-    "also", "just", "let", "make", "sure", "thanks", "hello", "today", "tomorrow", "going", "one",
-    "two", "three", "first", "second", "each",
+    "the",
+    "of",
+    "and",
+    "to",
+    "in",
+    "is",
+    "it",
+    "you",
+    "that",
+    "was",
+    "for",
+    "on",
+    "are",
+    "with",
+    "as",
+    "i",
+    "they",
+    "be",
+    "at",
+    "have",
+    "this",
+    "from",
+    "or",
+    "by",
+    "not",
+    "but",
+    "what",
+    "all",
+    "were",
+    "we",
+    "when",
+    "your",
+    "can",
+    "there",
+    "an",
+    "which",
+    "do",
+    "how",
+    "their",
+    "if",
+    "will",
+    "about",
+    "then",
+    "them",
+    "these",
+    "so",
+    "some",
+    "would",
+    "like",
+    "into",
+    "more",
+    "my",
+    "than",
+    "been",
+    "who",
+    "now",
+    "did",
+    "get",
+    "want",
+    "need",
+    "please",
+    "should",
+    "could",
+    "also",
+    "just",
+    "let",
+    "make",
+    "sure",
+    "thanks",
+    "hello",
+    "today",
+    "tomorrow",
+    "going",
+    "one",
+    "two",
+    "three",
+    "first",
+    "second",
+    "each",
+    "translate",
 ];
 
 /// The language of `text`, or `None` when the evidence is missing or tied.
@@ -97,6 +170,15 @@ mod tests {
     fn english_with_a_spanish_name_is_still_english() {
         let text = "Send the summary to José and ask if we can meet tomorrow.";
         assert_eq!(detect(text), Some(Lang::En));
+    }
+
+    /// Review of PR 1030 (#971): the word asked about does not decide a translation request.
+    #[test]
+    fn a_translation_request_is_in_its_own_language() {
+        assert_eq!(detect("Translate hola"), None);
+        assert_eq!(detect("Translate hola to English"), Some(Lang::En));
+        assert_eq!(detect("Traduce hello"), None);
+        assert_eq!(detect("Traduce hello al español"), Some(Lang::Es));
     }
 
     #[test]

@@ -16,6 +16,9 @@
 //! delay_ms = 120
 //! [cleanup]
 //! text = "Add a task to call the bank."
+//! [[cleanup.replies]]              # #971: another answer when the rules hold these words
+//! system_has = "answer in Spanish"
+//! text = "Cada cuatro años."
 //! limited = false                 # issue #1036: model `rig` answers 429, retry-after 60
 //! fallback = "Cleaned elsewhere." # issue #1036: a cleanup fallback, model `rig-spare`
 //! [[keys]]                        # presses sent where the hotkey listener sends them
@@ -107,11 +110,14 @@ pub struct Speech {
     pub delay_ms: u64,
 }
 
-/// What the cleanup stand-in answers to every request.
+/// What the cleanup stand-in answers to every request: the first of `replies` whose words are
+/// in the request's system message, else `text`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cleanup {
     pub text: String,
+    #[serde(default)]
+    pub replies: Vec<Reply>,
     /// Issue #1036: the cleanup model (`rig`, which the classifier shares) answers as Groq does
     /// at its limit, `429` with `retry-after: 60`; the task models answer as before.
     #[serde(default)]
@@ -120,6 +126,25 @@ pub struct Cleanup {
     /// answers with these words.
     #[serde(default)]
     pub fallback: Option<String>,
+}
+
+/// #971: an answer the cleanup stand-in gives only when the request's system message holds
+/// `system_has`, so the words on screen show which rules the model was sent.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub system_has: String,
+    pub text: String,
+}
+
+impl Cleanup {
+    /// The answer to a request whose system message is `system`.
+    pub fn answer_for(&self, system: &str) -> &str {
+        self.replies
+            .iter()
+            .find(|r| system.contains(&r.system_has))
+            .map_or(&self.text, |r| &r.text)
+    }
 }
 
 /// The cleanup fallback's model on the cleanup stand-in (issue #1036).
@@ -566,8 +591,13 @@ mod stand_ins {
     static REQUESTS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-    /// An OpenAI-compatible chat completions endpoint that answers every request with `text`,
-    /// streamed when asked, and counts each by the model it names; `GET /v1/models` lists the
+    /// The last system message each model was sent (#971).
+    static SYSTEMS: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+    /// An OpenAI-compatible chat completions endpoint that answers every request with the
+    /// scenario's words ([`super::Cleanup::answer_for`]), streamed when asked, counts each by the
+    /// model it names and keeps the last system message of each (`GET /rig/system`, #971); `GET /v1/models` lists the
     /// four models (`rig` and one per task). `GET /rig/keychain-calls` answers how many times
     /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/marks` the mark's state
@@ -583,7 +613,6 @@ mod stand_ins {
     }
 
     async fn answer(mut tcp: TcpStream, cleanup: &super::Cleanup) -> std::io::Result<()> {
-        let mut text = cleanup.text.as_str();
         let request = read_request(&mut tcp).await?;
         if request.starts_with("GET /rig/marks ") {
             let response = match super::marks(super::APP.get()) {
@@ -623,6 +652,9 @@ mod stand_ins {
         } else if request.starts_with("GET /rig/requests ") {
             let counts = REQUESTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(counts).to_string())
+        } else if request.starts_with("GET /rig/system ") {
+            let systems = SYSTEMS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            ("application/json", json!(systems).to_string())
         } else if request.starts_with("GET ") {
             let models: Vec<Value> = ["rig".to_owned(), super::SPARE.to_owned()]
                 .into_iter()
@@ -656,7 +688,7 @@ mod stand_ins {
                 )
             }
         } else {
-            let model = count(&request);
+            let (model, system) = count(&request);
             // Issue #1036: Groq's answer at its limit (console.groq.com/docs/rate-limits).
             if cleanup.limited && model == "rig" {
                 let body = r#"{"error":{"message":"Rate limit reached","type":"requests","code":"rate_limit_exceeded"}}"#;
@@ -667,6 +699,7 @@ mod stand_ins {
                 tcp.write_all(response.as_bytes()).await?;
                 return tcp.shutdown().await;
             }
+            let mut text = cleanup.answer_for(&system);
             if model == super::SPARE {
                 text = cleanup.fallback.as_deref().unwrap_or(text);
             }
@@ -693,17 +726,31 @@ mod stand_ins {
         tcp.shutdown().await
     }
 
-    /// Counts a completion request under the model its body names (R-8a), and returns it.
-    fn count(request: &str) -> String {
-        let model = body(request)
+    /// Counts a completion request under the model its body names (R-8a), keeps its system
+    /// message under that model (#971) and returns both (the system empty when it has none).
+    fn count(request: &str) -> (String, String) {
+        let body = body(request);
+        let model = body
+            .as_ref()
             .and_then(|b| b["model"].as_str().map(str::to_owned))
             .unwrap_or_default();
+        let system = body
+            .as_ref()
+            .and_then(|b| b["messages"].as_array())
+            .and_then(|m| m.iter().find(|m| m["role"] == "system"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default()
+            .to_owned();
         *REQUESTS
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .entry(model.clone())
             .or_default() += 1;
-        model
+        SYSTEMS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(model.clone(), system.clone());
+        (model, system)
     }
 
     fn body(request: &str) -> Option<Value> {
@@ -749,8 +796,11 @@ mod stand_ins {
                 break;
             }
             bytes.extend_from_slice(&buffer[..read]);
-            let text = String::from_utf8_lossy(&bytes);
-            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            // Measured in bytes, as `content-length` counts them: a character split between two
+            // reads must not end the read early (review of PR 1030).
+            if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&bytes[..end]);
+                let body = &bytes[end + 4..];
                 let length = head
                     .lines()
                     .find_map(|l| {
@@ -833,6 +883,7 @@ mod tests {
             },
             cleanup: Cleanup {
                 text: "Add a task to call the bank.".to_owned(),
+                replies: Vec::new(),
                 limited: false,
                 fallback: None,
             },
@@ -994,12 +1045,24 @@ transcript = "add a task to call the bank"
 delay_ms = 120
 [cleanup]
 text = "Add a task to call the bank."
+[[cleanup.replies]]
+system_has = "answer in Spanish"
+text = "Cada cuatro años."
 [[keys]]
 at_ms = 2000
 hold_ms = 1600
 "#;
         let scenario: Scenario = toml::from_str(text).unwrap();
         assert_eq!(scenario.speech.delay_ms, 120);
+        // #971: a reply answers only when the rules hold its words.
+        assert_eq!(
+            scenario.cleanup.answer_for("Rules. So answer in Spanish."),
+            "Cada cuatro años."
+        );
+        assert_eq!(
+            scenario.cleanup.answer_for("Rules. So answer in English."),
+            "Add a task to call the bank."
+        );
         assert_eq!(
             scenario.keys,
             [Press {
@@ -1095,6 +1158,7 @@ hold_ms = 1600
                     listener,
                     Cleanup {
                         text: "Never shown.".to_owned(),
+                        replies: Vec::new(),
                         limited: true,
                         fallback: fallback.map(str::to_owned),
                     },
@@ -1138,7 +1202,7 @@ hold_ms = 1600
             tool: "add_tasks".to_owned(),
             arguments: r#"{"tasks":[{"title":"call the bank"}]}"#.to_owned(),
         }];
-        let text = scenario.cleanup.text.clone();
+        let words = scenario.cleanup.clone();
         let _forced = forced::scenario(scenario);
         runtime.block_on(async {
             let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1154,14 +1218,7 @@ hold_ms = 1600
                 None,
             )
             .unwrap();
-            tokio::spawn(stand_ins::serve_cleanup(
-                cleanup,
-                Cleanup {
-                    text,
-                    limited: false,
-                    fallback: None,
-                },
-            ));
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, words));
             let config =
                 hyperme_core::config::Config::parse(&config_text, Path::new("config.toml"))
                     .unwrap();
@@ -1544,6 +1601,7 @@ hold_ms = 1600
                 listener,
                 Cleanup {
                     text: "words".to_owned(),
+                    replies: Vec::new(),
                     limited: false,
                     fallback: None,
                 },

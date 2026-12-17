@@ -32,6 +32,9 @@ tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_appro
 tests="$tests a_near_form_of_the_name_routes"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
 tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
+# #971: Chat answers in the question's language, in a start of its own (`lang`) whose cleanup
+# stand-in answers by the language its rules name.
+tests="$tests chat_answers_in_the_language_of_the_question"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -553,6 +556,66 @@ calendar_tool_off_shows_its_line() {
 
 # --- Spec 975, slice 4: Drafts, approvals and the sign-in ---------------------------------------
 #
+# #971: the `lang` start's stand-in answers these words only to rules that name the language
+# (scripts/rig-e2e.sh, scenario; the line is chat.rs's language_line).
+english_rule="The question is in English: answer in English"
+spanish_rule="The question is in Spanish: answer in Spanish"
+english_answer="A leap year has 366 days."
+spanish_answer="Un año bisiesto tiene 366 días."
+# chat_asks <slot> <thread or null> <words>: asks in the quick sheet's box and prints the thread.
+chat_asks() {
+  invoke "$1" sheet_ask "{\"thread\":$2,\"text\":$(jq -n --arg t "$3" '$t')}"
+  answer "$1" | jq -r '.ok.thread // empty' 2> /dev/null
+}
+# chat_rules_name <rule> <other rule>: the last rules the Chat model got hold the one, not the other.
+chat_rules_name() {
+  local rules
+  rules=$(rig_get /rig/system | jq -r '.["rig-chat"] // empty' 2> /dev/null)
+  case "$rules" in *"$1"*) ;; *) return 1 ;; esac
+  case "$rules" in *"$2"*) return 1 ;; esac
+}
+chat_shows_both() { # first answer, second answer
+  [ "$(js home "return location.hash.startsWith('#chat')")" = true ] \
+    && page_has home "$1" && page_has home "$2"
+}
+# #971 AC-4: a question in one language after a turn in the other, typed in the quick sheet's box
+# both ways: the rules the Chat model got name the follow-up's language and not the first's, and
+# Chat shows the answer the stand-in gives only to those rules.
+chat_answers_in_the_language_of_the_question() {
+  local t=chat_answers_in_the_language_of_the_question thread follow why=""
+  thread=$(chat_asks es null "¿Qué es un año bisiesto?")
+  follow=$(chat_asks en "${thread:-null}" "And how often is there one?")
+  if ! [[ "$thread" =~ ^[0-9]+$ ]] || [ "$follow" != "$thread" ]; then
+    why="Spanish then English: threads '$thread' and '$follow'"
+  elif ! chat_rules_name "$english_rule" "$spanish_rule"; then
+    why="an English follow-up after Spanish: rules sent $(rig_get /rig/system | jq -c '.["rig-chat"]' 2> /dev/null)"
+  else
+    invoke pop sheet_pop_out "{\"tab\":\"chat\",\"thread\":$thread}"
+    answer pop > /dev/null
+    until_n 10 home_is_open
+    until_n 15 chat_shows_both "$spanish_answer" "$english_answer" \
+      || why="Spanish then English: Chat page $(js home 'return location.hash + " " + document.body.innerText.slice(0, 400)')"
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    thread=$(chat_asks en2 null "What is a leap year?")
+    follow=$(chat_asks es2 "${thread:-null}" "¿Y cada cuánto hay uno?")
+    if ! [[ "$thread" =~ ^[0-9]+$ ]] || [ "$follow" != "$thread" ]; then
+      why="English then Spanish: threads '$thread' and '$follow'"
+    elif ! chat_rules_name "$spanish_rule" "$english_rule"; then
+      why="a Spanish follow-up after English: rules sent $(rig_get /rig/system | jq -c '.["rig-chat"]' 2> /dev/null)"
+    else
+      invoke pop2 sheet_pop_out "{\"tab\":\"chat\",\"thread\":$thread}"
+      answer pop2 > /dev/null
+      until_n 10 home_is_open
+      until_n 15 chat_shows_both "$english_answer" "$spanish_answer" \
+        || why="English then Spanish: Chat page $(js home 'return location.hash + " " + document.body.innerText.slice(0, 400)')"
+      gone_home
+    fi
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+
 # These tests run in three starts of the app (scripts/rig-e2e.sh, start_of): the main one, `slow`
 # (get_thread answers after 4 s and create_draft asks Gmail's approval once) and `two` (a second
 # account, `other`, and create_draft asking once). The cleanup stand-in answers every model
@@ -954,6 +1017,7 @@ start_of() {
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_near_form_of_the_name_routes) echo name ;;
+    chat_answers_in_the_language_of_the_question) echo lang ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
