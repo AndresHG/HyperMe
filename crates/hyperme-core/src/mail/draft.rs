@@ -1119,6 +1119,7 @@ impl PrepareError {
                 ErrorKind::Auth => "model_auth",
                 ErrorKind::Network => "model_network",
                 ErrorKind::Busy => "model_busy",
+                ErrorKind::Limited => "model_limited",
                 ErrorKind::Device | ErrorKind::Other => "model",
             },
         }

@@ -13,7 +13,7 @@ use hyperme_core::dictation::{
     DictionaryUpdates, Edits, Engine, Event, Parts, Providers, Settings, Status,
 };
 use hyperme_core::dictionary::Dictionary;
-use hyperme_core::fallback::FallbackStreak;
+use hyperme_core::fallback::{FallbackStreak, LimitSpell};
 use hyperme_core::microphones::{MuteSettings, Muting};
 use hyperme_core::trace::{self, TimingSink, TraceSink};
 use hyperme_core::traits::{
@@ -265,6 +265,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         Arc::new(Streaks {
             app: app.clone(),
             streak: Mutex::default(),
+            limit: Mutex::default(),
         }),
     ];
     // The trace store shares the history's file; one that cannot open only loses traces.
@@ -940,6 +941,8 @@ pub(crate) fn timing_log(logs: &LogFolder, config: &Config) -> FileTimingLog {
 struct Streaks {
     app: AppHandle,
     streak: Mutex<FallbackStreak>,
+    /// Issue #1036: one notice at the start of a spell of the cleanup provider's limit.
+    limit: Mutex<LimitSpell>,
 }
 
 impl TraceSink for Streaks {
@@ -949,9 +952,20 @@ impl TraceSink for Streaks {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .observe(trace);
-        let Some(role) = roles.first() else { return };
-        let config = config(&self.app).unwrap_or_default();
-        lock(&self.app).fallback_notice = Some(pill::fallback_notice(&config, *role));
+        let limit = self
+            .limit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .observe(trace);
+        let card = match (limit, roles.first()) {
+            (Some(notice), _) => pill::limit_notice(&config(&self.app).unwrap_or_default(), notice),
+            (None, Some(role)) => {
+                pill::fallback_notice(&config(&self.app).unwrap_or_default(), *role)
+            }
+            (None, None) => return,
+        };
+        // A card still waiting to show is kept; the newer one is dropped (review 2 of PR 1039).
+        lock(&self.app).fallback_notice.get_or_insert(card);
     }
 }
 

@@ -30,8 +30,8 @@ use crate::tone::AppStyle;
 use crate::trace::{DictationTrace, Outcome};
 use crate::traits::EditRecord;
 use crate::traits::{
-    CleanupProvider, DictationId, Error, Focus, FocusInfo, History, Inserter, LiveSession,
-    Microphone, Probe, Selection, Sound, Sounds, SpeechProvider, TextEditor,
+    CleanupProvider, DictationId, Error, ErrorKind, Focus, FocusInfo, History, Inserter,
+    LiveSession, Microphone, Probe, Selection, Sound, Sounds, SpeechProvider, TextEditor,
 };
 
 /// The numbers the state machine needs from the config.
@@ -1542,6 +1542,11 @@ async fn clean<C: CleanupProvider>(
         ));
         wait(clean, events, warm, warming, emit).await
     };
+    // Issue #1036: the main provider's limit, for the notice that says so.
+    let limited = matches!(&outcome, Waited::Done(Ok(Err(e))) if e.kind == ErrorKind::Limited);
+    if limited || cleanup.main_limited() {
+        trace.cleanup_limited();
+    }
     match outcome {
         Waited::Done(Ok(Ok(()))) if !cleaned.trim().is_empty() => {
             // R-27: a fallback that answered is named on the pill and the timing line.

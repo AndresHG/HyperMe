@@ -307,6 +307,7 @@ fn kind_word(kind: ErrorKind) -> &'static str {
         ErrorKind::Auth => "auth",
         ErrorKind::Network => "network",
         ErrorKind::Busy => "busy",
+        ErrorKind::Limited => "limited",
         ErrorKind::Device => "device",
         ErrorKind::Other => "other",
     }
