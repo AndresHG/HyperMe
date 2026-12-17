@@ -1,7 +1,8 @@
 # The quick panel in native Swift, moving with Hyper
 
-**Status:** draft, 17 December 2026, revised after the architect and critic passes (section 16)
-and amended for the owner's answer on the tabs (section 5.7).
+**Status:** approved by the owner, 17 December 2026: "Aprobado", with one change to the tabs ("creo
+que es mejor tener solo una pestaña, que es el todo"), recorded on PR #1056; amended for that change
+(section 5.7) and re-read by the critic (section 16).
 **Issue:** [#1049](https://github.com/AndresHG/hyperme/issues/1049). **Size:** L (a new native
 surface, a new interface between Swift and Rust, a change to spec 391's D-7 and D-8, and new
 pointer behaviour while dragging).
@@ -328,7 +329,11 @@ The selected segment moves in a 180 ms spring, and the content cross-fades in 12
 Spec 391's rules that named the two tabs now name To do: the panel opens on **To do** when the ring
 is on, otherwise on the tab it was last closed on, and on To do the first time each day (spec 391
 R-14); showing To do clears both Today's part and the waiting part of the ring and their "new" marks
-(spec 391 R-13). A Dictionary tab is only an idea for later (section 13, open question), not in this
+(spec 391 R-13; "Today's new items" and "waiting items" are the ring's own two kinds there, kept as they are).
+When To do has nothing, it says one line: "Nothing to do yet. Ask "Hyper, add a task …"" (this
+replaces spec 391 R-22's lines for Today and Waiting; Chat and Dictations keep theirs). The ten-row
+limit counts the waiting items, task rows and mail rows; the event line and the "n done" line are
+not counted. On a selected dictation, ↵ copies it, as a click does. A Dictionary tab is only an idea for later (section 13, open question), not in this
 version.
 
 ### 5.8 What never animates
@@ -670,12 +675,13 @@ Each tag is added, failing, in the slice that needs it.
 
 - AC-7 (R-9, R-12, section 5.7, spec 391 R-13, R-14, R-20 to R-22): end to end: there are three
   tabs; To do shows the rig's seeded event, a connector's approval, an overdue task, a GitHub task
-  and a mail thread in section 5.7's order, at most ten rows then "n more in HyperMe", with its
-  count; showing it clears both parts of the ring; each tab shows the one-line empty state when
-  empty; the panel opens on To do while the ring is on and the first time each day, otherwise on
+  and a mail thread in section 5.7's order, with count 4 (the event left out); with twelve seeded
+  rows it shows ten, the event line and "2 more in HyperMe"; showing it clears both parts of the
+  ring; an empty To do says "Nothing to do yet. Ask "Hyper, add a task …"", and Chat and
+  Dictations say spec 391 R-22's lines; the panel opens on To do while the ring is on and the first time each day, otherwise on
   the last tab; a dictation's line is cut to one line; Chat shows the thread, New and "Older chats in HyperMe"; a click on a
   dictation puts its text on the clipboard at once, ⌘↵ pastes it again into the fixture, a failed
-  one shows Retry, and a double-click opens History at it. [check: e2e::panel_tabs_show_the_seed,
+  one shows Retry, a double-click opens History at it, and ↵ on a selected one copies it. [check: e2e::panel_tabs_show_the_seed,
   e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, live::panel_paste_again]
 - AC-8 (R-10, R-11, R-13, R-14a): end to end: a hovered and a selected mail row show Reply, Draft
   and ⋯; Reply opens the thread's Gmail address (the rig records the URL opened); Draft closes the
@@ -683,7 +689,11 @@ Each tag is added, failing, in the slice that needs it.
   stand-in model receives the thread's text only after Draft or Summarise in Chat, and the stand-in
   Google connector receives nothing but reads; a ticked task is done in the store and ⌘Z restores
   it; a GitHub task's offer is not answered by a ↵ within 400 ms of it showing, nor by the second ↵
-  of a double ↵, and closes the issue only on a later ↵ or a click. [check:
+  of a double ↵, and closes the issue only on a later ↵ or a click; Join opens the event's
+  meeting address (the rig records the URL); Review on the seeded connector approval opens its
+  place and the stand-in connector receives no approval; on a mail row ⇧↵ opens ⋯, Not now hides
+  the row and ⌘Z brings it back, a new reply on that thread shows it again, and Open in HyperMe
+  opens Home on that thread. [check: e2e::panel_join_and_review, e2e::panel_mail_more_menu,
   e2e::panel_mail_row_actions, e2e::panel_draft_takes_the_frame, e2e::panel_tick_and_undo,
   e2e::panel_github_close_needs_yes, quick_panel::tests::offer_arm_and_held_key]
 - AC-9 (R-1, spec 391 R-24, R-25): live: the fixture app stays in front with its selection through
@@ -691,13 +701,15 @@ Each tag is added, failing, in the slice that needs it.
   reaches neither the fixture nor a row; the first letter typed into the fixture releases the panel
   keys and reaches the fixture; a click in the ask box takes the keyboard, typing lands there, Esc
   gives it back to the fixture with the text kept, a second Esc closes; after the panel is closed
-  and opened three times, the box still takes the cursor. [check: live::panel_focus_stays,
+  and opened three times, the box still takes the cursor; ⌘1 to ⌘3 switch tabs, also while the box
+  has the cursor (and the text is kept), Tab and ⌘4 do nothing. [check: live::panel_focus_stays,
   live::panel_keys_release, live::panel_ask_box_cursor]
 - AC-10 (spec 391 R-23, R-26's dictation amendment, R-53): end to end: a typed question streams
   its answer on the Chat tab, at most one update per frame; "Hyper, add a task …" closes the panel
   and shows the task card beside Hyper; a scripted dictation while the box has the cursor puts its
   words in the box at the caret, with "Listening…" then "Writing…" under it, and ↵ during "Writing…"
-  sends nothing; Esc while listening cancels it and nothing lands. [check:
+  sends nothing; Esc while listening cancels it and nothing lands; a link in an answer opens
+  through `chat_open_link` (the rig records the URL). [check:
   e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
   quick_panel::tests::ask_enter_phases]
 - AC-10a (spec 391 R-26, R-53, R-27, Q-8): end to end with the rig's clock: two quiet minutes close
@@ -716,7 +728,10 @@ Each tag is added, failing, in the slice that needs it.
   empty, a grown mail row, the ask box listening, an error line, the grip in each corner, a hop's
   start, middle and end frames; and with Reduce motion. The material is drawn as a flat colour in
   these tests, since `NSVisualEffectView` does not render offscreen faithfully; the live captures
-  of AC-12 hold the real material. Each change's animation durations match section 5's table, and
+  of AC-12 hold the real material. Each change's animation durations match section 5's: open 180 ms spring from scale 0.94,
+  close 140 ms, hop 200 ms, tab segment 180 ms spring and content cross-fade 120 ms, mail row grow
+  160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
+  fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
   QuickPanelTests::timings_match, QuickPanelTests::no_animation_at_rest]
 - AC-12 (look): live: captures of the open panel and a grown row match their approved images in
@@ -772,7 +787,7 @@ checks are green.
 | 2 | **The interface and an empty panel.** `hm_panel_*`, the model v1 with golden files, the geometry function and context, `Tokens.swift`, the view slot (R-14b), focus through Rust; the panel opens, closes, and moves with Hyper on a drag, which no longer closes it (item 3) | AC-1 to AC-6a, AC-10b |
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
-| 5 | **Chat and the ask box**: focus, dictation into the box, ↵ phases, streaming, command cards, links | AC-9, AC-10, AC-10a |
+| 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
 | 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
 | 7 | **The switch**: the web sheet removed (R-17), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
@@ -904,7 +919,7 @@ The architect's two questions for the owner are Q-11 and Q-12.
 | 1 | Rules that live only in the web page (the offer's 400 ms arm, `keyedWhileActing`, the ↵ phases, Esc while listening, note and error) are not listed | Section 7.6 and R-14a; AC-8 and AC-10 test them |
 | 2 | The hop and shrink may be impossible under `performDrag`; R-19's offset undefined during a hop or shrink; Hyper's middle off every screen | 5.2, 7.4 risk 1 and slice 0; R-19 now defines the offset (corner nearest Hyper, 1 pt) and its exceptions; 5.2 for off-screen |
 | 3 | The Draft hand-off is unclear and R-17 could remove what spec 577 needs | R-11 and R-17: the panel closes, Draft opens at its frame; `.sheet-frame` and `Card::sheet_frame()` kept; AC-8, AC-16 |
-| 4 | Spec 391's promises kept only by a catch-all | Section 9's take-over table; AC-7, AC-10, AC-10a add the idle close, click outside, cards held, opening tab, ⌘↑, dictation actions, empty states, Chat's New and Older chats, Join and links, the dictation under the box; R-54 in AC-6 |
+| 4 | Spec 391's promises kept only by a catch-all | Section 9's take-over table; AC-7, AC-10, AC-10a add the idle close, click outside, cards held, opening tab, ⌘↑, dictation actions, empty states, Chat's New and Older chats, Join and links (AC-8, AC-10), the dictation under the box; R-54 in AC-6 |
 | 5 | "Nothing leaves the Mac" is false for Draft and Summarise | 5.6 and R-11 reworded; AC-8 asserts the stand-in model gets the thread only after Draft or Summarise |
 | 6 | Is a stray ↵ swallowed or passed through? | 5.4: taken, as today (`KEYS` holds ↵ while the keys are held); AC-9 checks it reaches neither the fixture nor a row |
 | 7 | Budgets not honest about what was measured | Section 6's budgets are held against slice 0's baseline on the same machine and tool; 79.9 ms marked as the slowest, taken to be the first; 12 MB marked as chosen; 0.062% marked 80 s and R-21 compares in the same run; AC-14 adds a 120 Hz drag on his Mac |
@@ -914,3 +929,9 @@ Critic follow-ups taken: tracking areas `.activeAlways` (7.3); ordering against 
 panel (7.4 risk 5); the drop glide (5.2); AC-16 is a CI step, not a Rust test; DESIGN.md's hover
 exception in slice 7. Not taken: a check of R-14's timings beyond the Swift tests (AC-11 checks the
 durations Swift asks for; the felt motion is AC-17).
+
+**Critic re-read after the owner's tab change (17 December 2026): FIX FIRST, answered.** To do's
+empty line and the ten-row count are defined in 5.7 and asserted in AC-7; Join, Review, the ⋯ items
+(⇧↵, Not now with ⌘Z, Open in HyperMe) are pressed in AC-8 and links in AC-10; AC-11 lists its
+durations; ⌘1 to ⌘3, Tab and ⌘4 are in AC-9; ↵ on a dictation copies; slice 5 owns Chat's part of
+AC-7 and the opening tab; the ring's two kinds keep spec 391's names.

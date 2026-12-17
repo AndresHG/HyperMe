@@ -17,7 +17,8 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   "Approve, start building", [spec 391](../../specs/391-dot-quick-sheet/spec.md), D-8).
 - The quick panel becomes native Swift, a child window of Hyper's, and moves with it on a drag;
   Home stays web (owner, 17 December 2026, [#1049](https://github.com/AndresHG/hyperme/issues/1049)).
-  The spec is a draft awaiting his approval: [spec 1049](../../specs/1049-quick-panel-native/spec.md),
+  The owner approved [spec 1049](../../specs/1049-quick-panel-native/spec.md) on 17 December 2026,
+  with one To do tab in place of Today and Waiting,
   with its scope rule ("glance and act on one thing in the panel; compose, configure, browse, edit
   and review in Home") and mockups in `docs/ux/quick-panel-native/`.
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
@@ -82,8 +83,8 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   spec 391 leftovers ([#465](https://github.com/AndresHG/hyperme/issues/465), [#406](https://github.com/AndresHG/hyperme/issues/406), [#503](https://github.com/AndresHG/hyperme/issues/503),
   [#530](https://github.com/AndresHG/hyperme/issues/530)).
 
-- Spec 1049's questions for the owner (Q-2 to Q-12: tab names, the hop while dragging, mail row
-  keys, cards following Hyper later) wait on the coordinator's batch.
+- A Dictionary tab in the quick panel is only an idea (owner, 17 December 2026; spec 1049,
+  section 13). The panel's tabs are To do, Chat and Dictations.
 
 ## Budgets
 
