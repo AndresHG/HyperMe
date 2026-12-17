@@ -16,6 +16,7 @@ on:
     paths:
       - spikes/quickpanel-child/**
       - scripts/quick-panel-spike.sh
+      - scripts/gate-391.sh
       - .github/workflows/quick-panel-spike.yml
   workflow_dispatch:
 
@@ -62,6 +63,10 @@ jobs:
           start=$(date +%s)
           TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
             cargo build --release -p hyperme-app --features rig,custom-protocol --locked
+          cp target/release/hyperme "$RUNNER_TEMP/hyperme-rig"
+          # The measuring build the owner's by-hand run uses (scripts/gate-391.sh --only sheet).
+          cargo build --release -p hyperme-app --features custom-protocol,gate391 --locked
+          cp target/release/hyperme "$RUNNER_TEMP/hyperme-gate"
           swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
           swiftc -O spikes/quickpanel-child/Spike.swift -o "$RUNNER_TEMP/spike"
           swiftc -O spikes/quickpanel-child/Idle.swift -o "$RUNNER_TEMP/idle-appkit"
@@ -70,10 +75,10 @@ jobs:
 
       - name: Measure the web panel, run the spike
         run: |
-          bash scripts/quick-panel-spike.sh target/release/hyperme "$RUNNER_TEMP/gesture" "$RUNNER_TEMP/spike" \
-            "$RUNNER_TEMP/idle-appkit" "$RUNNER_TEMP/idle-swiftui" "$RUNNER_TEMP/qp"
-          status=$?
-          cat "$RUNNER_TEMP/qp/report.md" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          bash scripts/quick-panel-spike.sh "$RUNNER_TEMP/hyperme-rig" "$RUNNER_TEMP/gesture" "$RUNNER_TEMP/spike" \
+            "$RUNNER_TEMP/idle-appkit" "$RUNNER_TEMP/idle-swiftui" "$RUNNER_TEMP/hyperme-gate" "$RUNNER_TEMP/qp" || status=$?
+          cat "$RUNNER_TEMP/qp/report.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
 
       - name: Keep the run's evidence
@@ -83,6 +88,7 @@ jobs:
           name: quick-panel-spike
           path: |
             ${{ runner.temp }}/qp/*.md
+            ${{ runner.temp }}/qp/*.err
             ${{ runner.temp }}/qp/*.tsv
             ${{ runner.temp }}/qp/*.txt
             ${{ runner.temp }}/qp/*.out

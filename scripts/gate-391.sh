@@ -32,8 +32,8 @@
 #
 # `--only sheet` is slice 3's live check of the quick sheet: one copy, the bubble in the middle of
 # the main screen, clicks that open the sheet (`HYPERME_GATE_391_SHEET`). The person follows the
-# steps the terminal prints (spec 1049, slice 0: 55 s untouched, 20 opens closed with Esc and a 21st
-# left open, Return, Esc, Return, 60 s untouched; about 5 minutes). It reports click to the sheet's
+# steps the terminal prints (spec 1049, slice 0: 55 s untouched, 20 opens each closed by a click outside and
+# a 21st left open, Return, a click outside, Return, 60 s untouched; about 5 minutes). It reports click to the sheet's
 # first frame with content (R-32), memory and CPU with Hyper alone, with the panel open and after it
 # closed, each close cause seen (R-26) and the focus table.
 #
@@ -287,11 +287,12 @@ sheet() {
   sleep 25
   sheet_mem_idle=$(memory sheet-idle); c0=$(cpu); sleep 30; sheet_cpu_idle=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
   notify "Your turn: open and close the panel"
-  echo "sheet: now click Hyper 20 times, closing the panel with Esc each time; then click it once more, leave the panel open, and press Return here." >&2
+  # A test copy holds no Esc without HYPERME_DEV_KEYS (#845): a click outside closes the panel.
+  echo "sheet: now click Hyper 20 times, closing the panel each time with a click on an empty part of the desktop; then click Hyper once more, leave the panel open, and press Return here." >&2
   read -r _ || true
   sheet_mem_open=$(memory sheet-open); c0=$(cpu); sleep 30; sheet_cpu_open=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
-  notify "Close the panel with Esc"
-  echo "sheet: press Esc on the panel to close it, then press Return here and touch nothing for 60 s." >&2
+  notify "Close the panel"
+  echo "sheet: close the panel with a click on an empty part of the desktop, then press Return here and touch nothing for 60 s." >&2
   read -r _ || true
   sleep 30
   sheet_mem_after=$(memory sheet-after); c0=$(cpu); sleep 30; sheet_cpu_after=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)

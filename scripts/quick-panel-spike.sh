@@ -3,7 +3,7 @@
 # GitHub-hosted macOS runner (.github/workflows/quick-panel-spike.yml). No product code; numbers
 # only, written to <work>/report.md for docs/results/.
 #
-#   bash scripts/quick-panel-spike.sh <rig build> <gesture helper> <spike> <idle-appkit> <idle-swiftui> <work folder>
+#   bash scripts/quick-panel-spike.sh <rig build> <gesture helper> <spike> <idle-appkit> <idle-swiftui> <gate391 build> <work folder>
 #
 # 1. The web panel (AC-13's and AC-14's baseline): the rig build started with no scenario presses,
 #    Hyper found on screen, then 20 real clicks on Hyper (the gesture helper), each followed by
@@ -15,6 +15,10 @@
 #    text field; its summary is copied into the report.
 # 3. SwiftUI linked and never opened (7.3, risk 4): the idle program built with and without
 #    SwiftUI, each one's footprint after 20 s.
+# 4. The owner's by-hand run, first by a machine (CLAUDE.md, "what reaches the owner is already
+#    tested"): scripts/gate-391.sh --only sheet on a release build with `gate391`, its steps played
+#    by the gesture helper exactly as the terminal prints them for a person (clicks on Hyper, a
+#    click on the empty desktop to close, Return), its report kept as gate-sheet.md.
 #
 # Refuses to run anywhere but a GitHub-hosted macOS runner (rig/probe/guard.sh); so do the rig
 # build, the gesture helper, the spike and the idle programs, each on its own.
@@ -25,8 +29,8 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/quick-panel-spike.sh
 
-if [ $# -ne 6 ]; then
-  echo "usage: bash scripts/quick-panel-spike.sh <rig build> <gesture helper> <spike> <idle-appkit> <idle-swiftui> <work folder>" >&2
+if [ $# -ne 7 ]; then
+  echo "usage: bash scripts/quick-panel-spike.sh <rig build> <gesture helper> <spike> <idle-appkit> <idle-swiftui> <gate391 build> <work folder>" >&2
   exit 2
 fi
 binary="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
@@ -34,8 +38,9 @@ gesture=$2
 spike=$3
 idle_appkit=$4
 idle_swiftui=$5
-mkdir -p "$6"
-work=$(cd "$6" && pwd -P)
+gate_bin="$(cd "$(dirname "$6")" && pwd -P)/$(basename "$6")"
+mkdir -p "$7"
+work=$(cd "$7" && pwd -P)
 export HYPERME_REQUIRE_TEST_COPY=1
 
 port=$((20000 + RANDOM % 20000))
@@ -184,6 +189,71 @@ swiftui_mb=$(idle_mb "$idle_swiftui")
 appkit_mb2=$(idle_mb "$idle_appkit")
 swiftui_mb2=$(idle_mb "$idle_swiftui")
 
+# --- 4. The by-hand run of the owner's slot, played by the gesture helper ---------------------
+
+gate_err="$work/gate.err"
+gate_in="$work/gate.in"
+gate_ok=0
+# A point on the empty desktop, away from the centred Hyper and the panel beside it.
+outside="120 400"
+# The test copies' config must exist (gate-391.sh refuses otherwise); the runner has none yet.
+mkdir -p "$HOME/Library/Application Support/HyperMe Dev"
+[ -f "$HOME/Library/Application Support/HyperMe Dev/config.toml" ] ||
+  : > "$HOME/Library/Application Support/HyperMe Dev/config.toml"
+mkfifo "$gate_in"
+sh "$root/scripts/gate-391.sh" --only sheet --out "$work/gate-sheet.md" "$gate_bin" < "$gate_in" > "$work/gate.out" 2> "$gate_err" &
+gate_pid=$!
+exec 3> "$gate_in"
+# shellcheck disable=SC2329 # called through until_n
+said() { grep -q "$1" "$gate_err"; }
+gate_copy=""
+if until_n 60 said "sheet: pid"; then
+  gate_copy=$(sed -n 's/^sheet: pid \([0-9]*\).*/\1/p' "$gate_err" | head -1)
+fi
+# shellcheck disable=SC2329
+gate_bubble_up() {
+  "$work/rig-windows" list > "$work/gate-windows.tsv" 2> /dev/null
+  bubble_centre "$work/gate-windows.tsv" "$gate_copy" > /dev/null
+}
+if [ -n "$gate_copy" ] && until_n 90 said "now click Hyper" && until_n 10 gate_bubble_up; then
+  gate_hyper=$(bubble_centre "$work/gate-windows.tsv" "$gate_copy")
+  for _ in $(seq 1 20); do
+    # shellcheck disable=SC2086 # two numbers
+    "$gesture" click $gate_hyper
+    sleep 2
+    # shellcheck disable=SC2086
+    "$gesture" click $outside
+    sleep 2
+  done
+  # shellcheck disable=SC2086
+  "$gesture" click $gate_hyper
+  sleep 3
+  echo >&3
+  if until_n 60 said "close the panel with a click"; then
+    # shellcheck disable=SC2086
+    "$gesture" click $outside
+    sleep 1
+    echo >&3
+    gate_ok=1
+  fi
+else
+  say "# gate: the by-hand run's copy or Hyper was not found (pid '${gate_copy}')"
+fi
+exec 3>&-
+# At most 3 minutes for its last minute of readings and its report; then stopped by its pid.
+for _ in $(seq 1 180); do kill -0 "$gate_pid" 2> /dev/null || break; sleep 1; done
+if kill -0 "$gate_pid" 2> /dev/null; then
+  kill "$gate_pid" 2> /dev/null
+  gate_ok=0
+  say "# gate: gate-391.sh still running after its steps; stopped"
+fi
+wait "$gate_pid" 2> /dev/null
+gate_exit=$?
+[ "$gate_exit" = 0 ] || gate_ok=0
+# Its numbers must be there: 21 timed opens and the three memory readings.
+grep -q '| Opened | .* | 21 |' "$work/gate-sheet.md" 2> /dev/null || gate_ok=0
+grep -q 'n/a' "$work/gate-sheet.md" 2> /dev/null && gate_ok=0
+
 # --- The report -------------------------------------------------------------------------------
 
 {
@@ -221,7 +291,13 @@ swiftui_mb2=$(idle_mb "$idle_swiftui")
   echo "| --- | --- | --- |"
   echo "| AppKit only | $appkit_mb | $appkit_mb2 |"
   echo "| SwiftUI linked | $swiftui_mb | $swiftui_mb2 |"
+  echo
+  echo "## The owner's by-hand run, played by the gesture helper"
+  echo
+  echo "\`scripts/gate-391.sh --only sheet\`: exit $gate_exit, passed: $gate_ok."
+  echo
+  sed 's/^# /### /' "$work/gate-sheet.md" 2> /dev/null || echo "(no report)"
 } > "$report"
 cat "$report"
 cat "$tap"
-[ "$web_ok" = 1 ] && [ "$opened" -gt 0 ] && [ "$spike_exit" = 0 ]
+[ "$web_ok" = 1 ] && [ "$opened" -gt 0 ] && [ "$spike_exit" = 0 ] && [ "$gate_ok" = 1 ]
