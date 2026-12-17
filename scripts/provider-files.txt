@@ -6,6 +6,7 @@
 
 # Speech and model providers, and what they share.
 provider any.rs
+provider assemblyai.rs
 provider chat.rs
 provider cleanup.rs
 provider commands.rs

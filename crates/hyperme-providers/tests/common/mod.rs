@@ -17,6 +17,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Got {
     Json(Value),
+    /// A text frame that is not JSON, such as Soniox's empty end of stream.
+    Text(String),
     Binary(Vec<u8>),
     Close,
 }
@@ -32,12 +34,16 @@ pub enum Reply {
     Json(Value),
     /// A Close frame with this code.
     Close(u16),
+    /// A Close frame with this code and reason.
+    CloseWith(u16, &'static str),
     /// Drops the TCP connection without a Close frame.
     Drop,
 }
 
 pub struct Seen {
     pub auth: String,
+    /// The handshake's path and query.
+    pub uri: String,
     pub got: Vec<Got>,
 }
 
@@ -70,7 +76,7 @@ pub fn started_then(
             let mut replies = reply(got);
             let ends = replies.iter().any(|r| {
                 matches!(r, Reply::Json(v) if v["message"] == "EndOfTranscript")
-                    || matches!(r, Reply::Close(_) | Reply::Drop)
+                    || matches!(r, Reply::Close(_) | Reply::CloseWith(..) | Reply::Drop)
             });
             if got.is("EndOfStream") && !ends {
                 replies.push(Reply::Json(
@@ -87,6 +93,16 @@ pub fn started_then(
 #[allow(clippy::result_large_err)]
 pub async fn serve(
     reject_with: Option<u16>,
+    reply: impl FnMut(&Got) -> Vec<Reply> + Send + 'static,
+) -> (String, JoinHandle<Seen>) {
+    serve_greeting(reject_with, Vec::new(), reply).await
+}
+
+/// [`serve`], sending `greeting` as soon as the connection opens, as AssemblyAI sends `Begin`.
+#[allow(clippy::result_large_err)]
+pub async fn serve_greeting(
+    reject_with: Option<u16>,
+    greeting: Vec<Reply>,
     mut reply: impl FnMut(&Got) -> Vec<Reply> + Send + 'static,
 ) -> (String, JoinHandle<Seen>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -94,7 +110,9 @@ pub async fn serve(
     let handle = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
         let mut auth = String::new();
+        let mut uri = String::new();
         let accepted = accept_hdr_async(tcp, |request: &Request, response: Response| {
+            uri = request.uri().to_string();
             auth = request
                 .headers()
                 .get("authorization")
@@ -112,11 +130,33 @@ pub async fn serve(
         .await;
         let mut got = Vec::new();
         let Ok(mut socket) = accepted else {
-            return Seen { auth, got };
+            return Seen { auth, uri, got };
         };
+        for answer in greeting {
+            match answer {
+                Reply::Json(value) => {
+                    let _ = socket.send(Message::text(value.to_string())).await;
+                }
+                Reply::Close(code) | Reply::CloseWith(code, _) => {
+                    let reason = match answer {
+                        Reply::CloseWith(_, reason) => reason,
+                        _ => "test",
+                    };
+                    let frame = CloseFrame {
+                        code: CloseCode::from(code),
+                        reason: reason.into(),
+                    };
+                    let _ = socket.send(Message::Close(Some(frame))).await;
+                    return Seen { auth, uri, got };
+                }
+                Reply::Drop => return Seen { auth, uri, got },
+            }
+        }
         'outer: while let Some(Ok(message)) = socket.next().await {
             let message = match message {
-                Message::Text(text) => Got::Json(serde_json::from_str(text.as_str()).unwrap()),
+                Message::Text(text) => serde_json::from_str(text.as_str())
+                    .map(Got::Json)
+                    .unwrap_or_else(|_| Got::Text(text.to_string())),
                 Message::Binary(bytes) => Got::Binary(bytes.to_vec()),
                 Message::Close(_) => {
                     got.push(Got::Close);
@@ -133,10 +173,14 @@ pub async fn serve(
                             break 'outer;
                         }
                     }
-                    Reply::Close(code) => {
+                    Reply::Close(code) | Reply::CloseWith(code, _) => {
+                        let reason = match answer {
+                            Reply::CloseWith(_, reason) => reason,
+                            _ => "test",
+                        };
                         let frame = CloseFrame {
                             code: CloseCode::from(code),
-                            reason: "test".into(),
+                            reason: reason.into(),
                         };
                         let _ = socket.send(Message::Close(Some(frame))).await;
                         break 'outer;
@@ -145,7 +189,7 @@ pub async fn serve(
                 }
             }
         }
-        Seen { auth, got }
+        Seen { auth, uri, got }
     });
     (base, handle)
 }
