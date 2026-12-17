@@ -681,8 +681,11 @@ mod stand_ins {
                 break;
             }
             bytes.extend_from_slice(&buffer[..read]);
-            let text = String::from_utf8_lossy(&bytes);
-            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            // Measured in bytes, as `content-length` counts them: a character split between two
+            // reads must not end the read early (review of PR 1030).
+            if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&bytes[..end]);
+                let body = &bytes[end + 4..];
                 let length = head
                     .lines()
                     .find_map(|l| {
