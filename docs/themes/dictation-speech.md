@@ -27,14 +27,17 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   loses a dictation (owner, 26 November 2026).
 - Speechmatics stays the speech provider (30 November 2026,
   [research](../research/2026-11-30-speech-providers.md)); long dictations are still open.
-- AssemblyAI is a speech provider the user may choose in Settings → Speech; Speechmatics stays
-  the default ([#1043](https://github.com/AndresHG/hyperme/issues/1043), 17 December 2026). Its
-  v3 streaming API on the EU host, `assemblyai-stt-3-7-realtime` with language detection and no
-  language list; the dictionary goes to it as key terms (`Dictionary::speech_terms`: the name
-  first, then the most used, at most 100 terms of up to 50 characters, within 4 KB of query).
-  The answer comes at `Termination`, never earlier, so no late turn is lost. Settings shows one
-  line on what AssemblyAI may do with the audio, with a link to its data controls; the wording is
-  a default on card [#1045](https://github.com/AndresHG/hyperme/issues/1045).
+- AssemblyAI (streaming, with the word list) becomes a speech provider the user can select; the
+  default stays Speechmatics (owner, 17 December 2026,
+  [research](../research/2026-12-17-speech-and-cleanup-providers.md)). It needs a paid AssemblyAI
+  account, with training on customer audio switched off. Built in
+  [#1043](https://github.com/AndresHG/hyperme/issues/1043): its v3 streaming API on the EU host,
+  `assemblyai-stt-3-7-realtime` with language detection and no language list; the dictionary goes
+  to it as key terms (`Dictionary::speech_terms`: the name first, then the most used, at most 100
+  terms of up to 50 characters, within 4 KB of query). The answer comes at `Termination`, never
+  earlier, so no late turn is lost. Settings shows one line on what AssemblyAI may do with the
+  audio, with a link to its data controls; the wording is a default on card
+  [#1045](https://github.com/AndresHG/hyperme/issues/1045).
 - Every provider on its own API, a default model for tasks with per-task overrides (owner,
   6 December 2026, [spec 560](../../specs/560-provider-layer/spec.md)). Model names live in
   config, never in code.
@@ -197,6 +200,17 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [research](../research/2026-12-01-streaming-cleanup.md)).
 - Long dictations on Speechmatics, and Enhanced with the dictionary
   ([research](../research/2026-11-30-speech-providers.md)).
+- Which speech provider and cleanup model (theme A, thread 2;
+  [research](../research/2026-12-17-speech-and-cleanup-providers.md),
+  [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026; second
+  round the same evening: three full tables, 148 clips (his voice 90, 49 Spanish), paired
+  intervals, two judges).
+  - Speech: decided (see Decisions): AssemblyAI selectable, Speechmatics the default.
+  - Cleanup: keep `gpt-oss-20b` on Groq (Flash-Lite judged better on his real dictations but misses
+    deadlines and is slow; only Groq models keep the total under 800 ms). Groq 120b and Qwen on his
+    38 real dictations wait for the quota reset. Groq plan: stay free while 20b only cleans (busiest
+    day 86 against about 90). The catalogue's Groq price is out of date
+    ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
 - The dictionary as words the speech service is given in advance: Speechmatics' real-time
   `melia-1` refuses `additional_vocab` ("Realtime rejects additional_vocab", its custom
   dictionary page, read 17 December 2026; refused the same way on 25 November). Only its
