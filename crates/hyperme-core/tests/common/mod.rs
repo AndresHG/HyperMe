@@ -139,6 +139,10 @@ pub struct FakeSession {
 impl SpeechProvider for FakeSpeech {
     type Session = FakeSession;
 
+    fn set_terms(&self, terms: &[String]) {
+        self.log.push(format!("terms: {}", terms.join(", ")));
+    }
+
     async fn open(&self) -> Result<FakeSession, Error> {
         self.log.push("speech open start");
         if !self.open_delay.is_zero() {

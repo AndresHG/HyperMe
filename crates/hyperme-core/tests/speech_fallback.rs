@@ -28,6 +28,7 @@ struct Rec {
     drop_after: Option<usize>,
     got: Arc<Mutex<Vec<i16>>>,
     opened: Arc<Mutex<usize>>,
+    terms: Arc<Mutex<Vec<String>>>,
 }
 
 struct RecSession {
@@ -37,6 +38,9 @@ struct RecSession {
 
 impl SpeechProvider for Rec {
     type Session = RecSession;
+    fn set_terms(&self, terms: &[String]) {
+        *self.terms.lock().unwrap() = terms.to_vec();
+    }
     async fn open(&self) -> Result<RecSession, Error> {
         *self.opened.lock().unwrap() += 1;
         if self.refuse {
@@ -236,4 +240,19 @@ fn a_speech_fallback_in_the_config() {
         config::set_fallback(DEFAULT_CONFIG, Role::Speech, Some(("groq", "x"))).is_err(),
         "a cleanup provider cannot be a speech fallback"
     );
+}
+
+/// #1043 AC-7: the dictionary's terms reach the main provider and its fallback alike, so a
+/// fallback session that opens instead gets them too.
+#[test]
+fn the_terms_reach_the_main_provider_and_its_fallback() {
+    let main = Rec::default();
+    let spare = Rec::default();
+    let both = Fallback::new(
+        Arc::new(main.clone()),
+        Some((Arc::new(spare.clone()), via())),
+    );
+    both.set_terms(&["Hyper".to_owned(), "Zentrix".to_owned()]);
+    assert_eq!(*main.terms.lock().unwrap(), ["Hyper", "Zentrix"]);
+    assert_eq!(*spare.terms.lock().unwrap(), ["Hyper", "Zentrix"]);
 }

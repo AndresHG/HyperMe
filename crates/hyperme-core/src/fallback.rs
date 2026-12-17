@@ -149,6 +149,10 @@ impl<S: SpeechProvider + Send + Sync> SpeechProvider for Arc<S> {
     fn open(&self) -> impl std::future::Future<Output = Result<S::Session, Error>> + Send {
         (**self).open()
     }
+
+    fn set_terms(&self, terms: &[String]) {
+        (**self).set_terms(terms);
+    }
 }
 
 impl<S> SpeechProvider for Fallback<S>
@@ -157,6 +161,14 @@ where
     S::Session: Send,
 {
     type Session = FallbackSession<S>;
+
+    /// Both get the terms, so a fallback session that opens instead has them too (#1043).
+    fn set_terms(&self, terms: &[String]) {
+        self.main.set_terms(terms);
+        if let Some((fallback, _)) = &self.fallback {
+            fallback.set_terms(terms);
+        }
+    }
 
     /// R-25: if the main session cannot open, the fallback opens at once. The engine buffers
     /// the audio captured meanwhile and sends it to whichever session it gets, so none is lost.

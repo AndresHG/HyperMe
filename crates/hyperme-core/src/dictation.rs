@@ -297,6 +297,9 @@ pub struct Engine<M, S, C, I, F, H, N> {
     /// The dictionary line of the last saved dictionary, given to the cleanup provider of each
     /// dictation, so it holds across a provider switch (spec 93, R-10a; specs/96, R-8).
     dictionary_line: Option<String>,
+    /// The last saved dictionary's written forms, given to the speech provider of each
+    /// dictation as words to expect (#1043, AC-7), like `dictionary_line`.
+    speech_terms: Option<Vec<String>>,
     /// Where each pasted dictation is told (spec 93, D6).
     pasted: Option<mpsc::UnboundedSender<Pasted>>,
     /// Voice edits (spec 151).
@@ -307,6 +310,23 @@ pub struct Engine<M, S, C, I, F, H, N> {
     commands: Option<Commands>,
     /// The last edit that failed, for Retry (spec 151, R-27).
     failed_edit: Option<FailedEdit>,
+}
+
+/// Gives this dictation's providers the last saved dictionary (spec 93, R-10a; specs/96, R-8):
+/// its line to the cleanup prompt, and its written forms to the speech provider as words to
+/// expect (#1043, AC-7). Nothing is given until a dictionary is saved: the providers were built
+/// with the one on disk.
+fn hand_dictionary<S: SpeechProvider, C: CleanupProvider>(
+    providers: &Providers<S, C>,
+    line: Option<&str>,
+    terms: Option<&[String]>,
+) {
+    if let Some(line) = line {
+        providers.cleanup.set_dictionary(line);
+    }
+    if let Some(terms) = terms {
+        providers.speech.set_terms(terms);
+    }
 }
 
 /// Hands a changed dictionary to a running engine (spec 93, R-10a). The newest one wins; the
@@ -422,6 +442,7 @@ where
             failed: None,
             dictionary: DictionaryUpdates::default(),
             dictionary_line: None,
+            speech_terms: None,
             pasted: None,
             edits: None,
             questions: None,
@@ -461,6 +482,7 @@ where
     fn apply_dictionary_update(&mut self) {
         if let Some(dictionary) = self.dictionary.take() {
             self.dictionary_line = Some(dictionary.prompt_line(self.settings.prompt_cap));
+            self.speech_terms = Some(dictionary.speech_terms());
             self.settings.dictionary = dictionary;
         }
     }
@@ -506,6 +528,7 @@ where
             status,
             failed,
             dictionary_line,
+            speech_terms,
             pasted,
             edits,
             questions,
@@ -536,9 +559,11 @@ where
         // R-8, R-9: the providers set at key-down serve this dictation start to end.
         let current = Arc::clone(&providers.borrow());
         let Providers { speech, cleanup } = &*current;
-        if let Some(line) = dictionary_line.as_deref() {
-            cleanup.set_dictionary(line);
-        }
+        hand_dictionary(
+            &current,
+            dictionary_line.as_deref(),
+            speech_terms.as_deref(),
+        );
         // R-1, R-2: capture, the speech session and the cleanup warm-up start together; the
         // state is Recording before either connection completes (AC-1). Capture starts before
         // the app lookup and the history entry, so neither adds to key-down latency (AC-2);
@@ -1098,6 +1123,7 @@ where
             status,
             failed: slot,
             dictionary_line,
+            speech_terms,
             pasted,
             ..
         } = self;
@@ -1114,9 +1140,11 @@ where
         // R-9: this retry uses the providers set now, start to end.
         let current = Arc::clone(&providers.borrow());
         let Providers { speech, cleanup } = &*current;
-        if let Some(line) = dictionary_line.as_deref() {
-            cleanup.set_dictionary(line);
-        }
+        hand_dictionary(
+            &current,
+            dictionary_line.as_deref(),
+            speech_terms.as_deref(),
+        );
         let mut keep_for_retry = |error: &Error| {
             *slot = Some(failed.clone());
             emit(Status::Failed {
@@ -1248,6 +1276,7 @@ where
             status,
             failed: slot,
             dictionary_line,
+            speech_terms,
             ..
         } = self;
         let emit = |s: Status| {
@@ -1262,9 +1291,11 @@ where
         // specs/96, R-9: this retry uses the providers set now, start to end.
         let current = Arc::clone(&providers.borrow());
         let Providers { speech, cleanup } = &*current;
-        if let Some(line) = dictionary_line.as_deref() {
-            cleanup.set_dictionary(line);
-        }
+        hand_dictionary(
+            &current,
+            dictionary_line.as_deref(),
+            speech_terms.as_deref(),
+        );
         // The pill and menu keep offering Retry for the last failed dictation, if any.
         let fail = |message: String| {
             emit(Status::Failed {
