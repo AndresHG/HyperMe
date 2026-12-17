@@ -350,4 +350,16 @@ if [ "$got" = " ok ok" ]; then
 else
   fail "an unread draft count fails AC-28 and AC-29 ($got)"
 fi
+# #1028: no test leaves a `why` behind. Under the Mac's bash 3.2 a later test's bare `local why`
+# is unbound once a global `why` exists, and `set -u` ended run 50110493258 there, eight tests short.
+leaked=$(
+  setup leak > /dev/null
+  for t in $tests; do "$t" > /dev/null 2>&1; done
+  echo "${why+set}"
+)
+if [ -z "$leaked" ]; then
+  pass "no test leaves a global why"
+else
+  fail "no test leaves a global why"
+fi
 exit "$total_failures"

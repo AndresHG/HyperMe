@@ -478,9 +478,9 @@ transcript = \"remind me to water the plants on friday\"
 delay_ms = 120
 [cleanup]
 text = \"$cleaned\""; then
-  if why=$(open_correction); then
-    if ! why=$(dock_click); then
-      dock_open="no Dock click: $why"
+  if dock_why=$(open_correction); then
+    if ! dock_why=$(dock_click); then
+      dock_open="no Dock click: $dock_why"
     elif ! correction_kept; then
       dock_open="lost: $(js home 'return location.hash')"
     else
@@ -491,8 +491,8 @@ text = \"$cleaned\""; then
       dock_minimised="not run: $(head -1 "$work/minimise.txt")"
     elif ! until_n 10 home_hidden; then
       dock_minimised="not run: Home did not minimise"
-    elif ! why=$(dock_click); then
-      dock_minimised="no Dock click: $why"
+    elif ! dock_why=$(dock_click); then
+      dock_minimised="no Dock click: $dock_why"
     elif ! until_n 10 home_shown; then
       dock_minimised="still minimised"
     elif ! correction_kept; then
@@ -501,8 +501,8 @@ text = \"$cleaned\""; then
       dock_minimised=restored
     fi
   else
-    dock_open="not run: $why"
-    dock_minimised="not run: $why"
+    dock_open="not run: $dock_why"
+    dock_minimised="not run: $dock_why"
   fi
   gone_home
   if [ -z "$dock_closed" ]; then

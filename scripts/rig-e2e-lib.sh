@@ -235,7 +235,7 @@ open_correction() {
     t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
 }
 a_dock_click_keeps_the_correction() {
-  local reopen="$work/rig-reopen" opened="" steps=""
+  local reopen="$work/rig-reopen" opened="" steps="" why=""
   if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
     not_ok "a_dock_click_keeps_the_correction" "scripts/rig-reopen.swift did not compile: $(head -3 "$work/rig-reopen-build.txt")"
     return
