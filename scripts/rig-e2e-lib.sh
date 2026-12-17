@@ -443,9 +443,10 @@ row_of() {
     if (!r) return null;
     const t = (s) => (r.querySelector(s) || {}).textContent || '';
     const answers = () => [...r.querySelectorAll('button')].filter(b => /^(Reply|Draft)$/.test(b.textContent));
-    const atRest = answers().filter(b => b.offsetParent).length;
+    const open = () => (r.querySelector('.actions') || {}).clientHeight > 0 ? answers().length : 0;
+    const atRest = open();
     r.querySelector('.title').focus();
-    const focused = answers().filter(b => b.offsetParent).length;
+    const focused = open();
     document.activeElement.blur();
     return [t('.sender'), t('.title'), t('.source'), answers().length, atRest, focused].join('|')"
 }

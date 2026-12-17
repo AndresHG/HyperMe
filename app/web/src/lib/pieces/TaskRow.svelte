@@ -89,7 +89,7 @@
   const tone = (mark: string) => (mark === 'new' ? 'new' : mark === 'overdue' || mark.startsWith('due') ? 'warn' : '');
 </script>
 
-<div class="task" class:sel={selected} class:open={menu} class:compact data-piece="task-row" data-source={line.source?.key}>
+<div class="task" class:sel={selected} class:open={menu} class:compact class:plain={!line.source} data-piece="task-row" data-source={line.source?.key}>
   <div class="line">
     <button class="check" aria-label="Done: {line.title}" onclick={() => act('done')}></button>
     {#if line.source}
@@ -168,6 +168,8 @@
   }
   /* The first line never wraps: the text gives way first, then the marks, cut with "…". */
   .line { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+  /* A row with no source (Calendar's) has no icon, so its actions line starts after the check. */
+  .task.plain { --text-start: calc(var(--check-size) + var(--space-3)); }
   .task:hover { background-color: var(--color-hover); }
   .task.sel { background-color: var(--color-accent-soft); }
   .check { width: var(--check-size); height: var(--check-size); padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; flex: none; }
@@ -203,11 +205,14 @@
   .tag.new { background: var(--color-accent-selected); color: var(--color-accent-text); }
   .tag.warn { background: var(--color-orange-soft); color: var(--color-orange-text); }
 
-  /* The actions: none at rest; on hover, keyboard focus inside the row, or an open ⋯ menu, a
+  /* The actions: folded to no height at rest, yet still in the tab order and VoiceOver's tree, so
+     focusing one opens the row; on hover, keyboard focus inside the row (`:focus-visible`, so a
+     click that focuses the title does not hold the row open and move what lies below), or an
+     open ⋯ menu, a
      line under the text, its first word lined up with the text's (#1029 AC-6, AC-7). The row
      grows; nothing on it moves or is covered (DESIGN.md, Behaviour, amended for task rows). */
-  .actions { display: none; align-items: center; gap: var(--space-1); padding-left: calc(var(--text-start) - var(--space-1)); }
-  .task:is(:hover, :focus-within, .open) .actions { display: flex; }
+  .actions { display: flex; height: 0; overflow: hidden; align-items: center; gap: var(--space-1); padding-left: calc(var(--text-start) - var(--space-1)); }
+  .task:is(:hover, .open, :has(:focus-visible)) .actions { height: var(--control-height-small); }
   .act { height: var(--control-height-small); padding: 0 var(--space-1); font: inherit; font-size: var(--text-callout); border: none; border-radius: var(--radius-small); background: transparent; color: var(--color-accent-text); }
   .act:hover { background: var(--color-hover); }
   .overflow { color: var(--color-label-secondary); }
