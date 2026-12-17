@@ -49,7 +49,10 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   Calendar (green), none for GitHub or his own; every row one line of one height at rest; on
   hover or keyboard focus the row grows and shows Reply, Draft and "⋯" on a line under its text,
   in Home and in the quick panel (Reply and Draft there too). This settles feedback items 11
-  and 12 (buttons that moved on hover, buttons that overlapped on a narrow window).
+  and 12 (buttons that moved on hover, buttons that overlapped on a narrow window). The trade he
+  accepted: when the pointer leaves an open row it folds and the rows below lift by one line, so a
+  fast flick down can land on the next row's actions line rather than its check (never on another
+  row's Done); keyboard focus only grows the row downward.
 
 ## Rules
 

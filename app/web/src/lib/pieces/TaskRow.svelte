@@ -212,7 +212,7 @@
      line under the text, its first word lined up with the text's (#1029 AC-6, AC-7). The row
      grows; nothing on it moves or is covered (DESIGN.md, Behaviour, amended for task rows). */
   .actions { display: flex; height: 0; overflow: hidden; align-items: center; gap: var(--space-1); padding-left: calc(var(--text-start) - var(--space-1)); }
-  .task:is(:hover, .open, :has(:focus-visible)) .actions { height: var(--control-height-small); }
+  .task:is(:hover, .open, :has(:focus-visible)) .actions { height: var(--control-height-small); overflow: visible; }
   .act { height: var(--control-height-small); padding: 0 var(--space-1); font: inherit; font-size: var(--text-callout); border: none; border-radius: var(--radius-small); background: transparent; color: var(--color-accent-text); }
   .act:hover { background: var(--color-hover); }
   .overflow { color: var(--color-label-secondary); }

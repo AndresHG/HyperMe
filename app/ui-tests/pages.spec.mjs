@@ -250,17 +250,22 @@ test('home-today-later', async ({ page }) => {
   // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
   await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
   const reads = (await invokes(page, 'home_today')).length;
-  // Scroll as a person does, with the wheel over the list. A scroll Playwright makes itself to reach a
-  // button is not seen by WebKit's scrolling layer, which puts the old position back when a row
-  // opens under the pointer (#1048) and the click lands on another row; master's rows never open.
+  // Scroll with the wheel over the list, as a person does: a scroll Playwright makes itself to reach
+  // the button was seen undone when a row opened (3 runs in 16 without this; master never opens rows).
   await later.hover();
   await page.mouse.wheel(0, 2000);
   await expect.poll(() => page.evaluate(() => { const m = document.querySelector('main'); return m.scrollTop + m.clientHeight >= m.scrollHeight - 1; })).toBe(true);
-  await later.getByRole('button', { name: 'Done: Renew the passport' }).click();
+  // Hover the row and let it open first: the row the pointer leaves folds and lifts the rows below
+  // (#1048, the owner's accepted trade), so a click aimed before that lands on the moved layout.
+  const renew = later.locator('[data-piece="task-row"]', { hasText: 'Renew the passport' });
+  await renew.hover();
+  await expect.poll(() => opened(renew)).toBe(true);
+  await renew.getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
   expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
   // Drop is in the row's "⋯" menu (#1029 AC-7).
   await later.locator('[data-piece="task-row"]').nth(4).hover();
+  await expect.poll(() => opened(later.locator('[data-piece="task-row"]').nth(4))).toBe(true);
   await later.getByRole('button', { name: 'More actions: Book the offsite' }).click();
   await page.getByRole('menuitem', { name: 'Drop' }).click();
   await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
