@@ -552,7 +552,8 @@ each of those moments (`live::focus_stays`); the field holds each dictation once
 clipboard comes back (`live::paste_lands`); the secure field records nothing once the pill said
 "Not available in password fields" (`live::secure_field_is_silent`); at least 20 dictations are
 traced (`live::dictations_traced`). A run of its own (#1028) opens a correction in History with
-the fixture in front: a real click on the app's Dock tile keeps it, a real click on Home's
+the fixture in front: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home
+each keep it, a real click on Home's
 minimise button and another on the tile bring Home back with it, and with Home closed the event
 the Dock sends (`scripts/rig-reopen.swift`) opens Home at its home page
 (`live::dock_click_keeps_home`; the gesture helper finds the tile and the button through

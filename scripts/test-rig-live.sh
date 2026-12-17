@@ -358,15 +358,15 @@ expect 0 "AC-29: a run of an unreadable list ends its report '# exit 1'" exit_li
 expect 0 "AC-29: a run with a check missing ends its report non-zero" exit_line "$scratch/checks3.txt" "# exit 1"
 expect 0 "AC-29: a run with every listed check ok ends its report '# exit 0'" exit_line "$scratch/checks.txt" "# exit 0"
 
-# Issue 960: every event the gesture helper posts has its modifier flags set to none on the line
-# before, so a modifier left in the HID system state (the app's own ⌘V) never rides on a key or a
-# click. Read from the source, which this Linux job cannot build.
-bare_posts() { # <swift file>: each post has `<same event>.flags = []` alone on the line before
+# Issue 960: every event the gesture helper posts has its modifier flags set on the line before,
+# to none or to one written-out mask (#1028's ⌘Tab), so a modifier left in the HID system state
+# (the app's own ⌘V) never rides on a key or a click. Read from the source, which this Linux job cannot build.
+bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .maskX`) alone on the line before
   awk '/^[[:space:]]*\/\// { prev = $0; next }
        /\.post[[:space:]]*\(|postToPid|CGEventPost|tapPostEvent/ {
          n++
          recv = $0; sub(/^[[:space:]]*/, "", recv); sub(/\??\.post.*/, "", recv)
-         want = "^[[:space:]]*" recv "\\??\\.flags = \\[\\]$"
+         want = "^[[:space:]]*" recv "\\??\\.flags = (\\[\\]|\\.mask[A-Za-z]+)$"
          if (recv !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || prev !~ want) bad++
        }
        { prev = $0 }
@@ -379,6 +379,9 @@ refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swif
 expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
 expect 0 "issue 960: the flags of another event do not count" refused 'other.flags = []\nevent.post(tap: at)\n'
+expect 0 "#1028: flags taken from a variable are refused" refused 'event.flags = flags\nevent.post(tap: at)\n'
+written() { printf '%b' "$1" > "$scratch/g.swift"; bare_posts "$scratch/g.swift"; }
+expect 0 "#1028: a written-out mask is allowed" written 'tab.flags = .maskCommand\ntab.post(tap: at)\n'
 expect 0 "issue 960: a post written another way is counted" refused 'event.flags = []\nevent.post(tap: at)\nCGEventPost(at, e)\n'
 # --- AC-8b-1: the soak -------------------------------------------------------------------------
 # soak_verdict <traced> <KiB at the 5th> <KiB at the 30th> <crash files>: 0 ok, 1 red, 3 not
@@ -506,11 +509,14 @@ expect 0 "AC-29: a failing verdict's reason and count reach the report" wired_re
 said_v() { echo "memory grew 12 KiB"; }
 wired_said() { tap="$scratch/w2.tap"; : > "$tap"; failures=0; report_check wired said_v > /dev/null; [ "$(cat "$tap")" = "$(printf 'ok wired\n#   memory grew 12 KiB')" ]; }
 expect 0 "AC-8b-1: a passing verdict's numbers stay in the report, as a comment" wired_said
-expect 0 "#1028: a Dock click that kept, restored and opened Home is green" dock_verdict kept restored home
-expect 1 "#1028: a correction lost to a Dock click is red" dock_verdict "lost: #home" restored home
-expect 1 "#1028: a minimised Home left in the Dock is red" dock_verdict kept "still minimised" home
-expect 1 "#1028: a closed Home not opened at its home page is red" dock_verdict kept restored "opened at #history"
-expect 1 "#1028: a case not run is red" dock_verdict kept "" home
+expect 0 "#1028: a Dock click that kept, restored and opened Home is green" dock_verdict kept restored home kept kept
+expect 1 "#1028: a correction lost to a Dock click is red" dock_verdict "lost: #home" restored home kept kept
+expect 1 "#1028: a minimised Home left in the Dock is red" dock_verdict kept "still minimised" home kept kept
+expect 1 "#1028: a closed Home not opened at its home page is red" dock_verdict kept restored "opened at #history" kept kept
+expect 1 "#1028: a correction lost to ⌘Tab is red" dock_verdict kept restored home "lost: #home" kept
+expect 1 "#1028: a correction lost to a click on Home is red" dock_verdict kept restored home kept "lost: #home"
+expect 1 "#1028: a case not run is red" dock_verdict kept "" home kept kept
+expect 1 "#1028: a way back not run is red" dock_verdict kept restored home kept ""
 expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict "BlackHole 2ch" "BlackHole 2ch" 1
 expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
 expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1

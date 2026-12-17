@@ -109,13 +109,16 @@ soak_verdict() {
   echo "memory grew $((last - first)) KiB between the 5th and the 30th dictation"
 }
 
-# #1028: what a Dock click did to Home, one word a case or the reason it failed: <open> `kept`
+# #1028: what coming back did to Home, one word a case or the reason it failed: <open> `kept`
 # (a real click on the app's Dock tile with a correction open left the page and its text),
+# <switched> and <clicked> `kept` (the same after a real ⌘Tab, and after a real click on Home),
 # <minimised> `restored` (a minimised Home came back, the correction still there), <closed> `home`
 # (with Home closed, the app opened again showed Home at its home page).
-dock_verdict() {
-  local open=$1 minimised=$2 closed=$3 bad=0
+dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
+  local open=$1 minimised=$2 closed=$3 switched=$4 clicked=$5 bad=0
   if [ "$open" != kept ]; then echo "with a correction open: ${open:-not run}"; bad=1; fi
+  if [ "$switched" != kept ]; then echo "back with ⌘Tab: ${switched:-not run}"; bad=1; fi
+  if [ "$clicked" != kept ]; then echo "back with a click on Home: ${clicked:-not run}"; bad=1; fi
   if [ "$minimised" != restored ]; then echo "with Home minimised: ${minimised:-not run}"; bad=1; fi
   if [ "$closed" != home ]; then echo "with Home closed: ${closed:-not run}"; bad=1; fi
   return "$bad"

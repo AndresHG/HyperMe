@@ -10,6 +10,7 @@
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
 //                              that has one (Home: the bubble and the pill have none)
+//   gesture switch             one ⌘Tab, as a hand presses it: back to the app used before
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
@@ -25,7 +26,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session | dock PID | minimise PID\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session | dock PID | minimise PID | switch\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -123,6 +124,29 @@ case "dock":
     let at = dockTile(of: pid)
     leftClick(at)
     print("\(Int(at.x)) \(Int(at.y))")
+case "switch":
+    guard args.count == 1 else { usage() }
+    // Command down, Tab down and up, Command up; the Tab carries Command, as a hand's does. Each
+    // event's modifiers are written out, never taken from the HID state (issue 960).
+    func key(_ code: CGKeyCode, _ down: Bool) -> CGEvent {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+            fail("the ⌘Tab event could not be made")
+        }
+        return event
+    }
+    let commandDown = key(55, true), tabDown = key(48, true), tabUp = key(48, false), commandUp = key(55, false)
+    commandDown.flags = .maskCommand
+    commandDown.post(tap: .cghidEventTap)
+    usleep(60_000)
+    tabDown.flags = .maskCommand
+    tabDown.post(tap: .cghidEventTap)
+    usleep(60_000)
+    tabUp.flags = .maskCommand
+    tabUp.post(tap: .cghidEventTap)
+    usleep(60_000)
+    commandUp.flags = []
+    commandUp.post(tap: .cghidEventTap)
+    usleep(60_000)
 case "move":
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
 case "click":
