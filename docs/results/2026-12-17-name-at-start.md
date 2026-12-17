@@ -66,6 +66,10 @@ first word counts as the name only when a pause mark follows it or a greeting co
 | Edit distance 1 from the name's forms, for comparison | 24 English words (piper, viper, wiper, hiker, hamper, harper, …) |
 | Edit distance 2, for comparison | 418 English words (after, appear, diaper, cider, …) |
 
+With the pause rule, 1 of the 3 near forms would have routed (a pause mark followed it); none
+came after a greeting. Without the rule, all 3 would have. Decision card 1023 asks the owner
+which to keep.
+
 Whether the three Spanish near forms were meant as the name is not known: telling would mean
 reading or hearing them, which the owner's yes did not cover. The hunspell lists hold base forms
 only, so a plural of the pattern's shape could still be missing. The pause rule is the main
