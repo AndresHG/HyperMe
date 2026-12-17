@@ -231,7 +231,7 @@ impl Plan {
                 self.set_pick(slot, Pick::Task(*id));
             }
             Question::AddBlocker { slot, said } => match choice {
-                0 => self.set_pick(slot, Pick::New(said)),
+                0 => self.set_pick(slot, Pick::New(task_title(&said))),
                 1 => self.set_pick(slot, Pick::Nothing),
                 _ => return Err(AnswerError::OutOfRange),
             },
@@ -515,14 +515,16 @@ pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
 
 /// A task title as a command writes it (#1027, owner's feedback 22): its first letter in capitals
 /// and every other character as said. A leading quote, bracket or emoji is kept. A title whose
-/// first word starts with a digit or a capital, has a capital inside it ("iPhone") or is a link
-/// or an address is left as it was, so names, acronyms and URLs are never changed.
+/// first word starts with a digit or a capital, has a capital inside it ("iPhone"), is a link
+/// or an address, or follows `@`, `#` or `/` (a handle, a tag, a path) is left as it was, so
+/// names, acronyms and URLs are never changed.
 fn task_title(title: &str) -> String {
     let Some((at, first)) = title.char_indices().find(|(_, c)| c.is_alphanumeric()) else {
         return title.to_owned();
     };
     let word = title[at..].split(char::is_whitespace).next().unwrap_or("");
     let leave = !first.is_lowercase()
+        || title[..at].ends_with(['@', '#', '/'])
         || word.chars().skip(1).any(char::is_uppercase)
         || word.contains("://")
         || word.contains('@')

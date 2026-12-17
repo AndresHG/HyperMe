@@ -759,6 +759,8 @@ async fn an_added_task_starts_with_a_capital_letter() {
         ("https://example.com read it", "https://example.com read it"),
         ("ana@example.com reply", "ana@example.com reply"),
         ("3 calls to make", "3 calls to make"),
+        ("@ana review the draft", "@ana review the draft"),
+        ("#bug triage", "#bug triage"),
     ];
     for (said, want) in cases {
         let store = MemoryTaskStore::default();
@@ -793,6 +795,14 @@ async fn every_title_a_command_writes_starts_with_a_capital_letter() {
     .await
     .unwrap();
     added.answer(0).unwrap();
+    let Change::Add(tasks) = &added.change else {
+        panic!("{:?}", added.change);
+    };
+    assert_eq!(
+        tasks[0].after,
+        Some(Pick::New("The insurance call".to_owned())),
+        "the card shows the blocker as it is written"
+    );
     let applied = apply(&store, added).await;
     let numbers = task(&store, applied.ids[0]).await;
     assert_eq!(numbers.title, "Send Ana the numbers");
