@@ -92,7 +92,13 @@ pub fn reopen(app: &AppHandle) {
     let home_open = app.get_webview_window(crate::home::HOME).is_some();
     match onboarding::reopen(step, home_open) {
         onboarding::Reopen::Walkthrough(step) => open(app, step),
-        onboarding::Reopen::HomeAsLeft => crate::home::bring_to_front(app),
+        onboarding::Reopen::HomeAsLeft => {
+            // A minimised Home comes back too: focus alone leaves it in the Dock.
+            if let Some(window) = app.get_webview_window(crate::home::HOME) {
+                let _ = window.unminimize();
+            }
+            crate::home::bring_to_front(app);
+        }
         onboarding::Reopen::Home => crate::home::open(app, "home"),
     }
 }
