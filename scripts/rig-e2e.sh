@@ -134,7 +134,8 @@ start_app() {
   if [ "$1" = main ]; then draft_words=$cleaned; else draft_words=$reply; fi
   started=$1
   say "#   start: $1"
-  HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # No walkthrough when the app is opened again: the runner grants no permission (#1028).
+  HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
