@@ -294,6 +294,160 @@ async fn a_session_with_no_termination_fails_and_closes_its_socket() {
     assert_eq!(seen.got.last(), Some(&Got::Close));
 }
 
+/// AC-4: the final wait counts the audio sent faster than real time, so a Retry of 50 s of saved
+/// audio, sent at once, waits about 70 s instead of being cut off at 30 s.
+#[tokio::test]
+async fn the_final_wait_counts_the_audio_sent() {
+    let (base, _server) = serve_greeting(None, vec![begin(MODEL)], |_| vec![]).await;
+    let mut session = speech(&base).open().await.unwrap();
+    session.send_audio(&vec![1i16; 50 * 24_000]).await.unwrap();
+    tokio::time::pause();
+    let error = session.finish().await.unwrap_err();
+    tokio::time::resume();
+    let seconds: u64 = error
+        .message
+        .split("within ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{error}"));
+    assert!((60..=70).contains(&seconds), "{error}");
+}
+
+/// AC-2: a last piece under 20 ms is padded with silence to 20 ms, the shortest chunk
+/// AssemblyAI takes.
+#[tokio::test]
+async fn a_short_last_piece_is_padded_to_20_ms() {
+    let (base, server) = serve_greeting(None, vec![begin(MODEL)], |got| {
+        if typed(got, "Terminate") {
+            vec![Reply::Json(json!({"type": "Termination"}))]
+        } else {
+            vec![]
+        }
+    })
+    .await;
+    let mut session = speech(&base).open().await.unwrap();
+    session.send_audio(&[5i16; 1440]).await.unwrap();
+    session.send_audio(&[5i16; 100]).await.unwrap();
+    session.finish().await.unwrap();
+    let seen = server.await.unwrap();
+    let frames = seen.binary_frames();
+    let last = frames.last().unwrap();
+    assert_eq!(last.len(), 480 * 2, "20 ms at 24 kHz");
+    assert!(last[200..].iter().all(|b| *b == 0), "padded with silence");
+}
+
+/// AC-4: an `Error` before `Begin` fails the opening with AssemblyAI's words at once, without
+/// waiting for a close.
+#[tokio::test]
+async fn an_error_before_begin_fails_the_opening() {
+    let (base, _server) = serve_greeting(
+        None,
+        vec![Reply::Json(
+            json!({"type": "Error", "error_code": 3005, "error": "Model not available"}),
+        )],
+        |_| vec![],
+    )
+    .await;
+    let error = speech(&base).open().await.unwrap_err();
+    assert!(
+        error.message.contains("Model not available"),
+        "{}",
+        error.message
+    );
+}
+
+/// AC-4: when AssemblyAI ends the session mid-dictation, the next audio reports its reason,
+/// not a dropped connection.
+#[tokio::test]
+async fn audio_after_the_session_ended_reports_why() {
+    let (base, _server) = serve_greeting(
+        None,
+        vec![
+            begin(MODEL),
+            Reply::Json(json!({"type": "Error", "error_code": 3005,
+                "error": "Session Cancelled: An error occurred"})),
+            Reply::CloseWith(3005, "See Error message for details"),
+        ],
+        |_| vec![],
+    )
+    .await;
+    let mut session = speech(&base).open().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let error = session.send_audio(&[1i16; 2400]).await.unwrap_err();
+    assert!(
+        error.message.contains("Session Cancelled"),
+        "{}",
+        error.message
+    );
+}
+
+/// AC-4: of an `Error` message and the close that follows, the clearer wins: a key refusal at
+/// once; AssemblyAI's message over a close with no reason; a close's own reason over the message.
+#[tokio::test]
+async fn the_clearer_of_the_error_and_the_close_is_reported() {
+    let session_error = |error: &'static str, close: Reply| {
+        vec![
+            Reply::Json(json!({"type": "Error", "error_code": 3005, "error": error})),
+            close,
+        ]
+    };
+    for (replies, words) in [
+        (
+            session_error("Invalid API key", Reply::CloseWith(1000, "bye")),
+            "the key was rejected",
+        ),
+        (
+            session_error("Session Cancelled", Reply::CloseWith(1011, "")),
+            "Session Cancelled",
+        ),
+        (
+            session_error(
+                "Session Cancelled",
+                Reply::CloseWith(1011, "Internal server failure"),
+            ),
+            "Internal server failure",
+        ),
+    ] {
+        // After `Terminate` the client sends nothing more, so it reads the close.
+        let mut replies = Some(replies);
+        let (base, _server) = serve_greeting(None, vec![begin(MODEL)], move |got| {
+            if typed(got, "Terminate") {
+                replies.take().unwrap_or_default()
+            } else {
+                vec![]
+            }
+        })
+        .await;
+        let error = speech(&base)
+            .open()
+            .await
+            .unwrap()
+            .finish()
+            .await
+            .unwrap_err();
+        assert!(error.message.contains(words), "{words}: {}", error.message);
+    }
+}
+
+/// The provider and its session print without the key.
+#[tokio::test]
+async fn debug_output_never_holds_the_key() {
+    let (base, _server) = serve_greeting(None, vec![begin(MODEL)], |_| vec![]).await;
+    let speech = speech(&base);
+    let session = speech.open().await.unwrap();
+    let printed = format!("{speech:?}");
+    assert!(
+        printed.contains(MODEL) && !printed.contains(KEY),
+        "{printed}"
+    );
+    let printed = format!("{session:?}");
+    assert!(
+        printed.contains("sent") && !printed.contains(KEY),
+        "{printed}"
+    );
+}
+
 /// AC-1: `resolve` builds AssemblyAI from the catalogue, with the AssemblyAI key only.
 #[test]
 fn resolve_builds_assemblyai_with_its_key() {

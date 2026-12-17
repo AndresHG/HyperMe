@@ -603,6 +603,54 @@ mod tests {
         );
     }
 
+    /// AC-2: a turn keeps its best message whatever order they come in: an ended message over
+    /// a partial, a formatted end over an unformatted one, and among partials the last.
+    #[test]
+    fn a_turn_keeps_its_best_message() {
+        assert_eq!(
+            joined(&[turn(0, "hola", true, false), turn(0, "hol", false, false)]),
+            "hola"
+        );
+        assert_eq!(
+            joined(&[turn(0, "Hola.", true, true), turn(0, "hola", true, false)]),
+            "Hola."
+        );
+        assert_eq!(
+            joined(&[turn(0, "hol", false, false), turn(0, "hola", false, false)]),
+            "hola"
+        );
+    }
+
+    /// AC-2: the dictation's language is the first ended turn with words: not an empty forced
+    /// turn's, and not a later turn's.
+    #[test]
+    fn the_language_is_the_first_ended_turn_with_words() {
+        let spoken = |order: u64, text: &str, language: &str| {
+            json!({"type": "Turn", "turn_order": order, "end_of_turn": true,
+                "turn_is_formatted": true, "transcript": text, "language_code": language})
+            .to_string()
+        };
+        let language = |events: &[String]| {
+            let mut collector = Collector::default();
+            for event in events {
+                collector.on_event(event);
+            }
+            match collector.on_event(r#"{"type":"Termination"}"#) {
+                Step::Done(transcript) => transcript.language,
+                other => panic!("Termination ends the dictation: {other:?}"),
+            }
+        };
+        let es = Some("es".to_owned());
+        assert_eq!(
+            language(&[spoken(0, "", "en"), spoken(1, "Hola.", "es")]),
+            es
+        );
+        assert_eq!(
+            language(&[spoken(0, "Hola.", "es"), spoken(1, "Hello.", "en")]),
+            es
+        );
+    }
+
     /// AC-2: terms over 50 characters are dropped, not cut; repeats once; at most 100; and the
     /// encoded query stays under its cap even for long accented terms.
     #[test]

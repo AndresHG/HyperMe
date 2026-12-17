@@ -520,6 +520,19 @@ impl Collector {
 mod tests {
     use super::*;
 
+    /// Only the plan's limit (code 4005) reads as busy; any other close is a dropped
+    /// connection (PR 367).
+    #[test]
+    fn only_the_quota_close_reads_as_busy() {
+        let frame = |code: u16| tungstenite::protocol::CloseFrame {
+            code: CloseCode::from(code),
+            reason: "".into(),
+        };
+        let kind = |code| closed_error("speechmatics", Some(&frame(code))).kind;
+        assert_eq!(kind(CLOSE_QUOTA_EXCEEDED), ErrorKind::Busy);
+        assert_eq!(kind(1011), ErrorKind::Network);
+    }
+
     #[test]
     fn words_are_spaced_and_punctuation_attached_across_messages() {
         let word =

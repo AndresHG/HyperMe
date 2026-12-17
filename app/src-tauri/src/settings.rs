@@ -1596,4 +1596,37 @@ mod tests {
         .unwrap();
         assert_eq!(view, json!({"speech": true, "cleanup": false}));
     }
+
+    /// #1043, AC-5: the Speech row carries each provider's data note and whether the catalogue
+    /// names its data settings page, as the catalogue gives them.
+    #[test]
+    fn the_speech_row_carries_the_data_note() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG, Role};
+        use hyperme_core::secrets::MemorySecretStore;
+        let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("c.toml")).unwrap();
+        let rows = super::roles_view(&config, &MemorySecretStore::default());
+        let speech = rows
+            .iter()
+            .find(|r| r.role == Role::Speech.section())
+            .expect("a Speech row");
+        let assemblyai = speech
+            .providers
+            .iter()
+            .find(|p| p.id == "assemblyai")
+            .expect("AssemblyAI in the Speech menu");
+        let entry = config.provider("assemblyai").unwrap();
+        assert!(entry.data_note.is_some());
+        assert_eq!(assemblyai.data_note, entry.data_note);
+        assert!(assemblyai.has_data_page);
+    }
+
+    /// #1043, AC-5: a page the catalogue names opens only at an https address.
+    #[test]
+    fn a_catalogue_page_opens_only_over_https() {
+        let error = super::open_catalogue_page("http://example.com", "data settings page");
+        assert!(
+            error.unwrap_err().contains("not an https address"),
+            "refused before anything opens"
+        );
+    }
 }
