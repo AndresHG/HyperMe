@@ -211,7 +211,7 @@ a_near_form_of_the_name_routes() {
 # detection, and no language list.
 a_dictation_through_assemblyai_reaches_history() {
   local why="" starts
-  if ! grep -q '^protocol = "assemblyai-rt"' "$data_dir/config.toml" 2> /dev/null; then
+  if ! grep -q '^protocol = "assemblyai-rt"' "${data_dir:-$work/data}/config.toml" 2> /dev/null; then
     why="the start's config does not name AssemblyAI's protocol"
   elif ! until_n 90 in_history_db; then
     why="no done dictation with the cleaned text; dictations: $(sql "SELECT state || ' ' || coalesce(text, '-') FROM dictations" | paste -sd, -)"

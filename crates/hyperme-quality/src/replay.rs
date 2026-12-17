@@ -101,6 +101,10 @@ impl<S: SpeechProvider + Sync> SpeechProvider for KeepRaw<'_, S> {
             seen: self.seen.clone(),
         })
     }
+
+    fn set_terms(&self, terms: &[String]) {
+        self.inner.set_terms(terms);
+    }
 }
 
 impl<L: LiveSession + Send> LiveSession for KeepRawSession<L> {

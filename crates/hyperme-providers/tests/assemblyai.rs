@@ -275,6 +275,25 @@ async fn a_dropped_session_closes_its_socket() {
     assert_eq!(seen.got.last(), Some(&Got::Close));
 }
 
+/// AC-4 (gate answers, item 2): AssemblyAI bills while a socket is open, so a server that
+/// never sends `Termination` fails the dictation after the final wait and the socket is closed.
+/// The clock is paused only around `finish`, so the 30 s wait passes at once.
+#[tokio::test]
+async fn a_session_with_no_termination_fails_and_closes_its_socket() {
+    let (base, server) = serve_greeting(None, vec![begin(MODEL)], |_| vec![]).await;
+    let mut session = speech(&base).open().await.unwrap();
+    session.send_audio(&[1i16; 2400]).await.unwrap();
+    tokio::time::pause();
+    let error = session.finish().await.unwrap_err();
+    tokio::time::resume();
+    assert!(error.to_string().contains("no final transcript"), "{error}");
+    let seen = tokio::time::timeout(std::time::Duration::from_secs(5), server)
+        .await
+        .expect("the server saw the socket end")
+        .unwrap();
+    assert_eq!(seen.got.last(), Some(&Got::Close));
+}
+
 /// AC-1: `resolve` builds AssemblyAI from the catalogue, with the AssemblyAI key only.
 #[test]
 fn resolve_builds_assemblyai_with_its_key() {
