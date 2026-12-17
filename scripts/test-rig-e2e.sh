@@ -354,6 +354,8 @@ fi
 # is unbound once a global `why` exists, and `set -u` ended run 50110493258 there, eight tests short.
 leaked=$(
   setup leak > /dev/null
+  # The Dock test builds its sender first; a stand-in compiler lets it reach its `why` on Linux too.
+  swiftc() { :; }
   for t in $tests; do "$t" > /dev/null 2>&1; done
   echo "${why+set}"
 )

@@ -453,7 +453,7 @@ front_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* front=\([0-9]*\)
 # person takes: a real click on the app's Dock tile, a real ⌘Tab, or a real click on Home's title
 # strip; then the app in front. Otherwise the reason.
 come_back() {
-  local tag="back-$RANDOM" at
+  local tag="back-$RANDOM" at=""
   front
   if [ "$(front_of "$last_front")" != "$fixture_pid_logged" ]; then
     echo "the fixture was not in front before (front: $(front_of "$last_front"))"
@@ -468,12 +468,12 @@ come_back() {
       # shellcheck disable=SC2086 # two numbers
       "$gesture" click $at > "$work/come-back.txt" 2>&1
       ;;
-  esac || { echo "$1: $(head -1 "$work/come-back.txt")"; return 1; }
+  esac || { echo "$1${at:+ at $at}: $(head -1 "$work/come-back.txt")"; return 1; }
   sleep 3
   fx "state $tag"
   sleep 1
   if [ "$(front_of "$tag")" != "$pid" ]; then
-    echo "the app did not come to the front (front: $(front_of "$tag"))"
+    echo "the app did not come to the front (front: $(front_of "$tag")${at:+, clicked at $at})"
     return 1
   fi
 }
@@ -505,8 +505,15 @@ text = \"$cleaned\""; then
   if dock_why=$(open_correction); then
     dock_open=$(came_back dock)
     # The owner's question of 17 December: ⌘Tab and a click on Home keep it too.
-    dock_switched=$(came_back switch)
-    dock_clicked=$(came_back click)
+    # ⌘Tab goes back to the app used before the fixture, which is HyperMe only once the Dock click
+    # brought it forward.
+    if [ "$dock_open" = kept ]; then
+      dock_switched=$(came_back switch)
+      dock_clicked=$(came_back click)
+    else
+      dock_switched="not run: the Dock click did not keep Home"
+      dock_clicked="not run: the Dock click did not keep Home"
+    fi
     # A real click on Home's minimise button (the page may not minimise its own window).
     if ! "$gesture" minimise "$pid" > "$work/minimise.txt" 2>&1; then
       dock_minimised="not run: $(head -1 "$work/minimise.txt")"
