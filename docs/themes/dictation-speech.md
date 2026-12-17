@@ -27,6 +27,14 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   loses a dictation (owner, 26 November 2026).
 - Speechmatics stays the speech provider (30 November 2026,
   [research](../research/2026-11-30-speech-providers.md)); long dictations are still open.
+- AssemblyAI is a speech provider the user may choose in Settings → Speech; Speechmatics stays
+  the default ([#1043](https://github.com/AndresHG/hyperme/issues/1043), 17 December 2026). Its
+  v3 streaming API on the EU host, `assemblyai-stt-3-7-realtime` with language detection and no
+  language list; the dictionary goes to it as key terms (`Dictionary::speech_terms`: the name
+  first, then the most used, at most 100 terms of up to 50 characters, within 4 KB of query).
+  The answer comes at `Termination`, never earlier, so no late turn is lost. Settings shows one
+  line on what AssemblyAI may do with the audio, with a link to its data controls; the wording is
+  a default on card [#1045](https://github.com/AndresHG/hyperme/issues/1045).
 - Every provider on its own API, a default model for tasks with per-task overrides (owner,
   6 December 2026, [spec 560](../../specs/560-provider-layer/spec.md)). Model names live in
   config, never in code.
@@ -196,6 +204,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   to 15 s late. Whether to change the model is the owner's: decision card
   [#1020](https://github.com/AndresHG/hyperme/issues/1020). Until then the session open is held
   unchanged by a test (`start_recognition_sends_no_word_list`, #1021).
+- AssemblyAI's release-to-text time: the benchmark's 205 ms median answered before
+  `Termination`; HyperMe waits for it, and that wait is not measured yet. Read it from the trace
+  store on an install with AssemblyAI chosen ([#1043](https://github.com/AndresHG/hyperme/issues/1043)).
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 
