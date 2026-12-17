@@ -177,7 +177,7 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
                     None => None,
                 };
                 tasks.push(AddTask {
-                    title: text(item, "title").unwrap_or_default(),
+                    title: task_title(&text(item, "title").unwrap_or_default()),
                     notes: text(item, "notes"),
                     day: date(dates, &pointer, "day").map(|(d, _)| d),
                     due: date(dates, &pointer, "due").map(|(date, time)| Due { date, time }),
@@ -189,7 +189,7 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
         "update_task" => {
             let task = target(args, open, false, &mut questions)?;
             let update = TaskUpdate {
-                title: text(args, "title"),
+                title: text(args, "title").map(|t| task_title(&t)),
                 notes: text(args, "notes").map(Some),
                 day: date(dates, "", "day").map(|(d, _)| Some(d)),
                 due: date(dates, "", "due").map(|(date, time)| Some(Due { date, time })),
@@ -277,7 +277,7 @@ pub async fn apply<S: TaskStore + Sync>(
         }));
     }
     let new = |title: String| NewTask {
-        title,
+        title: task_title(&title),
         notes: None,
         day: None,
         due: None,
@@ -501,7 +501,7 @@ async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Res
 /// them, marked to check the date.
 pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
     NewTask {
-        title: words.trim().to_owned(),
+        title: task_title(words.trim()),
         notes: None,
         day: None,
         due: None,
@@ -511,6 +511,30 @@ pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
         arrived_day: today,
         check_date: true,
     }
+}
+
+/// A task title as a command writes it (#1027, owner's feedback 22): its first letter in capitals
+/// and every other character as said. A leading quote, bracket or emoji is kept. A title whose
+/// first word starts with a digit or a capital, has a capital inside it ("iPhone") or is a link
+/// or an address is left as it was, so names, acronyms and URLs are never changed.
+fn task_title(title: &str) -> String {
+    let Some((at, first)) = title.char_indices().find(|(_, c)| c.is_alphanumeric()) else {
+        return title.to_owned();
+    };
+    let word = title[at..].split(char::is_whitespace).next().unwrap_or("");
+    let leave = !first.is_lowercase()
+        || word.chars().skip(1).any(char::is_uppercase)
+        || word.contains("://")
+        || word.contains('@')
+        || word.starts_with("www.");
+    if leave {
+        return title.to_owned();
+    }
+    let mut out = String::with_capacity(title.len() + 2);
+    out.push_str(&title[..at]);
+    out.extend(first.to_uppercase());
+    out.push_str(&title[at + first.len_utf8()..]);
+    out
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
