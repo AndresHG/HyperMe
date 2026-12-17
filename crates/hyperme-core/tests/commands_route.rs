@@ -192,14 +192,16 @@ fn each_default_misheard_form_routes() {
 /// it routing; the built-in forms still route.
 #[test]
 fn removing_a_heard_form_stops_it_routing() {
-    let added = live(&mine(NAME, &["Jyper"]));
+    // "Zorp" is outside the name's sound pattern (issue 1021, AC-3), so only the user's heard
+    // form routes it.
+    let added = live(&mine(NAME, &["Zorp"]));
     assert_eq!(
-        route(&heard(&added, "Jyper, add milk"), false, false),
+        route(&heard(&added, "Zorp, add milk"), false, false),
         command("add milk")
     );
     for removed in [live(&mine(NAME, &[])), live(&Dictionary::default())] {
         assert_eq!(
-            route(&heard(&removed, "Jyper, add milk"), false, false),
+            route(&heard(&removed, "Zorp, add milk"), false, false),
             Route::Dictation
         );
         assert_eq!(
@@ -336,6 +338,122 @@ fn issue722_the_full_name_starts_a_command_too() {
         "HyperMeter readings are in",
         "HyperMe",
     ] {
+        assert_eq!(
+            route(&heard(&d, said), false, false),
+            Route::Dictation,
+            "{said}"
+        );
+    }
+}
+
+/// Issue 1021, AC-3: a first word the speech wrote with the name's sound (a near form no list
+/// holds, such as "Kyper") starts a command when a pause mark follows it or a greeting comes
+/// before it, through the dictionary or typed, and with a selection it is an edit.
+#[test]
+fn issue1021_a_near_form_of_the_name_starts_a_command() {
+    let d = live(&Dictionary::default());
+    for (said, rest) in [
+        ("Kyper, apunta comprar pan", "apunta comprar pan"),
+        ("Gaiper, ¿qué tengo hoy?", "¿qué tengo hoy?"),
+        ("Haipper, add milk", "add milk"),
+        ("Hyber: what's on today?", "what's on today?"),
+        ("Oye Jáibar, apunta leche", "apunta leche"),
+        ("Hey Cyper, add milk", "add milk"),
+        ("Iper, recuérdame llamar a mamá", "recuérdame llamar a mamá"),
+        ("Hypers, add milk", "add milk"),
+    ] {
+        assert_eq!(
+            route(&heard(&d, said), false, false),
+            command(rest),
+            "{said}"
+        );
+    }
+    assert_eq!(
+        route("Kyper, make this shorter", false, true),
+        Route::Edit {
+            instruction: "make this shorter".to_owned()
+        }
+    );
+}
+
+/// Issue 1021, AC-3: ordinary first words never route. Real words with the name's shape are
+/// excluded, a near form with no pause after it and no greeting before it is not the name, close
+/// words outside the pattern stay out, the near form later in the sentence or alone is
+/// dictation, and a word that only starts like it is not the name; with a selection too.
+#[test]
+fn issue1021_ordinary_first_words_stay_dictation() {
+    let d = live(&Dictionary::default());
+    for said in [
+        "Kipper for breakfast again",
+        "Gipper was his nickname",
+        "Jibber jabber all day",
+        "Hipper than ever",
+        "Piper called this morning",
+        "Viper is the name of the car",
+        "Wiper blades need changing",
+        "Hiker trails are closed",
+        "Hamper of food arrived",
+        "Paper, scissors, rock",
+        "Pepper and salt",
+        "Upper case only",
+        "Diaper bag is in the car",
+        "Hype is real",
+        "Hip hop all night",
+        "Kyperfield is a town",
+        "le dije a Kyper que no",
+        "Kyper",
+        "Oye Kyper.",
+        "Typer is a word too",
+        "Cyber security is our priority",
+        "Cyber, then cloud, then AI",
+        "Cyber Monday deals end tonight",
+        "Kyber, the new standard, ships",
+        "Ciber, el de la esquina, cerró",
+        "Hipar, eso es lo que hace",
+        "Jaipur, India, in March",
+        "Kyper apunta comprar pan",
+        "Hyber what's on today?",
+    ] {
+        for selection in [false, true] {
+            assert_eq!(
+                route(&heard(&d, said), false, selection),
+                Route::Dictation,
+                "{said:?} selection={selection}"
+            );
+        }
+    }
+}
+
+/// Issue 969 (issue 1021, AC-4): the full name as the speech writes it, joined, hyphenated or
+/// as two words before a pause, starts a command with no "me" left over; a Spanish "me" after a
+/// comma stays with the command.
+#[test]
+fn issue969_the_full_name_as_speech_writes_it() {
+    let d = live(&Dictionary::default());
+    for (said, rest) in [
+        (
+            "HyperMe, add buy oat milk to my list",
+            "add buy oat milk to my list",
+        ),
+        (
+            "Hyper-me, add buy oat milk to my list",
+            "add buy oat milk to my list",
+        ),
+        (
+            "Hyper me, add buy oat milk to my list",
+            "add buy oat milk to my list",
+        ),
+        ("Hey Hyper me: what's on today?", "what's on today?"),
+        ("Hyper, me apuntas leche", "me apuntas leche"),
+        ("Hyper me apuntas leche", "me apuntas leche"),
+    ] {
+        assert_eq!(
+            route(&heard(&d, said), false, false),
+            command(rest),
+            "{said}"
+        );
+    }
+    for said in ["Hyper-me", "Hyper me.", "Hyper-meter readings are in"] {
         assert_eq!(
             route(&heard(&d, said), false, false),
             Route::Dictation,
