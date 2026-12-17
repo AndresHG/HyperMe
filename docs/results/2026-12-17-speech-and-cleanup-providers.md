@@ -572,3 +572,290 @@ Intervals: paired bootstrap 95%, 10,000 draws by clip, against the named baselin
 - Second judge GPT-6 Luna (effort medium) on 40 his-voice clips, 17 pipelines, 656 outputs: Spearman 0.91 per output, 0.90 on pipeline means.
 - Anchor (sm-none) scored again in each prompt: mean spread 0.22 (51 clips), max 1.
 - Judge spend: main USD 1.80, paired block USD 0.31, second judge USD 0.03.
+
+## Round 2, with the owner's 8 newest corrections (17 December 2026, late evening)
+
+8 dictations added to gt (7 es, 1 unmarked that reads as Spanish): gt 37, his voice (p0 + gt) 87, all 145. Flash-Lite and the Groq models did not run on the 8 (quota).
+
+### Speech, per set (baseline: speechmatics)
+
+| Group | Run | n | WER | Names right | Hyper kept | Wrong names | Counts | WER: vs speechmatics, 95% interval | Names right: vs speechmatics, 95% interval | Hyper kept: vs speechmatics, 95% interval |
+|---|---|---|---|---|---|---|---|---|---|---|
+| voice | speechmatics | 87 | 10.8% | 47.4% | 0.0% | 2 | names 27/57, Hyper 0/1 | baseline | baseline | baseline |
+| voice | assemblyai | 87 | 10.4% | 91.2% | 0.0% | 1 | names 52/57, Hyper 0/1 | -2.5 to +1.8 (tie) (n=87) | +31.4 to +57.4 (n=87) | +0.0 to +0.0 (tie) (n=87) |
+| voice | deepgram-list | 87 | 22.0% | 42.1% | 0.0% | 1 | names 24/57, Hyper 0/1 | +9.2 to +13.2 (n=87) | -16.9 to +5.7 (tie) (n=87) | +0.0 to +0.0 (tie) (n=87) |
+| voice | deepgram-nolist | 87 | 22.1% | 26.3% | 0.0% | 1 | names 15/57, Hyper 0/1 | +9.4 to +13.3 (n=87) | -31.6 to -11.6 (n=87) | +0.0 to +0.0 (tie) (n=87) |
+| voice | gemini-list | 84 | 11.7% | 82.5% | 0.0% | 2 | names 47/57, Hyper 0/1 | -0.6 to +3.1 (tie) (n=84) | +21.4 to +50.0 (n=84) | +0.0 to +0.0 (tie) (n=84) |
+| voice | openai-upload | 87 | 8.7% | 63.2% | 0.0% | 1 | names 36/57, Hyper 0/1 | -4.0 to -0.4 (n=87) | -1.5 to +31.0 (tie) (n=87) | +0.0 to +0.0 (tie) (n=87) |
+| voice | soniox-list | 87 | 10.9% | 82.5% | 0.0% | 3 | names 47/57, Hyper 0/1 | -1.8 to +2.0 (tie) (n=87) | +20.8 to +50.0 (n=87) | +0.0 to +0.0 (tie) (n=87) |
+| voice | soniox-nolist | 87 | 11.7% | 50.9% | 0.0% | 4 | names 29/57, Hyper 0/1 | -1.0 to +2.7 (tie) (n=87) | -7.8 to +14.9 (tie) (n=87) | +0.0 to +0.0 (tie) (n=87) |
+| voice | speechmatics-enhanced-list | 87 | 12.7% | 94.7% | 100.0% | 2 | names 54/57, Hyper 1/1 | +0.1 to +3.6 (n=87) | +35.3 to +61.1 (n=87) | +100.0 to +100.0 (n=87) |
+| voice-es | speechmatics | 46 | 10.5% | 53.3% | – | 2 | names 16/30, Hyper 0/0 | baseline | baseline | baseline |
+| voice-es | assemblyai | 46 | 11.6% | 96.7% | – | 1 | names 29/30, Hyper 0/0 | -1.6 to +3.9 (tie) (n=46) | +28.6 to +60.0 (n=46) | – (n=46) |
+| voice-es | deepgram-list | 46 | 22.6% | 43.3% | – | 1 | names 13/30, Hyper 0/0 | +9.7 to +14.6 (n=46) | -26.7 to +4.5 (tie) (n=46) | – (n=46) |
+| voice-es | deepgram-nolist | 46 | 22.6% | 26.7% | – | 1 | names 8/30, Hyper 0/0 | +9.9 to +14.6 (n=46) | -44.4 to -12.5 (n=46) | – (n=46) |
+| voice-es | gemini-list | 43 | 12.9% | 86.7% | – | 1 | names 26/30, Hyper 0/0 | +1.1 to +4.9 (n=43) | +13.8 to +53.1 (n=43) | – (n=43) |
+| voice-es | openai-upload | 46 | 10.4% | 56.7% | – | 0 | names 17/30, Hyper 0/0 | -2.1 to +1.7 (tie) (n=46) | -21.7 to +22.6 (tie) (n=46) | – (n=46) |
+| voice-es | soniox-list | 46 | 11.4% | 83.3% | – | 1 | names 25/30, Hyper 0/0 | -1.3 to +3.0 (tie) (n=46) | +13.0 to +48.0 (n=46) | – (n=46) |
+| voice-es | soniox-nolist | 46 | 12.2% | 53.3% | – | 3 | names 16/30, Hyper 0/0 | -0.5 to +3.6 (tie) (n=46) | -18.5 to +15.4 (tie) (n=46) | – (n=46) |
+| voice-es | speechmatics-enhanced-list | 46 | 13.4% | 96.7% | – | 1 | names 29/30, Hyper 0/0 | +0.5 to +5.0 (n=46) | +28.6 to +59.3 (n=46) | – (n=46) |
+| voice-en | speechmatics | 41 | 11.3% | 40.7% | 0.0% | 0 | names 11/27, Hyper 0/1 | baseline | baseline | baseline |
+| voice-en | assemblyai | 41 | 8.0% | 85.2% | 0.0% | 0 | names 23/27, Hyper 0/1 | -5.9 to -1.1 (n=41) | +23.8 to +70.0 (n=41) | +0.0 to +0.0 (tie) (n=41) |
+| voice-en | deepgram-list | 41 | 20.9% | 40.7% | 0.0% | 0 | names 11/27, Hyper 0/1 | +6.4 to +13.3 (n=41) | -18.2 to +16.7 (tie) (n=41) | +0.0 to +0.0 (tie) (n=41) |
+| voice-en | deepgram-nolist | 41 | 21.1% | 25.9% | 0.0% | 0 | names 7/27, Hyper 0/1 | +6.4 to +13.4 (n=41) | -27.1 to +0.0 (tie) (n=41) | +0.0 to +0.0 (tie) (n=41) |
+| voice-en | gemini-list | 41 | 9.8% | 77.8% | 0.0% | 1 | names 21/27, Hyper 0/1 | -5.1 to +1.6 (tie) (n=41) | +16.3 to +60.9 (n=41) | +0.0 to +0.0 (tie) (n=41) |
+| voice-en | openai-upload | 41 | 5.6% | 70.4% | 0.0% | 1 | names 19/27, Hyper 0/1 | -9.5 to -2.7 (n=41) | +5.6 to +57.1 (n=41) | +0.0 to +0.0 (tie) (n=41) |
+| voice-en | soniox-list | 41 | 10.0% | 81.5% | 0.0% | 2 | names 22/27, Hyper 0/1 | -5.3 to +2.2 (tie) (n=41) | +18.2 to +68.2 (n=41) | +0.0 to +0.0 (tie) (n=41) |
+| voice-en | soniox-nolist | 41 | 10.8% | 48.1% | 0.0% | 1 | names 13/27, Hyper 0/1 | -4.6 to +3.0 (tie) (n=41) | +0.0 to +26.1 (tie) (n=41) | +0.0 to +0.0 (tie) (n=41) |
+| voice-en | speechmatics-enhanced-list | 41 | 11.5% | 92.6% | 100.0% | 1 | names 25/27, Hyper 1/1 | -2.7 to +2.8 (tie) (n=41) | +31.7 to +78.6 (n=41) | +100.0 to +100.0 (n=41) |
+| p0 | speechmatics | 50 | 12.3% | 50.0% | – | 0 | names 15/30, Hyper 0/0 | baseline | baseline | baseline |
+| p0 | assemblyai | 50 | 9.0% | 93.3% | – | 0 | names 28/30, Hyper 0/0 | -5.9 to -0.9 (n=50) | +25.9 to +64.0 (n=50) | – (n=50) |
+| p0 | deepgram-list | 50 | 22.6% | 46.7% | – | 0 | names 14/30, Hyper 0/0 | +6.5 to +14.5 (n=50) | -23.1 to +16.2 (tie) (n=50) | – (n=50) |
+| p0 | deepgram-nolist | 50 | 23.1% | 20.0% | – | 0 | names 6/30, Hyper 0/0 | +6.9 to +15.1 (n=50) | -44.8 to -14.8 (n=50) | – (n=50) |
+| p0 | gemini-list | 50 | 11.8% | 80.0% | – | 1 | names 24/30, Hyper 0/0 | -2.8 to +1.7 (tie) (n=50) | +12.1 to +52.0 (n=50) | – (n=50) |
+| p0 | openai-upload | 50 | 7.2% | 60.0% | – | 1 | names 18/30, Hyper 0/0 | -7.8 to -2.7 (n=50) | -9.4 to +28.6 (tie) (n=50) | – (n=50) |
+| p0 | soniox-list | 50 | 10.8% | 76.7% | – | 1 | names 23/30, Hyper 0/0 | -4.1 to +1.2 (tie) (n=50) | +10.7 to +45.8 (n=50) | – (n=50) |
+| p0 | soniox-nolist | 50 | 11.7% | 53.3% | – | 1 | names 16/30, Hyper 0/0 | -3.2 to +2.1 (tie) (n=50) | -8.7 to +16.0 (tie) (n=50) | – (n=50) |
+| p0 | speechmatics-enhanced-list | 50 | 10.8% | 100.0% | – | 0 | names 30/30, Hyper 0/0 | -3.7 to +0.5 (tie) (n=50) | +33.3 to +71.4 (n=50) | – (n=50) |
+| gt | speechmatics | 37 | 9.9% | 44.4% | 0.0% | 2 | names 12/27, Hyper 0/1 | baseline | baseline | baseline |
+| gt | assemblyai | 37 | 11.1% | 88.9% | 0.0% | 1 | names 24/27, Hyper 0/1 | -1.4 to +4.1 (tie) (n=37) | +26.3 to +64.3 (n=37) | +0.0 to +0.0 (tie) (n=37) |
+| gt | deepgram-list | 37 | 21.7% | 37.0% | 0.0% | 1 | names 10/27, Hyper 0/1 | +9.7 to +14.0 (n=37) | -21.1 to +0.0 (tie) (n=37) | +0.0 to +0.0 (tie) (n=37) |
+| gt | deepgram-nolist | 37 | 21.6% | 33.3% | 0.0% | 1 | names 9/27, Hyper 0/1 | +9.7 to +13.7 (n=37) | -22.2 to +0.0 (tie) (n=37) | +0.0 to +0.0 (tie) (n=37) |
+| gt | gemini-list | 34 | 11.7% | 85.2% | 0.0% | 1 | names 23/27, Hyper 0/1 | -0.3 to +4.9 (tie) (n=34) | +20.0 to +63.2 (n=34) | +0.0 to +0.0 (tie) (n=34) |
+| gt | openai-upload | 37 | 9.6% | 66.7% | 0.0% | 0 | names 18/27, Hyper 0/1 | -2.8 to +1.8 (tie) (n=37) | -8.7 to +46.4 (tie) (n=37) | +0.0 to +0.0 (tie) (n=37) |
+| gt | soniox-list | 37 | 11.0% | 88.9% | 0.0% | 2 | names 24/27, Hyper 0/1 | -1.6 to +3.5 (tie) (n=37) | +21.4 to +70.6 (n=37) | +0.0 to +0.0 (tie) (n=37) |
+| gt | soniox-nolist | 37 | 11.6% | 48.1% | 0.0% | 3 | names 13/27, Hyper 0/1 | -0.9 to +4.1 (tie) (n=37) | -17.6 to +24.3 (tie) (n=37) | +0.0 to +0.0 (tie) (n=37) |
+| gt | speechmatics-enhanced-list | 37 | 13.8% | 88.9% | 100.0% | 2 | names 24/27, Hyper 1/1 | +1.5 to +6.3 (n=37) | +25.9 to +65.0 (n=37) | +100.0 to +100.0 (n=37) |
+| es30 | speechmatics | 30 | 8.5% | 63.3% | 30.0% | 0 | names 31/49, Hyper 3/10 | baseline | baseline | baseline |
+| es30 | assemblyai | 26 | 3.9% | 100.0% | 100.0% | 0 | names 43/43, Hyper 7/7 | -10.5 to +0.0 (tie) (n=26) | +18.4 to +54.1 (n=26) | +33.3 to +100.0 (n=26) |
+| es30 | soniox-list | 30 | 4.5% | 85.7% | 40.0% | 0 | names 42/49, Hyper 4/10 | -9.7 to -0.3 (n=30) | +11.5 to +35.3 (n=30) | +0.0 to +33.3 (tie) (n=30) |
+| es30 | speechmatics-enhanced-list | 30 | 4.0% | 79.6% | 40.0% | 0 | names 39/49, Hyper 4/10 | -10.1 to -1.0 (n=30) | +4.3 to +30.2 (n=30) | +0.0 to +33.3 (tie) (n=30) |
+| gen | speechmatics | 20 | 18.0% | 64.7% | 85.7% | 0 | names 22/34, Hyper 12/14 | baseline | baseline | baseline |
+| gen | assemblyai | 20 | 2.7% | 97.1% | 92.9% | 0 | names 33/34, Hyper 13/14 | -24.4 to -7.4 (n=20) | +16.7 to +47.4 (n=20) | +0.0 to +23.1 (tie) (n=20) |
+| gen | deepgram-list | 20 | 13.1% | 73.5% | 64.3% | 0 | names 25/34, Hyper 9/14 | -15.3 to +3.9 (tie) (n=20) | -5.9 to +23.7 (tie) (n=20) | -50.0 to +8.3 (tie) (n=20) |
+| gen | deepgram-nolist | 20 | 20.8% | 47.1% | 35.7% | 0 | names 16/34, Hyper 5/14 | -7.0 to +11.4 (tie) (n=20) | -33.3 to -2.9 (n=20) | -76.9 to -23.5 (n=20) |
+| gen | gemini-list | 20 | 4.9% | 85.3% | 78.6% | 1 | names 29/34, Hyper 11/14 | -22.7 to -5.0 (n=20) | +5.6 to +36.4 (n=20) | -33.3 to +16.7 (tie) (n=20) |
+| gen | openai-upload | 20 | 12.0% | 61.8% | 42.9% | 0 | names 21/34, Hyper 6/14 | -17.3 to +4.4 (tie) (n=20) | -21.2 to +16.1 (tie) (n=20) | -69.2 to -16.7 (n=20) |
+| gen | soniox-list | 20 | 7.1% | 94.1% | 100.0% | 2 | names 32/34, Hyper 14/14 | -21.1 to -2.2 (n=20) | +14.3 to +45.2 (n=20) | +0.0 to +35.7 (tie) (n=20) |
+| gen | soniox-nolist | 20 | 16.4% | 67.6% | 50.0% | 1 | names 23/34, Hyper 7/14 | -14.3 to +10.3 (tie) (n=20) | -18.2 to +22.2 (tie) (n=20) | -61.5 to -12.5 (n=20) |
+| gen | speechmatics-enhanced-list | 20 | 10.4% | 79.4% | 92.9% | 5 | names 27/34, Hyper 13/14 | -18.5 to +2.1 (tie) (n=20) | -6.2 to +34.3 (tie) (n=20) | +0.0 to +23.1 (tie) (n=20) |
+| long | speechmatics | 8 (small) | 1.8% | 88.2% | – | 0 | names 15/17, Hyper 0/0 | baseline | baseline | baseline |
+| long | assemblyai | 8 (small) | 1.7% | 100.0% | – | 0 | names 17/17, Hyper 0/0 | -1.1 to +0.7 (tie) (n=8) | +0.0 to +26.7 (tie) (n=8) | – (n=8) |
+| long | deepgram-list | 8 (small) | 4.4% | 88.2% | – | 0 | names 15/17, Hyper 0/0 | +1.5 to +3.6 (n=8) | -14.3 to +16.7 (tie) (n=8) | – (n=8) |
+| long | deepgram-nolist | 8 (small) | 4.6% | 82.4% | – | 0 | names 14/17, Hyper 0/0 | +1.6 to +4.0 (n=8) | -28.6 to +16.7 (tie) (n=8) | – (n=8) |
+| long | gemini-list | 8 (small) | 1.1% | 100.0% | – | 0 | names 17/17, Hyper 0/0 | -1.5 to -0.2 (n=8) | +0.0 to +26.7 (tie) (n=8) | – (n=8) |
+| long | openai-upload | 8 (small) | 1.1% | 100.0% | – | 0 | names 17/17, Hyper 0/0 | -1.5 to -0.2 (n=8) | +0.0 to +26.7 (tie) (n=8) | – (n=8) |
+| long | soniox-list | 8 (small) | 2.2% | 100.0% | – | 0 | names 17/17, Hyper 0/0 | -0.7 to +1.2 (tie) (n=8) | +0.0 to +26.7 (tie) (n=8) | – (n=8) |
+| long | soniox-nolist | 8 (small) | 2.4% | 94.1% | – | 0 | names 16/17, Hyper 0/0 | -0.6 to +1.6 (tie) (n=8) | -15.0 to +25.0 (tie) (n=8) | – (n=8) |
+| long | speechmatics-enhanced-list | 8 (small) | 1.8% | 94.1% | – | 0 | names 16/17, Hyper 0/0 | +0.0 to +0.0 (tie) (n=8) | +0.0 to +16.7 (tie) (n=8) | – (n=8) |
+| all | speechmatics | 145 | 9.7% | 60.5% | 60.0% | 2 | names 95/157, Hyper 15/25 | baseline | baseline | baseline |
+| all | assemblyai | 141 | 8.2% | 96.0% | 90.9% | 1 | names 145/151, Hyper 20/22 | -3.2 to +0.3 (tie) (n=141) | +27.0 to +43.6 (n=141) | +9.1 to +47.4 (n=141) |
+| all | deepgram-list | 115 | 19.2% | 59.3% | 60.0% | 1 | names 64/108, Hyper 9/15 | +7.5 to +11.2 (n=115) | -8.3 to +8.1 (tie) (n=115) | -50.0 to +8.3 (tie) (n=115) |
+| all | deepgram-nolist | 115 | 19.7% | 41.7% | 33.3% | 1 | names 45/108, Hyper 5/15 | +8.0 to +11.7 (n=115) | -25.8 to -9.5 (n=115) | -73.3 to -20.0 (n=115) |
+| all | gemini-list | 112 | 9.9% | 86.1% | 73.3% | 3 | names 93/108, Hyper 11/15 | -1.3 to +1.9 (tie) (n=112) | +17.4 to +36.6 (n=112) | -30.8 to +16.7 (tie) (n=112) |
+| all | openai-upload | 115 | 7.9% | 68.5% | 40.0% | 1 | names 74/108, Hyper 6/15 | -3.7 to -0.5 (n=115) | -2.1 to +20.2 (tie) (n=115) | -66.7 to -15.4 (n=115) |
+| all | soniox-list | 145 | 8.9% | 87.9% | 72.0% | 5 | names 138/157, Hyper 18/25 | -2.5 to +0.7 (tie) (n=145) | +19.9 to +35.2 (n=145) | +0.0 to +26.1 (tie) (n=145) |
+| all | soniox-nolist | 115 | 10.6% | 63.0% | 46.7% | 5 | names 68/108, Hyper 7/15 | -1.0 to +2.3 (tie) (n=115) | -5.8 to +12.7 (tie) (n=115) | -60.0 to -9.1 (n=115) |
+| all | speechmatics-enhanced-list | 145 | 10.2% | 86.6% | 72.0% | 7 | names 136/157, Hyper 18/25 | -1.2 to +1.9 (tie) (n=145) | +18.1 to +34.6 (n=145) | +0.0 to +26.7 (tie) (n=145) |
+
+### Judge (Claude Opus 5.5), baseline sm-none
+
+| Group | Run | n | Overall | Faithful | Sentences | Paragraphs | Counts | Overall: vs sm-none, 95% interval | Faithful: vs sm-none, 95% interval | Sentences: vs sm-none, 95% interval |
+|---|---|---|---|---|---|---|---|---|---|---|
+| voice | sm-none | 87 | 2.84 | 3.39 | 3.67 | 4.99 | 22/87 scored 4 or 5 | baseline | baseline | baseline |
+| voice | aa-gemini-fl | 79 | 3.66 | 3.81 | 4.27 | 4.95 | 48/79 scored 4 or 5 | +0.6 to +1.1 (n=79) | +0.2 to +0.7 (n=79) | +0.3 to +0.8 (n=79) |
+| voice | aa-haiku | 87 | 3.54 | 3.75 | 4.18 | 4.92 | 47/87 scored 4 or 5 | +0.4 to +1.0 (n=87) | +0.0 to +0.7 (n=87) | +0.3 to +0.8 (n=87) |
+| voice | aa-luna | 87 | 3.61 | 3.90 | 4.15 | 4.99 | 49/87 scored 4 or 5 | +0.5 to +1.0 (n=87) | +0.3 to +0.8 (n=87) | +0.2 to +0.7 (n=87) |
+| voice | aa-none | 87 | 3.48 | 3.89 | 3.97 | 4.99 | 42/87 scored 4 or 5 | +0.4 to +0.9 (n=87) | +0.3 to +0.7 (n=87) | +0.0 to +0.6 (n=87) |
+| voice | aa-opus-ref | 87 | 3.80 | 3.91 | 4.41 | 4.97 | 57/87 scored 4 or 5 | +0.7 to +1.2 (n=87) | +0.3 to +0.8 (n=87) | +0.5 to +1.0 (n=87) |
+| voice | sm-120b | 57 | 3.25 | 3.51 | 4.19 | 5.00 | 25/57 scored 4 or 5 | +0.1 to +0.5 (n=57) | -0.1 to +0.2 (tie) (n=57) | +0.1 to +0.6 (n=57) |
+| voice | sm-gemini-fl | 79 | 3.30 | 3.52 | 4.18 | 4.86 | 37/79 scored 4 or 5 | +0.3 to +0.7 (n=79) | +0.0 to +0.3 (n=79) | +0.2 to +0.6 (n=79) |
+| voice | sm-haiku | 87 | 3.20 | 3.40 | 4.21 | 4.97 | 39/87 scored 4 or 5 | +0.2 to +0.5 (n=87) | -0.2 to +0.2 (tie) (n=87) | +0.3 to +0.8 (n=87) |
+| voice | sm-luna | 87 | 3.23 | 3.54 | 4.21 | 4.99 | 35/87 scored 4 or 5 | +0.2 to +0.6 (n=87) | +0.0 to +0.3 (n=87) | +0.3 to +0.7 (n=87) |
+| voice | sm-opus-ref | 87 | 3.59 | 3.70 | 4.41 | 4.98 | 51/87 scored 4 or 5 | +0.6 to +0.9 (n=87) | +0.2 to +0.4 (n=87) | +0.5 to +1.0 (n=87) |
+| voice | sm-qwen | 57 | 3.40 | 3.53 | 4.44 | 5.00 | 26/57 scored 4 or 5 | +0.3 to +0.7 (n=57) | -0.0 to +0.2 (tie) (n=57) | +0.4 to +0.9 (n=57) |
+| voice | sx-gemini-fl | 79 | 3.44 | 3.86 | 4.35 | 4.91 | 39/79 scored 4 or 5 | +0.3 to +0.9 (n=79) | +0.2 to +0.8 (n=79) | +0.3 to +0.9 (n=79) |
+| voice | sx-haiku | 87 | 3.52 | 3.74 | 4.33 | 4.94 | 49/87 scored 4 or 5 | +0.4 to +1.0 (n=87) | +0.0 to +0.7 (n=87) | +0.4 to +1.0 (n=87) |
+| voice | sx-luna | 87 | 3.25 | 3.82 | 4.14 | 4.99 | 37/87 scored 4 or 5 | +0.1 to +0.7 (n=87) | +0.1 to +0.7 (n=87) | +0.2 to +0.7 (n=87) |
+| voice | sx-none | 87 | 2.92 | 3.76 | 4.08 | 4.99 | 24/87 scored 4 or 5 | -0.2 to +0.4 (tie) (n=87) | +0.1 to +0.6 (n=87) | +0.1 to +0.7 (n=87) |
+| voice | sx-opus-ref | 87 | 3.70 | 3.91 | 4.43 | 4.93 | 52/87 scored 4 or 5 | +0.6 to +1.2 (n=87) | +0.2 to +0.8 (n=87) | +0.5 to +1.0 (n=87) |
+| voice-es | sm-none | 46 | 2.83 | 3.43 | 3.50 | 4.98 | 11/46 scored 4 or 5 | baseline | baseline | baseline |
+| voice-es | aa-gemini-fl | 38 | 3.53 | 3.74 | 4.03 | 4.97 | 22/38 scored 4 or 5 | +0.4 to +1.1 (n=38) | +0.0 to +0.7 (n=38) | +0.1 to +0.7 (n=38) |
+| voice-es | aa-haiku | 46 | 3.37 | 3.63 | 3.93 | 4.89 | 22/46 scored 4 or 5 | +0.2 to +0.9 (n=46) | -0.2 to +0.5 (tie) (n=46) | +0.1 to +0.8 (n=46) |
+| voice-es | aa-luna | 46 | 3.46 | 3.76 | 3.91 | 4.98 | 23/46 scored 4 or 5 | +0.3 to +0.9 (n=46) | +0.0 to +0.6 (n=46) | +0.1 to +0.7 (n=46) |
+| voice-es | aa-none | 46 | 3.33 | 3.72 | 3.76 | 4.98 | 19/46 scored 4 or 5 | +0.2 to +0.8 (n=46) | -0.0 to +0.6 (tie) (n=46) | -0.1 to +0.6 (tie) (n=46) |
+| voice-es | aa-opus-ref | 46 | 3.63 | 3.76 | 4.20 | 4.96 | 26/46 scored 4 or 5 | +0.5 to +1.1 (n=46) | +0.0 to +0.6 (n=46) | +0.4 to +1.0 (n=46) |
+| voice-es | sm-120b | 16 | 3.50 | 3.94 | 4.00 | 5.00 | 8/16 scored 4 or 5 | -0.1 to +0.9 (tie) (n=16) | -0.1 to +0.6 (tie) (n=16) | -0.2 to +0.8 (tie) (n=16) |
+| voice-es | sm-gemini-fl | 38 | 3.34 | 3.66 | 3.92 | 4.84 | 17/38 scored 4 or 5 | +0.3 to +0.8 (n=38) | +0.1 to +0.5 (n=38) | +0.1 to +0.5 (n=38) |
+| voice-es | sm-haiku | 46 | 3.17 | 3.41 | 4.09 | 4.98 | 21/46 scored 4 or 5 | +0.1 to +0.6 (n=46) | -0.3 to +0.2 (tie) (n=46) | +0.3 to +0.9 (n=46) |
+| voice-es | sm-luna | 46 | 3.28 | 3.65 | 4.09 | 4.98 | 19/46 scored 4 or 5 | +0.3 to +0.7 (n=46) | +0.1 to +0.4 (n=46) | +0.3 to +0.9 (n=46) |
+| voice-es | sm-opus-ref | 46 | 3.63 | 3.80 | 4.26 | 4.98 | 27/46 scored 4 or 5 | +0.5 to +1.1 (n=46) | +0.2 to +0.6 (n=46) | +0.5 to +1.0 (n=46) |
+| voice-es | sm-qwen | 16 | 3.75 | 3.88 | 4.38 | 5.00 | 9/16 scored 4 or 5 | +0.2 to +1.1 (n=16) | -0.1 to +0.5 (tie) (n=16) | +0.3 to +1.1 (n=16) |
+| voice-es | sx-gemini-fl | 38 | 3.61 | 3.95 | 4.32 | 4.89 | 20/38 scored 4 or 5 | +0.4 to +1.3 (n=38) | +0.2 to +1.0 (n=38) | +0.3 to +1.1 (n=38) |
+| voice-es | sx-haiku | 46 | 3.48 | 3.80 | 4.22 | 4.93 | 25/46 scored 4 or 5 | +0.2 to +1.1 (n=46) | -0.0 to +0.8 (tie) (n=46) | +0.3 to +1.1 (n=46) |
+| voice-es | sx-luna | 46 | 3.22 | 3.87 | 4.07 | 4.98 | 19/46 scored 4 or 5 | -0.0 to +0.8 (tie) (n=46) | +0.0 to +0.8 (n=46) | +0.2 to +0.9 (n=46) |
+| voice-es | sx-none | 46 | 2.96 | 3.78 | 4.00 | 4.98 | 13/46 scored 4 or 5 | -0.3 to +0.5 (tie) (n=46) | -0.0 to +0.7 (tie) (n=46) | +0.1 to +0.9 (n=46) |
+| voice-es | sx-opus-ref | 46 | 3.70 | 3.98 | 4.30 | 4.91 | 27/46 scored 4 or 5 | +0.4 to +1.3 (n=46) | +0.2 to +0.9 (n=46) | +0.4 to +1.2 (n=46) |
+| p0 | sm-none | 50 | 3.06 | 3.50 | 3.88 | 5.00 | 17/50 scored 4 or 5 | baseline | baseline | baseline |
+| p0 | aa-gemini-fl | 50 | 3.76 | 3.86 | 4.48 | 5.00 | 32/50 scored 4 or 5 | +0.4 to +1.0 (n=50) | +0.0 to +0.7 (n=50) | +0.3 to +0.9 (n=50) |
+| p0 | aa-haiku | 50 | 3.52 | 3.74 | 4.26 | 4.88 | 27/50 scored 4 or 5 | +0.0 to +0.9 (n=50) | -0.2 to +0.7 (tie) (n=50) | +0.1 to +0.7 (n=50) |
+| p0 | aa-luna | 50 | 3.78 | 3.94 | 4.50 | 5.00 | 31/50 scored 4 or 5 | +0.4 to +1.0 (n=50) | +0.1 to +0.8 (n=50) | +0.3 to +0.9 (n=50) |
+| p0 | aa-none | 50 | 3.62 | 3.92 | 4.28 | 5.00 | 27/50 scored 4 or 5 | +0.2 to +0.9 (n=50) | +0.1 to +0.8 (n=50) | +0.1 to +0.7 (n=50) |
+| p0 | aa-opus-ref | 50 | 3.88 | 3.98 | 4.56 | 5.00 | 35/50 scored 4 or 5 | +0.5 to +1.2 (n=50) | +0.1 to +0.8 (n=50) | +0.4 to +1.0 (n=50) |
+| p0 | sm-120b | 41 | 3.44 | 3.73 | 4.24 | 5.00 | 21/41 scored 4 or 5 | +0.1 to +0.6 (n=41) | -0.0 to +0.3 (tie) (n=41) | +0.0 to +0.6 (n=41) |
+| p0 | sm-gemini-fl | 50 | 3.48 | 3.72 | 4.18 | 4.92 | 27/50 scored 4 or 5 | +0.2 to +0.6 (n=50) | +0.1 to +0.4 (n=50) | +0.1 to +0.5 (n=50) |
+| p0 | sm-haiku | 50 | 3.46 | 3.68 | 4.28 | 5.00 | 25/50 scored 4 or 5 | +0.2 to +0.6 (n=50) | +0.0 to +0.3 (n=50) | +0.2 to +0.7 (n=50) |
+| p0 | sm-luna | 50 | 3.52 | 3.72 | 4.50 | 5.00 | 26/50 scored 4 or 5 | +0.2 to +0.7 (n=50) | +0.1 to +0.4 (n=50) | +0.4 to +0.9 (n=50) |
+| p0 | sm-opus-ref | 50 | 3.70 | 3.80 | 4.50 | 5.00 | 30/50 scored 4 or 5 | +0.4 to +0.9 (n=50) | +0.1 to +0.5 (n=50) | +0.4 to +0.9 (n=50) |
+| p0 | sm-qwen | 41 | 3.56 | 3.73 | 4.44 | 5.00 | 20/41 scored 4 or 5 | +0.3 to +0.7 (n=41) | +0.0 to +0.3 (tie) (n=41) | +0.3 to +0.8 (n=41) |
+| p0 | sx-gemini-fl | 50 | 3.60 | 3.98 | 4.44 | 4.92 | 27/50 scored 4 or 5 | +0.1 to +0.9 (n=50) | +0.1 to +0.9 (n=50) | +0.2 to +0.9 (n=50) |
+| p0 | sx-haiku | 50 | 3.70 | 3.92 | 4.48 | 5.00 | 31/50 scored 4 or 5 | +0.2 to +1.1 (n=50) | +0.0 to +0.8 (tie) (n=50) | +0.2 to +1.0 (n=50) |
+| p0 | sx-luna | 50 | 3.60 | 3.98 | 4.38 | 5.00 | 28/50 scored 4 or 5 | +0.1 to +1.0 (n=50) | +0.1 to +0.9 (n=50) | +0.1 to +0.9 (n=50) |
+| p0 | sx-none | 50 | 3.14 | 3.88 | 4.30 | 5.00 | 18/50 scored 4 or 5 | -0.3 to +0.5 (tie) (n=50) | +0.0 to +0.8 (tie) (n=50) | +0.1 to +0.8 (n=50) |
+| p0 | sx-opus-ref | 50 | 3.88 | 4.10 | 4.58 | 5.00 | 32/50 scored 4 or 5 | +0.4 to +1.2 (n=50) | +0.2 to +1.0 (n=50) | +0.3 to +1.0 (n=50) |
+| gt | sm-none | 37 | 2.54 | 3.24 | 3.38 | 4.97 | 5/37 scored 4 or 5 | baseline | baseline | baseline |
+| gt | aa-gemini-fl | 29 | 3.48 | 3.72 | 3.90 | 4.86 | 16/29 scored 4 or 5 | +0.7 to +1.4 (n=29) | +0.2 to +1.1 (n=29) | -0.1 to +0.9 (tie) (n=29) |
+| gt | aa-haiku | 37 | 3.57 | 3.76 | 4.08 | 4.97 | 20/37 scored 4 or 5 | +0.7 to +1.4 (n=37) | +0.1 to +0.9 (n=37) | +0.3 to +1.2 (n=37) |
+| gt | aa-luna | 37 | 3.38 | 3.84 | 3.68 | 4.97 | 18/37 scored 4 or 5 | +0.5 to +1.2 (n=37) | +0.2 to +0.9 (n=37) | -0.1 to +0.8 (tie) (n=37) |
+| gt | aa-none | 37 | 3.30 | 3.84 | 3.54 | 4.97 | 15/37 scored 4 or 5 | +0.4 to +1.1 (n=37) | +0.2 to +0.9 (n=37) | -0.3 to +0.6 (tie) (n=37) |
+| gt | aa-opus-ref | 37 | 3.70 | 3.81 | 4.22 | 4.92 | 22/37 scored 4 or 5 | +0.8 to +1.5 (n=37) | +0.2 to +0.9 (n=37) | +0.5 to +1.2 (n=37) |
+| gt | sm-120b | 16 | 2.75 | 2.94 | 4.06 | 5.00 | 4/16 scored 4 or 5 | +0.1 to +0.4 (n=16) | -0.3 to +0.0 (tie) (n=16) | +0.1 to +1.0 (n=16) |
+| gt | sm-gemini-fl | 29 | 3.00 | 3.17 | 4.17 | 4.76 | 10/29 scored 4 or 5 | +0.2 to +1.0 (n=29) | -0.2 to +0.3 (tie) (n=29) | +0.2 to +1.1 (n=29) |
+| gt | sm-haiku | 37 | 2.84 | 3.03 | 4.11 | 4.92 | 14/37 scored 4 or 5 | +0.0 to +0.6 (tie) (n=37) | -0.5 to +0.1 (tie) (n=37) | +0.4 to +1.1 (n=37) |
+| gt | sm-luna | 37 | 2.84 | 3.30 | 3.81 | 4.97 | 9/37 scored 4 or 5 | +0.1 to +0.5 (n=37) | -0.1 to +0.2 (tie) (n=37) | +0.1 to +0.8 (n=37) |
+| gt | sm-opus-ref | 37 | 3.43 | 3.57 | 4.30 | 4.95 | 21/37 scored 4 or 5 | +0.6 to +1.2 (n=37) | +0.1 to +0.5 (n=37) | +0.5 to +1.3 (n=37) |
+| gt | sm-qwen | 16 | 3.00 | 3.00 | 4.44 | 5.00 | 6/16 scored 4 or 5 | +0.1 to +1.0 (n=16) | -0.2 to +0.1 (tie) (n=16) | +0.2 to +1.6 (n=16) |
+| gt | sx-gemini-fl | 29 | 3.17 | 3.66 | 4.21 | 4.90 | 12/29 scored 4 or 5 | +0.3 to +1.2 (n=29) | +0.1 to +1.0 (n=29) | +0.2 to +1.2 (n=29) |
+| gt | sx-haiku | 37 | 3.27 | 3.49 | 4.14 | 4.86 | 18/37 scored 4 or 5 | +0.2 to +1.2 (n=37) | -0.2 to +0.7 (tie) (n=37) | +0.3 to +1.2 (n=37) |
+| gt | sx-luna | 37 | 2.78 | 3.59 | 3.81 | 4.97 | 9/37 scored 4 or 5 | -0.2 to +0.7 (tie) (n=37) | -0.1 to +0.8 (tie) (n=37) | +0.0 to +0.9 (tie) (n=37) |
+| gt | sx-none | 37 | 2.62 | 3.59 | 3.78 | 4.97 | 6/37 scored 4 or 5 | -0.4 to +0.5 (tie) (n=37) | -0.1 to +0.8 (tie) (n=37) | -0.0 to +0.8 (tie) (n=37) |
+| gt | sx-opus-ref | 37 | 3.46 | 3.65 | 4.22 | 4.84 | 20/37 scored 4 or 5 | +0.5 to +1.4 (n=37) | -0.0 to +0.8 (tie) (n=37) | +0.4 to +1.3 (n=37) |
+| es30 | sm-none | 30 | 2.67 | 3.63 | 3.43 | 4.23 | 9/30 scored 4 or 5 | baseline | baseline | baseline |
+| es30 | aa-haiku | 26 | 3.92 | 4.27 | 4.12 | 4.19 | 18/26 scored 4 or 5 | +0.7 to +1.9 (n=26) | +0.0 to +1.3 (tie) (n=26) | +0.3 to +1.3 (n=26) |
+| es30 | aa-luna | 26 | 3.92 | 4.31 | 4.23 | 4.19 | 18/26 scored 4 or 5 | +0.7 to +1.9 (n=26) | +0.1 to +1.3 (n=26) | +0.3 to +1.5 (n=26) |
+| es30 | aa-none | 26 | 3.54 | 4.23 | 3.65 | 4.12 | 14/26 scored 4 or 5 | +0.3 to +1.5 (n=26) | +0.0 to +1.3 (tie) (n=26) | -0.2 to +0.8 (tie) (n=26) |
+| es30 | aa-opus-ref | 26 | 4.35 | 4.62 | 4.73 | 4.23 | 22/26 scored 4 or 5 | +1.2 to +2.2 (n=26) | +0.5 to +1.6 (n=26) | +0.9 to +2.0 (n=26) |
+| es30 | sm-haiku | 30 | 3.33 | 3.80 | 4.03 | 4.33 | 13/30 scored 4 or 5 | +0.4 to +1.0 (n=30) | +0.0 to +0.4 (tie) (n=30) | +0.3 to +1.0 (n=30) |
+| es30 | sm-luna | 30 | 3.17 | 3.80 | 3.90 | 4.23 | 12/30 scored 4 or 5 | +0.2 to +0.8 (n=30) | -0.0 to +0.4 (tie) (n=30) | +0.2 to +0.8 (n=30) |
+| es30 | sm-opus-ref | 30 | 4.03 | 4.40 | 4.57 | 4.33 | 22/30 scored 4 or 5 | +1.0 to +1.8 (n=30) | +0.5 to +1.1 (n=30) | +0.7 to +1.6 (n=30) |
+| es30 | sx-haiku | 30 | 3.63 | 4.27 | 4.33 | 4.23 | 17/30 scored 4 or 5 | +0.5 to +1.4 (n=30) | +0.1 to +1.1 (n=30) | +0.4 to +1.4 (n=30) |
+| es30 | sx-luna | 30 | 3.70 | 4.43 | 4.10 | 4.23 | 17/30 scored 4 or 5 | +0.6 to +1.5 (n=30) | +0.3 to +1.3 (n=30) | +0.1 to +1.2 (n=30) |
+| es30 | sx-none | 30 | 3.40 | 4.30 | 3.90 | 4.23 | 13/30 scored 4 or 5 | +0.3 to +1.2 (n=30) | +0.1 to +1.2 (n=30) | -0.1 to +1.0 (tie) (n=30) |
+| es30 | sx-opus-ref | 30 | 3.83 | 4.33 | 4.67 | 4.27 | 18/30 scored 4 or 5 | +0.7 to +1.7 (n=30) | +0.2 to +1.2 (n=30) | +0.7 to +1.8 (n=30) |
+
+### Judge, paired block of 35 live transcripts (baseline: what the app pasted with gpt-oss-20b)
+
+| Group | Run | n | Overall | Faithful | Sentences | Paragraphs | Counts | Overall: vs app-20b, 95% interval | Faithful: vs app-20b, 95% interval | Sentences: vs app-20b, 95% interval |
+|---|---|---|---|---|---|---|---|---|---|---|
+| voice-es | app-20b | 21 | 2.76 | 3.14 | 3.57 | 5.00 | 1/21 scored 4 or 5 | baseline | baseline | baseline |
+| voice-es | gemini-fl | 13 (small) | 3.23 | 3.23 | 4.23 | 4.92 | 5/13 scored 4 or 5 | +0.2 to +0.8 (n=13) | +0.1 to +0.5 (n=13) | +0.0 to +0.7 (tie) (n=13) |
+| voice-es | haiku | 21 | 2.90 | 3.10 | 4.10 | 5.00 | 5/21 scored 4 or 5 | -0.1 to +0.4 (tie) (n=21) | -0.3 to +0.3 (tie) (n=21) | +0.1 to +1.0 (n=21) |
+| voice-es | haiku-run2 | 13 (small) | 2.92 | 3.00 | 4.08 | 5.00 | 4/13 scored 4 or 5 | -0.2 to +0.7 (tie) (n=13) | -0.3 to +0.5 (tie) (n=13) | -0.4 to +0.7 (tie) (n=13) |
+| voice-es | luna | 21 | 2.71 | 3.24 | 3.67 | 5.00 | 3/21 scored 4 or 5 | -0.3 to +0.2 (tie) (n=21) | -0.1 to +0.3 (tie) (n=21) | -0.1 to +0.4 (tie) (n=21) |
+| voice-es | luna-run2 | 13 (small) | 3.08 | 3.38 | 4.15 | 5.00 | 3/13 scored 4 or 5 | -0.1 to +0.9 (tie) (n=13) | +0.2 to +0.8 (n=13) | +0.0 to +0.5 (tie) (n=13) |
+| voice-es | none | 21 | 2.48 | 3.19 | 3.48 | 5.00 | 1/21 scored 4 or 5 | -0.5 to -0.0 (n=21) | -0.1 to +0.3 (tie) (n=21) | -0.2 to +0.0 (tie) (n=21) |
+| voice-es | opus-ref | 21 | 3.76 | 3.71 | 4.57 | 4.90 | 13/21 scored 4 or 5 | +0.7 to +1.4 (n=21) | +0.1 to +1.0 (n=21) | +0.6 to +1.5 (n=21) |
+| gt | app-20b | 35 | 2.63 | 3.00 | 3.63 | 5.00 | 3/35 scored 4 or 5 | baseline | baseline | baseline |
+| gt | gemini-fl | 27 | 2.93 | 3.04 | 4.22 | 4.81 | 9/27 scored 4 or 5 | +0.2 to +0.6 (n=27) | +0.0 to +0.3 (n=27) | +0.1 to +0.7 (n=27) |
+| gt | haiku | 35 | 2.77 | 2.89 | 4.06 | 4.89 | 9/35 scored 4 or 5 | -0.2 to +0.5 (tie) (n=35) | -0.4 to +0.1 (tie) (n=35) | +0.0 to +0.9 (tie) (n=35) |
+| gt | haiku-run2 | 27 | 2.74 | 2.70 | 4.00 | 4.85 | 8/27 scored 4 or 5 | -0.2 to +0.6 (tie) (n=27) | -0.4 to +0.1 (tie) (n=27) | -0.3 to +0.7 (tie) (n=27) |
+| gt | luna | 35 | 2.66 | 3.06 | 3.77 | 5.00 | 7/35 scored 4 or 5 | -0.2 to +0.3 (tie) (n=35) | -0.1 to +0.2 (tie) (n=35) | -0.2 to +0.5 (tie) (n=35) |
+| gt | luna-run2 | 27 | 2.81 | 3.07 | 3.93 | 5.00 | 6/27 scored 4 or 5 | -0.1 to +0.6 (tie) (n=27) | +0.0 to +0.4 (n=27) | -0.3 to +0.6 (tie) (n=27) |
+| gt | none | 35 | 2.37 | 3.03 | 3.46 | 5.00 | 2/35 scored 4 or 5 | -0.5 to -0.1 (n=35) | -0.1 to +0.2 (tie) (n=35) | -0.4 to -0.0 (n=35) |
+| gt | opus-ref | 35 | 3.49 | 3.46 | 4.51 | 4.91 | 18/35 scored 4 or 5 | +0.6 to +1.2 (n=35) | +0.1 to +0.8 (n=35) | +0.5 to +1.3 (n=35) |
+
+### Cleanup edits against gold, baseline sm-none
+
+| Group | Run | n | Edits/100 | Zero-edit | Answered or ran on | Counts | Edits/100: vs sm-none, 95% interval | Zero-edit: vs sm-none, 95% interval |
+|---|---|---|---|---|---|---|---|---|
+| voice | sm-none | 87 | 10.23 | 4.6% | 1 | 4/87 | baseline | baseline |
+| voice | aa-gemini-fl | 79 | 10.00 | 12.7% | 1 | 10/79 | -2.6 to +1.2 (tie) (n=79) | +1.3 to +15.2 (n=79) |
+| voice | aa-haiku | 87 | 15.77 | 10.3% | 3 | 9/87 | -0.9 to +14.5 (tie) (n=87) | +0.0 to +12.6 (tie) (n=87) |
+| voice | aa-luna | 87 | 8.95 | 11.5% | 1 | 10/87 | -3.0 to +0.4 (tie) (n=87) | +0.0 to +13.8 (tie) (n=87) |
+| voice | aa-none | 87 | 8.66 | 11.5% | 1 | 10/87 | -3.3 to +0.0 (tie) (n=87) | +0.0 to +13.8 (tie) (n=87) |
+| voice | aa-opus-ref | 87 | 8.52 | 14.9% | 1 | 13/87 | -3.5 to +0.1 (tie) (n=87) | +3.4 to +18.4 (n=87) |
+| voice | sm-120b | 57 | 11.40 | 5.3% | 1 | 3/57 | -1.3 to +3.7 (tie) (n=57) | +0.0 to +0.0 (tie) (n=57) |
+| voice | sm-gemini-fl | 79 | 11.01 | 5.1% | 0 | 4/79 | -0.6 to +1.4 (tie) (n=79) | +0.0 to +0.0 (tie) (n=79) |
+| voice | sm-gemini-fl-run2 | 79 | 11.49 | 5.1% | 0 | 4/79 | -0.2 to +2.0 (tie) (n=79) | +0.0 to +0.0 (tie) (n=79) |
+| voice | sm-haiku | 87 | 17.43 | 4.6% | 3 | 4/87 | +1.1 to +15.8 (n=87) | -3.4 to +3.4 (tie) (n=87) |
+| voice | sm-haiku-run2 | 79 | 14.40 | 5.1% | 2 | 4/79 | +0.1 to +9.9 (n=79) | -3.8 to +3.8 (tie) (n=79) |
+| voice | sm-luna | 87 | 10.22 | 4.6% | 1 | 4/87 | -0.6 to +0.6 (tie) (n=87) | -3.4 to +3.4 (tie) (n=87) |
+| voice | sm-luna-run2 | 79 | 10.52 | 7.6% | 1 | 6/79 | -0.8 to +0.6 (tie) (n=79) | -2.5 to +7.6 (tie) (n=79) |
+| voice | sm-opus-ref | 87 | 9.48 | 6.9% | 1 | 6/87 | -1.5 to +0.0 (tie) (n=87) | +0.0 to +5.7 (tie) (n=87) |
+| voice | sm-qwen | 57 | 11.57 | 7.0% | 1 | 4/57 | -0.6 to +2.4 (tie) (n=57) | +0.0 to +5.3 (tie) (n=57) |
+| voice | sx-gemini-fl | 79 | 10.27 | 10.1% | 0 | 8/79 | -2.8 to +1.9 (tie) (n=79) | -2.5 to +12.7 (tie) (n=79) |
+| voice | sx-haiku | 87 | 18.88 | 9.2% | 3 | 8/87 | -1.0 to +23.8 (tie) (n=87) | -2.3 to +11.5 (tie) (n=87) |
+| voice | sx-luna | 87 | 10.85 | 8.0% | 1 | 7/87 | -1.8 to +2.9 (tie) (n=87) | -3.4 to +10.3 (tie) (n=87) |
+| voice | sx-none | 87 | 12.24 | 6.9% | 1 | 6/87 | -0.3 to +4.2 (tie) (n=87) | -4.6 to +9.2 (tie) (n=87) |
+| voice | sx-opus-ref | 87 | 9.04 | 10.3% | 0 | 9/87 | -3.5 to +1.0 (tie) (n=87) | -1.1 to +13.8 (tie) (n=87) |
+
+### Estimated time per clip (speech + cleanup measured apart)
+
+| Pipeline | Group | n | Speech p50 / p90 | Cleanup p50 / p90 | Total p50 / p90 | Over 800 ms | Cleanup fallbacks |
+|---|---|---|---|---|---|---|---|
+| sm-none | voice | 87 | 145 / 220 | none | 145 / 220 | 0/87 | 0/0 |
+| sm-none | es30 | 30 | 142 / 231 | none | 142 / 231 | 0/30 | 0/0 |
+| sm-none | all | 145 | 142 / 226 | none | 142 / 226 | 0/145 | 0/0 |
+| aa-none | voice | 87 | 206 / 329 | none | 206 / 329 | 0/87 | 0/0 |
+| aa-none | es30 | 26 | 191 / 258 | none | 191 / 258 | 0/26 | 0/0 |
+| aa-none | all | 141 | 204 / 309 | none | 204 / 309 | 0/141 | 0/0 |
+| sx-none | voice | 87 | 270 / 325 | none | 270 / 325 | 0/87 | 0/0 |
+| sx-none | es30 | 30 | 249 / 314 | none | 249 / 314 | 0/30 | 0/0 |
+| sx-none | all | 145 | 268 / 330 | none | 268 / 330 | 0/145 | 0/0 |
+| smE-none | voice | 87 | 197 / 260 | none | 197 / 260 | 0/87 | 0/0 |
+| smE-none | es30 | 30 | 187 / 316 | none | 187 / 316 | 0/30 | 0/0 |
+| smE-none | all | 145 | 197 / 280 | none | 197 / 280 | 0/145 | 0/0 |
+| sm-20b | voice | 57 | 140 / 213 | 323 / 596 | 470 / 771 | 6/57 | 0/57 |
+| sm-20b | all | 71 | 140 / 208 | 320 / 550 | 468 / 761 | 6/71 | 0/71 |
+| sm-120b | voice | 57 | 140 / 213 | 430 / 892 | 574 / 1018 | 13/57 | 3/57 |
+| sm-120b | all | 71 | 140 / 208 | 403 / 1141 | 558 / 1270 | 15/71 | 5/71 |
+| sm-qwen | voice | 57 | 140 / 213 | 246 / 481 | 429 / 656 | 4/57 | 0/57 |
+| sm-qwen | all | 71 | 140 / 208 | 267 / 484 | 436 / 656 | 4/71 | 1/71 |
+| sm-luna | voice | 87 | 145 / 220 | 752 / 1504 | 920 / 1667 | 54/87 | 20/87 |
+| sm-luna | es30 | 30 | 142 / 231 | 653 / 1502 | 786 / 1676 | 15/30 | 7/30 |
+| sm-luna | all | 145 | 142 / 226 | 698 / 1504 | 843 / 1670 | 83/145 | 34/145 |
+| aa-luna | voice | 87 | 206 / 329 | 1228 / 1502 | 1473 / 1739 | 76/87 | 20/87 |
+| aa-luna | es30 | 26 | 191 / 258 | 550 / 1491 | 770 / 1657 | 12/26 | 3/26 |
+| aa-luna | all | 141 | 204 / 309 | 907 / 1502 | 1134 / 1716 | 108/141 | 29/141 |
+| sx-luna | voice | 87 | 270 / 325 | 1393 / 1503 | 1621 / 1816 | 81/87 | 39/87 |
+| sx-luna | es30 | 30 | 249 / 314 | 1024 / 1501 | 1338 / 1757 | 27/30 | 7/30 |
+| sx-luna | all | 145 | 268 / 330 | 1273 / 1503 | 1550 / 1813 | 130/145 | 55/145 |
+| sm-haiku | voice | 87 | 145 / 220 | 754 / 1201 | 912 / 1348 | 61/87 | 4/87 |
+| sm-haiku | es30 | 30 | 142 / 231 | 664 / 951 | 860 / 1135 | 19/30 | 0/30 |
+| sm-haiku | all | 145 | 142 / 226 | 718 / 1165 | 893 / 1330 | 95/145 | 6/145 |
+| aa-haiku | voice | 87 | 206 / 329 | 709 / 1172 | 928 / 1422 | 63/87 | 2/87 |
+| aa-haiku | es30 | 26 | 191 / 258 | 701 / 829 | 890 / 1020 | 19/26 | 0/26 |
+| aa-haiku | all | 141 | 204 / 309 | 701 / 1053 | 907 / 1313 | 100/141 | 3/141 |
+| sx-haiku | voice | 87 | 270 / 325 | 759 / 1192 | 1013 / 1468 | 80/87 | 2/87 |
+| sx-haiku | es30 | 30 | 249 / 314 | 702 / 866 | 949 / 1139 | 27/30 | 0/30 |
+| sx-haiku | all | 145 | 268 / 330 | 710 / 1090 | 998 / 1349 | 130/145 | 3/145 |
+| sm-gemini-fl | voice | 79 | 145 / 226 | 660 / 1451 | 803 / 1581 | 41/79 | 8/79 |
+| sm-gemini-fl | es30 | 29 | 143 / 231 | 1276 / 1503 | 1417 / 1679 | 24/29 | 12/29 |
+| sm-gemini-fl | all | 136 | 142 / 230 | 685 / 1501 | 862 / 1635 | 78/136 | 21/136 |
+| aa-gemini-fl | voice | 79 | 206 / 321 | 712 / 1503 | 968 / 1736 | 50/79 | 24/79 |
+| aa-gemini-fl | es30 | 1 | 181 / 181 | 1502 / 1502 | 1683 / 1683 | 1/1 | 1/1 |
+| aa-gemini-fl | all | 108 | 205 / 309 | 711 / 1503 | 956 / 1730 | 65/108 | 30/108 |
+| sx-gemini-fl | voice | 79 | 270 / 325 | 819 / 1502 | 1124 / 1797 | 67/79 | 23/79 |
+| sx-gemini-fl | all | 107 | 270 / 330 | 873 / 1502 | 1155 / 1797 | 89/107 | 37/107 |
+| sm-opus-ref | voice | 87 | 145 / 220 | 2400 / 4576 | 2586 / 4715 | 87/87 | 0/87 |
+| sm-opus-ref | es30 | 30 | 142 / 231 | 1881 / 3681 | 2042 / 3793 | 30/30 | 0/30 |
+| sm-opus-ref | all | 145 | 142 / 226 | 2172 / 4189 | 2341 / 4360 | 145/145 | 0/145 |
+| aa-opus-ref | voice | 87 | 206 / 329 | 2177 / 3884 | 2393 / 4076 | 87/87 | 0/87 |
+| aa-opus-ref | es30 | 26 | 191 / 258 | 1963 / 3085 | 2217 / 3323 | 26/26 | 0/26 |
+| aa-opus-ref | all | 141 | 204 / 309 | 2053 / 3731 | 2251 / 3968 | 140/141 | 0/141 |
+| sx-opus-ref | voice | 87 | 270 / 325 | 2171 / 4249 | 2480 / 4572 | 87/87 | 0/87 |
+| sx-opus-ref | es30 | 30 | 249 / 314 | 1837 / 3502 | 2170 / 3724 | 30/30 | 0/30 |
+| sx-opus-ref | all | 145 | 268 / 330 | 2091 / 4071 | 2337 / 4304 | 145/145 | 0/145 |
+
+AssemblyAI speech with the Groq cleanup times of the same clips (cleanups ran on Speechmatics text):
+
+| Pipeline | Group | n | Speech p50 / p90 | Cleanup p50 / p90 | Total p50 / p90 | Over 800 ms | Cleanup fallbacks |
+|---|---|---|---|---|---|---|---|
+| aa-20b | voice | 57 | 204 / 287 | 323 / 596 | 535 / 791 | 6/57 | 0/57 |
+| aa-20b | all | 71 | 202 / 287 | 320 / 550 | 523 / 777 | 6/71 | 0/71 |
+| aa-qwen | voice | 57 | 204 / 287 | 246 / 481 | 495 / 697 | 4/57 | 0/57 |
+| aa-qwen | all | 71 | 202 / 287 | 267 / 484 | 492 / 697 | 5/71 | 1/71 |
+| aa-120b | voice | 57 | 204 / 287 | 430 / 892 | 641 / 1112 | 18/57 | 3/57 |
+| aa-120b | all | 71 | 202 / 287 | 403 / 1141 | 622 / 1300 | 20/71 | 5/71 |
+
+Judge spend for the 8: USD 0.22 (main) and USD 0.10 (paired block).

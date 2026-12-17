@@ -24,27 +24,28 @@ Where a recommendation goes against them, the table says so, and the choice is t
 
 | Decision | What the agreed rules say | Recommendation | The numbers that decide it | Confidence |
 | --- | --- | --- | --- | --- |
-| Speech | **Stay on Speechmatics.** AssemblyAI meets 2 of the 4 rules: names (met) and limits (met on a paid account). It misses on the word error rate (its interval reaches 1.4 points worse; the rule allows 1), and on time (not measured end to end; the rough estimate is about 870 ms at p90 with today's cleanup, over 800). | **The owner's call.** Overrule the rules and move to AssemblyAI (with the word list, a paid account, training switched off) if names matter more to him than up to about 1 point of word errors and about 60 to 95 ms. | On his voice, names right: **48 of 52 against 24 of 52** (+33 to +62 points). Word error rate: a tie, between 3.6 points better and 1.4 points worse. Final text with the same cleanup model: the edit count is a tie, and the blind judge prefers AssemblyAI. | **Rules: stay. Names: clear gain. Everything else: a tie or not measured.** |
-| Cleanup | **Not a tie.** On his 27 real dictations, Gemini Flash-Lite beats today's 20b on quality (+0.2 to +0.6). | **Keep `gpt-oss-20b` on Groq.** Flash-Lite fails the next rules: 4 of 27 deadline misses (20b missed 1 in 469 real uses), p90 of 1451 ms, and the free-tier quota of his Gemini key, whose terms allow training. | Only Groq models keep the total time near 800 ms. Haiku, Luna and Flash-Lite are over it for most dictations. | **Likely.** The test of 20b against Groq's 120b and Qwen on the same 27 dictations waits for the quota reset. On the wider set, Qwen scores highest of the fast models. |
+| Speech | **Stay on Speechmatics.** AssemblyAI meets 3 of the 4 rules: names, time (just: about 791 ms at p90 with today's cleanup, estimated per clip) and limits (on a paid account). It misses on the word error rate: its interval reaches 1.8 points worse, and the rule allows 1. | **The owner's call.** Overrule the rules and move to AssemblyAI (with the word list, a paid account, training switched off) if names matter more to him than up to about 2 points of word errors and about 60 to 110 ms. | On his voice (87 clips), names right: **52 of 57 against 27 of 57** (+31 to +57 points). Word error rate: a tie, between 2.5 points better and 1.8 points worse. Final text with the same cleanup model: the edit count is a tie, and the blind judge prefers AssemblyAI. | **Rules: stay, on word errors alone. Names: clear gain. Everything else: a tie or just inside the budget.** |
+| Cleanup | **Not a tie.** On his real dictations, Gemini Flash-Lite beats today's 20b on quality (+0.2 to +0.6, 27 dictations; its quota refused the 8 newest). | **Keep `gpt-oss-20b` on Groq.** Flash-Lite fails the next rules: 4 of 27 deadline misses (20b missed 1 in 469 real uses), p90 of 1451 ms, and the free-tier quota of his Gemini key, whose terms allow training. | Only Groq models keep the total time under 800 ms: today's Speechmatics + 20b measures 470 / 771 ms (p50 / p90). Haiku, Luna and Flash-Lite are over it for most dictations. | **Likely.** The test of 20b against Groq's 120b and Qwen on the same real dictations waits for the quota reset. On the wider set, Qwen scores highest of the fast models. |
 | Groq plan | Plan threshold: about 90 dictations a day | **Stay on the free plan** while 20b does only cleanup | His busiest day had 86 dictations. 469 real cleanups had no refusal and 1 deadline miss. The cap of 100 a day per model is read from Groq's page, where its plan label is unclear [U]. | **Likely, with a thin margin** (86 against about 90). Revisit if commands or a second feature move to a Groq model. |
 
 In plain words:
 
 - **Speech, AssemblyAI.** Names on his word list come out right about twice as often.
-  - The rules agreed beforehand say not to switch for that alone. Its word error rate could be up
-    to 1.4 points worse, and the time of the full chain was not measured.
+  - The rules agreed beforehand say not to switch for that alone: its word error rate could be up
+    to 1.8 points worse. Its time with today's cleanup is estimated just inside the budget.
   - On machine voices (a stress test, which decides nothing), Spanish commands that start with
     "Hyper" were pasted as text 1 time in 14 against 9 in 17. The 3 clips its free plan refused
     are not counted.
-  - It is about 60 ms slower at the median and 95 ms slower for the slowest one dictation in ten.
+  - It is about 60 ms slower at the median and 110 ms slower for the slowest one dictation in ten.
     It also means building a provider.
   - Its free plan refuses a sixth new session within a minute, so it needs a paid account. By
     default it trains on the audio it receives, so that has to be switched off.
 - **The cheap alternative: Speechmatics Enhanced with the word list.** Today's vendor, so no new
-  provider to build. It got 49 of 52 names on his voice. The catches:
+  provider to build. It got 54 of 57 names on his voice. The catches:
   - The language has to be fixed before he speaks, because Enhanced cannot both detect the
     language and take the list. So the app would need a language choice.
-  - Its word error rate is not better: a tie on his voice, and worse on his real dictations.
+  - Its word error rate is worse: +0.1 to +3.6 points on his voice, and +1.5 to +6.3 on his real
+    dictations.
   - It costs twice what Melia does.
   - It pasted 7 of 25 commands as text.
 - **Cleanup.** Every cleanup model makes the text clearly better than no cleanup.
@@ -56,20 +57,22 @@ In plain words:
 
 Not finished yet, and why:
 
-- **Groq's 120b and Qwen on his 27 real dictations.** The guard refused to run them, because both
+- **Groq's 120b and Qwen on his real dictations (35 with a saved live transcript).** The guard refused to run them, because both
   quotas were still used up from this morning. This block is the only fair test of today's 20b
   against them, so it could change the cleanup choice (to Qwen). It runs after the quotas reset,
   about 14:00 on 18 December.
-- **No measured run of a recommended pipeline end to end.** AssemblyAI + 20b has no measured time
-  and no quality score: its time above is the sum of parts measured apart.
-- **Flash-Lite on the 30 new Spanish clips.** It hit the daily quota of his Gemini key.
+- **No measured run of a recommended pipeline end to end.** AssemblyAI + 20b has no quality score,
+  and its time is AssemblyAI's speech time plus 20b's cleanup time on the same clips, measured
+  apart.
+- **Flash-Lite on the 30 new Spanish clips and his 8 newest dictations.** It hit the daily quota of
+  his Gemini key.
 
 ## The decision rules
 
 Written before the runs, as defaults the owner can overrule (study plan, quoted):
 
 - **Speech.** "Switch from Speechmatics only if all of these hold:
-  1. On his voice (79 clips), names right is better, with a paired 95% bootstrap interval that
+  1. On his voice (79 clips; 87 after his 8 newest corrections), names right is better, with a paired 95% bootstrap interval that
      leaves out 0.
   2. WER is not worse by more than 1 point at the interval's upper end.
   3. The estimated p90 from key release to cleaned text stays at or under 800 ms with the
@@ -87,9 +90,9 @@ How AssemblyAI does against each speech rule:
 
 | Rule | Result |
 | --- | --- |
-| 1. Names right | **Met**: +33 to +62 points |
-| 2. Word error rate | **Not met**: −3.6 to +1.4 on his 79 clips. The upper end is 1.4 points worse; the rule allows 1. On his read clips alone it is better (−5.9 to −0.9), but that subset was not chosen in advance. |
-| 3. Time, p90 ≤ 800 ms with the chosen cleanup | **Not measured, and fails on the rough estimate**: with today's 20b, about 870 ms (Speechmatics' 226 ms p90 plus 20b's 550 ms plus AssemblyAI's extra 95 ms; adding percentiles only gives a rough figure). With Qwen it would be about 750 ms, but Qwen is not in his app. |
+| 1. Names right | **Met**: +31 to +57 points (87 clips) |
+| 2. Word error rate | **Not met**: −2.5 to +1.8 on his 87 clips. The upper end is 1.8 points worse; the rule allows 1. On his read clips alone it is better (−5.9 to −0.9), but that subset was not chosen in advance. On his Spanish clips it is a tie (−1.6 to +3.9). |
+| 3. Time, p90 ≤ 800 ms with the chosen cleanup | **Met, just, on an estimate**: with today's 20b, 535 / 791 ms. This is AssemblyAI's speech time plus 20b's cleanup time on the same 57 clips, measured apart and added clip by clip, never run together. With Qwen it would be 495 / 697 ms, but Qwen is not in his app. |
 | 4. Limits | **Met on a paid account** (100 to 200 new sessions a minute [V]). **Not met on the free one** (5 a minute, run B). |
 
 ## What was measured
@@ -97,16 +100,16 @@ How AssemblyAI does against each speech rule:
 | Set | Clips | Voice | Reference ("gold") text | Use |
 | --- | --- | --- | --- | --- |
 | p0 | 50 (25 es, 25 en) | his, reading set sentences | the sentences | **His voice, no bias**: the main test for speech |
-| gt | 29 (13 es, 16 en) | his, real dictations from History | his own corrections | **His real use**, but biased toward today's pipeline (below) |
+| gt | 37 (21 es, 16 en; 8 added on 17 December evening, 7 Spanish and 1 unmarked that reads as Spanish) | his, real dictations from History | his own corrections | **His real use**, but biased toward today's pipeline (below) |
 | es30 (new today) | 30 es | 8 macOS Spanish voices | invented texts | Spanish stress test: 10 "Hyper" commands, comma pauses, paragraph breaks |
 | gen | 20 (10 es, 10 en) | macOS voices | invented "Hyper" commands | Commands stress test |
 | long | 8 (4 es, 4 en) | macOS voices | invented 25–31 s dictations | Paragraph breaks |
 
-- 137 clips in total, about 26 minutes. "His voice" means p0 and gt: 79 clips, 38 of them Spanish.
+- 145 clips in total, about 30 minutes. "His voice" means p0 and gt: 87 clips, 46 of them Spanish.
 - Every decision quotes his voice. The machine-voice sets (58 clips, every name on the word list)
   are stress tests only, and never decide anything.
-- **Paired block:** for 27 of the gt dictations, History kept the raw transcript that his app
-  produced. Every cleanup model ran on exactly those 27 transcripts, so today's `gpt-oss-20b`
+- **Paired block:** for 35 of the gt dictations, History kept the raw transcript that his app
+  produced. Every cleanup model ran on exactly those 35 transcripts (Flash-Lite on 27), so today's `gpt-oss-20b`
   (what his app pasted) can be compared fairly without calling it again.
 
 **Bias, stated plainly.** He made the gt gold by editing what Speechmatics + 20b had pasted
@@ -134,20 +137,20 @@ gt, the edit count favours 20b and Speechmatics; there, the blind judge is the m
 
 ## Table 1: speech alone
 
-Every clip of his voice (p0 + gt, 79 clips: 38 es, 41 en) [M]. Each interval is the difference
+Every clip of his voice (p0 + gt, 87 clips: 46 es, 41 en) [M]. Each interval is the difference
 from Speechmatics on the same clips.
 
 | Provider | WER | WER vs today | Names right | Names vs today | Wrong names | Speech p50 / p90 ms | $/hour [V] | His month: typical / heavy [V×M] | Plan limit seen |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Speechmatics `melia-1`, today** (no list possible) | 11.3% | – | 24/52 | – | 1 | 145 / 226 | 0.40 | 2.72 / 7.74 | none |
-| Speechmatics Enhanced, word list, language given | 12.6% | −0.8 to +3.1 (tie) | **49/52** | +35 to +63 | 1 | 197 / 274 | 0.80 | 5.44 / 15.48 | none |
-| **AssemblyAI STT-3.7, word list** | **10.2%** | −3.6 to +1.4 (tie) | **48/52** | **+33 to +62** | **0** | 206 / 321 | 0.30, billed while the socket is open | 2.04 / 5.81 | **free plan: 5 new sessions a minute** |
-| Soniox `stt-rt-v6`, word list, es+en strict | 10.5% | −3.1 to +1.2 (tie) | 43/52 | +22 to +53 | 2 | 270 / 325 | 0.12 | 0.82 / 2.33 | none |
-| Soniox, no list | 11.4% | −2.2 to +2.1 (tie) | 28/52 | tie | 3 | – | 0.12 | 0.82 / 2.33 | none |
-| Google `gemini-transcribe-live-1`, list | 10.9% (76 clips) | −2.2 to +1.8 (tie) | 43/52 | +22 to +52 | 1 | 456 / 609 (all clips) | about 0.38 | 2.58 / 7.36 | refused 3 clips for "high demand" |
-| OpenAI `gpt-transcribe` (upload, not streamed) | 7.9% | **−5.6 to −1.7** | 35/52 | +5 to +36 | 1 | 644 / 1304 (upload: not comparable) | 0.27 | 1.84 / 5.23 | none |
-| Deepgram Nova-3 `multi`, list | 21.7% | +8.2 to +12.5 (worse) | 23/52 | tie | 0 | 140 / 227 (all clips) | 0.35 + 0.08 for the list | 2.90 / 8.26 | none |
-| Deepgram, no list | 21.9% | worse | 14/52 | worse | 0 | 135 / 203 (all clips) | 0.35 | 2.37 / 6.73 | none |
+| **Speechmatics `melia-1`, today** (no list possible) | 10.8% | – | 27/57 | – | 2 | 145 / 220 | 0.40 | 2.72 / 7.74 | none |
+| Speechmatics Enhanced, word list, language given | 12.7% | +0.1 to +3.6 (worse) | **54/57** | +35 to +61 | 2 | 197 / 260 | 0.80 | 5.44 / 15.48 | none |
+| **AssemblyAI STT-3.7, word list** | **10.4%** | −2.5 to +1.8 (tie) | **52/57** | **+31 to +57** | **1** | 206 / 329 | 0.30, billed while the socket is open | 2.04 / 5.81 | **free plan: 5 new sessions a minute** |
+| Soniox `stt-rt-v6`, word list, es+en strict | 10.9% | −1.8 to +2.0 (tie) | 47/57 | +21 to +50 | 3 | 270 / 325 | 0.12 | 0.82 / 2.33 | none |
+| Soniox, no list | 11.7% | −1.0 to +2.7 (tie) | 29/57 | tie | 4 | – | 0.12 | 0.82 / 2.33 | none |
+| Google `gemini-transcribe-live-1`, list | 11.7% (84 clips) | −0.6 to +3.1 (tie) | 47/57 | +21 to +50 | 2 | 456 / 609 (all clips) | about 0.38 | 2.58 / 7.36 | refused 3 clips for "high demand" |
+| OpenAI `gpt-transcribe` (upload, not streamed) | 8.7% | **−4.0 to −0.4** | 36/57 | tie | 1 | 644 / 1304 (upload: not comparable) | 0.27 | 1.84 / 5.23 | none |
+| Deepgram Nova-3 `multi`, list | 22.0% | +9.2 to +13.2 (worse) | 24/57 | tie | 1 | 140 / 227 (all clips) | 0.35 + 0.08 for the list | 2.90 / 8.26 | none |
+| Deepgram, no list | 22.1% | +9.4 to +13.3 (worse) | 15/57 | worse | 1 | 135 / 203 (all clips) | 0.35 | 2.37 / 6.73 | none |
 
 "His month" is in USD. Typical is 30 dictations a day at 27 s average, about 6.8 hours a month
 (from History, counts only). Heavy is 86 a day, his busiest day so far, about 19.4 hours. The cost
@@ -157,14 +160,14 @@ option is under USD 8 a month in a typical month.
 
 **The same, by subset** (WER, then names right):
 
-| Provider | His read clips (p0, 50, no bias) | His real dictations (gt, 29, leans to today) | Spanish machine voices (es30, 30) | Command scripts (gen, 20) |
+| Provider | His read clips (p0, 50, no bias) | His real dictations (gt, 37, leans to today) | Spanish machine voices (es30, 30) | Command scripts (gen, 20) |
 | --- | --- | --- | --- | --- |
-| Speechmatics today | 12.3%, 15/30 | 10.6%, 9/22 | 8.5%, 31/49 | 18.0%, 22/34 |
-| Speechmatics Enhanced + list | 10.8%, 30/30 | 14.0% (worse: +0.5 to +6.3), 19/22 | 4.0%, 39/49 | 10.4%, 27/34 |
-| AssemblyAI | **9.0% (better: −5.9 to −0.9)**, 28/30 | 11.1% (tie), 20/22 | 3.9% (26 done: 4 refused), 43/43 | 2.7%, 33/34 |
-| Soniox + list | 10.8% (tie), 23/30 | 10.2% (tie), 20/22 | 4.5% (better), 42/49 | 7.1%, 32/34 |
-| Gemini | 11.8% (tie), 24/30 | 9.9% (tie), 19/22 | not run | 4.9%, 29/34 |
-| OpenAI upload | 7.2% (better), 18/30 | 8.5% (tie), 17/22 | not run | 12.0%, 21/34 |
+| Speechmatics today | 12.3%, 15/30 | 9.9%, 12/27 | 8.5%, 31/49 | 18.0%, 22/34 |
+| Speechmatics Enhanced + list | 10.8%, 30/30 | 13.8% (worse: +1.5 to +6.3), 24/27 | 4.0%, 39/49 | 10.4%, 27/34 |
+| AssemblyAI | **9.0% (better: −5.9 to −0.9)**, 28/30 | 11.1% (tie), 24/27 | 3.9% (26 done: 4 refused), 43/43 | 2.7%, 33/34 |
+| Soniox + list | 10.8% (tie), 23/30 | 11.0% (tie), 24/27 | 4.5% (better), 42/49 | 7.1%, 32/34 |
+| Gemini | 11.8% (tie), 24/30 | 11.7% (34 clips, tie), 23/27 | not run | 4.9%, 29/34 |
+| OpenAI upload | 7.2% (better), 18/30 | 9.6% (tie), 18/27 | not run | 12.0%, 21/34 |
 | Deepgram + list | worse | worse | not run | worse |
 
 Deepgram, Gemini and OpenAI were not run on es30, by the rule set in advance: only the top three
@@ -199,20 +202,20 @@ these as counts.
 
 ## Table 2: cleanup alone
 
-**2a. On the same input for every model:** Speechmatics transcripts of his voice (79 clips; Groq
-models on 57, below the table). Each interval is the judge's overall score against Luna on the
+**2a. On the same input for every model:** Speechmatics transcripts of his voice (87 clips;
+Flash-Lite on 79 and the Groq models on 57, below the table). Each interval is the judge's overall score against Luna on the
 same clips [M].
 
 | Cleanup model | Judge overall | vs Luna | Faithful | Sentences | Edits/100 vs gold | Answered or ran on | Fallbacks (missed 1.5 s) | Cleanup p50 / p90 ms | $ per 1,000 dictations [V] | His month: typical / heavy |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| None (raw transcript) | 2.82 | −0.6 to −0.2 (worse) | 3.35 | 3.75 | 10.6 | 1 | – | 0 | 0 | 0 |
-| **`gpt-oss-20b` (Groq), today** | see 2b | – | – | – | – | – | 0 of 71 (first round); 1 of 469 in his real use | 320 / 550 (first round) | 0.11 | 0.10 / 0.28 |
+| None (raw transcript) | 2.84 | −0.6 to −0.2 (worse) | 3.39 | 3.67 | 10.2 | 1 | – | 0 | 0 | 0 |
+| **`gpt-oss-20b` (Groq), today** | see 2b | – | – | – | – | – | 0/57 (first round); 1 of 469 in his real use | 323 / 596 (first round) | 0.11 | 0.10 / 0.28 |
 | `gpt-oss-120b` (Groq) | 3.25 | tie | 3.51 | 4.19 | 11.4 | 1 | 3/57 | 430 / 892 | 0.21 | 0.19 / 0.54 |
 | `qwen3.8-27b` (Groq, preview) | 3.40 | tie | 3.53 | 4.44 | 11.6 | 1 | **0/57** | **246 / 481** | 0.74 | 0.67 / 1.91 |
-| GPT-6 Luna (OpenAI) | 3.20 | – | 3.52 | 4.25 | 10.6 | 1 | 17/79 (second run 18/79) | 681 / 1504 | 0.09 | 0.08 / 0.24 |
-| Haiku 5.5 (Anthropic) | 3.15 | tie | 3.38 | 4.19 | 18.3 | **3** | 4/79 (second run 2/79) | 732 / 1133 | 0.09 | 0.08 / 0.24 |
-| Gemini 3.1 Flash-Lite | 3.30 | tie | 3.52 | 4.18 | 11.0 | 0 | 8/79 (second run 2/79) | 660 / 1451 | 0.26 | 0.23 / 0.67 |
-| *Opus 5.5, reference* | *3.57* | *+0.2 to +0.6* | *3.66* | *4.47* | *9.8* | *1* | *0 (10 s deadline)* | *2260 / 4133* | *about 3.7* | *3.35 / 9.60* |
+| GPT-6 Luna (OpenAI) | 3.23 | – | 3.54 | 4.21 | 10.2 | 1 | 20/87 (second run 18/79) | 752 / 1504 | 0.09 | 0.08 / 0.24 |
+| Haiku 5.5 (Anthropic) | 3.20 | tie | 3.40 | 4.21 | 17.4 | **3** | 4/87 (second run 2/79) | 754 / 1201 | 0.09 | 0.08 / 0.24 |
+| Gemini 3.1 Flash-Lite (79 clips) | 3.30 | tie | 3.52 | 4.18 | 11.0 | 0 | 8/79 (second run 2/79) | 660 / 1451 | 0.26 | 0.23 / 0.67 |
+| *Opus 5.5, reference* | *3.59* | *+0.2 to +0.5* | *3.70* | *4.41* | *9.5* | *1* | *0 (10 s deadline)* | *2400 / 4576* | *about 3.7* | *3.35 / 9.60* |
 
 Notes on the table:
 - Haiku's high edit count comes from 3 dictations it answered or ran on. It is one of the risks
@@ -222,17 +225,17 @@ Notes on the table:
 - The cost assumes about 430 tokens in and 100 out per dictation; reasoning tokens would add a
   little for gpt-oss.
 
-**2b. His 27 real dictations, paired with what his app pasted** (the fair test of today's 20b;
+**2b. His 35 real dictations, paired with what his app pasted** (the fair test of today's 20b;
 judged blind) [M]:
 
 | Cleanup | Judge overall | vs today's 20b | Faithful | Sentences | Clean | Fallbacks |
 | --- | --- | --- | --- | --- | --- | --- |
-| None | 2.30 | −0.5 to −0.1 (worse) | 2.85 | 3.59 | 2.56 | – |
-| **`gpt-oss-20b`, what his app pasted** | **2.56** | – | 2.85 | 3.81 | 2.85 | – |
-| GPT-6 Luna | 2.52 (second run 2.81) | tie (both runs) | 2.85 | 3.85 | 2.74 | 16/27 (second run 8/27) |
-| Haiku 5.5 | 2.67 (second run 2.74) | tie (both runs) | 2.81 | 4.00 | 3.11 | 2/27 (second run 1/27) |
-| Gemini 3.1 Flash-Lite | 2.93 | +0.2 to +0.6 | 3.04 | 4.22 | 3.48 | 4/27 |
-| *Opus 5.5, reference* | *3.30* | *+0.4 to +1.1* | *3.30* | *4.48* | *3.52* | *0* |
+| None | 2.37 | −0.5 to −0.1 (worse) | 3.03 | 3.46 | 2.60 | – |
+| **`gpt-oss-20b`, what his app pasted** | **2.63** | – | 3.00 | 3.63 | 2.97 | – |
+| GPT-6 Luna | 2.66 (second run, 27 clips: 2.81) | tie (both runs) | 3.06 | 3.77 | 2.86 | 20/35 (second run 8/27) |
+| Haiku 5.5 | 2.77 (second run, 27 clips: 2.74) | tie (both runs) | 2.89 | 4.06 | 3.14 | 2/35 (second run 1/27) |
+| Gemini 3.1 Flash-Lite (27 clips; quota refused the other 8) | 2.93 | +0.2 to +0.6 | 3.04 | 4.22 | 3.48 | 4/27 |
+| *Opus 5.5, reference* | *3.49* | *+0.6 to +1.2* | *3.46* | *4.51* | *3.63* | *0* |
 | `gpt-oss-120b`, `qwen3.8-27b` | after the quota reset (18 December) | | | | | |
 
 Notes on the table:
@@ -245,11 +248,12 @@ Notes on the table:
   gold text made by editing 20b's own output, so the judge is the measure here.
 
 **Noise.** The same model on the same input, run twice:
-- Luna's judged score moved by 0.29, and its fallbacks went from 16 to 8.
+- On the first 27 real dictations, Luna's judged score moved by 0.29, and its fallbacks went from
+  16 to 8.
 - On the 79 clips, Haiku's fallbacks went from 4 to 2 and Flash-Lite's from 8 to 2.
 
 Differences of this size between models are not real. Fallbacks depend on the provider's load
-at that moment: this evening, Luna's fallbacks ranged from 17 of 79 (on Speechmatics text) to 44
+at that moment: this evening, Luna's fallbacks ranged from 20 of 87 (on Speechmatics text) to 44
 of 107 (on Soniox text, the first set).
 
 **The judge checked.**
@@ -262,13 +266,14 @@ of 107 (on Soniox text, the first set).
 
 ## Table 3: everything with everything (speech × cleanup, end to end)
 
-His voice, 79 clips [M].
+His voice, 87 clips (Flash-Lite 79) [M].
 
 - **The primary measure agreed in advance, edits per 100 against his gold, is a tie** in every
   cleanup row. AssemblyAI against Speechmatics with the same cleanup:
-  - Luna: 8.93 against 10.62 (−3.6 to +0.1);
-  - Haiku: 16.28 against 18.26 (−14.9 to +10.5);
-  - Flash-Lite: 10.00 against 11.01 (−2.8 to +0.6).
+  - Luna: 8.95 against 10.22 (−3.0 to +0.3);
+  - Haiku: 15.77 against 17.43 (−13.2 to +9.7);
+  - Flash-Lite: 10.00 against 11.01 (−2.8 to +0.6);
+  - Opus reference: 8.52 against 9.48 (−2.7 to +0.6).
 - The judge's overall score, below, is the secondary measure. It does separate the providers. It
   is shown in full because two independent judges rank the pipelines almost the same way
   (rank correlation 0.91).
@@ -276,11 +281,11 @@ His voice, 79 clips [M].
 
 | Speech → / Cleanup ↓ | Speechmatics (today) | AssemblyAI | vs Speechmatics | Soniox + list | vs Speechmatics |
 | --- | --- | --- | --- | --- | --- |
-| None | 2.82 | 3.51 | +0.4 to +0.9 | 2.95 | tie |
-| GPT-6 Luna | 3.20 | **3.63** | **+0.2 to +0.7** | 3.30 | tie |
-| Haiku 5.5 | 3.15 | **3.54** | **+0.1 to +0.7** | 3.54 | +0.1 to +0.7 |
-| Gemini Flash-Lite | 3.30 | **3.66** | **+0.1 to +0.6** | 3.44 | tie |
-| *Opus 5.5 reference* | *3.57* | *3.82* | *tie (+0.0 to +0.5)* | *3.73* | *tie* |
+| None | 2.84 | 3.48 | +0.4 to +0.9 | 2.92 | tie |
+| GPT-6 Luna | 3.23 | **3.61** | **+0.1 to +0.6** | 3.25 | tie |
+| Haiku 5.5 | 3.20 | **3.54** | **+0.0 to +0.6** | 3.52 | +0.0 to +0.6 |
+| Gemini Flash-Lite (79 clips) | 3.30 | **3.66** | **+0.1 to +0.6** | 3.44 | tie |
+| *Opus 5.5 reference* | *3.59* | *3.80* | *tie (−0.0 to +0.5)* | *3.70* | *tie* |
 | `gpt-oss-120b` / `qwen3.8-27b` | 3.25 / 3.40 (57 clips) | not run (Groq quota) | | not run | |
 
 **Spanish machine voices (es30)**, the same measure: AssemblyAI + Luna 3.92 against Speechmatics +
@@ -289,29 +294,30 @@ Luna 3.17 (+0.2 to +1.4). AssemblyAI + Haiku 3.92 against 3.33 (+0.0 to +1.2). S
 
 **Time and cost per dictation**, his voice:
 - The time is each clip's speech plus cleanup, added clip by clip. It is an estimate, measured on
-  17 December over a home connection.
+  17 December over a home connection. Groq rows cover the 57 clips Groq did not refuse.
 - The cost uses list prices and his 27 s average dictation.
 
 | Pipeline | Total p50 / p90 ms | Clips over 800 ms | Fallbacks | USD per dictation | His month: typical |
 | --- | --- | --- | --- | --- | --- |
-| Speechmatics + none | 145 / 226 | 0/79 | – | 0.0030 | 2.72 |
-| **Speechmatics + `qwen3.8-27b`** | **429 / 656** | 4/57 | 0/57 | 0.0037 | 3.39 |
+| Speechmatics + none | 145 / 220 | 0/87 | – | 0.0030 | 2.72 |
+| **Speechmatics + `gpt-oss-20b` (today)** | **470 / 771** | 6/57 | 0/57 (1 in 469 in his real use) | 0.0031 | 2.82 |
+| Speechmatics + `qwen3.8-27b` | 429 / 656 | 4/57 | 0/57 | 0.0037 | 3.39 |
 | Speechmatics + `gpt-oss-120b` | 574 / 1018 | 13/57 | 3/57 | 0.0032 | 2.91 |
-| Speechmatics + `gpt-oss-20b` (today) | rough: about 470 / 780 (parts added; its replay outputs were lost in round 1) | – | 1 in 469 in his real use | 0.0031 | 2.82 |
-| Speechmatics + Haiku | 899 / 1330 | 53/79 | 4/79 | 0.0031 | 2.80 |
+| Speechmatics + Haiku | 912 / 1348 | 61/87 | 4/87 | 0.0031 | 2.80 |
 | Speechmatics + Flash-Lite | 803 / 1581 | 41/79 | 8/79 | 0.0033 | 2.95 |
-| Speechmatics + Luna | 843 / 1667 | 46/79 | 17/79 | 0.0031 | 2.80 |
-| AssemblyAI + none | 206 / 321 | 0/79 | – | 0.0023 | 2.04 |
-| **AssemblyAI + `gpt-oss-20b`** | **rough: about 530 / 870** (parts added; not run) | – | – | 0.0024 | 2.14 |
-| AssemblyAI + `qwen3.8-27b` | rough: about 490 / 750 (Speechmatics + Qwen per clip, plus AssemblyAI's extra 61 / 95 ms; not run) | – | – | 0.0030 | 2.71 |
-| AssemblyAI + Haiku | 906 / 1242 | 55/79 | 2/79 | 0.0024 | 2.12 |
+| Speechmatics + Luna | 920 / 1667 | 54/87 | 20/87 | 0.0031 | 2.80 |
+| AssemblyAI + none | 206 / 329 | 0/87 | – | 0.0023 | 2.04 |
+| **AssemblyAI + `gpt-oss-20b`** | **535 / 791** (cleanup times from the Speechmatics run) | 6/57 | 0/57 | 0.0024 | 2.14 |
+| AssemblyAI + `qwen3.8-27b` | 495 / 697 (same) | 4/57 | 0/57 | 0.0030 | 2.71 |
+| AssemblyAI + `gpt-oss-120b` | 641 / 1112 (same) | 18/57 | 3/57 | 0.0025 | 2.23 |
+| AssemblyAI + Haiku | 928 / 1422 | 63/87 | 2/87 | 0.0024 | 2.12 |
 | AssemblyAI + Flash-Lite | 968 / 1736 | 50/79 | 24/79 | 0.0025 | 2.27 |
-| AssemblyAI + Luna | 1438 / 1724 | 68/79 | 18/79 | 0.0024 | 2.12 |
-| Soniox + Haiku | 1006 / 1282 | 72/79 | 1/79 | 0.0010 | 0.90 |
-| Soniox + Luna | 1621 / 1816 | 73/79 | 35/79 | 0.0010 | 0.90 |
+| AssemblyAI + Luna | 1473 / 1739 | 76/87 | 20/87 | 0.0024 | 2.12 |
+| Soniox + Haiku | 1013 / 1468 | 80/87 | 2/87 | 0.0010 | 0.90 |
+| Soniox + Luna | 1621 / 1816 | 81/87 | 39/87 | 0.0010 | 0.90 |
 
 What the time table says:
-- Only a Groq cleanup keeps a pipeline near the 800 ms budget.
+- Only a Groq cleanup (20b or Qwen) keeps a pipeline under the 800 ms budget at p90.
 - Haiku, Luna and Flash-Lite are over it for most dictations, whatever the speech provider.
 - Opus takes 2 to 4 s and is a reference only.
 
@@ -355,9 +361,9 @@ override every public table.
 
 | Item | USD |
 | --- | --- |
-| Paid speech and cleanup calls, both rounds (cap USD 5) | about 1.60 |
-| Anthropic credits: judges | 2.11 today, 0.95 in round 1 |
-| Anthropic credits: Opus reference cleanup, 438 calls | estimated 2 to 4; the exact figure is on the Anthropic console |
+| Paid speech and cleanup calls, both rounds and the 8 newest dictations (cap USD 5) | about 1.80 |
+| Anthropic credits: judges | 2.43 today, 0.95 in round 1 |
+| Anthropic credits: Opus reference cleanup, 470 calls | estimated 2 to 4; the exact figure is on the Anthropic console |
 | Anthropic credits, total | about 5 to 7, under the hard stop of 9 |
 
 Of the paid calls, today's second judge (GPT-6 Luna) was USD 0.03 and the Groq guard used 2
