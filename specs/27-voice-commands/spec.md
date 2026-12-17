@@ -190,11 +190,11 @@ EARS form. "The app" is HyperMe on macOS.
   *Amended 5 December 2026 (issue #547):* the cleanup fallback speaks the chat protocol whatever
   protocol the Commands model speaks, so a Commands model on the Responses or Messages API (R-25)
   falls back to a chat model as before.
-  *Amended 17 December 2026 (issue #1036), pending the owner's answer on its decision card, #1037:* a
-  classifier error that is the provider's rate limit or quota (HTTP 429, `Limited`) goes to the
-  cleanup fallback, as stage 3's errors do. The deadline reason above does not hold for it: while
-  the limit lasts the error comes back at once, with no request. Any other classifier error still
-  fails at once.
+  *Noted 17 December 2026 (issue #1036):* a classifier error that is the provider's rate limit or
+  quota (`Limited`) still fails the command at once, as above; while the limit lasts it comes
+  back with no request. The owner does not want the classifier on the cleanup model at all: it is
+  to run on a model of its own, set in an advanced section of Settings (owner, 17 December 2026,
+  #1037). That change is pending theme B.
 - R-22. When offline, a task command shall still save, with the spoken words as its title and a
   "check the date" mark, since the store is local.
 - R-23. When the model returns no tool, `just_dictation`, or a call that fails validation, the app

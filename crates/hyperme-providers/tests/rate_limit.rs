@@ -184,42 +184,6 @@ fn tool_call(name: &str, arguments: &str) -> Answer {
     answer("200 OK", "application/json", &body.to_string())
 }
 
-fn text(content: &str) -> Answer {
-    let body =
-        json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": content}}]});
-    answer("200 OK", "application/json", &body.to_string())
-}
-
-/// AC-4, stage 2: a 429 from the classifier (the cleanup model) is answered by the cleanup
-/// fallback, where before it failed the command at once.
-#[tokio::test]
-async fn ac4_the_classifier_falls_back_on_a_429() {
-    let (main, main_seen) = serve(models(), limited(Some(60))).await;
-    let (spare, spare_seen) = serve(models(), text("dictation")).await;
-    let config = config(&main, Some(&spare));
-    let keys = keys();
-    let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
-    let m = command_models(&config, &keys, &cleanup).unwrap();
-    let (registry, table) = (
-        ToolRegistry::built_in(),
-        KeywordTable::new(&config.commands.keywords),
-    );
-    let stages = Stages {
-        registry: &registry,
-        table: &table,
-        classifier: &m.classifier,
-        fields: &m.fields,
-        fallback: m.fallback.as_ref(),
-        deadline: Duration::from_secs(4),
-    };
-    let understood = stages
-        .understand("the weather looks nice this morning", &context())
-        .await;
-    assert!(matches!(understood, Understood::Paste), "{understood:?}");
-    assert_eq!(chats(&main_seen), 1);
-    assert_eq!(chats(&spare_seen), 1);
-}
-
 /// AC-4, stage 3: a 429 from the Commands model goes to the fallback, and while the limit lasts
 /// the next command sends the limited model nothing.
 #[tokio::test]
@@ -265,11 +229,12 @@ async fn ac4_stage_three_skips_the_limited_model() {
 }
 
 /// AC-4: the classifier shares cleanup's host, so a 429 that cleanup met stops the classifier's
-/// request too: the command is classified by the fallback, and the limited model gets nothing.
+/// request too: the command fails at once, as any classifier error does (spec 27 R-21; where the
+/// classifier runs is pending theme B, #1037), and the limited model gets nothing.
 #[tokio::test]
 async fn ac4_a_limit_met_by_cleanup_holds_for_the_classifier() {
     let (main, main_seen) = serve(models(), limited(Some(60))).await;
-    let (spare, _) = serve_in_turn(models(), vec![streamed(&["Hi."]), text("dictation")]).await;
+    let (spare, spare_seen) = serve(models(), streamed(&["Hi."])).await;
     let config = config(&main, Some(&spare));
     let keys = keys();
     let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
@@ -290,8 +255,12 @@ async fn ac4_a_limit_met_by_cleanup_holds_for_the_classifier() {
     let understood = stages
         .understand("the weather looks nice this morning", &context())
         .await;
-    assert!(matches!(understood, Understood::Paste), "{understood:?}");
+    assert!(
+        matches!(understood, Understood::Failed(_)),
+        "{understood:?}"
+    );
     assert_eq!(chats(&main_seen), 1, "only cleanup's 429");
+    assert_eq!(chats(&spare_seen), 1, "only cleanup's fallback");
 }
 
 /// The critic's case: `retry-after` as a decimal is a wait; zero, a date or junk is none.

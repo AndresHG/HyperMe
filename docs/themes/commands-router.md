@@ -153,10 +153,11 @@ Not here: the tools a command calls on a connector
   Draft write's stale result is dropped by `runtime::arrival` as its card is armed; each is held
   by a test (#836 item 3).
 
-- Issue #1036: a classifier error that is the provider's limit (`Limited`, a 429) goes to the
-  cleanup fallback, as stage 3's errors do; any other classifier error still fails at once. While
-  the limit lasts neither stage sends the limited model a request (the host's wait, see
-  `dictation-speech.md`). Pending the owner's answer on #1037.
+- Issue #1036: stage 3 falls back on a 429 as on any error, and while the limit lasts neither
+  stage sends the limited model a request (the host's wait, see `dictation-speech.md`). A
+  classifier error that is the limit still fails the command at once (R-21). The owner wants the
+  classifier off the cleanup model, on a model of its own set in an advanced section of Settings
+  (17 December 2026, #1037): pending theme B.
 
 ## Open questions
 

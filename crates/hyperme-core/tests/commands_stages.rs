@@ -1505,37 +1505,3 @@ mod older_config_file {
         );
     }
 }
-
-/// Issue #1036, AC-4 (pending #1037): a classifier at its provider's limit is answered by the
-/// cleanup fallback; any other classifier error still fails at once, the fallback unasked.
-#[tokio::test]
-async fn only_a_limited_classifier_falls_back() {
-    let world = world();
-    for (kind, falls_back) in [(ErrorKind::Limited, true), (ErrorKind::Other, false)] {
-        let classifier = Fake {
-            classify: Mutex::new(vec![Err(Error {
-                kind,
-                message: "groq: no".to_owned(),
-            })]),
-            ..Fake::default()
-        };
-        let spare = Fake::classifying("dictation");
-        let stages = Stages {
-            fallback: Some(&spare),
-            ..stages(&world, &classifier, &classifier)
-        };
-        let understood = stages
-            .understand("the weather looks nice this morning", &context())
-            .await;
-        if falls_back {
-            assert!(matches!(understood, Understood::Paste), "{understood:?}");
-            assert_eq!(spare.asked().len(), 1);
-        } else {
-            assert!(
-                matches!(understood, Understood::Failed(_)),
-                "{understood:?}"
-            );
-            assert!(spare.asked().is_empty());
-        }
-    }
-}
