@@ -86,6 +86,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   (the input seam and replay microphone, the mic-start tool, nightly checks, the budget report);
   approved by the owner in full, 8 December 2026
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
+- `docs/RUNNER.md`: the self-hosted runner on the owner's Mac for the Rust and Swift Mac jobs of CI,
+  its guards and its setup (issue 1058)
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
 - `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may

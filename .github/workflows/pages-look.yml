@@ -19,7 +19,9 @@ name: Look
 
 on:
   pull_request:
-    paths:
+    # The same paths for a push to master (issue 1058): a merge that touches none of them starts
+    # no hosted Mac here; master's checks keep a red run open until a newer one is green.
+    paths: &paths
       - app/web/**
       - app/ui-tests/**
       - crates/hyperme-platform/swift/**
@@ -30,6 +32,7 @@ on:
       - .github/workflows/approve-images.yml
   push:
     branches: [master]
+    paths: *paths
   workflow_dispatch:
 
 permissions:
@@ -37,7 +40,9 @@ permissions:
 
 concurrency:
   group: look-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A new push to a pull request cancels its superseded run; a run on master is never cancelled
+  # once started (issue 1058).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # As in ci.yml: the pull request's head, beside the merge commit the run tests (issue 764).

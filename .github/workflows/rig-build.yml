@@ -20,7 +20,9 @@ name: Rig build
 
 on:
   pull_request:
-    paths:
+    # The same paths for a push to master (issue 1058): a merge that touches none of them starts
+    # no hosted Mac here; master's checks keep a red run open until a newer one is green.
+    paths: &paths
       - "app/src-tauri/**"
       - "app/web/**"
       - "crates/**"
@@ -39,6 +41,7 @@ on:
       - ".github/workflows/rig-build.yml"
   push:
     branches: [master]
+    paths: *paths
   workflow_call:
   workflow_dispatch:
 

@@ -193,12 +193,13 @@ if [ "$steps" != "$want_steps" ]; then
   fail "the Swift job's steps are not exactly the copy, the emptied checkout and two swift test runs in the copy:"
   printf '%s\n' "$steps" >&2
 fi
-# Nothing at the job's level may change where or whether the steps run.
+# Nothing at the job's level may change where or whether the steps run (the Mac it runs on is the
+# picker's, issue 1058).
 head=$(printf '%s\n' "$swift_job" | awk '/^    steps:/ { exit } 1' | grep -v '^ *#' | sed '/^ *$/d')
 want_head="    name: Native bubble (Swift, macOS)
-    needs: plan
+    needs: [plan, mac-runner]
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.swift == 'true'
-    runs-on: macos-latest
+    runs-on: \${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.mac-runner.outputs.swift) || 'macos-26' }}
     timeout-minutes: 30
     defaults:
       run:
