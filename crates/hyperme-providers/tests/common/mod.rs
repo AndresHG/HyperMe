@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Got {
     Json(Value),
-    /// A text frame that is not JSON, such as Soniox's empty end of stream.
+    /// A text frame that is not JSON.
     Text(String),
     Binary(Vec<u8>),
     Close,
