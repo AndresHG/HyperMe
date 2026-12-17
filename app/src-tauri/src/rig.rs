@@ -16,6 +16,9 @@
 //! delay_ms = 120
 //! [cleanup]
 //! text = "Add a task to call the bank."
+//! [[cleanup.replies]]              # #971: another answer when the rules hold these words
+//! system_has = "answer in Spanish"
+//! text = "Cada cuatro años."
 //! [[keys]]                        # presses sent where the hotkey listener sends them
 //! at_ms = 2000
 //! hold_ms = 1600
@@ -90,11 +93,33 @@ pub struct Speech {
     pub delay_ms: u64,
 }
 
-/// What the cleanup stand-in answers to every request.
+/// What the cleanup stand-in answers to every request: the first of `replies` whose words are
+/// in the request's system message, else `text`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cleanup {
     pub text: String,
+    #[serde(default)]
+    pub replies: Vec<Reply>,
+}
+
+/// #971: an answer the cleanup stand-in gives only when the request's system message holds
+/// `system_has`, so the words on screen show which rules the model was sent.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub system_has: String,
+    pub text: String,
+}
+
+impl Cleanup {
+    /// The answer to a request whose system message is `system`.
+    pub fn answer_for(&self, system: &str) -> &str {
+        self.replies
+            .iter()
+            .find(|r| system.contains(&r.system_has))
+            .map_or(&self.text, |r| &r.text)
+    }
 }
 
 /// One press of the dictation key: down `at_ms` after the dictation is wired, up `hold_ms` later.
@@ -453,7 +478,7 @@ mod stand_ins {
             };
             tokio::join!(
                 serve_speech(speech, scenario.speech.clone()),
-                serve_cleanup(cleanup, scenario.cleanup.text.clone())
+                serve_cleanup(cleanup, scenario.cleanup.clone())
             );
         });
     }
@@ -516,22 +541,27 @@ mod stand_ins {
     static REQUESTS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-    /// An OpenAI-compatible chat completions endpoint that answers every request with `text`,
-    /// streamed when asked, and counts each by the model it names; `GET /v1/models` lists the
+    /// The last system message each model was sent (#971).
+    static SYSTEMS: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+    /// An OpenAI-compatible chat completions endpoint that answers every request with the
+    /// scenario's words ([`super::Cleanup::answer_for`]), streamed when asked, counts each by the
+    /// model it names and keeps the last system message of each (`GET /rig/system`, #971); `GET /v1/models` lists the
     /// four models (`rig` and one per task). `GET /rig/keychain-calls` answers how many times
     /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/marks` the mark's state
     /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28).
-    pub async fn serve_cleanup(listener: TcpListener, text: String) {
+    pub async fn serve_cleanup(listener: TcpListener, cleanup: super::Cleanup) {
         while let Ok((tcp, _)) = listener.accept().await {
-            let text = text.clone();
+            let cleanup = cleanup.clone();
             tokio::spawn(async move {
-                let _ = answer(tcp, &text).await;
+                let _ = answer(tcp, &cleanup).await;
             });
         }
     }
 
-    async fn answer(mut tcp: TcpStream, text: &str) -> std::io::Result<()> {
+    async fn answer(mut tcp: TcpStream, cleanup: &super::Cleanup) -> std::io::Result<()> {
         let request = read_request(&mut tcp).await?;
         if request.starts_with("GET /rig/marks ") {
             let response = match super::marks(super::APP.get()) {
@@ -565,6 +595,9 @@ mod stand_ins {
         } else if request.starts_with("GET /rig/requests ") {
             let counts = REQUESTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(counts).to_string())
+        } else if request.starts_with("GET /rig/system ") {
+            let systems = SYSTEMS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            ("application/json", json!(systems).to_string())
         } else if request.starts_with("GET ") {
             let models: Vec<Value> = std::iter::once("rig".to_owned())
                 .chain(hyperme_core::config::Task::ALL.map(super::task_model))
@@ -575,7 +608,8 @@ mod stand_ins {
                 json!({"object": "list", "data": models}).to_string(),
             )
         } else {
-            count(&request);
+            let system = count(&request);
+            let text = cleanup.answer_for(&system);
             if streamed(&request) {
                 let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
                 let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
@@ -599,16 +633,31 @@ mod stand_ins {
         tcp.shutdown().await
     }
 
-    /// Counts a completion request under the model its body names (R-8a).
-    fn count(request: &str) {
-        let model = body(request)
+    /// Counts a completion request under the model its body names (R-8a), keeps its system
+    /// message under that model (#971) and returns it (empty when it has none).
+    fn count(request: &str) -> String {
+        let body = body(request);
+        let model = body
+            .as_ref()
             .and_then(|b| b["model"].as_str().map(str::to_owned))
             .unwrap_or_default();
+        let system = body
+            .as_ref()
+            .and_then(|b| b["messages"].as_array())
+            .and_then(|m| m.iter().find(|m| m["role"] == "system"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default()
+            .to_owned();
         *REQUESTS
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .entry(model)
+            .entry(model.clone())
             .or_default() += 1;
+        SYSTEMS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(model, system.clone());
+        system
     }
 
     fn body(request: &str) -> Option<Value> {
@@ -716,6 +765,7 @@ mod tests {
             },
             cleanup: Cleanup {
                 text: "Add a task to call the bank.".to_owned(),
+                replies: Vec::new(),
             },
             keys: vec![Press {
                 at_ms: 2000,
@@ -874,12 +924,24 @@ transcript = "add a task to call the bank"
 delay_ms = 120
 [cleanup]
 text = "Add a task to call the bank."
+[[cleanup.replies]]
+system_has = "answer in Spanish"
+text = "Cada cuatro años."
 [[keys]]
 at_ms = 2000
 hold_ms = 1600
 "#;
         let scenario: Scenario = toml::from_str(text).unwrap();
         assert_eq!(scenario.speech.delay_ms, 120);
+        // #971: a reply answers only when the rules hold its words.
+        assert_eq!(
+            scenario.cleanup.answer_for("Rules. So answer in Spanish."),
+            "Cada cuatro años."
+        );
+        assert_eq!(
+            scenario.cleanup.answer_for("Rules. So answer in English."),
+            "Add a task to call the bank."
+        );
         assert_eq!(
             scenario.keys,
             [Press {
@@ -910,10 +972,7 @@ hold_ms = 1600
             .unwrap();
             let scenario = scenario_in("/a".into(), "/b".into());
             tokio::spawn(stand_ins::serve_speech(speech, scenario.speech.clone()));
-            tokio::spawn(stand_ins::serve_cleanup(
-                cleanup,
-                scenario.cleanup.text.clone(),
-            ));
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
 
             let config =
                 hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
@@ -1268,7 +1327,13 @@ hold_ms = 1600
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
-            tokio::spawn(stand_ins::serve_cleanup(listener, "words".to_owned()));
+            tokio::spawn(stand_ins::serve_cleanup(
+                listener,
+                Cleanup {
+                    text: "words".to_owned(),
+                    replies: Vec::new(),
+                },
+            ));
             let send = |request: String| async move {
                 let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
                     .await

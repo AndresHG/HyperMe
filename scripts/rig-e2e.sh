@@ -74,8 +74,9 @@ finish() {
 # its words are pasted) and one Google account. Spec 975 slice 4's own starts, each with its own
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
-# every sign-in granted mail and calendar but not compose (#990). Their cleanup words are a reply,
-# which a Draft's preview shows.
+# every sign-in granted mail and calendar but not compose (#990); `lang`, the cleanup stand-in
+# answering by the language Chat's rules name (#971). Their cleanup words are a reply, which a
+# Draft's preview shows.
 scenario() {
   local dir="$work" text="$cleaned"
   if [ "$1" != main ]; then
@@ -93,6 +94,10 @@ scenario() {
     echo "text = \"$text\""
     if [ "$1" = main ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
+    fi
+    if [ "$1" = lang ]; then
+      printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
+      printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
     fi
     echo "[google]"
     echo "seed = \"$root/rig/google/two-threads.toml\""

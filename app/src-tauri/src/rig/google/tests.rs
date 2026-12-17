@@ -80,6 +80,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         },
         cleanup: Cleanup {
             text: "Invented.".to_owned(),
+            replies: Vec::new(),
         },
         keys: Vec::new(),
         google: Some(google),
