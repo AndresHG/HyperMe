@@ -22,6 +22,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   not a requirement (owner, 24 November 2026, [RESEARCH.md](../RESEARCH.md), section 2). Both
   are tested at public release; other languages work, labelled untested (26 November 2026,
   [PRD](../PRD.md) Q-10).
+- Speechmatics expects English and Spanish by default (`language_hints: ["en","es"]`, main and
+  fallback), with a switch in Settings › Speech to text, "I dictate in English and Spanish", to
+  turn it off (the owner on card [#1020](https://github.com/AndresHG/hyperme/issues/1020),
+  option E, 17 December 2026; [#1025](https://github.com/AndresHG/hyperme/issues/1025)). The same
+  card kept today's model after a paid run on generated clips
+  ([results](../results/2026-12-17-speech-vocab-run.md)): a word list on Enhanced helped Spanish
+  but its Spanish and English pack lost most English.
 - One key; "Hyper" in the first words routes to commands (owner, 26 and 27 November 2026, PRD Q-3).
 - History keeps audio and text on the Mac, 30 days or unlimited, so a dropped connection never
   loses a dictation (owner, 26 November 2026).
@@ -221,9 +228,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   `melia-1` refuses `additional_vocab` ("Realtime rejects additional_vocab", its custom
   dictionary page, read 17 December 2026; refused the same way on 25 November). Only its
   single-language models take a word list, and the first session with a new list may start up
-  to 15 s late. Whether to change the model is the owner's: decision card
-  [#1020](https://github.com/AndresHG/hyperme/issues/1020). Until then the session open is held
-  unchanged by a test (`start_recognition_sends_no_word_list`, #1021).
+  to 15 s late. On card [#1020](https://github.com/AndresHG/hyperme/issues/1020) the owner kept
+  today's model (17 December 2026); the AssemblyAI benchmark of theme A measures which service
+  takes a word list with automatic language detection. The session open sends no word list, held
+  by a test (`start_recognition_sends_no_word_list`, #1021).
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 
