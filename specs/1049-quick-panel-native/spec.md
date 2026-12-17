@@ -1,7 +1,7 @@
 # The quick panel in native Swift, moving with Hyper
 
-**Status:** draft, 17 December 2026, revised the same day after the architect and critic passes
-(section 16). Not approved: no production code until the owner approves it.
+**Status:** draft, 17 December 2026, revised after the architect and critic passes (section 16)
+and amended for the owner's answer on the tabs (section 5.7).
 **Issue:** [#1049](https://github.com/AndresHG/hyperme/issues/1049). **Size:** L (a new native
 surface, a new interface between Swift and Rust, a change to spec 391's D-7 and D-8, and new
 pointer behaviour while dragging).
@@ -155,9 +155,9 @@ R-19). It has no settings, no sidebar and no list of past threads.
 | Area | In the panel | Only in Home | Where "Open in HyperMe ⌘↑" lands |
 | --- | --- | --- | --- |
 | Calendar | The next event today: time, "in 12 min", Join | Week and day views; creating, moving or reading events | Home page, the schedule |
-| Tasks | Today's and overdue tasks; tick done, ⌘Z; the GitHub close offer (spec 391, R-18) | Undated tasks and the backlog, dependencies, new task, edit, reorder, mirrors | Home page; with a task selected, that task (Q-8) |
-| Mail | Threads waiting for the owner's reply, in Today (the first three); Reply opens Gmail; Draft opens the Draft panel, where its preview is; ⋯ | The full list, draft editing and approval, the thread itself | Home's mail list; with a thread selected, that thread (Q-8) |
-| What waits for a yes | The Waiting tab (Q-4 renames it "To review"): what waits, and Review opens its place | The places: the account page in Settings, the Dictionary, the draft's preview | The item's own place |
+| Tasks | Today's and overdue tasks, in To do; tick done, ⌘Z; the GitHub close offer (spec 391, R-18) | Undated tasks and the backlog, dependencies, new task, edit, reorder, mirrors | Home page; with a task selected, that task (Q-8) |
+| Mail | Threads waiting for the owner's reply, in To do; Reply opens Gmail; Draft opens the Draft panel, where its preview is; ⋯ | The full list, draft editing and approval, the thread itself | Home's mail list; with a thread selected, that thread (Q-8) |
+| What waits for a yes | In To do, first: what waits, and Review opens its place | The places: the account page in Settings, the Dictionary, the draft's preview | The item's own place |
 | Chat | The newest thread, the ask box, the streamed answer | The list of threads, older chats, rename, delete | The thread shown |
 | Dictations | The last ten; a click copies, ⌘↵ pastes again, Retry; a double-click opens it in History (item 20) | History, audio, corrections, diagnostics | History, at that dictation |
 | Dictionary, Insights, Commands, Settings, Help, Report a problem | Nothing | Everything | Not applicable |
@@ -237,7 +237,7 @@ The edge follows the pointer at the display's frame rate, with no animation. The
 
 As spec 391 R-24 and R-25: the panel is non-activating, and only the ask box may take the keyboard,
 on a click into it or on ⌥Space. Panel keys work through the event tap without focus: ↑ and ↓ move
-the selection, ↵ does the selected row's main action, ⌘↵ its second, ⌘1 to ⌘4 switch tabs, ⌘↑
+the selection, ↵ does the selected row's main action, ⌘↵ its second, ⌘1 to ⌘3 switch tabs, ⌘↑
 opens Home, ⌘Z undoes a tick, and Esc closes. The first key typed into the app in front releases
 them (the highlight fades in 120 ms and "Click to choose" shows). Also:
 
@@ -249,7 +249,7 @@ them (the highlight fades in 120 ms and "Click to choose" shows). Also:
   Swift's and never moves the selection.
 - Esc in the ask box first lets the keyboard go back to the app that had it, keeping the text. A
   second Esc closes the panel (as today, `QuickSheet.svelte:383` and `:267`).
-- *(new, Q-6)* Tab does nothing in the panel: there is no chain of focus stops. ⌘1 to ⌘4 and ⌘↑
+- *(Q-6, accepted)* Tab does nothing in the panel: there is no chain of focus stops. ⌘1 to ⌘3 and ⌘↑
   also work while the ask box has the cursor.
 - If the panel stops being key some other way (⌘Tab), the box lets go too.
 
@@ -306,16 +306,30 @@ DESIGN.md says hover is minimal and "nothing that moves". The grown row is the o
 
 ### 5.7 Tabs
 
-Four tabs, ⌘1 to ⌘4 or a click: Today, Waiting, Chat, Dictations (R-16). The selected segment
-moves in a 180 ms spring, and the content cross-fades in 120 ms with no slide (none with Reduce
-motion). Counts show only when there is a number and change without animation.
+Three tabs, ⌘1 to ⌘3 or a click: **To do**, **Chat**, **Dictations** (owner, 17 December 2026,
+on PR #1056: "creo que es mejor tener solo una pestaña, que es el todo, y así tenemos hueco para
+poder añadir quizá otra pestaña más adelante"). This replaces spec 391 R-16's four tabs: Today and
+Waiting become one tab, which answers feedback item 4. ⌘4 does nothing until a fourth tab exists.
+The selected segment moves in a 180 ms spring, and the content cross-fades in 120 ms with no slide
+(none with Reduce motion). Counts show only when there is a number and change without animation.
 
-*(new, Q-4)* Feedback item 4 says the difference between the to-do list and Waiting is unclear. The
-proposal: rename Waiting to **To review**, and say what each tab is for. **Today** is what is on
-you today, from any source: the next event, today's and overdue tasks, and the first three mail
-threads waiting for your reply. **To review** is what HyperMe prepared that waits for your look or
-your yes: drafts, connector approvals, tasks rolled over three times, and dictionary suggestions.
-Undated tasks and the backlog stay in Home (feedback item 5 said this is fine).
+- **To do** is everything that needs doing, in one list with icons for the source, in this order:
+  the next event today (time, Join); what waits for the owner's yes (a connector's OK, a draft to
+  review, a task rolled over three times, dictionary suggestions), each with Review, which opens its
+  place (spec 391 R-19); overdue and timed tasks; today's other tasks; mail threads waiting for his
+  reply. At most ten rows, then "n more in HyperMe"; today's done tasks fold into "n done". Undated
+  tasks and the backlog stay in Home (feedback item 5 said this is fine). Its count is the rows that
+  need doing, the event left out. The name "To do" reads his "el todo" and feedback item 4's word;
+  it can change on his word without changing anything else.
+- **Chat** as spec 391 R-20.
+- **Dictations**: the last ten, one short line each, cut with an ellipsis; a click copies, a
+  double-click opens it in History (R-12), ⌘↵ pastes again, Retry on a failed one (spec 391 R-21).
+
+Spec 391's rules that named the two tabs now name To do: the panel opens on **To do** when the ring
+is on, otherwise on the tab it was last closed on, and on To do the first time each day (spec 391
+R-14); showing To do clears both Today's part and the waiting part of the ring and their "new" marks
+(spec 391 R-13). A Dictionary tab is only an idea for later (section 13, open question), not in this
+version.
 
 ### 5.8 What never animates
 
@@ -362,8 +376,9 @@ unless replaced here (section 12).
 
 ### What the panel shows and does
 
-- R-9. The panel shall show the four tabs of spec 391 R-16 to R-22 (named as Q-4 decides), with
-  the rows of section 5.6, from the same reads Home uses (spec 391 R-28: from local stores, with
+- R-9. The panel shall show three tabs, To do, Chat and Dictations (section 5.7), with the rows of
+  section 5.6, with To do holding what spec 391 R-17 to R-19 put in Today and Waiting, in the order
+  of section 5.7, at most ten rows, from the same reads Home uses (spec 391 R-28: from local stores, with
   nothing leaving the Mac to open the panel or switch tabs).
 - R-10. When the pointer rests 250 ms on a mail row, or a mail row is selected with the keyboard,
   the panel shall grow the row and show Reply, Draft and ⋯ under it, and collapse it 120 ms after
@@ -615,8 +630,7 @@ until one scheduled night is green.
   while a sampler records both windows' frames from `CGWindowListCopyWindowInfo` at 60 Hz, the
   runner display's rate. Slice 1 measures the sampler's own cost and the record states it.
 
-Each tag is added, failing, in the slice that needs it. Q-4's answer may rename the Waiting tab and
-move mail into Today; the criteria below hold for both answers, and AC-7's seed follows it.
+Each tag is added, failing, in the slice that needs it.
 
 ### The panel and its interface
 
@@ -654,9 +668,12 @@ move mail into Today; the criteria below hold for both answers, and AC-7's seed 
 
 ### What it shows and does
 
-- AC-7 (R-9, R-12, spec 391 R-14, R-16, R-20 to R-22): end to end: on each tab the panel shows the
-  rig's seeded rows and counts, and the one-line empty state on an empty one; it opens on the tab
-  spec 391 R-14 says; Chat shows the thread, New and "Older chats in HyperMe"; a click on a
+- AC-7 (R-9, R-12, section 5.7, spec 391 R-13, R-14, R-20 to R-22): end to end: there are three
+  tabs; To do shows the rig's seeded event, a connector's approval, an overdue task, a GitHub task
+  and a mail thread in section 5.7's order, at most ten rows then "n more in HyperMe", with its
+  count; showing it clears both parts of the ring; each tab shows the one-line empty state when
+  empty; the panel opens on To do while the ring is on and the first time each day, otherwise on
+  the last tab; a dictation's line is cut to one line; Chat shows the thread, New and "Older chats in HyperMe"; a click on a
   dictation puts its text on the clipboard at once, ⌘↵ pastes it again into the fixture, a failed
   one shows Retry, and a double-click opens History at it. [check: e2e::panel_tabs_show_the_seed,
   e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, live::panel_paste_again]
@@ -753,8 +770,8 @@ checks are green.
 | 0 | **Measure and spike, no product code.** Today's web panel on the runner and in the M slot: click to first frame, memory and CPU with the panel open and after it closes, the drag (it closes today, so only open and memory). A spike build: an empty AppKit panel as a child of Hyper's, dragged by the gesture helper, with both frames recorded, a hop and a shrink in mid-drag, the three questions of 7.4 risk 1; a text field in it, hidden and shown three times; SwiftUI linked and never opened, measured. Results to `docs/results/`; choose the drag path of 5.2 and AppKit or SwiftUI by 7.3 | baselines for AC-13, AC-14; decides 7.4 risks 1, 2, 4 |
 | 1 | **The missing rig pieces.** The accessibility reader, intent injection, the frame sampler, each with an offline test; AX permission in `e2e.yml`; `live::panel_follows_drag` and `e2e::panel_tabs_show_the_seed` added, failing | AC-6, AC-7 (red) |
 | 2 | **The interface and an empty panel.** `hm_panel_*`, the model v1 with golden files, the geometry function and context, `Tokens.swift`, the view slot (R-14b), focus through Rust; the panel opens, closes, and moves with Hyper on a drag, which no longer closes it (item 3) | AC-1 to AC-6a, AC-10b |
-| 3 | **Today.** Event line and Join, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
-| 4 | **Waiting (or To review) and Dictations**, with item 20 | AC-7, part of AC-11 |
+| 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
+| 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: focus, dictation into the box, ↵ phases, streaming, command cards, links | AC-9, AC-10, AC-10a |
 | 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
 | 7 | **The switch**: the web sheet removed (R-17), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
@@ -783,6 +800,7 @@ Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own 
 | R-26, "the start of a drag of the bubble" closes the sheet; AC-11 and AC-18's "a drag of the bubble with the sheet open closes the sheet" | R-6 to R-8 |
 | R-45, "the sheet stays the existing web page in the pill's panel" | R-1, R-17 |
 | R-32 to R-34 for the sheet | R-18 to R-21 |
+| R-16's four tabs; R-14 and R-13 where they name Today and Waiting | Three tabs, To do, Chat, Dictations; To do takes both names' places (section 5.7) |
 | AC-15's sheet screenshots | AC-11, AC-12 |
 
 ## 13. Questions for the owner
@@ -794,9 +812,9 @@ Plain product choices. Each has the recommended default; the coordinator asks.
 | Q-1 | Your item 3 says the panel stays open and moves with Hyper. Recorded as decided (6 December 2026), not asked again | Decided |
 | Q-2 | While you drag Hyper, the panel stays on its side, and jumps to the other side only when it would run off the screen. Or should it always face the middle of the screen as it does when it opens? | Jumps only when forced |
 | Q-3 | After you drop Hyper, the panel stays on the side it has. Or should it move to face the middle of the screen? | Stays |
-| Q-4 | Waiting is renamed **To review** (drafts, approvals, suggestions waiting for your look), and **Today** shows everything on you today, mail you must answer included. Or keep the names, or one "To do" tab with every open task (which grows into a second Home) | Today and To review |
+| Q-4 | Waiting is renamed **To review**, and **Today** shows everything on you today. Or keep the names, or one tab | **Answered, changed:** one tab, To do, with everything that needs doing; "To review" dropped; room for a later tab (section 5.7) |
 | Q-5 | On a mail row: ↵ makes a draft, ⌘↵ opens Gmail to reply, and ⋯ holds Summarise in Chat, Open in HyperMe and Not now | As written |
-| Q-6 | In the panel, Tab does nothing, and ⌘1 to ⌘4 and ⌘↑ work even while you type in the box | Yes |
+| Q-6 | In the panel, Tab does nothing, and ⌘1 to ⌘3 (⌘4 before the tabs merged) and ⌘↑ work even while you type in the box | Yes |
 | Q-7 | The ask box grows to three lines for long text, with ⇧↵ for a new line | Yes |
 | Q-8 | ⌘↑ with a row selected opens that row in HyperMe (that task, that mail), not only the page | Yes |
 | Q-9 | Later: cards and the Draft panel also move with Hyper when you drag it | Yes, after the panel ships |
@@ -804,8 +822,13 @@ Plain product choices. Each has the recommended default; the coordinator asks.
 | Q-11 | Until Q-9 is built, a card or a mail Draft showing beside Hyper still closes when you drag Hyper, while the quick panel moves with it. Fine for now, or should cards and Drafts wait for Q-9 and the panel ship with them? | Fine for now |
 | Q-12 | With "Show Hyper while idle" off, ⌥Space opens the panel where Hyper would sit, and Hyper stays hidden. Or should Hyper appear with it? | Hyper stays hidden |
 
-Q-4 decides the tab names and whether mail threads show in Today; the slices build either answer
-(section 9). Q-2 to Q-12 can be asked as default and veto, in one batch with the mockups.
+**The owner's answers, 17 December 2026**, by button in the coordinator's session, recorded on
+PR #1056: Q-2 and Q-3 "Se queda en su lado" (the recommended option); Q-5 to Q-12 "Vale todo" (every
+recommendation accepted, Q-11 and Q-12 included); Q-4 changed as above.
+
+**Open, not in this version:** a Dictionary tab in the panel (his words: "si en el quick panel puede
+tener sentido el diccionario"). The fourth tab's room is kept for it or for something else; it gets
+its own issue if he asks for it.
 
 ## 14. Pre-mortem
 
@@ -885,7 +908,7 @@ The architect's two questions for the owner are Q-11 and Q-12.
 | 5 | "Nothing leaves the Mac" is false for Draft and Summarise | 5.6 and R-11 reworded; AC-8 asserts the stand-in model gets the thread only after Draft or Summarise |
 | 6 | Is a stray ↵ swallowed or passed through? | 5.4: taken, as today (`KEYS` holds ↵ while the keys are held); AC-9 checks it reaches neither the fixture nor a row |
 | 7 | Budgets not honest about what was measured | Section 6's budgets are held against slice 0's baseline on the same machine and tool; 79.9 ms marked as the slowest, taken to be the first; 12 MB marked as chosen; 0.062% marked 80 s and R-21 compares in the same run; AC-14 adds a 120 Hz drag on his Mac |
-| 8 | Q-4 is open but the ACs assume it | Section 9: the ACs hold for either answer, and AC-7's seed follows it |
+| 8 | Q-4 is open but the ACs assume it | Answered by the owner (one To do tab); AC-7 now checks that |
 
 Critic follow-ups taken: tracking areas `.activeAlways` (7.3); ordering against the web cards'
 panel (7.4 risk 5); the drop glide (5.2); AC-16 is a CI step, not a Rust test; DESIGN.md's hover
