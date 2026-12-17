@@ -56,6 +56,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
   ([#634](https://github.com/AndresHG/hyperme/issues/634)).
+- A task title a command writes starts with a capital letter, set once in
+  `commands/task_actions.rs` (`task_title`), never in a page; only that letter changes, and a
+  first word that is a name with an inner capital, a link or a number is left alone. Tasks
+  mirrored from mail, GitHub or Linear keep their titles
+  ([#1027](https://github.com/AndresHG/hyperme/issues/1027), owner's feedback 22).
 
 ## Open questions
 

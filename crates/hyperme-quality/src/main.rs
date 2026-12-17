@@ -26,6 +26,7 @@ usage:
   hyperme-quality run --set DIR [--names FILE] [--dictionary FILE] [--only es-01,en-02]
                       [--level light] [--prompt v4] [--deadline-ms N] [--config FILE] [--network TEXT]
                       [--reuse-raw FILE [--pace-ms N]] [--input-delay-ms N] [--out FILE | --no-results]
+                      [--pasted FILE]
   hyperme-quality import --set DIR [--history DIR] [--days N]
   hyperme-quality edit --set DIR [--only ID,ID] [--config FILE] [--app NAME] [--network TEXT]
                        [--out FILE]
@@ -43,6 +44,9 @@ AC-10); it needs `cargo run -p hyperme-quality --features input-delay -- run ...
 
 Keys come from SPEECHMATICS_API_KEY / GROQ_API_KEY (the provider name in capitals, then
 _API_KEY), or else from the keychain entries the app uses.
+
+--pasted FILE also writes every pasted text as JSON ({\"es-01\": \"text\"}), for scoring
+elsewhere; it holds the texts, so keep it out of the repository like the set.
 
 `--set samples` is the app's own sample folder: the dictations you corrected in History.";
 
@@ -83,6 +87,7 @@ struct Options {
     network: Option<String>,
     out: Option<PathBuf>,
     no_results: bool,
+    pasted: Option<PathBuf>,
     history: Option<PathBuf>,
     days: Option<u64>,
     app: Option<String>,
@@ -136,6 +141,7 @@ impl Options {
                 "--network" => o.network = Some(value()?),
                 "--out" => o.out = Some(value()?.into()),
                 "--no-results" => o.no_results = true,
+                "--pasted" => o.pasted = Some(value()?.into()),
                 "--history" => o.history = Some(value()?.into()),
                 "--days" => o.days = Some(number(value()?)?),
                 "--app" => o.app = Some(value()?),
@@ -747,6 +753,11 @@ fn run(o: &Options) -> Result<(), String> {
     )
     .map_err(|e| format!("writing {}: {e}", texts_path.display()))?;
     eprintln!("Texts (private): {}", texts_path.display());
+    if let Some(path) = &o.pasted {
+        std::fs::write(path, gold_draft(&results))
+            .map_err(|e| format!("writing {}: {e}", path.display()))?;
+        eprintln!("Pasted texts (private): {}", path.display());
+    }
     // A live run's raw transcripts, for cleanup-only replays with --reuse-raw. A late input's
     // transcripts lack their first words, so they are kept neither for --reuse-raw nor as
     // drafts of gold (review of PR 801).
@@ -917,6 +928,13 @@ mod tests {
 
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// Theme A, thread 2: `--pasted FILE` is read, so cleanup outputs can be scored apart.
+    #[test]
+    fn pasted_names_its_file() {
+        let o = Options::parse(&args("--set x --pasted p.json")).unwrap();
+        assert_eq!(o.pasted, Some(PathBuf::from("p.json")));
     }
 
     /// Spec 671 AC-10 (issue 753): `--input-delay-ms N` is read as N ms; without the replay
