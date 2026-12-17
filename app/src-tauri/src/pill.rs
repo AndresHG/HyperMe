@@ -2006,6 +2006,36 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
     })
 }
 
+/// Issue #1036: the alert at the start of a spell of the cleanup provider's limit (its rate
+/// limit or quota). With a fallback, it says the fallback cleans meanwhile; with none, that text
+/// is pasted without cleanup, and Open leads to the cleanup row, where the fallback is set.
+pub fn limit_notice(config: &Config, notice: hyperme_core::fallback::LimitNotice) -> Card {
+    let name = |id: &str| {
+        config
+            .provider(id)
+            .map_or_else(|| id.to_owned(), |p| p.name.clone())
+    };
+    let detail = match (notice, config.cleanup.fallback.as_ref()) {
+        (hyperme_core::fallback::LimitNotice::Fallback, Some(spare)) => format!(
+            "{} cleans your text until the limit resets.",
+            name(&spare.provider)
+        ),
+        _ => "Text is pasted without cleanup until it resets. \
+              Set a cleanup fallback in Settings to keep cleaning."
+            .to_owned(),
+    };
+    Card::Alert(AlertView {
+        title: format!("{} limit reached", name(&config.cleanup.provider)),
+        detail,
+        action: "Open".to_owned(),
+        link: Some(format!(
+            "hyperme://settings/providers/{}",
+            Role::Cleanup.section()
+        )),
+        copy: None,
+    })
+}
+
 /// Whether a dictation's closing pill tells of a move away from a silent microphone (#723, the
 /// owner's answer on #832): a plain paste, or nothing heard. "Raw text" and "via" keep their own
 /// caveat, which no other place shows. Drawn as "Raw text" is (a result with a caveat), and held
@@ -2147,6 +2177,41 @@ mod tests {
         assert_eq!(
             alert.link.as_deref(),
             Some("hyperme://settings/providers/speech")
+        );
+    }
+
+    /// Issue #1036, AC-3: with no fallback, the limit notice names the provider, says the text
+    /// is pasted without cleanup and points to the cleanup fallback; with one, it names it.
+    #[test]
+    fn the_limit_notice_says_what_happens_and_where_to_fix_it() {
+        use hyperme_core::config::{self, Config, DEFAULT_CONFIG, Role};
+        use hyperme_core::fallback::LimitNotice;
+        let alert = |config: &Config, notice| match super::limit_notice(config, notice) {
+            super::Card::Alert(alert) => alert,
+            other => panic!("an alert, not {other:?}"),
+        };
+        let none = alert(&Config::default(), LimitNotice::Raw);
+        assert_eq!(none.title, "Groq limit reached");
+        assert_eq!(
+            none.detail,
+            "Text is pasted without cleanup until it resets. Set a cleanup fallback in Settings \
+             to keep cleaning."
+        );
+        assert_eq!(
+            none.link.as_deref(),
+            Some("hyperme://settings/providers/cleanup")
+        );
+        let text = config::set_fallback(
+            DEFAULT_CONFIG,
+            Role::Cleanup,
+            Some(("openai", "gpt-6-luna")),
+        )
+        .unwrap();
+        let config = Config::parse(&text, std::path::Path::new("c.toml")).unwrap();
+        let spare = alert(&config, LimitNotice::Fallback);
+        assert_eq!(
+            spare.detail,
+            "OpenAI cleans your text until the limit resets."
         );
     }
 

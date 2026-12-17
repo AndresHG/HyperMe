@@ -8,8 +8,10 @@
 //! set (R-21). The whole of it runs inside the deadline (R-20).
 //!
 //! The fallback rules as built (R-21, spec 27 amended 29 November 2026):
-//! - Only stage 3 falls back. A classifier error is `Failed` at once: the classifier is the
-//!   cleanup model, and when cleanup is failing a second host is unlikely to make the deadline.
+//! - Stage 3 falls back on any error. A classifier error is `Failed` at once: the classifier is
+//!   the cleanup model, and when cleanup is failing a second host is unlikely to make the
+//!   deadline. The one exception is the provider's limit (issue #1036): a `Limited` error comes
+//!   back at once, with no request while the limit lasts, so the fallback classifies.
 //! - The fallback is for a failing provider, never for a bad answer. Two invalid answers from
 //!   the Commands model are refused (R-23) and never reach the fallback; an answer from the
 //!   fallback that is invalid is asked again of the fallback, once.
@@ -25,7 +27,7 @@ use super::dates::{CheckedDate, Said, check_dates};
 use super::keywords::{Confidence, KeywordTable, Stage1};
 use super::tools::{Refusal, Tool, ToolCall, ToolRegistry, ValidCall, validate_call};
 use crate::tasks::DayRules;
-use crate::traits::Error;
+use crate::traits::{Error, ErrorKind};
 
 /// What stage 3's model answered.
 #[derive(Debug, Clone, PartialEq)]
@@ -369,10 +371,16 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
     /// Stage 2 (R-8a): the tools of the row the classifier names, or `None` to paste.
     async fn classify(&self, command: &str) -> Result<Option<Vec<String>>, Error> {
         let rows = self.table.offered(self.registry);
-        let answer = self
-            .classifier
-            .classify(&classifier_prompt(&rows), &data(command, None))
-            .await?;
+        let (system, user) = (classifier_prompt(&rows), data(command, None));
+        let answer = match (
+            self.classifier.classify(&system, &user).await,
+            self.fallback,
+        ) {
+            (Err(error), Some(fallback)) if error.kind == ErrorKind::Limited => {
+                fallback.classify(&system, &user).await?
+            }
+            (answer, _) => answer?,
+        };
         let mut names: Vec<&str> = rows.iter().map(|(row, _)| row.command.as_str()).collect();
         names.push(DICTATION);
         let name = named(&answer, &names);

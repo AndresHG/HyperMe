@@ -4,6 +4,7 @@
 mod common;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
@@ -183,5 +184,107 @@ fn ac14_every_provider_set_is_a_destination_fallbacks_included() {
             (Role::Cleanup, "OpenAI", Some("Groq")),
             (Role::Commands, "Groq", None),
         ]
+    );
+}
+
+/// Issue #1036, AC-1, AC-2: a main provider at its limit hands over as any failure does, and the
+/// wrapper says the limit was the reason, so the notice can tell it from a failing provider.
+#[tokio::test]
+async fn a_limited_main_provider_is_reported_as_limited() {
+    let log = Log::new();
+    let mut main = FakeCleanup::new(&log, "");
+    main.reply = Err(err(ErrorKind::Limited, "groq: the limit is reached"));
+    let both = Fallback::new(main, Some((FakeCleanup::new(&log, "Clean."), via())));
+    let (result, text) = clean(&both).await;
+    result.unwrap();
+    assert_eq!(text, "Clean.");
+    assert!(both.main_limited());
+    assert_eq!(both.fallback_used(), Some(via()));
+
+    let other = Fallback::new(
+        FakeCleanup::new(&log, "Main."),
+        Some((FakeCleanup::new(&log, "Clean."), via())),
+    );
+    clean(&other).await.0.unwrap();
+    assert!(!other.main_limited());
+}
+
+/// Issue #1036 (architect, point 5): while the main provider is at its limit, key-down warms the
+/// fallback, which is the one that will answer; otherwise only the main one (R-30).
+#[tokio::test]
+async fn while_limited_the_fallback_is_warmed() {
+    let (main_log, spare_log) = (Log::new(), Log::new());
+    let mut main = FakeCleanup::new(&main_log, "");
+    main.warm_error = Some(err(ErrorKind::Limited, "groq: the limit is reached"));
+    let both = Fallback::new(main, Some((FakeCleanup::new(&spare_log, "x"), via())));
+    both.warm().await.unwrap();
+    assert!(spare_log.entries().contains(&"warmed".to_owned()));
+
+    let mut main = FakeCleanup::new(&main_log, "");
+    main.warm_error = Some(err(ErrorKind::Network, "groq: down"));
+    let spare_log = Log::new();
+    let both = Fallback::new(main, Some((FakeCleanup::new(&spare_log, "x"), via())));
+    assert!(both.warm().await.is_err());
+    assert!(spare_log.entries().is_empty());
+}
+
+/// Issue #1036, AC-3: with no fallback, a cleanup at the provider's limit pastes the raw
+/// transcript, says "Raw text", and its trace records the limit. One notice per limit spell:
+/// not on the second limited dictation, and again only after the main provider has cleaned one.
+#[tokio::test(start_paused = true)]
+async fn ac3_a_limit_with_no_fallback_pastes_raw_and_brings_one_notice() {
+    use hyperme_core::fallback::{LimitNotice, LimitSpell};
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "please send the numbers");
+    let limited = || {
+        let mut c = FakeCleanup::new(&log, "");
+        c.reply = Err(err(ErrorKind::Limited, "groq: the limit is reached"));
+        c
+    };
+    let mut h = Harness::start(&log, speech.clone(), limited(), settings());
+    let dictate = async |h: &mut Harness, done: Status| {
+        h.send(Event::KeyDown).await;
+        h.frames(0, 3).await;
+        tokio::time::sleep(ms(400)).await;
+        h.send(Event::KeyUp).await;
+        h.until(&done).await;
+        h.until(&Status::Idle).await;
+    };
+    let raw = Status::Done {
+        raw: true,
+        via: None,
+    };
+    dictate(&mut h, raw.clone()).await;
+    dictate(&mut h, raw.clone()).await;
+    let switch = |cleanup| {
+        Arc::new(hyperme_core::dictation::Providers {
+            speech: speech.clone(),
+            cleanup,
+        })
+    };
+    h.switch
+        .send(switch(FakeCleanup::new(&log, "Please send the numbers.")))
+        .unwrap();
+    let clean = Status::Done {
+        raw: false,
+        via: None,
+    };
+    dictate(&mut h, clean).await;
+    h.switch.send(switch(limited())).unwrap();
+    dictate(&mut h, raw).await;
+    h.settle().await;
+
+    let traces = h.traces.all();
+    assert_eq!(traces.len(), 4);
+    let flags: Vec<_> = traces
+        .iter()
+        .map(|t| t.root().bool("cleanup_limited"))
+        .collect();
+    assert_eq!(flags, [Some(true), Some(true), None, Some(true)]);
+    let mut spell = LimitSpell::default();
+    let notices: Vec<_> = traces.iter().map(|t| spell.observe(t)).collect();
+    assert_eq!(
+        notices,
+        [Some(LimitNotice::Raw), None, None, Some(LimitNotice::Raw)]
     );
 }

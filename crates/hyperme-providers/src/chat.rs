@@ -5,9 +5,10 @@
 //! classifier (specs/27-voice-commands, C-8) and the tasks on the same host find the connection
 //! the cleanup warm-up opened on key-down (R-34). No host follows a redirect (R-7).
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use hyperme_core::traits::{Error, ErrorKind};
 use reqwest::StatusCode;
@@ -17,6 +18,10 @@ use serde_json::Value;
 use crate::cleanup::{model_not_found, provider_error};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The longest wait a `retry-after` is taken for (issue #1036): a larger or broken value costs
+/// at most one request an hour to the limited model.
+const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// The Messages API version the provider layer sends (spec 560, R-16): the one Anthropic's docs
 /// use (platform.claude.com/docs, checked 6 December 2026). It refuses `temperature`, `top_p` and
@@ -34,6 +39,13 @@ pub struct ChatHost {
     /// The key's header (`Authorization` or `x-api-key`), marked sensitive, and any other header
     /// the protocol needs. Empty for a server that needs no key, such as one on this Mac.
     auth: HeaderMap,
+    /// Issue #1036: per model, until when the provider said to wait after a 429 (its
+    /// `retry-after`). Until then a request for that model fails at once with
+    /// [`ErrorKind::Limited`] and nothing is sent, so a fallback answers with no wasted wait.
+    /// Shared by every clone, as the client is: cleanup, the classifier and the tasks on the host.
+    /// Wall-clock time, so a Mac asleep through the wait finds it over on waking. A settings
+    /// change builds new hosts, and the wait starts empty again: one more 429 at most.
+    limits: Arc<Mutex<HashMap<String, SystemTime>>>,
 }
 
 impl fmt::Debug for ChatHost {
@@ -87,6 +99,7 @@ impl ChatHost {
             provider: provider.to_owned(),
             endpoint: endpoint.trim_end_matches('/').to_owned(),
             auth,
+            limits: Arc::default(),
         })
     }
 
@@ -120,13 +133,16 @@ impl ChatHost {
         )
     }
 
-    /// Sends `body` to `{endpoint}/{path}`. The response is not checked yet.
+    /// Sends `body` for `model` to `{endpoint}/{path}`, unless the provider's limit for `model`
+    /// is still on (issue #1036). The response is not checked yet.
     pub(crate) async fn post(
         &self,
         role: &str,
         path: &str,
         body: &Value,
+        model: &str,
     ) -> Result<reqwest::Response, Error> {
+        self.not_limited(model)?;
         self.authorized(self.http.post(format!("{}/{path}", self.endpoint)))
             .json(body)
             .send()
@@ -137,6 +153,7 @@ impl ChatHost {
     /// Opens the connection ahead of time (R-2, R-34): `GET /models`, its body read so the
     /// connection goes back to the pool.
     pub(crate) async fn warm(&self, role: &str, model: &str) -> Result<(), Error> {
+        self.not_limited(model)?;
         let response = self
             .authorized(self.http.get(format!("{}/models", self.endpoint)))
             .send()
@@ -158,8 +175,52 @@ impl ChatHost {
         if status.is_success() {
             return Ok(response);
         }
+        self.note_limit(&response, model);
         let body = response.text().await.unwrap_or_default();
         Err(self.failure(status, &body, model))
+    }
+
+    /// Issue #1036: after a 429, waits as long as its `retry-after` says (in seconds, as Groq
+    /// sends it; at most [`LONGEST_WAIT`]) before `model` is asked again. A 429 without one, or
+    /// with one that is not a number of seconds, sets no wait: each request asks again.
+    pub(crate) fn note_limit(&self, response: &reqwest::Response, model: &str) {
+        if response.status() != StatusCode::TOO_MANY_REQUESTS {
+            return;
+        }
+        let Some(wait) = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(|s| Duration::from_secs_f64(s.min(LONGEST_WAIT.as_secs_f64())))
+        else {
+            return;
+        };
+        self.limits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(model.to_owned(), SystemTime::now() + wait);
+    }
+
+    /// `Limited`, with no request, while the wait after a 429 for `model` is on.
+    fn not_limited(&self, model: &str) -> Result<(), Error> {
+        let mut limits = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        match limits.get(model) {
+            Some(until) if SystemTime::now() < *until => Err(self.limit_reached(model)),
+            Some(_) => {
+                limits.remove(model);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn limit_reached(&self, model: &str) -> Error {
+        self.error(
+            ErrorKind::Limited,
+            format!("the rate limit or quota for {model} is reached"),
+        )
     }
 
     /// The error for a failed answer whose body was read. The body of a 401 can echo part of
@@ -170,6 +231,9 @@ impl ChatHost {
                 ErrorKind::Auth,
                 "the key was rejected. Check it in Settings",
             );
+        }
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return self.limit_reached(model);
         }
         if model_not_found(status, body) {
             return self.error(
