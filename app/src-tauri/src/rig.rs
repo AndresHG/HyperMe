@@ -1104,7 +1104,7 @@ hold_ms = 1600
             tool: "add_tasks".to_owned(),
             arguments: r#"{"tasks":[{"title":"call the bank"}]}"#.to_owned(),
         }];
-        let text = scenario.cleanup.text.clone();
+        let words = scenario.cleanup.clone();
         let _forced = forced::scenario(scenario);
         runtime.block_on(async {
             let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1120,7 +1120,7 @@ hold_ms = 1600
                 None,
             )
             .unwrap();
-            tokio::spawn(stand_ins::serve_cleanup(cleanup, text));
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, words));
             let config =
                 hyperme_core::config::Config::parse(&config_text, Path::new("config.toml"))
                     .unwrap();
