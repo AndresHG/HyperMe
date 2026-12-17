@@ -6,6 +6,28 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - not yet released
+
+Three fixes to mail drafts, found in the 0.3.1 sitting: a Draft you switch off closes, Gmail's
+approval card shows the first time you press Save, and an account whose sign-in did not grant
+drafts shows Drafts as off.
+
+### Changed
+
+- When you untick drafts on Google's consent page, the account shows Drafts as off, and its page
+  in Settings → Connectors says "Sign in again to let Hyper save drafts". A Draft for that account
+  stops at "Turn on drafts for <account>" before anything is read from Gmail or sent to your
+  model, and Privacy no longer lists drafts for it. Likewise, a Linear sign-in that did not grant
+  writing takes no ticket ("Linear needs you to sign in again") and offers no "Close … in Linear
+  too?" (#990).
+
+### Fixed
+
+- Switching drafts off for an account, for example by signing in again with Drafts unticked,
+  closes the open Draft's card; before, the Draft ended but its card stayed on screen (#968).
+- Save on a Draft shows Gmail's approval card in one step, also when Settings is still loading;
+  before, the card could miss the page, and Save waited with nothing on screen (#978).
+
 ## [0.3.1] - 2026-12-13
 
 The leftovers of 0.2 and 0.3: HyperMe says why when it cannot do what you asked, a tool you
