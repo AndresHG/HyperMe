@@ -27,6 +27,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   loses a dictation (owner, 26 November 2026).
 - Speechmatics stays the speech provider (30 November 2026,
   [research](../research/2026-11-30-speech-providers.md)); long dictations are still open.
+- AssemblyAI (streaming, with the word list) becomes a speech provider the user can select; the
+  default stays Speechmatics (owner, 17 December 2026,
+  [research](../research/2026-12-17-speech-and-cleanup-providers.md)). It needs a paid AssemblyAI
+  account, with training on customer audio switched off. A separate thread builds it.
 - Every provider on its own API, a default model for tasks with per-task overrides (owner,
   6 December 2026, [spec 560](../../specs/560-provider-layer/spec.md)). Model names live in
   config, never in code.
@@ -194,13 +198,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026; second
   round the same evening: three full tables, 148 clips (his voice 90, 49 Spanish), paired
   intervals, two judges).
-  - **Speech, decided by the owner (17 December 2026):** AssemblyAI (streaming, with the word list)
-    becomes a speech provider the user can select in Settings; the default stays Speechmatics for
-    now, and he may switch his own copy later. His words: "parece que funciona muy bien … que se
-    pueda seleccionar … habilitémoslo". A separate thread builds it. The measurements behind it:
-    53 of 58 names on his voice against Speechmatics' 27; WER a tie (−2.8 to +1.4 points); an
-    estimated p90 of 791 ms with 20b. AssemblyAI needs a paid account (the free plan allows 5 new
-    sessions a minute), and its training on customer audio is on by default and must be switched off.
+  - Speech: decided (see Decisions): AssemblyAI selectable, Speechmatics the default.
   - Cleanup: keep `gpt-oss-20b` on Groq (Flash-Lite judged better on his real dictations but misses
     deadlines and is slow; only Groq models keep the total under 800 ms). Groq 120b and Qwen on his
     38 real dictations wait for the quota reset. Groq plan: stay free while 20b only cleans (busiest

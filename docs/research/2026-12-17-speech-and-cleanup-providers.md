@@ -58,7 +58,7 @@ In plain words:
   - On his real dictations, Flash-Lite beats today's 20b, but it is too slow and misses too many
     deadlines.
   - On the wider set, the cheap models tie with each other.
-  - Opus 5.5 is better than all of them, but it takes 2 to 4 seconds and costs about 35 times as
+  - Opus 5.5 is better than all of them, but it takes 2 to 5 seconds and costs about 35 times as
     much. It is a reference here, not a candidate.
 
 Not finished yet, and why:
@@ -78,13 +78,14 @@ Not finished yet, and why:
 Written before the runs, as defaults the owner can overrule (study plan, quoted):
 
 - **Speech.** "Switch from Speechmatics only if all of these hold:
-  1. On his voice (79 clips; 90 after his 11 newest corrections), names right is better, with a paired 95% bootstrap interval that
+  1. On his voice (79 clips), names right is better, with a paired 95% bootstrap interval that
      leaves out 0.
   2. WER is not worse by more than 1 point at the interval's upper end.
   3. The estimated p90 from key release to cleaned text stays at or under 800 ms with the
      chosen cleanup.
   4. No limit blocks normal back-to-back use. Otherwise stay, because a switch means building a
      provider."
+  (His voice is 90 clips after his 11 newest corrections.)
 - **Cleanup.** "If every interval against the incumbent crosses 0, the models are tied on quality.
   The choice then falls to deadline misses, p90 time, cost and limits, in that order." The primary
   measures are edits per 100 against his gold and the judge's overall score.
@@ -153,8 +154,8 @@ from Speechmatics on the same clips.
 | **AssemblyAI STT-3.7, word list** | **10.5%** | −2.8 to +1.4 (tie) | **53/58** | **+33 to +59** | **1** | 206 / 329 | 0.30, billed while the socket is open | 2.04 / 5.81 | **free plan: 5 new sessions a minute** |
 | Soniox `stt-rt-v6`, word list, es+en strict | 10.9% | −2.4 to +1.5 (tie) | 48/58 | +22 to +51 | 3 | 270 / 325 | 0.12 | 0.82 / 2.33 | none |
 | Soniox, no list | 11.6% | −1.6 to +2.2 (tie) | 30/58 | tie | 4 | – | 0.12 | 0.82 / 2.33 | none |
-| Google `gemini-transcribe-live-1`, list | 11.8% (86 clips) | −0.7 to +3.0 (tie) | 48/58 | +22 to +51 | 2 | 456 / 609 (all clips) | about 0.38 | 2.58 / 7.36 | refused 4 clips for "high demand" |
-| OpenAI `gpt-transcribe` (upload, not streamed) | 8.8% | **−4.5 to −0.7** | 37/58 | tie | 1 | 644 / 1304 (upload: not comparable) | 0.27 | 1.84 / 5.23 | none |
+| Google `gemini-transcribe-live-1`, list | 11.8% (86 clips) | −0.7 to +3.0 (tie) | 48/58 | +22 to +51 | 2 | 468 / 655 (all clips) | about 0.38 | 2.58 / 7.36 | refused 4 clips for "high demand" |
+| OpenAI `gpt-transcribe` (upload, not streamed) | 8.8% | **−4.5 to −0.7** | 37/58 | tie | 1 | 691 / 1375 (upload: not comparable) | 0.27 | 1.84 / 5.23 | none |
 | Deepgram Nova-3 `multi`, list | 22.1% | +8.8 to +12.8 (worse) | 25/58 | tie | 1 | 140 / 227 (all clips) | 0.35 + 0.08 for the list | 2.90 / 8.26 | none |
 | Deepgram, no list | 22.2% | +9.0 to +12.9 (worse) | 15/58 | worse | 1 | 135 / 203 (all clips) | 0.35 | 2.37 / 6.73 | none |
 
@@ -259,8 +260,8 @@ Notes on the table:
 - On the 79 clips, Haiku's fallbacks went from 4 to 2 and Flash-Lite's from 8 to 2.
 
 Differences of this size between models are not real. Fallbacks depend on the provider's load
-at that moment: this evening, Luna's fallbacks ranged from 22 of 90 (on Speechmatics text) to 44
-of 107 (on Soniox text, the first set).
+at that moment: this evening, Luna's fallbacks on his voice ranged from 22 of 90 (on Speechmatics text) to 42
+of 90 (on Soniox text).
 
 **The judge checked.**
 - A second judge, not a Claude model (GPT-6 Luna at effort medium, 40 clips, 17 pipelines), ranks
@@ -280,6 +281,8 @@ His voice, 90 clips (Flash-Lite 79) [M].
   - Haiku: 15.54 against 17.24 (−13.1 to +9.5);
   - Flash-Lite: 10.00 against 11.01 (−2.8 to +0.6);
   - Opus reference: 8.51 against 9.54 (−2.7 to +0.5).
+  - With no cleanup at all, AssemblyAI's raw text needs fewer edits than Speechmatics' (8.75
+    against 10.37, −3.3 to −0.1).
 - The judge's overall score, below, is the secondary measure. It does separate the providers. It
   is shown in full because two independent judges rank the pipelines almost the same way
   (rank correlation 0.91).
@@ -325,7 +328,7 @@ Luna 3.17 (+0.2 to +1.4). AssemblyAI + Haiku 3.92 against 3.33 (+0.0 to +1.2). S
 What the time table says:
 - Only a Groq cleanup (20b or Qwen) keeps a pipeline under the 800 ms budget at p90.
 - Haiku, Luna and Flash-Lite are over it for most dictations, whatever the speech provider.
-- Opus takes 2 to 4 s and is a reference only.
+- Opus takes 2 to 5 s and is a reference only.
 
 ## Plan limits and data use [V, read 17 December 2026]
 
