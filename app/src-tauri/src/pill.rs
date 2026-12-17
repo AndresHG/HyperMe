@@ -2017,26 +2017,23 @@ pub fn limit_notice(config: &Config, notice: hyperme_core::fallback::LimitNotice
     };
     use hyperme_core::fallback::LimitNotice;
     // A fallback on the main provider (another of its models, as Groq limits each model on its
-    // own) is named by its model (review 2 of PR 1039).
+    // own) is named by its model, without its vendor prefix (review 2 of PR 1039).
     let spare = config.cleanup.fallback.as_ref().map(|f| {
         if f.provider == config.cleanup.provider {
-            f.model.clone()
+            f.model.rsplit('/').next().unwrap_or(&f.model).to_owned()
         } else {
             name(&f.provider)
         }
     });
+    // Each detail fits the alert's one line (the E2E's images of PR 1039); Open goes to the
+    // cleanup row of Settings, where the fallback is set.
     let detail = match (notice, spare) {
         (LimitNotice::Fallback, Some(spare)) => {
-            format!("{spare} cleans your text until the limit resets.")
+            format!("{spare} cleans your text until it resets.")
         }
         // A fallback is set but failed too (reviews of PR 1039).
-        (LimitNotice::Raw, Some(spare)) => format!(
-            "{spare} could not clean it either. Text is pasted without cleanup until the limit \
-             resets."
-        ),
-        (_, None) => "Text is pasted without cleanup until it resets. \
-              Set a cleanup fallback in Settings to keep cleaning."
-            .to_owned(),
+        (LimitNotice::Raw, Some(spare)) => format!("{spare} failed too. Pasted without cleanup."),
+        (_, None) => "Pasted without cleanup. Open to add a fallback.".to_owned(),
     };
     Card::Alert(AlertView {
         title: format!("{} limit reached", name(&config.cleanup.provider)),
@@ -2208,43 +2205,40 @@ mod tests {
         assert_eq!(none.title, "Groq limit reached");
         assert_eq!(
             none.detail,
-            "Text is pasted without cleanup until it resets. Set a cleanup fallback in Settings \
-             to keep cleaning."
+            "Pasted without cleanup. Open to add a fallback."
         );
         assert_eq!(
             none.link.as_deref(),
             Some("hyperme://settings/providers/cleanup")
         );
-        let text = config::set_fallback(
-            DEFAULT_CONFIG,
-            Role::Cleanup,
-            Some(("openai", "gpt-6-luna")),
-        )
-        .unwrap();
-        let config = Config::parse(&text, std::path::Path::new("c.toml")).unwrap();
-        let spare = alert(&config, LimitNotice::Fallback);
+        let with = |provider, model| {
+            let text = config::set_fallback(DEFAULT_CONFIG, Role::Cleanup, Some((provider, model)))
+                .unwrap();
+            Config::parse(&text, std::path::Path::new("c.toml")).unwrap()
+        };
+        let other = with("openai", "gpt-6-luna");
         assert_eq!(
-            spare.detail,
-            "OpenAI cleans your text until the limit resets."
+            alert(&other, LimitNotice::Fallback).detail,
+            "OpenAI cleans your text until it resets."
         );
         // A fallback that failed too is not told to set one.
         assert_eq!(
-            alert(&config, LimitNotice::Raw).detail,
-            "OpenAI could not clean it either. Text is pasted without cleanup until the limit \
-             resets."
+            alert(&other, LimitNotice::Raw).detail,
+            "OpenAI failed too. Pasted without cleanup."
         );
-        // Another model of the same provider is named by its model.
-        let text = config::set_fallback(
-            DEFAULT_CONFIG,
-            Role::Cleanup,
-            Some(("groq", "llama-3.1-8b-instant")),
-        )
-        .unwrap();
-        let config = Config::parse(&text, std::path::Path::new("c.toml")).unwrap();
+        // Another model of the same provider is named by its model, without its vendor prefix.
+        let same = with("groq", "openai/gpt-oss-120b");
         assert_eq!(
-            alert(&config, LimitNotice::Fallback).detail,
-            "llama-3.1-8b-instant cleans your text until the limit resets."
+            alert(&same, LimitNotice::Fallback).detail,
+            "gpt-oss-120b cleans your text until it resets."
         );
+        // Each fits the alert's one line, which cut the first wording (E2E images of PR 1039).
+        for config in [&Config::default(), &other, &same] {
+            for notice in [LimitNotice::Fallback, LimitNotice::Raw] {
+                let detail = alert(config, notice).detail;
+                assert!(detail.chars().count() <= 48, "{detail}");
+            }
+        }
     }
 
     use super::*;
