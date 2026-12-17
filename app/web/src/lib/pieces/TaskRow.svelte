@@ -6,9 +6,10 @@
   //
   // #1029: a mail task reads "Sender · Subject", both cut to fit, the sender's share capped (so it
   // is shorter in the narrow sheet); the tag says where the task came from. Reply and Draft come
-  // before the hover tools, whose room is always kept, so nothing moves on hover; on a narrow row
-  // the tools fold into a "⋯" menu, so no two buttons overlap. No Rename button (owner, 6 December
-  // 2026): double-click renames, and Enter on the focused title.
+  // before the hover tools, one "⋯" menu whose room is always kept, so nothing moves on hover and
+  // no two buttons overlap; on a narrow row that answers mail, the tag and buttons go under the
+  // text. No Rename button (owner, 6 December 2026): double-click renames, and Enter on the
+  // focused title.
   import { tick } from 'svelte';
   import type { LineRow, TaskAction } from '../ipc';
   import Menu from '../ui/Menu.svelte';
@@ -43,6 +44,8 @@
     { id: 'drop', label: 'Drop' },
   ];
   const tools = $derived(TOOLS.filter((t) => can(t.id)));
+  /** Reply or Draft shows on this row. */
+  const answers = $derived(!!line.reply && !!(reply || draft));
   // The tag's colour, for the sources it knows; any other reads neutral, with its word (AC-5).
   const TINTS = ['you', 'mail', 'github', 'linear', 'calendar'];
 
@@ -80,7 +83,7 @@
 </script>
 
 <div class="box">
-  <div class="task" class:sel={selected} class:open={menu} data-piece="task-row" data-source={line.source?.key}>
+  <div class="task" class:sel={selected} class:open={menu} class:answers={answers} data-piece="task-row" data-source={line.source?.key}>
     <button class="check" aria-label="Done: {line.title}" onclick={() => act('done')}></button>
     {#if renaming}
       <input
@@ -108,7 +111,7 @@
             role="button"
             tabindex="0"
             title="Double-click to rename"
-            aria-label="{line.title}: press Enter to rename"
+            aria-label="{line.sender ? `${line.sender}: ` : ''}{line.title}: press Enter to rename"
             ondblclick={rename}
             onkeydown={(e) => {
               if (e.key === 'Enter' || e.key === 'F2') {
@@ -122,18 +125,17 @@
         {/if}
       </span>
     {/if}
-    {#if line.source}<span class="source {TINTS.includes(line.source.key) ? line.source.key : 'other'}" title="From {line.source.label}">{line.source.label}</span>{/if}
-    {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
-    {#if line.reply && reply}<button class="reply" onclick={reply}>Reply</button>{/if}
-    {#if line.reply && draft}<button class="reply" onclick={draft}>Draft</button>{/if}
-    {#if tools.length}
-      <span class="tools">
-        <span class="inline">
-          {#each tools as tool (tool.id)}<button onclick={() => act(tool.id)}>{tool.label}</button>{/each}
+    <span class="meta">
+      {#if line.source}<span class="source {TINTS.includes(line.source.key) ? line.source.key : 'other'}" title="From {line.source.label}">{line.source.label}</span>{/if}
+      {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
+      {#if line.reply && reply}<button class="reply" onclick={reply}>Reply</button>{/if}
+      {#if line.reply && draft}<button class="reply" onclick={draft}>Draft</button>{/if}
+      {#if tools.length}
+        <span class="tools">
+          <button class="overflow" aria-label="More actions: {line.title}" aria-haspopup="menu" onclick={openMenu}>⋯</button>
         </span>
-        <button class="overflow" aria-label="More actions: {line.title}" aria-haspopup="menu" onclick={openMenu}>⋯</button>
-      </span>
-    {/if}
+      {/if}
+    </span>
   </div>
 </div>
 {#if tools.length}
@@ -141,7 +143,7 @@
 {/if}
 
 <style>
-  /* The row's own width decides inline tools or the "⋯" menu, in Home and in the sheet alike. */
+  /* The row's own width decides where a mail row's buttons go, in Home and in the sheet alike. */
   .box { container-type: inline-size; }
   .task { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-radius: var(--radius-control); min-height: 38px; }
   .task:hover { background: var(--color-hover); }
@@ -161,19 +163,21 @@
   .source.github { background: var(--color-fill); color: var(--color-label); }
   .source.linear { background: var(--color-accent-soft); color: var(--color-accent-text); }
   .source.calendar { background: var(--color-green-soft); color: var(--color-green-text); }
+  .meta { flex: none; display: flex; align-items: center; gap: var(--space-3); }
   .reply { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
   .reply:hover { border-color: var(--color-accent); }
   /* The tools' room is kept while hidden, so Reply and Draft never move (AC-6). */
   .tools { flex: none; display: flex; visibility: hidden; }
   .task:hover .tools, .task:focus-within .tools, .task.open .tools { visibility: visible; }
-  .inline { display: flex; gap: var(--space-1); }
   .tools button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
   .tools button:hover { border-color: var(--color-accent); }
-  .overflow { display: none; }
-  /* A narrow row folds its tools into the menu, so no two buttons overlap (AC-7). */
-  @container (max-width: 520px) {
-    .inline { display: none; }
-    .overflow { display: block; }
+  /* A narrow row that answers mail keeps the whole first line for "Sender · Subject" and puts
+     its tag and buttons under it, lined up with the text (#1029 AC-2, AC-7). */
+  @container (max-width: 420px) {
+    .task.answers { flex-wrap: wrap; row-gap: var(--space-1); }
+    .task.answers .text { flex-basis: calc(100% - 18px - var(--space-3)); }
+    .task.answers .meta { flex: 1; margin-left: calc(18px + var(--space-3)); }
+    .task.answers .tools { margin-left: auto; }
   }
   input { font: inherit; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; flex: 1; outline: none; }
 </style>

@@ -160,22 +160,30 @@ test('home-today-rows', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
-// #1029 AC-6, AC-7: on a wide window the tools show inline, after Reply and Draft, in room kept
-// for them: hovering moves nothing, and nothing overlaps at the smallest window either.
+// #1029 AC-2, AC-6, AC-7: on a wide window a mail row keeps one line and hovering moves nothing;
+// at the default size its tag and buttons sit under "Sender · Subject", which keeps the whole first
+// line; at the smallest window nothing overlaps either.
 test('home-today-rows-wide-and-small', async ({ page }) => {
   await open(page, 'home.html#home', { width: 1400, height: 700 });
-  const mail = page.locator('#today-root .tasks [data-piece="task-row"]').last();
+  let mail = page.locator('#today-root .tasks [data-piece="task-row"]').last();
   const reply = mail.getByRole('button', { name: 'Reply' });
   await page.mouse.move(0, 0);
   const before = await reply.boundingBox();
+  expect(Math.abs(before.y + before.height / 2 - ((await mail.locator('.title').boundingBox()).y + 8))).toBeLessThan(12);
   await mail.hover();
-  await expect(mail.getByRole('button', { name: 'Tomorrow' })).toBeVisible();
-  await expect(mail.getByRole('button', { name: /^More actions/ })).toBeHidden();
+  await expect(mail.getByRole('button', { name: /^More actions/ })).toBeVisible();
   expect(await reply.boundingBox()).toEqual(before);
   expect(await layoutProblems(page)).toEqual([]);
 
+  await open(page, 'home.html#home');
+  mail = page.locator('#today-root .tasks [data-piece="task-row"]').last();
+  const text = await mail.locator('.text').boundingBox();
+  const under = await mail.getByRole('button', { name: 'Reply' }).boundingBox();
+  expect(under.y).toBeGreaterThanOrEqual(text.y + text.height - 1);
+  expect(text.width).toBeGreaterThan(250);
+
   await open(page, 'home.html#home', { width: 720, height: 480 });
-  await page.locator('#today-root .tasks [data-piece="task-row"]').first().hover();
+  await page.locator('#today-root .tasks [data-piece="task-row"]').last().hover();
   expect(await layoutProblems(page)).toEqual([]);
 });
 
@@ -214,7 +222,7 @@ test('home-today-later', async ({ page }) => {
   await later.getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
   expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
-  // At the default size the row is narrow: Drop is in its "⋯" menu (#1029 AC-7).
+  // Drop is in the row's "⋯" menu (#1029 AC-7).
   await later.locator('[data-piece="task-row"]').nth(4).hover();
   await later.getByRole('button', { name: 'More actions: Book the offsite' }).click();
   await page.getByRole('menuitem', { name: 'Drop' }).click();
