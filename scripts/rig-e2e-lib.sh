@@ -219,20 +219,28 @@ correction_kept() {
   [ "$(js home "const t = document.querySelector('$correction_box');
     return location.hash.startsWith('#history') && !!t && t.value === '$edit_mark'")" = true ]
 }
+correcting() { [ "$(js home "return !!document.querySelector('$correction_box')")" = true ]; }
+at_home() { [ "$(js home "return location.hash")" = '"#home"' ]; }
+# open_correction: Home on History, the first dictation's correction open with edit_mark typed in;
+# fails, saying the row's buttons, when no correction opened (also used by scripts/rig-live.sh).
+open_correction() {
+  open_home history
+  until_n 15 on_history
+  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
+  if ! until_n 10 correcting; then
+    echo "no correction opened: $(js home "return [...document.querySelectorAll('#history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
+    return 1
+  fi
+  js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';
+    t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+}
 a_dock_click_keeps_the_correction() {
   local reopen="$work/rig-reopen" opened="" steps=""
   if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
     not_ok "a_dock_click_keeps_the_correction" "scripts/rig-reopen.swift did not compile: $(head -3 "$work/rig-reopen-build.txt")"
     return
   fi
-  open_home history
-  until_n 15 on_history
-  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
-  # shellcheck disable=SC2329 # called through until_n
-  correcting() { [ "$(js home "return !!document.querySelector('$correction_box')")" = true ]; }
-  if until_n 10 correcting; then
-    js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';
-      t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+  if why=$(open_correction); then
     # Another app in front, as when the owner switched away before the Dock click.
     open -a Finder 2> /dev/null
     sleep 1
@@ -244,11 +252,9 @@ a_dock_click_keeps_the_correction() {
       steps="not sent: $(head -1 "$work/rig-reopen.txt")"
     fi
   else
-    steps="no correction opened: $(js home "return [...document.querySelectorAll('#history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
+    steps=$why
   fi
   gone_home
-  # shellcheck disable=SC2329 # called through until_n
-  at_home() { [ "$(js home "return location.hash")" = '"#home"' ]; }
   if [ "$steps" = kept ] && home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
     # A closed Home opens at its home page, as before the fix.
     if until_n 10 at_home; then opened="opened"; else opened="opened at $(js home 'return location.hash')"; fi

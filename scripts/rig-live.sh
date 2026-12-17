@@ -420,6 +420,7 @@ hold_ms = 1600"; then
   fx "mark unwatch"
   stop
 else
+  stop
   fx "mark unwatch"
   printf 'card_shown -\ncard_dismissed -\n' >> "$expect"
   say "#   run 2: the rig build's driver did not answer in 60 s"
@@ -432,9 +433,9 @@ report_check native_look look_verdict "$look_results"
 
 # Run 1's history, so History has dictations to correct. The walkthrough off: the runner grants no
 # permission, so an app opened again would show it instead of Home. Home open puts the app in the
-# Dock; a real click on its tile, with the fixture in front, must keep the open correction and
-# bring back a minimised Home. With Home closed the rig build has no tile, so the event the Dock
-# sends (scripts/rig-reopen.swift) opens it again, and Home must show its home page.
+# Dock; a real click on its tile, with the fixture in front, must bring Home to the front with its
+# open correction kept, and bring back a minimised Home. With Home closed the rig build has no tile,
+# so the event the Dock sends (scripts/rig-reopen.swift) opens it again, at its home page.
 dock_open=""
 dock_minimised=""
 dock_closed=""
@@ -443,18 +444,30 @@ reopen="$work/rig-reopen"
 home_shown() { [ "$(js home "return document.visibilityState")" = '"visible"' ]; }
 # shellcheck disable=SC2329 # called through until_n
 home_hidden() { [ "$(js home "return document.visibilityState")" = '"hidden"' ]; }
-# shellcheck disable=SC2329 # called through until_n
-correcting() { [ "$(js home "return !!document.querySelector('$correction_box')")" = true ]; }
-# shellcheck disable=SC2329 # called through until_n
-at_home() { [ "$(js home "return location.hash")" = '"#home"' ]; }
-# dock_click: the fixture in front, then a real click on the app's Dock tile; the reason when
-# the click could not be made.
+# The front app's pid in a state line the fixture wrote.
+front_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* front=\([0-9]*\).*/\1/p'; }
+# dock_click: the fixture in front (its own log says so), a real click on the app's Dock tile,
+# then the app in front; otherwise the reason.
 dock_click() {
+  local tag="dock-$RANDOM"
   front
+  if [ "$(front_of "$last_front")" != "$fixture_pid_logged" ]; then
+    echo "the fixture was not in front before the click (front: $(front_of "$last_front"))"
+    return 1
+  fi
   "$gesture" dock "$pid" > "$work/dock-click.txt" 2>&1 || { head -1 "$work/dock-click.txt"; return 1; }
   sleep 3
+  fx "state $tag"
+  sleep 1
+  if [ "$(front_of "$tag")" != "$pid" ]; then
+    echo "the app did not come to the front (front: $(front_of "$tag"))"
+    return 1
+  fi
 }
 data_dir="$work/data"
+# Home's own saved place (home-window.json, home.rs): right of and above the fixture's window, so
+# the click that puts the fixture in front never lands in Home.
+printf '{"x":820,"y":40,"width":720,"height":480}' > "$data_dir/home-window.json"
 if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
   dock_closed="not run: scripts/rig-reopen.swift did not compile"
 fi
@@ -465,30 +478,31 @@ transcript = \"remind me to water the plants on friday\"
 delay_ms = 120
 [cleanup]
 text = \"$cleaned\""; then
-  open_home history
-  until_n 15 on_history
-  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
-  if until_n 10 correcting; then
-    js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';
-      t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
-    if why=$(dock_click); then
-      if correction_kept && home_shown; then dock_open=kept; else dock_open="lost: $(js home 'return location.hash')"; fi
+  if why=$(open_correction); then
+    if ! why=$(dock_click); then
+      dock_open="no Dock click: $why"
+    elif ! correction_kept; then
+      dock_open="lost: $(js home 'return location.hash')"
     else
-      dock_open="no click: $why"
+      dock_open=kept
     fi
     # A real click on Home's minimise button (the page may not minimise its own window).
     if ! "$gesture" minimise "$pid" > "$work/minimise.txt" 2>&1; then
       dock_minimised="not run: $(head -1 "$work/minimise.txt")"
     elif ! until_n 10 home_hidden; then
       dock_minimised="not run: Home did not minimise"
-    elif why=$(dock_click); then
-      if until_n 10 home_shown && correction_kept; then dock_minimised=restored; else dock_minimised="still minimised or the correction lost"; fi
+    elif ! why=$(dock_click); then
+      dock_minimised="no Dock click: $why"
+    elif ! until_n 10 home_shown; then
+      dock_minimised="still minimised"
+    elif ! correction_kept; then
+      dock_minimised="restored, the correction lost: $(js home 'return location.hash')"
     else
-      dock_minimised="no click: $why"
+      dock_minimised=restored
     fi
   else
-    dock_open="not run: no correction opened"
-    dock_minimised="not run: no correction opened"
+    dock_open="not run: $why"
+    dock_minimised="not run: $why"
   fi
   gone_home
   if [ -z "$dock_closed" ]; then
@@ -506,6 +520,7 @@ text = \"$cleaned\""; then
   fi
   stop
 else
+  stop
   say "#   run 2b: the rig build's driver did not answer in 60 s"
 fi
 data_dir=""
