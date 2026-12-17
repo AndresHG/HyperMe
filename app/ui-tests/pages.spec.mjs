@@ -129,6 +129,15 @@ test('home-today-and-hints', async ({ page }) => {
 // button, and Enter on the focused title renames.
 // A row's actions line is open (it folds to no height at rest, its buttons still reachable).
 const opened = (row) => row.locator('.actions').evaluate((a) => a.clientHeight > 0);
+// Hover a row and wait until it is open. The pointer leaves the rows first and every row folds:
+// a row the pointer leaves folds and lifts the rows below it (#1048, the owner's accepted trade),
+// so a pointer sent straight from an open row above lands on the row under the target.
+const hoverOpen = async (page, row) => {
+  await page.mouse.move(1, 1);
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('[data-piece="task-row"] .actions')].every((a) => a.clientHeight === 0))).toBe(true);
+  await row.hover();
+  await expect.poll(() => opened(row)).toBe(true);
+};
 
 test('home-today-rows', async ({ page }) => {
   await open(page, 'home.html#home');
@@ -223,6 +232,10 @@ test('home-today-rows-wide-and-small', async ({ page }) => {
 // Drop and Rename go through tasks_act and read the day again. With nothing later there is no
 // group (home.png).
 test('home-today-later', async ({ page }) => {
+  // Tall enough that Later needs no scroll: when a row folds under load, Playwright's retries
+  // scroll the target into view at another alignment and the pointer ends off the row (seen on
+  // the macos-26 image run of #1033). Scrolling is not what this test checks.
+  await page.setViewportSize({ width: 900, height: 1000 });
   const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
   await open(page, 'home.html#home');
   await expect(page.locator('#today-root .tasks-title')).toBeVisible();
@@ -247,25 +260,19 @@ test('home-today-later', async ({ page }) => {
   await expect(later.locator('[data-piece="task-row"]')).toHaveCount(5);
   await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
   expect(await layoutProblems(page)).toEqual([]);
+  // The precondition of the steps below: all of Later in view, with room for a row to open.
+  expect((await later.boundingBox()).y + (await later.boundingBox()).height + 40).toBeLessThanOrEqual(1000);
   // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
   await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
   const reads = (await invokes(page, 'home_today')).length;
-  // Scroll with the wheel over the list, as a person does: a scroll Playwright makes itself to reach
-  // the button was seen undone when a row opened (3 runs in 16 without this; master never opens rows).
-  await later.hover();
-  await page.mouse.wheel(0, 2000);
-  await expect.poll(() => page.evaluate(() => { const m = document.querySelector('main'); return m.scrollTop + m.clientHeight >= m.scrollHeight - 1; })).toBe(true);
-  // Hover the row and let it open first: the row the pointer leaves folds and lifts the rows below
-  // (#1048, the owner's accepted trade), so a click aimed before that lands on the moved layout.
+  // Let the row open before the click, so the click lands on a layout that no longer moves.
   const renew = later.locator('[data-piece="task-row"]', { hasText: 'Renew the passport' });
-  await renew.hover();
-  await expect.poll(() => opened(renew)).toBe(true);
+  await hoverOpen(page, renew);
   await renew.getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
   expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
   // Drop is in the row's "⋯" menu (#1029 AC-7).
-  await later.locator('[data-piece="task-row"]').nth(4).hover();
-  await expect.poll(() => opened(later.locator('[data-piece="task-row"]').nth(4))).toBe(true);
+  await hoverOpen(page, later.locator('[data-piece="task-row"]').nth(4));
   await later.getByRole('button', { name: 'More actions: Book the offsite' }).click();
   await page.getByRole('menuitem', { name: 'Drop' }).click();
   await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
