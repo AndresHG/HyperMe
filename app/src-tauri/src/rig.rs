@@ -1047,6 +1047,17 @@ hold_ms = 1600
         runtime.block_on(async {
             let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let config_text = config_text(41003, cleanup.local_addr().unwrap().port()).unwrap();
+            // Commands on cleanup's own model `rig`, not `rig-commands`: the stand-ins' counts are
+            // the process's, and `the_cleanup_stand_in_counts_each_kind` running alongside must
+            // see no `rig-commands` request it did not send (PR 1031's CI).
+            let config_text = hyperme_core::config::choose_task_model(
+                &config_text,
+                hyperme_core::config::Task::Commands,
+                CLEANUP,
+                "rig",
+                None,
+            )
+            .unwrap();
             tokio::spawn(stand_ins::serve_cleanup(cleanup, text));
             let config =
                 hyperme_core::config::Config::parse(&config_text, Path::new("config.toml"))
