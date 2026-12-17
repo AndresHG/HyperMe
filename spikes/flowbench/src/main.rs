@@ -281,6 +281,11 @@ struct Args {
     #[arg(long)]
     soniox_strict: bool,
 
+    /// AssemblyAI: wait for each session's Termination before the next clip (for checking the
+    /// account's limit on sessions in a row; its times include the wait)
+    #[arg(long)]
+    assemblyai_wait_close: bool,
+
     /// Also write one JSON line per sample (raw text, languages, times) to this file, for
     /// --score-speech. It holds transcripts: keep it out of the repository
     #[arg(long, value_name = "PATH")]
@@ -296,7 +301,18 @@ struct Args {
     #[arg(long, value_name = "FILE")]
     score_cleanup: Vec<PathBuf>,
 
-    /// Where --score-speech or --score-cleanup writes its table
+    /// Score command routing: each FILE is a --speech-json output; every clip whose gold text
+    /// the app routes as a command is put through the app's dictionary, router and stage 1, as
+    /// the gold text is. Free: no model is called. Numbers only, to stdout and --out
+    #[arg(long, value_name = "FILE")]
+    score_routing: Vec<PathBuf>,
+
+    /// With --score-speech or --score-cleanup: also write one JSON line of counts per clip and
+    /// run (numbers only), for paired statistics
+    #[arg(long, value_name = "PATH")]
+    per_clip: Option<PathBuf>,
+
+    /// Where --score-speech, --score-cleanup or --score-routing writes its table
     #[arg(long, value_name = "PATH")]
     out: Option<PathBuf>,
 
@@ -330,10 +346,23 @@ async fn main() -> Result<()> {
         SAMPLES_DIR.set(dir.clone()).expect("set once");
     }
     if !args.score_cleanup.is_empty() {
-        return speechscore::run_cleanup(&args.score_cleanup, &samples_dir(), args.out.as_deref());
+        return speechscore::run_cleanup(
+            &args.score_cleanup,
+            &samples_dir(),
+            args.out.as_deref(),
+            args.per_clip.as_deref(),
+        );
+    }
+    if !args.score_routing.is_empty() {
+        return speechscore::run_routing(&args.score_routing, &samples_dir(), args.out.as_deref());
     }
     if !args.score_speech.is_empty() {
-        return speechscore::run(&args.score_speech, &samples_dir(), args.out.as_deref());
+        return speechscore::run(
+            &args.score_speech,
+            &samples_dir(),
+            args.out.as_deref(),
+            args.per_clip.as_deref(),
+        );
     }
     if let Some(name) = &args.record {
         return mic::record(name, &samples_dir()).await;
@@ -468,6 +497,7 @@ async fn main() -> Result<()> {
                 model: live_model,
                 terms: vocab_terms(&args)?.into_iter().map(|t| t.written).collect(),
                 trace,
+                wait_close: args.assemblyai_wait_close,
             };
             run_speech(&args, clips, &stt, &http).await
         }

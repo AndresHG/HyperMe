@@ -44,6 +44,9 @@ pub struct AssemblyAiSpeech {
     /// Dictionary terms, sent as `keyterms_prompt`.
     pub terms: Vec<String>,
     pub trace: bool,
+    /// Wait for the session's `Termination` before `finish` returns (slower; for checking the
+    /// account's limit on sessions in a row, not for timing).
+    pub wait_close: bool,
 }
 
 /// The session URL: model, raw PCM at our rate, each turn's language, and the keyterms.
@@ -179,12 +182,18 @@ impl SpeechProvider for AssemblyAiSpeech {
             LiveSocket::new(sink, tokio::spawn(reader)),
             released,
             answer,
+            self.wait_close,
         ))
     }
 }
 
 /// The socket, and the flag set at key release.
-pub struct AssemblyAiLive(LiveSocket, Arc<AtomicBool>, oneshot::Receiver<Transcript>);
+pub struct AssemblyAiLive(
+    LiveSocket,
+    Arc<AtomicBool>,
+    oneshot::Receiver<Transcript>,
+    bool,
+);
 
 impl LiveSession for AssemblyAiLive {
     async fn send_audio(&mut self, pcm: &[i16]) -> Result<()> {
@@ -198,7 +207,7 @@ impl LiveSession for AssemblyAiLive {
     /// Returns the first formatted turn after release; the session runs on to `Termination` in
     /// the background. If the reader ends first (`Termination` or a failure), that is the answer.
     async fn finish(self) -> Result<Transcript> {
-        let AssemblyAiLive(socket, released, answer) = self;
+        let AssemblyAiLive(socket, released, answer, wait_close) = self;
         released.store(true, Ordering::SeqCst);
         let force = json!({"type": "ForceEndpoint"}).to_string();
         let terminate = json!({"type": "Terminate"}).to_string();
@@ -206,10 +215,15 @@ impl LiveSession for AssemblyAiLive {
             vec![Message::text(force), Message::text(terminate)],
             "ForceEndpoint",
         ));
-        tokio::select! {
-            Ok(transcript) = answer => Ok(transcript),
-            joined = &mut rest => joined.context("the session task stopped")?,
+        let transcript = tokio::select! {
+            Ok(transcript) = answer => transcript,
+            joined = &mut rest => return joined.context("the session task stopped")?,
+        };
+        if wait_close {
+            // The answer is in; the session's own end is waited for, its outcome ignored.
+            let _ = rest.await;
         }
+        Ok(transcript)
     }
 }
 
@@ -298,6 +312,7 @@ mod tests {
             model: DEFAULT_MODEL.to_owned(),
             terms: vec![],
             trace: false,
+            wait_close: false,
         };
         let mut live = stt.open_live("es-01").await.unwrap();
         live.send_audio(&[1]).await.unwrap();
@@ -327,6 +342,7 @@ mod tests {
             model: DEFAULT_MODEL.to_owned(),
             terms: vec![],
             trace: false,
+            wait_close: false,
         };
         let err = stt.open_live("es-01").await.err().unwrap();
         assert!(

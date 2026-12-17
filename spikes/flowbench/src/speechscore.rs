@@ -222,7 +222,13 @@ fn score_line(t: &mut Tally, line: &Value, gold: &str, lang: Lang, names: &[voca
 }
 
 /// Scores each file and prints one table; writes it to `out` too.
-pub fn run(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>) -> Result<()> {
+pub fn run(
+    files: &[std::path::PathBuf],
+    dir: &Path,
+    out: Option<&Path>,
+    per_clip: Option<&Path>,
+) -> Result<()> {
+    let mut clips = String::new();
     let gold: BTreeMap<String, String> = serde_json::from_str(
         &std::fs::read_to_string(dir.join("gold.json")).context("reading gold.json")?,
     )?;
@@ -262,6 +268,20 @@ pub fn run(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>) -> Resu
                 &names,
             );
             score_line(tallies.entry("all").or_default(), &line, gold, lang, &names);
+            let mut one = Tally::default();
+            score_line(&mut one, &line, gold, lang, &names);
+            let _ = writeln!(
+                clips,
+                "{}",
+                serde_json::json!({
+                    "run": label, "sample": sample, "failed": one.failed,
+                    "word_errors": one.word_errors, "gold_words": one.gold_words,
+                    "edits": one.edits, "gold_chars": one.gold_chars,
+                    "names_expected": one.names_expected, "names_right": one.names_right,
+                    "names_wrong": one.names_wrong, "hyper_expected": one.hyper_expected,
+                    "hyper_kept": one.hyper_kept, "stt_ms": one.stt_ms.first(),
+                })
+            );
             if let Some(set) = sets.get(sample) {
                 score_line(
                     set_tallies.entry(set.clone()).or_default(),
@@ -296,6 +316,7 @@ pub fn run(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>) -> Resu
     }
     let report = format!("{table}\n{by_set}");
     print!("{report}");
+    write_clips(per_clip, &clips)?;
     if let Some(out) = out {
         std::fs::write(out, &report).with_context(|| format!("writing {}", out.display()))?;
     }
@@ -346,7 +367,13 @@ struct CleanTally {
 /// Scores pasted texts (`hyperme-quality run --pasted FILE`) against the samples folder's
 /// gold.json: zero-edit, edits per 100 characters, sentence ends added or lost against the gold
 /// text (a pause read as a full stop shows as an added one), and paragraph breaks kept.
-pub fn run_cleanup(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>) -> Result<()> {
+pub fn run_cleanup(
+    files: &[std::path::PathBuf],
+    dir: &Path,
+    out: Option<&Path>,
+    per_clip: Option<&Path>,
+) -> Result<()> {
+    let mut clips = String::new();
     let gold: BTreeMap<String, String> = serde_json::from_str(
         &std::fs::read_to_string(dir.join("gold.json")).context("reading gold.json")?,
     )?;
@@ -369,10 +396,18 @@ pub fn run_cleanup(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>)
             else {
                 continue;
             };
+            let against = crate::quality::against_gold(text, g);
+            let _ = writeln!(
+                clips,
+                "{}",
+                serde_json::json!({
+                    "run": label, "sample": sample, "edits_per_100": against.edits_per_100,
+                    "zero_edit": against.zero_edit, "ran_off": ran_off(text, g),
+                })
+            );
             for key in [lang.code(), "all"] {
                 let t = tallies.entry(key).or_default();
                 t.samples += 1;
-                let against = crate::quality::against_gold(text, g);
                 t.zero += usize::from(against.zero_edit);
                 t.edits_sum += against.edits_per_100;
                 t.edits.push(against.edits_per_100);
@@ -414,7 +449,120 @@ pub fn run_cleanup(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>)
     if let Some(out) = out {
         std::fs::write(out, &table).with_context(|| format!("writing {}", out.display()))?;
     }
+    write_clips(per_clip, &clips)
+}
+
+/// Writes one JSON line of counts per clip and run (no text), for paired statistics.
+fn write_clips(path: Option<&Path>, clips: &str) -> Result<()> {
+    match path {
+        Some(path) => {
+            std::fs::write(path, clips).with_context(|| format!("writing {}", path.display()))
+        }
+        None => Ok(()),
+    }
+}
+
+/// How a transcript routes, as the app would after its dictionary: pasted, or a command with
+/// stage 1's first tool (or "stage 2" when no single keyword row decides).
+fn routed(
+    text: &str,
+    dict: &hyperme_core::dictionary::Dictionary,
+    world: &crate::commands::World,
+) -> Option<String> {
+    use hyperme_core::commands::keywords::Stage1;
+    use hyperme_core::commands::route::{Route, route};
+    let (applied, _) = dict.apply(text);
+    match route(&applied, false, false) {
+        Route::Command { text } => Some(match world.table.stage1(&world.registry, &text) {
+            Stage1::Hit { tools, .. } => tools.first().cloned().unwrap_or_default(),
+            Stage1::Miss { .. } => "stage 2".to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct RouteTally {
+    commands: usize,
+    done: usize,
+    as_command: usize,
+    same_stage1: usize,
+    pasted: usize,
+}
+
+/// Command routing (spec 27): for every clip whose gold text routes as a command, does the
+/// transcript route as a command, and does stage 1 pick what it picks for the gold text?
+pub fn run_routing(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>) -> Result<()> {
+    let gold: BTreeMap<String, String> = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("gold.json")).context("reading gold.json")?,
+    )?;
+    let stored = std::fs::read_to_string(dir.join("names.txt")).unwrap_or_default();
+    let dict =
+        hyperme_core::dictionary::live(&hyperme_core::dictionary::Dictionary::parse(&stored));
+    let world = crate::commands::World::new()?;
+    let expected: BTreeMap<&String, String> = gold
+        .iter()
+        .filter_map(|(k, g)| routed(g, &dict, &world).map(|r| (k, r)))
+        .collect();
+    let mut table = String::from(
+        "| Run, language | Commands | Transcribed | Routed as a command | Same stage 1 as gold \
+         | Pasted as dictation |\n|---|---|---|---|---|---|\n",
+    );
+    for file in files {
+        let label = file.file_stem().and_then(|s| s.to_str()).unwrap_or("run");
+        let text =
+            std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+        let mut seen: BTreeMap<String, String> = BTreeMap::new();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let line: Value = serde_json::from_str(line)?;
+            if let (Some(s), Some(r)) = (line["sample"].as_str(), line["raw"].as_str()) {
+                seen.insert(s.to_owned(), r.to_owned());
+            }
+        }
+        let mut tallies: BTreeMap<&str, RouteTally> = BTreeMap::new();
+        for (sample, want) in &expected {
+            let lang = sample.get(..2).unwrap_or("??");
+            for key in [lang, "all"] {
+                let t = tallies
+                    .entry(if key == "all" { "all" } else { lang_key(key) })
+                    .or_default();
+                t.commands += 1;
+                let Some(raw) = seen.get(sample.as_str()) else {
+                    continue;
+                };
+                t.done += 1;
+                match routed(raw, &dict, &world) {
+                    Some(got) => {
+                        t.as_command += 1;
+                        t.same_stage1 += usize::from(&got == want);
+                    }
+                    None => t.pasted += 1,
+                }
+            }
+        }
+        for key in ["es", "en", "all"] {
+            if let Some(t) = tallies.get(key) {
+                let _ = writeln!(
+                    table,
+                    "| {label}, {key} | {} | {} | {} | {} | {} |",
+                    t.commands, t.done, t.as_command, t.same_stage1, t.pasted
+                );
+            }
+        }
+    }
+    print!("{table}");
+    if let Some(out) = out {
+        std::fs::write(out, &table).with_context(|| format!("writing {}", out.display()))?;
+    }
     Ok(())
+}
+
+fn lang_key(code: &str) -> &'static str {
+    match code {
+        "es" => "es",
+        "en" => "en",
+        _ => "other",
+    }
 }
 
 #[cfg(test)]
@@ -424,6 +572,22 @@ mod tests {
         assert_eq!(stops("Hola. ¿Vienes? Sí... vale!"), 4);
         assert_eq!(breaks("Uno.\n\nDos.\nTres."), 2);
         assert_eq!(breaks("Uno. Dos."), 0);
+    }
+
+    #[test]
+    fn a_misheard_name_is_pasted_and_a_heard_form_still_routes() {
+        let dict = hyperme_core::dictionary::live(&hyperme_core::dictionary::Dictionary::parse(""));
+        let world = crate::commands::World::new().unwrap();
+        let gold = routed("Hyper, add a task to check the mark today", &dict, &world);
+        assert_eq!(gold.as_deref(), Some("add_tasks"));
+        assert_eq!(
+            routed("Cyber, add a task to check the mark today", &dict, &world),
+            None
+        );
+        assert_eq!(
+            routed("Jaiper, add a task to check the mark today", &dict, &world),
+            gold
+        );
     }
 
     #[test]

@@ -253,10 +253,10 @@ target/release/flowbench --samples-dir DIR --score-speech runs/soniox.jsonl \
   `--soniox-strict` sets `language_hints_strict` with the es and en hints.
 - `--stt-provider assemblyai` streams to AssemblyAI's EU host (`ASSEMBLYAI_API_KEY`,
   `assemblyai-stt-3-7-realtime`, automatic language). The answer is the first formatted turn
-  after `ForceEndpoint`; the session runs on to `Termination` in the background. The account
-  used on 17 December refused a sixth session in a row ("Too many concurrent sessions"),
-  and the harness did not wait for each session to end before the next; one clip per process
-  with 12 s between them worked.
+  after `ForceEndpoint`; the session runs on to `Termination` in the background.
+  `--assemblyai-wait-close` waits for `Termination` before the next clip. On the free plan the
+  sixth new session within a minute is refused ("Too many concurrent sessions"), with or
+  without waiting: the limit is 5 new sessions a minute, not concurrency.
 - Gemini's free quota stopped most clips of a full run; the same pacing worked.
 - `judge/cleanup_judge.py` scores cleanup outputs blind with Claude Opus 5.5 against the gold
   texts (Python 3 with the `anthropic` package; `ANTHROPIC_API_KEY`). It writes per-sample
@@ -264,6 +264,21 @@ target/release/flowbench --samples-dir DIR --score-speech runs/soniox.jsonl \
 - `judge/positions.py --set DIR --pasted label=FILE` (no key, no network) aligns each pasted
   text with the gold word by word and counts gold commas that became full stops and paragraph
   breaks in place or elsewhere, for all clips and each set.
+- `--score-routing FILE` (repeat per file) puts each transcript through the app's dictionary,
+  router and stage 1 (no model called) and counts commands routed, pasted as dictation, and
+  routed to the same stage-1 tool as the gold text.
+- `--per-clip PATH`, with `--score-speech` or `--score-cleanup`, writes one line of counts per
+  clip and run (no text) for the paired statistics:
+  `judge/stats.py speech|cleanup|judge FILE sets.json BASELINE-RUN [--groups voice,p0,gt,...]`
+  gives paired bootstrap 95% intervals against the baseline run.
+- `judge/times.py sets.json label=speech.jsonl:cleanup.log` adds each clip's speech time to its
+  cleanup time and reports p50 and p90 per group; lines refused with HTTP 429 are left out.
+- `judge/cleanup_judge.py` also takes `--max-per-prompt N`, `--anchor LABEL` (shown in every
+  prompt, to measure drift), `--samples FILE` and `--judge openai:MODEL` for a second judge
+  (`OPENAI_API_KEY`).
+- `judge/groq_guard.sh MODEL BATCH COMMAND...` refuses `gpt-oss-20b` (the owner's app uses it),
+  reads the day's remaining Groq requests with a one-token probe, and runs the command only if
+  BATCH + 40 requests would be left.
 
 ## 9. Score voice-command models (spec 27)
 
@@ -486,6 +501,9 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--score-speech FILE` | none | Score `--speech-json` files against the gold texts; repeat per file |
 | `--score-cleanup FILE` | none | Score `hyperme-quality --pasted` files; repeat per file |
 | `--soniox-strict` | | Soniox: `language_hints_strict` with the hints |
+| `--score-routing FILE` | none | Route `--speech-json` transcripts through the app's stage 1; repeat per file |
+| `--per-clip PATH` | none | `--score-speech`, `--score-cleanup`: one line of counts per clip |
+| `--assemblyai-wait-close` | | AssemblyAI: wait for each session's `Termination` |
 | `--out PATH` | none | `--score-speech` and `--score-cleanup`: also write the tables here |
 | `[SAMPLES]...` | all | Sample names to run, such as `es-01 en-01` |
 | `--commands` | off | Score voice-command models through the app's stages (section 9) |
