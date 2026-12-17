@@ -160,27 +160,41 @@ test('home-today-rows', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
-// #1029 AC-2, AC-6, AC-7: on a wide window a mail row keeps one line and hovering moves nothing;
-// at the default size its tag and buttons sit under "Sender · Subject", which keeps the whole first
-// line; at the smallest window nothing overlaps either.
+// #1029 AC-2, AC-6, AC-7: the title gets the room first. At the default size every title and the
+// mail row's "Sender · Subject" show whole (a title may take two lines); a row whose title and tags
+// fit keeps one line, and one that does not puts its tags and buttons under the text. Hovering
+// moves nothing, at any width, and at the smallest window nothing overlaps. The sender shows whole
+// here; `sheet-today` proves it is cut in the quick panel (AC-2).
 test('home-today-rows-wide-and-small', async ({ page }) => {
-  await open(page, 'home.html#home', { width: 1400, height: 700 });
-  let mail = page.locator('#today-root .tasks [data-piece="task-row"]').last();
+  await open(page, 'home.html#home');
+  const rows = page.locator('#today-root .tasks [data-piece="task-row"]');
+  const whole = (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+  for (const title of await rows.locator('.text:not(.mail) .title').all()) expect(await title.evaluate(whole)).toBe(true);
+  const mail = rows.last();
+  expect(await mail.locator('.text').evaluate(whole)).toBe(true);
+  await expect(mail.locator('.text')).toHaveText(/^Alexandra Moreno-Villanueva\s*·\s*Slides for the quarterly planning review$/);
+
+  const short = rows.nth(2);
+  const tag = await short.locator('.source').boundingBox();
+  const line = await short.locator('.title').boundingBox();
+  expect(Math.abs(tag.y + tag.height / 2 - (line.y + line.height / 2))).toBeLessThan(4);
+
+  const text = await mail.locator('.text').boundingBox();
   const reply = mail.getByRole('button', { name: 'Reply' });
   await page.mouse.move(0, 0);
   const before = await reply.boundingBox();
-  expect(Math.abs(before.y + before.height / 2 - ((await mail.locator('.title').boundingBox()).y + 8))).toBeLessThan(12);
+  expect(before.y).toBeGreaterThanOrEqual(text.y + text.height - 1);
   await mail.hover();
   await expect(mail.getByRole('button', { name: /^More actions/ })).toBeVisible();
   expect(await reply.boundingBox()).toEqual(before);
   expect(await layoutProblems(page)).toEqual([]);
 
-  await open(page, 'home.html#home');
-  mail = page.locator('#today-root .tasks [data-piece="task-row"]').last();
-  const text = await mail.locator('.text').boundingBox();
-  const under = await mail.getByRole('button', { name: 'Reply' }).boundingBox();
-  expect(under.y).toBeGreaterThanOrEqual(text.y + text.height - 1);
-  expect(text.width).toBeGreaterThan(250);
+  await open(page, 'home.html#home', { width: 1400, height: 700 });
+  const wide = page.locator('#today-root .tasks [data-piece="task-row"]').last().getByRole('button', { name: 'Reply' });
+  await page.mouse.move(0, 0);
+  const still = await wide.boundingBox();
+  await page.locator('#today-root .tasks [data-piece="task-row"]').last().hover();
+  expect(await wide.boundingBox()).toEqual(still);
 
   await open(page, 'home.html#home', { width: 720, height: 480 });
   await page.locator('#today-root .tasks [data-piece="task-row"]').last().hover();

@@ -83,7 +83,7 @@
 </script>
 
 <div class="box">
-  <div class="task" class:sel={selected} class:open={menu} class:answers={answers} data-piece="task-row" data-source={line.source?.key}>
+  <div class="task" class:sel={selected} class:open={menu} class:answers={answers} class:flow={tools.length > 0} data-piece="task-row" data-source={line.source?.key}>
     <button class="check" aria-label="Done: {line.title}" onclick={() => act('done')}></button>
     {#if renaming}
       <input
@@ -103,7 +103,7 @@
         onblur={() => finish(true)}
       />
     {:else}
-      <span class="text">
+      <span class="text" class:mail={!!line.sender}>
         {#if line.sender}<span class="sender">{line.sender}</span><span class="dot" aria-hidden="true">·</span>{/if}
         {#if can('rename')}
           <span
@@ -126,8 +126,8 @@
       </span>
     {/if}
     <span class="meta">
-      {#if line.source}<span class="source {TINTS.includes(line.source.key) ? line.source.key : 'other'}" title="From {line.source.label}">{line.source.label}</span>{/if}
       {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
+      {#if line.source}<span class="source {TINTS.includes(line.source.key) ? line.source.key : 'other'}" title="From {line.source.label}">{line.source.label}</span>{/if}
       {#if line.reply && reply}<button class="reply" onclick={reply}>Reply</button>{/if}
       {#if line.reply && draft}<button class="reply" onclick={draft}>Draft</button>{/if}
       {#if tools.length}
@@ -143,10 +143,8 @@
 {/if}
 
 <style>
-  /* The row's own width decides where a mail row's buttons go, in Home and in the sheet alike. */
-  .box { container-type: inline-size; }
-  /* The check button's size, named so a wrapped mail row can indent under it. */
-  .task { display: flex; align-items: center; gap: var(--space-3); --check-size: 18px; padding: var(--space-2); border-radius: var(--radius-control); min-height: 38px; }
+  /* The check button's size, named so the text's room beside it can be worked out. */
+  .task { display: flex; align-items: center; gap: var(--space-3); --check-size: 18px; padding: var(--space-2); border-radius: var(--radius-control); min-height: 40px; }
   .task:hover { background: var(--color-hover); }
   .task.sel { background: var(--color-accent-soft); }
   .check { width: var(--check-size); height: var(--check-size); padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; flex: none; }
@@ -158,27 +156,33 @@
   .title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sender + .dot + .title { color: var(--color-label-secondary); }
   /* The source tag: small, soft, always a word (AC-5). */
-  .source { flex: none; font-size: var(--text-caption); font-weight: var(--weight-medium); line-height: 16px; padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-fill); color: var(--color-label-secondary); white-space: nowrap; }
+  .source { flex: none; font-size: var(--text-caption); font-weight: var(--weight-medium); line-height: var(--control-height-mini); padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-fill); color: var(--color-label-secondary); white-space: nowrap; }
+  .source.you, .source.other { color: var(--color-label); }
   .source.you { background: transparent; box-shadow: inset 0 0 0 1px var(--color-separator); }
   .source.mail { background: var(--color-blue-soft); color: var(--color-blue-text); }
   .source.github { background: var(--color-fill); color: var(--color-label); }
   .source.linear { background: var(--color-accent-soft); color: var(--color-accent-text); }
   .source.calendar { background: var(--color-green-soft); color: var(--color-green-text); }
-  .meta { flex: none; display: flex; align-items: center; gap: var(--space-3); }
-  .reply { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
+  .meta { flex: none; display: flex; align-items: center; gap: var(--space-2); }
+  .reply { flex: none; font-size: var(--text-callout); height: var(--control-height); padding: 0 var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
   .reply:hover { border-color: var(--color-accent); }
   /* The tools' room is kept while hidden, so Reply and Draft never move (AC-6). */
   .tools { flex: none; display: flex; visibility: hidden; }
   .task:hover .tools, .task:focus-within .tools, .task.open .tools { visibility: visible; }
-  .tools button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
-  .tools button:hover { border-color: var(--color-accent); }
-  /* A narrow row that answers mail keeps the whole first line for "Sender · Subject" and puts
-     its tag and buttons under it, lined up with the text (#1029 AC-2, AC-7). */
-  @container (max-width: 420px) {
-    .task.answers { flex-wrap: wrap; row-gap: var(--space-1); }
-    .task.answers .text { flex-basis: calc(100% - var(--check-size) - var(--space-3)); }
-    .task.answers .meta { flex: 1; margin-left: calc(var(--check-size) + var(--space-3)); }
-    .task.answers .tools { margin-left: auto; }
-  }
+  /* ⋯ is a quiet icon button: no border, so it costs little room while hidden. */
+  .tools button { font-size: var(--text-callout); height: var(--control-height-small); padding: 0 var(--space-1); border-radius: var(--radius-control); border: none; background: transparent; color: var(--color-label-secondary); }
+  .tools button:hover { background: var(--color-hover); color: var(--color-label); }
+  /* A row with hover tools gives its title the room first (#1029 AC-2, AC-7): the text asks for
+     its whole length, beside the check, and when it and the tags do not fit on one line the tags,
+     Reply, Draft and ⋯ go to a second line, at the right. A title then takes up to two lines
+     before it is cut; "Sender · Subject" keeps one line, cut only at the column's edge. */
+  .task.flow { flex-wrap: wrap; row-gap: var(--space-1); }
+  .task.flow .text { flex: 1 1 auto; max-width: calc(100% - var(--check-size) - var(--space-3)); }
+  .task.flow .title { flex: 0 1 auto; }
+  .task.flow .text > .title:first-child { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .task.flow .meta { margin-left: auto; }
+  .task.flow .text.mail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .task.flow .text.mail > * { display: inline; white-space: normal; max-width: none; }
+  .task.flow .text.mail .dot { margin: 0 var(--space-1); }
   input { font: inherit; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; flex: 1; outline: none; }
 </style>
