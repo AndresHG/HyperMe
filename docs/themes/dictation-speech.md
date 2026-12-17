@@ -147,6 +147,19 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   ends a whole answer with a non-standard reason makes every dictation paste raw text, and the
   error names the reason.
 
+- A provider's rate limit or quota (issue #1036): a 429 is `ErrorKind::Limited`. The model host
+  (`ChatHost`, shared by cleanup, the classifier and the tasks on the same provider and endpoint)
+  keeps, per model, the wall-clock time its `retry-after` names (seconds, at most one hour; none,
+  zero, a date or junk sets no wait), and until then fails a request for that model at once,
+  with no request. So the cleanup fallback answers with no wasted round trip, key-down warms the
+  fallback instead of the limited main provider, and with no fallback the raw text is pasted at
+  once. A settings change builds new hosts and forgets the wait (one more 429 at most). The trace
+  records `cleanup_limited`; a limit spell (from the first limited dictation until the main
+  provider cleans one) brings one notice, "<provider> limit reached", in place of the R-28
+  "keeps failing" notice, which no longer counts limited cleanups. Chat, mail and voice edits on
+  the limited model fail at once with the limit's words, as they have no fallback of their own
+  (spec 381 R-28) or use cleanup's.
+
 ## Open questions
 
 - The Bluetooth redirect (#645, closed by PR 720) was checked live in the owner's 0.3.0

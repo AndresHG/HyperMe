@@ -232,8 +232,13 @@ impl ChatHost {
                 "the key was rejected. Check it in Settings",
             );
         }
+        // Spec 560, AC-4: a failure names its status, here after the words.
         if status == StatusCode::TOO_MANY_REQUESTS {
-            return self.limit_reached(model);
+            let mut error = self.limit_reached(model);
+            error
+                .message
+                .push_str(&format!(" (HTTP {})", status.as_u16()));
+            return error;
         }
         if model_not_found(status, body) {
             return self.error(
