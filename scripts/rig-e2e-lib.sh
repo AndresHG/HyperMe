@@ -27,6 +27,8 @@ tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 # Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
 tests="$tests a_near_form_of_the_name_routes"
+# #1043, AC-6: a dictation through AssemblyAI's stand-in, in a start of its own (`assemblyai`).
+tests="$tests a_dictation_through_assemblyai_reaches_history"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
 tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
@@ -201,6 +203,32 @@ a_near_form_of_the_name_routes() {
     why="the speech stand-in saw: $starts"
   fi
   report a_near_form_of_the_name_routes "$why"
+}
+
+# #1043, AC-6: with speech on AssemblyAI (the start's config names the `assemblyai-rt` stand-in),
+# the scripted press dictates through it and the History page shows the cleaned text. The session
+# the stand-in saw asked for the dictionary's terms (the name, "Hyper", is always one), language
+# detection, and no language list.
+a_dictation_through_assemblyai_reaches_history() {
+  local why="" starts
+  if ! grep -q '^protocol = "assemblyai-rt"' "$data_dir/config.toml" 2> /dev/null; then
+    why="the start's config does not name AssemblyAI's protocol"
+  elif ! until_n 90 in_history_db; then
+    why="no done dictation with the cleaned text; dictations: $(sql "SELECT state || ' ' || coalesce(text, '-') FROM dictations" | paste -sd, -)"
+  else
+    open_home history
+    if ! until_n 15 on_history; then
+      why="in the store, not on the History page: $(js home 'return location.hash')"
+    fi
+  fi
+  starts=$(rig_get /rig/speech-starts)
+  if [ -z "$why" ] && ! echo "$starts" | jq -e '[.[] | select(.protocol == "assemblyai")] as $a
+      | ($a | length) >= 1 and all($a[]; (.keyterms_prompt | index("Hyper")) != null
+        and .language_detection == "true" and (has("language_codes") | not))' > /dev/null 2>&1; then
+    why="the speech stand-in saw: $starts"
+  fi
+  if home_is_open; then gone_home; fi
+  report a_dictation_through_assemblyai_reaches_history "$why"
 }
 
 # AC-28: Home asked for twice at once is one more window than before; closed through the
@@ -845,6 +873,7 @@ start_of() {
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_near_form_of_the_name_routes) echo name ;;
+    a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac

@@ -77,6 +77,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         speech: Speech {
             transcript: "invented".to_owned(),
             delay_ms: 0,
+            protocol: Default::default(),
         },
         cleanup: Cleanup {
             text: "Invented.".to_owned(),

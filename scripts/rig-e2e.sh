@@ -88,6 +88,7 @@ scenario() {
     dir="$work/$1"
     text="$reply"
   fi
+  if [ "$1" = assemblyai ]; then text="$cleaned"; fi
   if [ "$1" = name ]; then
     said="$near_name"
     text="$near_name_cleaned"
@@ -99,9 +100,10 @@ scenario() {
     echo "[speech]"
     echo "transcript = \"$said\""
     echo "delay_ms = 120"
+    if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
     echo "[cleanup]"
     echo "text = \"$text\""
-    if [ "$1" = main ] || [ "$1" = name ]; then
+    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = assemblyai ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
     echo "[google]"
