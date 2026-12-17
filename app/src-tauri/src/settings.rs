@@ -145,6 +145,10 @@ struct ProviderView {
     has_key_page: bool,
     /// One line beside the key field while there is no key, from the catalogue.
     key_note: Option<String>,
+    /// One line on what the provider may do with what it is sent, always shown (#1043, AC-5).
+    data_note: Option<String>,
+    /// Whether the catalogue names the provider's data settings page, for the note's link.
+    has_data_page: bool,
     models: Vec<ModelView>,
 }
 
@@ -321,6 +325,8 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                     has_key: matches!(keys.get(config.key_account(id)), Ok(Some(_))),
                     has_key_page: entry.key_url.is_some(),
                     key_note: entry.key_note.clone(),
+                    data_note: entry.data_note.clone(),
+                    has_data_page: entry.data_url.is_some(),
                     // The Commands row offers only the models that call tools (R-25, AC-12).
                     models: entry
                         .models
@@ -898,8 +904,27 @@ pub fn provider_key_page(app: AppHandle, provider: String) -> Result<(), String>
         .provider(&provider)
         .and_then(|p| p.key_url.clone())
         .ok_or_else(|| format!("{provider} has no key page"))?;
+    open_catalogue_page(&url, "key page")
+}
+
+/// The data note's link (#1043, AC-5): opens the provider's own data settings in the browser.
+#[tauri::command]
+#[specta::specta]
+pub fn provider_data_page(app: AppHandle, provider: String) -> Result<(), String> {
+    let config = load(&app)?;
+    let url = config
+        .provider(&provider)
+        .and_then(|p| p.data_url.clone())
+        .ok_or_else(|| format!("{provider} has no data settings page"))?;
+    open_catalogue_page(&url, "data settings page")
+}
+
+/// Opens a page the catalogue names, only at an https address.
+fn open_catalogue_page(url: &str, what: &str) -> Result<(), String> {
     if !url.starts_with("https") {
-        return Err("the key page in the catalogue is not an https address".to_owned());
+        return Err(format!(
+            "the {what} in the catalogue is not an https address"
+        ));
     }
     std::process::Command::new("open")
         .arg(url)
