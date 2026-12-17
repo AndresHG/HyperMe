@@ -1,0 +1,190 @@
+# The self-hosted runner on the owner's Mac
+
+GitHub's hosted Macs can keep a job waiting for hours. Two Mac jobs of `ci.yml` can run on the
+owner's own Mac instead, as a second user at low priority: `rust-macos` (Clippy and the tests on
+macOS) and `swift-macos` (the native bubble's Swift tests). Issue 1058; the owner chose it on
+17 December 2026.
+
+Every other Mac job stays on GitHub's Macs: they open windows, install into /Applications, or
+write TCC or the keychain, and the rig refuses any machine that is not a hosted runner
+(`rig/probe/guard.sh`).
+
+Steps marked **Your hands** need the owner: sudo, a password, or a token. Nothing here is run
+for him.
+
+## What keeps other people's code off the Mac
+
+Three guards, each enough on its own for a fork's pull request:
+
+1. **The picker** (`scripts/ci-mac-runner.sh`, the job "Pick the Mac runner") chooses the Mac only
+   for a push, a manual run, or a pull request whose branch is in this repository, and only when
+   the runner is online. A fork's pull request never gets the token it needs, and gets a hosted
+   Mac.
+2. **The workflow** itself sends a fork's pull request to a hosted Mac, whatever the picker said
+   (the `runs-on` of both jobs).
+3. **The runner's own guard** (`scripts/runner-job-started.sh`), which a workflow cannot change: it
+   is installed owned by root and runs before every job. It refuses any job that is not
+   `rust-macos` or `swift-macos` of this repository, and any pull request from a fork. A fork can
+   rewrite its own copy of `ci.yml`; it cannot rewrite this.
+
+And one setting, below: GitHub asks the owner to approve any outside contributor's run first.
+
+What these do not stop: the code of **any branch of this repository** runs on this Mac, as the
+user `ghrunner`. Only the owner and his sessions push here; keep it that way. The runner's user
+cannot read the owner's home folder (step 1 closes it) and has no administrator rights.
+
+## Setup
+
+### 1. Your hands: the volume, the user, the Xcode licence
+
+In Terminal, in a checkout of this repository:
+
+```bash
+sh scripts/runner-setup.sh sudo-1
+```
+
+It prints the commands, and runs none. Run them one at a time. They:
+
+- make an APFS volume `GHRunner` with a **60 GB quota**, in the same container as macOS, for
+  everything the runner builds or downloads (its work folder, Cargo, rustup, npm and temporary
+  files);
+- make a **standard user `ghrunner`** (not an administrator), hidden from the login window. It asks
+  you for a password for it: make one up and keep it in your password manager;
+- give the volume to that user alone;
+- close your home folder to other users (`chmod 700`), so a job cannot read your files;
+- accept the **Xcode licence** for every user, and run Xcode's first-launch setup.
+
+### 2. Your hands: the registration token
+
+On GitHub: the repository, **Settings → Actions → Runners → New self-hosted runner**, macOS,
+ARM64. Copy the token from the `./config.sh` line (it is valid for one hour). Do not paste it into
+a chat or a file.
+
+### 3. The runner, as `ghrunner` (no sudo in the script)
+
+The last two lines `sudo-1` printed copy the script where `ghrunner` can read it and run it as
+that user, with the token:
+
+```bash
+cp scripts/runner-setup.sh /tmp/runner-setup.sh
+```
+
+```bash
+sudo -u ghrunner -i env REG_TOKEN=<the registration token> sh /tmp/runner-setup.sh runner
+```
+
+**Your hands** (sudo and the token). It downloads the newest runner for macOS arm64, checks its
+SHA-256 against the one GitHub published in the release notes, unpacks it in
+`/Users/ghrunner/actions-runner`, and registers it for this repository with the label
+`hyperme-mac` and its work folder on the volume.
+
+### 4. Your hands: the service, the limits and the guard
+
+Back as yourself:
+
+```bash
+sh scripts/runner-setup.sh sudo-2
+```
+
+It writes three files into a new temporary folder and prints the commands that install them:
+
+- **The LaunchDaemon** `/Library/LaunchDaemons/com.hyperme.actions-runner.plist`. It starts the
+  runner at boot as `ghrunner` (`UserName ghrunner`) with `Nice 10`, `ProcessType Background` and
+  `LowPriorityIO`, so your own work always comes first. It restarts the runner if it stops.
+- **The runner's `.env`**: `CARGO_BUILD_JOBS=4` and `CARGO_INCREMENTAL=0`; Cargo, rustup, npm and
+  temporary files on the volume; and the two hooks below. It is owned by root, so a job cannot
+  take the hooks away.
+- **The runner's `.path`**: Cargo's tools on the volume, then the system's. No Homebrew.
+
+and the two hooks, owned by root in `/usr/local/libexec/hyperme-runner/`:
+
+- `job-started.sh`, the guard above;
+- `job-completed.sh`, which deletes the job's `target/` folders (several GB) and temporary files
+  older than a day, only inside the volume.
+
+### 5. Your hands: the fine-grained token for the picker
+
+The picker asks GitHub whether the runner is online. That needs a token:
+
+1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token**.
+2. Resource owner: you. Repository access: **Only select repositories → HyperMe**.
+3. Permissions: **Repository → Administration: Read-only**. Nothing else. That is the only
+   permission that lists a repository's runners; it cannot change anything.
+4. Expiry: a year. When it expires, both jobs quietly go back to GitHub's Macs, and the picker's
+   log says why.
+5. Save it in the repository: **Settings → Secrets and variables → Actions → New repository
+   secret**, name `MAC_RUNNER_TOKEN`.
+
+Until this secret exists, both jobs run on GitHub's Macs as before.
+
+### 6. Your hands: approval for outside contributors
+
+The repository, **Settings → Actions → General → Approval for running fork pull request workflows
+from contributors**: choose **Require approval for all external contributors**. GitHub then waits
+for you before it runs any workflow from someone outside the repository.
+
+### 7. The first run: check that both jobs pass on the Mac
+
+The coordinator starts CI by hand on master (**Actions → CI → Run workflow**) and reads the run:
+
+- "Pick the Mac runner" says `rust=["self-hosted","hyperme-mac"]` and the same for swift;
+- `Rust (macOS)` and `Native bubble (Swift, macOS)` ran on this Mac (the runner's name is in the
+  job's first lines), and both are green;
+- the CI gate is green.
+
+**One open risk.** A LaunchDaemon's user has no login session, so no window server. The Swift
+tests create panels and render with Metal, and some Rust tests read the keyboard's input source.
+They passed on this Mac in the owner's own session (every render 0% different from the
+references), but not yet without a session. If a job fails for that reason, send it back to
+GitHub's Macs (below) and ask the owner whether to run the runner in `ghrunner`'s own logged-in
+session instead (a LaunchAgent, with that user logged in in the background).
+
+## Day to day
+
+- **Send a job back to GitHub's Macs** without a pull request: the repository variable
+  `MAC_RUNNER_JOBS` (**Settings → Secrets and variables → Actions → Variables**). `rust swift` is
+  the default (both here), `rust` or `swift` keeps one, `none` sends both back.
+- **The Mac asleep or away.** The runner is offline while the Mac sleeps. GitHub marks it offline
+  after a short while; until then the picker can still choose it, and the job waits for the Mac
+  (up to a day). To unblock a pull request, cancel its CI run and use **Re-run all jobs**: the
+  picker asks again and chooses a GitHub Mac. Such a job is never re-run on its own
+  (`rerun-cancelled.yml` re-runs only GitHub's Macs).
+- **One job at a time.** One runner takes one job; the Rust and Swift jobs of a run, and those of
+  several pull requests, wait their turn. That is still far shorter than GitHub's Mac queue.
+- **Slow while you work.** At low priority, a build takes longer when the Mac is busy. The
+  timed checks (the replay suite under 10 s, the budget report's test) may then run slow; if one
+  fails only here, set `MAC_RUNNER_JOBS` to send that job back and open an issue.
+- **Disk.** Everything the jobs make is on the `GHRunner` volume, at most 60 GB; the runner itself
+  and its logs stay in `/Users/ghrunner`. A job starts from an empty `target/`, so nothing is kept
+  between builds except Cargo's downloads.
+
+## Stop or remove it
+
+Your hands, as yourself:
+
+```bash
+sudo launchctl bootout system/com.hyperme.actions-runner
+```
+
+starts nothing again until the next `launchctl bootstrap` (`sudo-2` prints it). To remove it for
+good: on GitHub, **Settings → Actions → Runners → the runner → Remove**, then
+
+```bash
+sudo rm /Library/LaunchDaemons/com.hyperme.actions-runner.plist
+```
+
+```bash
+sudo rm -r /usr/local/libexec/hyperme-runner
+```
+
+```bash
+sudo sysadminctl -deleteUser ghrunner
+```
+
+```bash
+sudo diskutil apfs deleteVolume GHRunner
+```
+
+and delete the `MAC_RUNNER_TOKEN` secret and the fine-grained token. Both jobs go back to
+GitHub's Macs.

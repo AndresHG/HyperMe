@@ -10,13 +10,16 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 failures=0
 
 # needs <plan> <code> <mac> <swift> <lint> <scripts> <pages> <rust-linux> <rust-macos> <swift-macos>
-# The plan's rust_mac answer is $RUST_MAC, `true` unless a case sets it (issue 721).
+# The plan's rust_mac answer is $RUST_MAC, `true` unless a case sets it (issue 721); its app answer
+# is $APP, `true` unless a case sets it, and the Mac runner picker's result is $PICKER, `success`
+# unless a case sets it (issue 1058).
 needs() {
-  printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s","rust_mac":"%s"}},' "$1" "$2" "$3" "$4" "${RUST_MAC-true}"
+  printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s","app":"%s","rust_mac":"%s"}},' "$1" "$2" "$3" "$4" "${APP-true}" "${RUST_MAC-true}"
+  printf '"mac-runner":{"result":"%s"},' "${PICKER-success}"
   printf '"lint-workflows":{"result":"%s"},"scripts":{"result":"%s"},"pages":{"result":"%s"},' "$5" "$6" "$7"
-  # The app start (issue 848): $APP_START, or what a good run gives (code and the Mac: success).
+  # The app start (issue 848): $APP_START, or what a good run gives (code, the Mac and the app: success).
   app_start=skipped
-  [ "$2 $3" = "true true" ] && app_start=success
+  [ "$2 $3 ${APP-true}" = "true true true" ] && app_start=success
   printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"},' "$8" "$9" "${10}"
   printf '"app-start":{"result":"%s"}}' "${APP_START-$app_start}"
 }
@@ -122,6 +125,36 @@ expect_app fail "no Mac, the app start failed" failure success true false true s
 expect_app pass "already passed on master: the app start still runs" success success true true false success success success success success skipped
 expect_app fail "already passed on master, the app start skipped" skipped success true true false success success success success success skipped
 
+# Issue 1058, AC-4: the app start runs only when the change can affect the built app (app=true).
+expect_app_answer() {
+  want=$1 name=$2 answer=$3 result=$4
+  shift 4
+  if NEEDS=$(APP=$answer APP_START=$result needs "$@") sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$want" ] || { echo "FAIL: $name: expected $want, got $got" >&2; failures=$((failures + 1)); }
+}
+expect_app_answer pass "app=false: the app start skipped" false skipped success true true true success success success success success success
+expect_app_answer fail "app=false, but the app start ran" false success success true true true success success success success success success
+expect_app_answer fail "app=false, the app start failed" false failure success true true true success success success success success success
+expect_app_answer pass "app=true: the app start passed" true success success true true true success success success success success success
+expect_app_answer fail "app=true, the app start skipped" true skipped success true true true success success success success success success
+expect_app_answer fail "no answer on app" "" skipped success true true true success success success success success success
+expect_app_answer fail "app is not true or false" yes skipped success true true true success success success success success success
+expect_app_answer pass "documentation, app=false: everything skipped" false skipped success false true true success skipped skipped skipped skipped skipped
+
+# Issue 1058, AC-9: the Mac runner picker must pass; when it does not, the Mac jobs after it are
+# skipped, and the gate must not read that as a pass.
+expect_picker() {
+  want=$1 name=$2 result=$3
+  shift 3
+  if NEEDS=$(PICKER=$result needs "$@") sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$want" ] || { echo "FAIL: $name: expected $want, got $got" >&2; failures=$((failures + 1)); }
+}
+expect_picker pass "picker passed" success success true true true success success success success success success
+expect_picker fail "picker failed" failure success true true true success success success success success success
+expect_picker fail "picker cancelled" cancelled success true true true success success success success success success
+expect_picker fail "picker skipped" skipped success false true true success skipped skipped skipped skipped skipped
+expect_picker fail "picker missing" missing success true true true success success success success success success
+
 # A job missing from the list the gate waits for.
 if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true","rust_mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
   sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
@@ -138,6 +171,7 @@ fi
 waited=$(sed -n '/^  gate:/,$p' "$root/.github/workflows/ci.yml" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)
 read_by_script="app-start
 lint-workflows
+mac-runner
 pages
 plan
 rust-linux

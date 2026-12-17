@@ -125,6 +125,15 @@ job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 900 1
 answer 900
 expect 0 "900 --failed --repo owner/name" "a Mac job cancelled with no runner" "Rust (macOS)"
 
+# Issue 1058: a job of the owner's Mac (the self-hosted runner, label hyperme-mac) is not a hosted
+# Mac's lost runner. Cancelled with no runner, it is never re-run here: a re-run would keep the
+# picker's old answer and wait on the same Mac. The run stays red (master-checks names it).
+fresh; run 920 1; newest 920; green_rest
+job "Rust (macOS)" cancelled "" 0 hyperme-mac
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 920 1
+answer 920
+expect 0 "" "a self-hosted Mac job cancelled with no runner is not re-run" "no Mac job cancelled before a runner took it"
+
 # T-2 AC-7: two Mac jobs with no runner, and a job skipped after them, take one re-run.
 fresh; run 901 1; newest 901; green_rest
 job "Rust (macOS)" cancelled "" 0 macos-latest
