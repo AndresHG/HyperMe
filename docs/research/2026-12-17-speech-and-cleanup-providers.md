@@ -19,6 +19,12 @@ Labels:
 
 ## Verdict
 
+**The owner's decision on speech (17 December 2026):** AssemblyAI becomes a speech provider he can
+select; the default stays Speechmatics for now, and he may switch his own copy later. His words:
+"parece que funciona muy bien … que se pueda seleccionar … habilitémoslo". A separate thread builds
+it. This overrules, for his own choice, the rule below that said stay: the default is unchanged,
+so the rule still holds for everyone else.
+
 The rules for each decision were written down before the runs (under "The decision rules").
 Where a recommendation goes against them, the table says so, and the choice is the owner's.
 
