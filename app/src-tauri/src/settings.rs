@@ -1234,9 +1234,9 @@ mod tests {
     #[test]
     fn issue1025_the_languages_switch_follows_the_speechmatics_protocol() {
         use hyperme_core::config::{Config, DEFAULT_CONFIG, Role, set_fallback};
-        use hyperme_platform::keychain::KeychainStore;
+        use hyperme_core::secrets::MemorySecretStore;
         let path = std::path::Path::new("config.toml");
-        let keys = KeychainStore::in_memory("HyperMe");
+        let keys = MemorySecretStore::default();
         // The roles whose row offers the switch.
         let hints_on = |text: &str| -> Vec<&'static str> {
             let config = Config::parse(text, path).unwrap();
