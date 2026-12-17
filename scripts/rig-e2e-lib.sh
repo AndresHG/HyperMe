@@ -297,7 +297,7 @@ the_languages_switch_reaches_the_next_dictation() {
     fi
     if home_is_open; then close_home; fi
   fi
-  if [ -z "$why" ] && ! until_n 90 two_starts; then why="no second speech session in 90 s"; fi
+  if [ -z "$why" ] && ! until_n 120 two_starts; then why="no second speech session in 120 s"; fi
   starts=$(rig_get /rig/speech-starts)
   if [ -z "$why" ] && ! echo "$starts" | jq -e '.[0].language_hints == ["en", "es"] and (.[1] | has("language_hints") | not) and .[1].language == "multi"' > /dev/null 2>&1; then
     why="the speech stand-in saw: $starts"

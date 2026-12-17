@@ -136,8 +136,8 @@ async fn end_of_transcript_also_ends_the_dictation() {
     assert_eq!(session.finish().await.unwrap().text, "Hola.");
 }
 
-/// AC-7 (R-10): no language is sent, and an English and a Spanish dictation each come back in
-/// their own language. The fake server answers by the first sample: 1 is English, 2 Spanish.
+/// AC-7 (R-10): no single language is sent (`multi`, hinted English and Spanish by default,
+/// issue 1025), and an English and a Spanish dictation each come back in their own language. The fake server answers by the first sample: 1 is English, 2 Spanish.
 #[tokio::test]
 async fn english_and_spanish_come_back_in_their_own_language() {
     for (first_sample, text, language) in [
@@ -181,7 +181,7 @@ async fn english_and_spanish_come_back_in_their_own_language() {
         };
         let config = &start["transcription_config"];
         assert_eq!(config["language"], "multi", "a specific language was sent");
-        assert!(config.get("language_hints").is_none());
+        assert_eq!(config["language_hints"], serde_json::json!(["en", "es"]));
         drop(lang);
     }
 }

@@ -78,7 +78,7 @@ finish() {
 # (20 s after the start, before any window is opened, so nothing of the app's own is in front when
 # its words are pasted) and one Google account. `name` (issue 1021, AC-5): the same press, with a
 # transcript that opens with a near form of the name no list holds. `languages` (issue 1025): plain
-# words pressed twice, at 20 s and at 75 s, so the page can turn the languages switch off between
+# words pressed twice, at 20 s and at 110 s, so the page can turn the languages switch off between
 # the two. Spec 975 slice 4's own starts, each with its own
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
@@ -124,7 +124,7 @@ scenario() {
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
     fi
     if [ "$1" = languages ]; then
-      printf '[[keys]]\nat_ms = 75000\nhold_ms = 1600\n'
+      printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
     if [ "$1" = limit ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n[[keys]]\nat_ms = 30000\nhold_ms = 1600\n'

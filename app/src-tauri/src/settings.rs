@@ -1229,6 +1229,36 @@ pub fn app_restart(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 1025, AC-3: the speech row offers "I dictate in English and Spanish" when its main
+    /// or its fallback provider speaks Speechmatics' protocol, and no other row does.
+    #[test]
+    fn issue1025_the_languages_switch_follows_the_speechmatics_protocol() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG, Role, set_fallback};
+        use hyperme_platform::keychain::KeychainStore;
+        let path = std::path::Path::new("config.toml");
+        let keys = KeychainStore::in_memory("HyperMe");
+        // The roles whose row offers the switch.
+        let hints_on = |text: &str| -> Vec<&'static str> {
+            let config = Config::parse(text, path).unwrap();
+            super::roles_view(&config, &keys)
+                .into_iter()
+                .filter(|r| r.language_hints)
+                .map(|r| r.role)
+                .collect()
+        };
+        assert_eq!(hints_on(DEFAULT_CONFIG), ["speech"]);
+        let openai = DEFAULT_CONFIG.replacen(
+            "provider = \"speechmatics\"\nmodel = \"melia-1\"",
+            "provider = \"openai-speech\"\nmodel = \"gpt-live-transcribe\"",
+            1,
+        );
+        assert_ne!(openai, DEFAULT_CONFIG);
+        assert!(hints_on(&openai).is_empty());
+        let fallback =
+            set_fallback(&openai, Role::Speech, Some(("speechmatics", "melia-1"))).unwrap();
+        assert_eq!(hints_on(&fallback), ["speech"]);
+    }
+
     /// #788 AC-6: this process's provider keychain follows its test-copy verdict: read-only in a
     /// test copy, writable in the installed app, on the app's own service either way.
     #[test]
