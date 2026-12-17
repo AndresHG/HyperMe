@@ -139,11 +139,13 @@ case "title":
         fail("the window \(found.window) is off the display \(CGDisplayBounds(CGMainDisplayID()))")
     }
     let at = CGPoint(x: max(shown.midX, found.button.maxX + 40), y: found.button.midY)
+    // Only another app's element there is a miss; an element accessibility cannot name (a web
+    // view's title strip answers no hit test, run 50181490211) gets the click.
     var hit: AXUIElement?
     var owner: pid_t = 0
-    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(at.x), Float(at.y), &hit) != .success
-        || hit.map({ AXUIElementGetPid($0, &owner) }) != .success || owner != pid {
-        let role: String = hit.flatMap { attribute($0, kAXRoleAttribute) } ?? "nothing"
+    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(at.x), Float(at.y), &hit) == .success,
+       let element = hit, AXUIElementGetPid(element, &owner) == .success, owner != pid {
+        let role: String = attribute(element, kAXRoleAttribute) ?? "an element"
         fail("at \(Int(at.x)) \(Int(at.y)) is \(role) of pid \(owner), not \(pid); window \(found.window), display \(CGDisplayBounds(CGMainDisplayID()))")
     }
     leftClick(at)
