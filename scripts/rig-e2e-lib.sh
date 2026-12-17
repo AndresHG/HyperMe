@@ -14,7 +14,7 @@
 # `[google]` starts; the_google_stand_in_saw_nothing_forbidden ends the packet capture, so it
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
 # Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
-tests="a_dictation_reaches_history home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
@@ -204,6 +204,56 @@ home_opens_once() {
     ok "home_opens_once"
   else
     not_ok "home_opens_once" "windows beyond the $baseline before Home, after each step:$steps; open now: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
+  fi
+  if home_is_open; then gone_home; fi
+}
+
+# #1028 (feedback item 45): a Dock click, the reopen Apple Event scripts/rig-reopen.swift sends,
+# brings Home back as it was left: History, with the correction open and its edited text; with
+# Home closed, the same event opens Home. The second half proves the event reaches the app, so
+# the first cannot pass because nothing arrived. Runs after a_dictation_reaches_history, whose
+# dictation it corrects.
+correction_box='textarea[aria-label="The text as it should have been"]'
+edit_mark="rig reopen keeps this edit"
+correction_kept() {
+  [ "$(js home "const t = document.querySelector('$correction_box');
+    return location.hash.startsWith('#history') && !!t && t.value === '$edit_mark'")" = true ]
+}
+a_dock_click_keeps_the_correction() {
+  local reopen="$work/rig-reopen" opened="" steps=""
+  if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
+    not_ok "a_dock_click_keeps_the_correction" "scripts/rig-reopen.swift did not compile: $(head -3 "$work/rig-reopen-build.txt")"
+    return
+  fi
+  open_home history
+  until_n 15 on_history
+  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
+  # shellcheck disable=SC2329 # called through until_n
+  correcting() { [ "$(js home "return !!document.querySelector('$correction_box')")" = true ]; }
+  if until_n 10 correcting; then
+    js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';
+      t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+    # Another app in front, as when the owner switched away before the Dock click.
+    open -a Finder 2> /dev/null
+    sleep 1
+    if "$reopen" "$pid" 2> "$work/rig-reopen.txt"; then
+      # Long enough for the move to History's opposite to land if the reopen still did it.
+      sleep 3
+      if correction_kept; then steps="kept"; else steps="lost: $(js home 'return location.hash')"; fi
+    else
+      steps="not sent: $(head -1 "$work/rig-reopen.txt")"
+    fi
+  else
+    steps="no correction opened: $(js home "return [...document.querySelectorAll('#history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
+  fi
+  gone_home
+  if [ "$steps" = kept ] && home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
+    opened="opened"
+  fi
+  if [ "$steps" = kept ] && [ "$opened" = opened ]; then
+    ok "a_dock_click_keeps_the_correction"
+  else
+    not_ok "a_dock_click_keeps_the_correction" "with the correction open: $steps; with Home closed: ${opened:-not opened}; windows: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
   fi
   if home_is_open; then gone_home; fi
 }
