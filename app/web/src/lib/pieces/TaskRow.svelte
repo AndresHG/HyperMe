@@ -144,7 +144,7 @@
 
 <style>
   /* The check button's size, named so the text's room beside it can be worked out. */
-  .task { display: flex; align-items: center; gap: var(--space-3); --check-size: 18px; padding: var(--space-2); border-radius: var(--radius-control); min-height: 40px; }
+  .task { display: flex; align-items: center; gap: var(--space-3); --check-size: 18px; padding: var(--space-2); border-radius: var(--radius-control); min-height: calc(var(--control-height) + 2 * var(--space-2)); }
   .task:hover { background: var(--color-hover); }
   .task.sel { background: var(--color-accent-soft); }
   .check { width: var(--check-size); height: var(--check-size); padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; flex: none; }
