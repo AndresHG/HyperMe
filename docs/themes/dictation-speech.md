@@ -192,10 +192,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - Which speech provider and cleanup model (theme A, thread 2;
   [research](../research/2026-12-17-speech-and-cleanup-providers.md),
   [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026; second
-  round the same evening: three full tables, 145 clips (his voice 87, 46 Spanish), paired intervals, two judges). For the owner to
+  round the same evening: three full tables, 148 clips (his voice 90, 49 Spanish), paired intervals, two judges). For the owner to
   choose. Speech: the rules agreed before the runs say stay on Speechmatics (AssemblyAI with the
-  word list wins on names, 52 of 57 on his voice against 27, and its estimated p90 with 20b is 791
-  ms, but its WER interval reaches 1.8 points worse); moving is his call. Cleanup: keep
+  word list wins on names, 53 of 58 on his voice against 27, and its estimated p90 with 20b is 791
+  ms, but its WER interval reaches 1.4 points worse); moving is his call. Cleanup: keep
   `gpt-oss-20b` on Groq (Flash-Lite judged better on his 27 real dictations but misses deadlines and
   is slow; only Groq models keep the total near 800 ms); Groq 120b and Qwen on those 27 wait for the
   quota reset. Groq plan: stay free while 20b only cleans (busiest day 86 against about 90). The catalogue's Groq price is out of date
