@@ -254,7 +254,7 @@ target/release/flowbench --samples-dir DIR --score-speech runs/soniox.jsonl \
 - `--stt-provider assemblyai` streams to AssemblyAI's EU host (`ASSEMBLYAI_API_KEY`,
   `assemblyai-stt-3-7-realtime`, automatic language). The answer is the first formatted turn
   after `ForceEndpoint`; the session runs on to `Termination` in the background. The account
-  used on 17 December refused a sixth session in a row ("Too many concurrent sessions") even
+  used on 17 December refused a sixth session in a row ("Too many concurrent sessions"),
   and the harness did not wait for each session to end before the next; one clip per process
   with 12 s between them worked.
 - Gemini's free quota stopped most clips of a full run; the same pacing worked.
