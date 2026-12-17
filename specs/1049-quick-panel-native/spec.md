@@ -1,6 +1,7 @@
 # The quick panel in native Swift, moving with Hyper
 
-**Status:** draft, 17 December 2026. Not approved: no production code until the owner approves it.
+**Status:** draft, 17 December 2026, revised the same day after the architect and critic passes
+(section 16). Not approved: no production code until the owner approves it.
 **Issue:** [#1049](https://github.com/AndresHG/hyperme/issues/1049). **Size:** L (a new native
 surface, a new interface between Swift and Rust, a change to spec 391's D-7 and D-8, and new
 pointer behaviour while dragging).
@@ -203,10 +204,25 @@ rest follows spec 391 as cited.
   does.
 - **Drop** *(new, Q-3)*: nothing moves. The panel keeps the side it has until it closes; the next
   open applies R-10 again.
-- **If the child window does not follow on some macOS version** (section 7.4, risk 1): the panel
-  is placed again on each move Swift sees, and if no moves are reported during a drag, it is hidden
-  at the drag's start and shown again at the drop on its side, without closing. Slice 0 decides
-  which path ships.
+- **Where Hyper is during a drag.** AppKit's own `panel.frame` lags the window server during
+  `performDrag(with:)` (the 5 December bug recorded at `windowServerDragEnded`, `Bubble.swift`).
+  So the hop and the shrink take Hyper's frame from the press: the frame at mouse-down plus the
+  pointer's move since then, as `windowServerDragEnded`'s fallback already does. The child's frame
+  is set from that value, never from `panel.frame`. The pointer is sampled by the loop that already
+  runs after `performDrag` returns (`Bubble.swift:918`); the geometry function (section 7.2) is the
+  only work done per sample.
+- **If the child does not follow, or Swift gets no samples during a drag, on some macOS
+  version** (section 7.4, risk 1): the panel is hidden at the drag's start and shown again at the
+  drop on its side, without closing. Slice 0 decides which path ships on macOS 26, and the record
+  names macOS 13 to 15 as not checked.
+- **Hyper let go off every screen:** as spec 391 R-9, Hyper lands on the nearest screen, and the
+  panel is placed again against it once Hyper's glide ends.
+- **Hyper moved without a drag** (Reset position's glide, a screen change, a place from Rust): the
+  child moves with it, and Rust places the panel again when the move ends, so it never stays
+  outside the usable area.
+- **Commands during a drag:** a place from Rust that arrives during a drag is dropped, as Hyper's
+  own are (#518); the panel's other commands wait for the drop. The geometry function is the only
+  work done per frame.
 
 ### 5.3 Resizing
 
@@ -225,7 +241,12 @@ the selection, ↵ does the selected row's main action, ⌘↵ its second, ⌘1 
 opens Home, ⌘Z undoes a tick, and Esc closes. The first key typed into the app in front releases
 them (the highlight fades in 120 ms and "Click to choose" shows). Also:
 
-- Nothing is selected when the panel opens, so a stray ↵ does nothing.
+- Nothing is selected when the panel opens. As today, while the panel keys are held, ↵, ↑, ↓ and
+  Esc are taken from the app in front whatever is selected: ↵ with nothing selected does nothing
+  and does not reach the app (it is not passed through). ↑ or ↓ then selects the first or last row.
+  When a row leaves (a tick, a reply arriving), the selection stays at the same place in the list,
+  clamped to its last row, as today (`QuickSheet.svelte:184`). The selection is Rust's; hover is
+  Swift's and never moves the selection.
 - Esc in the ask box first lets the keyboard go back to the app that had it, keeping the text. A
   second Esc closes the panel (as today, `QuickSheet.svelte:383` and `:267`).
 - *(new, Q-6)* Tab does nothing in the panel: there is no chain of focus stops. ⌘1 to ⌘4 and ⌘↑
@@ -241,6 +262,17 @@ with no typing effect (the panel switches to Chat with a 120 ms cross-fade). A c
 replaces the panel (R-53). A failure is one red line under the box, with Retry as the accent
 button (theme rule). *(new, Q-7)* The box grows to three lines for long or pasted text, then
 scrolls; ⇧↵ makes a new line.
+
+Who owns the box: a click in it reports `ask_focus` to Rust, and Rust answers with a focus
+command only when `ask_take_cursor`'s checks pass (the panel is the view, `panel_may_take_key()`
+allows it, issue 561); the panel's `canBecomeKey` is false until then. So Swift never takes the
+keyboard by itself, and `KeyHolder` and `FieldInserter::field_has_keyboard` (`ask_box.rs`) count
+the native box as they count the web one. The text field holds the box's text, and Swift reports
+every edit to Rust (`ask_edited`), so Rust's copy never drifts from the screen; Rust inserts
+dictated words at the caret (`ask_text`), the text stays across an Esc that lets the keyboard go,
+and Rust clears it when the panel closes. The ↵ phases of spec 391 R-23 (↵ waits while "Writing…" or a
+question runs, a held ↵ counts once, ↵ while listening ends the dictation) are Rust rules
+(section 7.6).
 
 ### 5.6 Rows
 
@@ -258,10 +290,15 @@ envelope icon and "Sender · Subject", and no done circle (#1048).
   160 ms.
 - **Mail row keys** *(new, Q-5)*: ↵ is Draft, ⌘↵ is Reply, ⇧↵ opens ⋯. ⋯ holds **Summarise in
   Chat**, **Open in HyperMe** and **Not now** (hides the row until a new reply arrives; ⌘Z undoes).
-  Nothing in ⋯ leaves the Mac.
+  Nothing in ⋯ sends, saves or creates anything outside the Mac. Summarise in Chat, like Draft,
+  sends the thread's text to the user's own model provider, which the privacy line in `CLAUDE.md`
+  allows for a summary or a draft he asks for.
 - **Task tick:** the circle fills in 120 ms; the row stays 600 ms, while ⌘Z can undo it, then
   folds into the "n done" line in 180 ms. A GitHub task asks "Close it in GitHub too? ↵ Yes" in the
-  note line and never closes without that yes (R-18).
+  note line and never closes without that yes (spec 391 R-18). As today, ↵ answers the offer only
+  once it has been on screen 400 ms, and an offer that came while a key was held down (a double ↵)
+  is answered only by a click (`OFFER_ARM_MS` and `keyedWhileActing`, `QuickSheet.svelte:75` and
+  `:177`; review of PR 446).
 - **Reduce motion:** heights change at once, and the buttons fade in 100 ms.
 
 DESIGN.md says hover is minimal and "nothing that moves". The grown row is the owner's exception
@@ -314,7 +351,8 @@ unless replaced here (section 12).
 
 - R-6. When the user drags Hyper while the panel is open, the panel shall stay open and move with
   Hyper in the same display frame. This replaces spec 391 R-26's "the start of a drag of the
-  bubble" as a cause to close.
+  bubble" as a cause to close, for the panel only: while a card or the Draft panel is the view, a
+  drag of Hyper still closes it as today (Q-11).
 - R-7. While Hyper is dragged, the panel shall keep its side while the side fits, hop to the other
   side on an axis only when it would pass the 12 pt margin and the other side fits, not hop back
   within 400 ms, shrink to the room there is when neither side fits, and stay fully inside the
@@ -330,9 +368,12 @@ unless replaced here (section 12).
 - R-10. When the pointer rests 250 ms on a mail row, or a mail row is selected with the keyboard,
   the panel shall grow the row and show Reply, Draft and ⋯ under it, and collapse it 120 ms after
   the pointer leaves or the selection moves (section 5.6).
-- R-11. Reply shall open the thread in Gmail; Draft shall open the Draft panel, where its preview
-  is (spec 577); ⋯ shall offer the items Q-5 decides. None of them sends, saves or creates anything
-  outside the Mac.
+- R-11. Reply shall open the thread in Gmail; ⋯ shall offer the items Q-5 decides. When the user
+  picks Draft, the native panel shall close and the web Draft panel (spec 577) shall open in the
+  same frame Rust computed for the panel; the native panel is ordered out only once the web view
+  reports its first frame drawn (`pill_drawn`), so neither shows for at most one frame. None of these
+  sends, saves or creates anything outside the Mac; Draft and Summarise in Chat send the thread's
+  text to the user's own model provider only after he picks them.
 - R-12. A click on a dictation shall copy it at once, and a double-click shall also open Home's
   History at that dictation (feedback item 20). The copy never waits to see whether a second click
   comes.
@@ -341,6 +382,18 @@ unless replaced here (section 12).
   `home_paste`, `home_retry`, the `sheet_ask*` commands), never a second copy of it.
 - R-14. Each animation shall follow section 5's timings, and with Reduce motion shall become the
   fade or still state given there.
+- R-14a. The rules that live in today's web page shall move into Rust with a test each, before the
+  web sheet is removed (section 7.6): the GitHub offer's 400 ms arm and the click-only answer after
+  a held key, the ask box's ↵ phases, Esc while listening, the selection rules, and the note and
+  error line.
+- R-14b. The native panel shall be the `sheet` value of the pill's one view slot
+  (`runtime::set_view`), so that the panel, the cards, the Draft panel and the dictation pill stay
+  one at a time as today: a command card from the ask box replaces it (spec 391 R-53), a Draft
+  parked by a click on Hyper comes back when it closes (spec 577 R-8), and cards that would rise
+  on their own wait while it is open and rise after (spec 391 R-53).
+- R-14c. When the panel opens with ⌥Space while Hyper is hidden ("Show while idle" off), the panel
+  shall open on its own, with no parent window, beside the place Hyper would be (Q-12), and Hyper
+  shall stay hidden.
 
 ### Interface and platforms
 
@@ -350,25 +403,41 @@ unless replaced here (section 12).
 - R-16. On Linux and Windows nothing changes: Hyper's fixed bead opens Home (spec 391 R-49). The
   panel model, intents and geometry live in Rust code that builds on every platform, so a later
   renderer there reuses them (section 7.5).
-- R-17. When the native panel ships on the Mac, the web quick sheet (`QuickSheet.svelte` and its
-  sheet-only commands, events and styles) shall be removed in the same release, not kept as a
-  second panel. The pill, the cards and the Draft panel stay in the pill's web page.
+- R-17. When the native panel ships on the Mac, the web quick sheet (`QuickSheet.svelte`, its
+  `sheet-key`, `ask-*` events and its own styles) shall be removed in the same release, not kept as
+  a second panel. Kept: the pill, the cards and the Draft panel in the pill's web page, with
+  `.sheet-frame` and `Card::sheet_frame()` (spec 577 draws the Draft at the panel's frame); and the
+  Rust entry points the rig drives (`sheet_review`, `sheet_ask`, `sheet_pop_out`), which become
+  plain Rust functions behind the rig feature where no page calls them.
 
 ### Budgets
 
-- R-18. Click on Hyper to the panel's first frame with content shall be no slower than today's web
-  panel: 32.7 ms at the median, 79.9 ms on the first open (4 December 2026). Target: under 25 ms at
-  the median and under 50 ms on the first open. A tab switch shall draw in the next frame.
-- R-19. While Hyper is dragged with the panel open, the panel's offset from Hyper shall be the same
-  in every frame captured at the display's rate, outside a hop.
-- R-20. Idle memory with the panel never opened shall be within 1 MB of today's with Hyper shown.
-  With the panel open, the app's footprint shall grow by at most 12 MB; today's web panel's cost
-  is measured in slice 0, and the native panel shall cost no more than it. 30 s after it closes,
-  memory shall be within 2 MB of before it opened.
-- R-21. Idle CPU with the panel open and nothing changing shall stay as with Hyper alone (spec 391
-  R-35: 0.062% for the app with Hyper alive), measured over 100 s.
+Every budget is held against slice 0's baseline of today's web panel, taken on the same machine
+with the same tool as the native panel's number. The figures from earlier runs are context, not the
+bar: 32.7 ms at the median from 14 timed opens on the owner's Mac on 4 December 2026, with 79.9 ms
+the slowest (taken to be the first open, which loads the sheet's code; not recorded as such)
+(`docs/results/2026-12-04-quick-sheet-live-check.md`).
+
+- R-18. Click on Hyper to the panel's first frame with content shall be no slower than slice 0's
+  baseline at the median and on the first open, on each machine it is measured on. The reads and
+  the model are built off the main thread before `hm_panel_open`, and the perf marks
+  (`perf_marks.rs`) time the click and the first drawn frame. A tab switch shall draw in the next
+  frame.
+- R-19. While Hyper is dragged with the panel open, the offset from Hyper's cell to the panel's
+  corner nearest it shall stay the same, within 1 pt, in every frame sampled, except during a hop
+  and while the panel shrinks, when it is the offset geometry gives for that frame.
+- R-20. Idle memory with the panel never opened, with the panel's code linked, shall be within
+  1 MB of today's with Hyper shown. With the panel open, the app's footprint shall grow by no more
+  than today's web panel grows the app and its WebKit helpers (slice 0), and by at most 12 MB (a
+  ceiling this spec chooses, below spec 391 R-34's 20 MB). 30 s after it closes, memory shall be
+  within 2 MB of before it opened.
+- R-21. Idle CPU with the panel open and nothing changing, over 100 s, shall be within 0.02 points
+  of Hyper alone measured the same way in the same run (spec 391's figure for Hyper alive, 0.062%,
+  was over 80 s).
 - R-22. Key-down to recording shall stay where it is (spec 391 R-52): the recorder never waits on
   the panel.
+- R-22a. Streamed answers shall reach the panel at most once per display frame: Rust coalesces
+  model updates, and a turn being streamed is sent as its own small update, not the whole model.
 
 ## 7. Architecture
 
@@ -380,7 +449,7 @@ unless replaced here (section 12).
 | Child window of Hyper's panel | Swift: `BubbleController` exposes its panel to the panel controller; `addChildWindow(_:ordered:)` | The window server moves a child with its parent ([Apple](https://developer.apple.com/documentation/appkit/nswindow/addchildwindow(_:ordered:))) |
 | The panel model, intents, what each intent does | Rust, a new module beside `app/src-tauri/src/sheet_panel.rs`, which keeps its pure rules (click, shortcut, close causes, keys) | All decisions stay in Rust (spec 391 R-47) |
 | Reads | The existing reads: `sheet_open`, `sheet_today`, `home_waiting`, `chat_threads`, `chat_turns`, `home_page` (their inner functions, not the Tauri commands) | R-13; Home keeps using them through tauri-specta |
-| Geometry, the hop and the shrink | Rust, `hyperme_core::geometry` (pure), with one `extern "C"` function Swift calls synchronously during a drag | One source of placement (R-4); no call goes the other way per frame |
+| Geometry, the hop and the shrink | Rust, `hyperme_core::geometry` (pure), with one `extern "C"` function Swift calls synchronously during a drag (contract in 7.2) | One source of placement (R-4); no call goes the other way per frame |
 | Panel keys | The existing card-keys tap; Rust maps a key to an intent and sends a "select" or "act" command to Swift | The tap and its rules exist (`card_keys`) |
 | Tokens | `scripts/gen-swift-tokens` writes `Tokens.swift` from `tokens.css`; a test checks it is current | One source for the look (R-3) |
 
@@ -388,14 +457,37 @@ unless replaced here (section 12).
 
 Commands from Rust to Swift (`hm_panel_*`, each on the main thread like `hm_bubble_*`):
 
-- `create(event_callback, geometry_fn)` once; `open(model_json, frame, side)`;
-  `update(model_json)`; `close(cause)`; `place(frame, side, hop)`; `select(row_id)`;
-  `ask_text(text)`, `ask_status(…)` for the dictation into the box; `keys_released(bool)`.
+- `create(event_callback, geometry_fn)` once; `open(model_json, frame, side, parented)`;
+  `update(model_json)` and `update_turn(turn_json)` (coalesced to the frame rate, R-22a);
+  `close(cause)`; `place(frame, side, hop)`; `geometry_context(json)`; `select(row_id)`;
+  `focus_box(bool)`; `ask_text(text)` (inserted at the caret), `ask_status(…)` for the dictation
+  into the box; `keys_released(bool)`.
 
 Events from Swift to Rust (one callback, kind byte plus UTF-8 JSON for those that need it):
 
-- `intent{row_id, action}`, `tab{n}`, `ask_submit{text}`, `ask_focus`, `ask_release`,
-  `pointer_over{bool}`, `resized{w, h}`, `grip_reset`, `closed_by_user_gesture`.
+- `intent{row_id, action}`, `tab{n}`, `ask_edited{text}`, `ask_submit{text}`, `ask_focus` (a request: Rust answers
+  with `focus_box`), `ask_release`, `pointer_over{bool}`, `resized{w, h}`, `grip_reset`,
+  `placed{frame, side}` after every placement Swift applied (a hop included), and `dismissed`
+  (a click outside).
+
+`placed` keeps Rust's view of the panel true: the idle timer's pointer check
+(`sheet_panel::inside`), `hm_bubble_set_sheet_open(open, side)` so Hyper turns to a new side
+(spec 391 R-54), and the next open.
+
+**The geometry function's contract.** Rust pushes a geometry context on open and on every screen
+change: each screen's usable area as Rust computes it (with its Dock and menu-bar rules,
+`native_bubble::dock_prefs`, `menu_bar_hides`), the remembered size, the minimum, the margins.
+Swift calls `geometry_fn(hyper_cell, now_ms, side, last_hop_ms)` and gets `(frame, side, hopped)`.
+All frames cross in AppKit's bottom-left screen points; Rust converts to and from
+`hyperme_core::geometry`'s top-left convention at the boundary (`native_bubble.rs:8`). The
+function takes no lock, allocates nothing per call, and is wrapped in `catch_unwind` like
+`deliver`, since a panic across `extern "C"` aborts; on a panic it returns "no change".
+
+**Run loop.** During Hyper's tracking loop the main run loop is in its event-tracking mode, and
+Rust's `run_on_main_thread` work may wait. So every command but the geometry function queues
+until the drop. Swift's own hop phases (the 80 ms step and the 400 ms before a hop back) are driven
+from the per-sample loop by time, not by timers in the default run-loop mode, which would not fire
+during tracking; slice 0's spike checks this.
 
 The model is JSON, versioned (`"v": 1`). Rust builds it from the same view structs Home's pages
 use (`TodayPage`, `ItemView`, `WaitingView`, `TurnView`) and serialises it with serde. Its schema
@@ -410,13 +502,17 @@ and takes no lock.
 
 ### 7.3 Drawing
 
-SwiftUI inside an `NSHostingView`, inside an AppKit `NSPanel` subclass, with AppKit for what
-SwiftUI on macOS 13 does poorly: the ask box is an `NSTextField` (it returns true from
-`needsPanelToBecomeKey`; [Apple](https://developer.apple.com/documentation/appkit/nspanel/becomeskeyonlyifneeded)),
-and the grip and pointer tracking are AppKit views. Lists are `LazyVStack`s of at most ten rows,
-not SwiftUI `List`, which builds every row on macOS ([kean.github.io](https://kean.github.io/post/not-list)).
-Answers are rendered from Markdown with `AttributedString(markdown:)`. The material is a dark
-`NSVisualEffectView`; Liquid Glass is not used, since the app supports macOS 13.
+AppKit by default: an `NSPanel` subclass with `NSStackView` rows (at most ten), an `NSTextField`
+for the ask box, AppKit views for the grip and the pointer tracking (tracking areas with
+`.activeAlways`, so hover works while another app is active), and Core Animation for the motion,
+as Hyper is drawn. Hyper links only AppKit, QuartzCore and CoreGraphics today; linking SwiftUI
+would load it at launch even when the panel is never opened. SwiftUI in an `NSHostingView` is used
+only if slice 0 measures the never-opened cost with SwiftUI linked within R-20's 1 MB. If it is,
+lists are `LazyVStack`s, not `List`, which builds every row on macOS
+([kean.github.io](https://kean.github.io/post/not-list)). Answers are rendered from Markdown with
+`AttributedString(markdown:)`. The material is a dark `NSVisualEffectView`; Liquid Glass is not
+used, since the app supports macOS 13. The panel's `canBecomeKey` follows Rust's `focus_box`
+([Apple](https://developer.apple.com/documentation/appkit/nspanel/becomeskeyonlyifneeded)).
 
 No floating-panel library is used: the ones found are small projects with few users (prior art
 notes), and the subclass needed is short. The minimum stays macOS 13 (`Package.swift`).
@@ -430,8 +526,11 @@ notes), and the subclass needed is short. The minimum stays macOS 13 (`Package.s
    and a forum thread reports a parent with a transparent child moving about twice as slowly on
    macOS 14 ([Apple forums](https://developer.apple.com/forums/thread/731769)). Slice 0's spike
    drags Hyper with a child panel on macOS 26 (the runner and the owner's Mac) and records both
-   frames per display frame. The fallback is section 5.2's last item. macOS 13 to 15 are not on any
-   runner; the fallback covers them, and they are named "not checked" in the record.
+   frames per display frame, and also hops and shrinks the child in the middle of a drag, from the
+   press-and-pointer frame (5.2). It answers three questions: does the child follow in the same
+   frame; does Swift get pointer samples while the window server drags; can the child be re-framed
+   while its parent is being moved. The fallback is in 5.2. macOS 13 to 15 are not on any runner;
+   the fallback covers them, and the record names them "not checked".
 2. **The ask box in a non-activating child panel.** The cursor is reported to vanish after a panel
    is hidden and shown again (search summary,
    [repo](https://www.github.com/PitNikola/NonActivatingPanelIssue)). Covered by a live check
@@ -439,9 +538,12 @@ notes), and the subclass needed is short. The minimum stays macOS 13 (`Package.s
 3. **Two renderers of one look.** The panel is native and the Draft panel and cards are web, and
    they share `.sheet-frame`'s look. Covered by the generated tokens (R-3) and by comparing the
    native panel's captures with the web frame's approved images in the design pass.
-4. **SwiftUI's memory.** No controlled number was found (prior art notes). Slice 0 measures an
-   empty hosted panel against R-20 before rows are built; if it misses, the content is AppKit
-   (`NSStackView`), behind the same interface.
+4. **SwiftUI's memory.** No controlled number was found (prior art notes). AppKit is the default
+   (7.3); slice 0 measures SwiftUI linked and never opened against R-20 before choosing it.
+5. **Ordering against the web cards' panel.** The pill's web panel is at the status level and
+   Hyper just below the Dock's level. The child panel takes Hyper's level; the view slot (R-14b)
+   means a card and the panel never show at once, so their order does not matter while both are
+   visible. Slice 2 checks the order when a card replaces the panel.
 
 ### 7.5 Linux and Windows
 
@@ -455,6 +557,24 @@ would place it on each move. On Wayland an app cannot place a top-level window
 ([xdg-shell](https://wayland.app/protocols/xdg-shell)), so there the panel would be a popup of the
 bubble, or one surface with it. Whether that renderer is web (the model drawn by a small Svelte
 page) or native per platform is decided when those platforms are built.
+
+### 7.6 What moves from the web page into Rust
+
+Today some of the sheet's rules live only in `QuickSheet.svelte`. Each moves into Rust with a test
+before the web sheet is removed (R-14a), in the slice that builds its tab:
+
+| Rule today | Where today | Moves to | Slice |
+| --- | --- | --- | --- |
+| ↵ answers the GitHub offer only after 400 ms on screen | `OFFER_ARM_MS`, `:75`, `:252` | `sheet_panel`, a pure offer rule | 3 |
+| An offer that came while a key was down is answered only by a click | `keyedWhileActing`, `:78`, `:177`, `:247` | the same rule | 3 |
+| Selection: none on open, ↑ ↓ clamp, kept at the same place when rows change | `:54`, `:184`, `:257` | `sheet_panel`, selection | 3 |
+| The note line: the GitHub offer, a red error on up to two lines | the page's `note` | the model's `note` field | 3 |
+| ↵ in the ask box: waits during "Writing…" or a running question, a held ↵ counts once, ↵ while listening ends the dictation | the page's ask phases | `ask_box.rs` | 5 |
+| Esc while listening cancels the dictation before anything closes | `:268` | `ask_box.rs` | 5 |
+| Esc in the box lets the keyboard go; a second Esc closes | `:383`, `:267` | `sheet_panel` | 5 |
+| Chat: the thread shown, New, "Older chats in HyperMe" | `:541`, `:542` | the model | 5 |
+| Dictations: copy, ⌘↵ paste again, Retry | `:220`, `:557` | intents to `home_copy`, `home_paste`, `home_retry` | 4 |
+| Join and links in an answer | `:496`, `:526` | intents to `tasks_open_meeting`, `chat_open_link` | 3, 5 |
 
 ## 8. Prior art and reuse in this repository
 
@@ -476,76 +596,152 @@ page) or native per platform is decided when those platforms are built.
 
 Per rule 976 (`CLAUDE.md`, "A machine check of the running app"): every behaviour here is checked
 by a machine. A native window, a drag, focus and real key events are live checks on the hosted
-runner (`scripts/rig-live.sh`, `live.yml`, macos-26); what a page or the panel says is an end to
-end check; memory against a budget in megabytes is M (spec 671, section 6). The live checks are not
-done until one scheduled night is green. Two rig pieces are missing and slice 1 builds them first:
+runner (`scripts/rig-live.sh`, `live.yml`, macos-26, a 60 Hz virtual display); what the panel says
+and what reaches the stand-ins is an end to end check (`e2e.yml`); memory against a budget in
+megabytes and the owner's 120 Hz display are M (spec 671, section 6). The live checks are not done
+until one scheduled night is green.
+
+**The missing rig pieces, built first (slice 1).**
 
 - **Reading the native panel.** The end to end driver reads the web page through WebDriver, which
   cannot see a native window. The rig reads the panel's accessibility tree instead (the words on
-  screen and each row's state), from `rig/probe`. Every panel row and button gets an accessibility
-  label for it.
+  screen, each row's state), from `rig/probe`. Every row and button gets an accessibility label.
+  Slice 1 confirms that the `e2e.yml` job has the accessibility permission, not only `live.yml`.
+- **Driving the panel.** End to end tests drive the panel by injecting intents through the rig
+  feature (the same `intent` events Swift sends), so they run where the accessibility press is not
+  allowed; the live job presses the real controls and keys. The rig's existing calls to
+  `sheet_review`, `sheet_ask` and `sheet_pop_out` (`scripts/rig-e2e-lib.sh`) keep working (R-17).
 - **Frames during a drag.** The live job's gesture helper (`rig/fixture/Gesture.swift`) drags Hyper
-  while a sampler records both windows' frames at the display's rate (`CGWindowListCopyWindowInfo`).
+  while a sampler records both windows' frames from `CGWindowListCopyWindowInfo` at 60 Hz, the
+  runner display's rate. Slice 1 measures the sampler's own cost and the record states it.
 
-Tag names below are the checks' names; each is added, failing, in the slice that needs it.
+Each tag is added, failing, in the slice that needs it. Q-4's answer may rename the Waiting tab and
+move mail into Today; the criteria below hold for both answers, and AC-7's seed follows it.
 
-- AC-1 (R-1, R-5): the panel's flags: non-activating, never main, key only while the ask box has
-  the cursor, every space, over full-screen apps, a child of Hyper's panel; nothing is built before
-  the first open and nothing runs while closed. [check: QuickPanelTests::panel_flags,
+### The panel and its interface
+
+- AC-1 (R-1, R-5): the panel's flags: non-activating, never main, `canBecomeKey` false until Rust's
+  `focus_box`, every space, over full-screen apps, a child of Hyper's panel (none when opened with
+  Hyper hidden, R-14c); nothing is built before the first open, and with SwiftUI not linked unless
+  7.3 chose it; nothing runs while closed. [check: QuickPanelTests::panel_flags,
   QuickPanelTests::nothing_built_before_open, QuickPanelTests::nothing_runs_while_hidden]
 - AC-2 (R-2, R-13, R-15): with a fake panel, each intent reaches the same Rust action Home uses,
   with its row id; a key from the tap gives the same intent as a click; the event callback returns
-  without taking a lock. [check: quick_panel::tests::*]
+  without taking a lock; `ask_focus` gets `focus_box` only when `ask_take_cursor` allows it, and
+  `KeyHolder` and `field_has_keyboard` count the native box. End to end tests inject intents
+  without Swift (section 9), so that a real press reports the right row id is checked only by the
+  Swift test here and the live job (AC-6, AC-9). [check: quick_panel::tests::*,
+  QuickPanelTests::press_reports_row_id]
 - AC-3 (R-15): the model's golden files decode in Swift, and every field Rust writes is read; a
   renamed field fails. [check: quick_panel::tests::golden_model,
   QuickPanelTests::decodes_golden_model]
 - AC-4 (R-3): `Tokens.swift` matches `tokens.css`. [job: swift tokens current]
-- AC-5 (R-4, R-7): geometry on the usable areas of spec 391 AC-4 (1512 by 913 and 1920 by 1050
-  pt, two screens): a drag from the bottom right to the left edge keeps the side until the margin,
-  hops once, never hops back within 400 ms, never leaves the usable area of the screen under
-  Hyper's middle, shrinks when neither side fits and keeps the remembered size; a drop changes
-  nothing. [check: geometry::tests::panel_*]
-- AC-6 (R-6, R-8, R-19): live: with the panel open, Hyper is dragged across the screen for 10 s;
-  the panel is still open after the drop; in every captured frame outside a hop the offset between
-  the two windows is the same, and the panel is inside the usable area. [check:
-  live::panel_follows_drag]
-- AC-7 (R-9, R-12): end to end: on each tab the panel shows the rig's seeded rows and counts
-  (Today with a task, a GitHub task and a mail thread; Waiting with a connector's approval; Chat;
-  Dictations); a click on a dictation puts its text on the clipboard at once, and a double-click
-  opens History at it. [check: e2e::panel_tabs_show_the_seed, e2e::panel_dictation_copies_and_opens]
-- AC-8 (R-10, R-11, R-13): end to end: a hovered and a selected mail row show Reply, Draft and ⋯;
-  Draft opens the Draft panel for that thread and nothing reaches the stand-in Google connector
-  but reads; a ticked task is done in the store and ⌘Z restores it; a GitHub task's close offer
-  closes the issue only after ↵. [check: e2e::panel_mail_row_actions,
-  e2e::panel_tick_and_undo, e2e::panel_github_close_needs_yes]
+- AC-5 (R-4, R-7): geometry, on the usable areas of spec 391 AC-4 (1512 by 913 and 1920 by 1050
+  pt, two screens), through the `extern "C"` function with its context: a drag from the bottom
+  right to the left edge keeps the side until the margin, hops once, never hops back within 400 ms,
+  never leaves the usable area of the screen under Hyper's middle, shrinks when neither side fits
+  and keeps the remembered size; a drop changes nothing; a panic inside returns "no change"; frames
+  cross in bottom-left points and match the top-left geometry. [check: geometry::tests::panel_*,
+  quick_panel::tests::geometry_fn_*]
+- AC-6 (R-6, R-8, R-19): live: with the panel open, Hyper is dragged across the screen for 10 s,
+  through a hop; the panel is still open after the drop; in every sampled frame the offset follows
+  R-19 within 1 pt and the panel is inside the usable area; Rust received one `placed` per hop with
+  the new side, and Hyper's `set_sheet_open` side followed it. [check: live::panel_follows_drag]
+- AC-6a (5.2, R-14b): a place from Rust during a drag is dropped; after Reset position's glide and
+  after a screen change with the panel open, the panel is placed inside the usable area again.
+  [check: quick_panel::tests::place_during_drag_dropped, quick_panel::tests::replaced_after_glide,
+  QuickPanelTests::queued_until_drop]
+
+### What it shows and does
+
+- AC-7 (R-9, R-12, spec 391 R-14, R-16, R-20 to R-22): end to end: on each tab the panel shows the
+  rig's seeded rows and counts, and the one-line empty state on an empty one; it opens on the tab
+  spec 391 R-14 says; Chat shows the thread, New and "Older chats in HyperMe"; a click on a
+  dictation puts its text on the clipboard at once, ⌘↵ pastes it again into the fixture, a failed
+  one shows Retry, and a double-click opens History at it. [check: e2e::panel_tabs_show_the_seed,
+  e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, live::panel_paste_again]
+- AC-8 (R-10, R-11, R-13, R-14a): end to end: a hovered and a selected mail row show Reply, Draft
+  and ⋯; Reply opens the thread's Gmail address (the rig records the URL opened); Draft closes the
+  panel and opens the Draft panel at the panel's frame for that thread, with the panel gone; the
+  stand-in model receives the thread's text only after Draft or Summarise in Chat, and the stand-in
+  Google connector receives nothing but reads; a ticked task is done in the store and ⌘Z restores
+  it; a GitHub task's offer is not answered by a ↵ within 400 ms of it showing, nor by the second ↵
+  of a double ↵, and closes the issue only on a later ↵ or a click. [check:
+  e2e::panel_mail_row_actions, e2e::panel_draft_takes_the_frame, e2e::panel_tick_and_undo,
+  e2e::panel_github_close_needs_yes, quick_panel::tests::offer_arm_and_held_key]
 - AC-9 (R-1, spec 391 R-24, R-25): live: the fixture app stays in front with its selection through
-  open, hover, panel keys, a resize from the grip, a drag of Hyper and Esc; a click in the ask box
-  takes the keyboard, typing lands there, Esc gives it back to the fixture; after the panel is
-  closed and opened three times, the box still takes the cursor. [check: live::panel_focus_stays,
-  live::panel_ask_box_cursor]
-- AC-10 (spec 391 R-23): end to end: a typed question streams its answer on the Chat tab; "Hyper,
-  add a task …" shows the task card in the panel's place. [check: e2e::panel_ask_reaches_chat,
-  e2e::panel_ask_command_card]
+  open, hover, panel keys, a resize from the grip, a drag of Hyper and Esc; ↵ with nothing selected
+  reaches neither the fixture nor a row; the first letter typed into the fixture releases the panel
+  keys and reaches the fixture; a click in the ask box takes the keyboard, typing lands there, Esc
+  gives it back to the fixture with the text kept, a second Esc closes; after the panel is closed
+  and opened three times, the box still takes the cursor. [check: live::panel_focus_stays,
+  live::panel_keys_release, live::panel_ask_box_cursor]
+- AC-10 (spec 391 R-23, R-26's dictation amendment, R-53): end to end: a typed question streams
+  its answer on the Chat tab, at most one update per frame; "Hyper, add a task …" closes the panel
+  and shows the task card beside Hyper; a scripted dictation while the box has the cursor puts its
+  words in the box at the caret, with "Listening…" then "Writing…" under it, and ↵ during "Writing…"
+  sends nothing; Esc while listening cancels it and nothing lands. [check:
+  e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
+  quick_panel::tests::ask_enter_phases]
+- AC-10a (spec 391 R-26, R-53, R-27, Q-8): end to end with the rig's clock: two quiet minutes close
+  the panel, a pointer over it or a drag delays it, and it counts from the drop; a click outside
+  closes it and reaches the fixture; a morning card due while it is open does not show, rings Hyper,
+  and rises after it closes; a Draft parked by a click on Hyper comes back when the panel closes;
+  ⌘↑ opens Home on the tab's place (and on the selected row's, if Q-8 is yes). [check:
+  e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
+  e2e::panel_parked_draft_returns, e2e::panel_pop_out]
+- AC-10b (R-14c): ⌥Space with "Show while idle" off opens the panel with the cursor in the box,
+  with no parent window and Hyper still hidden. [check: e2e::panel_shortcut_hyper_hidden]
+
+### Look, budgets, platforms and the switch
+
 - AC-11 (R-14): Swift render tests at the default and smallest sizes: each tab with content and
-  empty, a grown mail row, the ask box listening, an error line, the grip in each corner; and with
-  Reduce motion. After each change, once its finite animation ends, no animation remains on the
-  layers. [check: QuickPanelRenderTests::*, QuickPanelTests::no_animation_at_rest]
+  empty, a grown mail row, the ask box listening, an error line, the grip in each corner, a hop's
+  start, middle and end frames; and with Reduce motion. The material is drawn as a flat colour in
+  these tests, since `NSVisualEffectView` does not render offscreen faithfully; the live captures
+  of AC-12 hold the real material. Each change's animation durations match section 5's table, and
+  after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
+  QuickPanelTests::timings_match, QuickPanelTests::no_animation_at_rest]
 - AC-12 (look): live: captures of the open panel and a grown row match their approved images in
-  `rig/look/`, and the design pass judged them. [check: live::panel_look]
-- AC-13 (R-18): live: 20 clicks on Hyper, click to the panel's first frame with content, against
-  R-18; first open timed apart. [check: live::panel_open_ms] [record:
-  docs/results/<date>-quick-panel-native.md]
-- AC-14 (R-20, R-21): on the owner's Mac, unattended, a test copy that opens no window on his
-  screen beyond Hyper and the panel's own: idle memory and CPU with Hyper alone, with the panel open
-  100 s, and 30 s after it closes; today's web panel measured the same way in slice 0. [needs his
-  Mac: M] [record: docs/results/<date>-quick-panel-native-memory.md]
+  `rig/look/`, and the design pass judged them against the web Draft panel's frame. [check:
+  live::panel_look]
+- AC-13 (R-18): live: 20 clicks on Hyper with the web panel (slice 0) and with the native panel, on
+  the same runner, click to the first frame with content by the perf marks; first opens timed
+  apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
+- AC-14 (R-18 to R-21, the owner's display): in the coordinator's M slot on the owner's Mac,
+  unattended, a test copy from `target/` (`CLAUDE.md`'s test-copy rule: its own data folder, no
+  window but Hyper and the panel, stopped by its pid): idle memory and CPU with Hyper alone, with
+  the panel never opened, open 100 s, and 30 s after it closes, the panel opened by Rust with no
+  posted event. The same for today's web panel in slice 0. No pointer or key event is posted in
+  this slot. [needs his Mac: M] [record: docs/results/<date>-quick-panel-native-memory.md]
+- AC-14a (R-18, R-19 on the owner's 120 Hz display): 20 opens and a 10 s drag recorded at 120 Hz,
+  with the offset of R-19 measured, run only in a screen slot the coordinator hands out from the
+  screen queue, with the owner told first, since the drag moves his real pointer. [needs his Mac:
+  M] [record: docs/results/<date>-quick-panel-native-drag-120hz.md]
 - AC-15 (R-16): the Linux job builds the panel model, intents and geometry and runs their tests,
   with no Swift. [job: test (ubuntu)]
-- AC-16 (R-17): after the last slice, no `sheet` view kind, no `QuickSheet.svelte` and no
-  `sheet-key` event remain in the web page, and the pages' look tests for the old sheet are
-  removed with it. [check: quick_panel::tests::web_sheet_is_gone]
+- AC-16 (R-17, R-22): after the last slice, no `QuickSheet.svelte`, `sheet-key` or `ask-*` event
+  remains in the web page, while `.sheet-frame` and the Draft panel's tests still pass; key-down to
+  recording in the nightly budget report is no worse than before. [job: web sheet removed]
+  [check: live::budgets]
 - AC-17 (taste, P3): the owner judges the motion (open, hop, grown row) in one batch, from the
   live job's recordings, after every check above is green. [needs a person: P3]
+
+### What takes over spec 391's checks for the sheet
+
+| Spec 391 | Taken over by |
+| --- | --- |
+| AC-2 (flags, focus), AC-3 (live focus) | AC-1, AC-2, AC-9 |
+| AC-4, AC-18 (placement, resize geometry) | AC-5, AC-6, AC-6a; AC-18's "a drag closes the sheet" is replaced by R-6 |
+| AC-5, AC-6, AC-7 (tab data, Review, reads) | AC-7, AC-8; AC-7's read timing stays a Rust test of the same reads |
+| AC-8 (tick and ⌘Z) | AC-8 |
+| AC-9 (ask box), AC-17 (shortcut) | AC-10, AC-10b |
+| AC-10 (keys) | AC-2, AC-9 |
+| AC-11 (close causes, busy) | AC-10a; the drag cause is gone (R-6) |
+| AC-12 (ring cleared by a tab), AC-14 (cards while open) | unchanged Rust tests on the same view slot (R-14b), AC-10a |
+| AC-15, AC-19 (page screenshots, Home's pieces) | AC-11, AC-12; AC-19 retired (section 8) |
+| AC-16 (live budgets) | AC-13, AC-14, AC-14a |
+| AC-21 (callback without a lock) | AC-2 |
 
 ## 10. Slices
 
@@ -554,16 +750,17 @@ checks are green.
 
 | # | Slice | ACs |
 | --- | --- | --- |
-| 0 | **Measure and spike, no product code.** Today's web panel on the runner and in the M slot: click to first frame, memory with the panel open and after it closes. A spike build: an empty SwiftUI panel as a child of Hyper's, dragged by the gesture helper, with both frames recorded; a text field in it, hidden and shown three times. Results to `docs/results/`; choose the drag path of 5.2 and SwiftUI or AppKit by 7.4 | baselines for AC-13, AC-14; decides 7.4 risks 1, 2, 4 |
-| 1 | **The missing rig pieces.** The accessibility reader for a native panel and the frame sampler for a drag, each with an offline test; `live::panel_follows_drag` and `e2e::panel_tabs_show_the_seed` added, failing | AC-6, AC-7 (red) |
-| 2 | **The interface and an empty panel.** `hm_panel_*`, the model v1 with golden files, the geometry function, `Tokens.swift`; the panel opens, closes, and moves with Hyper on a drag, which no longer closes it (item 3) | AC-1 to AC-6 |
-| 3 | **Today.** Event line, task rows with icons, tick and ⌘Z, the GitHub offer, the grown mail row (#1048), panel keys | AC-7, AC-8, part of AC-11 |
+| 0 | **Measure and spike, no product code.** Today's web panel on the runner and in the M slot: click to first frame, memory and CPU with the panel open and after it closes, the drag (it closes today, so only open and memory). A spike build: an empty AppKit panel as a child of Hyper's, dragged by the gesture helper, with both frames recorded, a hop and a shrink in mid-drag, the three questions of 7.4 risk 1; a text field in it, hidden and shown three times; SwiftUI linked and never opened, measured. Results to `docs/results/`; choose the drag path of 5.2 and AppKit or SwiftUI by 7.3 | baselines for AC-13, AC-14; decides 7.4 risks 1, 2, 4 |
+| 1 | **The missing rig pieces.** The accessibility reader, intent injection, the frame sampler, each with an offline test; AX permission in `e2e.yml`; `live::panel_follows_drag` and `e2e::panel_tabs_show_the_seed` added, failing | AC-6, AC-7 (red) |
+| 2 | **The interface and an empty panel.** `hm_panel_*`, the model v1 with golden files, the geometry function and context, `Tokens.swift`, the view slot (R-14b), focus through Rust; the panel opens, closes, and moves with Hyper on a drag, which no longer closes it (item 3) | AC-1 to AC-6a, AC-10b |
+| 3 | **Today.** Event line and Join, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Waiting (or To review) and Dictations**, with item 20 | AC-7, part of AC-11 |
-| 5 | **Chat and the ask box**: focus, dictation into the box, streaming, command cards | AC-9, AC-10 |
+| 5 | **Chat and the ask box**: focus, dictation into the box, ↵ phases, streaming, command cards, links | AC-9, AC-10, AC-10a |
 | 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
-| 7 | **The switch**: the web sheet removed (R-17), budgets recorded, the look approved, the theme file and DESIGN.md updated | AC-12 to AC-17 |
+| 7 | **The switch**: the web sheet removed (R-17), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
-Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own tab's files.
+Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own tab's files, and
+`sheet_panel.rs` is split by tab in slice 2 so they do not share a file.
 
 ## 11. Non-goals
 
@@ -604,6 +801,11 @@ Plain product choices. Each has the recommended default; the coordinator asks.
 | Q-8 | ⌘↑ with a row selected opens that row in HyperMe (that task, that mail), not only the page | Yes |
 | Q-9 | Later: cards and the Draft panel also move with Hyper when you drag it | Yes, after the panel ships |
 | Q-10 | The panel's rows are no longer the same code as Home's (they are drawn natively), so they may differ slightly; a check compares them. Fine? | Yes |
+| Q-11 | Until Q-9 is built, a card or a mail Draft showing beside Hyper still closes when you drag Hyper, while the quick panel moves with it. Fine for now, or should cards and Drafts wait for Q-9 and the panel ship with them? | Fine for now |
+| Q-12 | With "Show Hyper while idle" off, ⌥Space opens the panel where Hyper would sit, and Hyper stays hidden. Or should Hyper appear with it? | Hyper stays hidden |
+
+Q-4 decides the tab names and whether mail threads show in Today; the slices build either answer
+(section 9). Q-2 to Q-12 can be asked as default and veto, in one batch with the mockups.
 
 ## 14. Pre-mortem
 
@@ -621,6 +823,9 @@ It is three months later and this failed. Why?
 | It cost more memory than the web panel it replaced | Measured in slice 0 before rows are built (R-20), AC-14 |
 | The rig could not see the native panel, so its checks were skipped | Slice 1 builds the reader before any panel code (rule 976) |
 | Linux and Windows were left with no path | Model, intents and geometry are platform-free Rust with tests on Linux (R-16), AC-15 |
+| A rule that lived only in the web page was lost, and a double ↵ closed a real GitHub issue | Section 7.6 lists each such rule with its new Rust home and test (R-14a), AC-8 |
+| The drag looked right on the runner's 60 Hz display and lagged on his 120 Hz one | AC-14 records a drag at 120 Hz on his Mac in the M slot |
+| Hops worked in tests but the window server gave Swift no positions mid-drag | Slice 0 answers that before any panel code; the fallback hides and shows the panel (5.2) |
 
 ## 15. Decisions
 
@@ -631,9 +836,58 @@ It is three months later and this failed. Why?
 | D-3 | Mail rows grow on hover and show Reply, Draft and ⋯ underneath; in the quick panel sources are icons only | Owner, 17 December 2026, #1048 |
 | D-4 | A child window of Hyper's panel, not a panel that follows Hyper's moves | This spec: the window server moves both in the same frame; following would always be a frame late. Slice 0 confirms |
 | D-5 | The model crosses as versioned JSON with golden files on both sides, not one C function per field | This spec, section 7.2 |
-| D-6 | SwiftUI content in an AppKit panel, AppKit for the text field and grip; AppKit throughout if slice 0's memory misses | This spec, section 7.3 |
+| D-6 | AppKit and Core Animation, as Hyper is drawn; SwiftUI only if slice 0 shows linking it costs under 1 MB at rest | This spec, section 7.3, after the architect's finding 8 |
+| D-8 | Focus stays Rust's: the box asks, Rust answers with `focus_box` | This spec, section 5.5, after the architect's finding 4 |
+| D-9 | The native panel is the `sheet` value of the pill's one view slot; Draft and cards replace it in the same frame | This spec, R-14b, after the architect's finding 3 |
 | D-7 | No floating-panel library | Prior art notes: no widely used one; the subclass is short |
 
 ## 16. Design review
 
-Architect and critic passes: pending.
+Both passes ran in clean contexts on 17 December 2026, on the first draft, following
+`.claude/agents/architect.md` and `critic.md` (run as general agents told to read and follow the
+gate files). Both answered "change first". Every finding is answered here; the spec above is the
+revised text. Each gate then re-read the revision against its own findings: the architect answered
+**FITS** (all 13 answered), with three wording gaps (the box text's owner, Swift's hop timers during
+tracking, what injected intents do not cover), now fixed in 5.5, 7.2 and AC-2. The critic found all
+eight answered and one new must: AC-14's drag would move the owner's pointer in an unattended slot.
+It is now AC-14a, run only in a screen slot the coordinator hands out, with the owner told; with
+that the critic said it would approve. Its follow-up on the Draft hand-off's frame is taken in
+R-11 (the panel leaves once the web view reports its first frame).
+
+### Architect: CHANGE FIRST, six musts, seven shoulds
+
+| # | Finding | Answer |
+| --- | --- | --- |
+| 1 (must) | During a drag AppKit's frame is stale and Swift sees only pointer samples; who owns the panel's frame? Spike must hop and shrink mid-drag; fallback must cover "no samples"; Rust places during a drag dropped | 5.2: Hyper's frame from press plus pointer, never `panel.frame`; fallback covers no samples; places dropped; 7.4 risk 1 asks three questions; AC-6a |
+| 2 (must) | The geometry function is not pure as written: it needs Rust's usable areas, size, side, last hop; coordinate convention; `catch_unwind`; Swift must report `placed` | 7.2: geometry context pushed by Rust, the call's arguments and result, bottom-left at the boundary, `catch_unwind`, `placed` event; AC-5, AC-6 |
+| 3 (must) | One view slot now spans two windows; define the hand-offs; drag while a card or Draft shows | R-14b, R-11 (Draft takes the frame); Q-11 for the drag; AC-8, AC-10a |
+| 4 (must) | The text field would bypass Rust's focus guard | 5.5 and D-8: `ask_focus` asks, Rust answers `focus_box`; `KeyHolder` and `field_has_keyboard` count it; Rust owns the text; AC-2, AC-9 |
+| 5 (must) | Hyper hidden: a child of an ordered-out parent is not shown | R-14c: opened with no parent; Q-12; AC-10b |
+| 6 (must) | End to end tests call commands R-17 removes; how does e2e drive the panel; AX permission in `e2e.yml` | R-17 keeps the rig's entry points; section 9: intent injection, AX reader, permission checked in slice 1 |
+| 7 | Other moves of Hyper (glide, screen change, place) | 5.2 "Hyper moved without a drag"; AC-6a |
+| 8 | SwiftUI loads at launch once linked | D-6: AppKit by default; SwiftUI only if slice 0 measures it within 1 MB; AC-1 |
+| 9 | Per-token updates; reads off the main thread; perf marks | R-22a; R-18 |
+| 10 | Run loop mode during the tracking loop | 7.2 "Run loop"; AC-6a |
+| 11 | Gaps: R-22, Reply's URL, hop timings in Swift, offscreen material, sampling rate | AC-16 (`live::budgets`), AC-8 (URL), AC-11 (timings, flat material, transactions), section 9 (60 Hz sampler, cost recorded) |
+| 12 | Selection when a row leaves | 5.4: kept at the same place, clamped, Rust's |
+| 13 | AC-14 shows windows on his screen | AC-14 names the M slot and the test-copy rule |
+
+The architect's two questions for the owner are Q-11 and Q-12.
+
+### Critic: FIX FIRST, eight items
+
+| # | Finding | Answer |
+| --- | --- | --- |
+| 1 | Rules that live only in the web page (the offer's 400 ms arm, `keyedWhileActing`, the ↵ phases, Esc while listening, note and error) are not listed | Section 7.6 and R-14a; AC-8 and AC-10 test them |
+| 2 | The hop and shrink may be impossible under `performDrag`; R-19's offset undefined during a hop or shrink; Hyper's middle off every screen | 5.2, 7.4 risk 1 and slice 0; R-19 now defines the offset (corner nearest Hyper, 1 pt) and its exceptions; 5.2 for off-screen |
+| 3 | The Draft hand-off is unclear and R-17 could remove what spec 577 needs | R-11 and R-17: the panel closes, Draft opens at its frame; `.sheet-frame` and `Card::sheet_frame()` kept; AC-8, AC-16 |
+| 4 | Spec 391's promises kept only by a catch-all | Section 9's take-over table; AC-7, AC-10, AC-10a add the idle close, click outside, cards held, opening tab, ⌘↑, dictation actions, empty states, Chat's New and Older chats, Join and links, the dictation under the box; R-54 in AC-6 |
+| 5 | "Nothing leaves the Mac" is false for Draft and Summarise | 5.6 and R-11 reworded; AC-8 asserts the stand-in model gets the thread only after Draft or Summarise |
+| 6 | Is a stray ↵ swallowed or passed through? | 5.4: taken, as today (`KEYS` holds ↵ while the keys are held); AC-9 checks it reaches neither the fixture nor a row |
+| 7 | Budgets not honest about what was measured | Section 6's budgets are held against slice 0's baseline on the same machine and tool; 79.9 ms marked as the slowest, taken to be the first; 12 MB marked as chosen; 0.062% marked 80 s and R-21 compares in the same run; AC-14 adds a 120 Hz drag on his Mac |
+| 8 | Q-4 is open but the ACs assume it | Section 9: the ACs hold for either answer, and AC-7's seed follows it |
+
+Critic follow-ups taken: tracking areas `.activeAlways` (7.3); ordering against the web cards'
+panel (7.4 risk 5); the drop glide (5.2); AC-16 is a CI step, not a Rust test; DESIGN.md's hover
+exception in slice 7. Not taken: a check of R-14's timings beyond the Swift tests (AC-11 checks the
+durations Swift asks for; the felt motion is AC-17).

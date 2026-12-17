@@ -15,6 +15,11 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
 - One shape at the bottom centre: dot, pill, card and quick sheet ([UX](../UX.md)).
 - A draggable bubble and a resizable sheet; the bubble is native Swift (owner, 2 December 2026,
   "Approve, start building", [spec 391](../../specs/391-dot-quick-sheet/spec.md), D-8).
+- The quick panel becomes native Swift, a child window of Hyper's, and moves with it on a drag;
+  Home stays web (owner, 17 December 2026, [#1049](https://github.com/AndresHG/hyperme/issues/1049)).
+  The spec is a draft awaiting his approval: [spec 1049](../../specs/1049-quick-panel-native/spec.md),
+  with its scope rule ("glance and act on one thing in the panel; compose, configure, browse, edit
+  and review in Home") and mockups in `docs/ux/quick-panel-native/`.
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
   [research](../research/2026-12-03-companion-avatar.md)).
 - The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec
@@ -76,6 +81,9 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   resize grip ([#410](https://github.com/AndresHG/hyperme/issues/410)), card keys on other layouts ([#403](https://github.com/AndresHG/hyperme/issues/403), [#344](https://github.com/AndresHG/hyperme/issues/344)),
   spec 391 leftovers ([#465](https://github.com/AndresHG/hyperme/issues/465), [#406](https://github.com/AndresHG/hyperme/issues/406), [#503](https://github.com/AndresHG/hyperme/issues/503),
   [#530](https://github.com/AndresHG/hyperme/issues/530)).
+
+- Spec 1049's questions for the owner (Q-2 to Q-12: tab names, the hop while dragging, mail row
+  keys, cards following Hyper later) wait on the coordinator's batch.
 
 ## Budgets
 
