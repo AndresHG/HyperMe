@@ -140,18 +140,25 @@ async fn ac2_without_retry_after_each_dictation_asks_the_main_provider() {
 }
 
 /// AC-3 (provider side) and AC-5: with no fallback, a 429 is a `Limited` error naming the
-/// provider and the limit in words (the first with its status, as spec 560 AC-4 asks), and while the limit lasts the next one comes back at once, with no
-/// request.
+/// provider and the limit in words (the first with its status, as spec 560 AC-4 asks), and
+/// while the limit lasts the next one comes back at once, with no request and so no status.
 #[tokio::test]
 async fn ac5_with_no_fallback_the_error_says_the_limit_is_reached() {
     let (main, main_seen) = serve(models(), limited(Some(60))).await;
     let cleanup = cleanup_with_fallback(&config(&main, None), &keys()).unwrap();
     assert!(cleanup.fallback().is_none());
-    for _ in 0..2 {
+    for first in [true, false] {
         let error = cleanup.clean("hello", None, &mut |_| {}).await.unwrap_err();
         assert_eq!(error.kind, ErrorKind::Limited);
         assert!(error.message.starts_with("groq:"), "{}", error.message);
         assert!(error.message.contains("limit"), "{}", error.message);
+        // Spec 560 AC-4: the status stays beside the words of the answer that had one.
+        assert_eq!(
+            error.message.ends_with(" (HTTP 429)"),
+            first,
+            "{}",
+            error.message
+        );
         assert!(
             error
                 .message
