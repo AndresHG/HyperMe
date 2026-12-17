@@ -191,12 +191,14 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   ([research](../research/2026-11-30-speech-providers.md)).
 - Which speech provider and cleanup model (theme A, thread 2;
   [research](../research/2026-12-17-speech-and-cleanup-providers.md),
-  [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026). For the owner to
-  choose: on his own voice AssemblyAI streaming with the word list got 48 of 52 names against
-  Speechmatics' 24, at a level WER (10.2% against 11.3%) and 206 ms, but it is not in the app and its
-  account refused back-to-back sessions; for cleanup, no model is separable on quality, Qwen 3.8 27B on
-  Groq is the fastest, and only Gemini 3.1 Flash-Lite adds paragraph breaks (half in the right place). The Groq account the app uses allows 100 requests a day
-  per model, so a heavy day falls back to raw text. The catalogue's Groq price is out of date
+  [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026; second
+  round the same evening: three full tables, 137 clips, paired intervals, two judges). For the owner to
+  choose. Speech: the rules agreed before the runs say stay on Speechmatics (AssemblyAI with the
+  word list wins on names, 48 of 52 on his voice against 24, but its WER interval reaches 1.4 points
+  worse and the full chain's time was not measured); moving is his call. Cleanup: keep
+  `gpt-oss-20b` on Groq (Flash-Lite judged better on his 27 real dictations but misses deadlines and
+  is slow; only Groq models keep the total near 800 ms); Groq 120b and Qwen on those 27 wait for the
+  quota reset. Groq plan: stay free while 20b only cleans (busiest day 86 against about 90). The catalogue's Groq price is out of date
   ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
