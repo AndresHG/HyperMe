@@ -51,7 +51,9 @@
 #                  never hides a red night); older than
 #                  36 hours is late, older than 60 hours red, and a newest run that is not a
 #                  success is red unless its tracking issue is open. Hosted nights only: nothing
-#                  on the owner's Mac is read (#936, #973).
+#                  on the owner's Mac is read (#936, #973). A night GitHub gave no hosted runner
+#                  (every job that did not pass is `unrun` by scripts/ci-runs-lib.sh's job_kinds)
+#                  is named and the night before is judged, its age counting (#1017).
 #   R-4 providers  every file under crates/hyperme-providers/src/ at the commit is classified by
 #                  scripts/provider-files.txt; every `provider` file changed since --since (by
 #                  default the newest v* tag before the commit) has a passed provider check
@@ -557,6 +559,25 @@ class Gate:
             raise RuntimeError((p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1])
         return json.loads(p.stdout or "[]")
 
+    def no_runner(self, run):
+        """True when the run failed only because GitHub gave its Mac jobs no runner: every job of
+        its latest attempt is `ok` or `unrun` by scripts/ci-runs-lib.sh's job_kinds, and one is
+        `unrun`. Jobs that cannot be read, or any other failure, are False: judged as before."""
+        if run.get("conclusion") == "success" or not str(run.get("databaseId", "")).isdigit():
+            return False
+        cmd = cmd_of("VERSION_GATE_GH", ["gh"])
+        p = subprocess.run(cmd + ["api", f"repos/{{owner}}/{{repo}}/actions/runs/{run['databaseId']}/jobs?per_page=100"],
+                           capture_output=True, text=True, cwd=self.root)
+        if p.returncode != 0:
+            return False
+        lib = os.path.join(REPO, "scripts", "ci-runs-lib.sh")
+        k = subprocess.run(["sh", "-c", '. "$1" && job_kinds', "sh", lib], input=p.stdout,
+                           capture_output=True, text=True)
+        if k.returncode != 0:
+            return False
+        kinds = [line.split("\t", 1)[0] for line in k.stdout.splitlines() if line]
+        return "unrun" in kinds and set(kinds) <= {"ok", "unrun"}
+
     def r3(self):
         path = os.path.join(self.root, "scripts", "nightly-jobs.txt")
         jobs = []
@@ -590,6 +611,16 @@ class Gate:
             if not done:
                 red.append(f"{wf}: no finished nightly run")
                 self.say(f"{wf}: no finished nightly run   red")
+                continue
+            # A night GitHub gave no hosted runner says nothing about the code (#1017): it is named,
+            # and the nightly is judged by the newest night that ran, whose age still counts.
+            while done and self.no_runner(done[0]):
+                skipped = done.pop(0)
+                self.say(f"{wf}: no hosted runner took {skipped.get('url', '')} (cancelled before a runner"
+                         " took it; judged by the night before)")
+            if not done:
+                red.append(f"{wf}: no hosted runner took any recent nightly run")
+                self.say(f"{wf}: no hosted runner took any recent nightly run   red")
                 continue
             r = done[0]
             age = (t - parse_time(r["createdAt"])).total_seconds() / 3600
