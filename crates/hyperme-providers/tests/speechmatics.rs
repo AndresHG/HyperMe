@@ -137,7 +137,8 @@ async fn end_of_transcript_also_ends_the_dictation() {
 }
 
 /// AC-7 (R-10): no single language is sent (`multi`, hinted English and Spanish by default,
-/// issue 1025), and an English and a Spanish dictation each come back in their own language. The fake server answers by the first sample: 1 is English, 2 Spanish.
+/// issue 1025), and an English and a Spanish dictation each come back in their own language.
+/// The fake server answers by the first sample: 1 is English, 2 Spanish.
 #[tokio::test]
 async fn english_and_spanish_come_back_in_their_own_language() {
     for (first_sample, text, language) in [
