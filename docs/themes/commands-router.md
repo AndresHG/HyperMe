@@ -44,12 +44,14 @@ Not here: the tools a command calls on a connector
   ([#1021](https://github.com/AndresHG/hyperme/issues/1021), AC-4, for
   [#969](https://github.com/AndresHG/hyperme/issues/969); the coordinator's task of 17 December
   2026, carrying out "Yes, both names").
-- A first word with the name's sound counts as the name ("Kyper", "Haipper", "Hyber"): an
-  opening h, j, k, g or c or none, then ai, ay, ae, ei, ey, i or y, then p or b (single or
-  double), then er, ar, or, ir, ur, re or r. Real English words of that shape are excluded
-  (`route.rs`, `NAME_SHAPED_WORDS`); edit distance was rejected because it reaches common
-  words ([#1021](https://github.com/AndresHG/hyperme/issues/1021), AC-3; numbers in
-  [results](../results/2026-12-17-name-at-start.md)).
+- A first word with the name's sound counts as the name ("Kyper", "Haipper", "Hyber") when a
+  pause mark follows it or a greeting comes before it: an opening h, j, k, g or c or none, then
+  ai, ay, ae, ei, ey, i or y, then p or b (single or double), then er, ers, ar, or, ir, ur or re.
+  Real English and Spanish words of that shape are excluded (`route.rs`, `NAME_SHAPED_WORDS`);
+  edit distance was rejected because it reaches common words
+  ([#1021](https://github.com/AndresHG/hyperme/issues/1021), AC-3; numbers in
+  [results](../results/2026-12-17-name-at-start.md)). Built as the default of decision card
+  [#1023](https://github.com/AndresHG/hyperme/issues/1023), which waits for the owner.
 - Amended by [#868](https://github.com/AndresHG/hyperme/issues/868) (the coordinator's default,
   decision card [#871](https://github.com/AndresHG/hyperme/issues/871), default and veto): a
   router that failed or ran past its limit on typed words that name an action by the keywords
@@ -168,7 +170,7 @@ Not here: the tools a command calls on a connector
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known
   (owner's 0.3.0 sitting, 9 December 2026). Theme A of his feedback list (17 December 2026):
   [#1021](https://github.com/AndresHG/hyperme/issues/1021) catches near forms; a form unlike
-  the name ("Bert") is still missed. Giving the speech service the name in advance needs a
+  the name is still missed. Giving the speech service the name in advance needs a
   different speech model: decision card [#1020](https://github.com/AndresHG/hyperme/issues/1020).
 - "Create a ticket in Linear" with Linear not connected saved a to-do instead of saying so
   ([#748](https://github.com/AndresHG/hyperme/issues/748)): a bug, on the frozen 0.3.1 list

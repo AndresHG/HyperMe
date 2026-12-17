@@ -35,16 +35,19 @@ const GREETINGS: &[&str] = &[
 ];
 
 /// The program's full name, which starts a command as [`NAME`] does, spoken or typed (issue 722,
-/// AC-2). One word only: "Hyper me" heard as two is not the name, since "me" starts many Spanish
-/// commands ("Hyper, me apuntas …").
+/// AC-2). Written as one word or as "Hyper-me"; heard as two words it counts only as "Hyper me,"
+/// with a pause mark right after "me" ([`after_me`], issue 969), since "me" starts many Spanish
+/// commands ("Hyper, me apuntas …", "Hyper me apuntas …").
 pub const FULL_NAME: &str = "HyperMe";
 
-/// Real English words with the name's sound pattern ([`sounds_like_name`]), which stay
-/// dictation: every word of `/usr/share/dict/words` the pattern matches, besides the name's own
-/// forms, plus "hipper" (issue 1021).
+/// Real words with the name's sound pattern ([`sounds_like_name`]), which stay dictation (issue
+/// 1021): every word the pattern matches, besides the name's own forms, in `/usr/share/dict/words`
+/// and in LibreOffice's hunspell lists `es_ES`, `en_US` and `en_GB` (17 December 2026), and the
+/// words and names the two reviews of PR 1022 found (kyber, Kippur, Ibar and others).
 const NAME_SHAPED_WORDS: &[&str] = &[
     "cypre", "gibber", "giber", "gipper", "gypper", "hipper", "jibber", "jipper", "kibber",
-    "kipper",
+    "kipper", "cyber", "cybers", "ciber", "cibers", "kyber", "kybers", "hipar", "jaipur", "kippur",
+    "hibor", "kiper", "kaiber", "ibar", "ibor", "ipar", "iber", "gyber", "eibar", "gibar",
 ];
 
 /// How many words the name may come within (R-2).
@@ -86,7 +89,10 @@ fn after_name(transcript: &str) -> Option<&str> {
     for _ in 0..FIRST_WORDS {
         let (start, end) = next_word(transcript, from)?;
         let word = key(&transcript[start..end]);
-        let short = word == key(NAME) || sounds_like_name(&word);
+        // A near form counts only after a greeting or before a pause mark, as one says a name
+        // ("Kyper, apunta …"); "Cyber Monday deals …" has neither (issue 1021, AC-3).
+        let near = sounds_like_name(&word) && (from > 0 || pause_after(transcript, end));
+        let short = word == key(NAME) || near;
         if short || full.contains(&word) {
             let end = if short {
                 after_me(transcript, end)
@@ -109,12 +115,12 @@ fn after_name(transcript: &str) -> Option<&str> {
 }
 
 /// Whether a folded word has the name's sound (issue 1021, AC-3): an optional opening h, j, k, g
-/// or c; then ai, ay, ae, ei, ey, i or y; then p, pp, b or bb; then er, ar, or, ir, ur, re or r,
-/// with an optional s after er or r. That covers the listed forms ("Jaiper", "Aiper", "Hayper")
-/// and those no list holds ("Kyper", the shape of two in the owner's Spanish dictations, "Haipper",
-/// "Hyber"). Edit distance was weighed and dropped: one edit from the forms also reaches piper,
-/// viper, wiper and hiker, two edits reach 418 English words. Real words of the pattern's shape
-/// are left out ([`NAME_SHAPED_WORDS`]).
+/// or c; then ai, ay, ae, ei, ey, i or y; then p, pp, b or bb; then er, ers, ar, or, ir, ur or
+/// re. That covers the listed forms ("Jaiper", "Aiper", "Hayper") and those no list holds
+/// ("Kyper", "Haipper", "Hyber"). [`after_name`] takes it as the name only after a greeting or
+/// before a pause mark. Edit distance was weighed and dropped: one edit from the forms also
+/// reaches piper, viper, wiper and hiker, two edits reach 418 English words. Real words of the
+/// pattern's shape are left out ([`NAME_SHAPED_WORDS`]).
 fn sounds_like_name(word: &str) -> bool {
     if NAME_SHAPED_WORDS.contains(&word) {
         return false;
@@ -132,7 +138,15 @@ fn sounds_like_name(word: &str) -> bool {
     else {
         return false;
     };
-    ["er", "ers", "ar", "or", "ir", "ur", "re", "r", "rs"].contains(&rest)
+    ["er", "ers", "ar", "or", "ir", "ur", "re"].contains(&rest)
+}
+
+/// Whether a pause mark (a separator that is not a space) comes right after byte `end`.
+fn pause_after(text: &str, end: usize) -> bool {
+    text[end..]
+        .chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace() && is_separator(c))
 }
 
 /// Skips the "me" of the full name heard as two words, "Hyper me, …" (issue 969, AC-4): only
@@ -142,11 +156,10 @@ fn after_me(text: &str, from: usize) -> usize {
     let Some((start, end)) = next_word(text, from) else {
         return from;
     };
-    let pause = text[end..]
-        .chars()
-        .next()
-        .is_some_and(|c| !c.is_whitespace() && is_separator(c));
-    if key(&text[start..end]) == "me" && text[from..start].trim().is_empty() && pause {
+    if key(&text[start..end]) == "me"
+        && text[from..start].trim().is_empty()
+        && pause_after(text, end)
+    {
         end
     } else {
         from

@@ -13,9 +13,11 @@ his store.
 - The words read: the speech transcript (`transcript`, before the dictionary), its first word
   after the greetings the router skips ("hey", "oye", "hola" and the rest), folded to lower case
   without accents.
-- Routed means the dictation's trace holds a `router` span, which is written only when a
-  dictation goes on as a command (`crates/hyperme-core/src/commands/stages.rs`). This counts
-  the command key too, not only the name.
+- Routed means the dictation's trace holds a `router` span, which is written only in the command
+  stages (`crates/hyperme-core/src/commands/stages.rs`). This counts the command key too, not
+  only the name. A question asked by voice takes another path with no `router` span, and its
+  own trace (11 in the store) carries no link to its dictation, so a dictated question is
+  counted here as pasted. The routed counts are therefore a floor.
 - Language: the language Speechmatics reported.
 
 ## Dictations and routing, last 14 days
@@ -39,28 +41,33 @@ Seven dictations (1.9%) came back in a language that is neither English nor Span
 
 - The three dictations that began with the name or a built-in form and were pasted are all
   from 6 and 7 December 2026, before 0.2.0 (8 December). Each had words after the name.
-- Of the three near forms, two have the same shape: a k, g or c sound, then "y…per", one edit
-  from "hyper". They are from 7 December. The third is from 8 December.
+- Two of the three near forms are from 7 December, one from 8 December. Their words were not
+  read.
 - 17 of the 20 routed dictations do not begin with the name in the transcript. They came
   through the command key or through a heard form in the owner's own dictionary. His dictionary
   holds 20 entries, among them "Hyper" with 6 heard forms of his own and "HyperMe" with 3.
-- A command lost to a form unlike the name ("Bert, what's on today?", 8 December) cannot be
-  counted this way: nothing in the words marks it.
+- A command lost to a form unlike the name (one reported on 8 December) cannot be counted this
+  way: nothing in the words marks it.
 
 ## The rule for near forms, and its false positives
 
 The rule (issue 1021, AC-3, `route.rs`, `sounds_like_name`): an optional opening h, j, k, g or c;
-then ai, ay, ae, ei, ey, i or y; then p, pp, b or bb; then er, ers, ar, or, ir, ur, re, r or rs.
+then ai, ay, ae, ei, ey, i or y; then p, pp, b or bb; then er, ers, ar, or, ir, ur or re. The
+first word counts as the name only when a pause mark follows it or a greeting comes before it.
 
 | Check | Matches |
 | --- | --- |
-| The owner's whole store (514 dictations): first words the rule adds | 3, all Spanish and pasted (the near forms above) |
+| The owner's whole store (514 dictations): first words of the pattern's shape, not counting the pause rule | 3, all Spanish and pasted (the near forms above) |
 | The same, among English dictations | 0 |
-| `/usr/share/dict/words` (macOS, 235,976 words), words of the pattern's shape | 11. Two are the name's own forms (hiper, hyper); the other 9 are excluded in code (cypre, gibber, giber, gipper, gypper, jibber, jipper, kibber, kipper), as is "hipper" |
+| `/usr/share/dict/words` (macOS, an old Webster list, 235,976 words) | 11 of the pattern's shape. Two are the name's own forms (hiper, hyper); the rest are excluded in code |
+| LibreOffice hunspell `es_ES` (55,425 base words, 17 December 2026) | eibar, gibar, hipar: excluded in code |
+| LibreOffice hunspell `en_US` (48,252) and `en_GB` (94,476) | cyber, gibber, gypper, hipper, Jaipur, kipper, Kippur (and "ipr", which the final pattern no longer matches): excluded in code |
+| Found by the two reviews of PR 1022 | kyber, ciber, Kiper, Ibar, Ibor, Ipar, Iber, Hibor, Kaiber: excluded in code |
 | Edit distance 1 from the name's forms, for comparison | 24 English words (piper, viper, wiper, hiker, hamper, harper, …) |
 | Edit distance 2, for comparison | 418 English words (after, appear, diaper, cider, …) |
 
 Whether the three Spanish near forms were meant as the name is not known: telling would mean
-reading or hearing them, which the owner's yes did not cover. No Spanish word list was available
-on the Mac, so Spanish collisions were checked only against the dictionary's own words and by
-hand. The router reads only the first non-greeting word, and only in the first three words.
+reading or hearing them, which the owner's yes did not cover. The hunspell lists hold base forms
+only, so a plural of the pattern's shape could still be missing. The pause rule is the main
+guard: a name-shaped word that opens an ordinary sentence has no comma after it. The router
+reads only the first non-greeting word, and only in the first three words.

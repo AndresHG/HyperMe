@@ -45,10 +45,11 @@ port=$((20000 + RANDOM % 20000))
 base="http://127.0.0.1:$port"
 cleaned="Remind me to water the plants on Friday."
 question="Hyper, what is a leap year?"
-# Issue 1021, AC-5: a dictation whose transcript opens with a near form of the name ("Kyper",
-# the shape of two in the owner's Spanish dictations), in a start of its own (`name`).
-near_name="Kyper, what is a leap year?"
-near_name_cleaned="Kyper, what is a leap year?"
+# Issue 1021, AC-5: a dictation whose transcript opens with a near form of the name no list
+# holds, then a command (not a question, which takes another path), in a start of its own
+# (`name`).
+near_name="Kyper, add buy oat milk to my list"
+near_name_cleaned="Kyper, add buy oat milk to my list."
 # The words of a Draft in slice 4's own starts (the cleanup stand-in's answer).
 reply="Thanks, Thursday at one works."
 tap="$work/e2e.tap"

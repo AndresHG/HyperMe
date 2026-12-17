@@ -948,9 +948,13 @@ hold_ms = 1600
             tcp.read_to_string(&mut answer).await.unwrap();
             let starts: serde_json::Value =
                 serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
-            let last = starts.as_array().unwrap().last().unwrap();
-            assert_eq!(last["language"], "multi");
-            assert!(last.get("additional_vocab").is_none(), "{last}");
+            // The list is the process's: every session in it asked for `multi` and no word list.
+            let starts = starts.as_array().unwrap();
+            assert!(!starts.is_empty());
+            for start in starts {
+                assert_eq!(start["language"], "multi");
+                assert!(start.get("additional_vocab").is_none(), "{start}");
+            }
 
             let mut cleaned = String::new();
             providers

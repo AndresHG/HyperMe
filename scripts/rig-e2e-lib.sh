@@ -185,10 +185,11 @@ a_dictation_reaches_history() {
   if home_is_open; then gone_home; fi
 }
 
-# Issue 1021, AC-5: the scripted press dictates "Kyper, what is a leap year?" through the
+# Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
 # speech stand-in, and the router takes it as a command: its `router` span is in the trace store
-# (written only for a command, crates/hyperme-core/src/commands/stages.rs). The speech session
-# the stand-in saw asked for `multi` and sent no word list.
+# (written only in the command stages, crates/hyperme-core/src/commands/stages.rs; a command never
+# hands its words back to paste, spec 27 R-23). The speech session the stand-in saw asked for
+# `multi` and sent no word list.
 routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
 a_near_form_of_the_name_routes() {
   local why="" starts
