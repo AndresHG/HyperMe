@@ -91,9 +91,11 @@ It writes three files into a new temporary folder and prints the commands that i
 - **The LaunchDaemon** `/Library/LaunchDaemons/com.hyperme.actions-runner.plist`. It starts the
   runner at boot as `ghrunner` (`UserName ghrunner`) with `Nice 10`, `ProcessType Background` and
   `LowPriorityIO`, so your own work always comes first. It restarts the runner if it stops.
-- **The runner's `.env`**: `CARGO_BUILD_JOBS=4` and `CARGO_INCREMENTAL=0`; Cargo, rustup, npm and
-  temporary files on the volume; and the two hooks below. It is owned by root, so a job cannot
-  take the hooks away.
+- **The runner's `.env`**: `CARGO_BUILD_JOBS=4` and `CARGO_INCREMENTAL=0`; Cargo, rustup, npm,
+  caches and temporary files on the volume; and the two hooks below. It is owned by root and
+  locked (`chflags uchg`): `ghrunner` owns the runner's folder and could otherwise rename it away,
+  and the hooks with it. To change it later, or before registering the runner again, unlock it
+  first: `sudo chflags nouchg /Users/ghrunner/actions-runner/.env /Users/ghrunner/actions-runner/.path`.
 - **The runner's `.path`**: Cargo's tools on the volume, then the system's. No Homebrew.
 
 and the two hooks, owned by root in `/usr/local/libexec/hyperme-runner/`:
@@ -132,6 +134,12 @@ The coordinator starts CI by hand on master (**Actions → CI → Run workflow**
 - `Rust (macOS)` and `Native bubble (Swift, macOS)` ran on this Mac (the runner's name is in the
   job's first lines), and both are green;
 - the CI gate is green.
+
+Then the same through a pull request, which is the path where the runner's guard reads GitHub's event
+file: a throwaway pull request from a branch of this repository (any small change to a script
+that `ci.yml` tests). Its `Rust (macOS)` job's "Set up runner" lines show
+`Runner guard: rust-macos for pull_request on AndresHG/HyperMe may run here.`, both Mac jobs are
+green on this Mac, and the CI gate is green. Close the pull request without merging.
 
 **One open risk.** A LaunchDaemon's user has no login session, so no window server. The Swift
 tests create panels and render with Metal, and some Rust tests read the keyboard's input source.

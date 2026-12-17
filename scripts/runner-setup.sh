@@ -73,7 +73,7 @@ EOF
 runner() {
   [ "$(uname -s)" = Darwin ] || [ -n "${RUNNER_ARCHIVE:-}" ] || { echo "runner-setup: macOS only" >&2; exit 1; }
   [ -d "$volume" ] || { echo "runner-setup: $volume is not there; run the commands of 'sudo-1' first" >&2; exit 1; }
-  for d in work cargo rustup npm tmp; do mkdir -p "$volume/$d"; done
+  for d in work cargo rustup npm tmp cache; do mkdir -p "$volume/$d"; done
   mkdir -p "$runner_home"
   if [ -n "${RUNNER_ARCHIVE:-}" ]; then
     archive=$RUNNER_ARCHIVE
@@ -141,6 +141,8 @@ CARGO_HOME=$volume/cargo
 RUSTUP_HOME=$volume/rustup
 npm_config_cache=$volume/npm
 TMPDIR=$volume/tmp
+XDG_CACHE_HOME=$volume/cache
+CLANG_MODULE_CACHE_PATH=$volume/cache/clang
 RUNNER_VOLUME=$volume
 ACTIONS_RUNNER_HOOK_JOB_STARTED=$hooks/job-started.sh
 ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$hooks/job-completed.sh
@@ -157,9 +159,12 @@ sudo mkdir -p $hooks
 sudo install -o root -g wheel -m 755 "$checkout/scripts/runner-job-started.sh" $hooks/job-started.sh
 sudo install -o root -g wheel -m 755 "$checkout/scripts/runner-job-completed.sh" $hooks/job-completed.sh
 
-# 2. The runner's .env and .path, owned by root, so a job cannot take the hooks away.
+# 2. The runner's .env and .path, owned by root and locked (uchg): $user owns the folder they sit
+#    in, and could otherwise rename or delete them and so take the hooks away. To change them later
+#    (or to register the runner again), unlock first: sudo chflags nouchg $runner_home/.env $runner_home/.path
 sudo install -o root -g wheel -m 644 "$out/.env" $runner_home/.env
 sudo install -o root -g wheel -m 644 "$out/.path" $runner_home/.path
+sudo chflags uchg $runner_home/.env $runner_home/.path
 
 # 3. The LaunchDaemon: starts the runner at boot as $user, at low priority, and again if it stops.
 sudo install -o root -g wheel -m 644 "$out/$plist_name.plist" /Library/LaunchDaemons/$plist_name.plist

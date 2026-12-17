@@ -123,7 +123,8 @@ for want in CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 CARGO_HOME=/Volumes/GHRunner/
   if grep -qxF -- "$want" "$work/files/.env"; then ok "AC-10 .env has $want"; else not_ok "AC-10 .env has $want"; fi
 done
 for want in "install -o root -g wheel -m 755" "/runner-job-started.sh" "-m 644 \"$work/files/.env\" /Users/ghrunner/actions-runner/.env" \
-  "/Library/LaunchDaemons/com.hyperme.actions-runner.plist" "launchctl bootstrap system"; do
+  "/Library/LaunchDaemons/com.hyperme.actions-runner.plist" "launchctl bootstrap system" \
+  "sudo chflags uchg /Users/ghrunner/actions-runner/.env /Users/ghrunner/actions-runner/.path"; do
   if printf '%s\n' "$out2" | grep -qF -- "$want"; then ok "AC-10 sudo-2 prints '$want'"; else not_ok "AC-10 sudo-2 prints '$want'"; fi
 done
 
