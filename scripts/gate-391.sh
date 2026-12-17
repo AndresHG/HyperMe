@@ -31,10 +31,11 @@
 # to do (about 6 minutes, nothing to do but look).
 #
 # `--only sheet` is slice 3's live check of the quick sheet: one copy, the bubble in the middle of
-# the main screen, clicks that open the sheet (`HYPERME_GATE_391_SHEET`). The owner follows the
-# checklist and presses Return on this terminal when done. It reports
-# click to the sheet's first frame with content (R-32), each close cause seen (R-26) and the focus
-# table.
+# the main screen, clicks that open the sheet (`HYPERME_GATE_391_SHEET`). The person follows the
+# steps the terminal prints (spec 1049, slice 0: 55 s untouched, 20 opens closed with Esc and a 21st
+# left open, Return, Esc, Return, 60 s untouched; about 5 minutes). It reports click to the sheet's
+# first frame with content (R-32), memory and CPU with Hyper alone, with the panel open and after it
+# closed, each close cause seen (R-26) and the focus table.
 #
 # `--only gestures` runs the native copy for the owner's gestures alone: no taps, no idle
 # windows, the bubble in the middle of the main screen (away from the owner's own HyperMe), a live
@@ -280,8 +281,20 @@ sheet() {
   started=$(date +%s)
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped at launch." >&2; app_pid=""; exit 1; }
-  echo "sheet: pid $app_pid. Hyper, the test bubble, is in the middle of the screen. Press Return when done." >&2
+  # Spec 1049, slice 0: memory and CPU with Hyper alone, with the panel open, and after it closed,
+  # each over 30 s, with the person's steps in between.
+  echo "sheet: pid $app_pid. Hyper, the test bubble, is in the middle of the screen. Touch nothing for 55 s." >&2
+  sleep 25
+  sheet_mem_idle=$(memory sheet-idle); c0=$(cpu); sleep 30; sheet_cpu_idle=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  notify "Your turn: open and close the panel"
+  echo "sheet: now click Hyper 20 times, closing the panel with Esc each time; then click it once more, leave the panel open, and press Return here." >&2
   read -r _ || true
+  sheet_mem_open=$(memory sheet-open); c0=$(cpu); sleep 30; sheet_cpu_open=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  notify "Close the panel with Esc"
+  echo "sheet: press Esc on the panel to close it, then press Return here and touch nothing for 60 s." >&2
+  read -r _ || true
+  sleep 30
+  sheet_mem_after=$(memory sheet-after); c0=$(cpu); sleep 30; sheet_cpu_after=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
   kill "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
   echo "All done, thank you. The test copy is gone." >&2
@@ -428,6 +441,12 @@ if [ "$only" = sheet ]; then
 | Click on the bubble to the sheet's first frame | Median | 90th | Slowest | Timed |
 | --- | --- | --- | --- | --- |
 | Opened | $clicks |
+
+| Copy and its WebKit helpers (spec 1049, slice 0) | Memory (MB) | CPU over 30 s (% of one core) |
+| --- | --- | --- |
+| Hyper alone, settled | ${sheet_mem_idle:-n/a} | ${sheet_cpu_idle:-n/a} |
+| Panel open | ${sheet_mem_open:-n/a} | ${sheet_cpu_open:-n/a} |
+| 30 s after it closed | ${sheet_mem_after:-n/a} | ${sheet_cpu_after:-n/a} |
 
 | Closed by | Times |
 | --- | --- |

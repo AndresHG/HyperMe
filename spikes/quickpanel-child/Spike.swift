@@ -22,18 +22,27 @@
 // the keyboard each time and a posted key lands in its field.
 //
 //   swiftc -O spikes/quickpanel-child/Spike.swift -o spike && ./spike <out folder>
+//
+// `--by-hand` is for the owner's Mac, in a slot the coordinator sets with him: it posts nothing and
+// waits for a person to drag the purple circle to the screen's left edge and back to the middle,
+// then reports risk 1 alone (no text field rounds, which need posted keys). It opens two windows
+// for at most two minutes and runs anywhere, since a person's own hand is the input.
+//
+//   ./spike <out folder> --by-hand
 
 import AppKit
 import CoreVideo
 
 let env = ProcessInfo.processInfo.environment
-guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
-      NSUserName() == "runner", env["ImageOS"]?.hasPrefix("macos") == true else {
-    FileHandle.standardError.write("REFUSED: the quick panel spike runs only on a GitHub-hosted macOS runner; it posts input\n".data(using: .utf8)!)
+let byHand = CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "--by-hand"
+// Off a runner, only the by-hand mode, which posts nothing, may start.
+guard byHand || (env["GITHUB_ACTIONS"] == "true" && env["RUNNER_ENVIRONMENT"] == "github-hosted" &&
+      NSUserName() == "runner" && env["ImageOS"]?.hasPrefix("macos") == true) else {
+    FileHandle.standardError.write("REFUSED: the quick panel spike posts input only on a GitHub-hosted macOS runner; on a Mac, use --by-hand\n".data(using: .utf8)!)
     exit(2)
 }
-guard CommandLine.arguments.count == 2 else {
-    FileHandle.standardError.write("usage: spike <out folder>\n".data(using: .utf8)!)
+guard CommandLine.arguments.count == 2 || byHand else {
+    FileHandle.standardError.write("usage: spike <out folder> [--by-hand]\n".data(using: .utf8)!)
     exit(64)
 }
 let outDir = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
@@ -125,7 +134,13 @@ final class State: @unchecked Sendable {
     func dragStart(window: NSRect, pointer: NSPoint) {
         pressFrame = window; pressPointer = pointer; dragging = true
     }
-    func dragEnd() { dragging = false }
+    var drops = 0
+    func dragEnd() {
+        dragging = false
+        drops += 1
+        // By hand, one drag that reached the left edge (the hop) is the whole run.
+        if byHand && hopped { DispatchQueue.main.async { finish() } }
+    }
 
     /// Hyper's frame from the press frame plus the pointer's move (5.2).
     func hyperNow() -> NSRect {
@@ -325,9 +340,13 @@ hyper.addChildWindow(child, ordered: .above)
 child.orderFront(nil)
 ids = [CGWindowID(hyper.windowNumber), CGWindowID(child.windowNumber)]
 CVDisplayLinkStart(link!)
-Thread.detachNewThread { script() }
-DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-    notes.add("\(now())\ttimed out after 60 s")
+if byHand {
+    print("Drag the purple circle (bottom right) to the screen's left edge and back to the middle, in one drag, then let go.")
+} else {
+    Thread.detachNewThread { script() }
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + (byHand ? 120 : 60)) {
+    notes.add("\(now())\ttimed out")
     finish()
 }
 app.run()
