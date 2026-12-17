@@ -247,8 +247,11 @@ a_dock_click_keeps_the_correction() {
     steps="no correction opened: $(js home "return [...document.querySelectorAll('#history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
   fi
   gone_home
+  # shellcheck disable=SC2329 # called through until_n
+  at_home() { [ "$(js home "return location.hash")" = '"#home"' ]; }
   if [ "$steps" = kept ] && home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
-    opened="opened"
+    # A closed Home opens at its home page, as before the fix.
+    if until_n 10 at_home; then opened="opened"; else opened="opened at $(js home 'return location.hash')"; fi
   fi
   if [ "$steps" = kept ] && [ "$opened" = opened ]; then
     ok "a_dock_click_keeps_the_correction"
