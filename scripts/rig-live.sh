@@ -17,6 +17,8 @@
 #   1. 20 scripted dictations into the fixture's text field, then one into its secure field;
 #      the bubble shown, a click on it (the quick sheet opens), Escape (it closes);
 #   2. one spoken question: an answer card shown, then Escape (it is dismissed);
+#   2b. History with a correction open: a real click on the app's Dock tile keeps it, a minimised
+#      Home comes back on the next, and a closed Home opens at its home page (#1028);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -425,6 +427,89 @@ fi
 
 report_check focus_stays focus_verdict "$flog" "$expect" "$fixture_pid_logged"
 report_check native_look look_verdict "$look_results"
+
+# --- Run 2b: a Dock click (#1028) ------------------------------------------------------------------
+
+# Run 1's history, so History has dictations to correct. The walkthrough off: the runner grants no
+# permission, so an app opened again would show it instead of Home. Home open puts the app in the
+# Dock; a real click on its tile, with the fixture in front, must keep the open correction and
+# bring back a minimised Home. With Home closed the rig build has no tile, so the event the Dock
+# sends (scripts/rig-reopen.swift) opens it again, and Home must show its home page.
+dock_open=""
+dock_minimised=""
+dock_closed=""
+reopen="$work/rig-reopen"
+# shellcheck disable=SC2329 # called through until_n
+home_shown() { [ "$(js home "return document.visibilityState")" = '"visible"' ]; }
+# shellcheck disable=SC2329 # called through until_n
+home_hidden() { [ "$(js home "return document.visibilityState")" = '"hidden"' ]; }
+# shellcheck disable=SC2329 # called through until_n
+correcting() { [ "$(js home "return !!document.querySelector('$correction_box')")" = true ]; }
+# shellcheck disable=SC2329 # called through until_n
+at_home() { [ "$(js home "return location.hash")" = '"#home"' ]; }
+# dock_click: the fixture in front, then a real click on the app's Dock tile; the reason when
+# the click could not be made.
+dock_click() {
+  front
+  "$gesture" dock "$pid" > "$work/dock-click.txt" 2>&1 || { head -1 "$work/dock-click.txt"; return 1; }
+  sleep 3
+}
+data_dir="$work/data"
+if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
+  dock_closed="not run: scripts/rig-reopen.swift did not compile"
+fi
+if HYPERME_NO_WALKTHROUGH=1 start_app dock "data_dir = \"$data_dir\"
+logs_dir = \"$work/dock/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""; then
+  open_home history
+  until_n 15 on_history
+  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
+  if until_n 10 correcting; then
+    js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';
+      t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+    if why=$(dock_click); then
+      if correction_kept && home_shown; then dock_open=kept; else dock_open="lost: $(js home 'return location.hash')"; fi
+    else
+      dock_open="no click: $why"
+    fi
+    # A real click on Home's minimise button (the page may not minimise its own window).
+    if ! "$gesture" minimise "$pid" > "$work/minimise.txt" 2>&1; then
+      dock_minimised="not run: $(head -1 "$work/minimise.txt")"
+    elif ! until_n 10 home_hidden; then
+      dock_minimised="not run: Home did not minimise"
+    elif why=$(dock_click); then
+      if until_n 10 home_shown && correction_kept; then dock_minimised=restored; else dock_minimised="still minimised or the correction lost"; fi
+    else
+      dock_minimised="no click: $why"
+    fi
+  else
+    dock_open="not run: no correction opened"
+    dock_minimised="not run: no correction opened"
+  fi
+  gone_home
+  if [ -z "$dock_closed" ]; then
+    if ! home_is_closed; then
+      dock_closed="not run: Home did not close"
+    elif ! "$reopen" "$pid" 2> "$work/rig-reopen.txt"; then
+      dock_closed="not sent: $(head -1 "$work/rig-reopen.txt")"
+    elif ! until_n 10 home_is_open; then
+      dock_closed="Home did not open"
+    elif until_n 10 at_home; then
+      dock_closed=home
+    else
+      dock_closed="opened at $(js home 'return location.hash')"
+    fi
+  fi
+  stop
+else
+  say "#   run 2b: the rig build's driver did not answer in 60 s"
+fi
+data_dir=""
+report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed"
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
 

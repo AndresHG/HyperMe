@@ -506,6 +506,11 @@ expect 0 "AC-29: a failing verdict's reason and count reach the report" wired_re
 said_v() { echo "memory grew 12 KiB"; }
 wired_said() { tap="$scratch/w2.tap"; : > "$tap"; failures=0; report_check wired said_v > /dev/null; [ "$(cat "$tap")" = "$(printf 'ok wired\n#   memory grew 12 KiB')" ]; }
 expect 0 "AC-8b-1: a passing verdict's numbers stay in the report, as a comment" wired_said
+expect 0 "#1028: a Dock click that kept, restored and opened Home is green" dock_verdict kept restored home
+expect 1 "#1028: a correction lost to a Dock click is red" dock_verdict "lost: #home" restored home
+expect 1 "#1028: a minimised Home left in the Dock is red" dock_verdict kept "still minimised" home
+expect 1 "#1028: a closed Home not opened at its home page is red" dock_verdict kept restored "opened at #history"
+expect 1 "#1028: a case not run is red" dock_verdict kept "" home
 expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict "BlackHole 2ch" "BlackHole 2ch" 1
 expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
 expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
@@ -523,6 +528,7 @@ verdict_for() {
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
+    dock_click_keeps_home) echo dock_verdict ;;
     *) return 1 ;;
   esac
 }

@@ -6,6 +6,10 @@
 //   gesture move <x> <y>       the pointer to a point (global, top-left origin)
 //   gesture click <x> <y>      the pointer there, then one left click
 //   gesture key escape hid|session   one press of Escape, at that level
+//   gesture dock <pid>         one left click on that app's tile in the Dock (#1028), found
+//                              through the Dock's accessibility; prints the point clicked
+//   gesture minimise <pid>     one left click on the minimise button of that app's one window
+//                              that has one (Home: the bubble and the pill have none)
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
@@ -21,7 +25,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session | dock PID | minimise PID\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -43,15 +47,86 @@ func post(_ event: CGEvent?) {
     usleep(60_000)
 }
 
-switch args.first {
-case "move":
-    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
-case "click":
-    let at = point()
+func fail(_ why: String) -> Never {
+    FileHandle.standardError.write("gesture: \(why)\n".data(using: .utf8)!)
+    exit(1)
+}
+
+func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value as? T
+}
+
+func children(_ element: AXUIElement) -> [AXUIElement] {
+    attribute(element, kAXChildrenAttribute) ?? []
+}
+
+func leftClick(_ at: CGPoint) {
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
     usleep(300_000)
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left))
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left))
+}
+
+// The centre of the app's Dock tile, by its name: the Dock's list holds one item per tile.
+func dockTile(of pid: pid_t) -> CGPoint {
+    guard let app = NSRunningApplication(processIdentifier: pid), let name = app.localizedName else {
+        fail("no running app with pid \(pid)")
+    }
+    guard AXIsProcessTrusted() else { fail("no accessibility: the Dock's tiles cannot be read") }
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+        fail("the Dock is not running")
+    }
+    var titles: [String] = []
+    for list in children(AXUIElementCreateApplication(dock.processIdentifier))
+    where (attribute(list, kAXRoleAttribute) as String?) == kAXListRole {
+        for item in children(list) {
+            let title: String = attribute(item, kAXTitleAttribute) ?? ""
+            titles.append(title)
+            guard title == name,
+                  let p: AXValue = attribute(item, kAXPositionAttribute),
+                  let s: AXValue = attribute(item, kAXSizeAttribute) else { continue }
+            var origin = CGPoint.zero, size = CGSize.zero
+            AXValueGetValue(p, .cgPoint, &origin)
+            AXValueGetValue(s, .cgSize, &size)
+            return CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        }
+    }
+    fail("no Dock tile named '\(name)'; tiles: \(titles.joined(separator: ", "))")
+}
+
+// The centre of the minimise button of the app's window that has one.
+func minimiseButton(of pid: pid_t) -> CGPoint {
+    guard AXIsProcessTrusted() else { fail("no accessibility: the app's windows cannot be read") }
+    let windows: [AXUIElement] = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) ?? []
+    for window in windows {
+        guard let button: AXUIElement = attribute(window, kAXMinimizeButtonAttribute),
+              let p: AXValue = attribute(button, kAXPositionAttribute),
+              let s: AXValue = attribute(button, kAXSizeAttribute) else { continue }
+        var origin = CGPoint.zero, size = CGSize.zero
+        AXValueGetValue(p, .cgPoint, &origin)
+        AXValueGetValue(s, .cgSize, &size)
+        return CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+    }
+    fail("none of the app's \(windows.count) windows has a minimise button")
+}
+
+switch args.first {
+case "minimise":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    let at = minimiseButton(of: pid)
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "dock":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    let at = dockTile(of: pid)
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "move":
+    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
+case "click":
+    leftClick(point())
 case "key":
     // `hid` posts where a keyboard's keys enter; `session` where the login session's do (after
     // the HID level's taps).

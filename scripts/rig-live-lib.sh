@@ -109,6 +109,18 @@ soak_verdict() {
   echo "memory grew $((last - first)) KiB between the 5th and the 30th dictation"
 }
 
+# #1028: what a Dock click did to Home, one word a case or the reason it failed: <open> `kept`
+# (a real click on the app's Dock tile with a correction open left the page and its text),
+# <minimised> `restored` (a minimised Home came back, the correction still there), <closed> `home`
+# (with Home closed, the app opened again showed Home at its home page).
+dock_verdict() {
+  local open=$1 minimised=$2 closed=$3 bad=0
+  if [ "$open" != kept ]; then echo "with a correction open: ${open:-not run}"; bad=1; fi
+  if [ "$minimised" != restored ]; then echo "with Home minimised: ${minimised:-not run}"; bad=1; fi
+  if [ "$closed" != home ]; then echo "with Home closed: ${closed:-not run}"; bad=1; fi
+  return "$bad"
+}
+
 # A check's line in the report, from its verdict's <status> and <why>: 0 `ok`, 3 not measured,
 # anything else `not ok` with the reason. Not measured is TAP's skip, which the ledger reads as not
 # run (scripts/rig-ledger.sh) and live_verdict as red (AC-8b-1).
