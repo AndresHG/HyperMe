@@ -1,18 +1,22 @@
 <script lang="ts">
-  // One task in Today: the round check, the title (double-click or Enter renames), its source
-  // tag, its marks, and its tools on hover. Shared by Home's Today and the quick sheet's Today tab
+  // One task in Today: the round check, its source icon, the title (double-click or Enter
+  // renames), its marks, and its actions on hover or focus. Shared by Home's Today and the quick sheet's Today tab
   // (spec 391, R-44, D-7); the sheet marks the row its arrow keys have reached as `selected`, and
   // offers only Done (`actions`): Drop has no undo there, and Rename would take the keyboard (R-24).
   //
-  // #1029: a mail task reads "Sender · Subject", both cut to fit, the sender's share capped (so it
-  // is shorter in the narrow sheet); the tag says where the task came from. Reply and Draft come
-  // before the hover tools, one "⋯" menu whose room is always kept, so nothing moves on hover and
-  // no two buttons overlap; on a narrow row that answers mail, the tag and buttons go under the
-  // text. No Rename button (owner, 6 December 2026): double-click renames, and Enter on the
-  // focused title.
+  // #1029, as the owner picked on #1048 (frames3, 17 December 2026): a coloured icon after the
+  // check says where the task came from, its word kept for VoiceOver; in Home, Mail, Linear and
+  // Calendar rows also carry a short tint behind the check (`compact` rows, the quick panel's, do
+  // not). A mail task reads "Sender · Subject", cut to fit on one line, the sender's share capped
+  // (lower in the compact panel). At rest a row is one line with no buttons; on hover or keyboard
+  // focus it grows and shows its actions on a line under the text (Reply, Draft, ⋯), so no button
+  // ever covers or moves the text. No Rename button (owner, 6 December 2026): double-click
+  // renames, and Enter on the focused title.
   import { tick } from 'svelte';
   import type { LineRow, TaskAction } from '../ipc';
   import Menu from '../ui/Menu.svelte';
+  // Home's icon set; the source icons live there with the rest, drawn once.
+  import Icon from '../../home/Icon.svelte';
 
   type Row = Omit<LineRow, 'reply' | 'source' | 'sender'> & Partial<Pick<LineRow, 'reply' | 'source' | 'sender'>>;
 
@@ -23,6 +27,7 @@
     actions = ['done', 'tomorrow', 'rename', 'drop'],
     reply = null,
     draft = null,
+    compact = false,
   }: {
     /** Calendar's task rows carry no `reply`, `source` or `sender`; only Today's lines do. */
     line: Row;
@@ -36,6 +41,8 @@
     /** Spec 381 R-9, R-11: Draft on a Reply task writes a reply for its thread; nothing is saved
      *  before ↵ on the pill's card. Shown with Reply. */
     draft?: (() => void) | null;
+    /** The quick panel's rows: no tint, and a shorter sender (#1029 AC-2). */
+    compact?: boolean;
   } = $props();
 
   const can = (action: TaskAction) => actions.includes(action);
@@ -46,8 +53,8 @@
   const tools = $derived(TOOLS.filter((t) => can(t.id)));
   /** Reply or Draft shows on this row. */
   const answers = $derived(!!line.reply && !!(reply || draft));
-  // The tag's colour, for the sources it knows; any other reads neutral, with its word (AC-5).
-  const TINTS = ['you', 'mail', 'github', 'linear', 'calendar'];
+  // Each source's icon; any other source draws a neutral dot, with its word (AC-5).
+  const ICONS: Record<string, string> = { you: 'person', mail: 'mail', github: 'github', linear: 'linear', calendar: 'calendar' };
 
   let renaming = $state(false);
   let name = $state('');
@@ -82,9 +89,14 @@
   const tone = (mark: string) => (mark === 'new' ? 'new' : mark === 'overdue' || mark.startsWith('due') ? 'warn' : '');
 </script>
 
-<div class="box">
-  <div class="task" class:sel={selected} class:open={menu} class:answers={answers} class:flow={tools.length > 0} data-piece="task-row" data-source={line.source?.key}>
+<div class="task" class:sel={selected} class:open={menu} class:compact data-piece="task-row" data-source={line.source?.key}>
+  <div class="line">
     <button class="check" aria-label="Done: {line.title}" onclick={() => act('done')}></button>
+    {#if line.source}
+      <span class="source {line.source.key in ICONS ? line.source.key : 'other'}" title="From {line.source.label}"
+        ><Icon name={ICONS[line.source.key] ?? 'source'} /><span class="word">{line.source.label}</span></span
+      >
+    {/if}
     {#if renaming}
       <input
         class="name"
@@ -103,7 +115,7 @@
         onblur={() => finish(true)}
       />
     {:else}
-      <span class="text" class:mail={!!line.sender}>
+      <span class="text">
         {#if line.sender}<span class="sender">{line.sender}</span><span class="dot" aria-hidden="true">·</span>{/if}
         {#if can('rename')}
           <span
@@ -125,64 +137,79 @@
         {/if}
       </span>
     {/if}
-    <span class="meta">
-      {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
-      {#if line.source}<span class="source {TINTS.includes(line.source.key) ? line.source.key : 'other'}" title="From {line.source.label}">{line.source.label}</span>{/if}
-      {#if line.reply && reply}<button class="reply" onclick={reply}>Reply</button>{/if}
-      {#if line.reply && draft}<button class="reply" onclick={draft}>Draft</button>{/if}
+    {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
+  </div>
+  {#if answers || tools.length}
+    <span class="actions">
+      {#if line.reply && reply}<button class="act" onclick={reply}>Reply</button>{/if}
+      {#if line.reply && draft}<button class="act" onclick={draft}>Draft</button>{/if}
       {#if tools.length}
-        <span class="tools">
-          <button class="overflow" aria-label="More actions: {line.title}" aria-haspopup="menu" onclick={openMenu}>⋯</button>
-        </span>
+        <button class="act overflow" aria-label="More actions: {line.title}" aria-haspopup="menu" onclick={openMenu}>⋯</button>
       {/if}
     </span>
-  </div>
+  {/if}
 </div>
+
 {#if tools.length}
   <Menu bind:open={menu} x={at.x} y={at.y} label="Actions: {line.title}" items={tools.map((t) => ({ id: t.id, label: t.label }))} onpick={(id) => act(id as TaskAction)} />
 {/if}
 
 <style>
-  /* The check button's size, named so the text's room beside it can be worked out. */
-  .task { display: flex; align-items: center; gap: var(--space-3); --check-size: 18px; padding: var(--space-2); border-radius: var(--radius-control); min-height: calc(var(--control-height) + 2 * var(--space-2)); }
-  .task:hover { background: var(--color-hover); }
-  .task.sel { background: var(--color-accent-soft); }
+  /* One line at rest: a control-high text line in an 8-point frame, so every row is the same
+     height (owner, #1048). The check's size and the icon's are named so the actions' line can
+     start under the text. */
+  .task {
+    --check-size: 18px;
+    --icon-size: var(--control-height-mini);
+    --text-start: calc(var(--check-size) + var(--space-3) + var(--icon-size) + var(--space-3));
+    display: flex; flex-direction: column; justify-content: center;
+    padding: var(--space-2); border-radius: var(--radius-control);
+    min-height: calc(var(--control-height) + 2 * var(--space-2));
+  }
+  /* The first line never wraps: the text gives way first, then the marks, cut with "…". */
+  .line { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+  .task:hover { background-color: var(--color-hover); }
+  .task.sel { background-color: var(--color-accent-soft); }
   .check { width: var(--check-size); height: var(--check-size); padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; flex: none; }
   .check:hover { border-color: var(--color-accent); background: var(--color-accent-selected); }
-  .text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-1); }
-  /* The sender first, its share capped so the subject always shows (AC-2). */
-  .sender { flex: 0 1 auto; max-width: 35%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); }
+
+  /* The source: a coloured icon, never colour alone (the shape says it, and the word is kept for
+     VoiceOver and the tests, with no room on screen). */
+  .source { position: relative; flex: none; display: grid; place-items: center; width: var(--icon-size); height: var(--icon-size); color: var(--color-label-tertiary); }
+  .source.you { color: var(--color-label-secondary); }
+  .source.mail { color: var(--color-blue-text); }
+  .source.github { color: var(--color-label); }
+  .source.linear { color: var(--color-teal-text); }
+  .source.calendar { color: var(--color-green-text); }
+  .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* In Home a short tint behind the check and the icon, gone by the text, for Mail, Linear and
+     Calendar; never for the user's own tasks or GitHub, whose grey would read as hover. */
+  .task:not(.compact) { --tint: transparent; background-image: linear-gradient(to right, var(--tint) 0, var(--tint) var(--space-2), transparent var(--text-start)); }
+  .task:not(.compact)[data-source='mail'] { --tint: var(--color-blue-soft); }
+  .task:not(.compact)[data-source='linear'] { --tint: var(--color-teal-soft); }
+  .task:not(.compact)[data-source='calendar'] { --tint: var(--color-green-soft); }
+
+  .text { flex: 1 1 0; min-width: 0; height: var(--control-height); display: flex; align-items: center; gap: var(--space-1); }
+  /* The sender first, its share capped so the subject always shows; lower in the quick panel,
+     so the sender there is shorter than in Home (AC-2). */
+  .sender { flex: 0 1 auto; max-width: 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); }
+  .compact .sender { max-width: 30%; }
   .dot { flex: none; color: var(--color-label-tertiary); }
   .title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sender + .dot + .title { color: var(--color-label-secondary); }
-  /* The source tag: small, soft, always a word (AC-5). */
-  .source { flex: none; font-size: var(--text-caption); font-weight: var(--weight-medium); line-height: var(--control-height-mini); padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-fill); color: var(--color-label-secondary); white-space: nowrap; }
-  .source.you, .source.other { color: var(--color-label); }
-  .source.you { background: transparent; box-shadow: inset 0 0 0 1px var(--color-separator); }
-  .source.mail { background: var(--color-blue-soft); color: var(--color-blue-text); }
-  .source.github { background: var(--color-fill); color: var(--color-label); }
-  .source.linear { background: var(--color-accent-soft); color: var(--color-accent-text); }
-  .source.calendar { background: var(--color-green-soft); color: var(--color-green-text); }
-  .meta { flex: none; display: flex; align-items: center; gap: var(--space-2); }
-  .reply { flex: none; font-size: var(--text-callout); height: var(--control-height); padding: 0 var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
-  .reply:hover { border-color: var(--color-accent); }
-  /* The tools' room is kept while hidden, so Reply and Draft never move (AC-6). */
-  .tools { flex: none; display: flex; visibility: hidden; }
-  .task:hover .tools, .task:focus-within .tools, .task.open .tools { visibility: visible; }
-  /* ⋯ is a quiet icon button: no border, so it costs little room while hidden. */
-  .tools button { font-size: var(--text-callout); height: var(--control-height-small); padding: 0 var(--space-1); border-radius: var(--radius-control); border: none; background: transparent; color: var(--color-label-secondary); }
-  .tools button:hover { background: var(--color-hover); color: var(--color-label); }
-  /* A row with hover tools gives its title the room first (#1029 AC-2, AC-7): the text asks for
-     its whole length, beside the check, and when it and the tags do not fit on one line the tags,
-     Reply, Draft and ⋯ go to a second line, at the right. A title then takes up to two lines
-     before it is cut; "Sender · Subject" keeps one line, cut only at the column's edge. */
-  .task.flow { flex-wrap: wrap; row-gap: var(--space-1); }
-  .task.flow .text { flex: 1 1 auto; max-width: calc(100% - var(--check-size) - var(--space-3)); }
-  .task.flow .title { flex: 0 1 auto; }
-  .task.flow .text > .title:first-child { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-  .task.flow .meta { margin-left: auto; }
-  .task.flow .text.mail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .task.flow .text.mail > * { display: inline; white-space: normal; max-width: none; }
-  .task.flow .text.mail .dot { margin: 0 var(--space-1); }
+
+  /* Status marks: a soft capsule on the title's line, apart from the source. */
+  .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-subheadline); line-height: var(--control-height-small); padding: 0 var(--space-2); border-radius: var(--radius-capsule); background: var(--color-fill); color: var(--color-label-secondary); white-space: nowrap; }
+  .tag.new { background: var(--color-accent-selected); color: var(--color-accent-text); }
+  .tag.warn { background: var(--color-orange-soft); color: var(--color-orange-text); }
+
+  /* The actions: none at rest; on hover, keyboard focus inside the row, or an open ⋯ menu, a
+     line under the text, its first word lined up with the text's (#1029 AC-6, AC-7). The row
+     grows; nothing on it moves or is covered (DESIGN.md, Behaviour, amended for task rows). */
+  .actions { display: none; align-items: center; gap: var(--space-1); padding-left: calc(var(--text-start) - var(--space-1)); }
+  .task:is(:hover, :focus-within, .open) .actions { display: flex; }
+  .act { height: var(--control-height-small); padding: 0 var(--space-1); font: inherit; font-size: var(--text-callout); border: none; border-radius: var(--radius-small); background: transparent; color: var(--color-accent-text); }
+  .act:hover { background: var(--color-hover); }
+  .overflow { color: var(--color-label-secondary); }
   input { font: inherit; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; flex: 1; outline: none; }
 </style>

@@ -31,5 +31,13 @@
   {:else if name === 'chevron'}<path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke-linecap="round" stroke-linejoin="round" />
   {:else if name === 'send'}<path d="M8 13V3.5M4 7.5l4-4 4 4" stroke-linecap="round" stroke-linejoin="round" />
   {:else if name === 'compose'}<path d="M13 8.5v4a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4" /><path d="m7 9 .4-1.9 5-5a1 1 0 0 1 1.5 1.5l-5 5z" />
+  <!-- Where a task came from (#1029, frame C on #1048). -->
+  {:else if name === 'person'}<circle cx="8" cy="5.5" r="2.5" /><path d="M3 13.5a5 5 0 0 1 10 0" />
+  {:else if name === 'mail'}<rect x="2" y="3.5" width="12" height="9" rx="1.5" /><path d="m2.5 4.5 5.5 4 5.5-4" />
+  {:else if name === 'github'}<circle cx="4.5" cy="3.5" r="1.5" /><circle cx="4.5" cy="12.5" r="1.5" /><circle cx="11.5" cy="12.5" r="1.5" /><path
+      d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H7"
+    />
+  {:else if name === 'linear'}<circle cx="8" cy="8" r="5.5" /><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" />
+  {:else if name === 'source'}<circle cx="8" cy="8" r="3" />
   {/if}
 </svg>

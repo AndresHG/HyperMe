@@ -42,7 +42,14 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   "Sender · Subject", both cut to fit, with no "Reply:"; every row carries a small soft tag for its
   source (Mail, the connector's name, "You" for one added in HyperMe) in one list; Reply and Draft
   never move on hover; a narrow row folds its tools into "⋯"; no Rename button (double-click, or
-  Enter on the focused title). The tag's look went to the owner as a default-and-veto card.
+  Enter on the focused title). The tag's look went to the owner as a default-and-veto card
+  ([#1048](https://github.com/AndresHG/hyperme/issues/1048)); he did not accept it and picked,
+  from machine-made frames on 17 December 2026: a coloured source icon after the check (a grey
+  person for his own tasks), in Home a short tint behind it for Mail (blue), Linear (teal) and
+  Calendar (green), none for GitHub or his own; every row one line of one height at rest; on
+  hover or keyboard focus the row grows and shows Reply, Draft and "⋯" on a line under its text,
+  in Home and in the quick panel (Reply and Draft there too). This settles feedback items 11
+  and 12 (buttons that moved on hover, buttons that overlapped on a narrow window).
 
 ## Rules
 

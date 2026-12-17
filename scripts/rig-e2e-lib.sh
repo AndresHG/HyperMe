@@ -442,14 +442,19 @@ row_of() {
     .find(r => (r.querySelector('.title') || {}).textContent === $(jq -n --arg t "$1" '$t'));
     if (!r) return null;
     const t = (s) => (r.querySelector(s) || {}).textContent || '';
-    return [t('.sender'), t('.title'), t('.source'), r.querySelectorAll('button.reply').length].join('|')"
+    const answers = () => [...r.querySelectorAll('button')].filter(b => /^(Reply|Draft)$/.test(b.textContent));
+    const atRest = answers().filter(b => b.offsetParent).length;
+    r.querySelector('.title').focus();
+    const focused = answers().filter(b => b.offsetParent).length;
+    document.activeElement.blur();
+    return [t('.sender'), t('.title'), t('.source'), answers().length, atRest, focused].join('|')"
 }
 rows_now() { js home "return document.querySelector('#today-root .tasks').innerText.replace(/\\s+/g, ' ').slice(0, 400)"; }
 rows_are_labelled() {
-  [ "$(row_of 'Lunch on Thursday?')" = '"Sam Rivera|Lunch on Thursday?|Mail|2"' ] &&
-    [ "$(row_of 'Fix the login page')" = '"|Fix the login page|GitHub|0"' ] &&
-    [ "$(row_of 'Plan the sprint')" = '"|Plan the sprint|Linear|0"' ] &&
-    [ "$(row_of 'Call the bank')" = '"|Call the bank|You|0"' ] &&
+  [ "$(row_of 'Lunch on Thursday?')" = '"Sam Rivera|Lunch on Thursday?|Mail|2|0|2"' ] &&
+    [ "$(row_of 'Fix the login page')" = '"|Fix the login page|GitHub|0|0|0"' ] &&
+    [ "$(row_of 'Plan the sprint')" = '"|Plan the sprint|Linear|0|0|0"' ] &&
+    [ "$(row_of 'Call the bank')" = '"|Call the bank|You|0|0|0"' ] &&
     ! page_has home "Reply: Lunch"
 }
 # #1029 AC-1, AC-3, AC-4: the stand-in's thread T-1 reaches Home's Today as "Sam Rivera · Lunch on

@@ -207,6 +207,18 @@
     busy = false;
   }
 
+  /** Reply or Draft on a mail task (#1029, owner on #1048: "Sí, también"): the same commands as
+   *  Home's Today. Reply opens the thread in Gmail; Draft writes a reply on the pill's card, so the
+   *  sheet closes for it. */
+  async function answerMail(id: number, draftIt: boolean) {
+    try {
+      await (draftIt ? commands.tasksDraft(id) : commands.tasksReply(id));
+      onclose();
+    } catch (e) {
+      note = String(e);
+    }
+  }
+
   function review(item: WaitingView) {
     commands.sheetReview(item.review).catch((e) => (note = String(e)));
   }
@@ -497,7 +509,7 @@
           {/if}
           <div class="list">
             {#each page.lines as line, i (line.id)}
-              <TaskRow {line} actions={['done']} selected={i === selected} act={(action, value) => act(line.id, action, value)} />
+              <TaskRow {line} compact actions={['done']} selected={i === selected} act={(action, value) => act(line.id, action, value)} reply={() => answerMail(line.id, false)} draft={() => answerMail(line.id, true)} />
             {/each}
           </div>
           {#if !page.lines.length && !page.done_today}<p class="empty">{emptyLine('today')}</p>{/if}
