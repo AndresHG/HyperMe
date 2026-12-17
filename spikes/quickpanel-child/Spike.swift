@@ -73,8 +73,9 @@ final class HyperView: NSView {
         State.shared.dragStart(window: window!.frame, pointer: NSEvent.mouseLocation)
         notes.add("\(now())\tperformDrag begins")
         window?.performDrag(with: event)
+        // The window server's drag may go on after this returns; the drag ends at the button's
+        // release, which the main-thread timer watches (State.tick).
         notes.add("\(now())\tperformDrag returned")
-        State.shared.dragEnd()
     }
 }
 
@@ -150,6 +151,11 @@ final class State: @unchecked Sendable {
 
     func tick() {
         guard dragging else { return }
+        if NSEvent.pressedMouseButtons & 1 == 0 {
+            notes.add("\(now())\tbutton released; Hyper at x \(Int(hyper.frame.minX)), y \(Int(hyper.frame.minY))")
+            dragEnd()
+            return
+        }
         mainTicksInDrag += 1
         let h = hyperNow()
         if !hopped, h.minX - gap - childSize.width < usable.minX {
@@ -174,8 +180,10 @@ NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged]) { e in
 // MARK: - Display-frame samples
 
 func cgBounds(_ ids: [CGWindowID]) -> [CGWindowID: CGRect] {
-    let arr = ids.map { NSNumber(value: $0) } as CFArray
-    guard let info = CGWindowListCreateDescriptionFromArray(arr) as? [[String: Any]] else { return [:] }
+    // The array holds the window ids themselves as its values, not CFNumbers.
+    var raw = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard let arr = CFArrayCreate(nil, &raw, raw.count, nil),
+          let info = CGWindowListCreateDescriptionFromArray(arr) as? [[String: Any]] else { return [:] }
     var out: [CGWindowID: CGRect] = [:]
     for w in info {
         guard let n = w[kCGWindowNumber as String] as? Int,
@@ -329,12 +337,14 @@ func finish() {
     let text = summary.joined(separator: "\n") + "\n"
     try? text.write(to: outDir.appendingPathComponent("summary.txt"), atomically: true, encoding: .utf8)
     print(text, terminator: "")
-    exit(0)
+    // A run that saw no frames, or never saw Hyper move, measured nothing: it fails.
+    exit(rows.isEmpty || moved == 0 ? 1 : 0)
 }
 
 // MARK: - Start
 
 hyper.orderFrontRegardless()
+notes.add("\(now())\tstart; Hyper at x \(Int(hyper.frame.minX)), y \(Int(hyper.frame.minY))")
 child.setFrame(childFrame(for: hyper.frame, side: -1, height: 520), display: true)
 hyper.addChildWindow(child, ordered: .above)
 child.orderFront(nil)
