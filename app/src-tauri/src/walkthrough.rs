@@ -80,16 +80,20 @@ fn launch_step_at_start(
 }
 
 /// The app was opened again while running: the walkthrough while setup is unfinished, on the
-/// screen it was on, otherwise Home.
+/// screen it was on; otherwise an open Home as the user left it (#1028), or a closed one at its
+/// home page.
 pub fn reopen(app: &AppHandle) {
-    if switched_off() {
-        crate::home::open(app, "home");
-        return;
-    }
-    let needed = onboarding::should_open(&at_launch(app));
-    match onboarding::launch_step(resume_step(app), needed, false, true) {
-        Some(step) => open(app, step),
-        None => crate::home::open(app, "home"),
+    let step = if switched_off() {
+        None
+    } else {
+        let needed = onboarding::should_open(&at_launch(app));
+        onboarding::launch_step(resume_step(app), needed, false, true)
+    };
+    let home_open = app.get_webview_window(crate::home::HOME).is_some();
+    match onboarding::reopen(step, home_open) {
+        onboarding::Reopen::Walkthrough(step) => open(app, step),
+        onboarding::Reopen::HomeAsLeft => crate::home::bring_to_front(app),
+        onboarding::Reopen::Home => crate::home::open(app, "home"),
     }
 }
 
