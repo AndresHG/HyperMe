@@ -28,6 +28,8 @@ tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_clo
 tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
 tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
+# Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
+tests="$tests a_near_form_of_the_name_routes"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
 tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
@@ -184,6 +186,24 @@ a_dictation_reaches_history() {
     not_ok "a_dictation_reaches_history" "no done dictation with the cleaned text in the history store"
   fi
   if home_is_open; then gone_home; fi
+}
+
+# Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
+# speech stand-in, and the router takes it as a command: its `router` span is in the trace store
+# (written only in the command stages, crates/hyperme-core/src/commands/stages.rs; a command never
+# hands its words back to paste, spec 27 R-23). The speech session the stand-in saw asked for
+# `multi` and sent no word list.
+routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
+a_near_form_of_the_name_routes() {
+  local why="" starts
+  if ! until_n 90 routed; then
+    why="no router span in the trace store; dictations: $(sql "SELECT state || ' ' || coalesce(kind, '-') FROM dictations" | paste -sd, -)"
+  fi
+  starts=$(rig_get /rig/speech-starts)
+  if [ -z "$why" ] && ! echo "$starts" | jq -e 'length >= 1 and all(.[]; .language == "multi" and (has("additional_vocab") | not))' > /dev/null 2>&1; then
+    why="the speech stand-in saw: $starts"
+  fi
+  report a_near_form_of_the_name_routes "$why"
 }
 
 # AC-28: Home asked for twice at once is one more window than before; closed through the
@@ -870,6 +890,7 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
+    a_near_form_of_the_name_routes) echo name ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac

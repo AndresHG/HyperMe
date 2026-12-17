@@ -610,4 +610,13 @@ mod tests {
         assert!(config.get("language_hints").is_none());
         assert!(config.get("enable_partials").is_none());
     }
+
+    /// Issue 1021, AC-1 and AC-2: real-time melia-1 refuses `additional_vocab` ("Realtime
+    /// rejects additional_vocab", Speechmatics' custom dictionary page, 17 December 2026), so the
+    /// session open sends exactly the model and `multi`, and no word list that would end it.
+    #[test]
+    fn start_recognition_sends_no_word_list() {
+        let config = &start_recognition("melia-1")["transcription_config"];
+        assert_eq!(config, &json!({"model": "melia-1", "language": "multi"}));
+    }
 }

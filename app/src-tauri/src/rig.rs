@@ -505,9 +505,17 @@ mod stand_ins {
         }
     }
 
+    /// The `transcription_config` of each `StartRecognition` the speech stand-in got, in order
+    /// (issue 1021, AC-5), for `GET /rig/speech-starts`.
+    static SPEECH_STARTS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
     async fn speech_replies(got: &Value, speech: &super::Speech) -> Vec<Value> {
         match got["message"].as_str() {
             Some("StartRecognition") => {
+                SPEECH_STARTS
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .push(got["transcription_config"].clone());
                 vec![json!({"message": "RecognitionStarted", "id": "rig"})]
             }
             Some("ForceEndOfUtterance") => {
@@ -536,7 +544,8 @@ mod stand_ins {
     /// four models (`rig` and one per task). `GET /rig/keychain-calls` answers how many times
     /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/marks` the mark's state
-    /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28).
+    /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
+    /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5).
     pub async fn serve_cleanup(listener: TcpListener, text: String) {
         while let Ok((tcp, _)) = listener.accept().await {
             let text = text.clone();
@@ -577,6 +586,12 @@ mod stand_ins {
                 "application/json",
                 super::google::drafts(&labels).to_string(),
             )
+        } else if request.starts_with("GET /rig/speech-starts ") {
+            let starts = SPEECH_STARTS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            ("application/json", json!(starts).to_string())
         } else if request.starts_with("GET /rig/requests ") {
             let counts = REQUESTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(counts).to_string())
@@ -963,11 +978,8 @@ hold_ms = 1600
         runtime.block_on(async {
             let speech = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let text = config_text(
-                speech.local_addr().unwrap().port(),
-                cleanup.local_addr().unwrap().port(),
-            )
-            .unwrap();
+            let cleanup_port = cleanup.local_addr().unwrap().port();
+            let text = config_text(speech.local_addr().unwrap().port(), cleanup_port).unwrap();
             let scenario = scenario_in("/a".into(), "/b".into());
             tokio::spawn(stand_ins::serve_speech(speech, scenario.speech.clone()));
             tokio::spawn(stand_ins::serve_cleanup(
@@ -983,6 +995,26 @@ hold_ms = 1600
             session.send_audio(&[0; 480]).await.unwrap();
             let transcript = session.finish().await.unwrap();
             assert_eq!(transcript.text, scenario.speech.transcript);
+
+            // Issue 1021, AC-5: the stand-in keeps what the session asked for, and no word list.
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", cleanup_port))
+                .await
+                .unwrap();
+            tcp.write_all(b"GET /rig/speech-starts HTTP/1.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            tcp.read_to_string(&mut answer).await.unwrap();
+            let starts: serde_json::Value =
+                serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
+            // The list is the process's: every session in it asked for `multi` and no word list.
+            let starts = starts.as_array().unwrap();
+            assert!(!starts.is_empty());
+            for start in starts {
+                assert_eq!(start["language"], "multi");
+                assert!(start.get("additional_vocab").is_none(), "{start}");
+            }
 
             let mut cleaned = String::new();
             providers
