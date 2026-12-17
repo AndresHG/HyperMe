@@ -51,7 +51,9 @@ EARS form. "The app" is HyperMe on macOS.
   ready to ship" is said to Hyper as "Hyper is ready to ship" always was, and when the words
   after the name hold no command the "didn't understand" card offers Paste as text (card 809,
   option A, 10 December 2026: the owner's delegation, decided by the coordinator). Typed text
-  with no command goes to Chat instead (spec 391, R-23).
+  with no command goes to Chat instead (spec 391, R-23). The full name as speech writes it,
+  "Hyper-me", or "Hyper me" with a pause mark right after "me", counts too; a Spanish "Hyper, me
+  apuntas …" or "Hyper me apuntas …" keeps its "me" (issue 1021, AC-4, for issue 969).
 - R-3. When neither holds, the app shall paste the dictation as today. The name in the middle of a
   sentence never routes.
 - R-4. The name's misheard forms ("Háiper", "Hiper", "Jaiper", "Aiper", "Hayper"; the matcher
@@ -60,7 +62,11 @@ EARS form. "The app" is HyperMe on macOS.
   page adds its heard forms to these and never replaces them; the page shows that entry as the
   user wrote it (issue 607). The built-in forms cannot be switched off from the Dictionary page
   (issue 607). This replaces the prefix list of spec 151 (R-5); there is one matcher
-  for both.
+  for both. Besides these, the router takes a first word with the name's sound pattern
+  ("Kyper", "Haipper", "Hyber") as the name when a pause mark follows it or a greeting comes
+  before it; real English and Spanish words of that shape never count (issue 1021, AC-3,
+  `route.rs`, `sounds_like_name`). Like the built-in forms, these cannot be switched off from the
+  Dictionary page. The owner chose this rule on decision card 1023: "Con pausa o saludo" (17 December 2026, by button).
 - R-5. When a command transcript has a selection (spec 151, R-1) and the pre-filter (R-8) reads it
   as an edit, the app shall run the voice edit of spec 151. Otherwise the selection goes to the
   command as context ("this", R-17).
@@ -313,7 +319,9 @@ EARS form. "The app" is HyperMe on macOS.
   on Monday", "Hyper is our app name" in mid-sentence, "hyperlink this" and "hypertension …" are
   pasted as dictation. (R-1 to R-3, R-6)
 - AC-2. Each default misheard form of the name routes; removing a form the user added on the
-  Dictionary page stops it routing, and the default forms keep routing (issue 607). (R-4)
+  Dictionary page stops it routing, and the default forms keep routing (issue 607). A removed form
+  with the name's sound pattern still routes before a pause mark or after a greeting, as any such
+  form does (issue 1021). (R-4)
 - AC-3. With a selection, "Hyper, make this shorter" runs the spec 151 edit; "Hyper, create a ticket
   for this" sends the selection as context and the card shows it. (R-5, R-17)
 - AC-4. Against a test server, the request carries only the R-30 fields, the narrowed tools for each

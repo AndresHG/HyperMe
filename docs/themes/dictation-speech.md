@@ -189,6 +189,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [research](../research/2026-12-01-streaming-cleanup.md)).
 - Long dictations on Speechmatics, and Enhanced with the dictionary
   ([research](../research/2026-11-30-speech-providers.md)).
+- The dictionary as words the speech service is given in advance: Speechmatics' real-time
+  `melia-1` refuses `additional_vocab` ("Realtime rejects additional_vocab", its custom
+  dictionary page, read 17 December 2026; refused the same way on 25 November). Only its
+  single-language models take a word list, and the first session with a new list may start up
+  to 15 s late. Whether to change the model is the owner's: decision card
+  [#1020](https://github.com/AndresHG/hyperme/issues/1020). Until then the session open is held
+  unchanged by a test (`start_recognition_sends_no_word_list`, #1021).
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 
