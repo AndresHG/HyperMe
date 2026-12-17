@@ -1820,6 +1820,32 @@ fn a_mail_row_reads_sender_then_subject() {
         untrusted: true,
     };
     block_on(store.upsert_mirror(gone, None)).unwrap();
+    // A sender with no name reads as its address (AC-1).
+    {
+        use hyperme_core::sync::{MailMeta, MailStore};
+        store
+            .upsert(&[MailMeta {
+                account: "google:personal".into(),
+                id: "t-bare".into(),
+                subject: "Bare thread".into(),
+                sender: hyperme_core::people::Mailbox::parse("bare@example.test"),
+                snippet: String::new(),
+                received_at: at - SignedDuration::hours(1),
+                labels: vec!["INBOX".into()],
+                to_answer: true,
+            }])
+            .unwrap();
+    }
+    let mut bare = task("Reply: Bare thread", day(FRI), day(FRI));
+    bare.day = None;
+    bare.source = Source::Mirror {
+        name: "gmail".into(),
+        account: Some("google:personal".into()),
+        reference: "t-bare".into(),
+        url: None,
+        untrusted: true,
+    };
+    block_on(store.upsert_mirror(bare, None)).unwrap();
     let labels = labels(&store);
 
     let view = block_on(load_today(&store, &clock, &DayRules::default(), at)).unwrap();
@@ -1836,6 +1862,11 @@ fn a_mail_row_reads_sender_then_subject() {
             )
         })
         .collect();
+    assert!(
+        mail.contains(&(Some("bare@example.test"), "Bare thread", "Mail")),
+        "AC-1: the address stands in for a missing name: {mail:?}"
+    );
+    let mail: Vec<_> = mail.into_iter().filter(|m| m.1 != "Bare thread").collect();
     assert_eq!(
         mail,
         [
