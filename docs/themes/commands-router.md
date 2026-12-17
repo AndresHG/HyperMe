@@ -50,8 +50,9 @@ Not here: the tools a command calls on a connector
   Real English and Spanish words of that shape are excluded (`route.rs`, `NAME_SHAPED_WORDS`);
   edit distance was rejected because it reaches common words
   ([#1021](https://github.com/AndresHG/hyperme/issues/1021), AC-3; numbers in
-  [results](../results/2026-12-17-name-at-start.md)). Built as the default of decision card
-  [#1023](https://github.com/AndresHG/hyperme/issues/1023), which waits for the owner.
+  [results](../results/2026-12-17-name-at-start.md)). The owner chose it on decision card
+  [#1023](https://github.com/AndresHG/hyperme/issues/1023): "Con pausa o saludo" (17 December
+  2026, by button).
 - Amended by [#868](https://github.com/AndresHG/hyperme/issues/868) (the coordinator's default,
   decision card [#871](https://github.com/AndresHG/hyperme/issues/871), default and veto): a
   router that failed or ran past its limit on typed words that name an action by the keywords

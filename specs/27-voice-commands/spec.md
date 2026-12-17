@@ -66,7 +66,7 @@ EARS form. "The app" is HyperMe on macOS.
   ("Kyper", "Haipper", "Hyber") as the name when a pause mark follows it or a greeting comes
   before it; real English and Spanish words of that shape never count (issue 1021, AC-3,
   `route.rs`, `sounds_like_name`). Like the built-in forms, these cannot be switched off from the
-  Dictionary page. Whether the owner keeps this rule is decision card 1023.
+  Dictionary page. The owner chose this rule on decision card 1023: "Con pausa o saludo" (17 December 2026, by button).
 - R-5. When a command transcript has a selection (spec 151, R-1) and the pre-filter (R-8) reads it
   as an edit, the app shall run the voice edit of spec 151. Otherwise the selection goes to the
   command as context ("this", R-17).
