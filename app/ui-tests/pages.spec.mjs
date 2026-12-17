@@ -1272,6 +1272,9 @@ test('settings-speech-assemblyai', async ({ page }) => {
         providers: [{ id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true,
           key_note: null, has_data_page: false, data_note: null, models: [{ id: 'llama-3.3-70b-versatile', reasoning_effort: ['off'] }] }] },
     ] };
+    // The hint core::hints gives AssemblyAI from the catalogue ($0.30 an hour, 15 hours a
+    // month, no measurement yet), not the fixture's Speechmatics figures.
+    window.__mockOverrides = { provider_hint: { cost: 'About $5 a month for 30 min a day', speed: 'Speed not measured', source: null, mine: null } };
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('speech'));
