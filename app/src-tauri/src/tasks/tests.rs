@@ -1510,6 +1510,25 @@ fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
     }
 
     let now = local(FRI, 12, 0);
+    // A full mail cache: 14 days of a busy inbox, for the rows' senders (#1029).
+    {
+        use hyperme_core::sync::{MailMeta, MailStore};
+        let threads: Vec<MailMeta> = (0..1000)
+            .map(|i| MailMeta {
+                account: "google:personal".into(),
+                id: format!("busy-{i}"),
+                subject: format!("Invented subject {i}"),
+                sender: hyperme_core::people::Mailbox::parse(&format!(
+                    "Sender {i} <s{i}@example.test>"
+                )),
+                snippet: "Invented preview".repeat(8),
+                received_at: now - SignedDuration::minutes(i),
+                labels: vec!["INBOX".into()],
+                to_answer: i % 3 == 0,
+            })
+            .collect();
+        store.upsert(&threads).unwrap();
+    }
     let clock = FixedClock(now);
     let rules = DayRules::default();
     let suggestions = || -> Vec<hyperme_core::sheet::SuggestionWait> {
@@ -1534,7 +1553,12 @@ fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
             now,
             &clock,
             20,
-            &RowLabels::default(),
+            // #1029: the rows' labels as an open builds them, the registry read again and the
+            // whole mail cache read once (review of PR 1033).
+            &RowLabels::new(
+                &hyperme_core::registry::Registry::load(None, &[]).unwrap(),
+                &*store,
+            ),
         );
         let waits = hyperme_core::sheet::needs_ok_waits(&registry, &connectors, &*store);
         let view = crate::sheet::open_view(

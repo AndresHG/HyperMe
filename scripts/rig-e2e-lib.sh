@@ -434,7 +434,7 @@ calendar_tool_off_shows_its_line() {
 seed_mirror() {
   local db="${data_dir:-$work/data}/hyperme.sqlite3"
   sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, created_at, arrived_day, source_untrusted)
-    VALUES ('$3', '$1', '$2', $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2> /dev/null
+    VALUES ('$3', '$1', '$2', $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
 }
 # row_of <title>: the Today row with that title in Home, as "sender|title|tag|Reply buttons".
 row_of() {
@@ -463,8 +463,10 @@ todays_rows_show_sender_subject_and_source() {
   else
     invoke add tasks_add '{"title":"Call the bank"}'
     answer add > /dev/null
-    seed_mirror issues e2e-issue-1 "Fix the login page"
-    seed_mirror linear e2e-linear-1 "Plan the sprint"
+    why="$(seed_mirror issues e2e-issue-1 "Fix the login page")$(seed_mirror linear e2e-linear-1 "Plan the sprint")"
+    [ -z "$why" ] || why="the task store refused a seeded mirror: $why"
+  fi
+  if [ -z "$why" ]; then
     open_home home
     if ! until_n 20 rows_are_labelled; then
       why="Today's rows: $(rows_now); T-1: $(row_of 'Lunch on Thursday?'); GitHub: $(row_of 'Fix the login page'); Linear: $(row_of 'Plan the sprint'); yours: $(row_of 'Call the bank')"
