@@ -194,7 +194,6 @@ a_dictation_reaches_history() {
 limit_said="please send the numbers to the team"
 limit_cleaned="Sent by the fallback: the numbers, to the team."
 limit_title="Rig cleanup limit reached"
-# requests_are <rig> <rig-spare>: the stand-in's counts of completion requests by model.
 # requests_are <rig> <rig-spare>: the stand-in's counts of completion requests by model: exactly
 # <rig> to the limited model, at least <rig-spare> to the fallback.
 requests_are() {
