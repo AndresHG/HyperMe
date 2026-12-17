@@ -84,7 +84,9 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
   `--color-content-bg`, `--color-sidebar-bg`, `--color-card-bg`, `--color-control-bg`,
   `--color-control-border`, `--color-hover`, `--color-pressed`, `--color-selected`, `--color-fill`,
   `--color-scrim`, the system colours (`--color-red`, `--color-orange`, `--color-green`,
-  `--color-yellow`, `--color-blue`, each with a `-text` variant that meets contrast on the content background) and
+  `--color-yellow`, `--color-blue`, each with a `-text` variant that meets contrast on the content background;
+  `--color-blue-soft`, `--color-green-soft` and `--color-orange-soft` are their soft fills, for a
+  tag's tint under its `-text` colour) and
   the shadows `--shadow-card`, `--shadow-popover`, `--shadow-sheet`.
 - The accent is Hyper violet: `--color-accent` (focus rings, selection, the main button),
   `--color-accent-text` (violet text), `--color-accent-soft` and `--color-accent-selected`

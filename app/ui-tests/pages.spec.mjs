@@ -121,6 +121,64 @@ test('home-today-and-hints', async ({ page }) => {
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
+// #1029 AC-1, AC-4, AC-6, AC-7, AC-8: Today's rows in Home at the default size (900 × 600). A mail
+// task reads "Sender · Subject" with no "Reply:", every row has its source tag, Reply and Draft
+// keep their place on hover, the tools fold into "⋯" with the same actions, nothing overlaps, and
+// there is no Rename button: Enter on the focused title renames.
+test('home-today-rows', async ({ page }) => {
+  await open(page, 'home.html#home');
+  const rows = page.locator('#today-root .tasks [data-piece="task-row"]');
+  await expect(rows).toHaveCount(4);
+  const mail = rows.last();
+  await expect(mail.locator('.sender')).toHaveText('Alexandra Moreno-Villanueva');
+  await expect(mail.locator('.title')).toHaveText('Slides for the quarterly planning review');
+  await expect(page.locator('#today-root')).not.toContainText('Reply:');
+  await expect(rows.locator('.source')).toHaveText(['GitHub', 'Linear', 'You', 'Mail']);
+  await expect(page.locator('#today-root').getByRole('button', { name: 'Rename', exact: true })).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // AC-6: Reply and Draft keep their boxes when the row is hovered.
+  const reply = mail.getByRole('button', { name: 'Reply' });
+  const draft = mail.getByRole('button', { name: 'Draft' });
+  await page.mouse.move(0, 0);
+  const before = [await reply.boundingBox(), await draft.boundingBox()];
+  await mail.hover();
+  await expect(mail.getByRole('button', { name: /^More actions/ })).toBeVisible();
+  expect([await reply.boundingBox(), await draft.boundingBox()]).toEqual(before);
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // AC-7: the "⋯" menu holds Tomorrow and Drop, and they act on the row.
+  await mail.getByRole('button', { name: /^More actions/ }).click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Tomorrow', 'Drop']);
+  await page.getByRole('menuitem', { name: 'Tomorrow' }).click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 4, action: 'tomorrow', value: null });
+
+  // AC-8: the title renames from the keyboard.
+  await rows.nth(2).locator('.title').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Rename Book the team offsite room' })).toBeFocused();
+  await page.keyboard.press('Escape');
+});
+
+// #1029 AC-6, AC-7: on a wide window the tools show inline, after Reply and Draft, in room kept
+// for them: hovering moves nothing, and nothing overlaps at the smallest window either.
+test('home-today-rows-wide-and-small', async ({ page }) => {
+  await open(page, 'home.html#home', { width: 1400, height: 700 });
+  const mail = page.locator('#today-root .tasks [data-piece="task-row"]').last();
+  const reply = mail.getByRole('button', { name: 'Reply' });
+  await page.mouse.move(0, 0);
+  const before = await reply.boundingBox();
+  await mail.hover();
+  await expect(mail.getByRole('button', { name: 'Tomorrow' })).toBeVisible();
+  await expect(mail.getByRole('button', { name: /^More actions/ })).toBeHidden();
+  expect(await reply.boundingBox()).toEqual(before);
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await open(page, 'home.html#home', { width: 720, height: 480 });
+  await page.locator('#today-root .tasks [data-piece="task-row"]').first().hover();
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 // #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
 // labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
 // Drop and Rename go through tasks_act and read the day again. With nothing later there is no
@@ -156,8 +214,10 @@ test('home-today-later', async ({ page }) => {
   await later.getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
   expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
+  // At the default size the row is narrow: Drop is in its "⋯" menu (#1029 AC-7).
   await later.locator('[data-piece="task-row"]').nth(4).hover();
-  await later.getByRole('button', { name: 'Drop' }).last().click();
+  await later.getByRole('button', { name: 'More actions: Book the offsite' }).click();
+  await page.getByRole('menuitem', { name: 'Drop' }).click();
   await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
   // Rename: double-click the title, type, ↵.
   await later.locator('[data-piece="task-row"] .title').first().dblclick();
@@ -2586,14 +2646,21 @@ test('sheet', async ({ page, baseURL }) => {
   const sheet = page.locator('#sheet');
   await expect(sheet.locator('header')).toContainText('Friday 27 November');
   await expect(sheet.locator('header button.pop')).toHaveText('Open in HyperMe');
-  await expect(sheet.locator('[role="tab"]')).toHaveText(['Today3', 'Waiting2', 'Chat', 'Dictations']);
-  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today3');
+  await expect(sheet.locator('[role="tab"]')).toHaveText(['Today4', 'Waiting2', 'Chat', 'Dictations']);
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today4');
   // Today: the next event, the open tasks in Home's rows, and the done count folded.
   await expect(sheet.locator('[data-piece="meeting-line"]')).toHaveCount(1);
   await expect(sheet.locator('[data-piece="meeting-line"]')).toContainText('Design review');
   await expect(sheet.locator('[data-piece="task-row"] .title')).toHaveText([
-    'Review the design tokens pull request', 'Send the weekly update', 'Book the team offsite room',
+    'Review the design tokens pull request', 'Send the weekly update', 'Book the team offsite room', 'Slides for the quarterly planning review',
   ]);
+  // #1029 AC-1, AC-2, AC-4: the mail task's sender first, cut shorter than in Home; every row's
+  // source tag; no Reply, Draft or tools in the sheet.
+  const mail = sheet.locator('[data-piece="task-row"][data-source="mail"]');
+  await expect(mail.locator('.sender')).toHaveText('Alexandra Moreno-Villanueva');
+  await expect(sheet.locator('[data-piece="task-row"] .source')).toHaveText(['GitHub', 'Linear', 'You', 'Mail']);
+  await expect(sheet.locator('[data-piece="task-row"] button')).toHaveText(['', '', '', '']);
+  expect(await mail.locator('.sender').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await expect(sheet.locator('.done-line')).toHaveText('2 done');
   // Dark in both appearances (R-15): the sheet's root takes the dark scope.
   expect(await sheet.evaluate((el) => getComputedStyle(el).getPropertyValue('--color-label').trim())).toMatch(/^(#ffffffd8|rgba\(255, 255, 255, 0\.847\))$/);
@@ -2643,7 +2710,7 @@ test('sheet', async ({ page, baseURL }) => {
 
   // Back to Today reads it again (R-28).
   await sheetKey(page, 'tab-1');
-  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today3');
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today4');
   expect(await invokes(page, 'sheet_today')).toHaveLength(1);
   expect(outside).toEqual([]);
 });
@@ -2712,7 +2779,7 @@ test('sheet-keys', async ({ page }) => {
   const rows = sheet.locator('[data-piece="task-row"]');
   // Review of PR 425: the sheet's rows offer only Done; no Tomorrow, Rename or Drop, and a
   // double-click never opens a field that would take the keyboard (R-24).
-  await expect(rows.first().locator('.acts')).toHaveCount(0);
+  await expect(rows.first().locator('.tools')).toHaveCount(0);
   await rows.first().locator('.title').dblclick();
   await expect(rows.locator('input')).toHaveCount(0);
   await sheetKey(page, 'down');
@@ -2720,7 +2787,9 @@ test('sheet-keys', async ({ page }) => {
   await sheetKey(page, 'down');
   await sheetKey(page, 'down');
   await sheetKey(page, 'down');
-  await expect(rows.nth(2)).toHaveClass(/sel/);
+  await sheetKey(page, 'down');
+  await expect(rows.nth(3)).toHaveClass(/sel/);
+  await sheetKey(page, 'up');
   await sheetKey(page, 'up');
   await expect(rows.nth(1)).toHaveClass(/sel/);
   await expect(rows.nth(2)).not.toHaveClass(/sel/);
@@ -2925,7 +2994,7 @@ test('sheet-failures', async ({ page }) => {
   const sheet = page.locator('#sheet');
   await expect(sheet.locator('.unread')).toContainText('Could not load');
   await sheet.locator('.unread button').click();
-  await expect(sheet.locator('[data-piece="task-row"]')).toHaveCount(3);
+  await expect(sheet.locator('[data-piece="task-row"]')).toHaveCount(4);
   await sheetKey(page, 'tab-4');
   await expect(sheet.locator('.unread')).toContainText('Could not load');
   await sheetKey(page, 'tab-3');
@@ -3473,6 +3542,9 @@ test('sheet-pieces-are-home-pieces', async ({ page }) => {
   }, sheetFixtures());
   // Home: one picture of each piece, and its width.
   await open(page, 'home.html#home', { width: 1000, height: 700 });
+  // Home keeps room for a row's hover tools (#1029 AC-6); the sheet offers none, so the row's own
+  // drawing is compared without them.
+  await page.addStyleTag({ content: '#today-root [data-piece="task-row"] .tools { display: none !important; }' });
   const homeRow = page.locator('#today-root [data-piece="task-row"]').nth(2);
   const homeMeet = page.locator('#today-root [data-piece="meeting-line"]').nth(1);
   const width = async (l) => (await l.boundingBox()).width;
