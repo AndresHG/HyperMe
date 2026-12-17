@@ -81,7 +81,7 @@ finish() {
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
 # every sign-in granted mail and calendar but not compose (#990). Their cleanup words are a reply,
-# which a Draft's preview shows.
+# which a Draft's preview shows. Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
   if [ "$1" != main ]; then
@@ -104,6 +104,11 @@ scenario() {
     if [ "$1" = main ] || [ "$1" = name ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
+    # #1027: the commands stand-in's add_tasks calls for the typed tasks, titles lower-case.
+    printf "[[commands]]\nwhen = \"call the bank\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"call the bank"}]}'
+    printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"llamar al banco"}]}'
     echo "[google]"
     echo "seed = \"$root/rig/google/two-threads.toml\""
     if [ "$1" = two ]; then

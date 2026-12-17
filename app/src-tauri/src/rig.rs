@@ -64,6 +64,21 @@ pub struct Scenario {
     /// Spec 975: the stand-in Google connector and its accounts (`rig/google.rs`).
     #[serde(default)]
     pub google: Option<google::Google>,
+    /// #1027: tool calls the cleanup stand-in answers to a request that offers tools, so a typed
+    /// or spoken command reaches its action through the app's own router and provider client.
+    #[serde(default)]
+    pub commands: Vec<ScriptedCall>,
+}
+
+/// One tool call the stand-in answers (#1027): to a request that offers `tool` and whose last
+/// user message holds `when`, a call of `tool` with `arguments` (a JSON object, as a model
+/// writes it). A request no scripted call fits gets the cleanup words, as before.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptedCall {
+    pub when: String,
+    pub tool: String,
+    pub arguments: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -589,6 +604,28 @@ mod stand_ins {
                 "application/json",
                 json!({"object": "list", "data": models}).to_string(),
             )
+        } else if let Some(call) = scripted(&request) {
+            count(&request);
+            let (name, arguments) = (&call.tool, &call.arguments);
+            if streamed(&request) {
+                let calls = json!([{"index": 0, "id": "rig-call", "type": "function",
+                                    "function": {"name": name, "arguments": arguments}}]);
+                let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": calls}}]});
+                let end =
+                    json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
+                (
+                    "text/event-stream",
+                    format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
+                )
+            } else {
+                let calls = json!([{"id": "rig-call", "type": "function",
+                                    "function": {"name": name, "arguments": arguments}}]);
+                (
+                    "application/json",
+                    json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": calls}, "finish_reason": "tool_calls"}]})
+                        .to_string(),
+                )
+            }
         } else {
             count(&request);
             if streamed(&request) {
@@ -630,6 +667,28 @@ mod stand_ins {
         request
             .split_once("\r\n\r\n")
             .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+    }
+
+    /// The scenario's scripted call for a request (#1027): the first whose tool the request offers
+    /// and whose words its last user message holds.
+    fn scripted(request: &str) -> Option<&'static super::ScriptedCall> {
+        let body = body(request)?;
+        let offered: Vec<&str> = body["tools"]
+            .as_array()?
+            .iter()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        let said = body["messages"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")?["content"]
+            .as_str()?
+            .to_owned();
+        super::scenario()?
+            .commands
+            .iter()
+            .find(|c| offered.contains(&c.tool.as_str()) && said.contains(&c.when))
     }
 
     /// Whether the request's JSON body asks for a stream.
@@ -737,6 +796,7 @@ mod tests {
                 hold_ms: 1600,
             }],
             google: None,
+            commands: vec![],
         }
     }
 
@@ -963,6 +1023,74 @@ hold_ms = 1600
                 .await
                 .unwrap();
             assert_eq!(cleaned, scenario.cleanup.text);
+        });
+    }
+
+    /// #1027: a request that offers the scripted tool and holds its words gets the scripted
+    /// call through the app's own commands client; one whose words differ gets the cleanup words.
+    #[test]
+    fn the_cleanup_stand_in_answers_a_scripted_tool_call() {
+        use hyperme_core::commands::stages::CommandModel;
+        use hyperme_core::commands::tools::ToolRegistry;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut scenario = scenario_in("/a".into(), "/b".into());
+        scenario.commands = vec![ScriptedCall {
+            when: "call the bank".to_owned(),
+            tool: "add_tasks".to_owned(),
+            arguments: r#"{"tasks":[{"title":"call the bank"}]}"#.to_owned(),
+        }];
+        let text = scenario.cleanup.text.clone();
+        let _forced = forced::scenario(scenario);
+        runtime.block_on(async {
+            let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let config_text = config_text(41003, cleanup.local_addr().unwrap().port()).unwrap();
+            // Commands on cleanup's own model `rig`, not `rig-commands`: the stand-ins' counts are
+            // the process's, and `the_cleanup_stand_in_counts_each_kind` running alongside must
+            // see no `rig-commands` request it did not send (PR 1031's CI).
+            let config_text = hyperme_core::config::choose_task_model(
+                &config_text,
+                hyperme_core::config::Task::Commands,
+                CLEANUP,
+                "rig",
+                None,
+            )
+            .unwrap();
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, text));
+            let config =
+                hyperme_core::config::Config::parse(&config_text, Path::new("config.toml"))
+                    .unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let models =
+                hyperme_providers::any::command_models(&config, &keys, &providers.cleanup)
+                    .unwrap();
+            let registry = ToolRegistry::built_in();
+            let tools = [registry.get("add_tasks").unwrap()];
+            let answer = models
+                .fields
+                .call_tool("system", "Hyper, add a task: call the bank", &tools)
+                .await
+                .unwrap();
+            let hyperme_core::commands::stages::ModelAnswer::Calls(calls) = answer else {
+                panic!("{answer:?}");
+            };
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            assert_eq!(calls[0].name, "add_tasks");
+            assert_eq!(
+                calls[0].arguments,
+                serde_json::json!({"tasks": [{"title": "call the bank"}]})
+            );
+            let other = models
+                .fields
+                .call_tool("system", "Hyper, add a task: buy milk", &tools)
+                .await;
+            assert!(
+                !matches!(&other, Ok(hyperme_core::commands::stages::ModelAnswer::Calls(c)) if !c.is_empty()),
+                "other words get no scripted call: {other:?}"
+            );
         });
     }
 
