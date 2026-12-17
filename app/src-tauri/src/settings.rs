@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hyperme_core::config::{self, Config, ConfigError, Hotkey, Retention, Role, Task};
+use hyperme_core::config::{self, Config, ConfigError, Hotkey, Protocol, Retention, Role, Task};
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::SpeechProvider;
 use hyperme_platform::keychain::KeychainStore;
@@ -124,6 +124,9 @@ struct RoleView {
     /// The role's fallback, when one is set (R-24). `ready` is false when its key is missing,
     /// which turns its row red in the Setup check (R-24a).
     fallback: Option<FallbackView>,
+    /// Issue 1025, AC-3: speech whose main or fallback provider takes Speechmatics'
+    /// `language_hints`, so the page shows "I dictate in English and Spanish".
+    language_hints: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -174,6 +177,8 @@ struct ConfigView {
     /// #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone".
     built_in_mic_with_bluetooth: bool,
     speech_provider: String,
+    /// Issue 1025, AC-3: "I dictate in English and Spanish".
+    english_and_spanish_only: bool,
     speech_model: String,
     speech_endpoint: String,
     cleanup_provider: String,
@@ -241,6 +246,7 @@ fn config_view(config: &Config) -> ConfigView {
         mute_while_dictating: config.dictation.mute_while_dictating,
         built_in_mic_with_bluetooth: config.dictation.built_in_mic_with_bluetooth,
         speech_provider: config.speech.provider.clone(),
+        english_and_spanish_only: config.speech.english_and_spanish_only,
         speech_model: config.speech.model.clone(),
         speech_endpoint: config.speech.endpoint.clone(),
         cleanup_provider: config.cleanup.provider.clone(),
@@ -304,8 +310,21 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
             model: f.model.clone(),
             ready: any::fallback_ready(config, role, keys).unwrap_or(false),
         });
+        let hints = |id: &str| {
+            config
+                .provider(id)
+                .is_some_and(|p| p.protocol == Protocol::SpeechmaticsRt)
+        };
+        let language_hints = role == Role::Speech
+            && (hints(provider)
+                || config
+                    .speech
+                    .fallback
+                    .as_ref()
+                    .is_some_and(|f| hints(&f.provider)));
         RoleView {
             fallback,
+            language_hints,
             role: role.section(),
             label,
             provider: provider.clone(),

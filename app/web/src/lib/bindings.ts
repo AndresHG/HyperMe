@@ -1234,6 +1234,8 @@ export type ConfigView_Deserialize = {
 	/**  #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone". */
 	built_in_mic_with_bluetooth: boolean,
 	speech_provider: string,
+	/**  Issue 1025, AC-3: "I dictate in English and Spanish". */
+	english_and_spanish_only: boolean,
 	speech_model: string,
 	speech_endpoint: string,
 	cleanup_provider: string,
@@ -1274,6 +1276,8 @@ export type ConfigView_Serialize = {
 	/**  #645, AC-6: "With Bluetooth headphones, listen with the Mac's microphone". */
 	built_in_mic_with_bluetooth: boolean,
 	speech_provider: string,
+	/**  Issue 1025, AC-3: "I dictate in English and Spanish". */
+	english_and_spanish_only: boolean,
 	speech_model: string,
 	speech_endpoint: string,
 	cleanup_provider: string,
@@ -2748,6 +2752,11 @@ export type RoleView_Deserialize = {
 	 *  which turns its row red in the Setup check (R-24a).
 	 */
 	fallback?: FallbackView | null,
+	/**
+	 *  Issue 1025, AC-3: speech whose main or fallback provider takes Speechmatics'
+	 *  `language_hints`, so the page shows "I dictate in English and Spanish".
+	 */
+	language_hints: boolean,
 };
 
 /**  One row of the providers table: a role, what it uses, and what it could use. */
@@ -2765,6 +2774,11 @@ export type RoleView_Serialize = {
 	 *  which turns its row red in the Setup check (R-24a).
 	 */
 	fallback: FallbackView | null,
+	/**
+	 *  Issue 1025, AC-3: speech whose main or fallback provider takes Speechmatics'
+	 *  `language_hints`, so the page shows "I dictate in English and Spanish".
+	 */
+	language_hints: boolean,
 };
 
 /**  The samples row in Settings → Privacy (R-12). */

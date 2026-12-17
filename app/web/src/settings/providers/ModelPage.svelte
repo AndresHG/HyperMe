@@ -4,6 +4,7 @@
   // masked with Edit, its models with the one in use marked Active, any other model by name with a
   // Test, the hint line, and the fallback. The rules are specs/96-provider-settings's (R-6 to R-28).
   import { commands, type ProviderHint, type ProviderView, type Role } from '../../lib/ipc';
+  import Setting from '../Setting.svelte';
   import StateMark from '../StateMark.svelte';
   import { mark, testing, useSettings, type Mark } from '../state.svelte';
   import CommandTools from './CommandTools.svelte';
@@ -321,6 +322,16 @@
       {/if}
     {/if}
 
+    {#if r.language_hints}
+      <!-- Issue 1025, AC-3: Speechmatics' language hints, main and fallback; saved under
+           [speech], so the next dictation uses it without a restart. -->
+      <div class="card-rows languages">
+        <div class="row" data-search data-words="language languages english spanish español inglés dictate expect">
+          <div class="what">I dictate in English and Spanish<small>Speech to text listens for these two. Turn off if you dictate in other languages.</small></div>
+          <Setting section="speech" key="english_and_spanish_only" field="english_and_spanish_only" />
+        </div>
+      </div>
+    {/if}
     {#if role === 'commands' && activeModel && !shown?.models.some((m) => m.id === activeModel)}
       <!-- Spec 27, R-25: a model set by hand that the catalogue does not list may not call tools. -->
       <p class="foot">{activeModel} is not in the catalogue, so HyperMe can't tell whether it calls tools. Press Test to check before your next command.</p>
@@ -383,6 +394,7 @@
   .note b { color: var(--color-label); font-weight: var(--weight-medium); }
   .hint { margin-top: var(--space-2); }
   .effort { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); color: var(--color-label-secondary); font-size: var(--text-callout); }
+  .languages { margin-top: var(--space-4); }
   .foot { margin: var(--space-4) 0 0; font-size: var(--text-callout); }
   section :global(small.state) { display: block; margin: var(--space-1) 0 var(--space-2); }
   section :global(small.state:empty) { display: none; }

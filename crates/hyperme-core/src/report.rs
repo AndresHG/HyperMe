@@ -48,6 +48,7 @@ const ALLOWED: &[(&str, Show)] = &[
     ("speech.provider", Show::AsIs),
     ("speech.model", Show::AsIs),
     ("speech.endpoint", Show::Custom),
+    ("speech.english_and_spanish_only", Show::OnOff),
     ("speech.fallback.provider", Show::AsIs),
     ("speech.fallback.model", Show::AsIs),
     ("cleanup.provider", Show::AsIs),
