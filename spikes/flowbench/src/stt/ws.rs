@@ -77,6 +77,18 @@ pub async fn read_until_final(
     bail!("the socket ended before the final transcript")
 }
 
+/// Percent-encodes everything but the URL's unreserved characters.
+pub fn encode(term: &str) -> String {
+    term.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// The `type` or `message` field of an event, for tracing.
 pub fn event_kind(event: &str) -> String {
     serde_json::from_str::<Value>(event)
