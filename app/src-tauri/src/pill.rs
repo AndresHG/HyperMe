@@ -2015,12 +2015,26 @@ pub fn limit_notice(config: &Config, notice: hyperme_core::fallback::LimitNotice
             .provider(id)
             .map_or_else(|| id.to_owned(), |p| p.name.clone())
     };
-    let detail = match (notice, config.cleanup.fallback.as_ref()) {
-        (hyperme_core::fallback::LimitNotice::Fallback, Some(spare)) => format!(
-            "{} cleans your text until the limit resets.",
-            name(&spare.provider)
+    use hyperme_core::fallback::LimitNotice;
+    // A fallback on the main provider (another of its models, as Groq limits each model on its
+    // own) is named by its model (review 2 of PR 1039).
+    let spare = config.cleanup.fallback.as_ref().map(|f| {
+        if f.provider == config.cleanup.provider {
+            f.model.clone()
+        } else {
+            name(&f.provider)
+        }
+    });
+    let detail = match (notice, spare) {
+        (LimitNotice::Fallback, Some(spare)) => {
+            format!("{spare} cleans your text until the limit resets.")
+        }
+        // A fallback is set but failed too (reviews of PR 1039).
+        (LimitNotice::Raw, Some(spare)) => format!(
+            "{spare} could not clean it either. Text is pasted without cleanup until the limit \
+             resets."
         ),
-        _ => "Text is pasted without cleanup until it resets. \
+        (_, None) => "Text is pasted without cleanup until it resets. \
               Set a cleanup fallback in Settings to keep cleaning."
             .to_owned(),
     };
@@ -2212,6 +2226,24 @@ mod tests {
         assert_eq!(
             spare.detail,
             "OpenAI cleans your text until the limit resets."
+        );
+        // A fallback that failed too is not told to set one.
+        assert_eq!(
+            alert(&config, LimitNotice::Raw).detail,
+            "OpenAI could not clean it either. Text is pasted without cleanup until the limit \
+             resets."
+        );
+        // Another model of the same provider is named by its model.
+        let text = config::set_fallback(
+            DEFAULT_CONFIG,
+            Role::Cleanup,
+            Some(("groq", "llama-3.1-8b-instant")),
+        )
+        .unwrap();
+        let config = Config::parse(&text, std::path::Path::new("c.toml")).unwrap();
+        assert_eq!(
+            alert(&config, LimitNotice::Fallback).detail,
+            "llama-3.1-8b-instant cleans your text until the limit resets."
         );
     }
 

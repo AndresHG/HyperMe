@@ -175,7 +175,8 @@ impl ChatHost {
         if status.is_success() {
             return Ok(response);
         }
-        self.note_limit(&response, model);
+        // A 429 here answers the warm-up's `GET /models`, not the model: it sets no wait
+        // (review 1 of PR 1039).
         let body = response.text().await.unwrap_or_default();
         Err(self.failure(status, &body, model))
     }
@@ -207,7 +208,13 @@ impl ChatHost {
     fn not_limited(&self, model: &str) -> Result<(), Error> {
         let mut limits = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
         match limits.get(model) {
-            Some(until) if SystemTime::now() < *until => Err(self.limit_reached(model)),
+            // A wait further off than the longest one was set before the clock went back: it is
+            // dropped, so the main provider is never skipped past the cap (review 1 of PR 1039).
+            Some(until)
+                if SystemTime::now() < *until && *until <= SystemTime::now() + LONGEST_WAIT =>
+            {
+                Err(self.limit_reached(model))
+            }
             Some(_) => {
                 limits.remove(model);
                 Ok(())
@@ -283,6 +290,27 @@ fn secret(provider: &str, value: &str) -> Result<HeaderValue, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #1036 (review 1 of PR 1039): a wait further off than the longest one, as after the
+    /// clock went back, is dropped and the model is asked; a wait inside it holds.
+    #[test]
+    fn a_wait_past_the_longest_is_dropped() {
+        let host = ChatHost::new("groq", "http://127.0.0.1:1/v1", "").unwrap();
+        let set = |model: &str, ahead: Duration| {
+            host.limits
+                .lock()
+                .unwrap()
+                .insert(model.to_owned(), SystemTime::now() + ahead);
+        };
+        set("far", LONGEST_WAIT * 2);
+        set("near", Duration::from_secs(60));
+        assert!(host.not_limited("far").is_ok());
+        assert!(!host.limits.lock().unwrap().contains_key("far"));
+        assert_eq!(
+            host.not_limited("near").unwrap_err().kind,
+            ErrorKind::Limited
+        );
+    }
 
     /// AC-4 (#547): the key's header is marked sensitive on both kinds of host, so no `Debug`
     /// print of a request shows it.

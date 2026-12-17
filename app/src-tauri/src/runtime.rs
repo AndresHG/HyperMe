@@ -964,7 +964,8 @@ impl TraceSink for Streaks {
             }
             (None, None) => return,
         };
-        lock(&self.app).fallback_notice = Some(card);
+        // A card still waiting to show is kept; the newer one is dropped (review 2 of PR 1039).
+        lock(&self.app).fallback_notice.get_or_insert(card);
     }
 }
 

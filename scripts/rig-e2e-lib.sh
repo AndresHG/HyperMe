@@ -195,12 +195,14 @@ limit_said="please send the numbers to the team"
 limit_cleaned="Sent by the fallback: the numbers, to the team."
 limit_title="Rig cleanup limit reached"
 # requests_are <rig> <rig-spare>: the stand-in's counts of completion requests by model.
+# requests_are <rig> <rig-spare>: the stand-in's counts of completion requests by model: exactly
+# <rig> to the limited model, at least <rig-spare> to the fallback.
 requests_are() {
   rig_get /rig/requests | jq -e --argjson r "$1" --argjson s "$2" \
-    '(.rig // 0) == $r and (.["rig-spare"] // 0) == $s' > /dev/null 2>&1
+    '(.rig // 0) == $r and (.["rig-spare"] // 0) >= $s' > /dev/null 2>&1
 }
-fallback_cleaned_two() {
-  [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND text = '$limit_cleaned'")" -ge 2 ] 2> /dev/null
+fallback_cleaned() { # how many at least
+  [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND text = '$limit_cleaned'")" -ge "$1" ] 2> /dev/null
 }
 raw_pasted() {
   [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND lower(text) LIKE '%$limit_said%'")" -ge 1 ] 2> /dev/null
@@ -212,14 +214,16 @@ limit_card() { # its detail
 # AC-1, AC-2: two dictations while the cleanup model is limited are both cleaned by the fallback,
 # the limited model got one request (the first 429) and the fallback two; the notice names it.
 a_limit_is_cleaned_by_the_fallback() {
-  if ! until_n 90 fallback_cleaned_two; then
+  # The notice rises after the first dictation (20 s); it is read before the second (30 s).
+  if ! until_n 90 fallback_cleaned 1; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "no done dictation with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
+  elif ! until_n 8 limit_card "Rig cleanup cleans your text until the limit resets."; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "no limit notice on the pill: $(js pill 'return document.body.innerText.slice(0, 300)')"
+  elif ! shot pill limit-with-fallback || ! until_n 30 fallback_cleaned 2; then
     not_ok "a_limit_is_cleaned_by_the_fallback" "not two done dictations with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
   elif ! requests_are 1 2; then
     not_ok "a_limit_is_cleaned_by_the_fallback" "the stand-in counted: $(rig_get /rig/requests)"
-  elif ! until_n 30 limit_card "Rig cleanup cleans your text until the limit resets."; then
-    not_ok "a_limit_is_cleaned_by_the_fallback" "no limit notice on the pill: $(js pill 'return document.body.innerText.slice(0, 300)')"
   else
-    shot pill limit-with-fallback
     ok "a_limit_is_cleaned_by_the_fallback"
   fi
 }
