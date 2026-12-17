@@ -102,6 +102,13 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 - R-14. A question shall send to the answers provider only: the question, the earlier turns of
   the same thread, today's date and time zone, the dictionary line, the selection when the
   question uses it (spec 27, R-17), and the day context only under R-15.
+- R-14a. The answer shall come in the language of the question, every time
+  ([#971](https://github.com/AndresHG/hyperme/issues/971), owner, 17 December 2026). The app
+  checks the question's own words (`lang::detect`, as a mail draft checks its thread's, spec 381
+  R-16) and names that language in the rules' last line, so earlier turns, the dictionary or a
+  tool's titles in the other language never set it. A question that asks for another language
+  ("how do you say … in Spanish?") may still get it; one whose language cannot be told gets the
+  rule without a name. Nothing new leaves the Mac: the line is made from the question already sent.
 - R-15. The answers model shall get the day context only by calling a read tool `day_context`
   (date range: today, tomorrow or this week; at most 7 days). The app shall offer the tool only
   when the question holds a **day word** of the keyword table (spec 27, R-8b: today, tomorrow,

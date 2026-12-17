@@ -14,10 +14,12 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run for its previous head.
+# A new push to a pull request cancels the run for its previous head. A run on master is never
+# cancelled once it has started (issue 1058): only a newer master run still waiting replaces one
+# that is waiting too, and the newest commit's result is the one master's checks read.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -69,13 +71,20 @@ jobs:
       # Every test script below runs through the ledger's recorder, which keeps its output and
       # exit code as a report for this run (issue 764) and ends with the script's own exit code.
       - run: sh scripts/rig-ledger.sh --ci-folder scripts-linux
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-app.sh scripts/test-ci-app.sh scripts/ci-mac-runner.sh scripts/test-ci-mac-runner.sh scripts/test-ci-concurrency.sh scripts/runner-setup.sh scripts/runner-job-started.sh scripts/runner-job-completed.sh scripts/test-runner-setup.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh
       - run: shellcheck -x scripts/rig-app-start.sh scripts/ci-runs-lib.sh scripts/ci-rerun-cancelled.sh scripts/master-checks.sh scripts/ci-wiring.sh
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-signing.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-guard.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-docs-only.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-gate.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-swift.sh --runner scripts-linux
+      # Issue 1058: the App start's paths (AC-3), the Mac runner picker (AC-7, AC-8) and every
+      # workflow's concurrency and master paths (AC-1, AC-2, AC-5).
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-app.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-mac-runner.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-concurrency.sh --runner scripts-linux
+      # Issue 1058 AC-10: the self-hosted runner's guard, clean-up and setup script, offline.
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-runner-setup.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-master-mac.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-quarantine.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-build-reads.sh --runner scripts-linux
@@ -194,6 +203,10 @@ jobs:
   #   (scripts/ci-swift.sh), so its Mac job is skipped (issue 708). Read from the same merge
   #   commit. Manual runs always run it; pushes to master, see rust_mac.
   #
+  #   app: `false` only when no changed path can change the built app or its start check
+  #   (scripts/ci-app.sh, issue 1058), so the App start's hosted Mac is skipped. Read from the same
+  #   merge commit. Pushes to master and manual runs always run it.
+  #
   #   rust_mac: `false` only on a push to master whose exact content the merged pull request's
   #   own run already passed the Rust Mac job on (scripts/ci-master-mac.sh, issue 721, card
   #   800); the same lookup answers `swift` for such a push. Each pull request run records the
@@ -215,6 +228,7 @@ jobs:
       mac: ${{ steps.mac.outputs.mac }}
       code: ${{ steps.code.outputs.code }}
       swift: ${{ steps.code.outputs.swift }}
+      app: ${{ steps.code.outputs.app }}
       rust_mac: ${{ steps.code.outputs.rust_mac }}
       playwright: ${{ steps.playwright.outputs.version }}
     steps:
@@ -232,6 +246,7 @@ jobs:
           set -euo pipefail
           code=true
           swift=true
+          app=true
           rust_mac=true
           # Two parents: the base branch first, the pull request's head second.
           if [ "$EVENT" = "pull_request" ] && git rev-parse --verify --quiet 'HEAD^2' > /dev/null; then
@@ -239,6 +254,7 @@ jobs:
             echo "Changed paths:"; cat "$RUNNER_TEMP/changed"
             code=$(sh scripts/ci-docs-only.sh < "$RUNNER_TEMP/changed")
             swift=$(sh scripts/ci-swift.sh < "$RUNNER_TEMP/changed")
+            app=$(sh scripts/ci-app.sh < "$RUNNER_TEMP/changed")
           elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/master ]; then
             # A Mac job that passed on exactly this content in the merged pull request's own run
             # is not run again (issue 721); the script answers `true true` when unsure.
@@ -254,12 +270,17 @@ jobs:
             true | false) ;;
             *) echo "scripts/ci-swift.sh printed '$swift'" >&2; exit 1 ;;
           esac
+          case "$app" in
+            true | false) ;;
+            *) echo "scripts/ci-app.sh printed '$app'" >&2; exit 1 ;;
+          esac
           case "$rust_mac" in
             true | false) ;;
             *) echo "scripts/ci-master-mac.sh printed '$rust_mac'" >&2; exit 1 ;;
           esac
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "swift=$swift" | tee -a "$GITHUB_OUTPUT"
+          echo "app=$app" | tee -a "$GITHUB_OUTPUT"
           echo "rust_mac=$rust_mac" | tee -a "$GITHUB_OUTPUT"
           git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree"
           echo "tree=$(git rev-parse 'HEAD^{tree}')" | tee -a "$GITHUB_OUTPUT"
@@ -475,15 +496,57 @@ jobs:
         run: sh "$GITHUB_WORKSPACE/scripts/ci-build-reads.sh" target "$RUNNER_TEMP/build-start"
 
 
+  # Where the Rust and Swift Mac jobs run (issue 1058): the owner's Mac, the self-hosted runner
+  # labelled `hyperme-mac` (docs/RUNNER.md), when it is online, the run is this repository's own and
+  # the repository variable MAC_RUNNER_JOBS (default `rust swift`) names the job; a hosted Mac otherwise, as for a fork's pull request, which never gets the secret. Never fails:
+  # anything it cannot read gives the hosted Mac (scripts/ci-mac-runner.sh). It checks out only its
+  # own script and holds no GitHub token; the fine-grained token in MAC_RUNNER_TOKEN can only read
+  # this repository's administration settings, which list its runners. Only rust-macos and
+  # swift-macos read its answer: every other Mac job must stay hosted (rig/probe/guard.sh).
+  mac-runner:
+    name: Pick the Mac runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # Enough to check out its own script, nothing more.
+    permissions:
+      contents: read
+    outputs:
+      rust: ${{ steps.pick.outputs.rust }}
+      swift: ${{ steps.pick.outputs.swift }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci-mac-runner.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          TOKEN: ${{ secrets.MAC_RUNNER_TOKEN }}
+          JOBS: ${{ vars.MAC_RUNNER_JOBS }}
+        run: |
+          answer=$(sh scripts/ci-mac-runner.sh) || answer=
+          for job in rust swift; do
+            runner=$(printf '%s\n' "$answer" | sed -n "s/^$job=//p")
+            case "$runner" in
+              '["self-hosted","hyperme-mac"]' | '"macos-26"') ;;
+              *) runner='"macos-26"' ;;
+            esac
+            echo "$job=$runner" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          done
+
   # What only a Mac can check (issue 678): Clippy and the tests again, because the code behind
   # `cfg(target_os = "macos")` is compiled nowhere else, and the gate's measuring build. Format,
   # the pages check, the developer trace exports and the tests of spikes/flowbench hold nothing
   # that differs on a Mac and run on Linux only; spikes/flowbench is still compiled and linted here.
   rust-macos:
     name: Rust (macOS)
-    needs: plan
+    needs: [plan, mac-runner]
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.rust_mac == 'true'
-    runs-on: macos-latest
+    # The picker's answer, and a hosted Mac for a fork's pull request whatever it said (issue 1058).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.mac-runner.outputs.rust) || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -505,7 +568,11 @@ jobs:
           cache: npm
           cache-dependency-path: app/web/package-lock.json
 
+      # Hosted only (issue 1058): on the owner's Mac the build is not saved to GitHub's cache, which
+      # several GB a run would fill and empty of the hosted jobs' caches. Cargo's downloads stay on
+      # that Mac (CARGO_HOME, docs/RUNNER.md); the checkout empties target/ before each run.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: |
             .
@@ -603,9 +670,10 @@ jobs:
   # affect it (issue 708).
   swift-macos:
     name: Native bubble (Swift, macOS)
-    needs: plan
+    needs: [plan, mac-runner]
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.swift == 'true'
-    runs-on: macos-latest
+    # As rust-macos: the picker's answer, and a hosted Mac for a fork's pull request (issue 1058).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.mac-runner.outputs.swift) || 'macos-26' }}
     timeout-minutes: 30
     # `shell: bash` runs with `-eo pipefail`: `swift test | tee` keeps swift's exit code.
     defaults:
@@ -655,12 +723,14 @@ jobs:
           overwrite: true
 
   # Issue 848: the built dev app started for real on a clean hosted Mac and checked from outside
-  # (.github/workflows/app-start.yml, which also runs nightly). On every pull request with code,
-  # not only those touching the app: a change in the core or the providers can crash it at start.
+  # (.github/workflows/app-start.yml, which also runs nightly). On every pull request that can change
+  # the built app, not only those touching app/: a change in the core or the providers can crash it
+  # at start. A change only to other workflows, scripts and rig files it does not run, or the page
+  # tests skips it (scripts/ci-app.sh, issue 1058). Always on a hosted Mac: it starts the app.
   app-start:
     name: App start
     needs: plan
-    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true'
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.app == 'true'
     uses: ./.github/workflows/app-start.yml
 
   # The one check that says whether this run is good to merge on: it always runs, and passes only
@@ -670,7 +740,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [plan, lint-workflows, scripts, pages, rust-linux, rust-macos, swift-macos, app-start]
+    needs: [plan, mac-runner, lint-workflows, scripts, pages, rust-linux, rust-macos, swift-macos, app-start]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

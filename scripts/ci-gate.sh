@@ -2,20 +2,21 @@
 # The decision of the `CI gate` job in .github/workflows/ci.yml: is this run good to merge on?
 # Reads the job's `needs` context as JSON from $NEEDS and exits 0 only when
 #
-#   - the plan and the workflow lint passed,
-#   - the plan answered `code`, `mac`, `swift` and `rust_mac` with true or false,
+#   - the plan, the Mac runner picker (issue 1058) and the workflow lint passed,
+#   - the plan answered `code`, `mac`, `swift`, `app` and `rust_mac` with true or false,
 #   - the script, page and Linux Rust jobs passed (code) or were skipped (documentation only),
 #   - the Mac Rust job passed (code, the Mac, and not already passed on this content by the
 #     merged pull request's run; issue 721) or was skipped (otherwise),
 #   - the Swift job passed (code, the Mac, and a change that can affect the Swift package) or
 #     was skipped (otherwise; issue 708),
-#   - the app start passed (code and the Mac) or was skipped (otherwise; issue 848). A cancelled
-#     run, as when no Mac runner was acquired, is red: the app was never started.
+#   - the app start passed (code, the Mac, and a change that can affect the built app) or was
+#     skipped (otherwise; issues 848 and 1058). A cancelled run, as when no Mac runner was
+#     acquired, is red: the app was never started.
 #
 # A failed or cancelled job, a job skipped although it had to run, and a job that ran although
 # it had to be skipped all exit 1 (issues 672, 678, 708 and 721). Needs jq.
 #
-#   NEEDS='{"plan": {"result": "success", "outputs": {"code": "true", "mac": "true", "swift": "true", "rust_mac": "true"}}, ...}' sh scripts/ci-gate.sh
+#   NEEDS='{"plan": {"result": "success", "outputs": {"code": "true", "mac": "true", "swift": "true", "app": "true", "rust_mac": "true"}}, ...}' sh scripts/ci-gate.sh
 set -eu
 
 : "${NEEDS:?NEEDS must hold the needs context as JSON}"
@@ -32,11 +33,13 @@ fail() {
 }
 
 [ "$(result plan)" = success ] || fail "the plan did not pass."
+[ "$(result mac-runner)" = success ] || fail "the Mac runner picker did not pass."
 [ "$(result lint-workflows)" = success ] || fail "the workflow lint did not pass."
 
 code=$(echo "$NEEDS" | jq -r '.plan.outputs.code // ""')
 mac=$(echo "$NEEDS" | jq -r '.plan.outputs.mac // ""')
 swift=$(echo "$NEEDS" | jq -r '.plan.outputs.swift // ""')
+app=$(echo "$NEEDS" | jq -r '.plan.outputs.app // ""')
 rust_mac=$(echo "$NEEDS" | jq -r '.plan.outputs.rust_mac // ""')
 case "$code" in
   true) want=success ;;
@@ -52,6 +55,10 @@ case "$swift" in
   true | false) ;;
   *) fail "the plan gave no answer on the Swift package ('$swift')." ;;
 esac
+case "$app" in
+  true | false) ;;
+  *) fail "the plan gave no answer on the app ('$app')." ;;
+esac
 case "$rust_mac" in
   true | false) ;;
   *) fail "the plan gave no answer on the Mac Rust job ('$rust_mac')." ;;
@@ -60,6 +67,8 @@ want_rust_mac=skipped
 [ "$want_mac $rust_mac" = "success true" ] && want_rust_mac=success
 want_swift=skipped
 [ "$want_mac $swift" = "success true" ] && want_swift=success
+want_app=skipped
+[ "$want_mac $app" = "success true" ] && want_app=success
 
 for job in scripts pages rust-linux; do
   [ "$(result "$job")" = "$want" ] || fail "code=$code, so $job must be '$want'; it is '$(result "$job")'."
@@ -68,6 +77,6 @@ done
   || fail "code=$code, mac=$mac and rust_mac=$rust_mac, so rust-macos must be '$want_rust_mac'; it is '$(result rust-macos)'."
 [ "$(result swift-macos)" = "$want_swift" ] \
   || fail "code=$code, mac=$mac and swift=$swift, so swift-macos must be '$want_swift'; it is '$(result swift-macos)'."
-[ "$(result app-start)" = "$want_mac" ] \
-  || fail "code=$code and mac=$mac, so app-start must be '$want_mac'; it is '$(result app-start)'."
-echo "Good to merge on: code=$code, mac=$mac, swift=$swift, rust_mac=$rust_mac."
+[ "$(result app-start)" = "$want_app" ] \
+  || fail "code=$code, mac=$mac and app=$app, so app-start must be '$want_app'; it is '$(result app-start)'."
+echo "Good to merge on: code=$code, mac=$mac, swift=$swift, app=$app, rust_mac=$rust_mac."

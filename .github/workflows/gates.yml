@@ -43,7 +43,9 @@ permissions:
 
 concurrency:
   group: gates-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A new push to a pull request cancels its superseded run; a run on master is never cancelled
+  # once started (issue 1058).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gates:
