@@ -1,5 +1,6 @@
 //! Speech-to-text behind one trait, so providers can be compared and swapped.
 
+pub mod assemblyai;
 pub mod deepgram;
 pub mod gemini;
 pub mod openai;

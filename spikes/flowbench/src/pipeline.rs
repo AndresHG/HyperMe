@@ -85,11 +85,12 @@ pub async fn run_all<S: SpeechProvider, C: CleanupProvider>(
     clips: &[Clip],
     runs: u32,
     deadline: Duration,
+    pipelines: &[Pipeline],
 ) -> Vec<SampleResult> {
     let mut results = Vec::new();
     for run in 1..=runs {
         for clip in clips {
-            for pipeline in [Pipeline::A, Pipeline::B] {
+            for &pipeline in pipelines {
                 if pipeline == Pipeline::A && !stt.supports_upload() {
                     continue;
                 }
@@ -272,7 +273,15 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_whole_run_works_end_to_end_with_fake_providers() {
         let clips = fake::clips();
-        let results = run_all(&FakeSpeech, &FakeCleanup, &clips, 1, DEADLINE).await;
+        let results = run_all(
+            &FakeSpeech,
+            &FakeCleanup,
+            &clips,
+            1,
+            DEADLINE,
+            &[Pipeline::A, Pipeline::B],
+        )
+        .await;
         assert_eq!(results.len(), 12);
         assert!(results.iter().all(|r| r.outcome.is_ok()));
 
@@ -334,7 +343,15 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_provider_failure_is_recorded_and_the_run_goes_on() {
         let clips = fake::clips();
-        let results = run_all(&BrokenSpeech, &FakeCleanup, &clips[..2], 1, DEADLINE).await;
+        let results = run_all(
+            &BrokenSpeech,
+            &FakeCleanup,
+            &clips[..2],
+            1,
+            DEADLINE,
+            &[Pipeline::A, Pipeline::B],
+        )
+        .await;
         assert_eq!(results.len(), 4);
         let errors: Vec<_> = results
             .iter()

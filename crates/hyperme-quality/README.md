@@ -70,6 +70,7 @@ and `GROQ_API_KEY` (the provider name in capitals, then `_API_KEY`) take precede
 | `--input-delay-ms N` | Each sample plays through the replay microphone, the app's capture policy over one input whose audio starts N ms late (spec 671, AC-10): the engine gets the sample less its first N ms. Needs `--features input-delay`; refused without it, and with `--reuse-raw`. The results file says so on its Speech line |
 | `--config FILE` | Another config than the app's |
 | `--network TEXT` | Written into the results file, such as `wired` or `Wi-Fi` |
+| `--pasted FILE` | Also write every pasted text as JSON (`{"es-01": "text"}`), for scoring cleanup models apart (`flowbench --score-cleanup`). It holds your texts: keep it outside the repository |
 | `--out FILE` | Where the results file goes; `--no-results` writes none |
 
 It prints a line per sample and a table per language, writes the texts and any gold draft into
