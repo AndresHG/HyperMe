@@ -27,6 +27,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   loses a dictation (owner, 26 November 2026).
 - Speechmatics stays the speech provider (30 November 2026,
   [research](../research/2026-11-30-speech-providers.md)); long dictations are still open.
+- AssemblyAI (streaming, with the word list) becomes a speech provider the user can select; the
+  default stays Speechmatics (owner, 17 December 2026,
+  [research](../research/2026-12-17-speech-and-cleanup-providers.md)). It needs a paid AssemblyAI
+  account, with training on customer audio switched off. A separate thread builds it.
 - Every provider on its own API, a default model for tasks with per-task overrides (owner,
   6 December 2026, [spec 560](../../specs/560-provider-layer/spec.md)). Model names live in
   config, never in code.
@@ -189,6 +193,24 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [research](../research/2026-12-01-streaming-cleanup.md)).
 - Long dictations on Speechmatics, and Enhanced with the dictionary
   ([research](../research/2026-11-30-speech-providers.md)).
+- Which speech provider and cleanup model (theme A, thread 2;
+  [research](../research/2026-12-17-speech-and-cleanup-providers.md),
+  [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026; second
+  round the same evening: three full tables, 148 clips (his voice 90, 49 Spanish), paired
+  intervals, two judges).
+  - Speech: decided (see Decisions): AssemblyAI selectable, Speechmatics the default.
+  - Cleanup: keep `gpt-oss-20b` on Groq (Flash-Lite judged better on his real dictations but misses
+    deadlines and is slow; only Groq models keep the total under 800 ms). Groq 120b and Qwen on his
+    38 real dictations wait for the quota reset. Groq plan: stay free while 20b only cleans (busiest
+    day 86 against about 90). The catalogue's Groq price is out of date
+    ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
+- The dictionary as words the speech service is given in advance: Speechmatics' real-time
+  `melia-1` refuses `additional_vocab` ("Realtime rejects additional_vocab", its custom
+  dictionary page, read 17 December 2026; refused the same way on 25 November). Only its
+  single-language models take a word list, and the first session with a new list may start up
+  to 15 s late. Whether to change the model is the owner's: decision card
+  [#1020](https://github.com/AndresHG/hyperme/issues/1020). Until then the session open is held
+  unchanged by a test (`start_recognition_sends_no_word_list`, #1021).
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 

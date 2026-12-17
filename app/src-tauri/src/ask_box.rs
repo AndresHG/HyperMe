@@ -282,8 +282,10 @@ fn card_of(
 /// the name ("Hyper" or "HyperMe", issue 722), by the router's own name check (greetings, any
 /// case, the separators after it), else to `chat` as typed, and the router is not called (AC-4,
 /// AC-5). When `command` shows no card (`None`), the words after the name go to `chat`, once
-/// (issue 722, AC-1, AC-3). The name's misheard forms are not looked for: they come from speech,
-/// and a dictation into the box has had them turned into the name already. The name alone, with
+/// (issue 722, AC-1, AC-3). The dictionary's misheard forms are not looked for: they come from
+/// speech, and a dictation into the box has had them turned into the name already. The router's
+/// near forms ("Kyper, …", issue 1021) do count, only before a pause mark or after a greeting, as
+/// in a dictation. The name alone, with
 /// nothing after it, is a question for Chat. Before either, words that `is_day` reads as a day
 /// question go to `day`, with the name taken off (issue 902).
 async fn ask_with(

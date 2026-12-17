@@ -15,6 +15,9 @@
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
 # Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
 tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+# #1027: a task typed after the name, in English and in Spanish, through the scenario's
+# scripted add_tasks calls (rig.rs, ScriptedCall).
+tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
@@ -25,6 +28,8 @@ tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_clo
 tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
 tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
+# Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
+tests="$tests a_near_form_of_the_name_routes"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
 tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
@@ -183,6 +188,24 @@ a_dictation_reaches_history() {
   if home_is_open; then gone_home; fi
 }
 
+# Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
+# speech stand-in, and the router takes it as a command: its `router` span is in the trace store
+# (written only in the command stages, crates/hyperme-core/src/commands/stages.rs; a command never
+# hands its words back to paste, spec 27 R-23). The speech session the stand-in saw asked for
+# `multi` and sent no word list.
+routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
+a_near_form_of_the_name_routes() {
+  local why="" starts
+  if ! until_n 90 routed; then
+    why="no router span in the trace store; dictations: $(sql "SELECT state || ' ' || coalesce(kind, '-') FROM dictations" | paste -sd, -)"
+  fi
+  starts=$(rig_get /rig/speech-starts)
+  if [ -z "$why" ] && ! echo "$starts" | jq -e 'length >= 1 and all(.[]; .language == "multi" and (has("additional_vocab") | not))' > /dev/null 2>&1; then
+    why="the speech stand-in saw: $starts"
+  fi
+  report a_near_form_of_the_name_routes "$why"
+}
+
 # AC-28: Home asked for twice at once is one more window than before; closed through the
 # window's own close, it is gone again; twice over.
 home_opens_once() {
@@ -305,6 +328,49 @@ a_typed_question_reaches_chat() {
     not_ok "a_typed_question_reaches_chat" "thread $thread; Chat page: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
   fi
   gone_home
+}
+
+# #1027 (owner's feedback 22): the task store's newest task titled exactly <title>, case kept.
+task_titled() {
+  local db="${data_dir:-$work/data}/hyperme.sqlite3"
+  [ -f "$db" ] && sqlite3 "file:$db?mode=ro" "SELECT id FROM task WHERE title = '$1' ORDER BY id DESC LIMIT 1" 2> /dev/null | grep -q .
+}
+task_id() {
+  sqlite3 "file:${data_dir:-$work/data}/hyperme.sqlite3?mode=ro" "SELECT id FROM task WHERE title = '$1' ORDER BY id DESC LIMIT 1" 2> /dev/null
+}
+# Home's page holds <title>, case kept (page_has ignores case).
+home_shows_exactly() {
+  [ "$(js home "return document.body.innerText.includes($(jq -n --arg t "$1" '$t'))")" = true ]
+}
+# typed_task <test> <words> <title>: <words> typed in the quick sheet's box; the router's stage 3
+# gets the scenario's scripted add_tasks call, whose title is lower-case as a model may write it.
+# The store must hold the task as <title>, with its capital, and Today must show it so.
+typed_task() {
+  local id
+  invoke task sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$2" '$t')}"
+  answer task > /dev/null
+  if ! until_n 15 task_titled "$3"; then
+    not_ok "$1" "no task titled '$3' in the store; newest: $(sqlite3 "file:${data_dir:-$work/data}/hyperme.sqlite3?mode=ro" 'SELECT title FROM task ORDER BY id DESC LIMIT 3' 2> /dev/null | tr '\n' '|')"
+    clear_pill
+    return
+  fi
+  id=$(task_id "$3")
+  clear_pill
+  invoke open sheet_review "{\"place\":{\"kind\":\"today\",\"task\":$id}}"
+  answer open > /dev/null
+  if until_n 10 home_is_open && until_n 15 home_shows_exactly "$3"; then
+    shot home "$1"
+    ok "$1"
+  else
+    not_ok "$1" "task $id; Today: $(js home 'return document.body.innerText.slice(0, 300)')"
+  fi
+  gone_home
+}
+a_typed_task_starts_with_a_capital() {
+  typed_task a_typed_task_starts_with_a_capital "Hyper, add a task: call the bank" "Call the bank"
+}
+a_spanish_typed_task_starts_with_a_capital() {
+  typed_task a_spanish_typed_task_starts_with_a_capital "Hyper, añade una tarea: llamar al banco" "Llamar al banco"
 }
 
 # M-14: a setting saved shows "Restart HyperMe"; its button quits a test copy, which does not
@@ -883,6 +949,7 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
+    a_near_form_of_the_name_routes) echo name ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac

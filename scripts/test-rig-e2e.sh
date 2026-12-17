@@ -136,6 +136,33 @@ else
   fail "M-9's store check reads the question and the title without the name (no sqlite3)"
 fi
 
+# #1027: the typed task test passes only when the store holds the title with its capital and
+# Today shows it so; a store with only the lower-case title, or a page without it, fails.
+if command -v sqlite3 > /dev/null; then
+  typed_with() { # <case> <title in the store> <page shows it: true|false> -> the test's line
+    (
+      setup "typed-$1" > /dev/null
+      sqlite3 "$work/data/hyperme.sqlite3" \
+        "CREATE TABLE task (id INTEGER PRIMARY KEY, title TEXT); INSERT INTO task VALUES (7, '$2');"
+      shown=$3
+      answer() { echo '{"ok":null}'; }
+      home_is_open() { true; }
+      js() { echo "$shown"; }
+      gone_home() { :; }
+      a_typed_task_starts_with_a_capital > /dev/null 2>&1
+      grep -E '^(not )?ok a_typed_task_starts_with_a_capital$' "$tap" | cut -c1-2
+    )
+  }
+  verdicts="$(typed_with 1 "Call the bank" true) $(typed_with 2 "call the bank" true) $(typed_with 3 "Call the bank" false)"
+  if [ "$verdicts" = "ok no no" ]; then
+    pass "the typed task test needs the capital title in the store and on Today"
+  else
+    fail "the typed task test needs the capital title in the store and on Today (capital and shown, lower-case, not shown: $verdicts, not \"ok no no\")"
+  fi
+else
+  fail "the typed task test needs the capital title in the store and on Today (no sqlite3)"
+fi
+
 # tally_of <lines>: the failures tally adds to a report holding those lines.
 tally_of() {
   (

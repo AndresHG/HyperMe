@@ -20,6 +20,7 @@ mod pipeline;
 mod quality;
 mod replay;
 mod report;
+mod speechscore;
 mod stats;
 mod stt;
 #[cfg(test)]
@@ -40,6 +41,7 @@ use crate::fake::{FakeCleanup, FakeSpeech};
 use crate::lang::Lang;
 use crate::report::RunInfo;
 use crate::stt::SpeechProvider;
+use crate::stt::assemblyai::{self, AssemblyAiSpeech};
 use crate::stt::deepgram::{self, DeepgramSpeech};
 use crate::stt::gemini::{self, GeminiSpeech};
 use crate::stt::openai::{self, OpenAiSpeech};
@@ -57,6 +59,8 @@ enum SttProvider {
     Soniox,
     /// Streaming only (pipeline B); Gemini Live API, 16 kHz
     Gemini,
+    /// Streaming only (pipeline B); EU host by default
+    Assemblyai,
     /// Offline: canned text and simulated timings. Needs no key and no samples.
     Fake,
 }
@@ -70,6 +74,7 @@ impl SttProvider {
             SttProvider::Deepgram => deepgram::DEFAULT_MODEL,
             SttProvider::Soniox => soniox::DEFAULT_MODEL,
             SttProvider::Gemini => gemini::DEFAULT_MODEL,
+            SttProvider::Assemblyai => assemblyai::DEFAULT_MODEL,
         }
     }
 
@@ -83,6 +88,7 @@ impl SttProvider {
             SttProvider::Deepgram => deepgram::DEFAULT_URL,
             SttProvider::Soniox => soniox::DEFAULT_URL,
             SttProvider::Gemini => gemini::DEFAULT_URL,
+            SttProvider::Assemblyai => assemblyai::DEFAULT_URL,
         }
     }
 }
@@ -257,6 +263,59 @@ struct Args {
     #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
     mail_model: Vec<String>,
 
+    /// Folder of samples (WAV, gold.json, transcripts) instead of samples/ here. It must be
+    /// outside the repository or git-ignored: it holds speech
+    #[arg(long, value_name = "DIR")]
+    samples_dir: Option<PathBuf>,
+
+    /// Speech only: no cleanup call; the raw transcript is the result. The results file goes
+    /// to the samples folder, not docs/results/
+    #[arg(long)]
+    no_cleanup: bool,
+
+    /// Which pipelines to run: a (upload), b (stream) or both
+    #[arg(long, default_value = "both", value_parser = ["a", "b", "both"])]
+    pipelines: String,
+
+    /// Soniox: restrict recognition to --languages (language_hints_strict)
+    #[arg(long)]
+    soniox_strict: bool,
+
+    /// AssemblyAI: wait for each session's Termination before the next clip (for checking the
+    /// account's limit on sessions in a row; its times include the wait)
+    #[arg(long)]
+    assemblyai_wait_close: bool,
+
+    /// Also write one JSON line per sample (raw text, languages, times) to this file, for
+    /// --score-speech. It holds transcripts: keep it out of the repository
+    #[arg(long, value_name = "PATH")]
+    speech_json: Option<PathBuf>,
+
+    /// Score speech runs: each FILE is a --speech-json output, scored against the samples
+    /// folder's gold.json and names.txt. Numbers only, to stdout and --out
+    #[arg(long, value_name = "FILE")]
+    score_speech: Vec<PathBuf>,
+
+    /// Score cleanup outputs: each FILE is a `hyperme-quality run --pasted` file, scored
+    /// against the samples folder's gold.json. Numbers only, to stdout and --out
+    #[arg(long, value_name = "FILE")]
+    score_cleanup: Vec<PathBuf>,
+
+    /// Score command routing: each FILE is a --speech-json output; every clip whose gold text
+    /// the app routes as a command is put through the app's dictionary, router and stage 1, as
+    /// the gold text is. Free: no model is called. Numbers only, to stdout and --out
+    #[arg(long, value_name = "FILE")]
+    score_routing: Vec<PathBuf>,
+
+    /// With --score-speech or --score-cleanup: also write one JSON line of counts per clip and
+    /// run (numbers only), for paired statistics
+    #[arg(long, value_name = "PATH")]
+    per_clip: Option<PathBuf>,
+
+    /// Where --score-speech, --score-cleanup or --score-routing writes its table
+    #[arg(long, value_name = "PATH")]
+    out: Option<PathBuf>,
+
     /// Sample names to run, for example es-01 en-01; default: every WAV in samples/
     samples: Vec<String>,
 }
@@ -270,13 +329,41 @@ fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Set once from `--samples-dir` before anything reads samples.
+static SAMPLES_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 fn samples_dir() -> PathBuf {
-    crate_dir().join("samples")
+    SAMPLES_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| crate_dir().join("samples"))
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(dir) = &args.samples_dir {
+        SAMPLES_DIR.set(dir.clone()).expect("set once");
+    }
+    if !args.score_cleanup.is_empty() {
+        return speechscore::run_cleanup(
+            &args.score_cleanup,
+            &samples_dir(),
+            args.out.as_deref(),
+            args.per_clip.as_deref(),
+        );
+    }
+    if !args.score_routing.is_empty() {
+        return speechscore::run_routing(&args.score_routing, &samples_dir(), args.out.as_deref());
+    }
+    if !args.score_speech.is_empty() {
+        return speechscore::run(
+            &args.score_speech,
+            &samples_dir(),
+            args.out.as_deref(),
+            args.per_clip.as_deref(),
+        );
+    }
     if let Some(name) = &args.record {
         return mic::record(name, &samples_dir()).await;
     }
@@ -323,7 +410,6 @@ async fn main() -> Result<()> {
     }
     // One client for the upload and the cleanup, so both use the same warm connection.
     let http = http_client()?;
-    let llm = replacing(&args, chat_cleanup(&args, http.clone())?)?;
     let languages = match args.languages.as_str() {
         "off" => Vec::new(),
         list => list.split(',').map(|code| code.trim().to_owned()).collect(),
@@ -334,7 +420,7 @@ async fn main() -> Result<()> {
     match args.stt_provider {
         SttProvider::Openai => {
             let stt = OpenAiSpeech {
-                http,
+                http: http.clone(),
                 key: http::key_from_env(openai::KEY_ENV)?,
                 file_url: openai::FILE_URL.to_owned(),
                 realtime_url: url,
@@ -344,7 +430,7 @@ async fn main() -> Result<()> {
                 delay: args.stt_delay.clone(),
                 trace,
             };
-            run(&args, clips, &stt, &llm).await
+            run_speech(&args, clips, &stt, &http).await
         }
         SttProvider::Speechmatics => {
             let max_delay = args
@@ -369,7 +455,7 @@ async fn main() -> Result<()> {
                 vocab,
                 trace,
             };
-            run(&args, clips, &stt, &llm).await
+            run_speech(&args, clips, &stt, &http).await
         }
         SttProvider::Deepgram => {
             if args.stt_delay.is_some() {
@@ -381,9 +467,10 @@ async fn main() -> Result<()> {
                 model: live_model,
                 languages,
                 wait_for_close: !args.deepgram_finalize_only,
+                terms: vocab_terms(&args)?.into_iter().map(|t| t.written).collect(),
                 trace,
             };
-            run(&args, clips, &stt, &llm).await
+            run_speech(&args, clips, &stt, &http).await
         }
         SttProvider::Soniox => {
             if args.stt_delay.is_some() {
@@ -395,9 +482,24 @@ async fn main() -> Result<()> {
                 model: live_model,
                 languages,
                 terms: vocab_terms(&args)?.into_iter().map(|t| t.written).collect(),
+                strict: args.soniox_strict,
                 trace,
             };
-            run(&args, clips, &stt, &llm).await
+            run_speech(&args, clips, &stt, &http).await
+        }
+        SttProvider::Assemblyai => {
+            if args.stt_delay.is_some() {
+                bail!("--stt-delay has no meaning for AssemblyAI");
+            }
+            let stt = AssemblyAiSpeech {
+                key: http::key_from_env(assemblyai::KEY_ENV)?,
+                url,
+                model: live_model,
+                terms: vocab_terms(&args)?.into_iter().map(|t| t.written).collect(),
+                trace,
+                wait_close: args.assemblyai_wait_close,
+            };
+            run_speech(&args, clips, &stt, &http).await
         }
         SttProvider::Gemini => {
             if args.stt_delay.is_some() {
@@ -410,7 +512,7 @@ async fn main() -> Result<()> {
                 terms: vocab_terms(&args)?.into_iter().map(|t| t.written).collect(),
                 trace,
             };
-            run(&args, clips, &stt, &llm).await
+            run_speech(&args, clips, &stt, &http).await
         }
         SttProvider::Fake => unreachable!("handled above"),
     }
@@ -742,6 +844,20 @@ async fn timed(work: impl Future<Output = Result<()>>) -> Result<u128> {
     Ok(start.elapsed().as_millis())
 }
 
+/// The speech run with the cleanup the arguments ask for: none with `--no-cleanup`.
+async fn run_speech<S: SpeechProvider>(
+    args: &Args,
+    clips: Vec<Clip>,
+    stt: &S,
+    http: &reqwest::Client,
+) -> Result<()> {
+    if args.no_cleanup {
+        return run(args, clips, stt, &cleanup::PassThrough).await;
+    }
+    let llm = replacing(args, chat_cleanup(args, http.clone())?)?;
+    run(args, clips, stt, &llm).await
+}
+
 async fn run<S: SpeechProvider, C: CleanupProvider>(
     args: &Args,
     clips: Vec<Clip>,
@@ -770,7 +886,19 @@ async fn run<S: SpeechProvider, C: CleanupProvider>(
         args.runs
     );
 
-    let results = pipeline::run_all(stt, llm, &clips, args.runs, deadline).await;
+    let pipelines = match args.pipelines.as_str() {
+        "a" => vec![pipeline::Pipeline::A],
+        "b" => vec![pipeline::Pipeline::B],
+        _ => vec![pipeline::Pipeline::A, pipeline::Pipeline::B],
+    };
+    let results = pipeline::run_all(stt, llm, &clips, args.runs, deadline, &pipelines).await;
+    if let Some(path) = &args.speech_json {
+        speechscore::write_lines(path, &results)?;
+        println!(
+            "Speech lines written to {} (not in the repository)",
+            path.display()
+        );
+    }
     let rows = stats::aggregate(&results);
     println!("\n{}", report::console_texts(&results));
     println!("{}", report::console_table(&rows));
@@ -849,6 +977,13 @@ async fn run<S: SpeechProvider, C: CleanupProvider>(
         std::fs::create_dir_all(crate_dir().join("target"))?;
         std::fs::write(&path, markdown).with_context(|| format!("writing {}", path.display()))?;
         path
+    } else if args.no_cleanup {
+        // A speech-only run's file is not a speed test; its numbers come from --score-speech.
+        report::write_new(
+            &samples_dir(),
+            &format!("speech-run-{}", info.date),
+            &markdown,
+        )?
     } else {
         let dir = crate_dir().join("../../docs/results");
         report::write_new(&dir, &format!("speed-test-{}", info.date), &markdown)?
