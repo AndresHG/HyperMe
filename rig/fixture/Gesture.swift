@@ -130,9 +130,22 @@ case "minimise":
     print("\(Int(at.x)) \(Int(at.y))")
 case "title":
     guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
-    // The middle of the window's title strip, level with its buttons: no control there.
+    // The middle of the part of the window's title strip that is on screen, level with its
+    // buttons: no control there. Accessibility says whose element is at that point before the
+    // click, so a point off screen or under another window fails with what is there (#1028).
     let found = windowWithButton(of: pid)
-    let at = CGPoint(x: found.window.midX, y: found.button.midY)
+    let shown = found.window.intersection(CGDisplayBounds(CGMainDisplayID()))
+    guard !shown.isNull, shown.width > 0 else {
+        fail("the window \(found.window) is off the display \(CGDisplayBounds(CGMainDisplayID()))")
+    }
+    let at = CGPoint(x: max(shown.midX, found.button.maxX + 40), y: found.button.midY)
+    var hit: AXUIElement?
+    var owner: pid_t = 0
+    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(at.x), Float(at.y), &hit) != .success
+        || hit.map({ AXUIElementGetPid($0, &owner) }) != .success || owner != pid {
+        let role: String = hit.flatMap { attribute($0, kAXRoleAttribute) } ?? "nothing"
+        fail("at \(Int(at.x)) \(Int(at.y)) is \(role) of pid \(owner), not \(pid); window \(found.window), display \(CGDisplayBounds(CGMainDisplayID()))")
+    }
     leftClick(at)
     print("\(Int(at.x)) \(Int(at.y))")
 case "dock":
