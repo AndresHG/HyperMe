@@ -45,6 +45,11 @@ port=$((20000 + RANDOM % 20000))
 base="http://127.0.0.1:$port"
 cleaned="Remind me to water the plants on Friday."
 question="Hyper, what is a leap year?"
+# Issue 1021, AC-5: a dictation whose transcript opens with a near form of the name no list
+# holds, then a command (not a question, which takes another path), in a start of its own
+# (`name`).
+near_name="Kyper, add buy oat milk to my list"
+near_name_cleaned="Kyper, add buy oat milk to my list."
 # The words of a Draft in slice 4's own starts (the cleanup stand-in's answer).
 reply="Thanks, Thursday at one works."
 tap="$work/e2e.tap"
@@ -71,7 +76,8 @@ finish() {
 
 # scenario <start>: writes that start's scenario and prints its path. `main`: the scripted press
 # (20 s after the start, before any window is opened, so nothing of the app's own is in front when
-# its words are pasted) and one Google account. Spec 975 slice 4's own starts, each with its own
+# its words are pasted) and one Google account. `name` (issue 1021, AC-5): the same press, with a
+# transcript that opens with a near form of the name no list holds. Spec 975 slice 4's own starts, each with its own
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
 # every sign-in granted mail and calendar but not compose (#990). Their cleanup words are a reply,
@@ -85,6 +91,10 @@ scenario() {
   fi
   # Issue #1036: the cleanup model at its limit; `limit` with a fallback, `limitraw` without.
   case "$1" in limit | limitraw) said="please send the numbers to the team" ;; esac
+  if [ "$1" = name ]; then
+    said="$near_name"
+    text="$near_name_cleaned"
+  fi
   mkdir -p "$dir"
   {
     echo "data_dir = \"$dir/data\""
@@ -98,7 +108,7 @@ scenario() {
       limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
       limitraw) echo "limited = true" ;;
     esac
-    if [ "$1" = main ] || [ "$1" = limitraw ]; then
+    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
     if [ "$1" = limit ]; then
