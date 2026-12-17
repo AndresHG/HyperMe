@@ -16,6 +16,8 @@
 //! delay_ms = 120
 //! [cleanup]
 //! text = "Add a task to call the bank."
+//! limited = false                 # issue #1036: model `rig` answers 429, retry-after 60
+//! fallback = "Cleaned elsewhere." # issue #1036: a cleanup fallback, model `rig-spare`
 //! [[keys]]                        # presses sent where the hotkey listener sends them
 //! at_ms = 2000
 //! hold_ms = 1600
@@ -64,6 +66,21 @@ pub struct Scenario {
     /// Spec 975: the stand-in Google connector and its accounts (`rig/google.rs`).
     #[serde(default)]
     pub google: Option<google::Google>,
+    /// #1027: tool calls the cleanup stand-in answers to a request that offers tools, so a typed
+    /// or spoken command reaches its action through the app's own router and provider client.
+    #[serde(default)]
+    pub commands: Vec<ScriptedCall>,
+}
+
+/// One tool call the stand-in answers (#1027): to a request that offers `tool` and whose last
+/// user message holds `when`, a call of `tool` with `arguments` (a JSON object, as a model
+/// writes it). A request no scripted call fits gets the cleanup words, as before.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptedCall {
+    pub when: String,
+    pub tool: String,
+    pub arguments: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -95,7 +112,18 @@ pub struct Speech {
 #[serde(deny_unknown_fields)]
 pub struct Cleanup {
     pub text: String,
+    /// Issue #1036: the cleanup model (`rig`, which the classifier shares) answers as Groq does
+    /// at its limit, `429` with `retry-after: 60`; the task models answer as before.
+    #[serde(default)]
+    pub limited: bool,
+    /// Issue #1036: the config sets a cleanup fallback, [`SPARE`] on the same stand-in, which
+    /// answers with these words.
+    #[serde(default)]
+    pub fallback: Option<String>,
 }
+
+/// The cleanup fallback's model on the cleanup stand-in (issue #1036).
+pub const SPARE: &str = "rig-spare";
 
 /// One press of the dictation key: down `at_ms` after the dictation is wired, up `hold_ms` later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -310,6 +338,14 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     }
     if !config.exists() {
         let mut text = config_text(port_of(&speech)?, port_of(&cleanup)?)?;
+        if scenario.cleanup.fallback.is_some() {
+            text = hyperme_core::config::set_fallback(
+                &text,
+                hyperme_core::config::Role::Cleanup,
+                Some((CLEANUP, SPARE)),
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if let Some(g) = &scenario.google {
             text = google::with_accounts(&text, g)?;
         }
@@ -343,10 +379,12 @@ fn ports_in(config: &Path) -> Option<(u16, u16)> {
             || endpoint.starts_with("http://127.0.0.1:")
             || endpoint.starts_with("ws://127.0.0.1:")
     };
-    // No fallback either: a fallback is another provider, reached when the stand-in fails.
+    // No fallback either: a fallback is another provider, reached when the stand-in fails. The
+    // one exception is the rig's own, the stand-in's spare model (issue #1036).
+    let own = |f: &hyperme_core::config::FallbackChoice| f.provider == CLEANUP && f.model == SPARE;
     let chosen = config.speech.provider == SPEECH
         && config.speech.fallback.is_none()
-        && config.cleanup.fallback.is_none()
+        && config.cleanup.fallback.as_ref().is_none_or(own)
         && loopback(&config.speech.endpoint)
         && config.cleanup.provider == CLEANUP
         && loopback(&config.cleanup.endpoint)
@@ -408,6 +446,10 @@ tools = true
 [[providers.{CLEANUP}.models]]
 id = "rig-email"
 tools = true
+
+[[providers.{CLEANUP}.models]]
+id = "{SPARE}"
+tools = true
 "#
     );
     let text = format!("{DEFAULT_CONFIG}{providers}");
@@ -453,7 +495,7 @@ mod stand_ins {
             };
             tokio::join!(
                 serve_speech(speech, scenario.speech.clone()),
-                serve_cleanup(cleanup, scenario.cleanup.text.clone())
+                serve_cleanup(cleanup, scenario.cleanup.clone())
             );
         });
     }
@@ -531,16 +573,17 @@ mod stand_ins {
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/marks` the mark's state
     /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
     /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5).
-    pub async fn serve_cleanup(listener: TcpListener, text: String) {
+    pub async fn serve_cleanup(listener: TcpListener, cleanup: super::Cleanup) {
         while let Ok((tcp, _)) = listener.accept().await {
-            let text = text.clone();
+            let cleanup = cleanup.clone();
             tokio::spawn(async move {
-                let _ = answer(tcp, &text).await;
+                let _ = answer(tcp, &cleanup).await;
             });
         }
     }
 
-    async fn answer(mut tcp: TcpStream, text: &str) -> std::io::Result<()> {
+    async fn answer(mut tcp: TcpStream, cleanup: &super::Cleanup) -> std::io::Result<()> {
+        let mut text = cleanup.text.as_str();
         let request = read_request(&mut tcp).await?;
         if request.starts_with("GET /rig/marks ") {
             let response = match super::marks(super::APP.get()) {
@@ -581,7 +624,8 @@ mod stand_ins {
             let counts = REQUESTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(counts).to_string())
         } else if request.starts_with("GET ") {
-            let models: Vec<Value> = std::iter::once("rig".to_owned())
+            let models: Vec<Value> = ["rig".to_owned(), super::SPARE.to_owned()]
+                .into_iter()
                 .chain(hyperme_core::config::Task::ALL.map(super::task_model))
                 .map(|id| json!({"id": id, "object": "model"}))
                 .collect();
@@ -589,8 +633,43 @@ mod stand_ins {
                 "application/json",
                 json!({"object": "list", "data": models}).to_string(),
             )
-        } else {
+        } else if let Some(call) = scripted(&request) {
             count(&request);
+            let (name, arguments) = (&call.tool, &call.arguments);
+            if streamed(&request) {
+                let calls = json!([{"index": 0, "id": "rig-call", "type": "function",
+                                    "function": {"name": name, "arguments": arguments}}]);
+                let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": calls}}]});
+                let end =
+                    json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
+                (
+                    "text/event-stream",
+                    format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
+                )
+            } else {
+                let calls = json!([{"id": "rig-call", "type": "function",
+                                    "function": {"name": name, "arguments": arguments}}]);
+                (
+                    "application/json",
+                    json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": calls}, "finish_reason": "tool_calls"}]})
+                        .to_string(),
+                )
+            }
+        } else {
+            let model = count(&request);
+            // Issue #1036: Groq's answer at its limit (console.groq.com/docs/rate-limits).
+            if cleanup.limited && model == "rig" {
+                let body = r#"{"error":{"message":"Rate limit reached","type":"requests","code":"rate_limit_exceeded"}}"#;
+                let response = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nretry-after: 60\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(response.as_bytes()).await?;
+                return tcp.shutdown().await;
+            }
+            if model == super::SPARE {
+                text = cleanup.fallback.as_deref().unwrap_or(text);
+            }
             if streamed(&request) {
                 let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
                 let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
@@ -614,22 +693,45 @@ mod stand_ins {
         tcp.shutdown().await
     }
 
-    /// Counts a completion request under the model its body names (R-8a).
-    fn count(request: &str) {
+    /// Counts a completion request under the model its body names (R-8a), and returns it.
+    fn count(request: &str) -> String {
         let model = body(request)
             .and_then(|b| b["model"].as_str().map(str::to_owned))
             .unwrap_or_default();
         *REQUESTS
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .entry(model)
+            .entry(model.clone())
             .or_default() += 1;
+        model
     }
 
     fn body(request: &str) -> Option<Value> {
         request
             .split_once("\r\n\r\n")
             .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+    }
+
+    /// The scenario's scripted call for a request (#1027): the first whose tool the request offers
+    /// and whose words its last user message holds.
+    fn scripted(request: &str) -> Option<&'static super::ScriptedCall> {
+        let body = body(request)?;
+        let offered: Vec<&str> = body["tools"]
+            .as_array()?
+            .iter()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        let said = body["messages"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")?["content"]
+            .as_str()?
+            .to_owned();
+        super::scenario()?
+            .commands
+            .iter()
+            .find(|c| offered.contains(&c.tool.as_str()) && said.contains(&c.when))
     }
 
     /// Whether the request's JSON body asks for a stream.
@@ -731,12 +833,15 @@ mod tests {
             },
             cleanup: Cleanup {
                 text: "Add a task to call the bank.".to_owned(),
+                limited: false,
+                fallback: None,
             },
             keys: vec![Press {
                 at_ms: 2000,
                 hold_ms: 1600,
             }],
             google: None,
+            commands: vec![],
         }
     }
 
@@ -922,10 +1027,7 @@ hold_ms = 1600
             let text = config_text(speech.local_addr().unwrap().port(), cleanup_port).unwrap();
             let scenario = scenario_in("/a".into(), "/b".into());
             tokio::spawn(stand_ins::serve_speech(speech, scenario.speech.clone()));
-            tokio::spawn(stand_ins::serve_cleanup(
-                cleanup,
-                scenario.cleanup.text.clone(),
-            ));
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
 
             let config =
                 hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
@@ -963,6 +1065,135 @@ hold_ms = 1600
                 .await
                 .unwrap();
             assert_eq!(cleaned, scenario.cleanup.text);
+        });
+    }
+
+    /// Issue #1036 (the e2e starts `limit` and `limitraw`, run here through the real clients):
+    /// a limited stand-in answers the cleanup model with 429; with the rig's fallback set, the
+    /// spare model cleans and the limited model is asked once; with none, the cleanup fails with
+    /// the limit.
+    #[test]
+    fn a_limited_stand_in_sends_cleanup_to_the_rig_fallback() {
+        use hyperme_core::traits::{CleanupProvider, ErrorKind};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for fallback in [Some("Cleaned by the fallback."), None] {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut text = config_text(41001, listener.local_addr().unwrap().port()).unwrap();
+                if fallback.is_some() {
+                    text = hyperme_core::config::set_fallback(
+                        &text,
+                        hyperme_core::config::Role::Cleanup,
+                        Some((CLEANUP, SPARE)),
+                    )
+                    .unwrap();
+                }
+                tokio::spawn(stand_ins::serve_cleanup(
+                    listener,
+                    Cleanup {
+                        text: "Never shown.".to_owned(),
+                        limited: true,
+                        fallback: fallback.map(str::to_owned),
+                    },
+                ));
+                let config =
+                    hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+                let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+                let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+                for _ in 0..2 {
+                    let mut cleaned = String::new();
+                    let result = providers
+                        .cleanup
+                        .clean("please send it", None, &mut |p| cleaned.push_str(p))
+                        .await;
+                    match fallback {
+                        Some(words) => {
+                            result.unwrap();
+                            assert_eq!(cleaned, words);
+                            assert!(providers.cleanup.main_limited());
+                        }
+                        None => assert_eq!(result.unwrap_err().kind, ErrorKind::Limited),
+                    }
+                }
+            }
+        });
+    }
+
+    /// #1027: a request that offers the scripted tool and holds its words gets the scripted
+    /// call through the app's own commands client; one whose words differ gets the cleanup words.
+    #[test]
+    fn the_cleanup_stand_in_answers_a_scripted_tool_call() {
+        use hyperme_core::commands::stages::CommandModel;
+        use hyperme_core::commands::tools::ToolRegistry;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut scenario = scenario_in("/a".into(), "/b".into());
+        scenario.commands = vec![ScriptedCall {
+            when: "call the bank".to_owned(),
+            tool: "add_tasks".to_owned(),
+            arguments: r#"{"tasks":[{"title":"call the bank"}]}"#.to_owned(),
+        }];
+        let text = scenario.cleanup.text.clone();
+        let _forced = forced::scenario(scenario);
+        runtime.block_on(async {
+            let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let config_text = config_text(41003, cleanup.local_addr().unwrap().port()).unwrap();
+            // Commands on cleanup's own model `rig`, not `rig-commands`: the stand-ins' counts are
+            // the process's, and `the_cleanup_stand_in_counts_each_kind` running alongside must
+            // see no `rig-commands` request it did not send (PR 1031's CI).
+            let config_text = hyperme_core::config::choose_task_model(
+                &config_text,
+                hyperme_core::config::Task::Commands,
+                CLEANUP,
+                "rig",
+                None,
+            )
+            .unwrap();
+            tokio::spawn(stand_ins::serve_cleanup(
+                cleanup,
+                Cleanup {
+                    text,
+                    limited: false,
+                    fallback: None,
+                },
+            ));
+            let config =
+                hyperme_core::config::Config::parse(&config_text, Path::new("config.toml"))
+                    .unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let models =
+                hyperme_providers::any::command_models(&config, &keys, &providers.cleanup)
+                    .unwrap();
+            let registry = ToolRegistry::built_in();
+            let tools = [registry.get("add_tasks").unwrap()];
+            let answer = models
+                .fields
+                .call_tool("system", "Hyper, add a task: call the bank", &tools)
+                .await
+                .unwrap();
+            let hyperme_core::commands::stages::ModelAnswer::Calls(calls) = answer else {
+                panic!("{answer:?}");
+            };
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            assert_eq!(calls[0].name, "add_tasks");
+            assert_eq!(
+                calls[0].arguments,
+                serde_json::json!({"tasks": [{"title": "call the bank"}]})
+            );
+            let other = models
+                .fields
+                .call_tool("system", "Hyper, add a task: buy milk", &tools)
+                .await;
+            assert!(
+                !matches!(&other, Ok(hyperme_core::commands::stages::ModelAnswer::Calls(c)) if !c.is_empty()),
+                "other words get no scripted call: {other:?}"
+            );
         });
     }
 
@@ -1009,6 +1240,15 @@ hold_ms = 1600
                 "{section} with a fallback was accepted"
             );
         }
+        // Issue #1036: the rig's own fallback, the stand-in's spare model, is the rig's.
+        let own = hyperme_core::config::set_fallback(
+            &rig,
+            hyperme_core::config::Role::Cleanup,
+            Some((CLEANUP, SPARE)),
+        )
+        .unwrap();
+        std::fs::write(&config, own).unwrap();
+        assert_eq!(ports_in(&config), Some((41001, 41002)));
     }
 
     /// Slice 7: a capability list in TAURI_CONFIG replaces the one built from capabilities/, so
@@ -1300,7 +1540,14 @@ hold_ms = 1600
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
-            tokio::spawn(stand_ins::serve_cleanup(listener, "words".to_owned()));
+            tokio::spawn(stand_ins::serve_cleanup(
+                listener,
+                Cleanup {
+                    text: "words".to_owned(),
+                    limited: false,
+                    fallback: None,
+                },
+            ));
             let send = |request: String| async move {
                 let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
                     .await

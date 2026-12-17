@@ -224,6 +224,62 @@ Then drop `es-01 en-01` for all samples, and repeat with `--stt-provider deepgra
   did not on 25 November 2026: the session was refused (see `--vocab` above).
   Not verified there: the exact form of Speechmatics `language_hints`.
 
+## 8b. Compare speech providers on any sample folder (theme A, thread 2)
+
+Added on 17 December 2026 for `docs/research/2026-12-17-speech-and-cleanup-providers.md`.
+Speech only, scored apart from the cleanup:
+
+```bash
+target/release/flowbench --samples-dir DIR --no-cleanup --pipelines b \
+  --stt-provider soniox --soniox-strict --vocab DIR/names.txt --speech-json runs/soniox.jsonl
+target/release/flowbench --samples-dir DIR --score-speech runs/soniox.jsonl \
+  --score-speech runs/speechmatics.jsonl --out scores.md
+```
+
+- `--samples-dir DIR` reads the WAV files, `gold.json` and `names.txt` from `DIR` instead of
+  `samples/`; an optional `sets.json` (`{"es-01": "p0"}`) splits the scores by set.
+- `--no-cleanup` skips the cleanup call: the raw transcript is the result, and the results file
+  goes into `DIR`, not `docs/results/`. `--pipelines a|b|both` runs one pipeline.
+- `--speech-json PATH` appends one JSON line per dictation (sample, raw text, reported
+  languages, times). It holds transcripts: keep it outside the repository.
+- `--score-speech FILE` (repeat per file) prints numbers only: WER and edits per 100
+  characters, names right out of those in the gold text, wrong names, a leading "Hyper" kept,
+  the language the provider reported and the language of the text, and the final-text time.
+- `--score-cleanup FILE` (repeat per file) scores `hyperme-quality run --pasted` files: edits
+  per 100 characters, full stops added or lost against the gold text, paragraph breaks kept, and
+  fillers left.
+- `--vocab FILE` now also goes to Deepgram (`keyterm`, one per term), Soniox (`context.terms`),
+  Gemini (`customVocabulary`) and AssemblyAI (`keyterms_prompt`, at most 100).
+  `--soniox-strict` sets `language_hints_strict` with the es and en hints.
+- `--stt-provider assemblyai` streams to AssemblyAI's EU host (`ASSEMBLYAI_API_KEY`,
+  `assemblyai-stt-3-7-realtime`, automatic language). The answer is the first formatted turn
+  after `ForceEndpoint`; the session runs on to `Termination` in the background.
+  `--assemblyai-wait-close` waits for `Termination` before the next clip. On the free plan the
+  sixth new session within a minute is refused ("Too many concurrent sessions"), with or
+  without waiting: the limit is 5 new sessions a minute, not concurrency.
+- Gemini's free quota stopped most clips of a full run; the same pacing worked.
+- `judge/cleanup_judge.py` scores cleanup outputs blind with Claude Opus 5.5 against the gold
+  texts (Python 3 with the `anthropic` package; `ANTHROPIC_API_KEY`). It writes per-sample
+  scores keyed by model, never a text.
+- `judge/positions.py --set DIR --pasted label=FILE` (no key, no network) aligns each pasted
+  text with the gold word by word and counts gold commas that became full stops and paragraph
+  breaks in place or elsewhere, for all clips and each set.
+- `--score-routing FILE` (repeat per file) puts each transcript through the app's dictionary,
+  router and stage 1 (no model called) and counts commands routed, pasted as dictation, and
+  routed to the same stage-1 tool as the gold text.
+- `--per-clip PATH`, with `--score-speech` or `--score-cleanup`, writes one line of counts per
+  clip and run (no text) for the paired statistics:
+  `judge/stats.py speech|cleanup|judge FILE sets.json BASELINE-RUN [--groups voice,p0,gt,...]`
+  gives paired bootstrap 95% intervals against the baseline run.
+- `judge/times.py sets.json label=speech.jsonl:cleanup.log` adds each clip's speech time to its
+  cleanup time and reports p50 and p90 per group; lines refused with HTTP 429 are left out.
+- `judge/cleanup_judge.py` also takes `--max-per-prompt N`, `--anchor LABEL` (shown in every
+  prompt, to measure drift), `--samples FILE` and `--judge openai:MODEL` for a second judge
+  (`OPENAI_API_KEY`).
+- `judge/groq_guard.sh MODEL BATCH COMMAND...` refuses `gpt-oss-20b` (the owner's app uses it),
+  reads the day's remaining Groq requests with a one-token probe, and runs the command only if
+  BATCH + 40 requests would be left.
+
 ## 9. Score voice-command models (spec 27)
 
 `--commands` runs each case in `commands.json` through the app's own command stages
@@ -415,7 +471,7 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--stt-provider` | `openai` | `openai`, `speechmatics`, `deepgram` or `fake` |
+| `--stt-provider` | `openai` | `openai`, `speechmatics`, `deepgram`, `soniox`, `gemini`, `assemblyai` or `fake` |
 | `--stt-live-model` | per provider | Speech model for streaming (B): `gpt-live-transcribe`, `melia-1`, `nova-3` |
 | `--stt-file-model` | `gpt-transcribe` | Speech model for upload (A) |
 | `--realtime-url` | per provider | WebSocket URL; EU hosts for Speechmatics and Deepgram |
@@ -438,6 +494,17 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--runs` | `1` | Times to run the whole sample set |
 | `--mic` | | Live microphone instead of samples |
 | `--record NAME` | | Record one sample to `samples/NAME.wav` |
+| `--samples-dir DIR` | `samples/` | Sample folder: WAV files, `gold.json`, `names.txt`, optional `sets.json` (section 8b) |
+| `--no-cleanup` | | Speech only: the raw transcript is the result |
+| `--pipelines` | `both` | `a`, `b` or `both` |
+| `--speech-json PATH` | none | Append one JSON line per dictation (private: holds transcripts) |
+| `--score-speech FILE` | none | Score `--speech-json` files against the gold texts; repeat per file |
+| `--score-cleanup FILE` | none | Score `hyperme-quality --pasted` files; repeat per file |
+| `--soniox-strict` | | Soniox: `language_hints_strict` with the hints |
+| `--score-routing FILE` | none | Route `--speech-json` transcripts through the app's stage 1; repeat per file |
+| `--per-clip PATH` | none | `--score-speech`, `--score-cleanup`: one line of counts per clip |
+| `--assemblyai-wait-close` | | AssemblyAI: wait for each session's `Termination` |
+| `--out PATH` | none | `--score-speech` and `--score-cleanup`: also write the tables here |
 | `[SAMPLES]...` | all | Sample names to run, such as `es-01 en-01` |
 | `--commands` | off | Score voice-command models through the app's stages (section 9) |
 | `--commands-file PATH` | `commands.json` (`--stage2`: it and `routing.json`) | Command cases for `--commands` and `--stage2` |

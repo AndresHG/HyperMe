@@ -27,6 +27,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   loses a dictation (owner, 26 November 2026).
 - Speechmatics stays the speech provider (30 November 2026,
   [research](../research/2026-11-30-speech-providers.md)); long dictations are still open.
+- AssemblyAI (streaming, with the word list) becomes a speech provider the user can select; the
+  default stays Speechmatics (owner, 17 December 2026,
+  [research](../research/2026-12-17-speech-and-cleanup-providers.md)). It needs a paid AssemblyAI
+  account, with training on customer audio switched off. A separate thread builds it.
 - Every provider on its own API, a default model for tasks with per-task overrides (owner,
   6 December 2026, [spec 560](../../specs/560-provider-layer/spec.md)). Model names live in
   config, never in code.
@@ -147,6 +151,19 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   ends a whole answer with a non-standard reason makes every dictation paste raw text, and the
   error names the reason.
 
+- A provider's rate limit or quota (issue #1036): a 429 is `ErrorKind::Limited`. The model host
+  (`ChatHost`, shared by cleanup, the classifier and the tasks on the same provider and endpoint)
+  keeps, per model, the wall-clock time its `retry-after` names (seconds, at most one hour; none,
+  zero, a date or junk sets no wait), and until then fails a request for that model at once,
+  with no request. So the cleanup fallback answers with no wasted round trip, key-down warms the
+  fallback instead of the limited main provider, and with no fallback the raw text is pasted at
+  once. A settings change builds new hosts and forgets the wait (one more 429 at most). The trace
+  records `cleanup_limited`; a limit spell (from the first limited dictation until the main
+  provider cleans one) brings one notice, "<provider> limit reached", in place of the R-28
+  "keeps failing" notice, which no longer counts limited cleanups. Chat, mail and voice edits on
+  the limited model fail at once with the limit's words, as they have no fallback of their own
+  (spec 381 R-28) or use cleanup's.
+
 ## Open questions
 
 - The Bluetooth redirect (#645, closed by PR 720) was checked live in the owner's 0.3.0
@@ -189,6 +206,17 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   [research](../research/2026-12-01-streaming-cleanup.md)).
 - Long dictations on Speechmatics, and Enhanced with the dictionary
   ([research](../research/2026-11-30-speech-providers.md)).
+- Which speech provider and cleanup model (theme A, thread 2;
+  [research](../research/2026-12-17-speech-and-cleanup-providers.md),
+  [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026; second
+  round the same evening: three full tables, 148 clips (his voice 90, 49 Spanish), paired
+  intervals, two judges).
+  - Speech: decided (see Decisions): AssemblyAI selectable, Speechmatics the default.
+  - Cleanup: keep `gpt-oss-20b` on Groq (Flash-Lite judged better on his real dictations but misses
+    deadlines and is slow; only Groq models keep the total under 800 ms). Groq 120b and Qwen on his
+    38 real dictations wait for the quota reset. Groq plan: stay free while 20b only cleans (busiest
+    day 86 against about 90). The catalogue's Groq price is out of date
+    ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
 - The dictionary as words the speech service is given in advance: Speechmatics' real-time
   `melia-1` refuses `additional_vocab` ("Realtime rejects additional_vocab", its custom
   dictionary page, read 17 December 2026; refused the same way on 25 November). Only its

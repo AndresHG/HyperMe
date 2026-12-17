@@ -81,13 +81,17 @@ finish() {
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
 # every sign-in granted mail and calendar but not compose (#990). Their cleanup words are a reply,
-# which a Draft's preview shows.
+# which a Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
+# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Every start scripts the two
+# add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
   fi
+  # Issue #1036: the cleanup model at its limit; `limit` with a fallback, `limitraw` without.
+  case "$1" in limit | limitraw) said="please send the numbers to the team" ;; esac
   if [ "$1" = name ]; then
     said="$near_name"
     text="$near_name_cleaned"
@@ -101,9 +105,21 @@ scenario() {
     echo "delay_ms = 120"
     echo "[cleanup]"
     echo "text = \"$text\""
-    if [ "$1" = main ] || [ "$1" = name ]; then
+    case "$1" in
+      limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
+      limitraw) echo "limited = true" ;;
+    esac
+    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
+    if [ "$1" = limit ]; then
+      printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n[[keys]]\nat_ms = 30000\nhold_ms = 1600\n'
+    fi
+    # #1027: the commands stand-in's add_tasks calls for the typed tasks, titles lower-case.
+    printf "[[commands]]\nwhen = \"call the bank\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"call the bank"}]}'
+    printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"llamar al banco"}]}'
     echo "[google]"
     echo "seed = \"$root/rig/google/two-threads.toml\""
     if [ "$1" = two ]; then
