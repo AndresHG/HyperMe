@@ -232,6 +232,9 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do case "$1" in -n) name=$2 ;; -D) dir=$2 ;; esac; shift; done
     [ -d "$GATE_FIX/artifact-$id-$name" ] || { echo "no artifact $name in run $id" >&2; exit 1; }
     mkdir -p "$dir" && cp -R "$GATE_FIX/artifact-$id-$name/." "$dir/" ;;
+  # R-3 reads a failed nightly's jobs (#1017): `api repos/{owner}/{repo}/actions/runs/<id>/jobs?...`.
+  "api repos/"*"/jobs?"*) id=${2%/jobs\?*}; id=${id##*/}
+    cat "$GATE_FIX/jobs-$id.json" 2>/dev/null || { echo "HTTP 404: no jobs of run $id" >&2; exit 1; } ;;
   # candidate-record.sh check reads a run: its fields as the --jq of read_run prints them.
   "api repos/"*) id=${2##*/}; cat "$GATE_FIX/run-$id.tsv" 2>/dev/null || { echo "HTTP 404: no run $id" >&2; exit 1; } ;;
   *) echo "gh stand-in: $*" >&2; exit 9 ;;
@@ -641,6 +644,65 @@ fresh
 : > "$R/scripts/nightly-jobs.txt"
 run_gate
 only_red "AC-1 R-3 is red when no nightly job is listed" R-3
+
+# #1017: a night GitHub gave no hosted runner (every job that did not pass a Mac job cancelled with
+# no runner and no step) is named and skipped; the nightly is judged by the night before, whose age
+# still counts. A real failure, or jobs that cannot be read, are judged as before.
+nights() { # <hours> <conclusion> [<hours> <conclusion>]... -> runs, ids 1, 2, ... newest first
+  python3 -c 'import datetime,sys,json
+a=sys.argv[1:]; t0=datetime.datetime(2026,12,11,12,tzinfo=datetime.timezone.utc); out=[]
+for i in range(0,len(a),2):
+    t=t0-datetime.timedelta(hours=float(a[i]))
+    out.append({"databaseId":i//2+1,"status":"completed","conclusion":a[i+1],"event":"schedule","createdAt":t.strftime("%Y-%m-%dT%H:%M:%SZ"),"url":"https://example.invalid/run/%d"%(i//2+1)})
+print(json.dumps(out))' "$@"
+}
+unrun_jobs() { # -> the jobs of a run GitHub gave no runner, as on 16 December 2026
+  echo '{"total_count":1,"jobs":[{"name":"Start the dev app (macos-26)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]}]}'
+}
+fresh
+nights 5 failure 29 success > "$FIX/runs-app-start.yml.json"
+unrun_jobs > "$FIX/jobs-1.json"
+run_gate --detail nightly
+expect "#1017 AC-1 R-3 judges a night with no hosted runner by the night before" R-3 green
+has "#1017 AC-4 the nightly detail names the night with no hosted runner and its run" "no hosted runner took https://example.invalid/run/1"
+
+fresh
+nights 5 failure 41 success > "$FIX/runs-app-start.yml.json"
+unrun_jobs > "$FIX/jobs-1.json"
+run_gate
+if grep -q '^R-3 late ' "$OUT" && [ "$code" = 0 ]; then ok "#1017 AC-2 R-3 is late when the night that ran is 41 hours old"
+else not_ok "#1017 AC-2 R-3 is late when the night that ran is 41 hours old"; sed 's/^/#   /' "$OUT"; fi
+
+fresh
+nights 5 failure 29 failure 61 success > "$FIX/runs-app-start.yml.json"
+unrun_jobs > "$FIX/jobs-1.json"
+unrun_jobs > "$FIX/jobs-2.json"
+run_gate
+only_red "#1017 AC-2 R-3 is red when no runner was given for more than 60 hours" R-3
+
+fresh
+nights 5 failure > "$FIX/runs-app-start.yml.json"
+unrun_jobs > "$FIX/jobs-1.json"
+run_gate
+only_red "#1017 AC-2 R-3 is red when no recent night got a runner" R-3
+
+fresh
+nights 5 failure 29 success > "$FIX/runs-app-start.yml.json"
+echo '{"jobs":[{"name":"Start the dev app (macos-26)","conclusion":"failure","runner_name":"GitHub Actions 1","steps":[{"name":"Build"}],"labels":["macos-26"]}]}' > "$FIX/jobs-1.json"
+run_gate
+only_red "#1017 AC-3 R-3 stays red for a night whose job ran and failed" R-3
+
+fresh
+nights 5 failure 29 success > "$FIX/runs-app-start.yml.json"
+echo '{"jobs":[{"name":"Start the dev app (macos-26)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]},{"name":"Other","conclusion":"failure","runner_name":"r","steps":[{"name":"x"}],"labels":["ubuntu-latest"]}]}' > "$FIX/jobs-1.json"
+run_gate
+only_red "#1017 AC-3 R-3 stays red when a real failure sits beside the job with no runner" R-3
+
+fresh
+nights 5 failure 29 success > "$FIX/runs-app-start.yml.json"
+rm -f "$FIX/jobs-1.json"
+run_gate
+only_red "#1017 AC-3 R-3 stays red when the failed night's jobs cannot be read" R-3
 
 # ------------------------------------------------------------------ AC-1, R-4: providers
 

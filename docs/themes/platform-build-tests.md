@@ -198,6 +198,13 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   which also holds the job rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a
   workflow on push to master, or on a schedule (a nightly runs on master too), is left out of
   either list or followed by no report, or a `scripts/test-*.sh` is run by no workflow.
+  A Mac job "no runner took" is GitHub's arm64 capacity, not the repository (#1017): such jobs
+  carry GitHub's annotation "The job was not acquired by Runner of type hosted even after
+  multiple attempts" and are cancelled at exactly 15 minutes of queue time, whatever the job's
+  `timeout-minutes`; `macos-latest` is the same `macos-26` arm64 pool, so no label change helps.
+  From 10 to 16 December 2026 nine such jobs (App start, Live rig, Look) were cancelled. R-3
+  names such a night ("no hosted runner") and judges the night before, whose age still counts:
+  late past 36 hours since a night that ran, red past 60; a real failure is red as before.
   `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists (its `$tests`, so a test added
   there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
@@ -875,7 +882,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
   `scripts/candidate-record.sh fetch`, and the idle line from a hand-started `idle-check.yml`
   run (its artifact is kept 14 days: a gate run after that reads R-5 red until the check runs
   again); the connector checks (T-3 PR 2) are not in `scripts/nightly-jobs.txt` yet;
-  `app-start.yml` opens no tracking issue, so a red night of it is red in R-3 until it does. The
+  `app-start.yml` opens no tracking issue, so a red night of it (one that got a runner, #1017)
+  is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
 - `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e`) are not read by `rig-ledger.sh --from-ci`,
