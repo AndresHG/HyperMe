@@ -273,7 +273,11 @@ hyper() {
 }
 
 # Slice 3's quick sheet, by the owner (see the header).
+# The copy's memory with its helpers; n/a when no WebKit helper was found, since the copy alone is
+# not the measure (spec 1049, slice 0: the first runner pass counted the copy alone, 19 MB).
+sheet_memory() { if [ "$(pids | wc -l)" -gt 1 ]; then memory "$1"; else echo n/a; fi; }
 sheet() {
+  webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/sheet.marks" \
     HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 HYPERME_GATE_391_SHEET=1 \
     "$app" >/dev/null 2>&1 &
@@ -285,17 +289,17 @@ sheet() {
   # each over 30 s, with the person's steps in between.
   echo "sheet: pid $app_pid. Hyper, the test bubble, is in the middle of the screen. Touch nothing for 55 s." >&2
   sleep 25
-  sheet_mem_idle=$(memory sheet-idle); c0=$(cpu); sleep 30; sheet_cpu_idle=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  sheet_mem_idle=$(sheet_memory sheet-idle); c0=$(cpu); sleep 30; sheet_cpu_idle=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
   notify "Your turn: open and close the panel"
   # A test copy holds no Esc without HYPERME_DEV_KEYS (#845): a click outside closes the panel.
   echo "sheet: now click Hyper 20 times, closing the panel each time with a click on an empty part of the desktop; then click Hyper once more, leave the panel open, and press Return here." >&2
   read -r _ || true
-  sheet_mem_open=$(memory sheet-open); c0=$(cpu); sleep 30; sheet_cpu_open=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  sheet_mem_open=$(sheet_memory sheet-open); c0=$(cpu); sleep 30; sheet_cpu_open=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
   notify "Close the panel"
   echo "sheet: close the panel with a click on an empty part of the desktop, then press Return here and touch nothing for 60 s." >&2
   read -r _ || true
   sleep 30
-  sheet_mem_after=$(memory sheet-after); c0=$(cpu); sleep 30; sheet_cpu_after=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  sheet_mem_after=$(sheet_memory sheet-after); c0=$(cpu); sleep 30; sheet_cpu_after=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
   kill "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
   echo "All done, thank you. The test copy is gone." >&2
