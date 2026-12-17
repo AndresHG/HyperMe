@@ -462,12 +462,9 @@ come_back() {
   case $1 in
     dock) "$gesture" dock "$pid" > "$work/come-back.txt" 2>&1 ;;
     switch) "$gesture" switch > "$work/come-back.txt" 2>&1 ;;
-    click)
-      # The middle of Home's title strip: no control there, so the click only brings it forward.
-      at=$(js home 'return [Math.round(screenX + outerWidth / 2), screenY + 14].join(" ")' | tr -d '"')
-      # shellcheck disable=SC2086 # two numbers
-      "$gesture" click $at > "$work/come-back.txt" 2>&1
-      ;;
+    # The middle of Home's title strip, found through accessibility: no control there, so the
+    # click only brings it forward (the page's screenX and screenY are not the window's).
+    click) at=$("$gesture" title "$pid" 2> "$work/come-back.txt") ;;
   esac || { echo "$1${at:+ at $at}: $(head -1 "$work/come-back.txt")"; return 1; }
   sleep 3
   fx "state $tag"

@@ -10,6 +10,7 @@
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
 //                              that has one (Home: the bubble and the pill have none)
+//   gesture title <pid>        one left click in the middle of the title strip of that window
 //   gesture switch             one ⌘Tab, as a hand presses it: back to the app used before
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
@@ -26,7 +27,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session | dock PID | minimise PID | switch\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session | dock PID | minimise PID | title PID | switch\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -97,18 +98,25 @@ func dockTile(of pid: pid_t) -> CGPoint {
     fail("no Dock tile named '\(name)'; tiles: \(titles.joined(separator: ", "))")
 }
 
-// The centre of the minimise button of the app's window that has one.
-func minimiseButton(of pid: pid_t) -> CGPoint {
+// The frame of an accessibility element, in global top-left points.
+func frame(_ element: AXUIElement) -> CGRect? {
+    guard let p: AXValue = attribute(element, kAXPositionAttribute),
+          let s: AXValue = attribute(element, kAXSizeAttribute) else { return nil }
+    var origin = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(p, .cgPoint, &origin)
+    AXValueGetValue(s, .cgSize, &size)
+    return CGRect(origin: origin, size: size)
+}
+
+// The app's first window that has a minimise button (Home: the bubble and the pill have none),
+// with that button's frame.
+func windowWithButton(of pid: pid_t) -> (window: CGRect, button: CGRect) {
     guard AXIsProcessTrusted() else { fail("no accessibility: the app's windows cannot be read") }
     let windows: [AXUIElement] = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) ?? []
     for window in windows {
         guard let button: AXUIElement = attribute(window, kAXMinimizeButtonAttribute),
-              let p: AXValue = attribute(button, kAXPositionAttribute),
-              let s: AXValue = attribute(button, kAXSizeAttribute) else { continue }
-        var origin = CGPoint.zero, size = CGSize.zero
-        AXValueGetValue(p, .cgPoint, &origin)
-        AXValueGetValue(s, .cgSize, &size)
-        return CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+              let b = frame(button), let w = frame(window) else { continue }
+        return (w, b)
     }
     fail("none of the app's \(windows.count) windows has a minimise button")
 }
@@ -116,7 +124,15 @@ func minimiseButton(of pid: pid_t) -> CGPoint {
 switch args.first {
 case "minimise":
     guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
-    let at = minimiseButton(of: pid)
+    let b = windowWithButton(of: pid).button
+    let at = CGPoint(x: b.midX, y: b.midY)
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "title":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    // The middle of the window's title strip, level with its buttons: no control there.
+    let found = windowWithButton(of: pid)
+    let at = CGPoint(x: found.window.midX, y: found.button.midY)
     leftClick(at)
     print("\(Int(at.x)) \(Int(at.y))")
 case "dock":
