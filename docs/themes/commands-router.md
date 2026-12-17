@@ -170,6 +170,12 @@ Not here: the tools a command calls on a connector
   Draft write's stale result is dropped by `runtime::arrival` as its card is armed; each is held
   by a test (#836 item 3).
 
+- Issue #1036: stage 3 falls back on a 429 as on any error, and while the limit lasts neither
+  stage sends the limited model a request (the host's wait, see `dictation-speech.md`). A
+  classifier error that is the limit still fails the command at once (R-21). The owner wants the
+  classifier off the cleanup model, on a model of its own set in an advanced section of Settings
+  (17 December 2026, #1037): pending theme B.
+
 ## Open questions
 
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known

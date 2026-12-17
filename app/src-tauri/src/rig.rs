@@ -19,6 +19,8 @@
 //! [[cleanup.replies]]              # #971: another answer when the rules hold these words
 //! system_has = "answer in Spanish"
 //! text = "Cada cuatro años."
+//! limited = false                 # issue #1036: model `rig` answers 429, retry-after 60
+//! fallback = "Cleaned elsewhere." # issue #1036: a cleanup fallback, model `rig-spare`
 //! [[keys]]                        # presses sent where the hotkey listener sends them
 //! at_ms = 2000
 //! hold_ms = 1600
@@ -116,6 +118,14 @@ pub struct Cleanup {
     pub text: String,
     #[serde(default)]
     pub replies: Vec<Reply>,
+    /// Issue #1036: the cleanup model (`rig`, which the classifier shares) answers as Groq does
+    /// at its limit, `429` with `retry-after: 60`; the task models answer as before.
+    #[serde(default)]
+    pub limited: bool,
+    /// Issue #1036: the config sets a cleanup fallback, [`SPARE`] on the same stand-in, which
+    /// answers with these words.
+    #[serde(default)]
+    pub fallback: Option<String>,
 }
 
 /// #971: an answer the cleanup stand-in gives only when the request's system message holds
@@ -136,6 +146,9 @@ impl Cleanup {
             .map_or(&self.text, |r| &r.text)
     }
 }
+
+/// The cleanup fallback's model on the cleanup stand-in (issue #1036).
+pub const SPARE: &str = "rig-spare";
 
 /// One press of the dictation key: down `at_ms` after the dictation is wired, up `hold_ms` later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -350,6 +363,14 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     }
     if !config.exists() {
         let mut text = config_text(port_of(&speech)?, port_of(&cleanup)?)?;
+        if scenario.cleanup.fallback.is_some() {
+            text = hyperme_core::config::set_fallback(
+                &text,
+                hyperme_core::config::Role::Cleanup,
+                Some((CLEANUP, SPARE)),
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if let Some(g) = &scenario.google {
             text = google::with_accounts(&text, g)?;
         }
@@ -383,10 +404,12 @@ fn ports_in(config: &Path) -> Option<(u16, u16)> {
             || endpoint.starts_with("http://127.0.0.1:")
             || endpoint.starts_with("ws://127.0.0.1:")
     };
-    // No fallback either: a fallback is another provider, reached when the stand-in fails.
+    // No fallback either: a fallback is another provider, reached when the stand-in fails. The
+    // one exception is the rig's own, the stand-in's spare model (issue #1036).
+    let own = |f: &hyperme_core::config::FallbackChoice| f.provider == CLEANUP && f.model == SPARE;
     let chosen = config.speech.provider == SPEECH
         && config.speech.fallback.is_none()
-        && config.cleanup.fallback.is_none()
+        && config.cleanup.fallback.as_ref().is_none_or(own)
         && loopback(&config.speech.endpoint)
         && config.cleanup.provider == CLEANUP
         && loopback(&config.cleanup.endpoint)
@@ -447,6 +470,10 @@ tools = true
 
 [[providers.{CLEANUP}.models]]
 id = "rig-email"
+tools = true
+
+[[providers.{CLEANUP}.models]]
+id = "{SPARE}"
 tools = true
 "#
     );
@@ -629,7 +656,8 @@ mod stand_ins {
             let systems = SYSTEMS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(systems).to_string())
         } else if request.starts_with("GET ") {
-            let models: Vec<Value> = std::iter::once("rig".to_owned())
+            let models: Vec<Value> = ["rig".to_owned(), super::SPARE.to_owned()]
+                .into_iter()
                 .chain(hyperme_core::config::Task::ALL.map(super::task_model))
                 .map(|id| json!({"id": id, "object": "model"}))
                 .collect();
@@ -660,8 +688,21 @@ mod stand_ins {
                 )
             }
         } else {
-            let system = count(&request);
-            let text = cleanup.answer_for(&system);
+            let (model, system) = count(&request);
+            // Issue #1036: Groq's answer at its limit (console.groq.com/docs/rate-limits).
+            if cleanup.limited && model == "rig" {
+                let body = r#"{"error":{"message":"Rate limit reached","type":"requests","code":"rate_limit_exceeded"}}"#;
+                let response = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nretry-after: 60\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(response.as_bytes()).await?;
+                return tcp.shutdown().await;
+            }
+            let mut text = cleanup.answer_for(&system);
+            if model == super::SPARE {
+                text = cleanup.fallback.as_deref().unwrap_or(text);
+            }
             if streamed(&request) {
                 let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
                 let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
@@ -686,8 +727,8 @@ mod stand_ins {
     }
 
     /// Counts a completion request under the model its body names (R-8a), keeps its system
-    /// message under that model (#971) and returns it (empty when it has none).
-    fn count(request: &str) -> String {
+    /// message under that model (#971) and returns both (the system empty when it has none).
+    fn count(request: &str) -> (String, String) {
         let body = body(request);
         let model = body
             .as_ref()
@@ -708,8 +749,8 @@ mod stand_ins {
         SYSTEMS
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(model, system.clone());
-        system
+            .insert(model.clone(), system.clone());
+        (model, system)
     }
 
     fn body(request: &str) -> Option<Value> {
@@ -843,6 +884,8 @@ mod tests {
             cleanup: Cleanup {
                 text: "Add a task to call the bank.".to_owned(),
                 replies: Vec::new(),
+                limited: false,
+                fallback: None,
             },
             keys: vec![Press {
                 at_ms: 2000,
@@ -1088,6 +1131,61 @@ hold_ms = 1600
         });
     }
 
+    /// Issue #1036 (the e2e starts `limit` and `limitraw`, run here through the real clients):
+    /// a limited stand-in answers the cleanup model with 429; with the rig's fallback set, the
+    /// spare model cleans and the limited model is asked once; with none, the cleanup fails with
+    /// the limit.
+    #[test]
+    fn a_limited_stand_in_sends_cleanup_to_the_rig_fallback() {
+        use hyperme_core::traits::{CleanupProvider, ErrorKind};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for fallback in [Some("Cleaned by the fallback."), None] {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut text = config_text(41001, listener.local_addr().unwrap().port()).unwrap();
+                if fallback.is_some() {
+                    text = hyperme_core::config::set_fallback(
+                        &text,
+                        hyperme_core::config::Role::Cleanup,
+                        Some((CLEANUP, SPARE)),
+                    )
+                    .unwrap();
+                }
+                tokio::spawn(stand_ins::serve_cleanup(
+                    listener,
+                    Cleanup {
+                        text: "Never shown.".to_owned(),
+                        replies: Vec::new(),
+                        limited: true,
+                        fallback: fallback.map(str::to_owned),
+                    },
+                ));
+                let config =
+                    hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+                let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+                let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+                for _ in 0..2 {
+                    let mut cleaned = String::new();
+                    let result = providers
+                        .cleanup
+                        .clean("please send it", None, &mut |p| cleaned.push_str(p))
+                        .await;
+                    match fallback {
+                        Some(words) => {
+                            result.unwrap();
+                            assert_eq!(cleaned, words);
+                            assert!(providers.cleanup.main_limited());
+                        }
+                        None => assert_eq!(result.unwrap_err().kind, ErrorKind::Limited),
+                    }
+                }
+            }
+        });
+    }
+
     /// #1027: a request that offers the scripted tool and holds its words gets the scripted
     /// call through the app's own commands client; one whose words differ gets the cleanup words.
     #[test]
@@ -1199,6 +1297,15 @@ hold_ms = 1600
                 "{section} with a fallback was accepted"
             );
         }
+        // Issue #1036: the rig's own fallback, the stand-in's spare model, is the rig's.
+        let own = hyperme_core::config::set_fallback(
+            &rig,
+            hyperme_core::config::Role::Cleanup,
+            Some((CLEANUP, SPARE)),
+        )
+        .unwrap();
+        std::fs::write(&config, own).unwrap();
+        assert_eq!(ports_in(&config), Some((41001, 41002)));
     }
 
     /// Slice 7: a capability list in TAURI_CONFIG replaces the one built from capabilities/, so
@@ -1495,6 +1602,8 @@ hold_ms = 1600
                 Cleanup {
                     text: "words".to_owned(),
                     replies: Vec::new(),
+                    limited: false,
+                    fallback: None,
                 },
             ));
             let send = |request: String| async move {

@@ -223,6 +223,7 @@ pub(crate) fn kind_words(kind: ErrorKind) -> &'static str {
         ErrorKind::Auth => "the key was refused",
         ErrorKind::Network => "no connection",
         ErrorKind::Busy => "the provider is busy",
+        ErrorKind::Limited => "the provider's limit is reached",
         ErrorKind::Device => "a device failed",
         ErrorKind::Other => "the provider answered with an error",
     }

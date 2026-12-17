@@ -41,7 +41,7 @@ async fn send(
     body: &Value,
     model: &str,
 ) -> Result<reqwest::Response, Error> {
-    checked(host, host.post(role, path, body).await?, model).await
+    checked(host, host.post(role, path, body, model).await?, model).await
 }
 
 /// Passes a successful answer through, as [`send`] does.
@@ -55,6 +55,7 @@ async fn checked(
         return Err(host.failure(status, "", model));
     }
     if !status.is_success() {
+        host.note_limit(&response, model);
         let text = response.text().await.unwrap_or_default();
         return Err(host.failure(status, &host.redact(&text), model));
     }

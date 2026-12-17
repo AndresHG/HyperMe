@@ -198,6 +198,10 @@ pub struct FakeCleanup {
     /// Spec 151: what a voice edit answers, and after how long.
     pub edit_reply: Result<String, Error>,
     pub edit_delay: Duration,
+    /// What `warm` answers after its delay: `None` is `Ok`.
+    pub warm_error: Option<Error>,
+    /// What `main_limited` answers, as a fallback wrapper would after the call (issue #1036).
+    pub limited: bool,
 }
 
 impl FakeCleanup {
@@ -210,6 +214,8 @@ impl FakeCleanup {
             via: None,
             edit_reply: Ok("Edited.".to_owned()),
             edit_delay: Duration::ZERO,
+            warm_error: None,
+            limited: false,
         }
     }
 }
@@ -225,7 +231,7 @@ impl CleanupProvider for FakeCleanup {
             sleep(self.warm_delay).await;
         }
         self.log.push("warmed");
-        Ok(())
+        self.warm_error.clone().map_or(Ok(()), Err)
     }
 
     async fn clean(
@@ -249,6 +255,10 @@ impl CleanupProvider for FakeCleanup {
 
     fn fallback_used(&self) -> Option<hyperme_core::traits::Via> {
         self.via.clone()
+    }
+
+    fn main_limited(&self) -> bool {
+        self.limited
     }
 }
 

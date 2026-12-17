@@ -151,6 +151,8 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             ("cleanup_level", Kind::Name),
             ("cleanup_via", Kind::Name),
             ("cleanup_via_model", Kind::Name),
+            // Issue #1036: the main cleanup provider answered with its limit.
+            ("cleanup_limited", Kind::Bool),
             ("speech_via", Kind::Name),
             ("speech_via_model", Kind::Name),
             // Spec 151, R-29: a voice edit's selection, numbers and the read path only.
@@ -788,6 +790,12 @@ impl DictationTrace {
         self.root.record("cleanup_via_model", model);
     }
 
+    /// Issue #1036: the main cleanup provider answered with its rate limit or quota, whether a
+    /// fallback then cleaned the text or the raw transcript was pasted.
+    pub fn cleanup_limited(&self) {
+        self.root.record("cleanup_limited", true);
+    }
+
     /// Spec 151, R-29: a voice edit, with how its selection was read (`ax` or `copy`), its
     /// length in words and how long the read took. Never the text.
     pub fn edit(&self, read: &'static str, words: usize, read_ms: u64) {
@@ -849,6 +857,7 @@ fn new_root() -> Span {
         fallback = tracing::field::Empty,
         cleanup_via = tracing::field::Empty,
         cleanup_via_model = tracing::field::Empty,
+        cleanup_limited = tracing::field::Empty,
         speech_via = tracing::field::Empty,
         speech_via_model = tracing::field::Empty,
         edit_read = tracing::field::Empty,

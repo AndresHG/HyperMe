@@ -23,6 +23,9 @@ pub enum ErrorKind {
     /// The provider refused a new session: the account has as many open at once as its plan
     /// allows (Speechmatics `quota_exceeded`). Trying again shortly may work.
     Busy,
+    /// The provider's rate limit or quota for the model is reached (HTTP 429, issue #1036).
+    /// Its host asks nothing more of that model until the wait it named is over.
+    Limited,
     /// A local device or OS service failed: microphone, clipboard.
     Device,
     /// Anything else the provider answered.
@@ -98,6 +101,13 @@ pub trait CleanupProvider {
     /// R-27). Only one dictation runs at a time, so the engine reads it right after the call.
     fn fallback_used(&self) -> Option<Via> {
         None
+    }
+
+    /// Whether the main provider answered the last [`clean`](Self::clean) with its limit
+    /// ([`ErrorKind::Limited`], issue #1036), whoever cleaned the text in the end. Read as
+    /// [`fallback_used`](Self::fallback_used) is.
+    fn main_limited(&self) -> bool {
+        false
     }
 }
 

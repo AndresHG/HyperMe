@@ -2,10 +2,11 @@
 //! A wrapper, so the engine stays as it is: it calls one provider, and asks it afterwards
 //! whether a fallback answered (R-27).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::traits::{
-    CleanupProvider, Error, LiveSession, SpeechProvider, TextEditor, Transcript, Via,
+    CleanupProvider, Error, ErrorKind, LiveSession, SpeechProvider, TextEditor, Transcript, Via,
 };
 
 /// The main provider, and a fallback with its name if one is set and ready (R-24a: a fallback
@@ -16,6 +17,8 @@ pub struct Fallback<P> {
     fallback: Option<(P, Via)>,
     /// The fallback answered the last call.
     used: Mutex<Option<Via>>,
+    /// The main provider answered the last cleanup with its limit (issue #1036).
+    limited: AtomicBool,
 }
 
 impl<P> Fallback<P> {
@@ -24,6 +27,7 @@ impl<P> Fallback<P> {
             main,
             fallback,
             used: Mutex::new(None),
+            limited: AtomicBool::new(false),
         }
     }
 
@@ -62,9 +66,16 @@ impl<C: CleanupProvider + Sync> CleanupProvider for Fallback<C> {
         }
     }
 
-    /// Only the main provider is warmed: the fallback is called only when needed (R-30).
+    /// Only the main provider is warmed: the fallback is called only when needed (R-30). While
+    /// the main provider's limit is on (issue #1036) the fallback is what answers, so it is the
+    /// one warmed.
     async fn warm(&self) -> Result<(), Error> {
-        self.main.warm().await
+        match (self.main.warm().await, &self.fallback) {
+            (Err(error), Some((fallback, _))) if error.kind == ErrorKind::Limited => {
+                fallback.warm().await
+            }
+            (result, _) => result,
+        }
     }
 
     /// R-24: an error from the main provider before its first piece of text sends the
@@ -77,6 +88,7 @@ impl<C: CleanupProvider + Sync> CleanupProvider for Fallback<C> {
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
         self.mark(None);
+        self.limited.store(false, Ordering::Relaxed);
         let mut started = false;
         let result = {
             let mut first = |piece: &str| {
@@ -87,6 +99,10 @@ impl<C: CleanupProvider + Sync> CleanupProvider for Fallback<C> {
             };
             self.main.clean(raw, app, &mut first).await
         };
+        if let Err(error) = &result {
+            self.limited
+                .store(error.kind == ErrorKind::Limited, Ordering::Relaxed);
+        }
         match (result, &self.fallback) {
             (Err(_), Some((fallback, via))) if !started => {
                 self.mark(Some(via.clone()));
@@ -101,6 +117,10 @@ impl<C: CleanupProvider + Sync> CleanupProvider for Fallback<C> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn main_limited(&self) -> bool {
+        self.limited.load(Ordering::Relaxed)
     }
 }
 
@@ -310,7 +330,11 @@ impl FallbackStreak {
             Some(root.name("speech_via").is_some()),
             Role::Speech,
         );
-        let cleanup = if root.name("cleanup_via").is_some() {
+        // A cleanup that met the main provider's limit is told by its own notice
+        // ([`LimitSpell`], issue #1036), not as a provider that keeps failing.
+        let cleanup = if root.bool("cleanup_limited") == Some(true) {
+            None
+        } else if root.name("cleanup_via").is_some() {
             Some(true)
         } else if trace.span(crate::trace::CLEANUP).is_some() && root.bool("fallback") != Some(true)
         {
@@ -320,5 +344,50 @@ impl FallbackStreak {
         };
         count(&mut self.cleanup, cleanup, Role::Cleanup);
         notice
+    }
+}
+
+/// Issue #1036: a spell of the main cleanup provider's limit, from the first pasted dictation
+/// whose cleanup met it until a cleanup by the main provider succeeds again. One notice per
+/// spell. It lives in the app, as [`FallbackStreak`] does, and never changes a setting.
+#[derive(Debug, Default)]
+pub struct LimitSpell {
+    on: bool,
+}
+
+/// The notice a limit spell brings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitNotice {
+    /// A fallback cleaned the text.
+    Fallback,
+    /// No fallback did: the raw transcript was pasted.
+    Raw,
+}
+
+impl LimitSpell {
+    /// Feeds one finished dictation or retry. Returns the notice when a spell has just begun.
+    pub fn observe(&mut self, trace: &crate::trace::FinishedTrace) -> Option<LimitNotice> {
+        let root = trace.root();
+        if !matches!(root.name("outcome"), Some("pasted" | "copied")) {
+            return None;
+        }
+        if root.bool("cleanup_limited") == Some(true) {
+            if std::mem::replace(&mut self.on, true) {
+                return None;
+            }
+            return Some(if root.name("cleanup_via").is_some() {
+                LimitNotice::Fallback
+            } else {
+                LimitNotice::Raw
+            });
+        }
+        // The main provider cleaned this one: the spell is over.
+        if trace.span(crate::trace::CLEANUP).is_some()
+            && root.name("cleanup_via").is_none()
+            && root.bool("fallback") != Some(true)
+        {
+            self.on = false;
+        }
+        None
     }
 }

@@ -35,6 +35,9 @@ tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 # #971: Chat answers in the question's language, in a start of its own (`lang`) whose cleanup
 # stand-in answers by the language its rules name.
 tests="$tests chat_answers_in_the_language_of_the_question"
+# Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
+# one (`limitraw`), each in a start of its own.
+tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -189,6 +192,64 @@ a_dictation_reaches_history() {
     not_ok "a_dictation_reaches_history" "no done dictation with the cleaned text in the history store"
   fi
   if home_is_open; then gone_home; fi
+}
+
+# --- Issue #1036: cleanup at the provider's limit -----------------------------------------------
+#
+# The cleanup stand-in answers the cleanup model (`rig`) with 429 and `retry-after: 60`, as Groq
+# does at its limit; the fallback (`limit` only) is the stand-in's spare model. The transcript
+# and the words of both starts are scripts/rig-e2e.sh's.
+limit_said="please send the numbers to the team"
+limit_cleaned="Sent by the fallback: the numbers, to the team."
+limit_title="Rig cleanup limit reached"
+# requests_are <rig> <rig-spare>: the stand-in's counts of completion requests by model: exactly
+# <rig> to the limited model, at least <rig-spare> to the fallback.
+requests_are() {
+  rig_get /rig/requests | jq -e --argjson r "$1" --argjson s "$2" \
+    '(.rig // 0) == $r and (.["rig-spare"] // 0) >= $s' > /dev/null 2>&1
+}
+fallback_cleaned() { # how many at least
+  [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND text = '$limit_cleaned'")" -ge "$1" ] 2> /dev/null
+}
+raw_pasted() {
+  [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND lower(text) LIKE '%$limit_said%'")" -ge 1 ] 2> /dev/null
+}
+# limit_card <detail>: the limit notice is on the pill. A notice never opens over a card (issue
+# 561), and the scenario's Google seed brings the morning card at start; "Later" on it, as a user
+# would, frees the panel and the waiting notice rises.
+limit_card() {
+  if page_has pill "Good morning"; then clear_pill; fi
+  page_has pill "$limit_title" && page_has pill "$1"
+}
+
+# AC-1, AC-2: two dictations while the cleanup model is limited are both cleaned by the fallback,
+# the limited model got one request (the first 429) and the fallback two; the notice names it.
+a_limit_is_cleaned_by_the_fallback() {
+  # The notice rises after the first dictation (20 s); it is read before the second (30 s).
+  if ! until_n 90 fallback_cleaned 1; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "no done dictation with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
+  elif ! until_n 8 limit_card "rig-spare cleans your text until it resets."; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "no limit notice on the pill: $(js pill 'return document.body.innerText.slice(0, 300)')"
+  elif ! shot pill limit-with-fallback || ! until_n 30 fallback_cleaned 2; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "not two done dictations with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
+  elif ! requests_are 1 2; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "the stand-in counted: $(rig_get /rig/requests)"
+  else
+    ok "a_limit_is_cleaned_by_the_fallback"
+  fi
+}
+
+# AC-3: with no fallback the raw words are pasted, and the pill's notice says the limit is reached
+# and where to set a fallback.
+a_limit_without_fallback_says_so() {
+  if ! until_n 90 raw_pasted; then
+    not_ok "a_limit_without_fallback_says_so" "no done dictation with the raw words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
+  elif ! until_n 30 limit_card "Pasted without cleanup. Open to add a fallback."; then
+    not_ok "a_limit_without_fallback_says_so" "no limit notice on the pill: $(js pill 'return document.body.innerText.slice(0, 300)')"
+  else
+    shot pill limit-without-fallback
+    ok "a_limit_without_fallback_says_so"
+  fi
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -953,6 +1014,8 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
+    a_limit_is_cleaned_by_the_fallback) echo limit ;;
+    a_limit_without_fallback_says_so) echo limitraw ;;
     a_near_form_of_the_name_routes) echo name ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
