@@ -236,8 +236,10 @@ pub fn run(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>) -> Resu
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     let mut table = String::from(HEADER);
-    let mut by_set =
-        String::from("| Run | Set | Done | WER | Edits/100 |\n|---|---|---|---|---|\n");
+    let mut by_set = String::from(
+        "| Run | Set | Done | WER | Edits/100 | Names right | Wrong names | Hyper kept |\n\
+             |---|---|---|---|---|---|---|---|\n",
+    );
     for file in files {
         let label = file.file_stem().and_then(|s| s.to_str()).unwrap_or("run");
         let text =
@@ -281,9 +283,14 @@ pub fn run(files: &[std::path::PathBuf], dir: &Path, out: Option<&Path>) -> Resu
             let per100 = 100.0 * t.edits as f64 / t.gold_chars.max(1) as f64;
             let _ = writeln!(
                 by_set,
-                "| {label} | {set} | {}/{} | {pct:.1}% | {per100:.1} |",
+                "| {label} | {set} | {}/{} | {pct:.1}% | {per100:.1} | {}/{} | {} | {}/{} |",
                 t.samples - t.failed,
-                t.samples
+                t.samples,
+                t.names_right,
+                t.names_expected,
+                t.names_wrong,
+                t.hyper_kept,
+                t.hyper_expected
             );
         }
     }

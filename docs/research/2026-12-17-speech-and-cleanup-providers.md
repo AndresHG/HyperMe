@@ -8,56 +8,91 @@ what is his to choose, how it was measured and what the vendors say. It follows
 [the 30 November note](2026-11-30-speech-providers.md).
 
 Labels: **[M]** measured here on the owner's clips; **[V]** from a vendor page opened on
-17 December 2026 (what the vendor *says*); **[U]** a third party or unverified.
+17 December 2026 (what the vendor *says*); **[U]** a third party, an older reference, or unverified.
+
+Words used below:
+
+- **WER**: the share of words wrong against the owner's corrected text (lower is better).
+- **p50 / p90**: the median time, and the time nine dictations in ten beat.
+- **Wrong names**: a list word written where it was not said (not a misspelt name).
+- **Own voice**: the 79 clips in the owner's voice (p0 and his corrected History dictations,
+  gt). The other 28 are machine voices reading invented text whose names are all on the word list.
 
 ## Verdict
 
-**Speech [M].** AssemblyAI's realtime STT-3.7 with the word list is the best streaming result on
-his clips: 8.4% WER, 98 of 103 list names right with none wrong, "Hyper" kept 13 of 15, and the
-final text 205 ms after release (p90 313 ms). Soniox with the list is second (9.0%, 92 names, 4
-wrong, "Hyper" 14 of 15, 270 ms) at a third of the price. Speechmatics `melia-1`, today's, is the
-fastest (142 ms) and as accurate on his own dictations, but its realtime model takes no word list
-with automatic language, and it gets 61 of 103 names. The word list is worth having: on Soniox it
-lifts names from 67 to 92 and "Hyper" from 7 to 14 of 15.
+**Speech [M].** On his own voice the three good streaming providers are level on words, and the
+word list decides it on names:
 
-- On the 29 dictations he corrected himself (his real use), Speechmatics, Soniox and AssemblyAI
-  are level (10.2 to 11.1% WER). The difference between them is names and "Hyper", not his voice.
-- Google's `gemini-transcribe-live-1` with the list is close in accuracy (8.9%, 89 names) but
-  slower (456 ms median, 609 ms p90), and on 17 December it hit the free quota and refused 3
-  clips for "high demand".
-- OpenAI's upload is the most accurate (7.0%) but is not streamed: 644 ms at the median and
-  1.3 s at p90. Deepgram Nova-3 `multi` is the least accurate (18.5%), list or not.
-- Language is not a problem for any of them: the text came out in the clip's language on 106 to
-  107 of 107 clips. OpenAI's own language label is unreliable (it said "es" on 13 English clips).
-- Neither AssemblyAI nor Soniox is a provider in the app today: choosing one means building it.
-- Risk: on his AssemblyAI account, sessions run back to back were refused after about five
-  ("Too many concurrent sessions"), even though each one ended cleanly. One session every 12 s
-  worked. Dictations quick in a row could hit this; it must be checked before a switch.
-
-**Cleanup [M].** Every model makes the text better than no cleanup (the blind judge, +0.6 of 5),
-but the judge cannot tell the models apart: every gap between them sits inside its 95% interval.
-So the choice rests on time, fallbacks, answering instead of cleaning, and his two complaints:
-
-| Model | Time p50 / p90 | Over the 1.5 s deadline | Answered instead of cleaning | His two complaints |
+| Own voice, 79 clips | WER | Names right (of 52) | Wrong names | Final text p50 / p90 |
 | --- | --- | --- | --- | --- |
-| Groq `gpt-oss-20b` (today) | 320 / 550 ms | 0 of 71 | text not kept | not scored (replay stopped) |
-| Groq `qwen3.8-27b` | 267 / 484 ms | 1 of 71 | 1 of 71 | 15 full stops added on its 71 clips (raw 19, Luna 14, Flash-Lite 13); 2 of 8 breaks |
-| Groq `gpt-oss-120b` | 403 / 1141 ms | 5 of 71 | 1 of 71 | as Qwen |
-| GPT-6 Luna | 678 to 787 / 1.5 s | 14 to 24 of 107 | 1 of 107 | 0 to 4 of 16 breaks |
-| Haiku 5.5 | about 710 / 1.1 s | 1 to 6 of 107 | 3 to 6 of 107 | 3 to 4 of 16 breaks |
-| Gemini 3.1 Flash-Lite | 580 to 658 / 941 to 1396 ms | 4 to 9 of 107 | 0 of 107 | **10 to 11 of 16 breaks**, fewest full stops added (22 to 23 against 27 raw) |
+| AssemblyAI STT-3.7 realtime, list | 10.2% | 48 | 0 | 206 / 329 ms |
+| Soniox `stt-rt-v6`, list | 10.5% | 43 | 2 | 270 / 330 ms |
+| Speechmatics `melia-1` (today) | 11.3% | 24 | 1 | 145 / 230 ms |
 
-- **Fastest and steadiest:** Qwen 3.8 27B on Groq. It and today's `gpt-oss-20b` are the only ones
-  well inside the 800 ms budget at p90.
-- **Paragraph breaks:** only Gemini Flash-Lite keeps them (10 to 11 of 16; the next best 4 of 16). It
-  also adds breaks the gold text does not have (9 to 13), and its slow tail misses the deadline on
-  4 to 8% of dictations.
-- **Full stop after a comma pause:** no model fixes it well. Against the gold text, raw
-  Speechmatics has 27 extra full stops; the models leave 21 to 34. Speechmatics puts the stop
-  there, and the cleanup prompt keeps most of them.
-- **Haiku 5.5** sometimes answers the dictation ("I can't send messages…") instead of cleaning
-  it: 3 to 6 times in 107, more than any other model; one run doubled its mean edits.
-- **GPT-6 Luna** misses the 1.5 s deadline on 13 to 22% of dictations, so the raw text is pasted.
+- AssemblyAI with the word list is the recommendation: as accurate as the others on his voice,
+  and twice the names Speechmatics gets. On all 107 clips it leads too (8.4% WER, 98 of 103
+  names, "Hyper" kept 13 of 15), but that lead is mostly the machine-voice clips, where every
+  name is on the list.
+- Soniox is a close second at less than half the price [V: $0.12 against $0.30 an hour]; its list
+  sometimes writes a list word that was not said (2 on his voice, 4 on all clips).
+- Speechmatics is the fastest of the accurate ones (Deepgram is as fast but twice as wrong), but
+  its realtime model takes no word list with automatic language [V], so names stay weak.
+- The word list is worth having: on Soniox it lifts names on his voice from 28 to 43 of 52.
+- "Hyper" at the start was tested almost only in machine-voice clips (14 of 15), so how often each
+  keeps it in his voice is not measured here.
+- Google's `gemini-transcribe-live-1` with the list: 10.9% WER and 43 names on his voice
+  (76 of 79 clips: it refused 3 for "high demand", and hit the free quota), 457 ms at the median.
+- OpenAI's upload is the most accurate on his voice (7.9%) but is not streamed: 666 ms at the
+  median and 1.3 s at p90. Deepgram Nova-3 `multi` is the least accurate (21.7%), list or not.
+- Language is not a problem: the text came out in the clip's language on 106 to 107 of 107 clips.
+  OpenAI's own language label is unreliable (it said "es" on 13 English clips).
+- Neither AssemblyAI nor Soniox is a provider in the app today: choosing one means building it.
+- Risk: on his AssemblyAI account, sessions run back to back were refused after about five ("Too
+  many concurrent sessions"). The harness did not wait for each session's end before opening the
+  next, so the cause may be the harness or the account's tier; one session every 12 s worked. Quick
+  dictations in a row must be checked before a switch.
+
+**Cleanup [M].** Every model scores better than no cleanup with the blind judge (about +0.6 of 5),
+but the judge cannot tell the models apart: every gap between them sits inside its 95% interval.
+One sign about today's model: what the owner's app pasted with Groq `gpt-oss-20b` on his 27 judged
+corrected dictations scored 2.67 overall, the same as no cleanup, and the lowest on faithful
+(2.96). That is rough (his live transcripts, not the replayed ones, and no other model ran on the
+same text), but it is the only judged number for today's model.
+
+So the choice rests on time, fallbacks, answering instead of cleaning, and his two complaints. The
+same 71 clips for every model (all 55 English, 16 Spanish; Groq stopped at its daily limit), run 1;
+time is the cleanup alone, from its start:
+
+| Model, 71 clips | Cleanup p50 / p90 | Fallbacks (1.5 s deadline) | Far longer than gold | Comma became full stop (of about 130) | Breaks in place (of 8) / elsewhere |
+| --- | --- | --- | --- | --- | --- |
+| No cleanup | n/a | n/a | n/a | 9 | 0 / 0 |
+| Groq `gpt-oss-20b` (today) | 320 / 550 ms | 0 | text not kept | text not kept | text not kept |
+| Groq `qwen3.8-27b` | 267 / 484 ms | 1 | 0 | 5 | 1 / 2 |
+| Groq `gpt-oss-120b` | 403 / 1141 ms | 5 | 0 | 7 | 1 / 2 |
+| GPT-6 Luna | 613 / 1503 ms | 13 | 0 | 5 | 0 / 2 |
+| Haiku 5.5 | 682 / 983 ms | 3 | 0 | 6 | 1 / 3 |
+| Gemini 3.1 Flash-Lite | 635 / 1367 ms | 6 | 0 | 7 | 4 / 7 |
+
+On all 107 clips (16 breaks, all in the long set), across their runs: Luna 14 to 24 fallbacks,
+Haiku 1 to 6, Flash-Lite 4 to 9; Flash-Lite puts 8 of 16 breaks in place (others 0 or 1) and
+12 to 15 elsewhere; commas that became full stops: raw 15 of 214, the models 11 to 15.
+
+- **Fastest and steadiest:** Qwen 3.8 27B on Groq. With speech added (key release to cleaned
+  text, the 800 ms budget), roughly: AssemblyAI plus Qwen about 210 + 270 ms at the median and
+  330 + 480 ms at p90, so at the edge of the budget at p90; Speechmatics plus today's 20b about
+  145 + 320 and 230 + 550 ms. These are sums of two separate measurements, not measured end to end.
+- **Paragraph breaks:** only Gemini Flash-Lite puts them in, and half land in the right place; it
+  puts more in the wrong places. No model does this well.
+- **Full stop after a comma:** Speechmatics writes a full stop at about 7% of the commas in his
+  gold text, and the models fix only a few of them. The generated comma pauses of the long set
+  rarely produced one (2 of 23), so the complaint shows in his voice, not in machine voices. Why
+  the models keep them (the prompt, or the model) is not tested here.
+- **Haiku 5.5** sometimes answers the dictation ("I can't send messages…", read in the texts)
+  instead of cleaning it: 2, 2 and 5 clips in its three runs; no other model did.
+- **GPT-6 Luna** misses the deadline on 13 to 22% of dictations, so the raw text is pasted.
+- The deadline is counted from the cleanup's start, not from key release, so a slower speech
+  provider does not add cleanup fallbacks. Every fallback above was a missed deadline, not an
+  error (Groq's 429s are left out).
 
 **Groq limits [M].** The Groq account the app uses allows **10 requests a minute and 100 a day per
 model** (read from its 429 replies). The replays used up `gpt-oss-20b`'s day, so the owner's app
@@ -66,14 +101,17 @@ Any Groq model, today's included, needs a higher Groq tier or a second provider 
 
 ## What the owner chooses
 
-1. **Speech:** stay on Speechmatics (fast, no word list), or build AssemblyAI (best names and
-   accuracy, $0.30/h, its back-to-back session limit to check first), or Soniox (close second,
-   $0.12/h). Recommendation: AssemblyAI, after a check of dictations a few seconds apart.
-2. **Cleanup model:** Qwen 3.8 27B on Groq for speed (a preview model), or Gemini 3.1 Flash-Lite
-   for paragraph breaks at the cost of a slow tail. Recommendation: Qwen on Groq, with Flash-Lite
-   tried again with a shorter deadline; the comma full stops need a prompt change, not a model.
-3. **Groq plan:** raise the Groq tier (paid Developer tier) so 100 a day is not a ceiling, or
-   keep a fallback provider. This is needed whatever the cleanup choice, as long as Groq is used.
+1. **Speech:** stay on Speechmatics (fast, weak on names), or build AssemblyAI (twice the names on
+   his voice, $0.30 an hour [V], its back-to-back session limit to check first), or Soniox (close
+   second, $0.12 an hour [V]). Recommendation: AssemblyAI, after a check of dictations a few
+   seconds apart.
+2. **Cleanup model:** Qwen 3.8 27B on Groq for speed (a preview model [V], on the same Groq
+   account limits; its numbers lean English, with 16 Spanish clips). No model is better on
+   quality by the judge; Flash-Lite alone adds paragraph breaks, half of them right. Recommendation:
+   Qwen on Groq, checked on more Spanish dictations once the Groq limit is raised; the comma full
+   stops and paragraph breaks need their own work, which no model choice solves.
+3. **Groq plan:** raise the Groq tier (the paid Developer tier [V]) so 100 a day is not a ceiling,
+   or keep a fallback provider. This is needed whatever the cleanup choice, as long as Groq is used.
 
 ## The bias of the judge, stated plainly
 
@@ -82,13 +120,14 @@ may favour text like its own. Against that:
 
 - the judge never saw a model name: candidates were shuffled per clip and called "Text 1", "Text
   2"…, identical texts scored once;
-- it scored against the owner's own gold text, his corrected dictations where they exist (27 of
-  107), on a fixed rubric of five criteria;
-- the raw transcript was a hidden candidate, as an anchor;
-- the measured counts (edits, full stops, breaks, fallbacks, run-ons) need no judge at all.
+- it scored against the owner's own gold text, his corrected dictations where they exist, on a
+  fixed rubric of five criteria;
+- the measured counts (edits, full stops, breaks, fallbacks, long outputs) need no judge at all.
 
-Haiku came out no better than the others (3.38 overall against 3.48 to 3.52), so there is no sign
-of the bias here, but the test cannot rule it out. The judge's "paragraphs" score sits near 5
+The raw transcript was a candidate too, as an anchor, but it was not blind: the judge was shown
+the raw transcript, so it could tell which candidate was unchanged. Haiku came out no better than
+the others (3.38 overall against 3.48 to 3.52), so there is no sign of the bias here, but the
+test cannot rule it out. The judge ran once, at effort low. Its "paragraphs" score sits near 5
 for everyone and does not see the missing breaks the counts show; trust the counts for breaks.
 
 ## How it was measured [M]
@@ -110,21 +149,25 @@ invented names of the long set. Every provider that takes a list got the same on
 
 **Speech.** `flowbench --no-cleanup`, each clip streamed in 100 ms chunks at speaking pace, end
 of speech sent at "key release". Time is from release to the final text. OpenAI is an upload
-(pipeline A) for accuracy only. Scores, per language:
+(pipeline A) for accuracy only. Scores, per language and per set:
 
 - **WER**: word errors per word of the gold text, lowercased, punctuation and fillers dropped.
 - **Edits/100**: character edits per 100 characters, case and punctuation counted.
-- **Names right**: list terms in the gold text that the transcript has (103 in all).
+- **Names right**: list terms in the gold text that the transcript has (103 in all, 52 in his
+  voice). **Wrong names**: list terms in the transcript that the gold text does not have.
 - **Hyper kept**: "Hyper" in the first three words where the gold starts with it (15 clips).
 - **Wrong language**: the text's detected language is not the clip's.
 
 **Cleanup.** The Speechmatics transcripts of the same run, replayed through the app's own engine
 and prompt (`hyperme-quality run --reuse-raw`, prompt `v5`, the app's 1.5 s deadline, the same
-dictionary), one config per model that differs from the owner's only in `[cleanup]`. Scores
-against the gold text: zero-edit, edits per 100 characters (mean and median), **answered or ran
-on** (pasted text over 1.5 times the gold's length and 40 characters longer: the model answered
-the dictation instead of cleaning it), full stops added or lost against the gold, paragraph
-breaks kept, fillers left, fallbacks (the raw text pasted after the deadline), time.
+dictionary), one config per model that differs from the owner's only in `[cleanup]`. Time is the
+cleanup alone (`stt_ms` is 0 in a replay). Scores against the gold text: zero-edit, edits per 100
+characters (mean and median), **far longer than gold** (over 1.5 times the gold's length and 40
+characters longer; a length test, read by hand: the long Haiku outputs were answers), sentence
+ends and paragraph breaks by count, fillers left, fallbacks (the raw text pasted). **Where they
+land** (`spikes/flowbench/judge/positions.py`): the pasted text is aligned with the gold word by
+word, and each gold comma that became a sentence end, and each gold break with a break at the
+same place, is counted; breaks where the gold has none are "elsewhere".
 
 **Blind judge.** Claude Opus 5.5 (effort low) scored each cleanup from 1 to 5 on faithful,
 sentences, paragraphs, clean and overall, against the owner's gold text, with the raw transcript
@@ -133,21 +176,25 @@ were scored once. The raw transcript with no cleanup was a candidate too, as an 
 
 **Caveats.**
 
-- 107 clips, of which 29 are the owner's real dictations; gen and long are machine voices
-  reading invented text, and the gen and long names are all in the list, which favours the word
-  list. The by-set table in the results shows each set apart.
+- 107 clips, of which 79 are in the owner's voice (29 his real dictations); gen and long are
+  machine voices reading invented text, and their names are all in the list, which favours the
+  word list. The verdict gives his-voice numbers; the results show each set apart.
 - One run per speech provider. Cleanup: three runs for Luna and Haiku (they vary: Haiku's mean
   edits ran 15.0, 16.2 and 31.4), two for Flash-Lite, one for Groq.
 - Groq covers 71 clips because of its daily limit; those 71 are all the English clips and the
   first 16 Spanish ones, so its numbers lean English. Tables on the same 71 clips are given.
 - The `gpt-oss-20b` replay was stopped to give the owner's app its quota back, so today's model
-  has times but no scored texts. What his app pasted for the 27 corrected dictations was judged
+  has times but no scored texts. What his app pasted for 27 of the 29 corrected dictations (the
+  app's history has no `gpt-oss-20b` text for the other 2) was judged
   instead; those came from his own live transcripts, not the replayed ones, so the comparison is
   rough.
 - AssemblyAI (76 of 107 clips) and Gemini (77 of 104) ran one clip per process because of the account
   limits above; their times are still from release to final text.
 - Prices are list prices; the cost per 1,000 dictations below assumes about 430 input tokens and
-  50 to 150 output tokens a dictation (the `v5` prompt, the dictionary and a 170-character text).
+  100 output tokens a dictation, reasoning included, for every model (the `v5` prompt, the
+  dictionary and a 170-character text).
+- The bootstrap intervals were computed by hand from the judge's per-clip scores (4,000
+  resamples, paired by clip); the script is not committed.
 
 ## What the vendors say (field scan, 17 December 2026) [V]
 
@@ -206,18 +253,19 @@ stream.
 | Artificial Analysis, speech to text (no date on the page) | English | Scribe v3 1.87, MAI-Transcribe 2.5 1.88, Gemini Transcribe 1 2.14, Grok 2.23, AssemblyAI STT-3.7 2.44, Soniox v6 2.86, GPT Transcribe 3.25, Speechmatics Melia 4.80, Deepgram Nova-3 5.10 |
 
 The live Hugging Face leaderboard (v1.18.1, 7 December) did not load as text, so its current
-table is unverified. Both public tests rank Speechmatics Melia and Deepgram Nova-3 below the
-leaders in English, which agrees with our English numbers below.
+table is unverified. Artificial Analysis ranks Speechmatics Melia and Deepgram Nova-3 below the
+leaders in English; in our English clips Deepgram is last and Speechmatics middling (results,
+by language).
 
 ### Cleanup cost per 1,000 dictations (estimate)
 
 | Model | USD per 1,000 dictations |
 | --- | --- |
-| GPT-6 Luna, Haiku 5.5 | about 0.07 |
-| Groq `gpt-oss-20b` | about 0.13 |
-| Gemini 3.1 Flash-Lite | about 0.20 |
-| Groq `gpt-oss-120b` | about 0.25 |
-| Groq `qwen3.8-27b` | about 0.55 |
+| GPT-6 Luna, Haiku 5.5 | about 0.09 |
+| Groq `gpt-oss-20b` | about 0.11 |
+| Groq `gpt-oss-120b` | about 0.21 |
+| Gemini 3.1 Flash-Lite | about 0.26 |
+| Groq `qwen3.8-27b` | about 0.74 |
 
 All are cents a month at the owner's pace; cost does not decide this.
 
@@ -311,7 +359,7 @@ Cleanup models:
   [thinking](https://aistudio.google.com/docs/thinking), [pricing](https://aistudio.google.com/docs/pricing).
 - Anthropic: model ids, prices and thinking rules from the Claude API reference bundled with
   Claude Code (models table cached 3 November 2026): Haiku 5.5 $0.10 / $0.50, Opus 5.5 $4 / $20
-  per million tokens.
+  per million tokens. [U]: an older reference, not a page opened on 17 December.
 - Third-party speed figures: Artificial Analysis model pages for
   [gpt-oss-20b](https://artificialanalysis.ai/models/gpt-oss-20b/providers),
   [gpt-oss-120b](https://artificialanalysis.ai/models/gpt-oss-120b/providers),

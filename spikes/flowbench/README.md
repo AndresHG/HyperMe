@@ -255,11 +255,15 @@ target/release/flowbench --samples-dir DIR --score-speech runs/soniox.jsonl \
   `assemblyai-stt-3-7-realtime`, automatic language). The answer is the first formatted turn
   after `ForceEndpoint`; the session runs on to `Termination` in the background. The account
   used on 17 December refused a sixth session in a row ("Too many concurrent sessions") even
-  though each had ended; one clip per process with 12 s between them worked.
+  and the harness did not wait for each session to end before the next; one clip per process
+  with 12 s between them worked.
 - Gemini's free quota stopped most clips of a full run; the same pacing worked.
 - `judge/cleanup_judge.py` scores cleanup outputs blind with Claude Opus 5.5 against the gold
   texts (Python 3 with the `anthropic` package; `ANTHROPIC_API_KEY`). It writes per-sample
   scores keyed by model, never a text.
+- `judge/positions.py --set DIR --pasted label=FILE` (no key, no network) aligns each pasted
+  text with the gold word by word and counts gold commas that became full stops and paragraph
+  breaks in place or elsewhere, for all clips and each set.
 
 ## 9. Score voice-command models (spec 27)
 

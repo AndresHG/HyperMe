@@ -192,10 +192,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - Which speech provider and cleanup model (theme A, thread 2;
   [research](../research/2026-12-17-speech-and-cleanup-providers.md),
   [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026). For the owner to
-  choose: AssemblyAI streaming with the word list had the best names (98 of 103) and 8.4% WER at
-  205 ms, against Speechmatics' 61 names, but it is not in the app and its account refused back-to-back
-  sessions; for cleanup, no model is separable on quality, Qwen 3.8 27B on Groq is the fastest and only
-  Gemini 3.1 Flash-Lite keeps paragraph breaks. The Groq account the app uses allows 100 requests a day
+  choose: on his own voice AssemblyAI streaming with the word list got 48 of 52 names against
+  Speechmatics' 24, at a level WER (10.2% against 11.3%) and 206 ms, but it is not in the app and its
+  account refused back-to-back sessions; for cleanup, no model is separable on quality, Qwen 3.8 27B on
+  Groq is the fastest, and only Gemini 3.1 Flash-Lite adds paragraph breaks (half in the right place). The Groq account the app uses allows 100 requests a day
   per model, so a heavy day falls back to raw text. The catalogue's Groq price is out of date
   ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
