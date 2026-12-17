@@ -33,11 +33,14 @@ pub struct SonioxSpeech {
     pub languages: Vec<String>,
     /// Dictionary terms, sent as `context.terms`.
     pub terms: Vec<String>,
+    /// Restrict recognition to `languages` (`language_hints_strict`, best effort:
+    /// <https://docs.soniox.com/stt/concepts/language-restrictions>, read 17 December 2026).
+    pub strict: bool,
     pub trace: bool,
 }
 
 /// The start request: the first text frame of the session.
-fn start_request(model: &str, languages: &[String], terms: &[String]) -> Value {
+fn start_request(model: &str, languages: &[String], terms: &[String], strict: bool) -> Value {
     let mut start = json!({
         "model": model,
         "audio_format": "pcm_s16le",
@@ -47,6 +50,9 @@ fn start_request(model: &str, languages: &[String], terms: &[String]) -> Value {
     });
     if !languages.is_empty() {
         start["language_hints"] = json!(languages);
+        if strict {
+            start["language_hints_strict"] = json!(true);
+        }
     }
     if !terms.is_empty() {
         start["context"] = json!({"terms": terms});
@@ -110,7 +116,7 @@ impl SpeechProvider for SonioxSpeech {
     async fn open_live(&self, _label: &str) -> Result<SonioxLive> {
         let (mut sink, stream) =
             ws::connect(&self.url, "Authorization", &format!("Bearer {}", self.key)).await?;
-        let start = start_request(&self.model, &self.languages, &self.terms);
+        let start = start_request(&self.model, &self.languages, &self.terms, self.strict);
         sink.send(Message::text(start.to_string()))
             .await
             .context("sending the start request")?;
@@ -152,6 +158,7 @@ mod tests {
             "stt-rt-v6",
             &["es".to_owned(), "en".to_owned()],
             &["HyperMe".to_owned()],
+            true,
         );
         assert_eq!(start["model"], "stt-rt-v6");
         assert_eq!(start["audio_format"], "pcm_s16le");
@@ -159,14 +166,19 @@ mod tests {
         assert_eq!(start["num_channels"], 1);
         assert_eq!(start["language_hints"], json!(["es", "en"]));
         assert_eq!(start["context"]["terms"], json!(["HyperMe"]));
+        assert_eq!(start["language_hints_strict"], true);
         assert!(start.get("api_key").is_none(), "the key goes in the header");
     }
 
     #[test]
     fn start_request_leaves_out_empty_hints_and_terms() {
-        let start = start_request("m", &[], &[]);
+        let start = start_request("m", &[], &[], true);
         assert!(start.get("language_hints").is_none());
         assert!(start.get("context").is_none());
+        assert!(
+            start.get("language_hints_strict").is_none(),
+            "nothing to be strict about"
+        );
     }
 
     #[test]

@@ -31,20 +31,29 @@ pub struct DeepgramSpeech {
     pub languages: Vec<String>,
     /// End on the Metadata after CloseStream (all audio processed), not on the Finalize reply.
     pub wait_for_close: bool,
+    /// Dictionary terms, each sent as its own `keyterm` parameter (Nova-3, monolingual and
+    /// multilingual: <https://developers.deepgram.com/docs/keyterm>, read 17 December 2026).
+    pub terms: Vec<String>,
     pub trace: bool,
 }
 
 /// The streaming URL with its query: model, language, raw 16-bit PCM at our rate, formatting.
-fn listen_url(base: &str, model: &str, languages: &[String]) -> String {
+fn listen_url(base: &str, model: &str, languages: &[String], terms: &[String]) -> String {
     let language = match languages {
         [one] => one.as_str(),
         _ => "multi",
     };
     let separator = if base.contains('?') { '&' } else { '?' };
-    format!(
+    let mut url = format!(
         "{base}{separator}model={model}&language={language}&encoding=linear16\
          &sample_rate={SAMPLE_RATE}&channels=1&punctuate=true&smart_format=true"
-    )
+    );
+    // One parameter per term, never comma-joined; a space is `%20`.
+    for term in terms {
+        url.push_str("&keyterm=");
+        url.push_str(&ws::encode(term));
+    }
+    url
 }
 
 /// Collects final results until the Metadata sent on close, or, with `stop_at_finalize`, the
@@ -112,7 +121,7 @@ impl SpeechProvider for DeepgramSpeech {
     }
 
     async fn open_live(&self, _label: &str) -> Result<DeepgramLive> {
-        let url = listen_url(&self.url, &self.model, &self.languages);
+        let url = listen_url(&self.url, &self.model, &self.languages, &self.terms);
         let (sink, stream) =
             ws::connect(&url, "Authorization", &format!("Token {}", self.key)).await?;
         let mut collector = Collector {
@@ -152,12 +161,26 @@ mod tests {
     fn the_url_carries_model_language_and_audio_format() {
         let both = ["es".to_owned(), "en".to_owned()];
         assert_eq!(
-            listen_url(DEFAULT_URL, "nova-3", &both),
+            listen_url(DEFAULT_URL, "nova-3", &both, &[]),
             "wss://api.eu.deepgram.com/v1/listen?model=nova-3&language=multi&encoding=linear16\
              &sample_rate=24000&channels=1&punctuate=true&smart_format=true"
         );
-        let one = listen_url("wss://x/v1/listen?tag=a", "nova-3", &["es".to_owned()]);
+        let one = listen_url("wss://x/v1/listen?tag=a", "nova-3", &["es".to_owned()], &[]);
         assert!(one.starts_with("wss://x/v1/listen?tag=a&model=nova-3&language=es&"));
+    }
+
+    #[test]
+    fn each_term_is_its_own_encoded_keyterm() {
+        let terms = [
+            "HyperMe".to_owned(),
+            "José Luis".to_owned(),
+            "a&b".to_owned(),
+        ];
+        let url = listen_url(DEFAULT_URL, "nova-3", &[], &terms);
+        assert!(
+            url.ends_with("&keyterm=HyperMe&keyterm=Jos%C3%A9%20Luis&keyterm=a%26b"),
+            "{url}"
+        );
     }
 
     fn results(text: &str, is_final: bool, from_finalize: bool) -> String {
@@ -222,6 +245,7 @@ mod tests {
             model: "nova-3".to_owned(),
             languages: vec!["es".to_owned(), "en".to_owned()],
             wait_for_close: true,
+            terms: Vec::new(),
             trace: false,
         }
     }

@@ -98,6 +98,21 @@ pub trait CleanupProvider {
     async fn clean(&self, raw: &str, on_piece: &mut dyn FnMut(Piece<'_>)) -> Result<()>;
 }
 
+/// No cleanup: the raw transcript comes back at once. For speech-only runs (`--no-cleanup`),
+/// which measure the speech provider without spending a cleanup host's quota.
+pub struct PassThrough;
+
+impl CleanupProvider for PassThrough {
+    async fn warm(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn clean(&self, raw: &str, on_piece: &mut dyn FnMut(Piece<'_>)) -> Result<()> {
+        on_piece(Piece::Text(raw));
+        Ok(())
+    }
+}
+
 /// The text the user gets, and when it arrived.
 pub struct Cleaned {
     /// The cleaned text, or the raw transcript when `fallback` is set.

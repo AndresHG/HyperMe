@@ -251,7 +251,10 @@ async fn a_named_blocker_with_no_match_offers_to_add_it() {
     let applied = apply(&store, plan).await;
     let numbers = task(&store, applied.ids[0]).await;
     let blocker = task(&store, numbers.blocked_by[0]).await;
-    assert_eq!(blocker.title, "the insurance call");
+    assert_eq!(
+        blocker.title, "The insurance call",
+        "#1027: a capital first letter"
+    );
 
     task_actions::undo(applied.undo, &store).await.unwrap();
     assert!(titles(&store).await.is_empty(), "undo removes both");
@@ -375,7 +378,7 @@ async fn offline_saves_the_words_to_check_the_date() {
     );
     let id = store.add(new).await.unwrap();
     let saved = task(&store, id).await;
-    assert_eq!(saved.title, "remind me to call the dentist tomorrow at 10");
+    assert_eq!(saved.title, "Remind me to call the dentist tomorrow at 10");
     assert!(saved.check_date);
     assert_eq!(saved.day, None);
 }
@@ -735,4 +738,90 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
         Err(UndoError::NothingLeft)
     );
     assert_eq!(task(&store, id).await.status, Status::Done, "not reopened");
+}
+
+/// #1027 (owner's feedback 22): a task a command adds starts with a capital letter, in English
+/// and Spanish, and only that letter changes. A leading quote or emoji is kept, an accented
+/// letter is capitalised, and a title that already starts with a capital, a first word with a
+/// capital inside it, a link or a digit is left as it was.
+#[tokio::test]
+async fn an_added_task_starts_with_a_capital_letter() {
+    let cases = [
+        ("call the bank", "Call the bank"),
+        ("llamar al banco", "Llamar al banco"),
+        ("ápice de la propuesta", "Ápice de la propuesta"),
+        ("ñandú para Ana", "Ñandú para Ana"),
+        ("\"review the PR for Ana\"", "\"Review the PR for Ana\""),
+        ("¿llamar a Juan?", "¿Llamar a Juan?"),
+        ("📞 call mum about NASA", "📞 Call mum about NASA"),
+        ("Call the bank", "Call the bank"),
+        ("iPhone setup", "iPhone setup"),
+        ("https://example.com read it", "https://example.com read it"),
+        ("ana@example.com reply", "ana@example.com reply"),
+        ("3 calls to make", "3 calls to make"),
+        ("@ana review the draft", "@ana review the draft"),
+        ("#bug triage", "#bug triage"),
+    ];
+    for (said, want) in cases {
+        let store = MemoryTaskStore::default();
+        let plan = plan(
+            &store,
+            said,
+            "add_tasks",
+            json!({"tasks": [{"title": said}]}),
+        )
+        .await
+        .unwrap();
+        let Change::Add(tasks) = &plan.change else {
+            panic!("{:?}", plan.change);
+        };
+        assert_eq!(tasks[0].title, want, "the card shows {said:?} as {want:?}");
+        let applied = apply(&store, plan).await;
+        assert_eq!(task(&store, applied.ids[0]).await.title, want, "{said:?}");
+    }
+}
+
+/// #1027: a blocker added as a new task, a renamed title and the offline task start with a
+/// capital letter too.
+#[tokio::test]
+async fn every_title_a_command_writes_starts_with_a_capital_letter() {
+    let store = MemoryTaskStore::default();
+    let mut added = plan(
+        &store,
+        "send Ana the numbers after the insurance call",
+        "add_tasks",
+        json!({"tasks": [{"title": "send Ana the numbers", "after": "the insurance call"}]}),
+    )
+    .await
+    .unwrap();
+    added.answer(0).unwrap();
+    let Change::Add(tasks) = &added.change else {
+        panic!("{:?}", added.change);
+    };
+    assert_eq!(
+        tasks[0].after,
+        Some(Pick::New("The insurance call".to_owned())),
+        "the card shows the blocker as it is written"
+    );
+    let applied = apply(&store, added).await;
+    let numbers = task(&store, applied.ids[0]).await;
+    assert_eq!(numbers.title, "Send Ana the numbers");
+    assert_eq!(
+        task(&store, numbers.blocked_by[0]).await.title,
+        "The insurance call"
+    );
+
+    let renamed = plan(
+        &store,
+        "rename send Ana the numbers to send Ana the slides",
+        "update_task",
+        json!({"task": "send Ana the numbers", "title": "send Ana the slides"}),
+    )
+    .await
+    .unwrap();
+    apply(&store, renamed).await;
+    assert_eq!(task(&store, numbers.id).await.title, "Send Ana the slides");
+
+    let offline = task_actions::offline("  llamar al banco ", NOW_MS, TODAY);
+    assert_eq!(offline.title, "Llamar al banco");
 }
