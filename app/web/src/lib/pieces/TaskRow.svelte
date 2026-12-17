@@ -145,10 +145,11 @@
 <style>
   /* The row's own width decides where a mail row's buttons go, in Home and in the sheet alike. */
   .box { container-type: inline-size; }
-  .task { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-radius: var(--radius-control); min-height: 38px; }
+  /* The check button's size, named so a wrapped mail row can indent under it. */
+  .task { display: flex; align-items: center; gap: var(--space-3); --check-size: 18px; padding: var(--space-2); border-radius: var(--radius-control); min-height: 38px; }
   .task:hover { background: var(--color-hover); }
   .task.sel { background: var(--color-accent-soft); }
-  .check { width: 18px; height: 18px; padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; flex: none; }
+  .check { width: var(--check-size); height: var(--check-size); padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; flex: none; }
   .check:hover { border-color: var(--color-accent); background: var(--color-accent-selected); }
   .text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-1); }
   /* The sender first, its share capped so the subject always shows (AC-2). */
@@ -175,8 +176,8 @@
      its tag and buttons under it, lined up with the text (#1029 AC-2, AC-7). */
   @container (max-width: 420px) {
     .task.answers { flex-wrap: wrap; row-gap: var(--space-1); }
-    .task.answers .text { flex-basis: calc(100% - 18px - var(--space-3)); }
-    .task.answers .meta { flex: 1; margin-left: calc(18px + var(--space-3)); }
+    .task.answers .text { flex-basis: calc(100% - var(--check-size) - var(--space-3)); }
+    .task.answers .meta { flex: 1; margin-left: calc(var(--check-size) + var(--space-3)); }
     .task.answers .tools { margin-left: auto; }
   }
   input { font: inherit; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; flex: 1; outline: none; }
