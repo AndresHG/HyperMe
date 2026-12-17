@@ -192,9 +192,7 @@ impl ChatHost {
             .headers()
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .map(|s| Duration::from_secs_f64(s.min(LONGEST_WAIT.as_secs_f64())))
+            .and_then(wait_of)
         else {
             return;
         };
@@ -274,6 +272,17 @@ impl ChatHost {
     }
 }
 
+/// The wait a `retry-after` value names: a positive number of seconds, at most
+/// [`LONGEST_WAIT`]. Zero, a date or anything else is none (issue #1036).
+fn wait_of(value: &str) -> Option<Duration> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| Duration::from_secs_f64(s.min(LONGEST_WAIT.as_secs_f64())))
+}
+
 /// A header value holding a key, marked sensitive so no `Debug` print shows it.
 fn secret(provider: &str, value: &str) -> Result<HeaderValue, Error> {
     let mut header = HeaderValue::from_str(value).map_err(|_| {
@@ -290,6 +299,18 @@ fn secret(provider: &str, value: &str) -> Result<HeaderValue, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #1036: a `retry-after` past an hour waits an hour, no more; one under it waits as
+    /// long as it says; zero, a negative number, a date or junk is no wait.
+    #[test]
+    fn retry_after_is_seconds_capped_at_an_hour() {
+        assert_eq!(wait_of("7200"), Some(Duration::from_secs(3600)));
+        assert_eq!(wait_of(" 600 "), Some(Duration::from_secs(600)));
+        assert_eq!(wait_of("1.5"), Some(Duration::from_millis(1500)));
+        for none in ["0", "-3", "inf", "NaN", "Wed, 17 Dec 2026 10:00:00 GMT", ""] {
+            assert_eq!(wait_of(none), None, "{none}");
+        }
+    }
 
     /// Issue #1036 (review 1 of PR 1039): a wait further off than the longest one, as after the
     /// clock went back, is dropped and the model is asked; a wait inside it holds.

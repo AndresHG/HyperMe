@@ -288,3 +288,85 @@ async fn ac3_a_limit_with_no_fallback_pastes_raw_and_brings_one_notice() {
         [Some(LimitNotice::Raw), None, None, Some(LimitNotice::Raw)]
     );
 }
+
+/// One dictation per cleanup, in turn, through the engine; the traces they leave.
+async fn traces_of(cleanups: Vec<FakeCleanup>) -> Vec<hyperme_core::trace::FinishedTrace> {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "please send the numbers");
+    let mut h = Harness::start(
+        &log,
+        speech.clone(),
+        FakeCleanup::new(&log, "x"),
+        settings(),
+    );
+    for cleanup in cleanups {
+        h.switch
+            .send(Arc::new(hyperme_core::dictation::Providers {
+                speech: speech.clone(),
+                cleanup,
+            }))
+            .unwrap();
+        h.send(Event::KeyDown).await;
+        h.frames(0, 3).await;
+        tokio::time::sleep(ms(400)).await;
+        h.send(Event::KeyUp).await;
+        h.until(&Status::Idle).await;
+    }
+    h.settle().await;
+    h.traces.all()
+}
+
+/// Issue #1036: a limit spell ends only when the main provider cleans a dictation. A raw paste
+/// for another reason, or a fallback that answered for another reason, does not end it.
+#[tokio::test(start_paused = true)]
+async fn a_limit_spell_ends_only_when_the_main_provider_cleans() {
+    use hyperme_core::fallback::{LimitNotice, LimitSpell};
+    let log = Log::new();
+    let raw = |kind| {
+        let mut c = FakeCleanup::new(&log, "");
+        c.reply = Err(err(kind, "groq: no"));
+        c
+    };
+    let traces = traces_of(vec![
+        raw(ErrorKind::Limited),
+        raw(ErrorKind::Other),
+        raw(ErrorKind::Limited),
+    ])
+    .await;
+    let mut spell = LimitSpell::default();
+    let notices: Vec<_> = traces.iter().map(|t| spell.observe(t)).collect();
+    assert_eq!(notices, [Some(LimitNotice::Raw), None, None]);
+}
+
+/// Issue #1036: cleanups the fallback answered because the main provider was at its limit bring
+/// one limit notice and never count toward R-28's "keeps failing"; one the fallback answered for
+/// another reason does count, and does not end the spell.
+#[tokio::test(start_paused = true)]
+async fn limited_cleanups_bring_the_limit_notice_not_the_streak() {
+    use hyperme_core::config::Role;
+    use hyperme_core::fallback::{FallbackStreak, LimitNotice, LimitSpell};
+    let log = Log::new();
+    let by_fallback = |limited| {
+        let mut c = FakeCleanup::new(&log, "Please send the numbers.");
+        c.via = Some(via());
+        c.limited = limited;
+        c
+    };
+    let traces = traces_of(vec![
+        by_fallback(true),
+        by_fallback(true),
+        by_fallback(true),
+        by_fallback(false),
+        by_fallback(true),
+    ])
+    .await;
+    let mut spell = LimitSpell::default();
+    let notices: Vec<_> = traces.iter().map(|t| spell.observe(t)).collect();
+    assert_eq!(
+        notices,
+        [Some(LimitNotice::Fallback), None, None, None, None]
+    );
+    let mut streak = FallbackStreak::default();
+    let streaks: Vec<Vec<Role>> = traces.iter().map(|t| streak.observe(t)).collect();
+    assert!(streaks.iter().all(Vec::is_empty), "{streaks:?}");
+}
