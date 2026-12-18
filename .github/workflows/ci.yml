@@ -772,7 +772,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [plan, mac-runner, lint-workflows, scripts, pages, rust-linux, rust-macos, swift-macos, app-start]
+    needs: [plan, mac-runner, lint-workflows, swift-tokens, scripts, pages, rust-linux, rust-macos, swift-macos, app-start]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
