@@ -211,14 +211,10 @@ asked to measure three splits before choosing:
 - AC-10. A spoken command, on a stand-in Commands host that is not cleanup's, sends its words and
   selection to the Commands host once, and nothing to the cleanup host. (R-3, R-20) [check:
   e2e::a_spoken_command_reaches_only_the_commands_host]
-- AC-11. Automatic picks by R-12, from catalogue numbers:
-  - the most accurate reachable model;
-  - on a tie, the cheaper one;
-  - never one whose p90 plus the speech allowance passes the deadline;
-  - never one whose provider has no key;
-  - `[models.default]` with today's split when none has scores.
-
-  (R-12, R-12a, R-13) [check: config::automatic_picks_the_most_accurate_reachable,
+- AC-11. Automatic picks by R-12, from catalogue numbers: the most accurate reachable model; on
+  a tie, the cheaper one; never one whose p90 plus the speech allowance passes the deadline;
+  never one whose provider has no key; and `[models.default]` with today's split when none has
+  scores. (R-12, R-12a, R-13) [check: config::automatic_picks_the_most_accurate_reachable,
   config::automatic_breaks_a_tie_on_cost, config::automatic_drops_a_model_over_the_deadline,
   config::automatic_skips_providers_without_a_key, config::automatic_falls_back_unmeasured]
 - AC-12. Adding a key that brings a more accurate scored model changes Automatic's pick. It
