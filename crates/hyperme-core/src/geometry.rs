@@ -393,6 +393,35 @@ pub enum PanelSide {
     DownRight,
 }
 
+impl PanelSide {
+    /// The side as one byte across the C interfaces of Hyper and the quick panel: 1 to 6 in the
+    /// order of the bubble's `HyperPanel` (0 is "none" there).
+    pub fn byte(self) -> u8 {
+        match self {
+            PanelSide::UpLeft => 1,
+            PanelSide::Above => 2,
+            PanelSide::UpRight => 3,
+            PanelSide::DownLeft => 4,
+            PanelSide::Below => 5,
+            PanelSide::DownRight => 6,
+        }
+    }
+
+    /// The side of its byte; `None` for 0 or a byte no side has.
+    pub fn from_byte(byte: u8) -> Option<PanelSide> {
+        [
+            PanelSide::UpLeft,
+            PanelSide::Above,
+            PanelSide::UpRight,
+            PanelSide::DownLeft,
+            PanelSide::Below,
+            PanelSide::DownRight,
+        ]
+        .into_iter()
+        .find(|s| s.byte() == byte)
+    }
+}
+
 /// How the sheet sits for one bubble place: which way it lies, the sheet corner that stays at
 /// `anchor` (the corner nearest the bubble), the most room it may take, and how it slides to
 /// stay inside (only straight above or below, where the sheet leans and slides along the edge
