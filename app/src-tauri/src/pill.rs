@@ -2006,6 +2006,47 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
     })
 }
 
+/// Issue #1036: the alert at the start of a spell of the cleanup provider's limit (its rate
+/// limit or quota). With a fallback, it says the fallback cleans meanwhile; with none, that text
+/// is pasted without cleanup, and Open leads to the cleanup row, where the fallback is set.
+pub fn limit_notice(config: &Config, notice: hyperme_core::fallback::LimitNotice) -> Card {
+    let name = |id: &str| {
+        config
+            .provider(id)
+            .map_or_else(|| id.to_owned(), |p| p.name.clone())
+    };
+    use hyperme_core::fallback::LimitNotice;
+    // A fallback on the main provider (another of its models, as Groq limits each model on its
+    // own) is named by its model, without its vendor prefix (review 2 of PR 1039).
+    let spare = config.cleanup.fallback.as_ref().map(|f| {
+        if f.provider == config.cleanup.provider {
+            f.model.rsplit('/').next().unwrap_or(&f.model).to_owned()
+        } else {
+            name(&f.provider)
+        }
+    });
+    // Each detail fits the alert's one line (the E2E's images of PR 1039); Open goes to the
+    // cleanup row of Settings, where the fallback is set.
+    let detail = match (notice, spare) {
+        (LimitNotice::Fallback, Some(spare)) => {
+            format!("{spare} cleans your text until it resets.")
+        }
+        // A fallback is set but failed too (reviews of PR 1039).
+        (LimitNotice::Raw, Some(spare)) => format!("{spare} failed too. Pasted without cleanup."),
+        (_, None) => "Pasted without cleanup. Open to add a fallback.".to_owned(),
+    };
+    Card::Alert(AlertView {
+        title: format!("{} limit reached", name(&config.cleanup.provider)),
+        detail,
+        action: "Open".to_owned(),
+        link: Some(format!(
+            "hyperme://settings/providers/{}",
+            Role::Cleanup.section()
+        )),
+        copy: None,
+    })
+}
+
 /// Whether a dictation's closing pill tells of a move away from a silent microphone (#723, the
 /// owner's answer on #832): a plain paste, or nothing heard. "Raw text" and "via" keep their own
 /// caveat, which no other place shows. Drawn as "Raw text" is (a result with a caveat), and held
@@ -2148,6 +2189,56 @@ mod tests {
             alert.link.as_deref(),
             Some("hyperme://settings/providers/speech")
         );
+    }
+
+    /// Issue #1036, AC-3: with no fallback, the limit notice names the provider, says the text
+    /// is pasted without cleanup and points to the cleanup fallback; with one, it names it.
+    #[test]
+    fn the_limit_notice_says_what_happens_and_where_to_fix_it() {
+        use hyperme_core::config::{self, Config, DEFAULT_CONFIG, Role};
+        use hyperme_core::fallback::LimitNotice;
+        let alert = |config: &Config, notice| match super::limit_notice(config, notice) {
+            super::Card::Alert(alert) => alert,
+            other => panic!("an alert, not {other:?}"),
+        };
+        let none = alert(&Config::default(), LimitNotice::Raw);
+        assert_eq!(none.title, "Groq limit reached");
+        assert_eq!(
+            none.detail,
+            "Pasted without cleanup. Open to add a fallback."
+        );
+        assert_eq!(
+            none.link.as_deref(),
+            Some("hyperme://settings/providers/cleanup")
+        );
+        let with = |provider, model| {
+            let text = config::set_fallback(DEFAULT_CONFIG, Role::Cleanup, Some((provider, model)))
+                .unwrap();
+            Config::parse(&text, std::path::Path::new("c.toml")).unwrap()
+        };
+        let other = with("openai", "gpt-6-luna");
+        assert_eq!(
+            alert(&other, LimitNotice::Fallback).detail,
+            "OpenAI cleans your text until it resets."
+        );
+        // A fallback that failed too is not told to set one.
+        assert_eq!(
+            alert(&other, LimitNotice::Raw).detail,
+            "OpenAI failed too. Pasted without cleanup."
+        );
+        // Another model of the same provider is named by its model, without its vendor prefix.
+        let same = with("groq", "openai/gpt-oss-120b");
+        assert_eq!(
+            alert(&same, LimitNotice::Fallback).detail,
+            "gpt-oss-120b cleans your text until it resets."
+        );
+        // Each fits the alert's one line, which cut the first wording (E2E images of PR 1039).
+        for config in [&Config::default(), &other, &same] {
+            for notice in [LimitNotice::Fallback, LimitNotice::Raw] {
+                let detail = alert(config, notice).detail;
+                assert!(detail.chars().count() <= 48, "{detail}");
+            }
+        }
     }
 
     use super::*;

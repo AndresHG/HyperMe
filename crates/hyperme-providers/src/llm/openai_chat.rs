@@ -183,7 +183,7 @@ impl LanguageModel for OpenAiChat {
         let body = self.body(request)?;
         let response = self
             .host
-            .post(request.role, "chat/completions", &body)
+            .post(request.role, "chat/completions", &body, &self.model)
             .await?;
         // Groq checks a required call against the schema and refuses a bad one this way: an
         // answer with no call to read (spec 27, AC-4f), not a failure.

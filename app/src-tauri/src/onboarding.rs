@@ -100,6 +100,29 @@ pub fn launch_step(
     resume.or(needed.then_some(Step::Welcome))
 }
 
+/// What HyperMe shows when it is opened again while it runs: a Dock click, `open`, a
+/// double-click in Finder (#1028).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum Reopen {
+    /// The walkthrough on this screen, while setup is unfinished.
+    Walkthrough(Step),
+    /// Home brought to the front as the user left it: its page, an open correction or sheet.
+    HomeAsLeft,
+    /// Home opened at its home page, when it was closed.
+    Home,
+}
+
+/// `step` is [`launch_step`]'s answer for a reopen; `home_open` whether Home's window exists.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn reopen(step: Option<Step>, home_open: bool) -> Reopen {
+    match step {
+        Some(step) => Reopen::Walkthrough(step),
+        None if home_open => Reopen::HomeAsLeft,
+        None => Reopen::Home,
+    }
+}
+
 impl Step {
     /// The screen's name in the page and in the resume file.
     pub fn name(self) -> &'static str {
@@ -233,6 +256,22 @@ mod tests {
         );
         assert_eq!(launch_step(None, true, false, false), Some(Step::Welcome));
         assert_eq!(launch_step(None, false, false, false), None);
+    }
+
+    /// #1028: opened again (a Dock click), HyperMe shows the walkthrough while setup is
+    /// unfinished; otherwise an open Home as the user left it, and a closed Home at its home page.
+    #[test]
+    fn a_reopen_keeps_an_open_home_as_it_was_left() {
+        assert_eq!(reopen(None, true), Reopen::HomeAsLeft);
+        assert_eq!(reopen(None, false), Reopen::Home);
+        assert_eq!(
+            reopen(Some(Step::Keys), true),
+            Reopen::Walkthrough(Step::Keys)
+        );
+        assert_eq!(
+            reopen(Some(Step::Welcome), false),
+            Reopen::Walkthrough(Step::Welcome)
+        );
     }
 
     /// A test copy started from a build folder never opens the walkthrough on the user's

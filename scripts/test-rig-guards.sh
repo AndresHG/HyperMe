@@ -126,6 +126,23 @@ else
   not_ok "the gesture helper and the live fixture refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/swiftc.out" 2> /dev/null))"
 fi
 
+# Spec 1049, slice 0: the quick panel spike's job script (it starts a rig build and runs the
+# gesture helper), the spike (it posts a drag and keys) and its idle programs (they open a window).
+# Called with no arguments, and the spike with none either: past a broken guard each stops at its
+# usage (exit 2 or 64, no REFUSED) or would open a window that this case stops at 20 s.
+expect_refused "scripts/quick-panel-spike.sh refuses off a hosted runner and starts nothing" \
+  "$scratch/qp" bash "$root/scripts/quick-panel-spike.sh"
+if command -v swiftc > /dev/null 2>&1 \
+  && swiftc -O "$root/spikes/quickpanel-child/Spike.swift" -o "$scratch/qp-spike" > "$scratch/qp-swiftc.out" 2>&1 \
+  && swiftc -O -D SWIFTUI "$root/spikes/quickpanel-child/Idle.swift" -o "$scratch/qp-idle" >> "$scratch/qp-swiftc.out" 2>&1; then
+  expect_refused "the quick panel spike refuses off a hosted runner and posts nothing" \
+    "$scratch/qp-spike-ran" "$scratch/qp-spike"
+  expect_refused "the quick panel idle program refuses off a hosted runner and opens no window" \
+    "$scratch/qp-idle-ran" "$scratch/qp-idle"
+else
+  not_ok "the quick panel spike and idle program refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/qp-swiftc.out" 2> /dev/null))"
+fi
+
 # AC-33: the live workflow has a schedule only while section 12 of spec 671 records the owner's
 # yes to Q-1 (option A, under "The owner's answers"). With no answer recorded it is B: no
 # schedule. Read from the files, so a schedule added without the answer is red here.

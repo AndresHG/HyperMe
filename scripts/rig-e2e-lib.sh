@@ -14,7 +14,7 @@
 # `[google]` starts; the_google_stand_in_saw_nothing_forbidden ends the packet capture, so it
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
 # Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
-tests="a_dictation_reaches_history home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
@@ -34,6 +34,12 @@ tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_appro
 tests="$tests a_near_form_of_the_name_routes"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
 tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
+# #971: Chat answers in the question's language, in a start of its own (`lang`) whose cleanup
+# stand-in answers by the language its rules name.
+tests="$tests chat_answers_in_the_language_of_the_question"
+# Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
+# one (`limitraw`), each in a start of its own.
+tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -190,6 +196,64 @@ a_dictation_reaches_history() {
   if home_is_open; then gone_home; fi
 }
 
+# --- Issue #1036: cleanup at the provider's limit -----------------------------------------------
+#
+# The cleanup stand-in answers the cleanup model (`rig`) with 429 and `retry-after: 60`, as Groq
+# does at its limit; the fallback (`limit` only) is the stand-in's spare model. The transcript
+# and the words of both starts are scripts/rig-e2e.sh's.
+limit_said="please send the numbers to the team"
+limit_cleaned="Sent by the fallback: the numbers, to the team."
+limit_title="Rig cleanup limit reached"
+# requests_are <rig> <rig-spare>: the stand-in's counts of completion requests by model: exactly
+# <rig> to the limited model, at least <rig-spare> to the fallback.
+requests_are() {
+  rig_get /rig/requests | jq -e --argjson r "$1" --argjson s "$2" \
+    '(.rig // 0) == $r and (.["rig-spare"] // 0) >= $s' > /dev/null 2>&1
+}
+fallback_cleaned() { # how many at least
+  [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND text = '$limit_cleaned'")" -ge "$1" ] 2> /dev/null
+}
+raw_pasted() {
+  [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND lower(text) LIKE '%$limit_said%'")" -ge 1 ] 2> /dev/null
+}
+# limit_card <detail>: the limit notice is on the pill. A notice never opens over a card (issue
+# 561), and the scenario's Google seed brings the morning card at start; "Later" on it, as a user
+# would, frees the panel and the waiting notice rises.
+limit_card() {
+  if page_has pill "Good morning"; then clear_pill; fi
+  page_has pill "$limit_title" && page_has pill "$1"
+}
+
+# AC-1, AC-2: two dictations while the cleanup model is limited are both cleaned by the fallback,
+# the limited model got one request (the first 429) and the fallback two; the notice names it.
+a_limit_is_cleaned_by_the_fallback() {
+  # The notice rises after the first dictation (20 s); it is read before the second (30 s).
+  if ! until_n 90 fallback_cleaned 1; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "no done dictation with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
+  elif ! until_n 8 limit_card "rig-spare cleans your text until it resets."; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "no limit notice on the pill: $(js pill 'return document.body.innerText.slice(0, 300)')"
+  elif ! shot pill limit-with-fallback || ! until_n 30 fallback_cleaned 2; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "not two done dictations with the fallback's words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
+  elif ! requests_are 1 2; then
+    not_ok "a_limit_is_cleaned_by_the_fallback" "the stand-in counted: $(rig_get /rig/requests)"
+  else
+    ok "a_limit_is_cleaned_by_the_fallback"
+  fi
+}
+
+# AC-3: with no fallback the raw words are pasted, and the pill's notice says the limit is reached
+# and where to set a fallback.
+a_limit_without_fallback_says_so() {
+  if ! until_n 90 raw_pasted; then
+    not_ok "a_limit_without_fallback_says_so" "no done dictation with the raw words: $(sql "SELECT group_concat(state || ': ' || text, ' | ') FROM dictations")"
+  elif ! until_n 30 limit_card "Pasted without cleanup. Open to add a fallback."; then
+    not_ok "a_limit_without_fallback_says_so" "no limit notice on the pill: $(js pill 'return document.body.innerText.slice(0, 300)')"
+  else
+    shot pill limit-without-fallback
+    ok "a_limit_without_fallback_says_so"
+  fi
+}
+
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
 # speech stand-in, and the router takes it as a command: its `router` span is in the trace store
 # (written only in the command stages, crates/hyperme-core/src/commands/stages.rs; a command never
@@ -229,6 +293,65 @@ home_opens_once() {
     ok "home_opens_once"
   else
     not_ok "home_opens_once" "windows beyond the $baseline before Home, after each step:$steps; open now: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
+  fi
+  if home_is_open; then gone_home; fi
+}
+
+# #1028 (feedback item 45): a Dock click, the reopen Apple Event scripts/rig-reopen.swift sends,
+# brings Home back as it was left: History, with the correction open and its edited text; with
+# Home closed, the same event opens Home. The second half proves the event reaches the app, so
+# the first cannot pass because nothing arrived. Runs after a_dictation_reaches_history, whose
+# dictation it corrects.
+correction_box='textarea[aria-label="The text as it should have been"]'
+edit_mark="rig reopen keeps this edit"
+correction_kept() {
+  [ "$(js home "const t = document.querySelector('$correction_box');
+    return location.hash.startsWith('#history') && !!t && t.value === '$edit_mark'")" = true ]
+}
+correcting() { [ "$(js home "return !!document.querySelector('$correction_box')")" = true ]; }
+at_home() { [ "$(js home "return location.hash")" = '"#home"' ]; }
+# open_correction: Home on History, the first dictation's correction open with edit_mark typed in;
+# fails, saying the row's buttons, when no correction opened (also used by scripts/rig-live.sh).
+open_correction() {
+  open_home history
+  until_n 15 on_history
+  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
+  if ! until_n 10 correcting; then
+    echo "no correction opened: $(js home "return [...document.querySelectorAll('#history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
+    return 1
+  fi
+  js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';
+    t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+}
+a_dock_click_keeps_the_correction() {
+  local reopen="$work/rig-reopen" opened="" steps="" why=""
+  if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
+    not_ok "a_dock_click_keeps_the_correction" "scripts/rig-reopen.swift did not compile: $(head -3 "$work/rig-reopen-build.txt")"
+    return
+  fi
+  if why=$(open_correction); then
+    # Another app in front, as when the owner switched away before the Dock click.
+    open -a Finder 2> /dev/null
+    sleep 1
+    if "$reopen" "$pid" 2> "$work/rig-reopen.txt"; then
+      # Long enough for the move to History's opposite to land if the reopen still did it.
+      sleep 3
+      if correction_kept; then steps="kept"; else steps="lost: $(js home 'return location.hash')"; fi
+    else
+      steps="not sent: $(head -1 "$work/rig-reopen.txt")"
+    fi
+  else
+    steps=$why
+  fi
+  gone_home
+  if [ "$steps" = kept ] && home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
+    # A closed Home opens at its home page, as before the fix.
+    if until_n 10 at_home; then opened="opened"; else opened="opened at $(js home 'return location.hash')"; fi
+  fi
+  if [ "$steps" = kept ] && [ "$opened" = opened ]; then
+    ok "a_dock_click_keeps_the_correction"
+  else
+    not_ok "a_dock_click_keeps_the_correction" "with the correction open: $steps; with Home closed: ${opened:-not opened}; windows: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
   fi
   if home_is_open; then gone_home; fi
 }
@@ -550,6 +673,66 @@ todays_rows_show_sender_subject_and_source() {
 
 # --- Spec 975, slice 4: Drafts, approvals and the sign-in ---------------------------------------
 #
+# #971: the `lang` start's stand-in answers these words only to rules that name the language
+# (scripts/rig-e2e.sh, scenario; the line is chat.rs's language_line).
+english_rule="The question is in English: answer in English"
+spanish_rule="The question is in Spanish: answer in Spanish"
+english_answer="A leap year has 366 days."
+spanish_answer="Un año bisiesto tiene 366 días."
+# chat_asks <slot> <thread or null> <words>: asks in the quick sheet's box and prints the thread.
+chat_asks() {
+  invoke "$1" sheet_ask "{\"thread\":$2,\"text\":$(jq -n --arg t "$3" '$t')}"
+  answer "$1" | jq -r '.ok.thread // empty' 2> /dev/null
+}
+# chat_rules_name <rule> <other rule>: the last rules the Chat model got hold the one, not the other.
+chat_rules_name() {
+  local rules
+  rules=$(rig_get /rig/system | jq -r '.["rig-chat"] // empty' 2> /dev/null)
+  case "$rules" in *"$1"*) ;; *) return 1 ;; esac
+  case "$rules" in *"$2"*) return 1 ;; esac
+}
+chat_shows_both() { # first answer, second answer
+  [ "$(js home "return location.hash.startsWith('#chat')")" = true ] \
+    && page_has home "$1" && page_has home "$2"
+}
+# #971 AC-4: a question in one language after a turn in the other, typed in the quick sheet's box
+# both ways: the rules the Chat model got name the follow-up's language and not the first's, and
+# Chat shows the answer the stand-in gives only to those rules.
+chat_answers_in_the_language_of_the_question() {
+  local t=chat_answers_in_the_language_of_the_question thread follow why=""
+  thread=$(chat_asks es null "¿Qué es un año bisiesto?")
+  follow=$(chat_asks en "${thread:-null}" "And how often is there one?")
+  if ! [[ "$thread" =~ ^[0-9]+$ ]] || [ "$follow" != "$thread" ]; then
+    why="Spanish then English: threads '$thread' and '$follow'"
+  elif ! chat_rules_name "$english_rule" "$spanish_rule"; then
+    why="an English follow-up after Spanish: rules sent $(rig_get /rig/system | jq -c '.["rig-chat"]' 2> /dev/null)"
+  else
+    invoke pop sheet_pop_out "{\"tab\":\"chat\",\"thread\":$thread}"
+    answer pop > /dev/null
+    until_n 10 home_is_open
+    until_n 15 chat_shows_both "$spanish_answer" "$english_answer" \
+      || why="Spanish then English: Chat page $(js home 'return location.hash + " " + document.body.innerText.slice(0, 400)')"
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    thread=$(chat_asks en2 null "What is a leap year?")
+    follow=$(chat_asks es2 "${thread:-null}" "¿Y cada cuánto hay uno?")
+    if ! [[ "$thread" =~ ^[0-9]+$ ]] || [ "$follow" != "$thread" ]; then
+      why="English then Spanish: threads '$thread' and '$follow'"
+    elif ! chat_rules_name "$spanish_rule" "$english_rule"; then
+      why="a Spanish follow-up after English: rules sent $(rig_get /rig/system | jq -c '.["rig-chat"]' 2> /dev/null)"
+    else
+      invoke pop2 sheet_pop_out "{\"tab\":\"chat\",\"thread\":$thread}"
+      answer pop2 > /dev/null
+      until_n 10 home_is_open
+      until_n 15 chat_shows_both "$english_answer" "$spanish_answer" \
+        || why="English then Spanish: Chat page $(js home 'return location.hash + " " + document.body.innerText.slice(0, 400)')"
+      gone_home
+    fi
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+
 # These tests run in three starts of the app (scripts/rig-e2e.sh, start_of): the main one, `slow`
 # (get_thread answers after 4 s and create_draft asks Gmail's approval once) and `two` (a second
 # account, `other`, and create_draft asking once). The cleanup stand-in answers every model
@@ -948,7 +1131,10 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
+    a_limit_is_cleaned_by_the_fallback) echo limit ;;
+    a_limit_without_fallback_says_so) echo limitraw ;;
     a_near_form_of_the_name_routes) echo name ;;
+    chat_answers_in_the_language_of_the_question) echo lang ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac

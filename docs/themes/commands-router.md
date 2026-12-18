@@ -77,6 +77,10 @@ Not here: the tools a command calls on a connector
   product caught too often, B is a small change. The quality set holds each case of the card's
   table: the `en-full-*` and `es-full-*` rows, `en-name-1`, `en-dict-6` to `en-dict-9`, and
   `en-add-2` for the short name.
+- Chat answers in the language of the question, every time (owner, 17 December 2026,
+  [#971](https://github.com/AndresHG/hyperme/issues/971)): the app names the question's language
+  in the rules' last line, as mail drafts do (spec 271, R-14a), so a Spanish thread, dictionary or
+  day never turns an English question's answer Spanish, nor the reverse.
 
 ## Rules
 
@@ -165,6 +169,12 @@ Not here: the tools a command calls on a connector
   (token, mail threads, open Draft) are `connectors::let_go_at_once` over `Disconnecting`, and a
   Draft write's stale result is dropped by `runtime::arrival` as its card is armed; each is held
   by a test (#836 item 3).
+
+- Issue #1036: stage 3 falls back on a 429 as on any error, and while the limit lasts neither
+  stage sends the limited model a request (the host's wait, see `dictation-speech.md`). A
+  classifier error that is the limit still fails the command at once (R-21). The owner wants the
+  classifier off the cleanup model, on a model of its own set in an advanced section of Settings
+  (17 December 2026, #1037): pending theme B.
 
 ## Open questions
 

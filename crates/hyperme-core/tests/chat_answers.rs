@@ -502,3 +502,82 @@ async fn arguments_that_do_not_fit_are_never_run() {
     assert_eq!(shown, "I can only look at this week.");
     assert!(matches!(outcome, AnswerOutcome::Answered { .. }));
 }
+
+/// The system message the model was sent first, in a request the fake saw.
+fn system_of(seen: &Seen) -> String {
+    match &seen.0[0] {
+        Message::System(text) => text.clone(),
+        other => panic!("the first message is not the rules: {other:?}"),
+    }
+}
+
+/// #971, AC-1: an English question is answered in English, named in the rules, even when the
+/// thread's earlier turns are in Spanish; the line stays in the second round, after a tool
+/// returned Spanish titles. AC-2 is the reverse: a Spanish question after English turns.
+#[tokio::test(start_paused = true)]
+async fn the_answer_is_asked_in_the_language_of_the_question() {
+    let world = world(false);
+    let spanish = [Earlier {
+        question: "¿Qué es un año bisiesto?".to_owned(),
+        answer: "Es un año con un día más, el 29 de febrero.".to_owned(),
+    }];
+    let model = FakeModel::new(vec![
+        calls(DAY_CONTEXT, json!({"range": "today"})),
+        tokens(&["The dentist at 15:00."]),
+    ]);
+    ask(&world, &model, "And what do I have today?", &spanish, false).await;
+    for (round, seen) in model.seen().iter().enumerate() {
+        let rules = system_of(seen);
+        assert!(
+            rules.contains("answer in English"),
+            "round {round}: {rules}"
+        );
+        assert!(
+            !rules.contains("answer in Spanish"),
+            "round {round}: {rules}"
+        );
+    }
+
+    let english = [Earlier {
+        question: "What is a leap year?".to_owned(),
+        answer: "A year with one more day, the 29th of February.".to_owned(),
+    }];
+    let model = FakeModel::new(vec![tokens(&["Cada cuatro años."])]);
+    ask(&world, &model, "¿Y cada cuánto hay uno?", &english, false).await;
+    let rules = system_of(&model.seen()[0]);
+    assert!(rules.contains("answer in Spanish"), "{rules}");
+    assert!(!rules.contains("answer in English"), "{rules}");
+}
+
+/// #971, AC-3: a question whose language cannot be told (a name, a number) keeps the rule of
+/// the question's language and says the earlier turns do not set it; a question that names
+/// another language ("in Spanish") may still get it.
+#[tokio::test(start_paused = true)]
+async fn an_unclear_question_keeps_the_rule_and_an_asked_language_wins() {
+    let world = world(false);
+    let model = FakeModel::new(vec![tokens(&["Lima."])]);
+    ask(&world, &model, "Lima?", &[], false).await;
+    let rules = system_of(&model.seen()[0]);
+    assert!(!rules.contains("answer in English"), "{rules}");
+    assert!(!rules.contains("answer in Spanish"), "{rules}");
+    assert!(
+        rules.contains("not the language of earlier turns"),
+        "{rules}"
+    );
+
+    let model = FakeModel::new(vec![tokens(&["Año bisiesto."])]);
+    ask(
+        &world,
+        &model,
+        "How do you say leap year in Spanish?",
+        &[],
+        false,
+    )
+    .await;
+    let rules = system_of(&model.seen()[0]);
+    assert!(rules.contains("answer in English"), "{rules}");
+    assert!(
+        rules.contains("unless the question asks for another language"),
+        "{rules}"
+    );
+}

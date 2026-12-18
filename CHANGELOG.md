@@ -6,7 +6,7 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.3.2] - not yet released
+## [0.3.2] - 2026-12-17
 
 Three fixes to mail drafts, found in the 0.3.1 sitting: a Draft you switch off closes, Gmail's
 approval card shows the first time you press Save, and an account whose sign-in did not grant

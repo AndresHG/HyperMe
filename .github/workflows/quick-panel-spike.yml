@@ -1,0 +1,99 @@
+name: Quick panel spike
+
+# Spec 1049, slice 0: today's web quick panel measured on a GitHub-hosted Mac (click to the first
+# frame, memory and processor time with the panel open and after it closes), the native
+# child-window spike (7.4, risks 1 and 2) and SwiftUI's cost linked and never opened (7.3, risk 4),
+# by scripts/quick-panel-spike.sh. Numbers only; its report goes to docs/results/ by hand.
+#
+# It runs on a push to a slice 0 branch, and by hand afterwards, so slice 7 can measure the web
+# panel again on the same runner image (AC-13). Never on a pull request or a schedule: macOS
+# runners are scarce (issue 953). It reads only, needs no secret and no key, and costs nothing on a
+# public repository.
+
+on:
+  push:
+    branches: ["spike/1049-*"]
+    paths:
+      - spikes/quickpanel-child/**
+      - scripts/quick-panel-spike.sh
+      - scripts/gate-391.sh
+      - .github/workflows/quick-panel-spike.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quick-panel-spike
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RIG_HEAD: ${{ github.sha }}
+
+jobs:
+  spike:
+    name: Quick panel spike (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: quick-panel-spike
+
+      # Release, as the owner's copy is: the 4 December baseline (32.7 ms) was a release build.
+      - name: Build the rig build, the gesture helper, the spike and the idle programs
+        run: |
+          start=$(date +%s)
+          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
+            cargo build --release -p hyperme-app --features rig,custom-protocol --locked
+          cp target/release/hyperme "$RUNNER_TEMP/hyperme-rig"
+          # The measuring build the owner's by-hand run uses (scripts/gate-391.sh --only sheet).
+          cargo build --release -p hyperme-app --features custom-protocol,gate391 --locked
+          cp target/release/hyperme "$RUNNER_TEMP/hyperme-gate"
+          swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
+          swiftc -O spikes/quickpanel-child/Spike.swift -o "$RUNNER_TEMP/spike"
+          swiftc -O spikes/quickpanel-child/Idle.swift -o "$RUNNER_TEMP/idle-appkit"
+          swiftc -O -D SWIFTUI spikes/quickpanel-child/Idle.swift -o "$RUNNER_TEMP/idle-swiftui"
+          echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Measure the web panel, run the spike
+        run: |
+          status=0
+          bash scripts/quick-panel-spike.sh "$RUNNER_TEMP/hyperme-rig" "$RUNNER_TEMP/gesture" "$RUNNER_TEMP/spike" \
+            "$RUNNER_TEMP/idle-appkit" "$RUNNER_TEMP/idle-swiftui" "$RUNNER_TEMP/hyperme-gate" "$RUNNER_TEMP/qp" || status=$?
+          cat "$RUNNER_TEMP/qp/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $status
+
+      - name: Keep the run's evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-panel-spike
+          path: |
+            ${{ runner.temp }}/qp/*.md
+            ${{ runner.temp }}/qp/*.err
+            ${{ runner.temp }}/qp/*.tsv
+            ${{ runner.temp }}/qp/*.txt
+            ${{ runner.temp }}/qp/*.out
+            ${{ runner.temp }}/qp/*.tap
+            ${{ runner.temp }}/qp/spike
+            ${{ runner.temp }}/qp/logs
+          retention-days: 14
+          if-no-files-found: warn
