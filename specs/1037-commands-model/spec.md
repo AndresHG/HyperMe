@@ -326,7 +326,7 @@ asked to measure three splits before choosing:
 - AC-2. With an unscored Commands model, a stage 1 miss asks the classifier on cleanup and then
   stage 3, exactly as before this change. (R-1a) [check:
   stages::an_unmeasured_commands_model_keeps_the_classifier, and with a scored model at a level
-  it was not measured at, config::a_score_applies_only_at_its_level]
+  it was not measured at, command_scores::a_score_applies_only_at_its_level]
 - AC-3. A stage 1 hit sends the same request as before this change, byte for byte. (R-2) [check:
   stages::a_stage_1_hit_sends_the_request_it_sent_before]
 - AC-4. The joined call never offers a turned-off command. With no tracker ready, it offers

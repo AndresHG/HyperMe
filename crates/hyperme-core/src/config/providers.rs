@@ -235,7 +235,6 @@ pub struct ModelEntry {
 /// One measurement of a model understanding voice commands (spec 1037, R-13): with one split of
 /// stages 2 and 3, at one reasoning level, on the project's case set.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CommandScore {
     /// How stages 2 and 3 were run. Only [`JOINED`] is read; any other value is logged and
     /// ignored, so a newer catalogue never stops an older build.

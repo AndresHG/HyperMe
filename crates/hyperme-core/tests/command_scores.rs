@@ -129,3 +129,20 @@ reasoning = ["off", "low"]
             .is_none()
     );
 }
+
+/// R-13: a score with a key a newer build added still loads, and the key is noted (#327), so a
+/// newer provider file never stops an older build.
+#[test]
+fn a_score_with_a_newer_key_still_loads() {
+    let file = hand_added("joined").replace("p90_ms = 500\n", "p90_ms = 500\nover_4s = 0\n");
+    let config = parse(&format!("{DEFAULT_CONFIG}\n{file}")).unwrap();
+    assert!(config.command_score("myserver", "tiny", "off").is_some());
+    assert!(
+        config
+            .unknown_keys()
+            .iter()
+            .any(|k| k.key.ends_with("over_4s")),
+        "{:?}",
+        config.unknown_keys()
+    );
+}

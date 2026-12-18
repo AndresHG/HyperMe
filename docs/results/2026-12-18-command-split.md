@@ -2,8 +2,9 @@
 
 - Date: 18 December 2026, 13:57 to 20:05.
 - Machine: MacBookPro18,3 on Wi-Fi.
-- Tool: `spikes/flowbench --split` at commit b3fea92 (outside a thread) and 82461df (in a
-  thread). The case files are `commands.json`, `routing.json` and `wide.json` (441 cases), and
+- Tool: `spikes/flowbench --split` at commit b3fea92 (outside a thread, and the in-thread rows
+  without the line). The "joined + thread line" rows ran from 3799f8d with one change not yet
+  committed, committed unchanged as 82461df. The case files are `commands.json`, `routing.json` and `wide.json` (441 cases), and
   `thread.json` (60 cases).
 - Analysis and method: `docs/research/2026-12-18-command-stage-split.md`.
 - What "right" means: the expected tool, judged against Opus 5.5 labels. Stages 2+3 is the time
