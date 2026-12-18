@@ -22,6 +22,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "HyperMeBubble", swiftSettings: spike),
-        .testTarget(name: "HyperMeBubbleTests", dependencies: ["HyperMeBubble"], swiftSettings: spike),
+        // `panel-model/` holds the quick panel's golden model files (spec 1049, AC-3), which Rust's
+        // tests write and QuickPanelTests reads through `#filePath`, not as bundle resources.
+        .testTarget(
+            name: "HyperMeBubbleTests", dependencies: ["HyperMeBubble"], exclude: ["panel-model"],
+            swiftSettings: spike),
     ]
 )

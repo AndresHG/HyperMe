@@ -213,7 +213,11 @@ public final class BubbleController {
     private let emit: (BubbleEvent) -> Void
     /// The press in progress: where it began and where the panel was then.
     private var press: (start: NSPoint, origin: NSPoint)?
-    private var dragging = false
+    /// Read by the quick panel (spec 1049, AC-6a): its commands wait for the drop too.
+    private(set) var dragging = false
+    /// Called once at each drop, after the bubble's own queued commands: the quick panel runs
+    /// the commands it held during the drag (spec 1049, 5.2).
+    var onDrop: (() -> Void)?
     /// Commands that came during a drag, applied when it ends (R-47).
     private var pending: [BubbleCommand] = []
     /// Developer probe for the gate (AC-23): each step of a drag with the pointer, the cell and
@@ -469,6 +473,8 @@ public final class BubbleController {
     /// While the window server drags: samples the pointer and the panel for the gate's probe.
     func sampleDrag(at point: NSPoint) {
         dragProbe?(point, panel.frame.origin, eventTime)
+        // Spec 1049 slice 6: the quick panel's geometry call (QuickPanelController.geometry) goes
+        // here, once per sample, to hop or shrink the child panel mid-drag.
     }
 
     func pressEnded(at point: NSPoint) {
@@ -526,6 +532,7 @@ public final class BubbleController {
                 width: frame.size.width, height: frame.size.height, screen: screen))
         queued.forEach(apply)
         updateLabel()
+        onDrop?()
     }
 }
 
