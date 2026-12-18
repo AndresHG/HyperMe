@@ -54,7 +54,7 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | 3 | `ask_edited` | `{"text":"…"}` | no (slice 5) |
 | 4 | `ask_submit` | `{"text":"…"}` | no (slice 5) |
 | 5 | `ask_focus` | no bytes (length 0) | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
-| 6 | `ask_release` | no bytes (length 0) | yes, when the field loses the cursor any other way (⌘Tab) |
+| 6 | `ask_release` | no bytes (length 0) | yes, on Esc in the field or when it loses the cursor any other way (⌘Tab). Rust treats both as a release that is not Esc, so the typing guard stays; slice 5 tells Esc apart, so a second Esc closes the panel (spec 5.4) |
 | 7 | `pointer_over` | `{"over":true}` | yes, on entering and leaving the panel |
 | 8 | `resized` | `{"w":0,"h":0}` | no (slice 6) |
 | 9 | `grip_reset` | no bytes (length 0) | no (slice 6) |

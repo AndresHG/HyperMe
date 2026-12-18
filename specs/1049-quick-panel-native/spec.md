@@ -822,7 +822,7 @@ checks are green.
 | 2 | **The interface and an empty panel.** `hm_panel_*`, the model v1 with golden files, the geometry function and context, `Tokens.swift`, the view slot (R-14b), focus through Rust; the panel opens, closes, and moves with Hyper on a drag, which no longer closes it (item 3) | AC-1 to AC-6a, AC-10b |
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
-| 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
+| 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
 | 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
 | 7 | **The switch**: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 

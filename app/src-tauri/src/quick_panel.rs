@@ -990,6 +990,9 @@ pub mod mac {
     /// Whether the idle close waits ([`Panel::holds_idle_at`]): a drag, or the pointer over the
     /// panel, read from the cursor where it can be (top-left points), else Swift's `pointer_over`.
     pub fn holds_idle(app: &AppHandle) -> bool {
+        if !is_open() {
+            return false;
+        }
         let at = app.cursor_position().ok().map(|at| {
             let scale = app
                 .monitor_from_point(at.x, at.y)
