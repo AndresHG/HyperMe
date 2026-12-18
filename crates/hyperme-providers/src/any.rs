@@ -10,10 +10,12 @@ use std::sync::Arc;
 
 use hyperme_core::config::{self, Config, Protocol, ReasoningWire, ResolvedTask, Role, Task};
 use hyperme_core::dictation::Providers;
+use hyperme_core::dictionary::Dictionary;
 use hyperme_core::fallback::Fallback;
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::{Error, ErrorKind, LiveSession, SpeechProvider, Transcript, Via};
 
+use crate::assemblyai::{AssemblyAi, AssemblyAiSession};
 use crate::cleanup::Cleaner;
 use crate::commands::StageModel;
 use crate::llm::{self, AnswersModel, AnthropicMessages, AnyModel, OpenAiChat, OpenAiResponses};
@@ -25,6 +27,7 @@ use crate::speechmatics::{Speechmatics, SpeechmaticsSession};
 pub enum AnySpeech {
     Speechmatics(Speechmatics),
     OpenAi(OpenAiRealtime),
+    AssemblyAi(AssemblyAi),
 }
 
 /// A live session of any speech protocol.
@@ -32,6 +35,7 @@ pub enum AnySpeech {
 pub enum AnySession {
     Speechmatics(SpeechmaticsSession),
     OpenAi(OpenAiSession),
+    AssemblyAi(AssemblyAiSession),
 }
 
 impl SpeechProvider for AnySpeech {
@@ -41,6 +45,15 @@ impl SpeechProvider for AnySpeech {
         match self {
             AnySpeech::Speechmatics(p) => p.open().await.map(AnySession::Speechmatics),
             AnySpeech::OpenAi(p) => p.open().await.map(AnySession::OpenAi),
+            AnySpeech::AssemblyAi(p) => p.open().await.map(AnySession::AssemblyAi),
+        }
+    }
+
+    fn set_terms(&self, terms: &[String]) {
+        match self {
+            AnySpeech::Speechmatics(p) => p.set_terms(terms),
+            AnySpeech::OpenAi(p) => p.set_terms(terms),
+            AnySpeech::AssemblyAi(p) => p.set_terms(terms),
         }
     }
 }
@@ -50,6 +63,7 @@ impl LiveSession for AnySession {
         match self {
             AnySession::Speechmatics(s) => s.send_audio(pcm).await,
             AnySession::OpenAi(s) => s.send_audio(pcm).await,
+            AnySession::AssemblyAi(s) => s.send_audio(pcm).await,
         }
     }
 
@@ -57,6 +71,7 @@ impl LiveSession for AnySession {
         match self {
             AnySession::Speechmatics(s) => s.finish().await,
             AnySession::OpenAi(s) => s.finish().await,
+            AnySession::AssemblyAi(s) => s.finish().await,
         }
     }
 }
@@ -141,6 +156,7 @@ fn speech_for(
     match protocol(config, &s.provider)? {
         Protocol::SpeechmaticsRt => Ok(AnySpeech::Speechmatics(Speechmatics::new(s, key))),
         Protocol::OpenaiRealtime => Ok(AnySpeech::OpenAi(OpenAiRealtime::new(s, key))),
+        Protocol::AssemblyaiRt => Ok(AnySpeech::AssemblyAi(AssemblyAi::new(s, key))),
         other => Err(wrong_role(&s.provider, other, "speech")),
     }
 }
@@ -448,6 +464,23 @@ pub fn resolve(
         speech: speech_with_fallback(config, keys)?,
         cleanup: cleanup_with_fallback(config, keys)?,
     })
+}
+
+/// The providers with the user's dictionary, as they are built at launch and on each switch
+/// (spec 93, R-4; #1043, AC-7): its line in both cleanup prompts, its written forms as the speech
+/// provider's words to expect (main and fallback). `cap` is `dictation.dictionary_prompt_cap`.
+pub fn with_dictionary(
+    providers: Providers<Speech, Cleanup>,
+    dictionary: &Dictionary,
+    cap: usize,
+) -> Providers<Speech, Cleanup> {
+    providers.speech.set_terms(&dictionary.speech_terms());
+    Providers {
+        cleanup: providers
+            .cleanup
+            .with_dictionary(&dictionary.prompt_line(cap)),
+        ..providers
+    }
 }
 
 fn protocol(config: &Config, provider: &str) -> Result<Protocol, Error> {

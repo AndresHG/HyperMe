@@ -92,4 +92,6 @@ async fn a_saved_dictionary_follows_a_provider_switch() {
         "{:?}",
         new_log.entries()
     );
+    // #1043 AC-7: and the speech provider switched in gets its words as key terms.
+    assert!(new_log.has("terms: Zentrix"), "{:?}", new_log.entries());
 }

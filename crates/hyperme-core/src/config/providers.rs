@@ -24,15 +24,18 @@ pub enum Protocol {
     OpenaiResponses,
     /// Anthropic's Messages API, which carries Claude's thinking (issue #547; spec 560, R-5).
     AnthropicMessages,
+    /// AssemblyAI's v3 streaming WebSocket API (#1043).
+    AssemblyaiRt,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 5] = [
+    pub const ALL: [Protocol; 6] = [
         Protocol::SpeechmaticsRt,
         Protocol::OpenaiChat,
         Protocol::OpenaiRealtime,
         Protocol::OpenaiResponses,
         Protocol::AnthropicMessages,
+        Protocol::AssemblyaiRt,
     ];
 
     /// The name written in the catalogue.
@@ -43,6 +46,7 @@ impl Protocol {
             Protocol::OpenaiRealtime => "openai-realtime",
             Protocol::OpenaiResponses => "openai-responses",
             Protocol::AnthropicMessages => "anthropic-messages",
+            Protocol::AssemblyaiRt => "assemblyai-rt",
         }
     }
 
@@ -50,7 +54,9 @@ impl Protocol {
     /// R-18, slice 3).
     pub fn roles(self) -> &'static [Role] {
         match self {
-            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
+            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime | Protocol::AssemblyaiRt => {
+                &[Role::Speech]
+            }
             Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
                 &[Role::Cleanup, Role::Commands]
             }
@@ -60,7 +66,9 @@ impl Protocol {
     /// The URL schemes its endpoint may use.
     pub(super) fn schemes(self) -> &'static [&'static str] {
         match self {
-            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &["wss", "ws"],
+            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime | Protocol::AssemblyaiRt => {
+                &["wss", "ws"]
+            }
             Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
                 &["https", "http"]
             }
@@ -144,6 +152,13 @@ pub struct ProviderEntry {
     /// pay for it.
     #[serde(default)]
     pub key_note: Option<String>,
+    /// One line on what the provider may do with what it is sent, shown on its page in Settings
+    /// whether or not there is a key (#1043, AC-5).
+    #[serde(default)]
+    pub data_note: Option<String>,
+    /// Where the provider's own data settings are, linked beside `data_note`.
+    #[serde(default)]
+    pub data_url: Option<String>,
     /// The roles it is offered for; each must be one its protocol can fill.
     #[serde(deserialize_with = "roles")]
     pub roles: Vec<Role>,
@@ -287,7 +302,9 @@ pub fn reasoning_wire(
         (Protocol::OpenaiChat | Protocol::OpenaiResponses, level) => {
             ReasoningWire::Effort(level.to_owned())
         }
-        (Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime, _) => ReasoningWire::Omit,
+        (Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime | Protocol::AssemblyaiRt, _) => {
+            ReasoningWire::Omit
+        }
     }
 }
 

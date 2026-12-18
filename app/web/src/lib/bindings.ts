@@ -351,6 +351,8 @@ export const commands = {
 	providerAdd: (name: string, endpoint: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("provider_add", { name, endpoint }, options),
 	/**  "Get a key" for any provider in the catalogue: opens its key page in the browser. */
 	providerKeyPage: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("provider_key_page", { provider }, options),
+	/**  The data note's link (#1043, AC-5): opens the provider's own data settings in the browser. */
+	providerDataPage: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("provider_data_page", { provider }, options),
 	/**
 	 *  The model menu of `provider`, fetched when the page opens the menu, never on the dictation
 	 *  path (R-15 to R-17).
@@ -2603,6 +2605,10 @@ export type ProviderView_Deserialize = {
 	has_key_page: boolean,
 	/**  One line beside the key field while there is no key, from the catalogue. */
 	key_note?: string | null,
+	/**  One line on what the provider may do with what it is sent, always shown (#1043, AC-5). */
+	data_note?: string | null,
+	/**  Whether the catalogue names the provider's data settings page, for the note's link. */
+	has_data_page: boolean,
 	models: ModelView[],
 };
 
@@ -2616,6 +2622,10 @@ export type ProviderView_Serialize = {
 	has_key_page: boolean,
 	/**  One line beside the key field while there is no key, from the catalogue. */
 	key_note: string | null,
+	/**  One line on what the provider may do with what it is sent, always shown (#1043, AC-5). */
+	data_note: string | null,
+	/**  Whether the catalogue names the provider's data settings page, for the note's link. */
+	has_data_page: boolean,
 	models: ModelView[],
 };
 

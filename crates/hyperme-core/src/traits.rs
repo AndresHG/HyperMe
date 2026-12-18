@@ -56,6 +56,11 @@ pub trait SpeechProvider {
 
     /// Opens and configures a streaming session, on key-down.
     fn open(&self) -> impl Future<Output = Result<Self::Session, Error>> + Send;
+
+    /// Replaces the words the next sessions give the model in advance: the dictionary's
+    /// written forms, from [`crate::dictionary::Dictionary::speech_terms`] (#1043). Each
+    /// provider keeps what its service takes; providers that take none ignore them.
+    fn set_terms(&self, _terms: &[String]) {}
 }
 
 /// One dictation being streamed. Dropping it closes the session.

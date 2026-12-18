@@ -1229,6 +1229,35 @@ async fn a_saved_dictionary_applies_from_the_next_dictation() {
     assert!(log.has("dictionary:\n\nThe speaker's dictionary: Zentrix."));
 }
 
+/// #1043 AC-7: a dictionary saved while the app runs reaches the speech provider's key terms
+/// before the next dictation's session opens, as it reaches the cleanup prompt (spec 93, R-10a).
+#[tokio::test(start_paused = true)]
+async fn a_saved_dictionary_reaches_the_speech_terms_before_the_session_opens() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "send the sun trix report today");
+    let cleanup = FakeCleanup::new(&log, "Send the report today.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    h.dictionary
+        .send(hyperme_core::dictionary::Dictionary::parse(
+            "Zentrix: sun trix\nHyper",
+        ));
+    h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(1000)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    let entries = log.entries();
+    let terms = entries.iter().position(|e| e == "terms: Hyper, Zentrix");
+    let open = entries.iter().position(|e| e == "speech open start");
+    assert!(
+        terms.is_some() && terms < open,
+        "the terms go before the session opens: {entries:?}"
+    );
+}
+
 // ---- Hands-free (#167): double-tap to lock, tap again to stop ----
 
 /// Taps the hotkey, then presses it again `gap` after the release.

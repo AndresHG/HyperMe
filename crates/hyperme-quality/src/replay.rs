@@ -101,6 +101,10 @@ impl<S: SpeechProvider + Sync> SpeechProvider for KeepRaw<'_, S> {
             seen: self.seen.clone(),
         })
     }
+
+    fn set_terms(&self, terms: &[String]) {
+        self.inner.set_terms(terms);
+    }
 }
 
 impl<L: LiveSession + Send> LiveSession for KeepRawSession<L> {
@@ -1446,5 +1450,33 @@ mod tests {
                 "{name}: not the rest of the sample, whole and in order"
             );
         }
+    }
+
+    /// #1043, AC-7: the harness's wrapper hands the dictionary's terms to the provider it
+    /// wraps, so a replay runs with the same words to expect as the app.
+    #[test]
+    fn keep_raw_passes_the_terms_on() {
+        #[derive(Default)]
+        struct Terms(Mutex<Vec<String>>);
+
+        impl SpeechProvider for Terms {
+            type Session = KeepFramesSession;
+
+            async fn open(&self) -> Result<KeepFramesSession, Error> {
+                unreachable!("only the terms are set")
+            }
+
+            fn set_terms(&self, terms: &[String]) {
+                *self.0.lock().unwrap() = terms.to_vec();
+            }
+        }
+
+        let inner = Terms::default();
+        let wrapper = super::KeepRaw {
+            inner: &inner,
+            seen: Default::default(),
+        };
+        wrapper.set_terms(&["Zentrix".to_owned()]);
+        assert_eq!(*inner.0.lock().unwrap(), ["Zentrix"]);
     }
 }
