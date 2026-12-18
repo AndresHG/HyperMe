@@ -20,6 +20,7 @@ fn haiku_has_its_joined_score_at_low() {
     assert_eq!(score.split, "joined");
     assert_eq!((score.right, score.answers), (1241, 1323));
     assert_eq!((score.p50_ms, score.p90_ms), (1270, 2028));
+    assert!((score.usd_per_command - 0.00038).abs() < 1e-9);
     assert!(
         score.source.starts_with("docs/results/"),
         "{}",
