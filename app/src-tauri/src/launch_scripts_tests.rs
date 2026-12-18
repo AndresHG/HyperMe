@@ -145,11 +145,13 @@ fn keys_lines(text: &str) -> Vec<&str> {
 /// `scripts/test-hands-on.sh` is its test, and launches nothing.
 /// `scripts/rig-live.sh` (T-7, spec 671 AC-30) starts the rig build with the switch so a scripted
 /// Escape reaches the card and the sheet; it runs on a hosted runner only, and is held to
-/// [`hosted_keys_check`].
-const KEYS_EXCEPTIONS: [&str; 3] = [
+/// [`hosted_keys_check`]. `scripts/quick-panel-spike.sh` (spec 1049, slice 0) does the same, so
+/// a scripted Escape closes the web panel between opens, and is held to the same check.
+const KEYS_EXCEPTIONS: [&str; 4] = [
     "scripts/hands-on.sh",
     "scripts/test-hands-on.sh",
     "scripts/rig-live.sh",
+    "scripts/quick-panel-spike.sh",
 ];
 
 /// The scripts that start the installed kind of HyperMe: T-8's update test, and T-10's release
@@ -384,7 +386,9 @@ fn every_launching_script_requires_a_test_copy() {
                 }
             }
             "scripts/test-hands-on.sh" => assert_eq!(launch_check(read(name)), None),
-            "scripts/rig-live.sh" => assert_eq!(hosted_keys_check(read(name)), Ok(())),
+            "scripts/rig-live.sh" | "scripts/quick-panel-spike.sh" => {
+                assert_eq!(hosted_keys_check(read(name)), Ok(()), "{name}")
+            }
             other => panic!("{other} is a keys-switch exception with no rule of its own"),
         }
     }

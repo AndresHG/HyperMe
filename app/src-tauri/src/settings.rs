@@ -145,6 +145,10 @@ struct ProviderView {
     has_key_page: bool,
     /// One line beside the key field while there is no key, from the catalogue.
     key_note: Option<String>,
+    /// One line on what the provider may do with what it is sent, always shown (#1043, AC-5).
+    data_note: Option<String>,
+    /// Whether the catalogue names the provider's data settings page, for the note's link.
+    has_data_page: bool,
     models: Vec<ModelView>,
 }
 
@@ -321,6 +325,8 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                     has_key: matches!(keys.get(config.key_account(id)), Ok(Some(_))),
                     has_key_page: entry.key_url.is_some(),
                     key_note: entry.key_note.clone(),
+                    data_note: entry.data_note.clone(),
+                    has_data_page: entry.data_url.is_some(),
                     // The Commands row offers only the models that call tools (R-25, AC-12).
                     models: entry
                         .models
@@ -898,8 +904,27 @@ pub fn provider_key_page(app: AppHandle, provider: String) -> Result<(), String>
         .provider(&provider)
         .and_then(|p| p.key_url.clone())
         .ok_or_else(|| format!("{provider} has no key page"))?;
+    open_catalogue_page(&url, "key page")
+}
+
+/// The data note's link (#1043, AC-5): opens the provider's own data settings in the browser.
+#[tauri::command]
+#[specta::specta]
+pub fn provider_data_page(app: AppHandle, provider: String) -> Result<(), String> {
+    let config = load(&app)?;
+    let url = config
+        .provider(&provider)
+        .and_then(|p| p.data_url.clone())
+        .ok_or_else(|| format!("{provider} has no data settings page"))?;
+    open_catalogue_page(&url, "data settings page")
+}
+
+/// Opens a page the catalogue names, only at an https address.
+fn open_catalogue_page(url: &str, what: &str) -> Result<(), String> {
     if !url.starts_with("https") {
-        return Err("the key page in the catalogue is not an https address".to_owned());
+        return Err(format!(
+            "the {what} in the catalogue is not an https address"
+        ));
     }
     std::process::Command::new("open")
         .arg(url)
@@ -1570,5 +1595,38 @@ mod tests {
         })
         .unwrap();
         assert_eq!(view, json!({"speech": true, "cleanup": false}));
+    }
+
+    /// #1043, AC-5: the Speech row carries each provider's data note and whether the catalogue
+    /// names its data settings page, as the catalogue gives them.
+    #[test]
+    fn the_speech_row_carries_the_data_note() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG, Role};
+        use hyperme_core::secrets::MemorySecretStore;
+        let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("c.toml")).unwrap();
+        let rows = super::roles_view(&config, &MemorySecretStore::default());
+        let speech = rows
+            .iter()
+            .find(|r| r.role == Role::Speech.section())
+            .expect("a Speech row");
+        let assemblyai = speech
+            .providers
+            .iter()
+            .find(|p| p.id == "assemblyai")
+            .expect("AssemblyAI in the Speech menu");
+        let entry = config.provider("assemblyai").unwrap();
+        assert!(entry.data_note.is_some());
+        assert_eq!(assemblyai.data_note, entry.data_note);
+        assert!(assemblyai.has_data_page);
+    }
+
+    /// #1043, AC-5: a page the catalogue names opens only at an https address.
+    #[test]
+    fn a_catalogue_page_opens_only_over_https() {
+        let error = super::open_catalogue_page("http://example.com", "data settings page");
+        assert!(
+            error.unwrap_err().contains("not an https address"),
+            "refused before anything opens"
+        );
     }
 }

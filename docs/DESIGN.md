@@ -84,7 +84,10 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
   `--color-content-bg`, `--color-sidebar-bg`, `--color-card-bg`, `--color-control-bg`,
   `--color-control-border`, `--color-hover`, `--color-pressed`, `--color-selected`, `--color-fill`,
   `--color-scrim`, the system colours (`--color-red`, `--color-orange`, `--color-green`,
-  `--color-yellow`, `--color-blue`, each with a `-text` variant that meets contrast on the content background) and
+  `--color-yellow`, `--color-blue`, each with a `-text` variant that meets contrast on the content background;
+  `--color-blue-soft`, `--color-green-soft` and `--color-orange-soft` are their soft fills, for a
+  tag's tint under its `-text` colour; `--color-teal-text` and `--color-teal-soft` mark Linear in a
+  task row, teal so its tint never reads as the selected row (owner, #1048, 17 December 2026)) and
   the shadows `--shadow-card`, `--shadow-popover`, `--shadow-sheet`.
 - The accent is Hyper violet: `--color-accent` (focus rings, selection, the main button),
   `--color-accent-text` (violet text), `--color-accent-soft` and `--color-accent-selected`
@@ -104,7 +107,9 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
   transcripts, history items, dictionary entries, anything the user may want to copy.
 - **Context menus** where a Mac app has them (rows of a list: copy, delete).
 - **Hover is minimal** (Evil Martians): a faint `--color-hover` fill on rows and borderless buttons, nothing that
-  moves. **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
+  moves. One exception, the owner's (#1048, 17 December 2026): a task row in Today grows on hover
+  or keyboard focus to show its actions on a line under its text, and the rows below move down;
+  nothing on the row itself moves and no button ever covers its text. **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
   `--color-selected` when the window is not key) are always clear.
 - **Disabled:** a disabled control shows its label in `--color-label-tertiary`, has no accent fill
   (a disabled primary button looks like a disabled default button) and shows no hover or pressed change.

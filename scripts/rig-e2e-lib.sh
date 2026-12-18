@@ -15,6 +15,8 @@
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
 # Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
 tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+# #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
+tests="$tests todays_rows_show_sender_subject_and_source"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
@@ -30,6 +32,8 @@ tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 # Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
 tests="$tests a_near_form_of_the_name_routes"
+# #1043, AC-6: a dictation through AssemblyAI's stand-in, in a start of its own (`assemblyai`).
+tests="$tests a_dictation_through_assemblyai_reaches_history"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
 tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 # #971: Chat answers in the question's language, in a start of its own (`lang`) whose cleanup
@@ -268,6 +272,32 @@ a_near_form_of_the_name_routes() {
     why="the speech stand-in saw: $starts"
   fi
   report a_near_form_of_the_name_routes "$why"
+}
+
+# #1043, AC-6: with speech on AssemblyAI (the start's config names the `assemblyai-rt` stand-in),
+# the scripted press dictates through it and the History page shows the cleaned text. The session
+# the stand-in saw asked for the dictionary's terms (the name, "Hyper", is always one), language
+# detection, and no language list.
+a_dictation_through_assemblyai_reaches_history() {
+  local why="" starts
+  if ! grep -q '^protocol = "assemblyai-rt"' "${data_dir:-$work/data}/config.toml" 2> /dev/null; then
+    why="the start's config does not name AssemblyAI's protocol"
+  elif ! until_n 90 in_history_db; then
+    why="no done dictation with the cleaned text; dictations: $(sql "SELECT state || ' ' || coalesce(text, '-') FROM dictations" | paste -sd, -)"
+  else
+    open_home history
+    if ! until_n 15 on_history; then
+      why="in the store, not on the History page: $(js home 'return location.hash')"
+    fi
+  fi
+  starts=$(rig_get /rig/speech-starts)
+  if [ -z "$why" ] && ! echo "$starts" | jq -e '[.[] | select(.protocol == "assemblyai")] as $a
+      | ($a | length) >= 1 and all($a[]; (.keyterms_prompt | index("Hyper")) != null
+        and .language_detection == "true" and (has("language_codes") | not))' > /dev/null 2>&1; then
+    why="the speech stand-in saw: $starts"
+  fi
+  if home_is_open; then gone_home; fi
+  report a_dictation_through_assemblyai_reaches_history "$why"
 }
 
 # AC-28: Home asked for twice at once is one more window than before; closed through the
@@ -611,6 +641,62 @@ thread_read_off_shows_its_line() {
 calendar_tool_off_shows_its_line() {
   switched calendar_tool_off_shows_its_line list_events off \
     "Calendar is not updating: list_events is Off." calendar_reviewed_without_events
+}
+
+# --- #1029: task rows (feedback theme C) --------------------------------------------------------
+#
+# seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
+# scenario's task store as a pull writes one (source = the pull's server). The rig has no GitHub or
+# Linear stand-in: the row's tag comes from the registry's presets, which this reaches unchanged.
+seed_mirror() {
+  local db="${data_dir:-$work/data}/hyperme.sqlite3"
+  sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, created_at, arrived_day, source_untrusted)
+    VALUES ('$3', '$1', '$2', $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
+}
+# row_of <title>: the Today row with that title in Home, as "sender|title|tag|Reply buttons".
+row_of() {
+  js home "const r = [...document.querySelectorAll('#today-root .tasks [data-piece=\"task-row\"]')]
+    .find(r => (r.querySelector('.title') || {}).textContent === $(jq -n --arg t "$1" '$t'));
+    if (!r) return null;
+    const t = (s) => (r.querySelector(s) || {}).textContent || '';
+    const answers = () => [...r.querySelectorAll('button')].filter(b => /^(Reply|Draft)$/.test(b.textContent));
+    const open = () => (r.querySelector('.actions') || {}).clientHeight > 0 ? answers().length : 0;
+    const atRest = open();
+    r.querySelector('.title').focus();
+    const focused = open();
+    document.activeElement.blur();
+    return [t('.sender'), t('.title'), t('.source'), answers().length, atRest, focused].join('|')"
+}
+rows_now() { js home "return document.querySelector('#today-root .tasks').innerText.replace(/\\s+/g, ' ').slice(0, 400)"; }
+rows_are_labelled() {
+  [ "$(row_of 'Lunch on Thursday?')" = '"Sam Rivera|Lunch on Thursday?|Mail|2|0|2"' ] &&
+    [ "$(row_of 'Fix the login page')" = '"|Fix the login page|GitHub|0|0|0"' ] &&
+    [ "$(row_of 'Plan the sprint')" = '"|Plan the sprint|Linear|0|0|0"' ] &&
+    [ "$(row_of 'Call the bank')" = '"|Call the bank|You|0|0|0"' ] &&
+    ! page_has home "Reply: Lunch"
+}
+# #1029 AC-1, AC-3, AC-4: the stand-in's thread T-1 reaches Home's Today as "Sam Rivera · Lunch on
+# Thursday?" with Reply, Draft and the Mail tag, and no "Reply:"; a GitHub and a Linear mirror carry
+# their connectors' names, and a task added in Home (`tasks_add`, Home's own command) reads "You".
+todays_rows_show_sender_subject_and_source() {
+  local why=""
+  has_reply_task thread-t1 rig || review gmail > /dev/null
+  if ! until_n 20 has_reply_task thread-t1 rig; then
+    why="no open Reply task for thread-t1 (tasks: $(tasks_seen))"
+  else
+    invoke add tasks_add '{"title":"Call the bank"}'
+    answer add > /dev/null
+    why="$(seed_mirror issues e2e-issue-1 "Fix the login page")$(seed_mirror linear e2e-linear-1 "Plan the sprint")"
+    [ -z "$why" ] || why="the task store refused a seeded mirror: $why"
+  fi
+  if [ -z "$why" ]; then
+    open_home home
+    if ! until_n 20 rows_are_labelled; then
+      why="Today's rows: $(rows_now); T-1: $(row_of 'Lunch on Thursday?'); GitHub: $(row_of 'Fix the login page'); Linear: $(row_of 'Plan the sprint'); yours: $(row_of 'Call the bank')"
+    fi
+    gone_home
+  fi
+  report todays_rows_show_sender_subject_and_source "$why"
 }
 
 # --- Spec 975, slice 4: Drafts, approvals and the sign-in ---------------------------------------
@@ -1076,6 +1162,7 @@ start_of() {
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_near_form_of_the_name_routes) echo name ;;
+    a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;

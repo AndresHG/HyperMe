@@ -77,3 +77,17 @@ fn plain_correction_is_added() {
     assert_ne!(Added::Added, Added::NeedsConfirm(Refusal::CommonWord));
     let _ = format!("{:?}", Refusal::CommonWord);
 }
+
+/// #1043 AC-2: the words a speech service is given in advance: the written forms only, the
+/// name first, then the most used, each once whatever its case.
+#[test]
+fn speech_terms_put_the_name_first_then_the_most_used() {
+    let dictionary = hyperme_core::dictionary::Dictionary::parse(
+        "Zentrix: sun trix\nLinear: liner\nhyper\nKubernetes\nlinear",
+    )
+    .with_uses(vec![1, 9, 0, 3, 0]);
+    assert_eq!(
+        dictionary.speech_terms(),
+        ["hyper", "Linear", "Kubernetes", "Zentrix"]
+    );
+}

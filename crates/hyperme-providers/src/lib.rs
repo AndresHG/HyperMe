@@ -4,6 +4,7 @@
 
 pub mod actions;
 pub mod any;
+pub mod assemblyai;
 pub mod chat;
 pub mod cleanup;
 pub mod commands;

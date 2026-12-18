@@ -21,6 +21,13 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   with one To do tab in place of Today and Waiting,
   with its scope rule ("glance and act on one thing in the panel; compose, configure, browse, edit
   and review in Home") and mockups in `docs/ux/quick-panel-native/`.
+  Slice 0 (18 December 2026, [results](../results/2026-12-18-quick-panel-slice-0.md)), on the
+  macOS 26 runner: the child window follows Hyper's window-server drag in the same frame, and can be
+  re-framed mid-drag to the point when placed from Hyper's frame as AppKit holds it
+  (`hyper.frame`); placed from press plus pointer or the window server it held the gap to AppKit's
+  frame (2 to 7 pt). Slice 1 builds the child-window path; whether the hide-and-show fallback is
+  needed waits for the owner's run B. Linking SwiftUI costs under 0.1 MB at rest, so 7.3 allows
+  it, with AppKit still the default.
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
   [research](../research/2026-12-03-companion-avatar.md)).
 - The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec
@@ -93,7 +100,9 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
 | The bubble at rest | idle memory and CPU as the app's budgets | spec 391, R-50; `scripts/gate-391.sh` |
 | Key-down to recording with the bubble | under 50 ms | spec 391, R-52 |
 
-Gate results: `docs/results/2026-12-05-hyper-gate-96.md` and the files beside it.
+Gate results: `docs/results/2026-12-05-hyper-gate-96.md` and the files beside it. The web quick
+panel's baseline, which spec 1049 R-18 to R-21 are held against:
+`docs/results/2026-12-18-quick-panel-slice-0.md` (`scripts/quick-panel-spike.sh`).
 
 ## Links
 

@@ -89,10 +89,11 @@ pub(super) async fn load_later(
     zone: &(dyn Zone + Sync),
     rules: &DayRules,
     now: UtcDateTime,
+    labels: &RowLabels,
 ) -> Result<Vec<LaterDay>, String> {
     let (today, _) = today_of(zone, rules, now);
     let open = store.open().await.map_err(|e| e.to_string())?;
-    Ok(later_days(&order_later(&open, today), today))
+    Ok(later_days(&order_later(&open, today), today, labels))
 }
 
 /// The snapshot Today is built from, and the moment it is built for.

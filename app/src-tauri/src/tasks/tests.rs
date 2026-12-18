@@ -371,7 +371,13 @@ fn the_today_block_lists_meetings_with_the_next_one_in_minutes() {
         meeting("Planning", local(FRI, 10, 0), 60),
         meeting("1:1", local(FRI, 15, 0), 30),
     ];
-    let page = today_page(&view, &meetings, now, &FixedClock(now));
+    let page = today_page(
+        &view,
+        &meetings,
+        now,
+        &FixedClock(now),
+        &RowLabels::default(),
+    );
     let rows: Vec<(&str, &str, Option<i64>, bool, bool)> = page
         .meetings
         .iter()
@@ -418,7 +424,7 @@ fn the_today_block_marks_new_unblocked_and_waiting() {
     let now = local(FRI, 15, 30);
     let clock = FixedClock(now);
     let view = block_on(load_today(&store, &clock, &DayRules::default(), now)).unwrap();
-    let page = today_page(&view, &[], now, &clock);
+    let page = today_page(&view, &[], now, &clock, &RowLabels::default());
     assert_eq!(page.waiting.len(), 1);
     assert_eq!(page.waiting[0].on, "Call the insurance");
     let book = page
@@ -432,7 +438,7 @@ fn the_today_block_marks_new_unblocked_and_waiting() {
     block_on(act(&store, ins, Act::Drop, day(FRI), ms(now))).unwrap();
     store.mark_seen(day(FRI), ms(now)).unwrap();
     let view = block_on(load_today(&store, &clock, &DayRules::default(), now)).unwrap();
-    let page = today_page(&view, &[], now, &clock);
+    let page = today_page(&view, &[], now, &clock, &RowLabels::default());
     let unblocked = page.lines.iter().find(|l| l.id == send).unwrap();
     assert_eq!(unblocked.marks, ["blocker dropped"]);
     assert!(!page.has_new, "seen clears new");
@@ -567,7 +573,7 @@ fn keep_stops_asking_about_a_stale_task() {
     let clock = FixedClock(now);
     let stale = |store: &SqliteTaskStore| {
         let view = block_on(load_today(store, &clock, &DayRules::default(), now)).unwrap();
-        today_page(&view, &[], now, &clock)
+        today_page(&view, &[], now, &clock, &RowLabels::default())
             .lines
             .iter()
             .find(|l| l.id == id)
@@ -1286,10 +1292,19 @@ fn the_sheets_today_is_homes_today_with_a_limit() {
         meeting("Planning", local(FRI, 10, 0), 60),
     ];
     let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
-    let home = today_page(&view, &meetings, now, &clock);
+    let home = today_page(&view, &meetings, now, &clock, &RowLabels::default());
 
     let (snapshot, at) = block_on(load_snapshot(&store, &clock, &rules, now)).unwrap();
-    let sheet = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 3).today;
+    let sheet = sheet_tasks(
+        &snapshot,
+        &at,
+        &meetings,
+        now,
+        &clock,
+        3,
+        &RowLabels::default(),
+    )
+    .today;
     assert_eq!(sheet.count, 5, "every ready task, before the limit");
     assert_eq!(
         sheet.page.lines,
@@ -1310,7 +1325,15 @@ fn the_sheets_today_is_homes_today_with_a_limit() {
     assert_eq!(sheet.page.done_today, home.done_today);
 
     let evening = local(FRI, 18, 0);
-    let late = sheet_tasks(&snapshot, &at, &meetings, evening, &FixedClock(evening), 3);
+    let late = sheet_tasks(
+        &snapshot,
+        &at,
+        &meetings,
+        evening,
+        &FixedClock(evening),
+        3,
+        &RowLabels::default(),
+    );
     assert!(late.today.page.meetings.is_empty(), "all ended");
     assert_eq!(limit_today(home, 10).page.lines.len(), 5);
 }
@@ -1331,7 +1354,7 @@ fn stale_tasks_wait_from_the_same_snapshot() {
     let clock = FixedClock(now);
     let (snapshot, at) =
         block_on(load_snapshot(&store, &clock, &DayRules::default(), now)).unwrap();
-    let sheet = sheet_tasks(&snapshot, &at, &[], now, &clock, 10);
+    let sheet = sheet_tasks(&snapshot, &at, &[], now, &clock, 10, &RowLabels::default());
     assert_eq!(
         sheet.stale,
         [hyperme_core::sheet::StaleWait {
@@ -1406,7 +1429,15 @@ fn the_sheet_reads_make_no_network_request() {
     let (snapshot, at) =
         block_on(load_snapshot(&store, &clock, &DayRules::default(), now)).unwrap();
     let meetings = sync::meetings_on(&*store, at.today, &clock).unwrap();
-    let tasks = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 20);
+    let tasks = sheet_tasks(
+        &snapshot,
+        &at,
+        &meetings,
+        now,
+        &clock,
+        20,
+        &RowLabels::default(),
+    );
     let waits = hyperme_core::sheet::needs_ok_waits(&registry, &connectors, &*store);
     let open = crate::sheet::open_view(Some(tasks), &waits, &[], true, None, Some(at.today));
 
@@ -1479,6 +1510,25 @@ fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
     }
 
     let now = local(FRI, 12, 0);
+    // A full mail cache: 14 days of a busy inbox, for the rows' senders (#1029).
+    {
+        use hyperme_core::sync::{MailMeta, MailStore};
+        let threads: Vec<MailMeta> = (0..1000)
+            .map(|i| MailMeta {
+                account: "google:personal".into(),
+                id: format!("busy-{i}"),
+                subject: format!("Invented subject {i}"),
+                sender: hyperme_core::people::Mailbox::parse(&format!(
+                    "Sender {i} <s{i}@example.test>"
+                )),
+                snippet: "Invented preview".repeat(8),
+                received_at: now - SignedDuration::minutes(i),
+                labels: vec!["INBOX".into()],
+                to_answer: i % 3 == 0,
+            })
+            .collect();
+        store.upsert(&threads).unwrap();
+    }
     let clock = FixedClock(now);
     let rules = DayRules::default();
     let suggestions = || -> Vec<hyperme_core::sheet::SuggestionWait> {
@@ -1496,7 +1546,20 @@ fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
     let open = || {
         let (snapshot, at) = block_on(load_snapshot(&store, &clock, &rules, now)).unwrap();
         let meetings = sync::meetings_on(&*store, at.today, &clock).unwrap();
-        let tasks = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 20);
+        let tasks = sheet_tasks(
+            &snapshot,
+            &at,
+            &meetings,
+            now,
+            &clock,
+            20,
+            // #1029: the rows' labels as an open builds them, the registry read again and the
+            // whole mail cache read once (review of PR 1033).
+            &RowLabels::new(
+                &hyperme_core::registry::Registry::load(None, &[]).unwrap(),
+                &*store,
+            ),
+        );
         let waits = hyperme_core::sheet::needs_ok_waits(&registry, &connectors, &*store);
         let view = crate::sheet::open_view(
             Some(tasks),
@@ -1691,6 +1754,12 @@ fn a_reply_closed_in_hyperme_leaves_the_card_and_the_day_answer() {
     assert_eq!(card.mail_to_answer, Part::Ready(7));
 }
 
+/// The connectors' built-in registry and the store's mail senders, as Home reads them.
+fn labels(store: &SqliteTaskStore) -> RowLabels {
+    let registry = hyperme_core::registry::Registry::load(None, &[]).unwrap();
+    RowLabels::new(&registry, store)
+}
+
 /// Spec 381 AC-5, R-9: Reply tasks in Today carry Reply, and Today keeps its order; other lines
 /// do not. With no mail mirror (no mail account), no line does.
 #[test]
@@ -1699,27 +1768,191 @@ fn reply_tasks_in_today_carry_reply() {
     let store = mail_store("today_reply", at);
     let clock = FixedClock(at);
     let view = block_on(load_today(&store, &clock, &DayRules::default(), at)).unwrap();
-    let before: Vec<String> = today_page(&view, &[], at, &clock)
+    let before: Vec<TaskId> = today_page(&view, &[], at, &clock, &RowLabels::default())
         .lines
         .iter()
-        .map(|l| l.title.clone())
+        .map(|l| l.id)
         .collect();
 
-    let mut page = today_page(&view, &[], at, &clock);
-    mark_replies(&mut page, &view, &["gmail".to_owned()]);
+    let page = today_page(&view, &[], at, &clock, &labels(&store));
     let replies: Vec<&str> = page
         .lines
         .iter()
         .filter(|l| l.reply)
         .map(|l| l.title.as_str())
         .collect();
-    assert_eq!(replies, vec!["Reply: t1", "Reply: t3"]);
-    let after: Vec<String> = page.lines.iter().map(|l| l.title.clone()).collect();
+    assert_eq!(replies, vec!["t1", "t3"]);
+    let after: Vec<TaskId> = page.lines.iter().map(|l| l.id).collect();
     assert_eq!(after, before, "Today keeps its order");
 
-    let mut off = today_page(&view, &[], at, &clock);
-    mark_replies(&mut off, &view, &[]);
+    let off = today_page(&view, &[], at, &clock, &RowLabels::default());
     assert!(off.lines.iter().all(|l| !l.reply));
+}
+
+/// #1029 AC-1, AC-3: a mail task reads its sender, then its subject without "Reply: ", in Home
+/// and in the quick sheet; the stored title is untouched, and a renamed one keeps its name.
+#[test]
+fn a_mail_row_reads_sender_then_subject() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("mail_row_sender", at);
+    let clock = FixedClock(at);
+    let t3 = block_on(store.open())
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title == "Reply: t3")
+        .unwrap();
+    block_on(store.update(
+        t3.id,
+        TaskUpdate {
+            title: Some("Ask about the slides".into()),
+            ..TaskUpdate::default()
+        },
+    ))
+    .unwrap();
+    // A thread the mail cache no longer holds (kept 14 days): the subject alone.
+    let mut gone = task("Reply: Old thread", day(FRI), day(FRI));
+    gone.day = None;
+    gone.source = Source::Mirror {
+        name: "gmail".into(),
+        account: Some("google:personal".into()),
+        reference: "t-gone".into(),
+        url: None,
+        untrusted: true,
+    };
+    block_on(store.upsert_mirror(gone, None)).unwrap();
+    // A sender with no name reads as its address (AC-1).
+    {
+        use hyperme_core::sync::{MailMeta, MailStore};
+        store
+            .upsert(&[MailMeta {
+                account: "google:personal".into(),
+                id: "t-bare".into(),
+                subject: "Bare thread".into(),
+                sender: hyperme_core::people::Mailbox::parse("bare@example.test"),
+                snippet: String::new(),
+                received_at: at - SignedDuration::hours(1),
+                labels: vec!["INBOX".into()],
+                to_answer: true,
+            }])
+            .unwrap();
+    }
+    let mut bare = task("Reply: Bare thread", day(FRI), day(FRI));
+    bare.day = None;
+    bare.source = Source::Mirror {
+        name: "gmail".into(),
+        account: Some("google:personal".into()),
+        reference: "t-bare".into(),
+        url: None,
+        untrusted: true,
+    };
+    block_on(store.upsert_mirror(bare, None)).unwrap();
+    let labels = labels(&store);
+
+    let view = block_on(load_today(&store, &clock, &DayRules::default(), at)).unwrap();
+    let page = today_page(&view, &[], at, &clock, &labels);
+    let mail: Vec<(Option<&str>, &str, &str)> = page
+        .lines
+        .iter()
+        .filter(|l| l.source.key == "mail")
+        .map(|l| {
+            (
+                l.sender.as_deref(),
+                l.title.as_str(),
+                l.source.label.as_str(),
+            )
+        })
+        .collect();
+    assert!(
+        mail.contains(&(Some("bare@example.test"), "Bare thread", "Mail")),
+        "AC-1: the address stands in for a missing name: {mail:?}"
+    );
+    let mail: Vec<_> = mail.into_iter().filter(|m| m.1 != "Bare thread").collect();
+    assert_eq!(
+        mail,
+        [
+            (Some("Sender 1"), "t1", "Mail"),
+            (Some("Sender 3"), "Ask about the slides", "Mail"),
+            (None, "Old thread", "Mail"),
+        ]
+    );
+    let stored = block_on(store.open()).unwrap();
+    assert!(
+        stored.iter().any(|t| t.title == "Reply: t1"),
+        "AC-3: stored as before"
+    );
+
+    let (snapshot, now) =
+        block_on(load_snapshot(&store, &clock, &DayRules::default(), at)).unwrap();
+    let sheet = sheet_tasks(&snapshot, &now, &[], at, &clock, 20, &labels).today;
+    let t1 = sheet.page.lines.iter().find(|l| l.title == "t1").unwrap();
+    assert_eq!(
+        t1.sender.as_deref(),
+        Some("Sender 1"),
+        "the quick sheet's row too"
+    );
+}
+
+/// #1029 AC-4: each row carries its source: You for a task added in HyperMe, Mail, the
+/// connector's name for GitHub and Linear mirrors, in Today and in Later; a mirror whose pull
+/// is gone shows its source's name.
+#[test]
+fn every_row_carries_its_source() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("row_sources", at);
+    let clock = FixedClock(at);
+    let mirror = |title: &str, name: &str, planned: Date| NewTask {
+        source: Source::Mirror {
+            name: name.into(),
+            account: None,
+            reference: title.to_owned(),
+            url: None,
+            untrusted: true,
+        },
+        ..task(title, planned, day(FRI))
+    };
+    for (title, name) in [
+        ("Fix the login page", "issues"),
+        ("Plan the sprint", "linear"),
+        ("From a removed server", "custom"),
+    ] {
+        block_on(store.upsert_mirror(mirror(title, name, day(FRI)), None)).unwrap();
+    }
+    block_on(store.upsert_mirror(mirror("Ship the release", "linear", day(28)), None)).unwrap();
+    let labels = labels(&store);
+
+    let view = block_on(load_today(&store, &clock, &DayRules::default(), at)).unwrap();
+    let page = today_page(&view, &[], at, &clock, &labels);
+    let tag = |title: &str| {
+        let row = page.lines.iter().find(|l| l.title == title).unwrap();
+        (row.source.key.clone(), row.source.label.clone())
+    };
+    let pair = |k: &str, l: &str| (k.to_owned(), l.to_owned());
+    assert_eq!(tag("To-do 1"), pair("you", "You"));
+    assert_eq!(tag("t1"), pair("mail", "Mail"));
+    assert_eq!(tag("Fix the login page"), pair("github", "GitHub"));
+    assert_eq!(tag("Plan the sprint"), pair("linear", "Linear"));
+    assert_eq!(tag("From a removed server"), pair("other", "custom"));
+    assert!(
+        page.lines
+            .iter()
+            .filter(|l| l.source.key != "mail")
+            .all(|l| l.sender.is_none())
+    );
+
+    let later = block_on(load_later(
+        &store,
+        &clock,
+        &DayRules::default(),
+        at,
+        &labels,
+    ))
+    .unwrap();
+    let ship = later
+        .iter()
+        .flat_map(|d| &d.lines)
+        .find(|l| l.title == "Ship the release")
+        .unwrap();
+    assert_eq!(ship.source.label, "Linear", "Later's rows too");
 }
 
 /// Spec 381 AC-3, R-5: a Reply task's link is its thread in Gmail from the mail pull's link, in
@@ -1788,6 +2021,7 @@ fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
         &FixedClock(now),
         &DayRules::default(),
         now,
+        &RowLabels::default(),
     ))
     .unwrap();
     let days: Vec<(&str, &str)> = later
@@ -1838,6 +2072,7 @@ fn later_marks_deadlines_and_years() {
         &FixedClock(now),
         &DayRules::default(),
         now,
+        &RowLabels::default(),
     ))
     .unwrap();
     assert_eq!(later[0].lines[0].marks, ["by Fri 4 Dec"]);
@@ -1855,7 +2090,14 @@ fn later_counts_today_from_day_start() {
     let rules = DayRules::default();
 
     let night = local(28, 0, 25);
-    let later = block_on(load_later(&store, &FixedClock(night), &rules, night)).unwrap();
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(night),
+        &rules,
+        night,
+        &RowLabels::default(),
+    ))
+    .unwrap();
     assert_eq!(later.len(), 1);
     assert_eq!(later[0].label, "Tomorrow");
     assert_eq!(later[0].lines[0].title, "Call the bank");
@@ -1863,7 +2105,14 @@ fn later_counts_today_from_day_start() {
     assert!(view.lines.is_empty());
 
     let morning = local(28, 4, 0);
-    let later = block_on(load_later(&store, &FixedClock(morning), &rules, morning)).unwrap();
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(morning),
+        &rules,
+        morning,
+        &RowLabels::default(),
+    ))
+    .unwrap();
     assert!(later.is_empty());
     let view = block_on(load_today(&store, &FixedClock(morning), &rules, morning)).unwrap();
     assert_eq!(view.lines[0].title, "Call the bank");
@@ -1884,6 +2133,7 @@ fn a_waiting_later_task_is_marked_after_its_blocker() {
         &FixedClock(now),
         &DayRules::default(),
         now,
+        &RowLabels::default(),
     ))
     .unwrap();
     assert_eq!(later[0].lines[0].marks, ["after Call the insurance"]);
@@ -1912,7 +2162,14 @@ fn later_rows_act_like_todays() {
     .unwrap();
     block_on(act(&store, dropped, Act::Drop, day(FRI), ms(now))).unwrap();
 
-    let later = block_on(load_later(&store, &clock, &rules, now)).unwrap();
+    let later = block_on(load_later(
+        &store,
+        &clock,
+        &rules,
+        now,
+        &RowLabels::default(),
+    ))
+    .unwrap();
     let titles: Vec<&str> = later
         .iter()
         .flat_map(|d| d.lines.iter().map(|l| l.title.as_str()))
@@ -1935,7 +2192,7 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
     let rules = DayRules::default();
     let has_new = || {
         let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
-        today_page(&view, &[], now, &clock).has_new
+        today_page(&view, &[], now, &clock, &RowLabels::default()).has_new
     };
     assert!(!has_new());
     let plan = Plan {

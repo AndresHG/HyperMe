@@ -4,8 +4,8 @@
 use std::fmt;
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt, StreamExt};
 use hyperme_core::traits::{Error, ErrorKind};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -36,6 +36,24 @@ pub(crate) fn auth_error(provider: &str) -> Error {
     )
 }
 
+/// "Speechmatics is busy: too many sessions at once. Try again.": the provider refused a new
+/// session for the plan's limit, `why` in its own terms. Words the pill and History can show as
+/// they are (R-21).
+pub(crate) fn busy_error(name: &str, why: &str) -> Error {
+    Error {
+        kind: ErrorKind::Busy,
+        message: format!("{name} is busy: {why}. Try again."),
+    }
+}
+
+/// The provider's id with a capital, for a message: "speechmatics" is "Speechmatics".
+pub(crate) fn capitalised(provider: &str) -> String {
+    let mut name = provider.chars();
+    name.next()
+        .map(|c| c.to_uppercase().chain(name).collect())
+        .unwrap_or_default()
+}
+
 pub(crate) fn dropped(provider: &str, e: impl fmt::Display) -> Error {
     provider_error(
         provider,
@@ -51,6 +69,17 @@ pub(crate) async fn connect(
     endpoint: &str,
     key: &str,
 ) -> Result<(Sink, Stream), Error> {
+    connect_with(provider, endpoint, &format!("Bearer {key}")).await
+}
+
+/// Opens the socket with `authorization` as the whole `Authorization` header, for a provider
+/// that takes the bare key (AssemblyAI). Errors as [`connect`]; neither names the endpoint,
+/// which can hold the user's dictionary in its query.
+pub(crate) async fn connect_with(
+    provider: &str,
+    endpoint: &str,
+    authorization: &str,
+) -> Result<(Sink, Stream), Error> {
     let mut request = endpoint.into_client_request().map_err(|e| {
         provider_error(
             provider,
@@ -58,7 +87,7 @@ pub(crate) async fn connect(
             format!("the endpoint is not valid: {e}"),
         )
     })?;
-    let mut auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+    let mut auth = HeaderValue::from_str(authorization).map_err(|_| {
         provider_error(
             provider,
             ErrorKind::Auth,
@@ -88,5 +117,34 @@ pub(crate) async fn connect(
             ErrorKind::Network,
             format!("could not connect: {other}"),
         )),
+    }
+}
+
+/// The write half of a session's socket. Dropping it sends a Close frame on a spawned task:
+/// Speechmatics counts a session against the plan's limit of sessions at once until it is
+/// closed, and a socket dropped without one kept its place for seconds (29 November 2026);
+/// AssemblyAI bills for the time a socket is open.
+pub(crate) struct Closer(pub(crate) Option<Sink>);
+
+impl Closer {
+    /// Only while opening, before anything can take the sink.
+    pub(crate) fn get(&mut self) -> &mut Sink {
+        self.0
+            .as_mut()
+            .expect("the sink is taken only when the session ends")
+    }
+}
+
+impl Drop for Closer {
+    fn drop(&mut self) {
+        let Some(mut sink) = self.0.take() else {
+            return;
+        };
+        // Without a runtime (the app quitting) the socket just drops.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = timeout(Duration::from_secs(2), sink.send(Message::Close(None))).await;
+            });
+        }
     }
 }

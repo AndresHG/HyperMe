@@ -41,6 +41,26 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   sizing is `fitText` in `app/web/src/lib/ui`, since macOS 13's web view has no `field-sizing`;
   Chat's field grows with code of its own and can move to it.
 
+- Task rows (feedback theme C, owner's notepad of 6 December 2026 and his words of 17 December
+  2026; [#1029](https://github.com/AndresHG/hyperme/issues/1029)): a mail task reads
+  "Sender · Subject", both cut to fit, with no "Reply:"; every row carries a small soft tag for its
+  source (Mail, the connector's name, "You" for one added in HyperMe) in one list; Reply and Draft
+  never move on hover; a narrow row folds its tools into "⋯"; no Rename button (double-click, or
+  Enter on the focused title). The tag's look went to the owner as a default-and-veto card
+  ([#1048](https://github.com/AndresHG/hyperme/issues/1048)); he did not accept it and picked,
+  from machine-made frames on 17 December 2026: a coloured source icon after the check (a grey
+  person for his own tasks), in Home a short tint behind it for Mail (blue), Linear (teal) and
+  Calendar (green), none for GitHub or his own; every row one line of one height at rest; on
+  hover or keyboard focus the row grows and shows Reply, Draft and "⋯" on a line under its text,
+  in Home and in the quick panel (Reply and Draft there too). This settles feedback items 11
+  and 12 (buttons that moved on hover, buttons that overlapped on a narrow window). The trade he
+  accepted: when the pointer leaves an open row it folds and the rows below lift by one line, so a
+  fast flick down can land on the next row's actions line rather than its check (never on another
+  row's Done); keyboard focus only grows the row downward.
+  A row narrower than 200 points (Home's smallest window) drops its icon, keeps a few letters of
+  its title while the marks give way, and wraps its actions inside the row (design pass on #1033;
+  default and veto, #1063).
+
 ## Rules
 
 - A page calls Rust only through the generated bindings (`app/web/src/lib/bindings.ts`); after
@@ -57,6 +77,11 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   top (`Sheet`'s stack). A page's own keys under a sheet check `onTopSheet` before acting; a
   question meant to sit over another sheet opens only once that sheet shows
   ([#374](https://github.com/AndresHG/hyperme/issues/374)).
+- A task row's tag, sender and shown title are made in one place, `RowLabels`
+  (`app/src-tauri/src/tasks/today.rs`), for Home's Today, Later and the quick sheet. The stored
+  title of a mail task keeps "Reply: " (the briefing and Chat read it); only the row drops it.
+  The tag's word comes from the connectors' presets (`into = "mail"` is Mail; otherwise the
+  connector's name), never a table in code (#1029).
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
   ([#634](https://github.com/AndresHG/hyperme/issues/634)).
@@ -65,6 +90,10 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   first word that is a name with an inner capital, a link or a number is left alone. Tasks
   mirrored from mail, GitHub or Linear keep their titles
   ([#1027](https://github.com/AndresHG/hyperme/issues/1027), owner's feedback 22).
+- Home opens wholly on a display: its saved place (R-4) is kept when it fits one display (the Dock
+  included), else moved the least onto the display it overlaps most (the main one if none), clear of
+  the Dock, and shrunk only past that area's size (`hyperme_core::geometry::fit_window`,
+  [#1061](https://github.com/AndresHG/hyperme/issues/1061)).
 
 ## Open questions
 

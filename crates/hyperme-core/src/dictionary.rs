@@ -561,6 +561,27 @@ impl Dictionary {
         }
     }
 
+    /// The words a speech service is given in advance (#1043, AC-2): the written forms only,
+    /// the name first, then the most used (ties in the dictionary's order), each once whatever
+    /// its case. The provider keeps as many as its service takes.
+    pub fn speech_terms(&self) -> Vec<String> {
+        let mut order: Vec<usize> = (0..self.terms.len()).collect();
+        order.sort_by_key(|&at| {
+            let name = key(&self.terms[at].written) == key(NAME);
+            (
+                !name,
+                std::cmp::Reverse(self.uses.get(at).copied().unwrap_or(0)),
+            )
+        });
+        let mut seen: HashSet<String, Fast> = HashSet::default();
+        order
+            .into_iter()
+            .map(|at| self.terms[at].written.trim())
+            .filter(|written| !written.is_empty() && seen.insert(key(written)))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// The paragraph added to the cleanup prompt (R-4): every written form, alphabetical, with
     /// no commas or line breaks of their own. Empty when there are no entries, and above `cap`
     /// entries, where [`Dictionary::relevant_line`] chooses per dictation (R-5). The same

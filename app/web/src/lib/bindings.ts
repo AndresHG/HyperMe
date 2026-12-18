@@ -351,6 +351,8 @@ export const commands = {
 	providerAdd: (name: string, endpoint: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("provider_add", { name, endpoint }, options),
 	/**  "Get a key" for any provider in the catalogue: opens its key page in the browser. */
 	providerKeyPage: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("provider_key_page", { provider }, options),
+	/**  The data note's link (#1043, AC-5): opens the provider's own data settings in the browser. */
+	providerDataPage: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("provider_data_page", { provider }, options),
 	/**
 	 *  The model menu of `provider`, fetched when the page opens the menu, never on the dictation
 	 *  path (R-15 to R-17).
@@ -2193,7 +2195,10 @@ export type KeysView = {
 };
 
 /**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
-export type LaterDay = {
+export type LaterDay = LaterDay_Serialize | LaterDay_Deserialize;
+
+/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
+export type LaterDay_Deserialize = {
 	/**  `YYYY-MM-DD`. */
 	day: string,
 	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
@@ -2202,7 +2207,20 @@ export type LaterDay = {
 	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
 	 *  `after <blocker>` while waiting.
 	 */
-	lines: LineRow[],
+	lines: LineRow_Deserialize[],
+};
+
+/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
+export type LaterDay_Serialize = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
+	label: string,
+	/**
+	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
+	 *  `after <blocker>` while waiting.
+	 */
+	lines: LineRow_Serialize[],
 };
 
 /**
@@ -2218,7 +2236,10 @@ export type Learned = {
 export type Level = number | null;
 
 /**  One task line in Today. */
-export type LineRow = {
+export type LineRow = LineRow_Serialize | LineRow_Deserialize;
+
+/**  One task line in Today. */
+export type LineRow_Deserialize = {
 	id: number,
 	title: string,
 	/**
@@ -2231,6 +2252,30 @@ export type LineRow = {
 	rolled: number,
 	/**  A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9). */
 	reply: boolean,
+	/**  Where the task came from, as the row's tag says it (#1029, AC-4). */
+	source: SourceTag,
+	/**  A mail task's sender, shown before its subject (#1029, AC-1). */
+	sender?: string | null,
+};
+
+/**  One task line in Today. */
+export type LineRow_Serialize = {
+	id: number,
+	title: string,
+	/**
+	 *  Small marks after the title: `new`, `unblocked`, `blocker dropped`, `due 16:00`,
+	 *  `overdue` (R-11, R-21).
+	 */
+	marks: string[],
+	/**  Rolled over too often: ask keep, pick a day or drop (R-14). */
+	stale: boolean,
+	rolled: number,
+	/**  A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9). */
+	reply: boolean,
+	/**  Where the task came from, as the row's tag says it (#1029, AC-4). */
+	source: SourceTag,
+	/**  A mail task's sender, shown before its subject (#1029, AC-1). */
+	sender: string | null,
 };
 
 /**  A server found on this Mac, for the page (R-22). */
@@ -2603,6 +2648,10 @@ export type ProviderView_Deserialize = {
 	has_key_page: boolean,
 	/**  One line beside the key field while there is no key, from the catalogue. */
 	key_note?: string | null,
+	/**  One line on what the provider may do with what it is sent, always shown (#1043, AC-5). */
+	data_note?: string | null,
+	/**  Whether the catalogue names the provider's data settings page, for the note's link. */
+	has_data_page: boolean,
 	models: ModelView[],
 };
 
@@ -2616,6 +2665,10 @@ export type ProviderView_Serialize = {
 	has_key_page: boolean,
 	/**  One line beside the key field while there is no key, from the catalogue. */
 	key_note: string | null,
+	/**  One line on what the provider may do with what it is sent, always shown (#1043, AC-5). */
+	data_note: string | null,
+	/**  Whether the catalogue names the provider's data settings page, for the note's link. */
+	has_data_page: boolean,
 	models: ModelView[],
 };
 
@@ -3030,6 +3083,16 @@ export type SimilarRow = {
 	link: boolean,
 };
 
+/**  A row's source tag (#1029, AC-4): `key` picks its colour on the page, `label` is its word. */
+export type SourceTag = {
+	/**
+	 *  `you` (added in HyperMe), `mail`, `calendar`, a connector's id (`github`, `linear`), or
+	 *  `other` for a mirror whose pull is gone.
+	 */
+	key: string,
+	label: string,
+};
+
 /**
  *  One piece of a server's Markdown message, drawn as plain text by the card (A-5, R-11): no
  *  HTML is ever produced, and a link is shown with its address, never followed.
@@ -3162,7 +3225,7 @@ export type TodayPage_Deserialize = {
 	today: string,
 	tomorrow: string,
 	meetings: MeetingRow_Deserialize[],
-	lines: LineRow[],
+	lines: LineRow_Deserialize[],
 	waiting: WaitingRow[],
 	done_today: number,
 	/**
@@ -3174,7 +3237,7 @@ export type TodayPage_Deserialize = {
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
 	 *  quick sheet leaves it empty for now.
 	 */
-	later: LaterDay[],
+	later: LaterDay_Deserialize[],
 };
 
 /**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
@@ -3183,7 +3246,7 @@ export type TodayPage_Serialize = {
 	today: string,
 	tomorrow: string,
 	meetings: MeetingRow_Serialize[],
-	lines: LineRow[],
+	lines: LineRow_Serialize[],
 	waiting: WaitingRow[],
 	done_today: number,
 	/**
@@ -3195,7 +3258,7 @@ export type TodayPage_Serialize = {
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
 	 *  quick sheet leaves it empty for now.
 	 */
-	later: LaterDay[],
+	later: LaterDay_Serialize[],
 };
 
 /**  The colour of a state. */
