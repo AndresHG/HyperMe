@@ -523,10 +523,29 @@ test('history-correct-fits-text', async ({ page }) => {
   // proves the footer is on top): each is checked on its own.
   expect(await layoutProblems(page, '#details > :not(.buttons)')).toEqual([]);
   expect(await layoutProblems(page, '#details > .buttons')).toEqual([]);
-  await expect(page).toHaveScreenshot('history-correct-long.png');
-  // The image is of that state: nothing moved the focus or the selection while it was taken.
-  await expect(editor).toBeFocused();
-  expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
+  // DIAGNOSTIC (#1050, to be removed): what moves the focus while the image is taken on CI.
+  await page.evaluate(() => {
+    const log = (window.__focusLog = []);
+    const d = (el) => (!el ? 'null' : el === window ? 'window' : el === document ? 'document' : `${el.tagName}${el.id ? '#' + el.id : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : ''}${el.getAttribute?.('aria-label') ? '[' + el.getAttribute('aria-label') + ']' : ''}`);
+    const t0 = performance.now();
+    const add = (m) => log.push(`${Math.round(performance.now() - t0)}ms ${m} active=${d(document.activeElement)} hasFocus=${document.hasFocus()} pageY=${document.scrollingElement.scrollTop} list=${document.querySelector('.list, [role=listbox]')?.scrollTop}`);
+    for (const ev of ['focusin', 'focusout']) document.addEventListener(ev, (e) => add(`${ev} ${d(e.target)} related=${d(e.relatedTarget)}\n${new Error().stack.split('\n').slice(2, 7).join(' | ')}`), true);
+    for (const ev of ['focus', 'blur', 'resize', 'visibilitychange', 'pageshow', 'hashchange']) window.addEventListener(ev, (e) => add(`window ${ev} ${d(e.target)}`), true);
+    document.addEventListener('scroll', (e) => add(`scroll ${d(e.target)}`), true);
+    const orig = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (...a) { add(`focus() on ${d(this)}: ${new Error().stack.split('\n').slice(1, 6).join(' | ')}`); return orig.apply(this, a); };
+    new MutationObserver((ms) => { for (const m of ms) for (const n of m.removedNodes) if (n.nodeType === 1 && (n.matches?.('textarea, #details') || n.querySelector?.('textarea'))) add(`removed ${d(n)}`); }).observe(document.body, { childList: true, subtree: true });
+  });
+  const dump = async () => console.log(`focus log (${test.info().project.name}):\n${(await page.evaluate(() => window.__focusLog)).join('\n')}`);
+  try {
+    await expect(page).toHaveScreenshot('history-correct-long.png');
+    // The image is of that state: nothing moved the focus or the selection while it was taken.
+    await expect(editor).toBeFocused({ timeout: 1000 });
+    expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
+  } catch (e) {
+    await dump();
+    throw e;
+  }
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
