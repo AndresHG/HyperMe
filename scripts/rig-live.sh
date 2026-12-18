@@ -27,7 +27,9 @@
 # password fields", the answer card; each compared with its approved image in rig/look/.
 # Writes <work>/live.tap for scripts/rig-ledger.sh (`# live`, one line per check of
 # rig/live-checks.txt, `# exit N` last), so its checks are named `live::<check>`. Exits non-zero
-# when any check is not ok or a listed check did not report exactly once (AC-29). The decisions
+# when any check is not ok or a listed check did not report exactly once (AC-29); a check on
+# rig/awaiting-checks.txt was added red before the slice that makes it pass, and its own `not ok`
+# is expected, its `ok` red, until that slice takes it off the list (live_verdict). The decisions
 # are in scripts/rig-live-lib.sh, which scripts/test-rig-live.sh checks offline; the helpers
 # (driver calls, waits, the report, `tally`) are the end-to-end run's, scripts/rig-e2e-lib.sh.
 #

@@ -206,12 +206,15 @@ rest follows spec 391 as cited.
 - **Drop** *(new, Q-3)*: nothing moves. The panel keeps the side it has until it closes; the next
   open applies R-10 again.
 - **Where Hyper is during a drag.** AppKit's own `panel.frame` lags the window server during
-  `performDrag(with:)` (the 5 December bug recorded at `windowServerDragEnded`, `Bubble.swift`).
-  So the hop and the shrink take Hyper's frame from the press: the frame at mouse-down plus the
-  pointer's move since then, as `windowServerDragEnded`'s fallback already does. The child's frame
-  is set from that value, never from `panel.frame`. The pointer is sampled by the loop that already
-  runs after `performDrag` returns (`Bubble.swift:918`); the geometry function (section 7.2) is the
-  only work done per sample.
+  `performDrag(with:)` (the 5 December bug recorded at `windowServerDragEnded`, `Bubble.swift`),
+  by up to 12 pt on the runner. The press frame plus the pointer's move since then (as
+  `windowServerDragEnded`'s fallback already does) decides *when* to hop or shrink. The new frame
+  of the child is then set from Hyper's frame as AppKit holds it (`panel.frame`), not from the
+  press plus the pointer and not from the window server: the window server keeps a child at its
+  offset from that frame, and slice 0 measured R-19's 1 pt holding only this way
+  (`docs/results/2026-12-18-quick-panel-slice-0.md`; amended in slice 1). The pointer is sampled
+  by the loop that already runs after `performDrag` returns (`Bubble.swift:918`); the geometry
+  function (section 7.2) is the only work done per sample.
 - **If the child does not follow, or Swift gets no samples during a drag, on some macOS
   version** (section 7.4, risk 1): the panel is hidden at the drag's start and shown again at the
   drop on its side, without closing. Slice 0 decides which path ships on macOS 26, and the record
@@ -635,7 +638,29 @@ until one scheduled night is green.
   while a sampler records both windows' frames from `CGWindowListCopyWindowInfo` at 60 Hz, the
   runner display's rate. Slice 1 measures the sampler's own cost and the record states it.
 
-Each tag is added, failing, in the slice that needs it.
+What slice 1 built, and what slices 2 and 3 build to. The reader is `rig/probe/Reader.swift`
+(`tree <pid> --window <title>` prints one JSON line per element); `e2e.yml` builds it and proves,
+before the end to end step, that the job's shell is trusted for accessibility and that the reader
+reads a known window right (`rig/probe/test-reader.sh`). Injection is two rig calls on the cleanup
+stand-in's port: `POST /rig/bubble-click` sends Hyper's click through the bubble's own handler,
+and `POST /rig/panel/<kind>` takes one event of 7.2 as its kind byte (1 to 11, in 7.2's order:
+`intent`, `tab`, `ask_edited`, `ask_submit`, `ask_focus`, `ask_release`, `pointer_over`, `resized`,
+`grip_reset`, `placed`, `dismissed`) and its JSON, decoded by `quick_panel.rs`; until slice 2 it
+answers that no panel took it. The sampler is `rig-windows frames`; it reads both windows in one
+call to the window server, because AppKit's frame of Hyper lags the window server's by up to 12 pt
+during a drag (slice 0). So the panel's window is titled "Quick panel"; each tab has the
+accessibility id `tab:todo`, `tab:chat` or `tab:dictations` and its name as title, the shown one
+selected; To do's count is `count:todo`; each row is `row:<kind>:<id>`.
+
+**Checks added red.** Each tag is added, failing, in the slice that needs it, and the run stays
+honest about it through one list, `rig/awaiting-checks.txt` (approved by the coordinator, 18
+December 2026). A check added before the code it checks goes on that list in the same pull
+request, as `<live|e2e>::<check> <spec>/<slice>`, naming the slice that will make it pass. While
+it is listed, its own `not ok`, reported exactly once, does not turn the run red; its `ok`, a skip,
+a missing line or a second line does. The slice that makes it pass takes it off the list in its
+own pull request, so no check turns green unseen and none stays red by mistake. Slice 1 adds
+`e2e::panel_tabs_show_the_seed` (awaiting slice 3) and `live::panel_follows_drag` (awaiting
+slice 6, the hop).
 
 ### The panel and its interface
 

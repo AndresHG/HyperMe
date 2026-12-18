@@ -14,6 +14,9 @@
 # `[google]` starts; the_google_stand_in_saw_nothing_forbidden ends the packet capture, so it
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
 # Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
+# A test may join before the code it tests, failing: it then goes on rig/awaiting-checks.txt with
+# the slice that will make it pass, and must report `not ok` once until that slice takes it off
+# (e2e_verdict, below).
 tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
