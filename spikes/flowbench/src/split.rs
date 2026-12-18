@@ -585,6 +585,10 @@ pub async fn run(opts: Options<'_>) -> Result<(String, String)> {
                         "id": o.id, "run": run, "setup": setup.label, "option": setup.option,
                         "verdict": verdict_name(o.verdict), "call": o.call,
                         "total_ms": o.total_ms, "tool": o.tool,
+                        "done_unix_ms": std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0),
                         "now": format!("{} {}, {}", opts.now.weekday(), opts.now, opts.time_zone),
                     })
                     .to_string(),

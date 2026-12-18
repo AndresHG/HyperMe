@@ -258,6 +258,11 @@ struct Args {
     #[arg(long, default_value_t = 7.5)]
     openrouter_cap_usd: f64,
 
+    /// Start only the relay, print its URL and keep it running, for another tool such as
+    /// hyperme-quality (its config's cleanup endpoint is the URL)
+    #[arg(long, requires = "openrouter_route")]
+    relay_only: bool,
+
     /// Where the relay writes one JSON line per request
     #[arg(
         long,
@@ -433,6 +438,12 @@ async fn main() -> Result<()> {
             log: args.openrouter_log.clone(),
         };
         let base = orproxy::start(relay, http_client()?, orproxy::UPSTREAM.to_owned()).await?;
+        if args.relay_only {
+            println!("relay {base}");
+            loop {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        }
         commands::OPENROUTER_BASE
             .set(base)
             .map_err(|_| anyhow::anyhow!("relay started twice"))?;

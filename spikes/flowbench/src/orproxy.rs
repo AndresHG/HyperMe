@@ -200,7 +200,12 @@ async fn relay_one(
         .find(|(n, _)| n == "authorization")
         .map(|(_, v)| v.clone())
         .unwrap_or_default();
-    let mut line = json!({"path": tail});
+    let sent_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    // The wall-clock time, so a call that spans a sleep of the Mac can be found afterwards.
+    let mut line = json!({"path": tail, "sent_unix_ms": sent_unix_ms});
     let builder = if request.method == "POST" {
         let spent = *shared.spent.lock().unwrap();
         if spent >= shared.relay.cap_usd {
