@@ -84,7 +84,7 @@ screen's usable area as Rust computes it (Dock and menu-bar rules), in AppKit po
 Serde JSON; Swift decodes it with `Codable`, every field read. Golden files:
 `crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperMeBubbleTests/panel-model/*.json`, inside
 the Swift package, written by `quick_panel::tests::golden_model` (with `HYPERME_UPDATE_GOLDEN=1` it
-rewrites them) and decoded by `QuickPanelTests::decodes_golden_model`. They live in the package
+rewrites them) and decoded by `QuickPanelTests::testDecodesGoldenModel`. They live in the package
 because the Swift job copies only the package out of the checkout (#708) and runs only when a file
 under `crates/hyperme-platform/swift/` changes (`scripts/ci-swift.sh`): a renamed field that changes
 a golden file then always runs the Swift test.

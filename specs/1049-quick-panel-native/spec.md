@@ -676,18 +676,18 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
 - AC-1 (R-1, R-5): the panel's flags: non-activating, never main, `canBecomeKey` false until Rust's
   `focus_box`, every space, over full-screen apps, a child of Hyper's panel (none when opened with
   Hyper hidden, R-14c); nothing is built before the first open, and with SwiftUI not linked unless
-  7.3 chose it; nothing runs while closed. [check: QuickPanelTests::panel_flags,
-  QuickPanelTests::nothing_built_before_open, QuickPanelTests::nothing_runs_while_hidden]
+  7.3 chose it; nothing runs while closed. [check: QuickPanelTests::testPanelFlags,
+  QuickPanelTests::testNothingBuiltBeforeOpen, QuickPanelTests::testNothingRunsWhileHidden]
 - AC-2 (R-2, R-13, R-15): with a fake panel, each intent reaches the same Rust action Home uses,
   with its row id; a key from the tap gives the same intent as a click; the event callback returns
   without taking a lock; `ask_focus` gets `focus_box` only when `ask_take_cursor` allows it, and
   `KeyHolder` and `field_has_keyboard` count the native box. End to end tests inject intents
   without Swift (section 9), so that a real press reports the right row id is checked only by the
   Swift test here and the live job (AC-6, AC-9). [check: quick_panel::tests::*,
-  QuickPanelTests::press_reports_row_id]
+  QuickPanelTests::testPressReportsRowId]
 - AC-3 (R-15): the model's golden files decode in Swift, and every field Rust writes is read; a
   renamed field fails. [check: quick_panel::tests::golden_model,
-  QuickPanelTests::decodes_golden_model]
+  QuickPanelTests::testDecodesGoldenModel]
 - AC-4 (R-3): `Tokens.swift` matches `tokens.css`. [job: swift tokens current]
 - AC-5 (R-4, R-7): geometry, on the usable areas of spec 391 AC-4 (1512 by 913 and 1920 by 1050
   pt, two screens), through the `extern "C"` function with its context: a drag from the bottom
@@ -703,7 +703,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
 - AC-6a (5.2, R-14b): a place from Rust during a drag is dropped; after Reset position's glide and
   after a screen change with the panel open, the panel is placed inside the usable area again.
   [check: quick_panel::tests::place_during_drag_dropped, quick_panel::tests::replaced_after_glide,
-  QuickPanelTests::queued_until_drop]
+  QuickPanelTests::testQueuedUntilDrop]
 
 ### What it shows and does
 
@@ -767,7 +767,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
-  QuickPanelTests::timings_match, QuickPanelTests::no_animation_at_rest]
+  QuickPanelTests::testTimingsMatch, QuickPanelTests::testNoAnimationAtRest]
 - AC-12 (look): live: captures of the open panel and a grown row match their approved images in
   `rig/look/`, and the design pass judged them against the web Draft panel's frame. [check:
   live::panel_look]
@@ -833,7 +833,10 @@ variable and the web sheet (AC-16).
 The exact interface slice 2 builds is `interface.md` beside this file.
 
 Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own tab's files, and
-`sheet_panel.rs` is split by tab in slice 2 so they do not share a file.
+each tab's rules go in a file of their own beside `sheet_panel.rs` (`panel_todo.rs`, `panel_chat.rs`,
+`panel_dictations.rs`), made by the slice that builds the tab, so they do not share a file. Slice 2
+has no rules per tab to split. Swift test names carry XCTest's `test` prefix
+(`QuickPanelTests::testPanelFlags`).
 
 ## 11. Non-goals
 
