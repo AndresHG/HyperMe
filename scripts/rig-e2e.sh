@@ -92,7 +92,8 @@ finish() {
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
-# tests. Every start scripts the two
+# tests; its `hidden`, no press, with Hyper hidden ("Show while idle" off, AC-10b). Every start
+# scripts the two
 # add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
@@ -111,6 +112,7 @@ scenario() {
   {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
+    if [ "$1" = hidden ]; then echo "hide_hyper = true"; fi
     echo "[speech]"
     echo "transcript = \"$said\""
     echo "delay_ms = 120"
@@ -177,7 +179,8 @@ start_app() {
   started=$1
   say "#   start: $1"
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
-  HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
+  HYPERME_NATIVE_PANEL=1 HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
@@ -185,6 +188,13 @@ start_app() {
   baseline=$(windows)
   say "#   windows before Home: $baseline"
 }
+
+# Spec 1049 AC-10b: the window server's list of windows (whether Hyper's is on screen), as the
+# live job reads it.
+swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
+  || say "#   scripts/rig-windows.swift did not compile; Hyper's window is not looked for"
+# shellcheck disable=SC2329 # called by the lib's tests
+rw() { "$work/rig-windows" "$@"; }
 
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start

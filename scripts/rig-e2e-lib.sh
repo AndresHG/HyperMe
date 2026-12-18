@@ -49,6 +49,10 @@ tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_s
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
 # awaits slice 3 (rig/awaiting-checks.txt).
 tests="$tests panel_tabs_show_the_seed"
+# Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
+# start of its own (`hidden`, "Show while idle" off). Added red in slice 2's Rust half; it awaits
+# the Swift half of slice 2 (rig/awaiting-checks.txt).
+tests="$tests panel_shortcut_hyper_hidden"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -719,6 +723,44 @@ panel_tabs_show_the_seed() {
   rig_post /rig/bubble-click > /dev/null
 }
 
+# panel_hidden_verdict <tree> <windows>: AC-10b, from the reader's lines of the panel and the
+# window server's list (`rig-windows list`, its pid in $pid): the ask field has the cursor (a
+# focused text field in the panel), and Hyper's window (the app's square window of 64 to 128
+# points above normal ones, as bubble_centre finds it) is not on screen. Says each fault; 0 when
+# none.
+panel_hidden_verdict() {
+  local focused hyper bad=0
+  focused=$(jq -rs '[.[] | select(.role == "AXTextField" and .focused == true)] | length' "$1" 2> /dev/null)
+  hyper=$(awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128' "$2" 2> /dev/null | grep -c .)
+  if [ "${focused:-0}" -lt 1 ]; then echo "no text field in the panel has the cursor"; bad=1; fi
+  if [ ! -s "$2" ]; then echo "no window list to look for Hyper in"; bad=1; fi
+  if [ "${hyper:-0}" -ne 0 ]; then echo "Hyper's window is on screen"; bad=1; fi
+  return "$bad"
+}
+
+# AC-10b (R-14c): with "Show while idle" off, ⌥Space (the shortcut's own handler, through the
+# rig) opens the panel on its own, the cursor in its box, and Hyper stays hidden. A second press
+# closes it.
+panel_shortcut_hyper_hidden() {
+  local t=panel_shortcut_hyper_hidden why=""
+  mkdir -p "$work/panel"
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  rig_post /rig/shortcut > "$work/panel/shortcut.json"
+  if ! until_n 10 panel_read; then
+    why="no window titled $PANEL_TITLE 10 s after the shortcut: $(head -c 300 "$work/panel/tree.jsonl" 2> /dev/null)"
+  else
+    sleep 1
+    panel_read
+    rw list > "$work/panel/windows.tsv" 2> /dev/null
+    why=$(panel_hidden_verdict "$work/panel/tree.jsonl" "$work/panel/windows.tsv") || true
+  fi
+  rig_post /rig/shortcut > /dev/null
+  report "$t" "$why"
+}
+
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
 # seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
@@ -1242,6 +1284,7 @@ start_of() {
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     panel_tabs_show_the_seed) echo panel ;;
+    panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;

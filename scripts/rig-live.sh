@@ -108,8 +108,12 @@ secure_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* secure=\([0-9]*
 done_count() { # the scenario's done dictations with the cleaned text, or empty when unreadable
   sql "SELECT count(*) FROM dictations WHERE state = 'done' AND text = '$cleaned'"
 }
+# The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, HYPERME_NATIVE_PANEL=1)
+# the app's window named "Quick panel" on screen, as the window server lists it.
+# shellcheck disable=SC2329 # called by sheet_open
+native_panel_shown() { [ -n "$(rw list 2> /dev/null | awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel"')" ]; }
 # shellcheck disable=SC2329 # called through until_n
-sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ]; }
+sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ] || native_panel_shown; }
 # shellcheck disable=SC2329
 sheet_closed() { ! sheet_open; }
 # The answer card, by its answer: the morning card (spec 92) rises on its own in a fresh data
@@ -189,7 +193,8 @@ start_app() {
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
-  HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
+  HYPERME_NATIVE_PANEL=1 HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
   pid=$!
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }

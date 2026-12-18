@@ -667,6 +667,13 @@ fn sheet_shortcut(app: &AppHandle) {
     }
 }
 
+/// Spec 1049 AC-10b: the rig's press of the quick-panel shortcut (`POST /rig/shortcut`,
+/// `rig.rs`), handled by the shortcut's own code, with no key event posted.
+#[cfg(feature = "rig")]
+pub fn rig_shortcut(app: &AppHandle) {
+    sheet_shortcut(app);
+}
+
 /// For `scripts/measure-pill.sh` (`HYPERME_PERF_TAPS=n`): `n` taps of the hotkey, sent where
 /// the hotkey listener sends them, each stamped `press` in the `HYPERME_PERF_LOG` file. A tap is
 /// shorter than the minimum hold and no second key-down follows, so each dictation shows the

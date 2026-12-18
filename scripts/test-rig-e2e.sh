@@ -215,6 +215,25 @@ tabs_case 1 "AC-7: To do not the tab shown is red" 0 4 "event waiting task task 
 empty_tree() { (setup tabs > /dev/null && : > "$work/tree.jsonl" && panel_tabs_verdict "$work/tree.jsonl") > /dev/null 2>&1; }
 if empty_tree; then fail "AC-7: a tree with nothing in it is red"; else pass "AC-7: a tree with nothing in it is red"; fi
 
+# Spec 1049 AC-10b: what the reader's lines and the window list say about the panel opened by
+# the shortcut with Hyper hidden.
+hidden_case() { # <want 0|1> <case> <field focused: true|false> <hyper on screen: 1|0>
+  local want=$1 name=$2 got=0
+  (
+    setup hidden > /dev/null
+    pid=4242
+    printf '{"depth":0,"role":"AXWindow","title":"Quick panel"}\n{"depth":1,"role":"AXTextField","focused":%s}\n' "$3" > "$work/tree.jsonl"
+    printf '7\t4242\thyperme\t25\t%s\t700\t800\t96\t96\t\n8\t4242\thyperme\t25\t1\t500\t300\t420\t520\tQuick panel\n' "$4" > "$work/windows.tsv"
+    panel_hidden_verdict "$work/tree.jsonl" "$work/windows.tsv"
+  ) > "$scratch/hidden.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/hidden.out"))"; fi
+}
+hidden_case 0 "AC-10b: the box has the cursor and Hyper is not on screen" true 0
+hidden_case 1 "AC-10b: a box without the cursor is red" false 0
+hidden_case 1 "AC-10b: Hyper on screen is red" true 1
+no_list() { (setup hidden > /dev/null && pid=1 && printf '{"role":"AXTextField","focused":true}\n' > "$work/tree.jsonl" && : > "$work/w.tsv" && panel_hidden_verdict "$work/tree.jsonl" "$work/w.tsv") > /dev/null 2>&1; }
+if no_list; then fail "AC-10b: no window list is red"; else pass "AC-10b: no window list is red"; fi
+
 # Spec 1049, slice 1: the awaiting list (rig/awaiting-checks.txt) in the end to end verdict. A
 # made-up list and report: the run lists two tests, `one` and `two`, and `two` awaits a slice.
 verdict_case() { # <want 0|1> <case> <awaiting list> <report lines>
