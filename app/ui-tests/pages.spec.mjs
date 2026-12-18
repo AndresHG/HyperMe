@@ -408,8 +408,12 @@ test('history-correct-fits-text', async ({ page }) => {
   await page.keyboard.type(' Again.');
   expect(await sheetScroll()).toBe(scrolled);
 
-  // AC-4: a box made taller by hand keeps that height while the user types.
+  // AC-4: a box made taller by hand keeps that height while the user types. The sheet goes back
+  // to its top first, so the box's corner is not under the pinned footer, and the corner is the
+  // box's own before the drag (CI's Linux WebKit dragged the footer instead, run 50262604343).
+  await page.locator('.sheet').evaluate((s) => { s.scrollTop = 0; });
   const box = await editor.boundingBox();
+  expect(await editor.evaluate((t, [x, y]) => document.elementFromPoint(x, y) === t, [box.x + box.width - 3, box.y + box.height - 3])).toBe(true);
   await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 3, box.y + box.height + 60, { steps: 5 });
