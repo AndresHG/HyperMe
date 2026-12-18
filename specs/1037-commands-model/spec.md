@@ -1,8 +1,9 @@
 # Commands on their own model: a measured split per model, and an automatic default
 
 **Status:** draft, 18 December 2026. The architect and critic passes were run on the first draft
-(both: changes first). Their findings are answered here and listed in Decisions. The spec waits
-for the evening measurement and the owner's answers to Q-1 to Q-4.
+(both: changes first). Their findings are answered here and listed in Decisions. The
+measurement is in, without Groq. The owner answered Q-2. The spec waits for his answers to Q-1,
+Q-3 and Q-4.
 **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037) (the owner's answers of
 17 December 2026; feedback item 48, theme B).
 **Size:** L. It changes which provider receives a command's words, an interface of
@@ -227,7 +228,7 @@ asked to measure three splits before choosing:
 - AC-14. Before release, `flowbench --split` is run on the real `Stages` path, with each scored
   model's settings. Each score in the catalogue matches that run: count right within one answer,
   and p90 within 15 %. This is a recorded run with paid calls, never a CI step. (R-1, R-13)
-  [record: docs/results/2026-12-18-command-stage-split.md]
+  [record: docs/results/command-split-real-path.md]
 
 ## Prior art and reuse
 
@@ -243,13 +244,16 @@ asked to measure three splits before choosing:
   - The measurement is `flowbench --split`.
 - **Libraries.** None needed. Routing over a tool list in one call is the providers' own
   function calling.
-- **Option c (Decisions).** It would need an OpenAI key from every user. It was no more accurate
-  than the joined call with Haiku, and was less accurate with Luna (research note).
+- **Option c (Decisions).** It would need an OpenAI key from every user. It was as accurate as the joined call with Haiku
+  and less accurate with Luna. It was slower at the median with both, and its fields were scored
+  lower (research note).
 
 ## Non-goals
 
-- Measuring Groq gpt-oss-20b in joined mode. That needs a Groq budget the owner has not approved
-  (Q-2). Until then it has no scores, so it keeps today's split (R-1a).
+- A full measurement of Groq gpt-oss-20b. The owner chose no paid Groq for now (18 December
+  2026), and the free plan allows 100 requests a day, shared with his own cleanup. A small sample
+  in a and b runs on quota the overnight refill restores. Until its numbers mean something, 20b
+  has no scores, so it keeps today's split (R-1a).
 - Option c, unless the owner chooses it in Q-1.
 - Local models for commands.
 - A redesign of the AI models page (spec 560, R-52).
@@ -278,14 +282,15 @@ asked to measure three splits before choosing:
 
 ## Open questions
 
-- **Q-1 (owner, blocking): which split for measured models, a, b or c?** Recommended: a. Its
-  accuracy matches c and beats b. It needs no second provider. It costs about 1.6 times as much
-  (under USD 0.40 per 1,000 commands). Luna's joined tail is in question until the evening
-  sitting. The research note shows every option's cost and tail side by side.
-- **Q-2 (owner, blocking): with no measured model reachable, which includes the default
-  Groq-only setup, do commands keep today's split, or do we first measure Groq gpt-oss-20b
-  joined?** Recommended: keep today's split now (R-1a), and measure later with a Groq budget
-  he approves.
+- **Q-1 (owner, blocking): which split for measured models, a, b or c?** Recommended: a. In the second
+  sitting, run alone, joined was right on 222 of 222 with both Haiku and Luna, against 217 and
+  212 for b and 222 and 217 for c. It had the best fields by the blind judge, and the fastest
+  median: 1247 ms with Haiku and 1173 ms with Luna. It was over the deadline on 0 and 2 of 222.
+  It needs no second provider. It costs about 1.6 times c: USD 0.38 against 0.24 per 1,000 with
+  Haiku, and 0.15 against 0.10 with Luna. The research note has every option's full table.
+- **Q-2 (answered by the owner, 18 December 2026): no paid Groq for now.** With no
+  measured model reachable, which includes the default Groq-only setup, commands keep today's
+  split (R-1a). The free-quota sample may give 20b scores later.
 - **Q-3 (owner, blocking): may Automatic move commands to a better-measured model on another
   provider the person has a key for?** Moving them changes which provider receives command words
   and what they cost. Recommended: yes, shown in Settings (R-14) and said in the release notes.
@@ -296,7 +301,10 @@ asked to measure three splits before choosing:
 ## Decisions
 
 - Measured first, as the owner asked: `docs/research/2026-12-18-command-stage-split.md`
-  (18 December 2026).
+  (18 December 2026). Two sittings. In the second, six setups ran in one process. The
+  Opus judge scored the fields.
+- The owner, 18 December 2026, through the coordinator: no paid Groq. Decide with Haiku and Luna.
+  Measure 20b only on quota the overnight refill restores. Keep today's split for Groq.
 - **Architect pass (clean context, 18 December 2026): changes first.** Answered:
   1. The default path was unmeasured: R-1a, Q-2.
   2. The selection is now sent on a miss: R-20, Q-4, AC-10.
