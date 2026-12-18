@@ -258,7 +258,7 @@
   .text.failed { color: var(--color-orange-text); }
   .heard { color: var(--color-label-secondary); }
   .edit { display: flex; flex-direction: column; gap: var(--space-1); }
-  textarea { font: inherit; font-size: var(--text-body); line-height: 1.45; padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
+  textarea { font: inherit; font-size: var(--text-body); line-height: var(--leading-body); padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
   .hint { margin: 0; font-size: var(--text-callout); color: var(--color-label-secondary); }
   .hint.bad { color: var(--color-red-text); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); padding: 0 var(--space-1); }

@@ -365,6 +365,19 @@ test('history-correct-fits-text', async ({ page }) => {
     return { lines: Math.round((inner / parseFloat(s.lineHeight)) * 10) / 10, scrolls: t.scrollHeight > t.clientHeight + 1 };
   });
 
+  // AC-2: a dictation longer than 10 lines opens at the maximum, 10 lines, and scrolls. The image
+  // is taken first, opened by keys (↓, ⌘E) as history-correct's is, with the text selected.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
+  expect(await lines()).toEqual({ lines: 10, scrolls: true });
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  await expect(page).toHaveScreenshot('history-correct-long.png');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+
   // AC-1: a one-line dictation opens at the minimum, 4 lines, with nothing to scroll.
   await correct(1);
   expect(await lines()).toEqual({ lines: 4, scrolls: false });
@@ -378,11 +391,9 @@ test('history-correct-fits-text', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
 
-  // AC-2: a dictation longer than 10 lines opens at the maximum, 10 lines, and scrolls.
+  // AC-2, typing: a box at the maximum stays there.
   await correct(2);
   expect(await lines()).toEqual({ lines: 10, scrolls: true });
-  expect(await layoutProblems(page, '.sheet')).toEqual([]);
-  await expect(page).toHaveScreenshot('history-correct-long.png');
   await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
   await page.keyboard.type(' More.');
   expect(await lines()).toEqual({ lines: 10, scrolls: true });
