@@ -178,8 +178,16 @@ in_history_db() {
 on_history() {
   [ "$(js home "return location.hash.startsWith('#history')")" = true ] && page_has home "$cleaned"
 }
-settings_open() { [ "$(js home "return !!document.querySelector('.settings')")" = true ]; }
-privacy_selects() { [ "$(js home "return document.querySelectorAll('#privacy select').length >= 2")" = true ]; }
+# settings_place <place> <condition>: Settings shows <place> and the page's <condition> (a script
+# expression) holds. Asks for the place on every try while it does not: open_home waits for Home's
+# window, not its page, and an ask made before the page has loaded is lost (#1006, #1079). Every
+# test that opens Settings waits on it with until_n.
+settings_place() {
+  [ "$(js home "const up = () => $2;
+    if (!up() && window.openSettings) window.openSettings('$1'); return up()")" = true ]
+}
+settings_open() { settings_place general "!!document.querySelector('.settings')"; }
+privacy_selects() { settings_place privacy "document.querySelectorAll('#privacy select').length >= 2"; }
 set_in_config() { grep -Eq '^retention_days = "unlimited"' "$work/data/config.toml" 2> /dev/null; }
 chat_shows() {
   [ "$(js home "return location.hash.startsWith('#chat')")" = true ] \
@@ -296,12 +304,8 @@ a_near_form_of_the_name_routes() {
 speech_starts() { [ "$(rig_get /rig/speech-starts | jq 'length' 2> /dev/null)" -ge "$1" ] 2> /dev/null; }
 one_start() { speech_starts 1; }
 two_starts() { speech_starts 2; }
-# Asks for Settings › Speech to text on every try: a first ask made before Home's page has loaded
-# is lost (seen on b8ed3a8's run, where the switch was never reached).
-languages_row() {
-  [ "$(js home "if (!document.querySelector('#speech') && window.openSettings) window.openSettings('speech');
-    return !!document.querySelector('#speech .languages input[type=checkbox]')")" = true ]
-}
+# Settings › Speech to text with its languages switch (a lost first ask: b8ed3a8's run).
+languages_row() { settings_place speech "!!document.querySelector('#speech .languages input[type=checkbox]')"; }
 languages_off_in_config() { grep -Eq '^english_and_spanish_only = false' "$data_dir/config.toml" 2> /dev/null; }
 the_languages_switch_reaches_the_next_dictation() {
   local why="" starts
@@ -364,7 +368,6 @@ home_opens_once() {
     steps="$steps open $(($(windows) - baseline))"
     # The open that lost the race must not have torn down Home's state (home.rs, a failed build
     # runs `closed`): Settings, part of Home's page, still opens in it.
-    js home "window.openSettings('general'); return true" > /dev/null
     if until_n 10 settings_open; then steps="$steps settings"; else steps="$steps no-settings"; fi
     if close_home; then steps="$steps closed $(($(windows) - baseline))"; else steps="$steps not-closed"; fi
   done
@@ -438,7 +441,6 @@ a_dock_click_keeps_the_correction() {
 # AC-28: a setting changed in the page reaches the scenario's config.toml.
 a_setting_reaches_the_config() {
   open_home home
-  js home "window.openSettings('privacy'); return true" > /dev/null
   until_n 10 privacy_selects
   js home "const s = document.querySelector('#privacy select'); s.value = 'unlimited';
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
@@ -523,7 +525,6 @@ a_spanish_typed_task_starts_with_a_capital() {
 restart_quits_a_test_copy() {
   local code again
   open_home home
-  js home "window.openSettings('privacy'); return true" > /dev/null
   until_n 10 privacy_selects
   js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = 'unlimited';
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
@@ -576,17 +577,11 @@ review() {
 tool_select() { [ "$(js home "return !!document.querySelector('select[aria-label=\"$1\"]')")" = true ]; }
 tool_is() { [ "$(js home "return (document.querySelector('select[aria-label=\"$1\"]') || {}).value || null")" = "\"$2\"" ]; }
 # open_account: Settings → Connectors → the rig account, its Tools shown.
-# Asks Settings for the account's page again on each tick until its tools show: an ask that
-# came before Home's page was ready was lost and Settings never opened (#1006).
 open_account() {
   open_home home
   until_n 10 account_page_up
 }
-account_page_up() {
-  tool_select search_threads && return 0
-  js home "window.openSettings('connectors/$account'); return true" > /dev/null
-  tool_select search_threads
-}
+account_page_up() { settings_place "connectors/$account" "!!document.querySelector('select[aria-label=\"search_threads\"]')"; }
 # set_tool <tool> <read|ask|off>: through the tool's own <select>, as a person's change does.
 set_tool() {
   js home "const s = document.querySelector('select[aria-label=\"$1\"]'); s.value = '$2';
