@@ -165,6 +165,9 @@
     display: flex; flex-direction: column; justify-content: center;
     padding: var(--space-2); border-radius: var(--radius-control);
     min-height: calc(var(--control-height) + 2 * var(--space-2));
+    /* The row is a container, so a narrow one (below) can drop its icon; the tint is a layer under
+       the content, above the hover and selected fills. */
+    container-type: inline-size; position: relative; isolation: isolate;
   }
   /* The first line never wraps: the text gives way first, then the marks, cut with "…". */
   .line { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
@@ -177,7 +180,7 @@
 
   /* The source: a coloured icon, never colour alone (the shape says it, and the word is kept for
      VoiceOver and the tests, with no room on screen). */
-  .source { position: relative; flex: none; display: grid; place-items: center; width: var(--icon-size); height: var(--icon-size); color: var(--color-label-tertiary); }
+  .source { position: relative; flex: none; display: grid; place-items: center; width: var(--icon-size); height: var(--icon-size); color: var(--color-label-secondary); }
   .source.you { color: var(--color-label-secondary); }
   .source.mail { color: var(--color-blue-text); }
   .source.github { color: var(--color-label); }
@@ -186,10 +189,11 @@
   .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* In Home a short tint behind the check and the icon, gone by the text, for Mail, Linear and
      Calendar; never for the user's own tasks or GitHub, whose grey would read as hover. */
-  .task:not(.compact) { --tint: transparent; background-image: linear-gradient(to right, var(--tint) 0, var(--tint) var(--space-2), transparent var(--text-start)); }
-  .task:not(.compact)[data-source='mail'] { --tint: var(--color-blue-soft); }
-  .task:not(.compact)[data-source='linear'] { --tint: var(--color-teal-soft); }
-  .task:not(.compact)[data-source='calendar'] { --tint: var(--color-green-soft); }
+  .task:not(.compact)::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background-image: linear-gradient(to right, var(--tint) 0, var(--tint) var(--space-2), transparent var(--text-start)); }
+  .task { --tint: transparent; }
+  .task[data-source='mail'] { --tint: var(--color-blue-soft); }
+  .task[data-source='linear'] { --tint: var(--color-teal-soft); }
+  .task[data-source='calendar'] { --tint: var(--color-green-soft); }
 
   .text { flex: 1 1 0; min-width: 0; height: var(--control-height); display: flex; align-items: center; gap: var(--space-1); }
   /* The sender first, its share capped so the subject always shows; lower in the quick panel,
@@ -211,10 +215,20 @@
      open ⋯ menu, a
      line under the text, its first word lined up with the text's (#1029 AC-6, AC-7). The row
      grows; nothing on it moves or is covered (DESIGN.md, Behaviour, amended for task rows). */
-  .actions { display: flex; height: 0; overflow: hidden; align-items: center; gap: var(--space-1); padding-left: calc(var(--text-start) - var(--space-1)); }
-  .task:is(:hover, .open, :has(:focus-visible)) .actions { height: var(--control-height-small); overflow: visible; }
+  .actions { display: flex; flex-wrap: wrap; height: 0; overflow: hidden; align-items: center; gap: 0 var(--space-1); padding-left: calc(var(--text-start) - var(--space-1)); }
+  .task:is(:hover, .open, :has(:focus-visible)) .actions { height: auto; overflow: visible; }
   .act { height: var(--control-height-small); padding: 0 var(--space-1); font: inherit; font-size: var(--text-callout); border: none; border-radius: var(--radius-small); background: transparent; color: var(--color-accent-text); }
   .act:hover { background: var(--color-hover); }
   .overflow { color: var(--color-label-secondary); }
+  /* A narrow row (Home's smallest window, Calendar's week cells) has no room for the icon: it goes,
+     its word stays for VoiceOver, the actions line starts under the text and may wrap, and the
+     title keeps a few letters while the marks give way (design pass on #1033). */
+  @container (max-width: 200px) {
+    .source { position: absolute; }
+    .source > :global(svg) { display: none; }
+    .line, .actions, .task::before { --text-start: calc(var(--check-size) + var(--space-3)); }
+    .text { min-width: calc(var(--space-8) + var(--space-3)); }
+    .title { min-width: var(--space-8); }
+  }
   input { font: inherit; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; flex: 1; outline: none; }
 </style>

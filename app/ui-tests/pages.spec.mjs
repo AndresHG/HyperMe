@@ -218,11 +218,20 @@ test('home-today-rows-wide-and-small', async ({ page }) => {
     const rows = page.locator('#today-root .tasks [data-piece="task-row"]');
     await page.mouse.move(0, 0);
     expect(new Set(await rows.evaluateAll((all) => all.map((r) => r.getBoundingClientRect().height))).size, JSON.stringify(size)).toBe(1);
+    // Every title keeps a few readable letters: the design pass on #1033 saw a title 0 px wide at
+    // 720 (layoutProblems skips empty boxes).
+    expect(await rows.evaluateAll((all) => all.filter((r) => r.querySelector('.title').clientWidth < 32).map((r) => r.textContent.trim())), JSON.stringify(size)).toEqual([]);
     const mail = rows.last();
     const text = await mail.locator('.text').boundingBox();
     await mail.hover();
     await expect(mail.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
     expect(await mail.locator('.text').boundingBox()).toEqual(text);
+    // The opened actions stay inside their row (they spilled past it at 720, design pass on #1033).
+    const box = await mail.boundingBox();
+    for (const act of await mail.locator('.act').all()) {
+      const a = await act.boundingBox();
+      expect(a.x + a.width, JSON.stringify(size)).toBeLessThanOrEqual(box.x + box.width);
+    }
     expect(await layoutProblems(page)).toEqual([]);
   }
 
