@@ -253,6 +253,36 @@ pub fn restore(
     Some((i, Place::bottom_centre(screens[i])))
 }
 
+/// Puts a remembered window frame wholly on a display (#1061). `screens` are usable areas;
+/// `main` is the main one's index. A frame that fits a display is returned unchanged. Otherwise it
+/// goes onto the display it overlaps most, or the main display (the first if `main` is out of
+/// range) when it overlaps none, moved the least distance and shrunk only where it is larger than
+/// that display. `None` when `screens` is empty.
+pub fn fit_window(frame: Rect, screens: &[Rect], main: usize) -> Option<Rect> {
+    if screens.iter().any(|a| a.holds(&frame, 0.0)) {
+        return Some(frame);
+    }
+    let shared = |a: &Rect| {
+        let w = (frame.right().min(a.right()) - frame.x.max(a.x)).max(0.0);
+        let h = (frame.bottom().min(a.bottom()) - frame.y.max(a.y)).max(0.0);
+        w * h
+    };
+    let a = screens
+        .iter()
+        .filter(|a| shared(a) > 0.0)
+        .max_by(|a, b| shared(a).total_cmp(&shared(b)))
+        .or_else(|| screens.get(main))
+        .or_else(|| screens.first())?;
+    let width = frame.width.min(a.width);
+    let height = frame.height.min(a.height);
+    Some(Rect {
+        x: frame.x.min(a.right() - width).max(a.x),
+        y: frame.y.min(a.bottom() - height).max(a.y),
+        width,
+        height,
+    })
+}
+
 /// Where a `len` long shape starts along an axis: centred on `centre`, slid only as far as needed
 /// to stay `MARGIN` inside `lo`..`hi` (R-10). A shape longer than the room starts at the low margin.
 fn slide(centre: f64, len: f64, lo: f64, hi: f64) -> f64 {
@@ -1788,5 +1818,87 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// #1061: the CI runner's one display, 1024 by 768.
+    const RUNNER: Rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1024.0,
+        height: 768.0,
+    };
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// #1061: a saved frame that fits a display is kept exactly (R-4), on the main display and on
+    /// a second one.
+    #[test]
+    fn a_window_that_fits_stays_where_it_was() {
+        let on_laptop = rect(100.0, 60.0, 900.0, 600.0);
+        assert_eq!(fit_window(on_laptop, &AREAS, 0), Some(on_laptop));
+        let on_desk = rect(2000.0, 200.0, 900.0, 600.0);
+        assert_eq!(fit_window(on_desk, &AREAS, 0), Some(on_desk));
+    }
+
+    /// #1061's repro: Home at (820, 40) 720 by 480 on a 1024 by 768 display moves left only as far
+    /// as it must, keeping its size and its y.
+    #[test]
+    fn a_window_off_the_right_edge_moves_left_the_least() {
+        let home = rect(820.0, 40.0, 720.0, 480.0);
+        assert_eq!(
+            fit_window(home, &[RUNNER], 0),
+            Some(rect(304.0, 40.0, 720.0, 480.0))
+        );
+    }
+
+    /// #1061: a window across two displays goes onto the one it overlaps most.
+    #[test]
+    fn a_window_across_two_displays_goes_to_the_one_it_covers_most() {
+        let mostly_on_desk = rect(1312.0, 100.0, 900.0, 600.0);
+        assert_eq!(
+            fit_window(mostly_on_desk, &AREAS, 0),
+            Some(rect(1512.0, 100.0, 900.0, 600.0))
+        );
+    }
+
+    /// #1061: a window left on a display that is gone goes onto the main display, the least
+    /// distance from where it was.
+    #[test]
+    fn a_window_on_a_missing_display_goes_to_the_main_one() {
+        let on_unplugged = rect(3000.0, 300.0, 900.0, 600.0);
+        assert_eq!(
+            fit_window(on_unplugged, &[LAPTOP], 0),
+            Some(rect(612.0, 300.0, 900.0, 600.0))
+        );
+        // The main display is not always the first one.
+        assert_eq!(
+            fit_window(rect(-5000.0, 0.0, 900.0, 600.0), &AREAS, 1),
+            Some(rect(1512.0, 0.0, 900.0, 600.0))
+        );
+    }
+
+    /// #1061: a window larger than the display's usable area shrinks to it, and only then.
+    #[test]
+    fn a_window_larger_than_the_display_shrinks_to_it() {
+        let huge = rect(-50.0, 10.0, 1400.0, 900.0);
+        assert_eq!(fit_window(huge, &[RUNNER], 0), Some(RUNNER));
+        let too_tall = rect(100.0, 0.0, 720.0, 900.0);
+        assert_eq!(
+            fit_window(too_tall, &[RUNNER], 0),
+            Some(rect(100.0, 0.0, 720.0, 768.0))
+        );
+    }
+
+    /// No display known: nothing to fit to, so the caller keeps its own default.
+    #[test]
+    fn no_display_gives_no_frame() {
+        assert_eq!(fit_window(rect(0.0, 0.0, 720.0, 480.0), &[], 0), None);
     }
 }

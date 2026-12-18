@@ -395,6 +395,7 @@ mod window {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    use hyperme_core::geometry::{Rect, fit_window};
     use hyperme_core::traits::{DictationId, Dictionary, History, Inserter};
     use hyperme_platform::history::{Item, Stats};
     use hyperme_platform::paste::macos::{self as mac, CmdV, MacPasteboard};
@@ -480,6 +481,34 @@ mod window {
         }
     }
 
+    /// Every display's usable area (below the menu bar, beside the Dock) in logical points, and
+    /// the main display's index, for [`fit_window`] (#1061). `None` when no display is known.
+    fn usable_areas(app: &AppHandle) -> Option<(Vec<Rect>, usize)> {
+        let monitors = app.available_monitors().ok()?;
+        let main = app.primary_monitor().ok().flatten();
+        let index = main
+            .and_then(|m| {
+                monitors
+                    .iter()
+                    .position(|o| o.position() == m.position() && o.size() == m.size())
+            })
+            .unwrap_or(0);
+        let areas = monitors
+            .iter()
+            .map(|m| {
+                let scale = m.scale_factor();
+                let area = m.work_area();
+                Rect {
+                    x: f64::from(area.position.x) / scale,
+                    y: f64::from(area.position.y) / scale,
+                    width: f64::from(area.size.width) / scale,
+                    height: f64::from(area.size.height) / scale,
+                }
+            })
+            .collect();
+        Some((areas, index))
+    }
+
     fn geometry_path(app: &AppHandle) -> PathBuf {
         crate::runtime::data_dir(app).join("home-window.json")
     }
@@ -549,7 +578,19 @@ mod window {
             .hidden_title(true)
             .min_inner_size(MIN_SIZE.0, MIN_SIZE.1);
         builder = match saved {
-            Some(g) => builder.inner_size(g.width, g.height).position(g.x, g.y),
+            Some(g) => {
+                // #1061: wholly on a display, even when the one it was left on is gone.
+                let saved = Rect {
+                    x: g.x,
+                    y: g.y,
+                    width: g.width,
+                    height: g.height,
+                };
+                let f = usable_areas(app)
+                    .and_then(|(areas, main)| fit_window(saved, &areas, main))
+                    .unwrap_or(saved);
+                builder.inner_size(f.width, f.height).position(f.x, f.y)
+            }
             None => builder.inner_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1).center(),
         };
         match builder.build() {

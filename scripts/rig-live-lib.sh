@@ -124,6 +124,26 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
   return "$bad"
 }
 
+# #1061: Home opened from a saved place off the display lies wholly on it. <frame> is the gesture
+# helper's `frame` line: Home's window then the main display, `x y width height` each.
+home_on_screen_verdict() { # <frame>
+  local x y w h dx dy dw dh extra
+  read -r x y w h dx dy dw dh extra <<< "$1"
+  local n
+  for n in "$x" "$y" "$w" "$h" "$dx" "$dy" "$dw" "$dh"; do
+    if ! [[ "$n" =~ ^-?[0-9]+$ ]] || [ -n "$extra" ]; then
+      echo "Home's frame could not be read: ${1:-nothing}"
+      return 1
+    fi
+  done
+  if [ "$x" -lt "$dx" ] || [ "$y" -lt "$dy" ] || [ $((x + w)) -gt $((dx + dw)) ] \
+    || [ $((y + h)) -gt $((dy + dh)) ]; then
+    echo "Home at $x,$y ${w}x$h is not wholly on the display $dx,$dy ${dw}x$dh"
+    return 1
+  fi
+  echo "Home at $x,$y ${w}x$h on the display $dx,$dy ${dw}x$dh"
+}
+
 # A check's line in the report, from its verdict's <status> and <why>: 0 `ok`, 3 not measured,
 # anything else `not ok` with the reason. Not measured is TAP's skip, which the ledger reads as not
 # run (scripts/rig-ledger.sh) and live_verdict as red (AC-8b-1).

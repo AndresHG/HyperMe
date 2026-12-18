@@ -18,7 +18,8 @@
 #      the bubble shown, a click on it (the quick sheet opens), Escape (it closes);
 #   2. one spoken question: an answer card shown, then Escape (it is dismissed);
 #   2b. History with a correction open: a real click on the app's Dock tile keeps it, a minimised
-#      Home comes back on the next, and a closed Home opens at its home page (#1028);
+#      Home comes back on the next, and a closed Home opens at its home page (#1028); Home, saved
+#      at a place off the display, opens wholly on it (#1061);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -201,6 +202,9 @@ front() {
   field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
   # shellcheck disable=SC2086 # four numbers
   set -- $field
+  # Its window over any other (Home fitted onto the runner's display covers the field, #1061), so
+  # the click lands on the field; the click itself brings the fixture to the front.
+  fx "raise"
   "$gesture" click $(($1 + $3 / 2)) $(($2 + $4 / 2))
   sleep 1
   fx "focus text"
@@ -486,8 +490,9 @@ came_back() {
   fi
 }
 data_dir="$work/data"
-# Home's own saved place (home-window.json, home.rs): right of and above the fixture's window, so
-# the click that puts the fixture in front never lands in Home.
+# Home's own saved place (home-window.json, home.rs), 516 of its 720 points off the right of the
+# runner's 1024 by 768 display: Home must open wholly on the display (#1061).
+home_frame=""
 printf '{"x":820,"y":40,"width":720,"height":480}' > "$data_dir/home-window.json"
 if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
   dock_closed="not run: scripts/rig-reopen.swift did not compile"
@@ -500,6 +505,7 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\""; then
   if dock_why=$(open_correction); then
+    home_frame=$("$gesture" frame "$pid" 2>&1)
     dock_open=$(came_back dock)
     # The owner's question of 17 December: ⌘Tab and a click on Home keep it too.
     # ⌘Tab goes back to the app used before the fixture, which is HyperMe only once the Dock click
@@ -530,6 +536,7 @@ text = \"$cleaned\""; then
     dock_switched="not run: $dock_why"
     dock_clicked="not run: $dock_why"
     dock_minimised="not run: $dock_why"
+    home_frame="not run: $dock_why"
   fi
   gone_home
   if [ -z "$dock_closed" ]; then
@@ -552,6 +559,7 @@ else
 fi
 data_dir=""
 report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed" "$dock_switched" "$dock_clicked"
+report_check home_on_screen home_on_screen_verdict "$home_frame"
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
 

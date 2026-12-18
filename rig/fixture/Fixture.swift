@@ -21,6 +21,8 @@
 // It takes commands from the control file, one a line, read every 100 ms:
 //
 //   focus text | focus secure    makes that field the first responder
+//   raise                        orders its window in front of other apps' windows without
+//                                making it active, so a click can reach the field (#1061)
 //   select <location> <length>   sets the text field's selection
 //   state <tag>                  writes one state line, as above
 //   value <file>                 writes the text field's text to <file>
@@ -146,6 +148,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         switch command {
         case "focus":
             window.makeFirstResponder(rest == "secure" ? secure : field)
+        case "raise":
+            window.orderFrontRegardless()
         case "select":
             let n = rest.split(separator: " ").compactMap { Int($0) }
             if n.count == 2 {
