@@ -395,7 +395,7 @@ mod window {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use hyperme_core::geometry::{Rect, fit_window};
+    use hyperme_core::geometry::{Display, Rect, fit_window};
     use hyperme_core::traits::{DictationId, Dictionary, History, Inserter};
     use hyperme_platform::history::{Item, Stats};
     use hyperme_platform::paste::macos::{self as mac, CmdV, MacPasteboard};
@@ -481,9 +481,10 @@ mod window {
         }
     }
 
-    /// Every display's usable area (below the menu bar, beside the Dock) in logical points, and
-    /// the main display's index, for [`fit_window`] (#1061). `None` when no display is known.
-    fn usable_areas(app: &AppHandle) -> Option<(Vec<Rect>, usize)> {
+    /// Every display in logical points, for [`fit_window`] (#1061): the whole display below
+    /// the menu bar (macOS keeps windows below it anyway) and its usable area, clear of the Dock;
+    /// and the main display's index. `None` when no display is known.
+    fn displays(app: &AppHandle) -> Option<(Vec<Display>, usize)> {
         let monitors = app.available_monitors().ok()?;
         let main = app.primary_monitor().ok().flatten();
         let index = main
@@ -493,26 +494,36 @@ mod window {
                     .position(|o| o.position() == m.position() && o.size() == m.size())
             })
             .unwrap_or(0);
-        let areas = monitors
+        let displays = monitors
             .iter()
             .map(|m| {
                 let scale = m.scale_factor();
-                let area = m.work_area();
-                Rect {
+                let (p, s, area) = (m.position(), m.size(), m.work_area());
+                let usable = Rect {
                     x: f64::from(area.position.x) / scale,
                     y: f64::from(area.position.y) / scale,
                     width: f64::from(area.size.width) / scale,
                     height: f64::from(area.size.height) / scale,
-                }
+                };
+                let bottom = (f64::from(p.y) + f64::from(s.height)) / scale;
+                let whole = Rect {
+                    x: f64::from(p.x) / scale,
+                    y: usable.y,
+                    width: f64::from(s.width) / scale,
+                    height: bottom - usable.y,
+                };
+                Display { whole, usable }
             })
             .collect();
-        Some((areas, index))
+        Some((displays, index))
     }
 
     fn geometry_path(app: &AppHandle) -> PathBuf {
         crate::runtime::data_dir(app).join("home-window.json")
     }
 
+    /// The outer position with the inner size: the same frame while Home's title bar is
+    /// `Overlay` (the page fills the window), which `open_at` and [`fit_window`] rely on.
     fn save_geometry(app: &AppHandle, window: &tauri::WebviewWindow) {
         let (Ok(position), Ok(size), Ok(scale)) = (
             window.outer_position(),
@@ -586,8 +597,10 @@ mod window {
                     width: g.width,
                     height: g.height,
                 };
-                let f = usable_areas(app)
-                    .and_then(|(areas, main)| fit_window(saved, &areas, main))
+                // A display smaller than MIN_SIZE still leaves Home past its edge: the window
+                // never shrinks below its minimum.
+                let f = displays(app)
+                    .and_then(|(displays, main)| fit_window(saved, &displays, main))
                     .unwrap_or(saved);
                 builder.inner_size(f.width, f.height).position(f.x, f.y)
             }

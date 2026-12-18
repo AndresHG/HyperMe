@@ -204,6 +204,8 @@ front() {
   set -- $field
   # Its window over any other (Home fitted onto the runner's display covers the field, #1061), so
   # the click lands on the field; the click itself brings the fixture to the front.
+  # The fixture reads its control file every 100 ms; the click's pointer move waits 300 ms before
+  # the press (rig/fixture/Gesture.swift, leftClick), so the window is raised by then.
   fx "raise"
   "$gesture" click $(($1 + $3 / 2)) $(($2 + $4 / 2))
   sleep 1
@@ -559,7 +561,7 @@ else
 fi
 data_dir=""
 report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed" "$dock_switched" "$dock_clicked"
-report_check home_on_screen home_on_screen_verdict "$home_frame"
+report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
 

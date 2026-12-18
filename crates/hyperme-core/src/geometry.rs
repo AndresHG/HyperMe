@@ -253,26 +253,37 @@ pub fn restore(
     Some((i, Place::bottom_centre(screens[i])))
 }
 
-/// Puts a remembered window frame wholly on a display (#1061). `screens` are usable areas;
-/// `main` is the main one's index. A frame that fits a display is returned unchanged. Otherwise it
-/// goes onto the display it overlaps most, or the main display (the first if `main` is out of
-/// range) when it overlaps none, moved the least distance and shrunk only where it is larger than
-/// that display. `None` when `screens` is empty.
-pub fn fit_window(frame: Rect, screens: &[Rect], main: usize) -> Option<Rect> {
-    if screens.iter().any(|a| a.holds(&frame, 0.0)) {
+/// One display for [`fit_window`]: where a window may stand (`whole`: the display below the menu
+/// bar, Dock included) and where a moved window goes (`usable`: also clear of the Dock).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Display {
+    pub whole: Rect,
+    pub usable: Rect,
+}
+
+/// Puts a remembered window frame wholly on a display (#1061). `main` is the main display's
+/// index. A frame inside a display's `whole` is returned unchanged, so a window the user left
+/// over the Dock stays there. Otherwise it goes onto the usable area of the display it overlaps
+/// most, or of the main display (the first if `main` is out of range) when it overlaps none,
+/// moved the least distance and shrunk only where it is larger than that area. `None` when
+/// `displays` is empty.
+pub fn fit_window(frame: Rect, displays: &[Display], main: usize) -> Option<Rect> {
+    if displays.iter().any(|d| d.whole.holds(&frame, 0.0)) {
         return Some(frame);
     }
-    let shared = |a: &Rect| {
+    let shared = |d: &Display| {
+        let a = d.whole;
         let w = (frame.right().min(a.right()) - frame.x.max(a.x)).max(0.0);
         let h = (frame.bottom().min(a.bottom()) - frame.y.max(a.y)).max(0.0);
         w * h
     };
-    let a = screens
+    let a = displays
         .iter()
-        .filter(|a| shared(a) > 0.0)
+        .filter(|d| shared(d) > 0.0)
         .max_by(|a, b| shared(a).total_cmp(&shared(b)))
-        .or_else(|| screens.get(main))
-        .or_else(|| screens.first())?;
+        .or_else(|| displays.get(main))
+        .or_else(|| displays.first())?
+        .usable;
     let width = frame.width.min(a.width);
     let height = frame.height.min(a.height);
     Some(Rect {
@@ -1837,14 +1848,42 @@ mod tests {
         }
     }
 
+    /// Displays whose usable area is the whole display (no Dock on them).
+    fn same(areas: &[Rect]) -> Vec<Display> {
+        areas
+            .iter()
+            .map(|&a| Display {
+                whole: a,
+                usable: a,
+            })
+            .collect()
+    }
+
+    /// #1061, R-4: a window the user left over the Dock is kept there; one past the display's
+    /// edge moves onto the usable area, clear of the Dock.
+    #[test]
+    fn a_window_over_the_dock_stays_and_a_moved_one_clears_it() {
+        let docked = Display {
+            whole: rect(0.0, 25.0, 1512.0, 957.0),
+            usable: rect(0.0, 25.0, 1512.0, 885.0),
+        };
+        let over_dock = rect(100.0, 400.0, 900.0, 580.0);
+        assert_eq!(fit_window(over_dock, &[docked], 0), Some(over_dock));
+        let past_bottom = rect(100.0, 500.0, 900.0, 600.0);
+        assert_eq!(
+            fit_window(past_bottom, &[docked], 0),
+            Some(rect(100.0, 310.0, 900.0, 600.0))
+        );
+    }
+
     /// #1061: a saved frame that fits a display is kept exactly (R-4), on the main display and on
     /// a second one.
     #[test]
     fn a_window_that_fits_stays_where_it_was() {
         let on_laptop = rect(100.0, 60.0, 900.0, 600.0);
-        assert_eq!(fit_window(on_laptop, &AREAS, 0), Some(on_laptop));
+        assert_eq!(fit_window(on_laptop, &same(&AREAS), 0), Some(on_laptop));
         let on_desk = rect(2000.0, 200.0, 900.0, 600.0);
-        assert_eq!(fit_window(on_desk, &AREAS, 0), Some(on_desk));
+        assert_eq!(fit_window(on_desk, &same(&AREAS), 0), Some(on_desk));
     }
 
     /// #1061's repro: Home at (820, 40) 720 by 480 on a 1024 by 768 display moves left only as far
@@ -1853,7 +1892,7 @@ mod tests {
     fn a_window_off_the_right_edge_moves_left_the_least() {
         let home = rect(820.0, 40.0, 720.0, 480.0);
         assert_eq!(
-            fit_window(home, &[RUNNER], 0),
+            fit_window(home, &same(&[RUNNER]), 0),
             Some(rect(304.0, 40.0, 720.0, 480.0))
         );
     }
@@ -1863,7 +1902,7 @@ mod tests {
     fn a_window_across_two_displays_goes_to_the_one_it_covers_most() {
         let mostly_on_desk = rect(1312.0, 100.0, 900.0, 600.0);
         assert_eq!(
-            fit_window(mostly_on_desk, &AREAS, 0),
+            fit_window(mostly_on_desk, &same(&AREAS), 0),
             Some(rect(1512.0, 100.0, 900.0, 600.0))
         );
     }
@@ -1874,12 +1913,12 @@ mod tests {
     fn a_window_on_a_missing_display_goes_to_the_main_one() {
         let on_unplugged = rect(3000.0, 300.0, 900.0, 600.0);
         assert_eq!(
-            fit_window(on_unplugged, &[LAPTOP], 0),
+            fit_window(on_unplugged, &same(&[LAPTOP]), 0),
             Some(rect(612.0, 300.0, 900.0, 600.0))
         );
         // The main display is not always the first one.
         assert_eq!(
-            fit_window(rect(-5000.0, 0.0, 900.0, 600.0), &AREAS, 1),
+            fit_window(rect(-5000.0, 0.0, 900.0, 600.0), &same(&AREAS), 1),
             Some(rect(1512.0, 0.0, 900.0, 600.0))
         );
     }
@@ -1888,10 +1927,10 @@ mod tests {
     #[test]
     fn a_window_larger_than_the_display_shrinks_to_it() {
         let huge = rect(-50.0, 10.0, 1400.0, 900.0);
-        assert_eq!(fit_window(huge, &[RUNNER], 0), Some(RUNNER));
+        assert_eq!(fit_window(huge, &same(&[RUNNER]), 0), Some(RUNNER));
         let too_tall = rect(100.0, 0.0, 720.0, 900.0);
         assert_eq!(
-            fit_window(too_tall, &[RUNNER], 0),
+            fit_window(too_tall, &same(&[RUNNER]), 0),
             Some(rect(100.0, 0.0, 720.0, 768.0))
         );
     }
