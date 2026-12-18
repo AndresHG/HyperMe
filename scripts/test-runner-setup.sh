@@ -82,15 +82,68 @@ if completed && [ -d "$work/ws/target" ]; then
 else
   not_ok "AC-10 clean-up: no variables, nothing deleted, no failure"
 fi
-# On a Mac, /Volumes/Macintosh HD is the start-up volume, so a real deletion can be tried.
+# On a Mac, /Volumes/Macintosh HD is the start-up volume, so real folders can be tried.
 mac_hd="/Volumes/Macintosh HD"
 if [ -d "$mac_hd$work/ws" ]; then
+  # Issue 1065: under the cap the build folders are kept for the next job.
   if completed RUNNER_VOLUME="$mac_hd" GITHUB_WORKSPACE="$mac_hd$work/ws" \
-    && [ ! -d "$work/ws/target" ] && [ ! -d "$work/ws/spikes/flowbench/target" ] && [ -d "$work/ws/spikes" ]; then
-    ok "AC-10 clean-up: deletes the job's target folders inside the volume, nothing else"
+    && [ -d "$work/ws/target/debug" ] && [ -d "$work/ws/spikes/flowbench/target" ] \
+    && grep -q 'kept the build folders' "$work/completed.out"; then
+    ok "1065 AC-4 clean-up: keeps the job's target folders under the cap"
   else
-    not_ok "AC-10 clean-up: deletes the job's target folders inside the volume, nothing else ($(cat "$work/completed.out"))"
+    not_ok "1065 AC-4 clean-up: keeps the job's target folders under the cap ($(cat "$work/completed.out"))"
   fi
+  # A cap the folders pass (0 GB, and anything that is not a number falls back to 30 GB).
+  if completed RUNNER_VOLUME="$mac_hd" GITHUB_WORKSPACE="$mac_hd$work/ws" RUNNER_TARGET_CAP_GB=junk \
+    && [ -d "$work/ws/target/debug" ]; then
+    ok "1065 AC-4 clean-up: a cap that is not a number is the default, not zero"
+  else
+    not_ok "1065 AC-4 clean-up: a cap that is not a number is the default, not zero"
+  fi
+  dd if=/dev/zero of="$work/ws/target/debug/blob" bs=1024 count=2048 2> /dev/null
+  if completed RUNNER_VOLUME="$mac_hd" GITHUB_WORKSPACE="$mac_hd$work/ws" RUNNER_TARGET_CAP_GB=0 \
+    && [ ! -d "$work/ws/target" ] && [ ! -d "$work/ws/spikes/flowbench/target" ] && [ -d "$work/ws/spikes" ]; then
+    ok "1065 AC-4 clean-up: past the cap deletes both target folders inside the volume, nothing else"
+  else
+    not_ok "1065 AC-4 clean-up: past the cap deletes both target folders inside the volume, nothing else ($(cat "$work/completed.out"))"
+  fi
+fi
+
+# --- Rebuilding this repository's crates on a kept target/ (issue 1065). ----------------------
+# A stand-in cargo that names two packages and records what it is asked to clean, run with the
+# real jq; a workspace with no target/ yet is skipped.
+mkdir -p "$work/own/a/target" "$work/own/b" "$work/fakebin"
+cat > "$work/fakebin/cargo" << 'STUB'
+#!/bin/sh
+case "$1" in
+  metadata) printf '{"packages":[{"name":"hyperme-core"},{"name":"hyperme-app"}]}\n' ;;
+  clean) shift; printf '%s\n' "$*" >> "$CLEAN_LOG" ;;
+esac
+STUB
+chmod +x "$work/fakebin/cargo"
+if (cd "$work/own" && CARGO="$work/fakebin/cargo" CLEAN_LOG="$work/clean.log" \
+  sh "$root/scripts/runner-clean-own-crates.sh" a b > "$work/own.out" 2>&1) \
+  && [ "$(cat "$work/clean.log")" = "-p hyperme-core -p hyperme-app" ]; then
+  ok "1065 AC-3 cleans exactly this repository's crates, once, and skips a workspace never built"
+else
+  not_ok "1065 AC-3 cleans exactly this repository's crates, once, and skips a workspace never built ($(cat "$work/own.out" "$work/clean.log" 2> /dev/null))"
+fi
+if (cd "$work/own" && sh "$root/scripts/runner-clean-own-crates.sh" > /dev/null 2>&1); then
+  not_ok "1065 AC-3 no workspace named is an error"
+else
+  ok "1065 AC-3 no workspace named is an error"
+fi
+# The workflow: the owner's Mac keeps target/, GitHub's Macs still clean (issue 1065).
+job=$(awk '/^  rust-macos:/{on=1} on&&/^  [a-z-]+:$/&&!/rust-macos/{exit} on' "$root/.github/workflows/ci.yml")
+for want in "clean: \${{ runner.environment == 'github-hosted' }}" \
+  "git clean -ffdx -e /target/ -e /spikes/flowbench/target/" \
+  "sh scripts/runner-clean-own-crates.sh . spikes/flowbench"; do
+  if printf '%s\n' "$job" | grep -qF -- "$want"; then ok "1065 AC-3 rust-macos has '$want'"; else not_ok "1065 AC-3 rust-macos has '$want'"; fi
+done
+if [ "$(printf '%s\n' "$job" | grep -c "if: runner.environment != 'github-hosted'")" -eq 2 ]; then
+  ok "1065 AC-3 both kept-build steps run only off GitHub's Macs"
+else
+  not_ok "1065 AC-3 both kept-build steps run only off GitHub's Macs"
 fi
 
 # --- The setup script. -----------------------------------------------------------------------
@@ -110,18 +163,32 @@ if printf '%s\n' "$out1" | grep -q -- '-admin'; then not_ok "AC-10 the user is n
 out2=$(setup sudo-2 --out "$work/files")
 plist="$work/files/com.hyperme.actions-runner.plist"
 for want in "<key>UserName</key><string>ghrunner</string>" "<key>Nice</key><integer>10</integer>" \
-  "<key>ProcessType</key><string>Background</string>" "<key>LowPriorityIO</key><true/>" \
+  "<key>ProcessType</key><string>Standard</string>" \
   "/Users/ghrunner/actions-runner/run.sh"; do
   if grep -qF -- "$want" "$plist"; then ok "AC-10 the LaunchDaemon has $want"; else not_ok "AC-10 the LaunchDaemon has $want"; fi
+done
+# Issue 1065: Background throttled the timers and the disk, and the timed tests failed under it.
+for unwanted in Background LowPriorityIO LowPriorityBackgroundIO; do
+  if grep -qF -- "$unwanted" "$plist"; then
+    not_ok "1065 AC-1 the LaunchDaemon has no $unwanted"
+  else
+    ok "1065 AC-1 the LaunchDaemon has no $unwanted"
+  fi
 done
 if command -v plutil > /dev/null 2>&1; then
   if plutil -lint "$plist" > /dev/null; then ok "AC-10 the LaunchDaemon is a valid plist"; else not_ok "AC-10 the LaunchDaemon is a valid plist"; fi
 fi
-for want in CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 CARGO_HOME=/Volumes/GHRunner/cargo TMPDIR=/Volumes/GHRunner/tmp \
+for want in CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 CARGO_HOME=/Volumes/GHRunner/cargo \
   RUNNER_VOLUME=/Volumes/GHRunner ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/hyperme-runner/job-started.sh \
   ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/libexec/hyperme-runner/job-completed.sh; do
   if grep -qxF -- "$want" "$work/files/.env"; then ok "AC-10 .env has $want"; else not_ok "AC-10 .env has $want"; fi
 done
+# Issue 1065: the install tests count only the per-user temporary folder and /tmp as test places.
+if grep -q '^TMPDIR=' "$work/files/.env"; then
+  not_ok "1065 AC-2 .env leaves TMPDIR to macOS"
+else
+  ok "1065 AC-2 .env leaves TMPDIR to macOS"
+fi
 for want in "install -o root -g wheel -m 755" "/runner-job-started.sh" "-m 644 \"$work/files/.env\" /Users/ghrunner/actions-runner/.env" \
   "/Library/LaunchDaemons/com.hyperme.actions-runner.plist" "launchctl bootstrap system" \
   "sudo chflags uchg /Users/ghrunner/actions-runner/.env /Users/ghrunner/actions-runner/.path"; do

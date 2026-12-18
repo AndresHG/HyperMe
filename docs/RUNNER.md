@@ -89,10 +89,13 @@ sh scripts/runner-setup.sh sudo-2
 It writes three files into a new temporary folder and prints the commands that install them:
 
 - **The LaunchDaemon** `/Library/LaunchDaemons/com.hyperme.actions-runner.plist`. It starts the
-  runner at boot as `ghrunner` (`UserName ghrunner`) with `Nice 10`, `ProcessType Background` and
-  `LowPriorityIO`, so your own work always comes first. It restarts the runner if it stops.
-- **The runner's `.env`**: `CARGO_BUILD_JOBS=4` and `CARGO_INCREMENTAL=0`; Cargo, rustup, npm,
-  caches and temporary files on the volume; and the two hooks below. It is owned by root and
+  runner at boot as `ghrunner` (`UserName ghrunner`) with `Nice 10`, so your own work gets the CPU
+  first, and `ProcessType Standard`. It restarts the runner if it stops. Not `Background` (issue
+  1065): that also throttles timers and the disk, and the timed tests failed under it.
+- **The runner's `.env`**: `CARGO_BUILD_JOBS=4` and `CARGO_INCREMENTAL=0`; Cargo, rustup, npm
+  and caches on the volume; and the two hooks below. It leaves `TMPDIR` to macOS (`ghrunner`'s
+  own per-user temporary folder), the one place the install tests count as a test place (issue
+  1065). It is owned by root and
   locked (`chflags uchg`): `ghrunner` owns the runner's folder and could otherwise rename it away,
   and the hooks with it. To change it later, or before registering the runner again, unlock it
   first: `sudo chflags nouchg /Users/ghrunner/actions-runner/.env /Users/ghrunner/actions-runner/.path`.
@@ -101,8 +104,9 @@ It writes three files into a new temporary folder and prints the commands that i
 and the two hooks, owned by root in `/usr/local/libexec/hyperme-runner/`:
 
 - `job-started.sh`, the guard above;
-- `job-completed.sh`, which deletes the job's `target/` folders (several GB) and temporary files
-  older than a day, only inside the volume.
+- `job-completed.sh`, which keeps the job's `target/` folders for the next job and deletes them
+  only when together they pass 30 GB, and deletes temporary files on the volume older than a day,
+  only inside the volume (issue 1065).
 
 ### 5. Your hands: the fine-grained token for the picker
 
@@ -141,12 +145,55 @@ that `ci.yml` tests). Its `Rust (macOS)` job's "Set up runner" lines show
 `Runner guard: rust-macos for pull_request on AndresHG/HyperMe may run here.`, both Mac jobs are
 green on this Mac, and the CI gate is green. Close the pull request without merging.
 
-**One open risk.** A LaunchDaemon's user has no login session, so no window server. The Swift
-tests create panels and render with Metal, and some Rust tests read the keyboard's input source.
-They passed on this Mac in the owner's own session (every render 0% different from the
-references), but not yet without a session. If a job fails for that reason, send it back to
-GitHub's Macs (below) and ask the owner whether to run the runner in `ghrunner`'s own logged-in
-session instead (a LaunchAgent, with that user logged in in the background).
+**No login session.** A LaunchDaemon's user has no login session. The Swift job passed without
+one on 18 December 2026 (PR run 50206076727): its panels and Metal renders work. Its one failure
+in another run, a 60 ms glide that did not finish in 3 s, came from the Background priority, not
+from a missing session (issue 1065).
+
+## The first runs, and whether the runner is worth it (issue 1065)
+
+The first runs on 18 December 2026 were red, and `MAC_RUNNER_JOBS` is `none` since:
+
+- **Background priority.** `ProcessType Background` with `LowPriorityIO` throttles the CPU, the
+  timers and the disk. Six timed Rust tests ran 3 to 10 times over their limits (history search
+  5.2 s against 500 ms), one Swift glide never finished, and checkout, toolchain and Node took 20
+  minutes before any compile. On this Mac, `taskpolicy -b` (the same throttling) failed two of
+  those tests alone; `nice -n 10` failed none.
+- **`TMPDIR` on the volume.** Five install tests and one dev-bundle test build a scratch bundle in
+  the temporary folder and expect it to read as a test copy; the volume is not a test place.
+- **Cold builds.** The hook deleted `target/` after each job, and GitHub's cache is not used here,
+  so every Rust job compiled everything; the job hit its 45 minutes.
+
+The fix: `ProcessType Standard` without `LowPriorityIO` (still `Nice 10`), `TMPDIR` left to macOS,
+and `target/` kept between jobs: the checkout does not clean on this Mac, a step cleans all but
+the two build folders, and `scripts/runner-clean-own-crates.sh` deletes this repository's own
+crates so they compile again, as `rust-cache` does on GitHub's Macs. The timed tests keep their
+limits: a factor large enough for Background would make them meaningless.
+
+**To apply it (your hands):** unlock the `.env` and `.path`, then run step 4 again
+(`sh scripts/runner-setup.sh sudo-2` and the commands it prints), and restart the runner:
+
+```bash
+sudo chflags nouchg /Users/ghrunner/actions-runner/.env /Users/ghrunner/actions-runner/.path
+```
+
+```bash
+sudo launchctl bootout system/com.hyperme.actions-runner
+```
+
+Then the commands `sudo-2` prints, which install the new files, lock them again and start it.
+
+**Switching it back on.** `MAC_RUNNER_JOBS` stays `none` until a run on this Mac is fully green.
+To try one: set it to `swift` (the lighter job, about 6 minutes), start CI by hand on master, and
+check the run as in step 7; tell the coordinator before switching it on for good.
+
+**Is it worth it?** Probably not for Rust. The repository is public, so GitHub's Macs cost nothing;
+the runner was meant to shorten their queue, and issue 1058 already cut the hosted Mac jobs by
+about 60%. This Mac has 10 cores and 16 GB and already carries a load of 12 to 17 from your own
+work; at normal priority a 4-job build and 2 400 tests compete with it, at Background priority the
+timed tests fail, and one runner takes one job at a time, so a slow Rust job holds every pull
+request's Mac job. Swift is light and the better candidate. Bring Rust back only if GitHub's Mac
+queue is still a real problem.
 
 ## Day to day
 
@@ -159,13 +206,13 @@ session instead (a LaunchAgent, with that user logged in in the background).
   picker asks again and chooses a GitHub Mac. Such a job is never re-run on its own
   (`rerun-cancelled.yml` re-runs only GitHub's Macs).
 - **One job at a time.** One runner takes one job; the Rust and Swift jobs of a run, and those of
-  several pull requests, wait their turn. That is still far shorter than GitHub's Mac queue.
-- **Slow while you work.** At low priority, a build takes longer when the Mac is busy. The
-  timed checks (the replay suite under 10 s, the budget report's test) may then run slow; if one
-  fails only here, set `MAC_RUNNER_JOBS` to send that job back and open an issue.
+  several pull requests, wait their turn behind a slow one.
+- **Slow while you work.** At `Nice 10`, a build takes longer when the Mac is busy. The timed
+  checks (the speed tests, the replay suite under 10 s, the budget report's test) may then run
+  slow; if one fails only here, set `MAC_RUNNER_JOBS` to send that job back and open an issue.
 - **Disk.** Everything the jobs make is on the `GHRunner` volume, at most 60 GB; the runner itself
-  and its logs stay in `/Users/ghrunner`. A job starts from an empty `target/`, so nothing is kept
-  between builds except Cargo's downloads.
+  and its logs stay in `/Users/ghrunner`. `target/` is kept between jobs up to 30 GB, then
+  deleted, and the next job builds from cold.
 
 ## Stop or remove it
 
