@@ -220,6 +220,11 @@ struct Args {
     #[arg(long)]
     in_mail: bool,
 
+    /// --split with --in-mail: the joined call's prompt also gets the draft_reply row's words,
+    /// as the separate stage 2 sees them (#1037)
+    #[arg(long, requires = "in_mail")]
+    joined_context: bool,
+
     /// Stage 2 model for --commands, as provider:model[:effort]; default: the app's cleanup
     #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
     classifier: String,
@@ -627,7 +632,15 @@ async fn split_run(args: &Args) -> Result<()> {
     let joined = split::joined_world(&world);
     let files = case_files(args);
     let fixtures = stage2::cases(&world, &files)?;
-    let (setups, skipped) = split::setups(&args.split, &http_client()?)?;
+    let (mut setups, skipped) = split::setups(&args.split, &http_client()?)?;
+    if args.joined_context {
+        for setup in setups
+            .iter_mut()
+            .filter(|s| s.label.starts_with("joined: "))
+        {
+            setup.label.push_str(", thread line");
+        }
+    }
     for line in &skipped {
         println!("Not run: {line}");
     }
@@ -645,6 +658,10 @@ async fn split_run(args: &Args) -> Result<()> {
         now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
         time_zone: time_zone(),
         app: args.app.clone(),
+        joined_line: args
+            .joined_context
+            .then(|| split::thread_line(&world))
+            .transpose()?,
     })
     .await?;
     let content = commands::header()?

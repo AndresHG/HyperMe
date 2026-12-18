@@ -167,6 +167,21 @@ pub fn setup(spec: &str, http: &reqwest::Client) -> Result<Setup> {
 /// The owner's world, and the same world with one more row whose tools are every row's: the
 /// joined setups' stand-in classifier names it, so `Stages` offers stage 3 everything at once.
 /// The row has no keywords, so stage 1 never matches it.
+/// The joined call's line in a mail thread (#1037): what the draft_reply row tells a separate
+/// stage 2, which a joined call does not see.
+pub fn thread_line(world: &World) -> Result<String> {
+    let (row, _) = world
+        .table
+        .offered(&world.registry)
+        .into_iter()
+        .find(|(row, _)| row.command == "draft_reply")
+        .context("no draft_reply row: --joined-context needs --in-mail")?;
+    Ok(format!(
+        "This chat is about one email thread. draft_reply: {}.",
+        row.description
+    ))
+}
+
 pub fn joined_world(world: &World) -> World {
     let mut tools: Vec<String> = Vec::new();
     for (_, row_tools) in world.table.offered(&world.registry) {
@@ -414,6 +429,9 @@ pub struct Options<'a> {
     pub now: PrimitiveDateTime,
     pub time_zone: String,
     pub app: String,
+    /// `--joined-context`: a line for the joined call's prompt, from the rows it replaces
+    /// (#1037: in a mail thread, the draft_reply row's words).
+    pub joined_line: Option<String>,
 }
 
 /// Runs one case through `setup`.
@@ -459,7 +477,12 @@ async fn one(
         rules: world.rules,
         time_zone: opts.time_zone.clone(),
         app: Some(opts.app.clone()),
-        dictionary: String::new(),
+        // The bench puts the joined line where the app puts the dictionary line: the prompt's
+        // end, after a blank line.
+        dictionary: match (&setup.router, &opts.joined_line) {
+            (Router::Joined, Some(line)) => format!("\n\n{line}"),
+            _ => String::new(),
+        },
         selection: fixture.selection.clone(),
     };
     let before = setup.fields.model.usage();
@@ -840,6 +863,15 @@ mod tests {
         }
     }
 
+    // #1037: the joined call's thread line is the draft_reply row's own words, and only a
+    // mail thread has it.
+    #[test]
+    fn the_thread_line_is_the_draft_reply_rows_words() {
+        let line = thread_line(&crate::stage2::owner_world_in(true).unwrap()).unwrap();
+        assert!(line.contains("write a reply draft to the email this chat is about"));
+        assert!(thread_line(&crate::stage2::owner_world().unwrap()).is_err());
+    }
+
     fn tool_answer(name: &str, arguments: &str) -> String {
         let body = json!({
             "choices": [{"message": {"tool_calls": [
@@ -875,6 +907,7 @@ mod tests {
             now: parse_now("2026-12-18 10:00").unwrap(),
             time_zone: "UTC".to_owned(),
             app: "Notes".to_owned(),
+            joined_line: None,
         }
     }
 

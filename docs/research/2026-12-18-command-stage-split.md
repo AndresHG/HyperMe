@@ -467,19 +467,38 @@ Right tool by expected tool (over the three runs):
 
 The four are tied. The fields do not decide between joined and separate.
 
-**Inside a mail thread** (60 cases × 3 runs):
+**Inside a mail thread** (60 cases × 3 runs, `--in-mail`):
 
-| Setup | Right / 180 | Reply drafts right / 90 | Ticket asks right / 12 |
-| --- | --- | --- | --- |
-| Haiku a, joined | 153 | 63 | 12 |
-| Haiku b, separate | 177 | 87 | 12 |
-| Luna a, joined | 146 | 59 | 9 |
-| Luna b, separate | 157 | 72 | 7 |
+- **"Joined + thread line"** is run with `--joined-context`. It gives the joined call the
+  draft_reply row's own words, as a separate stage 2 sees them: "This chat is about one email
+  thread. draft_reply: write a reply draft to the email this chat is about, or rework the last
+  draft."
+- **When it ran.** The four other rows ran at 19:27. The thread-line rows ran on the same evening,
+  after the first result had shown the gap.
 
-- **Joined loses reply drafts.** With Haiku, a joined call pastes a third of the reply asks as dictation; separate misses 3 of 90 (p = 0.008 over cases). Examples: "say thanks and that I'll review it tomorrow" and "dile a Marcos que el jueves me va bien".
-- **The likely cause.** When the stages are separate, stage 2 sees the row "write a reply draft to the email this chat is about". The joined call sees only the tool's own line, "Write a reply draft to this chat's email thread", in a list of nine tools. So it does not know that a bare "say thanks" is meant for the email.
-- **Not measured yet.** Joined with that context line given to the call. It needs a small prompt change in the bench and about USD 0.15.
-- **The thread field scores are not comparable.** A separate draft_reply skips stage 3, so only joined calls were judged.
+| Setup | Right / 180 | Reply drafts / 90 | Tasks / 18 | Events / 12 | Tickets / 12 | Dictation / 48 | p50 / p90 (ms) | Over deadline | USD per 1,000 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Haiku a, joined | 153 | 63 | 18 | 12 | 12 | 48 | 1,299 / 2,096 | 0 | 0.385 |
+| Haiku a, joined + thread line | 178 | 90 | 18 | 10 | 12 | 48 | 1,066 / 1,951 | 3 | 0.383 |
+| Haiku b, separate | 177 | 87 | 18 | 12 | 12 | 48 | 626 / 2,319 | 0 | 0.090 |
+| Luna a, joined | 146 | 59 | 18 | 12 | 9 | 48 | 1,127 / 1,690 | 0 | 0.146 |
+| Luna a, joined + thread line | 160 | 85 | 18 | 12 | 9 | 36 | 877 / 1,204 | 0 | 0.149 |
+| Luna b, separate | 157 | 72 | 18 | 12 | 7 | 48 | 944 / 2,175 | 1 | 0.039 |
+
+- **Joined without the line loses reply drafts.** It pastes a third of the reply asks as
+  dictation, for example "say thanks and that I'll review it tomorrow". A joined call does not
+  know that a bare "say thanks" is meant for the email.
+- **With the line, the loss is gone.**
+  - Haiku joined is right on 178 of 180, against 177 separate, with every reply draft right.
+  - The two event misses are a field the tool does not have (`notes`), refused twice: a stage 3
+    fault, not routing.
+  - Luna joined is right on 160, against 157 separate. But it now reads 12 of 48 dictations as a
+    reply draft, a new error in place of the old one.
+- **Separate is faster and cheaper in a thread.** A separate draft_reply needs no stage 3 call,
+  so its p50 and its cost are lower there. Most of the app's commands are said outside a thread,
+  where joined is faster.
+- **The thread field scores are not comparable.** A separate draft_reply skips stage 3, so only
+  joined calls were judged.
 
 ### Second judge: GPT-6.2 Sol on a sample
 
@@ -492,8 +511,9 @@ The four are tied. The fields do not decide between joined and separate.
 - **Keys (cap USD 5): about USD 1.6 for this round.**
   - bench: USD 1.25 (Anthropic and OpenAI);
   - Sol labels: USD 0.13;
-  - Sol judge: USD 0.23.
-  - With the earlier sittings, about USD 2.25 of the 5 is spent.
+  - Sol judge: USD 0.23;
+  - thread line run: USD 0.10.
+  - With the earlier sittings, about USD 2.35 of the 5 is spent.
 - **Ultra credits: USD 4.72 for this round.**
   - Opus labels: USD 2.02;
   - Opus judge: USD 2.70.
@@ -501,5 +521,8 @@ The four are tied. The fields do not decide between joined and separate.
 ### What it means for Q-1 (still the owner's decision)
 
 - **Outside a thread, joined is at least as good, and faster.** It is as accurate as separate with Haiku and a little more accurate with Luna. It is faster with both, and far less often late.
-- **Inside a mail thread, joined as built loses reply drafts.** If joined is chosen, the joined call must carry what the thread row says, and the 60 thread cases must be run again before it is built.
+- **Inside a mail thread, joined needs the thread line.** With it, Haiku joined is as good as
+  separate (178 against 177 of 180). Luna joined is a little ahead overall, but it reads a
+  quarter of the thread's dictation as a reply draft. So R-1's joined call must carry the
+  offered rows' own words when a row adds context, as the draft_reply row does.
 - **Every setup's weak spot is dictation that looks like a command.** This is the same for joined and separate. A model change, not the split, would have to fix it (the later study, #1074).

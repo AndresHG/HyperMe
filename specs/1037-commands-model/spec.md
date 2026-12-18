@@ -292,8 +292,12 @@ asked to measure three splits before choosing:
     on 93.8 % joined against 93.6 % separate; Luna on 92.7 % against 91.1 %. The fields are
     tied.
   - **In a mail thread, joined as built loses reply drafts.** With Haiku it gets 63 of 90 right
-    joined, against 87 of 90 separate. So joined needs the thread's context in its call, and
-    that must be measured again before it is built.
+    joined, against 87 of 90 separate. Given the draft_reply row's own words as one line (the
+    bench's `--joined-context`), Haiku joined is right on 178 of 180, against 177 separate, with
+    all 90 drafts right.
+  - **Luna joined with that line** is right on 160 of 180, against 157 separate, but it reads
+    12 of 48 dictations as a reply draft.
+  - **If joined is chosen,** its call carries the words of rows that add context.
   The second sitting below came first, on fewer cases. Recommended so far: a. In the second
   sitting, run alone, joined was right on 222 of 222 with both Haiku and Luna, against 217 and
   212 for b and 222 and 217 for c. It had the best fields by the blind judge, and the fastest
