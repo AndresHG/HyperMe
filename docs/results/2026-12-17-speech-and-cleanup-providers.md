@@ -1340,7 +1340,7 @@ Judge spend for the 3: USD 0.06 (main) and USD 0.03 (paired block).
 | gt | none | 47 | 2.36 | 3.04 | 3.23 | 4.57 | 3/47 scored 4 or 5 | -0.4 to -0.1 (n=47) | -0.0 to +0.1 (tie) (n=47) | -0.3 to -0.0 (n=47) |
 | gt | opus-ref | 47 | 3.51 | 3.53 | 4.38 | 4.72 | 24/47 scored 4 or 5 | +0.7 to +1.2 (n=47) | +0.3 to +0.8 (n=47) | +0.7 to +1.3 (n=47) |
 
-### Judge, separate pass on the live block: 120b and Qwen with 20b and the Opus reference in the same prompts (5 of 47 refused by the judge)
+### Judge, separate pass on the live block: 120b and Qwen with 20b in the same prompts, and the Opus reference where it existed (22 of 42); 5 of 47 refused by the judge
 
 | Group | Run | n | Overall | Faithful | Sentences | Paragraphs | Counts | Overall: vs app-20b, 95% interval | Faithful: vs app-20b, 95% interval | Sentences: vs app-20b, 95% interval |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1357,7 +1357,7 @@ Judge spend for the 3: USD 0.06 (main) and USD 0.03 (paired block).
 | gt | e2e-live47-groq-120b | 47 | 10.84 | 0.0% | 0 | 0/47 | -0.9 to +2.3 (tie) (n=47) | +0.0 to +0.0 (tie) (n=47) |
 | gt | e2e-live47-groq-qwen | 47 | 10.70 | 0.0% | 0 | 0/47 | -1.5 to +3.3 (tie) (n=47) | +0.0 to +0.0 (tie) (n=47) |
 
-Groq cleanup time on the live block, p50 / p90 ms: 120b 602 / 957, Qwen 336 / 627; 0 of 47 over the 1.5 s deadline for both.
+Groq cleanup time on the live block, p50 / p90 ms: 120b 602 / 957, Qwen 336 / 627; 0 of 47 over the 1.5 s deadline for both. Estimated totals on the live block (times.py): Speechmatics + Qwen 466 / 824 (6/47 over 800 ms), AssemblyAI + Qwen 535 / 915 (10/47), Speechmatics + 120b 737 / 1130 (17/47). 20b's cleanup time on these dictations is not recorded (History keeps whole-dictation spans only).
 
 ### Cleanup edits against gold, baseline sm-none
 
