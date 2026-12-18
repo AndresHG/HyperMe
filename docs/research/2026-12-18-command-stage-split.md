@@ -169,8 +169,8 @@ in this note, in either split.
 ## Reading
 
 - **Accuracy.** The joined call was right on all 444 answers, for both models. The separate
-  classifier on the same model (b) is the worst: it pastes real commands as dictation (5 with
-  Haiku, 10 with Luna). Decisions (c) matches joined with Haiku and misses 5 with Luna.
+  classifier on the same model (b) is the worst: it misses real commands (with Haiku 4 pasted as
+  dictation and 1 refused; with Luna 9 pasted and 1 refused). Decisions (c) matches joined with Haiku and misses 5 with Luna.
 - **Fields.** The judge rates joined's fields at least as well as b and c on both models. With
   Luna they are clearly better: 92 of 96 accepted against 88 and 84. One call that sees every
   tool's arguments both routes and fills.

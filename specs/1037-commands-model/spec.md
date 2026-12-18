@@ -64,7 +64,7 @@ asked to measure three splits before choosing:
 
 ## What exists today
 
-- `Stages::understand` (`crates/hyperme-core/src/commands/stages.rs:234-280`) works like this:
+- `Stages::understand` (`crates/hyperme-core/src/commands/stages.rs:169-280`) works like this:
   - It runs stage 1 (`KeywordTable::stage1`).
   - On a miss, it runs `classify` on `classifier`, the cleanup model
     (`hyperme_providers::any::CommandModels`).
@@ -100,6 +100,11 @@ asked to measure three splits before choosing:
   `just_dictation`, with stage 3's prompt (spec 27, R-9). HyperMe shall send no classifier
   request. A score applies only at the reasoning level it was measured at. A model at any other
   level counts as unscored (R-1a).
+  - The score read is that of the model that answers stage 3, not the configured one. When
+    `command_models` puts the cleanup fallback in place of a Commands model it could not build
+    (`fields_by_fallback`, issue 868), the command is unscored and runs today's split.
+  - A joined call does not use `call`'s retry on `fallback` (`stages.rs:298-305`). R-5's path
+    replaces it.
 - R-1b. When a mail thread is open in Chat, and the joined call offers `draft_reply`, its prompt
   shall also carry one line with the draft_reply row's own description from the config: "This
   chat is about one email thread. draft_reply: <the row's description>." It goes after stage 3's
@@ -127,7 +132,11 @@ asked to measure three splits before choosing:
   split for that command:
   1. the classifier on the cleanup model (`[cleanup]`), as today;
   2. then stage 3 on the cleanup fallback (`[cleanup.fallback]`) when one is set, and otherwise
-     on the cleanup model.
+     on the cleanup model, when it can call tools. When neither can, the command fails as it
+     does today (R-21).
+
+  The whole command keeps the deadline (spec 27, R-20). A failure that comes late shows
+  "too long", as today.
 
   *The joined call is measured only on the scored model, and neither the cleanup model nor its
   fallback is measured joined. So on a failure they get the path they run today. Stage 3 on the
@@ -139,7 +148,9 @@ asked to measure three splits before choosing:
   offered too, the joined call is sent, and `draft_reply` is one of its tools. *This amends
   spec 381 R-23b for stage 1 misses. The owner agreed (Q-4).*
 - R-7. The early ticket search (#476) shall start before the joined call is sent, when
-  `create_ticket` is among its tools and a ticket word was said (`noted` over the union).
+  `create_ticket` is among its tools and a ticket word was said (`noted` over the union). It
+  shall not start on a stage 1 miss with no ticket word, even with a tracker ready.
+  *Today `warms_search` checks only `sure` and `create_ticket`.*
 - R-8. The joined call shall record one `fields` span with `tools_offered` and no `classifier`
   span. Its "too long" label shall read "fields (stage 1 miss, joined)". Traces hold numbers and
   names only (spec 27, R-29).
@@ -162,8 +173,8 @@ asked to measure three splits before choosing:
      provider with a key.
   2. Drop a candidate whose p90 of stages 2 and 3, plus the speech allowance, passes the command
      deadline (spec 27, R-20).
-  3. Keep the candidates with the highest share right. Two shares within one point of each
-     other are equal.
+  3. Keep the candidates whose share right is within one point of the highest share. The
+     comparison is always against the highest share, so it does not chain.
   4. Among those, choose the lowest cost per command. Then choose the lowest p50.
   5. With no candidate, use `[models.default]` with today's split (R-1a), as today.
 
@@ -174,8 +185,8 @@ asked to measure three splits before choosing:
 - R-13. A model's command scores shall be a nested table under its catalogue entry
   (`default-providers.toml`, `ModelEntry`), read with `serde(default)` so that entries without
   scores stay valid. A score holds:
-  - the split (only `joined` for now; the reader refuses any other value) and the reasoning
-    level measured;
+  - the split (only `joined` for now; a score with any other value is ignored and logged, and
+    the catalogue still loads) and the reasoning level measured;
   - the number of answers and the count right;
   - p50 and p90 of stages 2 and 3;
   - the cost per command in USD;
@@ -189,6 +200,13 @@ asked to measure three splits before choosing:
 - R-15. HyperMe shall work out Automatic again when a key is added or removed, or when the
   catalogue changes. That rebuilds `command_models`. HyperMe shall never replace a model the
   person picked.
+- R-15a. Spec 560 R-51 already removed `[models.commands]` for everyone who set the Commands row
+  to the default model. After this change, those people read as Automatic. With a key to a
+  provider that has a scored model, their commands move to that provider. *The coordinator puts
+  this to the owner as a default-and-veto card. The default is that Q-3 covers it and the
+  release notes say so. The other choice is a migration that writes the default back as a pick.*
+- R-10a. The menu shall show the reasoning level beside each model. A picked model is scored
+  only at its measured level (R-1).
 - R-16. Settings' Test on this row shall test the model Automatic chose, or the model the person
   picked (spec 560, R-54).
 
@@ -231,6 +249,10 @@ asked to measure three splits before choosing:
   no fallback set, a stage 1 miss is answered with today's split on the cleanup host: a
   classifier request, then a stage 3 request. (R-5, R-12) [check:
   stages::a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup]
+- AC-6b. A configured, scored Commands model whose provider has no key is replaced by the cleanup
+  fallback (issue 868). A stage 1 miss then runs today's split, and no joined request is sent to
+  the fallback. (R-1, R-5) [check:
+  stages::a_stand_in_for_an_unbuilt_commands_model_runs_todays_split]
 - AC-7. In a mail thread with only `draft_reply` offered, no model is asked. With other rows
   offered too, the joined call includes `draft_reply`. (R-6) [check:
   stages::a_lone_draft_reply_still_skips_the_model,
@@ -240,7 +262,9 @@ asked to measure three splits before choosing:
   line. Outside a thread, the prompt has no such line.
   (R-1b) [check: stages::a_joined_call_in_a_thread_carries_the_thread_line]
 - AC-8. A ticket word on a stage 1 miss starts the early search before the joined call returns.
-  (R-7) [check: voice_commands::the_joined_call_still_warms_the_ticket_search]
+  A stage 1 miss with no ticket word and a tracker ready starts no search. (R-7) [check:
+  voice_commands::the_joined_call_still_warms_the_ticket_search,
+  voice_commands::a_miss_without_a_ticket_word_warms_nothing]
 - AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
   (R-8) [check: stages::a_joined_call_records_one_fields_span]
 - AC-10. A spoken command, on a stand-in Commands host that is not cleanup's, sends its words and
@@ -273,8 +297,9 @@ asked to measure three splits before choosing:
 ## Prior art and reuse
 
 - **This repository.**
-  - `Stages` keeps its shape. The joined call is `call` over the deduplicated union of
-    `KeywordTable::offered`, which already applies `commands.off` and the ticket filter.
+  - `Stages` keeps its shape. The joined call sends stage 3's request over the deduplicated
+    union of `KeywordTable::offered`, which already applies `commands.off` and the ticket
+    filter. It does not use `call`'s fallback branch (R-1, R-5).
   - No new parser and no new prompt. Stage 3's prompt already tells the model to call
     `just_dictation` when the words are not a command.
   - Today's split stays as the path for unscored models, so its code is not deleted.
@@ -366,6 +391,20 @@ asked to measure three splits before choosing:
      without a dictionary.
   4. A level with no score: R-1 and R-1a say a score applies only at its own level.
   5. R-12's tie rule compares shares within one point.
+- **Third critic pass on PR 1071 (clean context, 18 December 2026): fix first.** Answered:
+  1. A stand-in for an unbuilt Commands model would run a joined call unmeasured: R-1 reads the
+     score of the model that answers, and AC-6b checks it.
+  2. "Prior art" said the joined call is `call`, whose fallback repeats the request: the joined
+     call skips that branch (R-1).
+  3. People who had picked the default become Automatic: R-15a, for the owner.
+
+  Smaller points:
+  - R-7 never warms the search without a ticket word.
+  - R-5 keeps the deadline and needs a cleanup model that can call tools.
+  - R-12's equal shares are measured from the top.
+  - R-13 ignores an unknown split.
+  - R-10a shows the level.
+  - A line reference was corrected.
 - **Q-1, the owner, 18 December 2026:** one joined call on Haiku for now, with the thread line
   (R-1b); OpenRouter and other models later (#1074). Luna gets no score until then.
 - Measured first, as the owner asked: `docs/research/2026-12-18-command-stage-split.md`

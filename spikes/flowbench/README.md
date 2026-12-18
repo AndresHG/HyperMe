@@ -492,6 +492,31 @@ Keys come from the environment as in section 9b. A setup whose key is missing is
 named. Groq's gpt-oss-20b is the app's own cleanup model: the Groq classifier above makes about
 220 requests and 100,000 tokens of its daily quota, so check what is left first.
 
+### The bigger case set and the mail thread (18 December 2026)
+
+- **Case files.** `--commands-file` can be given more than once.
+  - `wide.json`: 367 more cases that reach stage 2.
+  - `thread.json`: 60 cases said in a mail thread in Chat.
+- **Checks.** `--check-cases` checks, with no paid call, that every case reaches stage 2. It
+  stops with an error when one does not.
+- **Mail thread.**
+  - `--in-mail` runs the cases as said in a mail thread, so the draft_reply row is offered.
+  - `--joined-context` (with `--in-mail`) adds the draft_reply row's words to the joined call's
+    prompt, as spec 1037 R-1b asks.
+- **The judges in `judge/`**, all with keys from the environment:
+  - `fields_judge.py` scores the fields. Use `--judge openai:gpt-6.2-sol --sample 150` for the
+    second judge.
+  - `label_cases.py` labels cases blind.
+  - `agreement.py A.json B.json` compares two judges.
+
+```sh
+target/release/flowbench --check-cases --commands-file commands.json \
+  --commands-file routing.json --commands-file wide.json
+target/release/flowbench --runs 3 --in-mail --joined-context --commands-file thread.json \
+  --split joined:anthropic-messages:claude-haiku-5-5:low \
+  --split sep:same+anthropic-messages:claude-haiku-5-5:low
+```
+
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
 `--mail` sends each invented thread in `crates/hyperme-quality/sets/mail/threads.json` (32
