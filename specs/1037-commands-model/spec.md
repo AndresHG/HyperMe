@@ -285,8 +285,16 @@ asked to measure three splits before choosing:
 - **Q-1 (owner, blocking): which split for measured models, a, b or c?** Not decided. On
   18 December 2026 the owner asked for a wider study first: joined against separate, more models
   for the decision and for the fields (OpenRouter and open models among them), and a ground truth
-  whose bias toward one family can be seen. The plan is in the research note, "Next: the wider
-  study". The Haiku and Luna result below is its part 1. Recommended so far: a. In the second
+  whose bias toward one family can be seen. The owner moved the model study to later (#1074) and first asked for a bigger case set. Its
+  result is in the research note, "Results on the bigger set". It covers 441 cases outside a
+  mail thread and 60 inside one, three runs each:
+  - **Outside a thread, joined is at least as good as separate, and faster.** Haiku is right
+    on 93.8 % joined against 93.6 % separate; Luna on 92.7 % against 91.1 %. The fields are
+    tied.
+  - **In a mail thread, joined as built loses reply drafts.** With Haiku it gets 63 of 90 right
+    joined, against 87 of 90 separate. So joined needs the thread's context in its call, and
+    that must be measured again before it is built.
+  The second sitting below came first, on fewer cases. Recommended so far: a. In the second
   sitting, run alone, joined was right on 222 of 222 with both Haiku and Luna, against 217 and
   212 for b and 222 and 217 for c. It had the best fields by the blind judge, and the fastest
   median: 1247 ms with Haiku and 1173 ms with Luna. It was over the deadline on 0 and 2 of 222.

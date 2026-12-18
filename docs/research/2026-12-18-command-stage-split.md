@@ -412,3 +412,94 @@ With `commands.json` and `routing.json`, these are the cases that reach stage 2:
   - Sol leans toward a command on dictation that mentions a problem or a meeting.
 - **The code-checked parts stay code-checked:** the tool, the task count and the day.
 - **Labelling cost:** USD 2.02 of Ultra credits (Opus) and USD 0.13 on the OpenAI key (Sol).
+
+### Results on the bigger set (18 December 2026, 13:57 to 19:44)
+
+**How it was run.**
+- `flowbench --split`, three runs, with Haiku 5.5 (effort low) and GPT-6 Luna (effort none), each joined (a) and separate on the same model (b).
+- The 441 cases that reach stage 2 were run outside a mail thread (1,323 asks per setup). The 60 thread cases were run with `--in-mail` (180 asks per setup).
+- Machine: MacBookPro18,3 on Wi-Fi, commit b3fea92. The full tables are in the bench's `target/split-4.md` and `target/split-5.md`.
+
+**Outside a mail thread** (441 cases × 3 runs):
+
+| Setup | Right / 1,323 | Share | Stages 2+3 p50 / p90 (ms) | Over the 4 s deadline | USD per 1,000 |
+| --- | --- | --- | --- | --- | --- |
+| Haiku a, joined | 1,241 | 93.8 % | 1,270 / 2,028 | 3 | 0.380 |
+| Haiku b, separate | 1,238 | 93.6 % | 1,866 / 2,661 | 19 | 0.235 |
+| Luna a, joined | 1,226 | 92.7 % | 1,212 / 1,641 | 5 | 0.151 |
+| Luna b, separate | 1,205 | 91.1 % | 2,042 / 3,732 | 124 | 0.088 |
+
+The paired test (McNemar, exact) compares asks that only one setup got right:
+
+| Model | Right only joined | Right only separate | p over asks | p over cases (2 of 3 runs) |
+| --- | --- | --- | --- | --- |
+| Haiku | 38 | 35 | 0.82 | 0.82 |
+| Luna | 54 | 33 | 0.03 | 0.08 |
+
+- Haiku: joined and separate are equal on the tool.
+- Luna: joined is ahead by about 1.6 points. That is significant over asks and borderline over cases.
+- Both models: joined is about 0.6 to 0.8 s faster at p50. With Luna separate, 124 of 1,323 asks (9 %) miss the deadline.
+
+Right tool by expected tool (over the three runs):
+
+| Expected | Haiku a | Haiku b | Luna a | Luna b |
+| --- | --- | --- | --- | --- |
+| add_tasks | 286/321 | 282/321 | 301/321 | 291/321 |
+| finish_task | 152/153 | 153/153 | 148/153 | 150/153 |
+| update_task | 92/102 | 86/102 | 102/102 | 92/102 |
+| create_event | 126/126 | 126/126 | 125/126 | 126/126 |
+| create_ticket | 129/129 | 129/129 | 129/129 | 128/129 |
+| summarize_mail | 72/72 | 72/72 | 72/72 | 72/72 |
+| answer or today | 138/138 | 135/138 | 129/138 | 127/138 |
+| just_dictation | 246/282 | 255/282 | 220/282 | 219/282 |
+
+- For every setup, the weak spot is dictation that looks like a command (78 % to 90 %).
+- Luna reads more dictation as a command than Haiku does, whether joined or separate.
+
+**Fields** (Opus 5.5 judge, run 1, on the 359 cases that every setup routed right):
+
+| Setup | Mean field score (1 to 5) | Accepted |
+| --- | --- | --- |
+| Haiku a | 4.74 | 339 |
+| Haiku b | 4.72 | 337 |
+| Luna a | 4.71 | 336 |
+| Luna b | 4.69 | 334 |
+
+The four are tied. The fields do not decide between joined and separate.
+
+**Inside a mail thread** (60 cases × 3 runs):
+
+| Setup | Right / 180 | Reply drafts right / 90 | Ticket asks right / 12 |
+| --- | --- | --- | --- |
+| Haiku a, joined | 153 | 63 | 12 |
+| Haiku b, separate | 177 | 87 | 12 |
+| Luna a, joined | 146 | 59 | 9 |
+| Luna b, separate | 157 | 72 | 7 |
+
+- **Joined loses reply drafts.** With Haiku, a joined call pastes a third of the reply asks as dictation; separate misses 3 of 90 (p = 0.008 over cases). Examples: "say thanks and that I'll review it tomorrow" and "dile a Marcos que el jueves me va bien".
+- **The likely cause.** When the stages are separate, stage 2 sees the row "write a reply draft to the email this chat is about". The joined call sees only the tool's own line, "Write a reply draft to this chat's email thread", in a list of nine tools. So it does not know that a bare "say thanks" is meant for the email.
+- **Not measured yet.** Joined with that context line given to the call. It needs a small prompt change in the bench and about USD 0.15.
+- **The thread field scores are not comparable.** A separate draft_reply skips stage 3, so only joined calls were judged.
+
+### Second judge: GPT-6.2 Sol on a sample
+
+- **Agreement.** Sol judged run 1 of a seeded sample of 150 cases: 542 calls that Opus also judged. The two agree on accept or not for 93 % of calls (Cohen's kappa 0.53, moderate). The mean gap on the 1-to-5 field score is 0.21.
+- **Ranking.** The two judges rank the four setups alike only in part (Spearman's rho 0.60 over four setups, so a weak signal).
+- **Own-family bias.** None shows. Opus scores Anthropic-made fields 0.03 higher than OpenAI-made ones, and Sol scores them 0.03 lower; both are within the noise. On its sample, Sol too puts every setup within 0.2 points of the others.
+
+### Cost of the bigger set
+
+- **Keys (cap USD 5): about USD 1.6 for this round.**
+  - bench: USD 1.25 (Anthropic and OpenAI);
+  - Sol labels: USD 0.13;
+  - Sol judge: USD 0.23.
+  - With the earlier sittings, about USD 2.25 of the 5 is spent.
+- **Ultra credits: USD 4.72 for this round.**
+  - Opus labels: USD 2.02;
+  - Opus judge: USD 2.70.
+
+### What it means for Q-1 (still the owner's decision)
+
+- **Outside a thread, joined is at least as good, and faster.** It is as accurate as separate with Haiku and a little more accurate with Luna. It is faster with both, and far less often late.
+- **Inside a mail thread, joined as built loses reply drafts.** If joined is chosen, the joined call must carry what the thread row says, and the 60 thread cases must be run again before it is built.
+- **Every setup's weak spot is dictation that looks like a command.** This is the same for joined and separate. A model change, not the split, would have to fix it (the later study, #1074).
