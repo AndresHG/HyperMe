@@ -53,6 +53,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   accepted: when the pointer leaves an open row it folds and the rows below lift by one line, so a
   fast flick down can land on the next row's actions line rather than its check (never on another
   row's Done); keyboard focus only grows the row downward.
+  A row narrower than 200 points (Home's smallest window) drops its icon, keeps a few letters of
+  its title while the marks give way, and wraps its actions inside the row (design pass on #1033;
+  default and veto, #1063).
 
 ## Rules
 
