@@ -584,6 +584,7 @@ pub async fn run(opts: Options<'_>) -> Result<(String, String)> {
                     &json!({
                         "id": o.id, "run": run, "setup": setup.label, "option": setup.option,
                         "verdict": verdict_name(o.verdict), "call": o.call,
+                        "total_ms": o.total_ms, "tool": o.tool,
                         "now": format!("{} {}, {}", opts.now.weekday(), opts.now, opts.time_zone),
                     })
                     .to_string(),
