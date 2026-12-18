@@ -172,12 +172,20 @@ func frames(pid: Int, seconds: Double, out: String) {
     let start = DispatchTime.now().uptimeNanoseconds
     let cpuStart = cpuMs()
     var ids = find(pid)
+    // The full list is slow (tens of ms on the runner): a missing window is looked for at most
+    // every 100 ms, so it does not stall the samples while the panel is not open.
+    let lookEvery: UInt64 = 100_000_000
+    var looked = start
     var samples = 0
     var next = start
     while next - start < UInt64(seconds * 1e9) {
         let now = DispatchTime.now().uptimeNanoseconds
         if now < next { usleep(UInt32((next - now) / 1000)) }
-        if ids.hyper == nil || ids.panel == nil { ids = find(pid) }
+        if ids.hyper == nil || ids.panel == nil,
+           DispatchTime.now().uptimeNanoseconds - looked >= lookEvery {
+            ids = find(pid)
+            looked = DispatchTime.now().uptimeNanoseconds
+        }
         let known = [ids.hyper, ids.panel].compactMap { $0 }
         let b = bounds(known)
         let hyper = ids.hyper.flatMap { b[$0] }
@@ -188,7 +196,9 @@ func frames(pid: Int, seconds: Double, out: String) {
         let t = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         put(String(format: "%.1f", t) + "\t" + cells(hyper) + "\t" + cells(panel))
         samples += 1
-        next += period
+        // A late sample skips the ticks it missed rather than taking them back to back: a burst
+        // records the same frame several times and hides the gap.
+        next = max(next + period, DispatchTime.now().uptimeNanoseconds)
     }
     let wall = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
     let cpu = cpuMs() - cpuStart
