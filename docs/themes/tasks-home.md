@@ -85,7 +85,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   `commands/task_actions.rs` (`task_title`), never in a page; only that letter changes, and a
   first word that is a name with an inner capital, a link or a number is left alone. Tasks
   mirrored from mail, GitHub or Linear keep their titles
-  ([#1027](https://github.com/AndresHG/hyperme/issues/1027), owner's feedback 22).
+  ([#1027](https://github.com/AndresHG/hyperme/issues/1027), owner's feedback 22). So is a first
+  word with a `/` or a `.` followed by a letter or digit: a bare domain, a path or a file name
+  (`example.com`, `src/main.rs`, `package.json`; [#1057](https://github.com/AndresHG/hyperme/issues/1057)).
 - Home opens wholly on a display: its saved place (R-4) is kept when it fits one display (the Dock
   included), else moved the least onto the display it overlaps most (the main one if none), clear of
   the Dock, and shrunk only past that area's size (`hyperme_core::geometry::fit_window`,

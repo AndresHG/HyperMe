@@ -471,6 +471,8 @@ impl Config {
             price_per_hour_usd: None,
             free_credit_usd: entry.free_credit_usd,
             fallback: None,
+            // One preference for both: a Speechmatics fallback expects the same languages.
+            english_and_spanish_only: self.speech.english_and_spanish_only,
         })
     }
 

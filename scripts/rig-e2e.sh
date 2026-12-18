@@ -84,7 +84,9 @@ finish() {
 # scenario <start>: writes that start's scenario and prints its path. `main`: the scripted press
 # (20 s after the start, before any window is opened, so nothing of the app's own is in front when
 # its words are pasted) and one Google account. `name` (issue 1021, AC-5): the same press, with a
-# transcript that opens with a near form of the name no list holds. Spec 975 slice 4's own starts, each with its own
+# transcript that opens with a near form of the name no list holds. `languages` (issue 1025): plain
+# words pressed twice, at 20 s and at 110 s, so the page can turn the languages switch off between
+# the two. Spec 975 slice 4's own starts, each with its own
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
 # every sign-in granted mail and calendar but not compose (#990); `lang`, the cleanup stand-in
@@ -108,6 +110,10 @@ scenario() {
     said="$near_name"
     text="$near_name_cleaned"
   fi
+  if [ "$1" = languages ]; then
+    said="the light in the kitchen is warm"
+    text="The light in the kitchen is warm."
+  fi
   mkdir -p "$dir"
   {
     echo "data_dir = \"$dir/data\""
@@ -123,12 +129,15 @@ scenario() {
       limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
       limitraw) echo "limited = true" ;;
     esac
-    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = assemblyai ]; then
+    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
     if [ "$1" = lang ]; then
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
+    fi
+    if [ "$1" = languages ]; then
+      printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
     if [ "$1" = limit ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n[[keys]]\nat_ms = 30000\nhold_ms = 1600\n'

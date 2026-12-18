@@ -35,6 +35,9 @@ tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 # Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
 tests="$tests a_near_form_of_the_name_routes"
+# Issue 1025, AC-3 and AC-5: the languages switch, turned off in the page between two presses, in a
+# start of its own (`languages`).
+tests="$tests the_languages_switch_reaches_the_next_dictation"
 # #1043, AC-6: a dictation through AssemblyAI's stand-in, in a start of its own (`assemblyai`).
 tests="$tests a_dictation_through_assemblyai_reaches_history"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
@@ -271,7 +274,7 @@ a_limit_without_fallback_says_so() {
 # speech stand-in, and the router takes it as a command: its `router` span is in the trace store
 # (written only in the command stages, crates/hyperme-core/src/commands/stages.rs; a command never
 # hands its words back to paste, spec 27 R-23). The speech session the stand-in saw asked for
-# `multi` and sent no word list.
+# `multi`, sent no word list, and (issue 1025, AC-1 and AC-5) expected English and Spanish.
 routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
 a_near_form_of_the_name_routes() {
   local why="" starts
@@ -279,10 +282,46 @@ a_near_form_of_the_name_routes() {
     why="no router span in the trace store; dictations: $(sql "SELECT state || ' ' || coalesce(kind, '-') FROM dictations" | paste -sd, -)"
   fi
   starts=$(rig_get /rig/speech-starts)
-  if [ -z "$why" ] && ! echo "$starts" | jq -e 'length >= 1 and all(.[]; .language == "multi" and (has("additional_vocab") | not))' > /dev/null 2>&1; then
+  if [ -z "$why" ] && ! echo "$starts" | jq -e 'length >= 1 and all(.[]; .language == "multi" and (has("additional_vocab") | not) and .language_hints == ["en", "es"])' > /dev/null 2>&1; then
     why="the speech stand-in saw: $starts"
   fi
   report a_near_form_of_the_name_routes "$why"
+}
+
+# Issue 1025, AC-3 and AC-5: the start `languages` presses twice (scripts/rig-e2e.sh). The first
+# speech session expects English and Spanish; then "I dictate in English and Spanish" is turned off
+# on Settings › Speech to text, the line reaches `[speech]` in config.toml, and the second session,
+# with no restart, sends no `language_hints`.
+speech_starts() { [ "$(rig_get /rig/speech-starts | jq 'length' 2> /dev/null)" -ge "$1" ] 2> /dev/null; }
+one_start() { speech_starts 1; }
+two_starts() { speech_starts 2; }
+# Asks for Settings › Speech to text on every try: a first ask made before Home's page has loaded
+# is lost (seen on b8ed3a8's run, where the switch was never reached).
+languages_row() {
+  [ "$(js home "if (!document.querySelector('#speech') && window.openSettings) window.openSettings('speech');
+    return !!document.querySelector('#speech .languages input[type=checkbox]')")" = true ]
+}
+languages_off_in_config() { grep -Eq '^english_and_spanish_only = false' "$data_dir/config.toml" 2> /dev/null; }
+the_languages_switch_reaches_the_next_dictation() {
+  local why="" starts
+  if ! until_n 60 one_start; then why="no speech session in 60 s"; fi
+  if [ -z "$why" ]; then
+    open_home home
+    if ! until_n 10 languages_row; then
+      why="no languages switch on Speech to text: $(js home 'return (document.querySelector("#speech") || document.body).innerText.slice(0, 300)')"
+    else
+      js home "const b = document.querySelector('#speech .languages input[type=checkbox]');
+        if (b.checked) b.click(); return b.checked" > /dev/null
+      if ! until_n 10 languages_off_in_config; then why="config.toml says: $(grep -E '^english_and_spanish_only' "$data_dir/config.toml" 2> /dev/null)"; fi
+    fi
+    if home_is_open; then close_home; fi
+  fi
+  if [ -z "$why" ] && ! until_n 120 two_starts; then why="no second speech session in 120 s"; fi
+  starts=$(rig_get /rig/speech-starts)
+  if [ -z "$why" ] && ! echo "$starts" | jq -e '.[0].language_hints == ["en", "es"] and (.[1] | has("language_hints") | not) and .[1].language == "multi"' > /dev/null 2>&1; then
+    why="the speech stand-in saw: $starts"
+  fi
+  report the_languages_switch_reaches_the_next_dictation "$why"
 }
 
 # #1043, AC-6: with speech on AssemblyAI (the start's config names the `assemblyai-rt` stand-in),
@@ -1288,6 +1327,7 @@ start_of() {
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
+    the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac

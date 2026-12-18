@@ -81,6 +81,10 @@ pub struct Speech {
     /// passes (R-24a).
     #[serde(default)]
     pub fallback: Option<FallbackChoice>,
+    /// Issue 1025: Speechmatics is told to expect English and Spanish (`language_hints`),
+    /// main and fallback alike. Optional: an older file takes the default, on.
+    #[serde(default = "yes")]
+    pub english_and_spanish_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
