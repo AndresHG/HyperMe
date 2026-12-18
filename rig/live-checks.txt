@@ -26,6 +26,8 @@ live::native_look
 # correction; a Dock click brings a minimised Home
 # back, and the app opened again with Home closed shows Home at its home page.
 live::dock_click_keeps_home
+# #1061: Home saved at a place mostly off the runner's display opens wholly on it.
+live::home_on_screen
 # AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
 # any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
 live::soak

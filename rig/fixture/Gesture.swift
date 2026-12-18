@@ -11,6 +11,8 @@
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
 //                              that has one (Home: the bubble and the pill have none)
 //   gesture title <pid>        one left click in the middle of the title strip of that window
+//   gesture frame <pid>        no input: prints that window's frame and the main display's bounds,
+//                              `x y width height` each, global top-left points (#1061)
 //   gesture switch             one ⌘Tab, as a hand presses it: back to the app used before
 //   gesture drag <x1> <y1> <x2> <y2> <seconds>
 //                              a press at the first point, the pointer dragged in a straight line
@@ -32,7 +34,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape hid|session | dock PID | minimise PID | title PID | switch\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape hid|session | dock PID | minimise PID | title PID | frame PID | switch\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -127,6 +129,12 @@ func windowWithButton(of pid: pid_t) -> (window: CGRect, button: CGRect) {
 }
 
 switch args.first {
+case "frame":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    let w = windowWithButton(of: pid).window
+    let d = CGDisplayBounds(CGMainDisplayID())
+    print([w.minX, w.minY, w.width, w.height, d.minX, d.minY, d.width, d.height]
+        .map { String(Int($0.rounded())) }.joined(separator: " "))
 case "minimise":
     guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
     let b = windowWithButton(of: pid).button
