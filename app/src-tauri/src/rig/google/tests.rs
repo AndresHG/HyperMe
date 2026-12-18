@@ -336,14 +336,21 @@ fn the_seed_is_dated_to_the_run() {
     let now = datetime!(2027-01-15 08:00 UTC);
     let dated = dated_to(file.clone(), now).unwrap();
     let ms = |at: OffsetDateTime| (at.unix_timestamp_nanos() / 1_000_000) as i64;
-    for thread in dated.threads.iter().filter(|t| !t.trashed) {
-        let at = thread.messages.last().unwrap().internal_date.unwrap();
-        assert!(
-            at <= ms(now) && at > ms(now - Duration::days(1)),
-            "{} at {at} is not in the day before {now}",
-            thread.id
-        );
-        assert!(at >= ms(now - hyperme_core::sync::KEEP_MAIL));
+    let inbox: Vec<i64> = dated
+        .threads
+        .iter()
+        .filter(|t| !t.trashed)
+        .map(|t| t.messages.last().unwrap().internal_date.unwrap())
+        .collect();
+    let newest = *inbox.iter().max().unwrap();
+    assert!(
+        newest <= ms(now) && newest > ms(now - Duration::days(1)),
+        "the newest message at {newest} is not in the day before {now}"
+    );
+    for at in inbox {
+        // Inside the mail cache's 14 days and the 7 days a thread waits for an answer.
+        assert!(at <= ms(now) && at >= ms(now - Duration::days(7)), "{at}");
+        assert!(at >= ms(now - hyperme_core::sync::KEEP_MAIL), "{at}");
     }
     // Every date moved by the same whole number of days.
     let shift = dated.threads[0].messages[0].internal_date.unwrap()

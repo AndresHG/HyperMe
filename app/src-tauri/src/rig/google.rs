@@ -144,6 +144,7 @@ pub fn dated_to(mut seed: Seed, now: OffsetDateTime) -> Result<Seed, String> {
         .iter()
         .filter(|t| !t.trashed)
         .flat_map(|t| &t.messages)
+        .filter(|m| m.labels.iter().any(|l| l == "INBOX"))
         .filter_map(|m| m.internal_date)
         .max();
     let Some(newest) = newest else {
