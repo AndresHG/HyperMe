@@ -17,6 +17,10 @@ web sheet and the variable (R-17).
 - Every frame that crosses is AppKit's: screen points, origin bottom-left of the primary screen.
   Rust converts at the boundary: `y_top_left = flip − (y + height)`, where `flip` is the primary
   screen's height (`NSScreen.screens[0].frame.maxY`), sent in the geometry context.
+- Rust stores the panel's frame and Hyper's cell top-left, so a change of the primary screen's
+  height makes them stale. On a screen change (`ScreensChanged`, which places or reaffirms Hyper),
+  Rust reads the height again, moves its stored frames by the change (`Panel::rebase`), sends the
+  new context and places the panel again (`mac::bubble_moved`).
 - A side is one byte, the same as `hm_bubble_set_sheet_open`'s: 0 none, 1 UpLeft, 2 Above,
   3 UpRight, 4 DownLeft, 5 Below, 6 DownRight (`geometry::PanelSide`).
 
@@ -88,6 +92,10 @@ rewrites them) and decoded by `QuickPanelTests::testDecodesGoldenModel`. They li
 because the Swift job copies only the package out of the checkout (#708) and runs only when a file
 under `crates/hyperme-platform/swift/` changes (`scripts/ci-swift.sh`): a renamed field that changes
 a golden file then always runs the Swift test.
+
+Decoding is strict on both sides (unknown fields refused), with one exception: Rust's `note` is an
+`Option`, which serde also accepts when the key is missing. Rust only writes the model, always
+with the key (`"note": null`), so no model without it ever crosses; Swift requires the key.
 
 ```json
 {

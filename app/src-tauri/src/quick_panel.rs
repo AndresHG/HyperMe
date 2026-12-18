@@ -682,15 +682,40 @@ impl Panel {
         self.dragging = false;
     }
 
-    /// Whether the idle close waits: during a drag, or with the pointer over the panel (R-8).
-    pub fn holds_idle(&self) -> bool {
-        self.open && (self.dragging || self.pointer_over)
+    /// Whether the idle close waits (R-8), with the pointer at `at` (top-left points) when it
+    /// could be read: a drag, the pointer inside the frame, or (unread) Swift's `pointer_over`.
+    /// A pointer read outside clears `pointer_over`, so a panel that stopped showing without a
+    /// close never holds the close forever.
+    pub fn holds_idle_at(&mut self, at: Option<(f64, f64)>) -> bool {
+        if !self.open {
+            return false;
+        }
+        if self.dragging {
+            return true;
+        }
+        match at {
+            Some(at) if self.holds_pointer(at) => true,
+            Some(_) => {
+                self.pointer_over = false;
+                false
+            }
+            None => self.pointer_over,
+        }
     }
 
     /// Whether the pointer at `at` (top-left points) is inside the panel's frame (R-8).
     pub fn holds_pointer(&self, at: (f64, f64)) -> bool {
         let f = self.frame;
         self.open && at.0 >= f.x && at.0 < f.right() && at.1 >= f.y && at.1 < f.bottom()
+    }
+
+    /// The primary screen's height went from `old` to `new` (both known): the panel's and Hyper's
+    /// windows stay where they are in AppKit's points, so their top-left frames move by the change.
+    pub fn rebase(&mut self, old: f64, new: f64) {
+        if old > 0.0 && new > 0.0 && old != new {
+            self.frame.y += new - old;
+            self.cell.y += new - old;
+        }
     }
 
     /// [`Panel::replace`] for the opening `opening` only: `None` when the panel was closed and
@@ -756,7 +781,10 @@ pub mod mac {
     /// `hm_panel_create` was tried (once per process, R-5: it builds no window).
     static CREATED: AtomicBool = AtomicBool::new(false);
     /// The panel as Rust knows it; `None` before its first open. Never taken in the Swift
-    /// callback, which only queues (AC-2).
+    /// callback, which only queues (AC-2). Lock order: PANEL before the runtime's lock, never the
+    /// other way: `deliver` asks `claim_ask_cursor` (the runtime's lock) while it holds PANEL, so
+    /// no code may take PANEL while it holds the runtime's lock (`close` and `open` run after it
+    /// is released, and `open_in`'s check takes it without PANEL held).
     static PANEL: Mutex<Option<Panel>> = Mutex::new(None);
     /// The primary screen's height for AppKit's coordinates, as last read (f64 bits).
     static FLIP: AtomicU64 = AtomicU64::new(0);
@@ -959,27 +987,18 @@ pub mod mac {
         }
     }
 
-    /// Whether the idle close waits: a drag, or the pointer over the panel (by Swift's
-    /// `pointer_over`, or the pointer inside the frame Swift last placed it at).
+    /// Whether the idle close waits ([`Panel::holds_idle_at`]): a drag, or the pointer over the
+    /// panel, read from the cursor where it can be (top-left points), else Swift's `pointer_over`.
     pub fn holds_idle(app: &AppHandle) -> bool {
-        let Some(p) = *panel() else {
-            return false;
-        };
-        if !p.open {
-            return false;
-        }
-        if p.holds_idle() {
-            return true;
-        }
-        let Ok(at) = app.cursor_position() else {
-            return false;
-        };
-        let scale = app
-            .monitor_from_point(at.x, at.y)
-            .ok()
-            .flatten()
-            .map_or(1.0, |m| m.scale_factor());
-        p.holds_pointer((at.x / scale, at.y / scale))
+        let at = app.cursor_position().ok().map(|at| {
+            let scale = app
+                .monitor_from_point(at.x, at.y)
+                .ok()
+                .flatten()
+                .map_or(1.0, |m| m.scale_factor());
+            (at.x / scale, at.y / scale)
+        });
+        panel().as_mut().is_some_and(|p| p.holds_idle_at(at))
     }
 
     /// Hyper moved without a drag to `cell` (Reset position's glide, a screen change, a drop's
@@ -999,12 +1018,14 @@ pub mod mac {
                 return;
             };
             let flip = screens.main_height;
-            FLIP.store(flip.to_bits(), Ordering::Relaxed);
+            let old = f64::from_bits(FLIP.swap(flip.to_bits(), Ordering::Relaxed));
             let placed = {
                 let mut guard = panel();
                 let Some(p) = guard.as_mut() else {
                     return;
                 };
+                // A new primary height (a screen change): the stored frames, top-left, follow.
+                p.rebase(old, flip);
                 let before = (p.frame, p.side);
                 // Closed and opened again during the glide: that opening placed itself.
                 p.replace_for(opening, cell, &screens.areas, SHEET_DEFAULT)
@@ -1620,14 +1641,14 @@ mod tests {
         let mut panel = open_panel();
         let before = panel;
         panel.drag_started();
-        assert!(panel.holds_idle());
+        assert!(panel.holds_idle_at(None));
         assert_eq!(
             panel.replace(cell(100.0, 100.0), &[LAPTOP], SHEET_DEFAULT),
             None
         );
         let dropped = cell(before.cell.x - 50.0, before.cell.y - 40.0);
         panel.drag_ended(dropped);
-        assert!(!panel.holds_idle());
+        assert!(!panel.holds_idle_at(None));
         assert_eq!(panel.cell, dropped);
         // The window server carried the child panel with Hyper: Rust's frame moved by the drag.
         let carried = Rect {
@@ -1733,6 +1754,41 @@ mod tests {
                 .replace_for(2, moved, &[LAPTOP], SHEET_DEFAULT)
                 .is_some()
         );
+    }
+
+    /// Spec 1049 (interface.md, "Coordinates and sides"; review of slice 2): the primary screen's
+    /// height changed, so the stored top-left frames, unchanged in AppKit's points where the
+    /// windows are, move by the change.
+    #[test]
+    fn a_new_primary_height_rebases_the_frames() {
+        let mut panel = open_panel();
+        let before = panel;
+        panel.rebase(FLIP, FLIP + 120.0);
+        assert_eq!(panel.frame.y, before.frame.y + 120.0);
+        assert_eq!(panel.cell.y, before.cell.y + 120.0);
+        assert_eq!(
+            to_appkit(panel.frame, FLIP + 120.0),
+            to_appkit(before.frame, FLIP)
+        );
+    }
+
+    /// Spec 1049 R-8 (review of slice 2, NIT): `pointer_over` holds the idle close only while the
+    /// pointer is in the panel's frame; a pointer read outside clears it, so a panel that stopped
+    /// showing without a close (Hyper hidden) never holds the close forever. Unread, it holds.
+    #[test]
+    fn pointer_over_holds_only_while_inside() {
+        let mut panel = open_panel();
+        let f = panel.frame;
+        let inside = (f.x + 1.0, f.y + 1.0);
+        let outside = (f.x - 1.0, f.y - 1.0);
+        panel.pointer_over = true;
+        assert!(panel.holds_idle_at(None));
+        assert!(panel.holds_idle_at(Some(inside)));
+        assert!(!panel.holds_idle_at(Some(outside)));
+        assert!(!panel.pointer_over, "cleared");
+        assert!(panel.holds_idle_at(Some(inside)), "inside holds by itself");
+        panel.drag_started();
+        assert!(panel.holds_idle_at(Some(outside)), "a drag holds");
     }
 
     /// Spec 1049 AC-6a (5.2): after Reset position's glide, or a screen change, Rust places the

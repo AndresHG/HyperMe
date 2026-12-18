@@ -50,8 +50,8 @@ tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_s
 # awaits slice 3 (rig/awaiting-checks.txt).
 tests="$tests panel_tabs_show_the_seed"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
-# start of its own (`hidden`, "Show while idle" off). Added red in slice 2's Rust half; it awaits
-# the Swift half of slice 2 (rig/awaiting-checks.txt).
+# start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
+# on no awaiting list.
 tests="$tests panel_shortcut_hyper_hidden"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
