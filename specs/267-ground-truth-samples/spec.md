@@ -75,6 +75,9 @@ leaves the Mac.
   > in the details view... not in the general list. So I can see the bar and I can move the bar to
   > left or to the right for the audio, and I can go to the specific point of the audio where
   > something happened, and I can correct that part specifically."
+
+  > Amended 18 December 2026 (#1050, owner, 17 December): the editor fits its text, from 4 lines
+  > up to 10, then scrolls; a height the user gives it by hand stays. It opened at a fixed 4 lines.
 - R-5. When the user saves a text that differs from the row's text (apart from spacing), the app
   shall write a sample and show the corrected text in the row with a sample mark. Saving the same
   text keeps it and still writes a sample (a dictation that was right is a useful sample too).
