@@ -377,6 +377,9 @@ test('history-correct-fits-text', async ({ page }) => {
   expect(await layoutProblems(page, '#details > :not(.buttons)')).toEqual([]);
   expect(await layoutProblems(page, '#details > .buttons')).toEqual([]);
   await expect(page).toHaveScreenshot('history-correct-long.png');
+  // The image is of that state: nothing moved the focus or the selection while it was taken.
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
