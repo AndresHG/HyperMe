@@ -90,7 +90,9 @@ finish() {
 # every sign-in granted mail and calendar but not compose (#990); `lang`, the cleanup stand-in
 # answering by the language Chat's rules name (#971). Their cleanup words are a reply, which a
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
-# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Every start scripts the two
+# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
+# the quick panel's tests click Hyper, which must not leave a sheet open for another start's
+# tests. Every start scripts the two
 # add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"

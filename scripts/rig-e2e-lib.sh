@@ -23,9 +23,6 @@ tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
-# Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility. Added red in
-# slice 1; it awaits slice 3 (rig/awaiting-checks.txt).
-tests="$tests panel_tabs_show_the_seed"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
 # signing_in_without_drafts_closes_the_draft (AC-26), save_asks_gmail_and_saves_once (AC-28) and
 # drafts_off_before_approval_saves_nothing (AC-29) fail without the fixes of #968 and #978 (seen
@@ -46,6 +43,10 @@ tests="$tests chat_answers_in_the_language_of_the_question"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
+# Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
+# its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
+# awaits slice 3 (rig/awaiting-checks.txt).
+tests="$tests panel_tabs_show_the_seed"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -665,11 +666,9 @@ PANEL_TABS="tab:todo To do|tab:chat Chat|tab:dictations Dictations"
 PANEL_TODO_KINDS="event waiting task task mail"
 PANEL_TODO_COUNT=4
 
-# rig_post <path> [body]: a request to the rig's own answers (rig.rs), as rig_get; prints the body.
+# rig_post <path> [body]: a request to the rig's own answers (rig.rs, rig_url); prints the body.
 rig_post() {
-  local port
-  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
-  curl -s --max-time 5 -X POST --data-binary "${2:-}" "http://127.0.0.1:${port:-1}$1"
+  curl -s --max-time 5 -X POST --data-binary "${2:-}" "$(rig_url "$1")"
 }
 # panel_read: the panel's tree, as the reader prints it, into <work>/panel/tree.jsonl; fails when
 # there is no reader or it found no window titled "Quick panel".
@@ -788,9 +787,13 @@ chat_answers_in_the_language_of_the_question() {
 # rig_get <path>: the rig's own answers on the cleanup stand-in's port (rig.rs): /rig/marks,
 # /rig/requests, /rig/drafts, /rig/keychain-calls.
 rig_get() {
+  curl -s --max-time 5 "$(rig_url "$1")"
+}
+# rig_url <path>: that path on the cleanup stand-in's port, read from the start's config.toml.
+rig_url() {
   local port
   port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
-  curl -s --max-time 5 "http://127.0.0.1:${port:-1}$1"
+  echo "http://127.0.0.1:${port:-1}$1"
 }
 # marks_are <parked> <lit>: /rig/marks says both (R-16), each true or false.
 marks_are() {
@@ -1180,6 +1183,7 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
+    panel_tabs_show_the_seed) echo panel ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
