@@ -345,26 +345,58 @@ if [ -z "$(reviewed_with '{"ok":"not checked"}' '{"ok":"checked"}' a)" ] \
 else
   fail "a failed Review is red, though the other Review's call is in the record"
 fi
-# Issue 1006: Settings did not open on the first ask (Home's page was not ready), so the account
-# page never came and the test went red. open_account asks again while the page is not there.
-account_after() { # the ask that lands (1 = the first) -> ok when open_account reached the page
+# Issues 1006 and 1079: open_home waits for Home's window, not for its page, so an ask for
+# Settings made before the page has loaded is lost. A stand-in page that loads on the third script
+# keeps only the asks made after that, and shows the place asked for; every test that opens
+# Settings reaches it, so it asks again on each try.
+slow_page() { # test -> what it reached
   (
-    setup "account-$1" > /dev/null
-    lands=$1
-    : > "$work/asks"
+    setup "slow-$1" > /dev/null
+    : > "$work/scripts"
     open_home() { return 0; }
+    home_is_open() { false; }
+    gone_home() { :; }
+    invoke() { :; }
+    answer() { :; }
     js() {
-      case "$2" in *openSettings*) echo x >> "$work/asks" ;; esac
-      echo true
+      echo x >> "$work/scripts"
+      if [ "$(grep -c . "$work/scripts")" -ge 3 ]; then
+        case "$2" in *openSettings*) touch "$work/opened" ;; esac
+      fi
+      if [ -f "$work/opened" ]; then
+        case "$2" in *dispatchEvent*) printf 'retention_days = "unlimited"\n' > "$work/data/config.toml" ;; esac
+        echo true
+      else
+        echo false
+      fi
     }
-    tool_select() { [ "$(grep -c . "$work/asks")" -ge "$lands" ]; }
-    open_account && echo ok
+    case "$1" in
+      a_setting_reaches_the_config)
+        a_setting_reaches_the_config > /dev/null 2>&1
+        grep -E '^(not )?ok a_setting_reaches_the_config$' "$tap"
+        ;;
+      restart_quits_a_test_copy)
+        true &
+        pid=$!
+        binary="$scratch/none"
+        restart_quits_a_test_copy > /dev/null 2>&1
+        grep -E '^(not )?ok restart_quits_a_test_copy$' "$tap"
+        ;;
+      home_opens_once)
+        home_opens_once > /dev/null 2>&1
+        if grep -q 'no-settings' "$tap"; then echo "no settings"; else echo settings; fi
+        ;;
+      open_account) open_account && echo "account page" ;;
+      languages_row) until_n 10 languages_row && echo "languages row" ;;
+    esac
   )
 }
-if [ "$(account_after 1)" = ok ] && [ "$(account_after 3)" = ok ]; then
-  pass "open_account asks Settings again when its first ask is lost"
+got="$(slow_page a_setting_reaches_the_config), $(slow_page restart_quits_a_test_copy), $(slow_page home_opens_once), $(slow_page open_account), $(slow_page languages_row)"
+want="ok a_setting_reaches_the_config, ok restart_quits_a_test_copy, settings, account page, languages row"
+if [ "$got" = "$want" ]; then
+  pass "every test that opens Settings asks again when its first ask is lost"
 else
-  fail "open_account asks Settings again when its first ask is lost (first: $(account_after 1), third: $(account_after 3))"
+  fail "every test that opens Settings asks again when its first ask is lost (got: $got; want: $want)"
 fi
 
 # Spec 975 slice 4: a Draft's preview is its words and its enabled "Save draft" button (the label
