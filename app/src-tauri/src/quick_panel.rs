@@ -214,6 +214,9 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
 
 // ---- Slice 2: the switch, the model, the geometry function and the panel's state ----
 
+/// The native panel's window title (`QuickPanel.swift`, AC-1), as the reader finds it.
+pub const TITLE: &str = "Quick panel";
+
 /// R-17a: the environment variable that turns the native panel on until slice 7.
 pub const SWITCH: &str = "HYPERME_NATIVE_PANEL";
 

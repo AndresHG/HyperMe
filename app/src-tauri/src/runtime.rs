@@ -3692,9 +3692,13 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
 /// window, with its selection and cursor as they were. While something shows, that window is an
 /// unseen one that took key status from the panel, so the sheet never flashes (issue 606).
 fn give_keyboard_back(app: &AppHandle) {
-    // Spec 1049: the native panel's box lets go and the panel resigns key (nothing while it is
-    // closed, or without the native panel).
+    // Spec 1049: the native panel's box lets go and the panel may no longer become key (nothing
+    // while it is closed); then, queued after it on the main thread, the native panel still key
+    // passes the keyboard on by the same catcher as the pill's panel (review of slice 2, item 3).
     crate::quick_panel::mac::focus_box(app, false);
+    if crate::quick_panel::mac::enabled() {
+        let _ = app.run_on_main_thread(native_key_back);
+    }
     on_panel(app, |panel| {
         let window: &tauri_nspanel::NSWindow = panel.as_panel();
         let showing = PANEL_SHOWING.load(Ordering::SeqCst);
@@ -3711,6 +3715,21 @@ fn give_keyboard_back(app: &AppHandle) {
             }
         }
     });
+}
+
+/// Main thread only (AppKit). The native quick panel ("Quick panel", spec 1049) still key after
+/// its box let go: the keyboard goes back to the app in front (`pass_key_on`). Nothing when
+/// another of HyperMe's windows, or none, is key.
+fn native_key_back() {
+    use tauri_nspanel::objc2::MainThreadMarker;
+    use tauri_nspanel::objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let key = NSApplication::sharedApplication(mtm).keyWindow();
+    if key.is_some_and(|w| w.title().to_string() == crate::quick_panel::TITLE) {
+        pass_key_on();
+    }
 }
 
 thread_local! {

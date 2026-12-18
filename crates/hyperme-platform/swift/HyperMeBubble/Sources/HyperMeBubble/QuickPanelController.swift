@@ -39,9 +39,11 @@ final class QuickPanelController {
     /// Rust's geometry function. Slice 2 only keeps it: slice 6 calls it once per sample of
     /// Hyper's drag (`BubbleController.sampleDrag`), with `geometryContext`, to hop or shrink.
     let geometry: HmPanelGeometry?
-    /// Takes the keyboard (true) or passes it on to the app in front (false). Tests replace it,
-    /// so a test never takes the keyboard from the app the user types in.
-    var passKey: @MainActor (QuickPanel, Bool) -> Void = QuickPanelController.passKeyForReal
+    /// Takes the keyboard without activating HyperMe (a non-activating panel), on Rust's
+    /// `focus_box(true)` only. Giving it back is Rust's `pass_key_on` (`give_keyboard_back`),
+    /// after `focus_box(false)` lets go. Tests replace it, so a test never takes the keyboard
+    /// from the app the user types in.
+    var takeKey: @MainActor (QuickPanel) -> Void = { $0.makeKey() }
 
     private let emitBytes: (UInt8, [UInt8]) -> Void
     private let bubble: @MainActor () -> BubbleController?
@@ -134,6 +136,7 @@ final class QuickPanelController {
         }
         panel.panelView.askField.mayTakeCursor = { [weak panel] in panel?.allowsKey ?? false }
         panel.panelView.askField.onRequest = { [weak self] in self?.emit(.askFocus) }
+        panel.panelView.askField.onEscape = { [weak self] in self?.emit(.askRelease) }
         self.panel = panel
         return panel
     }
@@ -151,13 +154,12 @@ final class QuickPanelController {
     private func focusBox(_ on: Bool, _ panel: QuickPanel) {
         if on {
             panel.allowsKey = true
-            passKey(panel, true)
+            takeKey(panel)
             panel.makeFirstResponder(panel.panelView.askField)
         } else {
             releasing = true
             panel.makeFirstResponder(nil)
             panel.allowsKey = false
-            passKey(panel, false)
             releasing = false
         }
     }
@@ -209,39 +211,4 @@ final class QuickPanelController {
         guard let data = try? encoder.encode(value) else { return }
         emitBytes(kind.rawValue, Array(data))
     }
-
-    // MARK: The keyboard
-
-    /// Takes the keyboard without activating HyperMe (a non-activating panel), or passes it on to
-    /// the app in front: a hidden non-activating panel takes key status and is ordered out at
-    /// once, so the window server hands it on, as `runtime.rs`'s `pass_key_on` does for the web
-    /// sheet (that one is Rust's and cannot be called from here).
-    private static func passKeyForReal(_ panel: QuickPanel, _ take: Bool) {
-        if take {
-            panel.makeKey()
-            return
-        }
-        guard panel.isKeyWindow else { return }
-        let catcher = keyCatcher
-        catcher.orderFrontRegardless()
-        catcher.makeKey()
-        catcher.orderOut(nil)
-    }
-
-    private static let keyCatcher: NSPanel = {
-        let catcher = KeyCatcher(
-            contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
-            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        catcher.alphaValue = 0
-        catcher.ignoresMouseEvents = true
-        catcher.hasShadow = false
-        catcher.hidesOnDeactivate = false
-        catcher.isExcludedFromWindowsMenu = true
-        catcher.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        return catcher
-    }()
-}
-
-private final class KeyCatcher: NSPanel {
-    override var canBecomeKey: Bool { true }
 }

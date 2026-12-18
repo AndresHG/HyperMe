@@ -625,10 +625,10 @@ final class BubbleTests: XCTestCase {
     /// one to the front the activating way, and never activates the app. `orderFrontRegardless`
     /// is the one ordering call, and it neither activates nor makes key. Comments are left out.
     /// The one exception is the quick panel's ask box (spec 1049, R-1, 5.4): it takes the keyboard
-    /// only on Rust's `focus_box(true)` and passes it on at `focus_box(false)`, both in
-    /// `QuickPanelController.passKeyForReal`, its only two `makeKey` calls.
+    /// only on Rust's `focus_box(true)`, by the one line pinned here; giving it back is Rust's
+    /// `pass_key_on` (review of slice 2, item 3).
     func testTheSourcesNeverTakeFocus() throws {
-        let allowed = ["QuickPanelController.swift": ["makeKey": 2]]
+        let allowed = ["QuickPanelController.swift": ["makeKey": ["var takeKey: @MainActor (QuickPanel) -> Void = { $0.makeKey() }"]]]
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/HyperMeBubble")
@@ -642,9 +642,11 @@ final class BubbleTests: XCTestCase {
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
                 .joined(separator: "\n")
             for call in ["makeKey", "makeMain", "orderFront(", "activate(", "becomeKey()"] {
+                let lines = code.split(separator: "\n")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { $0.contains(call) }
                 XCTAssertEqual(
-                    code.components(separatedBy: call).count - 1,
-                    allowed[file.lastPathComponent]?[call] ?? 0,
+                    lines, allowed[file.lastPathComponent]?[call] ?? [],
                     "\(file.lastPathComponent) calls \(call)")
             }
         }

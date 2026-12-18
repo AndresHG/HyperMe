@@ -61,10 +61,23 @@ final class QuickPanelTab: NSButton {
 }
 
 /// The ask box. A click is a request to Rust (`ask_focus`); the box takes the cursor only once
-/// Rust answers with `focus_box(true)` (5.4).
-final class QuickPanelAskField: NSTextField {
+/// Rust answers with `focus_box(true)` (5.4). Its own delegate, for Esc.
+final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     var mayTakeCursor: () -> Bool = { false }
     var onRequest: (() -> Void)?
+    /// Esc in the box with the cursor (R-24): Rust gives the keyboard back. A second Esc, with
+    /// the box let go, is the sheet keys' (slice 5).
+    var onEscape: (() -> Void)?
+
+    /// Esc reaches the field editor's delegate as `cancelOperation:`; it lets the box go only
+    /// while the box may have the cursor. Any other command is the field editor's own.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard commandSelector == #selector(NSResponder.cancelOperation(_:)), mayTakeCursor() else {
+            return false
+        }
+        onEscape?()
+        return true
+    }
 
     /// Not even AppKit's first key view when the panel is ordered in takes the cursor before Rust.
     override var acceptsFirstResponder: Bool { mayTakeCursor() && super.acceptsFirstResponder }
@@ -84,7 +97,11 @@ final class QuickPanelView: NSView {
     /// A count beside each tab whose model has one (`count:<tab>`); To do's in v1.
     private(set) var countLabels: [NSTextField] = []
     let emptyLabel = NSTextField(labelWithString: "")
-    let askField = QuickPanelAskField()
+    let askField: QuickPanelAskField = {
+        let field = QuickPanelAskField()
+        field.delegate = field
+        return field
+    }()
     private let tabBar = NSStackView()
     private var drawnTabs: [PanelTab] = []
 

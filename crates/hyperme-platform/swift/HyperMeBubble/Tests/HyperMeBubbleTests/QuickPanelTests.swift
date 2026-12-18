@@ -1,7 +1,7 @@
 // Spec 1049, slice 2: the native quick panel's flags (AC-1), its model (AC-3), the commands that
 // wait for a drag's drop (AC-6a) and the events it reports (interface.md). Run by `swift test` in
 // CI's macOS job. Every window is placed off every screen (`offscreen`) and the panel never takes
-// the keyboard: `passKey` is replaced, so a test never takes typing from the app in front.
+// the keyboard: `takeKey` is replaced, so a test never takes typing from the app in front.
 //
 // `press_reports_row_id` (AC-2) needs rows, which slice 3 defines: it is written with them.
 import AppKit
@@ -13,7 +13,8 @@ import XCTest
 final class QuickPanelTests: XCTestCase {
     private let offscreen = -20_000.0
     private var events: [(kind: UInt8, json: String)] = []
-    private var keyCalls: [Bool] = []
+    /// The panel's calls to take the keyboard; giving it back is Rust's `pass_key_on`.
+    private var keyCalls = 0
 
     private static let modelFolder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().appendingPathComponent("panel-model")
@@ -25,13 +26,13 @@ final class QuickPanelTests: XCTestCase {
     private func makeController(bubble: BubbleController? = nil) -> QuickPanelController {
         _ = NSApplication.shared
         events = []
-        keyCalls = []
+        keyCalls = 0
         let controller = QuickPanelController(
             emit: { [unowned self] kind, bytes in
                 self.events.append((kind, String(decoding: bytes, as: UTF8.self)))
             },
             geometry: nil, bubble: { bubble })
-        controller.passKey = { [unowned self] _, take in self.keyCalls.append(take) }
+        controller.takeKey = { [unowned self] _ in self.keyCalls += 1 }
         return controller
     }
 
@@ -77,10 +78,12 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(panel.frame, frame)
         c.apply(.focusBox(true))
         XCTAssertTrue(panel.canBecomeKey)
-        XCTAssertEqual(keyCalls, [true])
+        XCTAssertEqual(keyCalls, 1)
+        // Review of slice 2 (item 3): focus_box(false) only lets go; Rust's give_keyboard_back
+        // passes the keyboard on with its own catcher (`pass_key_on`), so Swift takes no key.
         c.apply(.focusBox(false))
         XCTAssertFalse(panel.canBecomeKey)
-        XCTAssertEqual(keyCalls, [true, false])
+        XCTAssertEqual(keyCalls, 1)
         c.apply(.close(cause: 0))
 
         // R-14c: opened with Hyper hidden, it has no parent.
@@ -286,7 +289,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(events.map(\.kind), [5])
         XCTAssertEqual(events[0].json, "")
         XCTAssertFalse(panel.canBecomeKey)
-        XCTAssertTrue(keyCalls.isEmpty)
+        XCTAssertEqual(keyCalls, 0)
         XCTAssertNil(panel.panelView.askField.currentEditor(), "the box has no cursor")
         c.apply(.close(cause: 0))
     }
@@ -307,6 +310,28 @@ final class QuickPanelTests: XCTestCase {
         events = []
         c.apply(.focusBox(false))
         panel.resignKey()
+        XCTAssertTrue(events.isEmpty)
+        c.apply(.close(cause: 0))
+    }
+
+    /// Review of slice 2 (item 4, R-24): Esc in the box with the keyboard sends `ask_release`
+    /// (no bytes), so Rust gives the keyboard back; without the keyboard it sends nothing.
+    func testEscapeInTheBoxReportsAskRelease() throws {
+        let c = makeController()
+        open(c)
+        let field = try XCTUnwrap(c.panel?.panelView.askField)
+        let escape = #selector(NSResponder.cancelOperation(_:))
+        events = []
+        XCTAssertFalse(field.control(field, textView: NSTextView(), doCommandBy: escape))
+        XCTAssertTrue(events.isEmpty, "no keyboard, nothing to let go")
+        c.apply(.focusBox(true))
+        events = []
+        XCTAssertTrue(field.control(field, textView: NSTextView(), doCommandBy: escape))
+        XCTAssertEqual(events.map(\.kind), [6])
+        XCTAssertEqual(events[0].json, "")
+        // Other commands are the field editor's own.
+        events = []
+        XCTAssertFalse(field.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
         XCTAssertTrue(events.isEmpty)
         c.apply(.close(cause: 0))
     }
