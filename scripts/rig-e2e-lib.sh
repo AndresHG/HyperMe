@@ -282,14 +282,18 @@ a_near_form_of_the_name_routes() {
 speech_starts() { [ "$(rig_get /rig/speech-starts | jq 'length' 2> /dev/null)" -ge "$1" ] 2> /dev/null; }
 one_start() { speech_starts 1; }
 two_starts() { speech_starts 2; }
-languages_row() { [ "$(js home "return !!document.querySelector('#speech .languages input[type=checkbox]')")" = true ]; }
+# Asks for Settings › Speech to text on every try: a first ask made before Home's page has loaded
+# is lost (seen on b8ed3a8's run, where the switch was never reached).
+languages_row() {
+  [ "$(js home "if (!document.querySelector('#speech') && window.openSettings) window.openSettings('speech');
+    return !!document.querySelector('#speech .languages input[type=checkbox]')")" = true ]
+}
 languages_off_in_config() { grep -Eq '^english_and_spanish_only = false' "$data_dir/config.toml" 2> /dev/null; }
 the_languages_switch_reaches_the_next_dictation() {
   local why="" starts
   if ! until_n 60 one_start; then why="no speech session in 60 s"; fi
   if [ -z "$why" ]; then
     open_home home
-    js home "window.openSettings('speech'); return true" > /dev/null
     if ! until_n 10 languages_row; then
       why="no languages switch on Speech to text: $(js home 'return (document.querySelector("#speech") || document.body).innerText.slice(0, 300)')"
     else
