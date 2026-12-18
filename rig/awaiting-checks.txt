@@ -1,0 +1,20 @@
+# Checks added red, before the slice that makes them pass (spec 1049, section 9; approved by the
+# coordinator, 18 December 2026). A check of the live job (`live::`, rig/live-checks.txt) or of
+# the end to end run (`e2e::`, scripts/rig-e2e-lib.sh's $tests) joins this list in the pull
+# request that adds it, failing, with the spec and slice that will make it pass:
+#
+#   <live|e2e>::<check> <spec>/<slice>
+#
+# While it is listed, the check must report `not ok` exactly once, and that is not red. Its `ok` is
+# red, and so is a run where it did not report, reported twice or was not measured: the slice that
+# makes it pass takes it off this list in its own pull request, so a check never turns green
+# unseen. scripts/rig-e2e-lib.sh (awaiting_names, e2e_verdict) and scripts/rig-live-lib.sh
+# (live_verdict) read this file; scripts/test-rig-e2e.sh, scripts/test-e2e-workflow.sh and
+# scripts/test-rig-live.sh hold the rule. A name here that is no check is red.
+
+# Spec 1049 AC-7 (its tab part): the native panel's three tabs and To do's seeded rows, read through
+# accessibility. The panel's To do comes in slice 3.
+e2e::panel_tabs_show_the_seed 1049/3
+# Spec 1049 AC-6: the panel follows a 10 s drag of Hyper through a hop, sampled at 60 Hz. The hop
+# comes in slice 6.
+live::panel_follows_drag 1049/6

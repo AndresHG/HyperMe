@@ -7,7 +7,9 @@
 #   - each test, against an app that shows nothing, prints `not ok` and never `ok`;
 #   - a test prints `ok` when what it reads is there, and not when only half of it is;
 #   - M-9's store check reads the question and title without the name;
-#   - a run that did not report each listed test exactly once is red, and a run with none too.
+#   - a run that did not report each listed test exactly once is red, and a run with none too;
+#   - spec 1049: the native panel's tabs read from the reader's lines, and a test on
+#     rig/awaiting-checks.txt is green only while it reports not ok exactly once.
 #
 #   bash scripts/test-rig-e2e.sh
 set -u
@@ -183,6 +185,66 @@ if [ "$got" = "$count 0 1 0 1" ]; then
   pass "a run is red unless each listed test reported exactly once, and red with none"
 else
   fail "a run is red unless each listed test reported exactly once, and red with none (none, all, one twice, one not ok, one missing: $got, not $count 0 1 0 1)"
+fi
+
+# Spec 1049 AC-7 (its tab part): what the reader's lines say about the native panel's tabs. The
+# lines are as rig/probe/Reader.swift prints them (one JSON object a line).
+panel_tree() { # <tab:todo value> <count> <row kinds, space-separated>
+  printf '{"depth":0,"role":"AXWindow","title":"Quick panel"}\n'
+  printf '{"depth":1,"id":"tab:todo","role":"AXRadioButton","title":"To do","value":%s}\n' "$1"
+  printf '{"depth":1,"id":"tab:chat","role":"AXRadioButton","title":"Chat","value":0}\n'
+  printf '{"depth":1,"id":"tab:dictations","role":"AXRadioButton","title":"Dictations","value":0}\n'
+  printf '{"depth":1,"id":"count:todo","role":"AXStaticText","value":"%s"}\n' "$2"
+  local i=0 k
+  for k in $3; do i=$((i + 1)); printf '{"depth":2,"id":"row:%s:%s","role":"AXRow","label":"row %s"}\n' "$k" "$i" "$i"; done
+}
+tabs_case() { # <want 0|1> <case> <tree args...>
+  local want=$1 name=$2 got=0
+  shift 2
+  (
+    setup tabs > /dev/null
+    panel_tree "$@" > "$work/tree.jsonl"
+    panel_tabs_verdict "$work/tree.jsonl"
+  ) > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+tabs_case 0 "AC-7: three tabs, To do shown, count 4 and the seeded rows in order read as the seed" 1 4 "event waiting task task mail"
+tabs_case 1 "AC-7: To do's rows in another order are red" 1 4 "event task waiting task mail"
+tabs_case 1 "AC-7: a count that is not 4 is red" 1 5 "event waiting task task mail"
+tabs_case 1 "AC-7: To do not the tab shown is red" 0 4 "event waiting task task mail"
+empty_tree() { (setup tabs > /dev/null && : > "$work/tree.jsonl" && panel_tabs_verdict "$work/tree.jsonl") > /dev/null 2>&1; }
+if empty_tree; then fail "AC-7: a tree with nothing in it is red"; else pass "AC-7: a tree with nothing in it is red"; fi
+
+# Spec 1049, slice 1: the awaiting list (rig/awaiting-checks.txt) in the end to end verdict. A
+# made-up list and report: the run lists two tests, `one` and `two`, and `two` awaits a slice.
+verdict_case() { # <want 0|1> <case> <awaiting list> <report lines>
+  local want=$1 name=$2 got=0
+  (
+    setup awaiting > /dev/null
+    AWAITING="$work/awaiting.txt"
+    printf '%b' "$3" > "$AWAITING"
+    printf '%b' "$4" > "$tap"
+    tests="one two" e2e_verdict
+  ) > "$scratch/verdict.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/verdict.out"))"; fi
+}
+list='# a comment\n\ne2e::two 1049/3\nlive::other 1049/6\n'
+verdict_case 0 "an awaiting test that reports not ok once is not red" "$list" 'ok one\nnot ok two\n#   why two\n'
+verdict_case 1 "an awaiting test that reports ok is red: its slice takes it off the list" "$list" 'ok one\nok two\n'
+verdict_case 1 "an awaiting test that did not report is red" "$list" 'ok one\n'
+verdict_case 1 "an awaiting test whose only not ok is the tally's is red" "$list" 'ok one\nnot ok two\n#   reported 0 times, not once\n'
+verdict_case 1 "an awaiting test reported twice is red" "$list" 'ok one\nnot ok two\nnot ok two\n'
+verdict_case 1 "a test not on the list that reports not ok is still red" "$list" 'not ok one\nnot ok two\n'
+verdict_case 1 "a name on the list that is no test is red" 'e2e::three 1049/3\n' 'ok one\nok two\n'
+verdict_case 1 "a line of the list that does not read is red" 'e2e::two\n' 'ok one\nnot ok two\n'
+verdict_case 0 "with nothing awaiting, every test ok once is green" '# none\n' 'ok one\nok two\n'
+unreadable() { (setup awaiting > /dev/null && AWAITING="$work/none.txt" && printf 'ok one\n' > "$tap" && tests=one e2e_verdict) > /dev/null 2>&1; }
+if unreadable; then fail "an awaiting list that cannot be read is red"; else pass "an awaiting list that cannot be read is red"; fi
+real_list() { (setup awaiting > /dev/null && awaiting_names e2e && awaiting_names live) > "$scratch/names.out" 2>&1; }
+if real_list && grep -qx panel_tabs_show_the_seed "$scratch/names.out" && grep -qx panel_follows_drag "$scratch/names.out"; then
+  pass "rig/awaiting-checks.txt reads, with this slice's two checks"
+else
+  fail "rig/awaiting-checks.txt reads, with this slice's two checks ($(tr '\n' ' ' < "$scratch/names.out"))"
 fi
 
 # Spec 975, AC-32: the end-of-run check on the stand-in's record, the Keychain count and the

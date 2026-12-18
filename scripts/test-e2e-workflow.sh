@@ -6,7 +6,9 @@
 #     copy of the names, so a test the script adds is checked without a change to the workflow:
 #     the step itself is run here against a stand-in scripts/rig-e2e.sh, and it is red when a
 #     listed test is missing or reported twice, and when no list can be read;
-#   - AC-3: the evidence keeps the stand-in's record and the packet capture.
+#   - AC-3: the evidence keeps the stand-in's record and the packet capture;
+#   - spec 1049, slice 1: a test on rig/awaiting-checks.txt must report not ok exactly once, which
+#     is green; its ok is red, and so is its not ok when only the tally wrote it (not reported).
 #
 #   sh scripts/test-e2e-workflow.sh
 set -eu
@@ -41,7 +43,8 @@ listed=$(bash -c ". '$root/scripts/rig-e2e-lib.sh' && printf '%s' \"\$tests\"")
 # went wrong would. Prints the step's exit status and its output.
 step() {
   d="$work/$1"
-  mkdir -p "$d/scripts" "$d/target/rig-reports/e2e" "$d/tmp"
+  mkdir -p "$d/scripts" "$d/rig" "$d/target/rig-reports/e2e" "$d/tmp"
+  cp "$root/rig/awaiting-checks.txt" "$d/rig/awaiting-checks.txt"
   printf '%b' "$2" > "$d/tap.in"
   # shellcheck disable=SC2016 # $2 is the stand-in's own argument
   printf '#!/bin/bash\nmkdir -p "$2"\ncp "%s" "$2/e2e.tap"\n' "$d/tap.in" > "$d/scripts/rig-e2e.sh"
@@ -53,7 +56,15 @@ step() {
   (cd "$d" && RUNNER_TEMP="$d/tmp" GITHUB_STEP_SUMMARY="$d/summary" bash -eo pipefail "$work/step.sh" > "$d/out" 2>&1) \
     && echo 0 || echo $?
 }
-all_ok=$(for t in $listed; do printf 'ok %s\\n' "$t"; done)
+awaiting=$(bash -c ". '$root/scripts/rig-e2e-lib.sh' && awaiting_names e2e")
+# every <word> [<after>]: every listed test ok once, but each awaiting one as `<word> <test>`, then
+# <after> (lines for printf %b).
+every() {
+  for t in $listed; do
+    if printf '%s\n' "$awaiting" | grep -qx "$t"; then printf '%s %s%s\\n' "$1" "$t" "${2:-}"; else printf 'ok %s\\n' "$t"; fi
+  done
+}
+all_ok=$(every 'not ok')
 
 if [ "$(step all "$all_ok")" = 0 ]; then
   ok "AC-2 every listed test ok once is green"
@@ -73,6 +84,23 @@ if [ "$(step twice "$twice")" != 0 ] && grep -q "restart_quits_a_test_copy did n
   ok "AC-2 a test reported twice is red"
 else
   not_ok "AC-2 a test reported twice is red: $(cat "$work/twice/out")"
+fi
+
+if [ -n "$awaiting" ]; then
+  first=$(printf '%s\n' "$awaiting" | head -1)
+  if [ "$(step passes "$(every ok)")" != 0 ] && grep -q "$first passes now: take it off rig/awaiting-checks.txt" "$work/passes/out"; then
+    ok "spec 1049: an awaiting test that reports ok is red, by name"
+  else
+    not_ok "spec 1049: an awaiting test that reports ok is red, by name: $(cat "$work/passes/out")"
+  fi
+  if [ "$(step unreported "$(every 'not ok' '\\n#   reported 0 times, not once')")" != 0 ] \
+    && grep -q "$first awaits a slice, but did not report not ok exactly once" "$work/unreported/out"; then
+    ok "spec 1049: an awaiting test whose only not ok is the tally's is red"
+  else
+    not_ok "spec 1049: an awaiting test whose only not ok is the tally's is red: $(cat "$work/unreported/out")"
+  fi
+else
+  not_ok "spec 1049: the awaiting cases (no e2e test is awaiting, so they cannot be shown)"
 fi
 
 if [ "$(step empty "$all_ok" empty)" != 0 ] && grep -q "no test list" "$work/empty/out"; then

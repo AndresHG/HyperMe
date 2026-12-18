@@ -383,6 +383,25 @@ sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/outcomes.txt
 traced=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
 report_check dictations_traced traced_verdict "$traced"
 fx "mark unwatch"
+
+# Spec 1049 AC-6: a click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of
+# the screen, through the hop to the panel's other side; the sampler (rig-windows frames) records
+# both frames from the window server at 60 a second the whole time; Escape closes the panel.
+# Added red in slice 1 (rig/awaiting-checks.txt): today's click opens the web quick sheet, and no
+# window titled "Quick panel" is on screen. The samples are kept as evidence (drag.tsv).
+if [ -n "${bubble:-}" ]; then
+  # shellcheck disable=SC2086 # the bubble's "x y"
+  "$gesture" click $bubble
+  sleep 1
+  rw frames "$pid" 12 "$work/drag.tsv" > "$work/drag-sampler.txt" 2>&1 &
+  sampler=$!
+  sleep 0.5
+  "$gesture" drag "${bubble% *}" "${bubble#* }" 150 "${bubble#* }" 10 > "$work/drag-gesture.txt" 2>&1 || true
+  wait "$sampler" || true
+  "$gesture" key escape hid
+fi
+# With no bubble to drag there are no samples, and drag_verdict says it was not measured.
+report_check panel_follows_drag drag_verdict "$work/drag.tsv"
 # Evidence, not a verdict: one memory reading of run 1, so a run without the soak still shows
 # whether the app's WebKit helpers were found (run3/memory.txt).
 app_kib run1 > /dev/null
