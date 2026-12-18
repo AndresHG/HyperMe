@@ -819,6 +819,11 @@ checks are green.
 | 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
 | 7 | **The switch**: the web sheet removed (R-17), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
+Until slice 7, the native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1`,
+which the rig, the end to end job and the live job set; otherwise a click and ⌥Space open the web
+sheet as before, so no slice ships an unfinished panel to the owner. Slice 7 makes it the default.
+The exact interface slice 2 builds is `interface.md` beside this file.
+
 Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own tab's files, and
 `sheet_panel.rs` is split by tab in slice 2 so they do not share a file.
 
