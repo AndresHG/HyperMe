@@ -189,16 +189,7 @@ pub fn is_drag(dx: f64, dy: f64) -> bool {
 /// a landscape screen goes to the bottom, where the bubble starts). Taken from the final cell, so
 /// a place reloaded through this function keeps its edge.
 pub fn drop_at(centre: Point, screens: &[Rect]) -> Option<(usize, Place)> {
-    let i = screens
-        .iter()
-        .position(|a| a.contains(centre))
-        .or_else(|| {
-            (0..screens.len()).min_by(|&a, &b| {
-                screens[a]
-                    .distance_to(centre)
-                    .total_cmp(&screens[b].distance_to(centre))
-            })
-        })?;
+    let i = screen_under(centre, screens)?;
     let a = screens[i];
     let half = CELL / 2.0;
     // `min` then `max`, never `f64::clamp`: on an area smaller than the cell the low margin wins
@@ -228,6 +219,17 @@ pub fn drop_at(centre: Point, screens: &[Rect]) -> Option<(usize, Place)> {
         Edge::Right
     };
     Some((i, Place { edge, origin }))
+}
+
+/// The screen under `centre`, else the nearest one; `None` with no screen.
+fn screen_under(centre: Point, screens: &[Rect]) -> Option<usize> {
+    screens.iter().position(|a| a.contains(centre)).or_else(|| {
+        (0..screens.len()).min_by(|&a, &b| {
+            screens[a]
+                .distance_to(centre)
+                .total_cmp(&screens[b].distance_to(centre))
+        })
+    })
 }
 
 /// Puts a remembered place back on screen (R-9): on its own screen if that usable area is still
@@ -671,6 +673,156 @@ pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
         frame: frame_in(l, area, size),
         grip,
         side: l.side,
+    }
+}
+
+/// How long after a hop the panel may not hop back (spec 1049, 5.2).
+pub const HOP_HOLD_MS: f64 = 400.0;
+
+/// The panel's frame and side for one sample of a drag (spec 1049, R-7), and whether it hopped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    pub frame: Rect,
+    pub side: PanelSide,
+    pub hopped: bool,
+}
+
+/// Spec 1049, R-7 and section 5.2: the panel's frame for one sample of a drag of Hyper, whose cell
+/// is `cell` (anywhere, not only at an edge place), with the panel at `frame` on `side` now,
+/// `saved` the remembered size, and `since_hop_ms` the time since the last hop (`None` if none).
+///
+/// The panel belongs to the screen under the middle of Hyper's cell (the nearest with none). Each
+/// axis is taken on its own: the panel keeps its side while it fits, and hops to the other side
+/// of Hyper only when at its present size it would pass the 12 pt margin on its side (or it is
+/// already shrunk there), the other side has room for the remembered size, and [`HOP_HOLD_MS`]
+/// have passed since the last hop.
+/// Otherwise it keeps its side and is as large as the room there allows, up to the remembered
+/// size (the minimum gives way; `saved` itself never changes), so it shrinks and grows back
+/// live. Straight above or below, the axis along the edge keeps the panel's offset from Hyper and
+/// slides to stay 12 pt inside. Beside Hyper, the panel lies at the same 8 pt and the same line
+/// as [`sheet`] puts it, so with nothing forced the offset never changes (R-19). The result is
+/// always fully inside that screen's usable area. Pure: no allocation, no lock.
+pub fn follow(
+    cell: Rect,
+    frame: Rect,
+    side: PanelSide,
+    saved: Size,
+    screens: &[Rect],
+    since_hop_ms: Option<f64>,
+) -> Option<Follow> {
+    let area = screens[screen_under(cell.centre(), screens)?];
+    let saved = if saved.width.is_finite() && saved.height.is_finite() {
+        saved
+    } else {
+        SHEET_DEFAULT
+    };
+    let want = Size {
+        width: saved.width.max(SHEET_MIN.width),
+        height: saved.height.max(SHEET_MIN.height),
+    };
+    let may_hop = since_hop_ms.is_none_or(|t| t >= HOP_HOLD_MS);
+    let x_axis = Axis {
+        lo: area.x + MARGIN,
+        hi: area.right() - MARGIN,
+        low_end: cell.x - GAP,
+        high_start: cell.right() + GAP,
+    };
+    let (vertical_end, vertical_start) = match side {
+        PanelSide::Above | PanelSide::Below => (cell.y - GAP, cell.bottom() + GAP),
+        _ => (cell.bottom(), cell.y),
+    };
+    let y_axis = Axis {
+        lo: area.y + MARGIN,
+        hi: area.bottom() - MARGIN,
+        low_end: vertical_end,
+        high_start: vertical_start,
+    };
+    let up = matches!(
+        side,
+        PanelSide::UpLeft | PanelSide::Above | PanelSide::UpRight
+    );
+    let (y, height, up) = y_axis.place(up, frame.height, want.height, may_hop);
+    let (x, width, new_side) = match side {
+        PanelSide::Above | PanelSide::Below => {
+            // Along the edge: the same offset from Hyper, kept 12 pt inside, centred on where it
+            // was when its width changes.
+            let width = want.width.min(x_axis.hi - x_axis.lo).max(0.0);
+            let x = frame.x + (frame.width - width) / 2.0;
+            let x = x.min(x_axis.hi - width).max(x_axis.lo);
+            let side = if up {
+                PanelSide::Above
+            } else {
+                PanelSide::Below
+            };
+            (x, width, side)
+        }
+        _ => {
+            let left = matches!(side, PanelSide::UpLeft | PanelSide::DownLeft);
+            let (x, width, left) = x_axis.place(left, frame.width, want.width, may_hop);
+            let side = match (left, up) {
+                (true, true) => PanelSide::UpLeft,
+                (false, true) => PanelSide::UpRight,
+                (true, false) => PanelSide::DownLeft,
+                (false, false) => PanelSide::DownRight,
+            };
+            (x, width, side)
+        }
+    };
+    // Whatever the axes did, the panel ends fully inside the usable area: Hyper's cell may lie
+    // partly outside it during a drag.
+    let width = width.min(x_axis.hi - x_axis.lo).max(0.0);
+    let height = height.min(y_axis.hi - y_axis.lo).max(0.0);
+    Some(Follow {
+        frame: Rect {
+            x: x.min(x_axis.hi - width).max(x_axis.lo),
+            y: y.min(y_axis.hi - height).max(y_axis.lo),
+            width,
+            height,
+        },
+        side: new_side,
+        hopped: new_side != side,
+    })
+}
+
+/// One axis of the panel beside Hyper during a drag: the room inside the margins (`lo`..`hi`),
+/// where the panel ends on the low side (left or up) and where it starts on the high side.
+#[derive(Debug, Clone, Copy)]
+struct Axis {
+    lo: f64,
+    hi: f64,
+    low_end: f64,
+    high_start: f64,
+}
+
+impl Axis {
+    fn room(&self, low: bool) -> f64 {
+        if low {
+            self.low_end - self.lo
+        } else {
+            self.hi - self.high_start
+        }
+    }
+
+    /// Where the panel starts on this axis, its length, and whether it lies on the low side: it
+    /// hops only when it is forced (at `now`, its length now, it would pass the margin, or it is
+    /// already shrunk below `want` because its side has no room for it), the other side has room
+    /// for `want`, and a hop `may` happen; else it keeps its side at `want` or the room there is.
+    fn place(&self, low: bool, now: f64, want: f64, may: bool) -> (f64, f64, bool) {
+        const EPS: f64 = 1e-9;
+        let room = self.room(low);
+        let passes = now > room + EPS || (now + EPS < want && room + EPS < want);
+        let low = if passes && may && self.room(!low) + EPS >= want {
+            !low
+        } else {
+            low
+        };
+        let len = want.min(self.room(low)).max(0.0);
+        let start = if low {
+            self.low_end - len
+        } else {
+            self.high_start
+        };
+        (start, len, low)
     }
 }
 
@@ -1939,5 +2091,248 @@ mod tests {
     #[test]
     fn no_display_gives_no_frame() {
         assert_eq!(fit_window(rect(0.0, 0.0, 720.0, 480.0), &[], 0), None);
+    }
+
+    // ---- Spec 1049 AC-5: the panel while Hyper is dragged (R-4, R-7, 5.2) ----
+
+    /// Hyper's cell with its top-left at `x`, `y`.
+    fn cell_at(x: f64, y: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width: CELL,
+            height: CELL,
+        }
+    }
+
+    fn moved(r: Rect, dx: f64, dy: f64) -> Rect {
+        Rect {
+            x: r.x + dx,
+            y: r.y + dy,
+            ..r
+        }
+    }
+
+    /// One drag: Hyper's cell at each point of `path`, one sample every 16 ms, the panel moved
+    /// with it as a child window is between samples. Returns each sample's cell and result, and
+    /// asserts on every one that the panel is fully inside the usable area of the screen under
+    /// the middle of Hyper's cell and never over Hyper.
+    fn drag(
+        start: Sheet,
+        cell: Rect,
+        path: &[Rect],
+        screens: &[Rect],
+        saved: Size,
+    ) -> Vec<(Rect, Follow)> {
+        let (mut frame, mut side) = (start.frame, start.side);
+        let (mut prev, mut now, mut last_hop) = (cell, 0.0, None::<f64>);
+        let mut out = Vec::new();
+        for &c in path {
+            now += 16.0;
+            // The window server keeps the child at its offset from its parent.
+            let carried = moved(frame, c.x - prev.x, c.y - prev.y);
+            let f = follow(c, carried, side, saved, screens, last_hop.map(|t| now - t))
+                .expect("a screen");
+            let (i, _) = drop_at(c.centre(), screens).expect("a screen");
+            let area = screens
+                .iter()
+                .position(|a| a.contains(c.centre()))
+                .map_or(screens[i], |j| screens[j]);
+            assert!(area.holds(&f.frame, MARGIN), "{f:?} inside {area:?}");
+            assert!(!f.frame.overlaps(&c), "{f:?} over Hyper at {c:?}");
+            if f.hopped {
+                last_hop = Some(now);
+            }
+            (frame, side, prev) = (f.frame, f.side, c);
+            out.push((c, f));
+        }
+        out
+    }
+
+    /// AC-5 (R-19): with nothing forced, the panel keeps its offset from Hyper: right after any
+    /// open it is where `sheet` put it, on every place of every screen, and a drop (the same
+    /// cell again) changes nothing.
+    #[test]
+    fn panel_keeps_its_place_when_nothing_is_forced() {
+        for area in AC4_AREAS {
+            for place in places(area) {
+                let s = sheet(place, area, SHEET_DEFAULT);
+                let f = follow(
+                    place.cell(),
+                    s.frame,
+                    s.side,
+                    SHEET_DEFAULT,
+                    &AC4_AREAS,
+                    None,
+                )
+                .expect("a screen");
+                assert_eq!(
+                    (f.frame, f.side, f.hopped),
+                    (s.frame, s.side, false),
+                    "{place:?}"
+                );
+            }
+        }
+    }
+
+    /// AC-5: a drag from the bottom right of the laptop to its left edge keeps the side and the
+    /// offset until the panel would pass the 12 pt margin, hops once to the other side, and
+    /// never leaves the usable area; the drop changes nothing.
+    #[test]
+    fn panel_drag_from_the_bottom_right_to_the_left_edge_hops_once() {
+        let place = drop_on(LAPTOP, pt(LAPTOP.right() - 80.0, LAPTOP.bottom() - 80.0));
+        let start = sheet(place, LAPTOP, SHEET_DEFAULT);
+        assert_eq!(start.side, PanelSide::UpLeft);
+        let cell = place.cell();
+        let path: Vec<Rect> = (1..)
+            .map(|n| moved(cell, -6.0 * n as f64, 0.0))
+            .take_while(|c| c.x >= LAPTOP.x + MARGIN)
+            .collect();
+        let samples = drag(start, cell, &path, &AREAS, SHEET_DEFAULT);
+        let hops: Vec<usize> = (0..samples.len())
+            .filter(|&i| samples[i].1.hopped)
+            .collect();
+        assert_eq!(hops.len(), 1, "one hop");
+        let hop = hops[0];
+        let offset = (start.frame.x - cell.x, start.frame.y - cell.y);
+        for (c, f) in &samples[..hop] {
+            assert_eq!(f.side, PanelSide::UpLeft);
+            assert_eq!(
+                (f.frame.x - c.x, f.frame.y - c.y),
+                offset,
+                "offset kept at {c:?}"
+            );
+            assert_eq!(f.frame.size(), SHEET_DEFAULT);
+        }
+        // It hops when the left side would pass the margin, not before.
+        let (c, f) = samples[hop];
+        assert!(c.x - GAP - SHEET_DEFAULT.width < LAPTOP.x + MARGIN);
+        assert!(samples[hop - 1].0.x - GAP - SHEET_DEFAULT.width >= LAPTOP.x + MARGIN);
+        assert_eq!(f.side, PanelSide::UpRight);
+        assert_eq!(f.frame.x, c.right() + GAP);
+        assert_eq!(f.frame.size(), SHEET_DEFAULT);
+        // The drop: the same cell and frame again changes nothing.
+        let (c, last) = *samples.last().unwrap();
+        let again = follow(
+            c,
+            last.frame,
+            last.side,
+            SHEET_DEFAULT,
+            &AREAS,
+            Some(1000.0),
+        )
+        .unwrap();
+        assert_eq!(
+            (again.frame, again.side, again.hopped),
+            (last.frame, last.side, false)
+        );
+    }
+
+    /// AC-5: forced back within 400 ms of a hop, the panel does not hop back: it keeps its side
+    /// and shrinks to the room; after 400 ms it hops back.
+    #[test]
+    fn panel_never_hops_back_within_400_ms() {
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 900.0,
+        };
+        let screens = [area];
+        let cell = cell_at(500.0, 700.0);
+        let left = Rect {
+            x: cell.x - GAP - 420.0,
+            y: cell.bottom() - 520.0,
+            width: 420.0,
+            height: 520.0,
+        };
+        // Left would pass the margin at x = 438, the right fits: a hop.
+        let c = cell_at(438.0, 700.0);
+        let carried = moved(left, -62.0, 0.0);
+        let f = follow(c, carried, PanelSide::UpLeft, SHEET_DEFAULT, &screens, None).unwrap();
+        assert!(f.hopped);
+        assert_eq!(f.side, PanelSide::UpRight);
+        // 100 ms later Hyper is at x = 480: the right has 404 pt, the left fits, no hop back.
+        let c2 = cell_at(480.0, 700.0);
+        let carried = moved(f.frame, 42.0, 0.0);
+        let g = follow(c2, carried, f.side, SHEET_DEFAULT, &screens, Some(100.0)).unwrap();
+        assert!(!g.hopped);
+        assert_eq!(g.side, PanelSide::UpRight);
+        assert_eq!(g.frame.width, 404.0);
+        assert!(area.holds(&g.frame, MARGIN));
+        // At 400 ms it may: back to the left, at the remembered width.
+        let h = follow(c2, g.frame, g.side, SHEET_DEFAULT, &screens, Some(400.0)).unwrap();
+        assert!(h.hopped);
+        assert_eq!(h.side, PanelSide::UpLeft);
+        assert_eq!(h.frame.width, 420.0);
+    }
+
+    /// AC-5 (R-39): where neither side fits, the panel keeps its side and shrinks to the room,
+    /// the minimum giving way; the remembered size is not changed, so it grows back to it when
+    /// the room returns.
+    #[test]
+    fn panel_shrinks_when_neither_side_fits_and_grows_back() {
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1512.0,
+            height: 760.0,
+        };
+        let screens = [area];
+        let place = drop_on(area, pt(60.0, 300.0));
+        let start = sheet(place, area, SHEET_DEFAULT);
+        assert_eq!(start.side, PanelSide::DownRight);
+        let cell = place.cell();
+        // Down 148 pt, where neither side has 520 pt, then up 200 pt, where below has it again.
+        let path: Vec<Rect> = (1..=37)
+            .map(|n| moved(cell, 0.0, 4.0 * n as f64))
+            .chain((1..=50).map(|n| moved(cell, 0.0, 148.0 - 4.0 * n as f64)))
+            .collect();
+        let samples = drag(start, cell, &path, &screens, SHEET_DEFAULT);
+        assert!(
+            samples
+                .iter()
+                .all(|(_, f)| f.side == PanelSide::DownRight && !f.hopped)
+        );
+        let smallest = samples
+            .iter()
+            .map(|(_, f)| f.frame.height)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            smallest < SHEET_MIN.height,
+            "the minimum gave way: {smallest}"
+        );
+        let (_, last) = samples.last().unwrap();
+        assert_eq!(
+            last.frame.size(),
+            SHEET_DEFAULT,
+            "grown back to the remembered size"
+        );
+    }
+
+    /// AC-5: across two screens the panel belongs to the screen under the middle of Hyper's
+    /// cell and stays fully inside its usable area (asserted on every sample by `drag`).
+    #[test]
+    fn panel_stays_on_the_screen_under_hyper() {
+        let place = drop_on(LAPTOP, pt(LAPTOP.right() - 300.0, LAPTOP.bottom() - 80.0));
+        let start = sheet(place, LAPTOP, SHEET_DEFAULT);
+        let cell = place.cell();
+        let path: Vec<Rect> = (1..=200)
+            .map(|n| moved(cell, 4.0 * n as f64, -(n as f64)))
+            .collect();
+        let samples = drag(start, cell, &path, &AREAS, SHEET_DEFAULT);
+        let (c, f) = samples.last().unwrap();
+        assert!(DESK.contains(c.centre()));
+        assert!(DESK.holds(&f.frame, MARGIN));
+    }
+
+    /// AC-5: no screen, no frame.
+    #[test]
+    fn panel_with_no_screen_gives_nothing() {
+        let s = sheet(Place::bottom_centre(LAPTOP), LAPTOP, SHEET_DEFAULT);
+        assert_eq!(
+            follow(cell_at(0.0, 0.0), s.frame, s.side, SHEET_DEFAULT, &[], None),
+            None
+        );
     }
 }
