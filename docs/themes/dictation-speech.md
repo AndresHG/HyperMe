@@ -216,14 +216,18 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - Which speech provider and cleanup model (theme A, thread 2;
   [research](../research/2026-12-17-speech-and-cleanup-providers.md),
   [results](../results/2026-12-17-speech-and-cleanup-providers.md), 17 December 2026; second
-  round the same evening: three full tables, 148 clips (his voice 90, 49 Spanish), paired
-  intervals, two judges).
+  round the same evening: three full tables, paired intervals, two judges; updated 18 December
+  with 157 clips, Groq's 120b and Qwen on his 47 real dictations, and his corrections taken from
+  Wispr Flow kept out of speech numbers).
   - Speech: decided (see Decisions): AssemblyAI selectable, Speechmatics the default.
-  - Cleanup: keep `gpt-oss-20b` on Groq (Flash-Lite judged better on his real dictations but misses
-    deadlines and is slow; only Groq models keep the total under 800 ms). Groq 120b and Qwen on his
-    38 real dictations wait for the quota reset. Groq plan: stay free while 20b only cleans (busiest
-    day 86 against about 90). The catalogue's Groq price is out of date
+  - Cleanup (18 December, for the owner to decide): move to `qwen3.8-27b` on Groq. On his real
+    dictations it beats today's `gpt-oss-20b` on the blind judge (+0.3 to +0.8, 42 dictations),
+    with no deadline misses and a cleanup p90 of 627 ms. It is a Groq preview model, so 20b stays
+    as the way back. Groq plan: stay free while one Groq model only cleans (busiest day 86 against
+    about 100 per model). The catalogue's Groq price is out of date
     ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
+  - Ground truth taken from Wispr Flow (transcript plus a heavy cleanup) stays out of speech
+    word-error and names scores.
 - The dictionary as words the speech service is given in advance: Speechmatics' real-time
   `melia-1` refuses `additional_vocab` ("Realtime rejects additional_vocab", its custom
   dictionary page, read 17 December 2026; refused the same way on 25 November). Only its
