@@ -561,6 +561,7 @@ pub async fn run(opts: Options<'_>) -> Result<(String, String)> {
                     &json!({
                         "id": o.id, "run": run, "setup": setup.label, "option": setup.option,
                         "verdict": verdict_name(o.verdict), "call": o.call,
+                        "now": format!("{} {}, {}", opts.now.weekday(), opts.now, opts.time_zone),
                     })
                     .to_string(),
                 );
@@ -736,7 +737,7 @@ Stages 2+3 p50 / p90 | Over deadline | USD per 1,000 |\n| --- | --- | --- | --- 
 tool, whatever its fields. Right fields: of the right routes on cases that name a task count or \
 a day, those with both right (the blind judge in the research note scores the rest of the \
 fields). Pasted as dictation: a command the app would show as \
-\"didn't understand\", or dictation read as one. USD per 1,000: stage 2 and stage 3 tokens at \
+\"didn't understand\"; dictation read as a command counts as a wrong tool. USD per 1,000: stage 2 and stage 3 tokens at \
 list price, over answered cases; an upper bound, since cached input is priced in full.\n",
     );
 

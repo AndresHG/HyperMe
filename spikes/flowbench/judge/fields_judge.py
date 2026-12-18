@@ -15,7 +15,7 @@ The cases are synthetic, written for the bench (commands.json, routing.json), ne
 words. Usage (key from the environment; prints numbers only):
 
     python fields_judge.py --calls ../target/split.jsonl --cases ../commands.json \
-        --cases ../routing.json --now "2026-12-18 19:00, Friday, Europe/Madrid" \
+        --cases ../routing.json \
         --out ../target/split-judge.json
 
 Needs the ``anthropic`` package.
@@ -104,7 +104,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--calls", required=True, type=Path)
     ap.add_argument("--cases", action="append", required=True, type=Path)
-    ap.add_argument("--now", required=True, help="when the words were said, as the bench ran")
+    ap.add_argument("--now", help="when the words were said; default: the bench's own, per line")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--run", type=int, default=1)
     ap.add_argument("--effort", default="low")
@@ -134,7 +134,8 @@ def main() -> int:
         distinct = sorted({canonical(r["call"]) for r in by_case[case_id]})
         c = cases[case_id]
         return case_id, judge_case(
-            client, c["text"], c.get("selection"), args.now, distinct, args.seed, case_id,
+            client, c["text"], c.get("selection"), args.now or by_case[case_id][0].get("now"),
+            distinct, args.seed, case_id,
             args.effort,
         )
 
