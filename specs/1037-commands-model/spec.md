@@ -79,11 +79,11 @@ asked to measure three splits before choosing:
 - `KeywordTable::offered(registry)` lists the rows the classifier chooses among:
   - The registry is built per command, without `commands.off` (`voice_commands.rs:1355`).
   - When no tracker is ready, a ticket row needs a ticket word to have been said. When a
-    tracker is ready, `create_ticket` is always offered (`ticket.rs:584-595`).
+    tracker is ready, `create_ticket` is always offered (`crates/hyperme-core/src/commands/ticket.rs`, through `KeywordTable::offered`).
   - `opens` only affects stage 1.
 - `[models.commands]` overrides the default model for commands (spec 560, R-21).
   `Config::task` resolves it from config alone (`models.rs:23-58`). Key presence comes from the
-  keychain. `any::command_models` builds the models once per provider change (`any.rs:227`).
+  keychain. `any::command_models` builds the models once per provider change (`any.rs`, `command_models`).
 - Settings shows the Commands model as "Voice commands" on the AI models page (role `commands`).
   Settings → Advanced (`Advanced.svelte`) shows with "Show advanced" in General.
 - `StageModel::warm` exists (`commands.rs:110-114`) but nothing calls it. The classifier rides on
@@ -101,9 +101,10 @@ asked to measure three splits before choosing:
   `just_dictation`, with stage 3's prompt (spec 27, R-9). HyperMe shall send no classifier
   request. A score applies only at the reasoning level it was measured at. A model at any other
   level counts as unscored (R-1a).
-  - The score read is that of the model that answers stage 3, not the configured one. When
-    `command_models` puts the cleanup fallback in place of a Commands model it could not build
-    (`fields_by_fallback`, issue 868), the command is unscored and runs today's split.
+  - The score read is that of the model that answers stage 3, not the configured one. A
+    stand-in is always unscored, even when it is itself a scored model. A stand-in is the
+    cleanup fallback that `command_models` puts in place of a Commands model it could not build
+    (`fields_by_fallback`, issue 868). Its commands run today's split.
   - A joined call does not use `call`'s retry on `fallback` (`stages.rs:298-305`). R-5's path
     replaces it.
 - R-1b. When a mail thread is open in Chat, and the joined call offers `draft_reply`, its prompt
@@ -120,7 +121,9 @@ asked to measure three splits before choosing:
 - R-3. When R-1 applies, HyperMe shall send the command's words, and the selection when there is
   one, to the Commands model's provider only. The cleanup model shall receive no classifier
   request. If R-5 applies, the words then also go where they go today: to the cleanup model
-  and, when one is set, to the cleanup fallback. *Amends spec 27 C-8
+  and, when one is set, to the cleanup fallback. With no fallback set, the selection then goes
+  to the cleanup model for stage 3. This stays inside the privacy boundary: voice edits already
+  send a selection to cleanup (spec 151). *Amends spec 27 C-8
   and spec 560 R-24 for measured models only.*
 - R-4. The answer of a joined call shall be read as stage 3's answer is today:
   - checked against the tool's schema, and asked again once when invalid (R-10, R-23);
@@ -151,7 +154,9 @@ asked to measure three splits before choosing:
   cleanup model when no fallback is set keeps commands working for a person whom Automatic
   moved off cleanup's provider (R-12), when the new provider fails (spec 27, R-21; spec 560,
   R-23 and R-24a).*
-- R-6. In a mail thread, when the joined call's only tools besides `just_dictation` would be
+- R-6. *(On a stage 1 miss the offered rows are always several, so the skip below fires on a
+  stage 1 hit, as today.)* In a mail thread, when the joined call's only tools besides
+  `just_dictation` would be
   `draft_reply`, HyperMe shall skip the model as today (spec 381, R-23b). When other rows are
   offered too, the joined call is sent, and `draft_reply` is one of its tools. *This amends
   spec 381 R-23b for stage 1 misses. The owner agreed (Q-4).*
@@ -176,6 +181,10 @@ asked to measure three splits before choosing:
   Automatic shall remove that section. *This amends spec 560 R-51, which removed the section
   when it equalled the default. Under this spec, a missing section means Automatic, so a pick
   of the default model must stay a pick (R-15).*
+  - The same holds for a level change: `set_task_reasoning` shall not remove the section when
+    the level lands on the default.
+  - While the setting is Automatic, the level control is not shown (R-10a).
+  - "Reset to recommended" (`reset_to_recommended`) sets the row to Automatic.
 - R-12. While the setting is Automatic, HyperMe shall use the model this rule chooses:
   1. Candidates are catalogue models that have a score for the joined split and belong to a
      provider with a key.
@@ -194,7 +203,12 @@ asked to measure three splits before choosing:
   - the Settings view and Settings' Test;
   - the Privacy section's destinations (`Config::destinations`, `config/mod.rs`);
   - the failure alert (`pill.rs`);
-  - the other-key notes (`cost.rs`, `other_key_notes`).
+  - the other-key notes (`cost.rs`, `other_key_notes`);
+  - Settings' key entry and provider lookups (`settings.rs`, `provider_for`), the Test
+    (`any::check_commands`), the cost hint (`hints.rs`) and the rig (`rig.rs`).
+
+  `Config::destinations` takes no keys today, so R-12a changes its signature. That is for the
+  build slice's architect pass.
 
   No code shall read `config.task(Task::Commands)` for the Commands provider directly.
 - R-13. A model's command scores shall be a nested table under its catalogue entry

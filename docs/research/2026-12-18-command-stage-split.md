@@ -226,7 +226,8 @@ The owner wants this study later (18 December 2026): first a bigger case set and
 Haiku and Luna (the next section). The plan below stays as it was written; its costs were
 worked out on 113 cases and grow with the bigger set.
 
-The owner did not decide Q-1. He asked for a wider study first:
+At this point the owner had not decided Q-1 (he did later; see the last section). He asked for
+a wider study first:
 1. joined against separate, which the tables above answer for Haiku and Luna (part 1);
 2. which models do best at deciding and at filling the fields under each approach, beyond Haiku
    and Luna: market options, OpenRouter, and cheap, fast open models (Qwen, Llama, Mistral and
@@ -335,8 +336,9 @@ the field scores need a judge.
   creates the OpenRouter account and key himself and adds credit (about USD 10 covers its part).
   The bench reads the key from the keychain, the same way as the others. OpenRouter charges a fee
   when credit is bought (not verified here: see its pricing page).
-- **HyperMe has no OpenRouter provider today** (spec 560: Anthropic, OpenAI, Groq). If an
-  OpenRouter-only model wins, using it in the app is a separate change. For each winner the note
+- **HyperMe's catalogue already lists OpenRouter** (`default-providers.toml`,
+  `[providers.openrouter]`, for cleanup and tasks). If an OpenRouter-only model wins, it still
+  needs scores and a check of its tool calls before Automatic can pick it. For each winner the note
   also names a direct host where one exists (Mistral, Groq, Cerebras).
 
 ### For the owner to decide
