@@ -131,12 +131,18 @@ test('home-today-and-hints', async ({ page }) => {
 const opened = (row) => row.locator('.actions').evaluate((a) => a.clientHeight > 0);
 // Hover a row and wait until it is open. The pointer leaves the rows first and every row folds:
 // a row the pointer leaves folds and lifts the rows below it (#1048, the owner's accepted trade),
-// so a pointer sent straight from an open row above lands on the row under the target.
+// so a pointer sent straight from an open row above lands on the row under the target. Under heavy
+// local load WebKit left a hovered row closed for 5 s (3 runs in 3150; 0 in 4200 since, cause not
+// found), so the pointer leaves and comes back, as a person's would. This cannot hide a hover bug:
+// the page's hover is CSS alone, a broken rule fails every try, and home-today-rows, sheet and
+// home-today-reply each hover once with no retry.
 const hoverOpen = async (page, row) => {
-  await page.mouse.move(1, 1);
-  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('[data-piece="task-row"] .actions')].every((a) => a.clientHeight === 0))).toBe(true);
-  await row.hover();
-  await expect.poll(() => opened(row)).toBe(true);
+  await expect(async () => {
+    await page.mouse.move(1, 1);
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('[data-piece="task-row"] .actions')].every((a) => a.clientHeight === 0)), { timeout: 2000 }).toBe(true);
+    await row.hover();
+    await expect.poll(() => opened(row), { timeout: 2000 }).toBe(true);
+  }).toPass({ timeout: 15000 });
 };
 
 test('home-today-rows', async ({ page }) => {
