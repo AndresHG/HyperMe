@@ -119,7 +119,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 
 ## Current phase
 
-**0.3.1 released on 13 December 2026** (the leftovers of 0.2 and 0.3), after 0.3.0 on 9 December (email and calendar), 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
+**0.3.2 released on 17 December 2026** (three fixes to mail drafts from the 0.3.1 sitting), after 0.3.1 on 13 December (the leftovers of 0.2 and 0.3), 0.3.0 on 9 December (email and calendar), 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
 
 Work now goes into the test system (`docs/plans/2026-12-10-test-system.md`), under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
 
