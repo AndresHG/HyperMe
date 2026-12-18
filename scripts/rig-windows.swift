@@ -14,6 +14,21 @@
 //       One line for scripts/rig-live-lib.sh's look_verdict (spec 671 AC-31): `diff N TOTAL`, the
 //       pixels whose red, green, blue or alpha differ by more than 24 of 255, of all; `size WxH
 //       WxH` when the two differ in size; `no-capture` or `no-approved` when one cannot be read.
+//   rig-windows frames PID SECONDS OUT.tsv
+//       Spec 1049, slice 1: the frame sampler of live::panel_follows_drag (AC-6). For SECONDS, at
+//       60 a second (the runner display's rate), Hyper's window (the app's square window of 64 to
+//       128 points above normal ones, the rule of scripts/rig-live-lib.sh's bubble_centre) and the
+//       quick panel's (the app's window named "Quick panel") as the window server has them.
+//       Both come from one call each time, never one from AppKit and one from the window server:
+//       slice 0 found AppKit's frame of Hyper up to 12 pt behind the window server's during a
+//       drag (docs/results/2026-12-18-quick-panel-slice-0.md), so only like with like compares.
+//       OUT gets `# usable X Y W H` (the main screen's usable area, top-left points), then one
+//       line a sample, tab-separated: milliseconds since the start, Hyper's x y w h, the panel's
+//       x y w h, `-` for a window not on screen. Last, its own cost, which the record states:
+//       `# cost samples=N seconds=S cpu_ms=C per_second_ms=P` (processor time of this process
+//       per second sampled), also printed. scripts/rig-live-lib.sh's drag_verdict reads OUT.
+//       Compile it (`swiftc -O`) for this: run as a script, its first samples wait on the compiler.
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -95,13 +110,116 @@ func colours(_ path: String, skipTop: Int) {
     print(seen.count)
 }
 
+/// The bounds of these windows, top-left points, in one call to the window server.
+func bounds(_ ids: [CGWindowID]) -> [CGWindowID: CGRect] {
+    // The array holds the window ids themselves as its values, not CFNumbers (the slice 0 spike).
+    var raw = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard let array = CFArrayCreate(nil, &raw, raw.count, nil),
+          let info = CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]] else { return [:] }
+    var out: [CGWindowID: CGRect] = [:]
+    for w in info {
+        guard (w[kCGWindowIsOnscreen as String] as? Bool) == true,
+              let n = w[kCGWindowNumber as String] as? Int,
+              let b = w[kCGWindowBounds as String] as? [String: Any],
+              let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+        out[CGWindowID(n)] = r
+    }
+    return out
+}
+
+/// Hyper's and the panel's window numbers, from the full list; nil for one not on screen.
+func find(_ pid: Int) -> (hyper: CGWindowID?, panel: CGWindowID?) {
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    var hyper: CGWindowID?, panel: CGWindowID?
+    for w in all where (w[kCGWindowOwnerPID as String] as? Int) == pid {
+        guard let n = w[kCGWindowNumber as String] as? Int,
+              let b = w[kCGWindowBounds as String] as? [String: Any],
+              let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+        let layer = w[kCGWindowLayer as String] as? Int ?? 0
+        if (w[kCGWindowName as String] as? String) == "Quick panel" {
+            panel = CGWindowID(n)
+        } else if layer > 0, r.width == r.height, r.width >= 64, r.width <= 128 {
+            hyper = CGWindowID(n)
+        }
+    }
+    return (hyper, panel)
+}
+
+func cpuMs() -> Double {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    func ms(_ t: timeval) -> Double { Double(t.tv_sec) * 1000 + Double(t.tv_usec) / 1000 }
+    return ms(usage.ru_utime) + ms(usage.ru_stime)
+}
+
+func frames(pid: Int, seconds: Double, out: String) {
+    FileManager.default.createFile(atPath: out, contents: nil)
+    guard let file = FileHandle(forWritingAtPath: out) else {
+        FileHandle.standardError.write("cannot write \(out)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    func put(_ line: String) { file.write((line + "\n").data(using: .utf8)!) }
+    if let screen = NSScreen.screens.first {
+        let top = screen.frame.maxY
+        let v = screen.visibleFrame
+        put("# usable \(Int(v.minX)) \(Int(top - v.maxY)) \(Int(v.width)) \(Int(v.height))")
+    }
+    func cells(_ r: CGRect?) -> String {
+        guard let r else { return "-\t-\t-\t-" }
+        return String(format: "%.1f\t%.1f\t%.1f\t%.1f", r.minX, r.minY, r.width, r.height)
+    }
+    let period: UInt64 = 1_000_000_000 / 60
+    let start = DispatchTime.now().uptimeNanoseconds
+    let cpuStart = cpuMs()
+    var ids = find(pid)
+    // The full list is slow (tens of ms on the runner): a missing window is looked for at most
+    // every 100 ms, so it does not stall the samples while the panel is not open.
+    let lookEvery: UInt64 = 100_000_000
+    var looked = start
+    var samples = 0
+    var next = start
+    while next - start < UInt64(seconds * 1e9) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now < next { usleep(UInt32((next - now) / 1000)) }
+        if ids.hyper == nil || ids.panel == nil,
+           DispatchTime.now().uptimeNanoseconds - looked >= lookEvery {
+            ids = find(pid)
+            looked = DispatchTime.now().uptimeNanoseconds
+        }
+        let known = [ids.hyper, ids.panel].compactMap { $0 }
+        let b = bounds(known)
+        let hyper = ids.hyper.flatMap { b[$0] }
+        let panel = ids.panel.flatMap { b[$0] }
+        // A window gone (closed, or made again) is looked for afresh next time.
+        if hyper == nil { ids.hyper = nil }
+        if panel == nil { ids.panel = nil }
+        let t = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+        put(String(format: "%.1f", t) + "\t" + cells(hyper) + "\t" + cells(panel))
+        samples += 1
+        // A late sample skips the ticks it missed rather than taking them back to back: a burst
+        // records the same frame several times and hides the gap.
+        next = max(next + period, DispatchTime.now().uptimeNanoseconds)
+    }
+    let wall = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+    let cpu = cpuMs() - cpuStart
+    let cost = String(format: "# cost samples=%d seconds=%.1f cpu_ms=%.0f per_second_ms=%.1f", samples, wall, cpu, cpu / wall)
+    put(cost)
+    print(cost)
+}
+
 let arguments = CommandLine.arguments
 switch arguments.count > 1 ? arguments[1] : "" {
 case "list": list()
+case "frames" where arguments.count == 5:
+    guard let pid = Int(arguments[2]), let seconds = Double(arguments[3]), seconds > 0 else {
+        FileHandle.standardError.write("frames needs a pid and a number of seconds\n".data(using: .utf8)!)
+        exit(2)
+    }
+    frames(pid: pid, seconds: seconds, out: arguments[4])
 case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

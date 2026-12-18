@@ -40,6 +40,11 @@ on:
       - "scripts/release-symbols.sh"
       - "scripts/rig-ledger.sh"
       - "rig/probe/guard.sh"
+      # Spec 1049, slice 1: the accessibility reader, which test-rig-guards.sh holds to the hosted
+      # runner, and the awaiting list test-rig-e2e.sh reads.
+      - "rig/probe/Reader.swift"
+      - "rig/probe/test-reader.sh"
+      - "rig/awaiting-checks.txt"
       - ".github/workflows/rig-build.yml"
   push:
     branches: [master]

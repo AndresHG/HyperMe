@@ -1,0 +1,182 @@
+// Spec 1049, slice 1 (section 9, "Reading the native panel"): the accessibility reader. The end
+// to end driver reads web pages through WebDriver, which cannot see a native window; this reads a
+// window of another app by its accessibility tree, as a screen reader does, and prints one JSON
+// line per element: what it says and the state of each row.
+//
+//   reader trust                       {"ax_trusted": …}: whether this process may read others
+//   reader tree PID [--window TITLE]   every element of that app's windows (or of the one whose
+//                                      title is TITLE), depth first, one JSON line each:
+//                                      depth, role, subrole, id (AXIdentifier), title, label
+//                                      (AXDescription), value, selected, enabled, focused, frame
+//                                      (global, top-left points); a field the element does not
+//                                      have is left out. Exits 1, with one {"error": …} line,
+//                                      when it may not read or finds no such window.
+//   reader fixture LOG                 opens the reader's own fixture window, whose tree is known,
+//                                      and writes `ready pid=<pid>` to LOG (rig/probe/test-reader.sh)
+//
+//   swiftc -O rig/probe/Reader.swift -o reader
+//
+// `tree` only reads, but `fixture` opens a window, so the whole tool runs only on a GitHub-hosted
+// macOS runner (the checks of rig/probe/guard.sh), as the probe does. What the lines mean for the
+// panel (which tab is shown, the rows in order) is decided by scripts/rig-e2e-lib.sh
+// (`panel_tabs_verdict`), tested offline on recorded lines.
+
+import AppKit
+import ApplicationServices
+
+let env = ProcessInfo.processInfo.environment
+// Two independent checks (rig/probe/guard.sh): the variables, and the machine. NSUserName reads
+// the login user from the system, so exporting variables on a person's Mac does not pass.
+guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+      NSUserName() == "runner", env["ImageOS"]?.hasPrefix("macos") == true else {
+    FileHandle.standardError.write("REFUSED: the accessibility reader runs only on a GitHub-hosted macOS runner\n".data(using: .utf8)!)
+    exit(2)
+}
+
+func usage() -> Never {
+    FileHandle.standardError.write("usage: reader trust | tree PID [--window TITLE] | fixture LOG\n".data(using: .utf8)!)
+    exit(64)
+}
+
+func line(_ fields: [String: Any]) {
+    let data = try! JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+    FileHandle.standardOutput.write(data + "\n".data(using: .utf8)!)
+}
+
+func fail(_ why: String, _ more: [String: Any] = [:]) -> Never {
+    line(more.merging(["error": why]) { a, _ in a })
+    exit(1)
+}
+
+func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value
+}
+
+func string(_ element: AXUIElement, _ name: String) -> String? {
+    attribute(element, name) as? String
+}
+
+/// A value as JSON takes it: text, a number or a flag; other kinds (an element, a range) are left out.
+func plain(_ value: CFTypeRef?) -> Any? {
+    switch value {
+    case let s as String: return s
+    case let n as NSNumber: return n
+    default: return nil
+    }
+}
+
+func frame(_ element: AXUIElement) -> [Double]? {
+    guard let p = attribute(element, kAXPositionAttribute), let s = attribute(element, kAXSizeAttribute),
+          CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+    var origin = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &origin)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    return [origin.x, origin.y, size.width, size.height].map { (Double($0) * 10).rounded() / 10 }
+}
+
+// A panel holds tens of elements; the limits only stop a runaway tree.
+let maxDepth = 40
+let maxElements = 5000
+var printed = 0
+
+func walk(_ element: AXUIElement, _ depth: Int) {
+    guard depth <= maxDepth, printed < maxElements else { return }
+    var fields: [String: Any] = ["depth": depth]
+    fields["role"] = string(element, kAXRoleAttribute)
+    fields["subrole"] = string(element, kAXSubroleAttribute)
+    fields["id"] = string(element, kAXIdentifierAttribute)
+    fields["title"] = string(element, kAXTitleAttribute)
+    fields["label"] = string(element, kAXDescriptionAttribute)
+    fields["value"] = plain(attribute(element, kAXValueAttribute))
+    fields["selected"] = plain(attribute(element, kAXSelectedAttribute))
+    fields["enabled"] = plain(attribute(element, kAXEnabledAttribute))
+    fields["focused"] = plain(attribute(element, kAXFocusedAttribute))
+    fields["frame"] = frame(element)
+    line(fields)
+    printed += 1
+    for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+        walk(child, depth + 1)
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+
+switch args.first {
+case "trust":
+    guard args.count == 1 else { usage() }
+    line(["command": "trust", "ax_trusted": AXIsProcessTrusted()])
+
+case "tree":
+    guard args.count == 2 || (args.count == 4 && args[2] == "--window"), let pid = pid_t(args[1]) else { usage() }
+    let title = args.count == 4 ? args[3] : nil
+    guard AXIsProcessTrusted() else { fail("this process may not use accessibility", ["ax_trusted": false]) }
+    let windows = (attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    let chosen = windows.filter { title == nil || string($0, kAXTitleAttribute) == title }
+    guard !chosen.isEmpty else {
+        fail(title.map { "no window titled \($0)" } ?? "the app has no window",
+             ["pid": Int(pid), "windows": windows.map { string($0, kAXTitleAttribute) ?? "" }])
+    }
+    for window in chosen { walk(window, 0) }
+
+case "fixture":
+    // The fixture's tree, which rig/probe/test-reader.sh expects: a window titled "Reader
+    // fixture" holding three tab buttons (To do on), two rows (the first selected) and a field.
+    guard args.count == 2 else { usage() }
+    let logPath = args[1]
+    FileManager.default.createFile(atPath: logPath, contents: nil)
+
+    final class Row: NSView {
+        var picked = false
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .row }
+        override func isAccessibilitySelected() -> Bool { picked }
+    }
+
+    final class Delegate: NSObject, NSApplicationDelegate {
+        var window: NSWindow!
+        let log: String
+        init(log: String) { self.log = log }
+
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            window = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 240),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+            window.title = "Reader fixture"
+            let content = NSView(frame: window.contentLayoutRect)
+            window.contentView = content
+            for (i, (id, name)) in [("tab:todo", "To do"), ("tab:chat", "Chat"), ("tab:dictations", "Dictations")].enumerated() {
+                let tab = NSButton(frame: NSRect(x: 20 + i * 110, y: 190, width: 100, height: 28))
+                tab.setButtonType(.radio)
+                tab.title = name
+                tab.state = i == 0 ? .on : .off
+                tab.setAccessibilityIdentifier(id)
+                content.addSubview(tab)
+            }
+            for (i, (id, label)) in [("row:task:1", "Call the bank"), ("row:task:2", "Water the plants")].enumerated() {
+                let row = Row(frame: NSRect(x: 20, y: 140 - i * 36, width: 320, height: 28))
+                row.picked = i == 0
+                row.setAccessibilityIdentifier(id)
+                row.setAccessibilityLabel(label)
+                content.addSubview(row)
+            }
+            let field = NSTextField(frame: NSRect(x: 20, y: 30, width: 320, height: 24))
+            field.stringValue = "rig"
+            field.setAccessibilityIdentifier("ask")
+            content.addSubview(field)
+            window.orderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                try? "ready pid=\(getpid())\n".write(toFile: log, atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    let app = NSApplication.shared
+    let delegate = Delegate(log: logPath)
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+
+default:
+    usage()
+}

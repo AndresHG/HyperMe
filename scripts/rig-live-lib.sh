@@ -42,8 +42,13 @@ live_names() {
 # R-10: <quarantined>, the names `scripts/ci-quarantine.sh live` prints (space or line separated):
 # such a check's `not ok` or not measured is said, marked "(quarantined)", and is not red. A
 # quarantined check that did not report exactly once is still red: it must run and be reported.
+# Spec 1049, slice 1: <awaiting>, the live checks of rig/awaiting-checks.txt (awaiting_names, in
+# scripts/rig-e2e-lib.sh), added red before the slice that makes them pass. Such a check's own
+# `not ok`, once, is said, marked "(awaiting spec N slice M)", and is not red; its `ok`, a skip,
+# or a `not ok` only a verdict wrote for it (not reported once), is red. So is a list that cannot
+# be read, and a name on it that is not a check of <checks list>.
 live_verdict() { # <checks list> [quarantined]
-  local names quarantined
+  local names quarantined awaiting
   quarantined=" $(echo "${2:-}" | tr '\n' ' ') "
   names=$(live_names "$1" 2> /dev/null)
   if [ -z "$names" ]; then
@@ -51,6 +56,24 @@ live_verdict() { # <checks list> [quarantined]
     return 1
   fi
   local t n red=0 line name
+  if ! awaiting=$(awaiting_names live); then
+    echo "$awaiting"
+    red=1
+    awaiting=""
+  fi
+  for t in $awaiting; do
+    if ! printf '%s\n' "$names" | grep -qx "$t"; then
+      echo "$t is on the awaiting list, but is not a check of $1"
+      red=1
+    elif grep -qx "ok $t" "$tap"; then
+      echo "ok $t passes now: take it off rig/awaiting-checks.txt in this pull request"
+      red=1
+    elif ! awaited "$tap" "$t"; then
+      echo "$t awaits a slice, but did not report not ok exactly once"
+      red=1
+    fi
+  done
+  awaiting=" $(echo "$awaiting" | tr '\n' ' ') "
   for t in $names; do
     # A check not measured (`ok <name> # SKIP …`, AC-8b-1) is reported, never green.
     n=$(grep -cE "^(not )?ok $t( # SKIP .*)?\$" "$tap")
@@ -63,6 +86,11 @@ live_verdict() { # <checks list> [quarantined]
     name=${line#not ok }
     name=${name#ok }
     name=${name%% *}
+    if [ "$line" = "not ok $name" ] && [[ "$awaiting" == *" $name "* ]]; then
+      # Red above when it was a verdict's line, not the check's own.
+      echo "$line (awaiting spec $(awaiting_slice live "$name" | sed 's|/| slice |'))"
+      continue
+    fi
     case "$quarantined" in
       *" $name "*) echo "$line (quarantined)" ;;
       *)
@@ -122,6 +150,91 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
   if [ "$minimised" != restored ]; then echo "with Home minimised: ${minimised:-not run}"; bad=1; fi
   if [ "$closed" != home ]; then echo "with Home closed: ${closed:-not run}"; bad=1; fi
   return "$bad"
+}
+
+# Spec 1049 AC-6 (R-19, R-7): the panel follows a drag of Hyper. <samples> is the frame sampler's
+# file (`rig-windows frames`, scripts/rig-windows.swift): `# usable X Y W H`, then one line a
+# display frame, `<ms> <Hyper x y w h> <panel x y w h>` (`-` for a window not on screen), both
+# from the window server in the same call, top-left points. In every frame the panel is on screen
+# and fully inside the usable area, and the offset from Hyper's origin to the panel's corner
+# nearest Hyper's middle stays within DRAG_HOLD_PT of the settled one. A change past that opens a
+# hop: for DRAG_HOP_MS any offset is allowed, then the panel must be on Hyper's other side on
+# some axis (else it moved without a hop), its new offset settles, and another hop may not start
+# within DRAG_HOP_BACK_MS (R-7). AC-6's drag goes through a hop, so a drag with none is red.
+# Not here yet, for slice 6 to add before the check leaves rig/awaiting-checks.txt: R-19's other
+# exception (while the panel shrinks, the offset is the one geometry gives for that frame; today a
+# shrink that moves the nearest corner reads as a jump), and AC-6's one `placed` per hop with the
+# new side, and Hyper's set_sheet_open side following it.
+# Status 0 green; 1 red; 3 not measured (no usable area, no sample, Hyper on screen in no frame,
+# or moved in fewer than DRAG_MIN_MOVED frames: the drag did not happen), never green. Says the
+# frames, hops and largest offset change, and the sampler's own cost line when there is one.
+DRAG_HOLD_PT=1
+DRAG_HOP_MS=250
+DRAG_HOP_BACK_MS=400
+DRAG_MIN_MOVED=30
+drag_verdict() { # <samples>
+  [ -r "$1" ] || { echo "not measured: no samples at '$1'"; return 3; }
+  grep '^# cost ' "$1" | sed 's/^# //'
+  awk -F'\t' -v hold="$DRAG_HOLD_PT" -v hopms="$DRAG_HOP_MS" -v backms="$DRAG_HOP_BACK_MS" -v minmoved="$DRAG_MIN_MOVED" '
+    function abs(v) { return v < 0 ? -v : v }
+    function sgn(v) { return v > 0.5 ? 1 : (v < -0.5 ? -1 : 0) }
+    /^# usable / { split($0, u, " "); ux = u[3]; uy = u[4]; uw = u[5]; uh = u[6]; usable = 1; next }
+    /^#/ { next }
+    NF < 9 { next }
+    {
+      n++
+      t = $1; hx = $2; hy = $3; hw = $4; hh = $5; px = $6; py = $7; pw = $8; ph = $9
+      if (hx == "-") { nohyper++; next }
+      seenhyper++
+      if (havelast && (abs(hx - lx) > 0.5 || abs(hy - ly) > 0.5)) moved++
+      lx = hx; ly = hy; havelast = 1
+      if (px == "-") { if (!nopanel++) firstgone = t; next }
+      seenpanel++
+      if (px < ux - 0.5 || py < uy - 0.5 || px + pw > ux + uw + 0.5 || py + ph > uy + uh + 0.5) {
+        if (!outside++) firstout = t
+      }
+      cx = hx + hw / 2; cy = hy + hh / 2
+      best = -1
+      for (i = 0; i < 4; i++) {
+        kx = px + (i % 2) * pw; ky = py + int(i / 2) * ph
+        d = (kx - cx) ^ 2 + (ky - cy) ^ 2
+        if (best < 0 || d < best) { best = d; ox = kx - hx; oy = ky - hy }
+      }
+      sx = sgn(px + pw / 2 - cx); sy = sgn(py + ph / 2 - cy)
+      if (!settled) { sox = ox; soy = oy; ssx = sx; ssy = sy; settled = 1; next }
+      if (inhop) {
+        if (t - hopstart < hopms) next
+        inhop = 0
+        if (sx == hsx && sy == hsy) {
+          if (!jumps++) firstjump = hopstart
+        } else {
+          hops++
+          if (lasthop != "" && hopstart - lasthop < backms) { if (!back++) firstback = hopstart }
+          lasthop = hopstart
+        }
+        sox = ox; soy = oy; ssx = sx; ssy = sy
+        next
+      }
+      dev = abs(ox - sox) > abs(oy - soy) ? abs(ox - sox) : abs(oy - soy)
+      if (dev > hold) { inhop = 1; hopstart = t; hsx = ssx; hsy = ssy; if (dev > worst) worst = dev; next }
+      if (dev > held) held = dev
+    }
+    END {
+      if (!usable) { print "not measured: the samples name no usable area"; exit 3 }
+      if (n == 0) { print "not measured: no sample was taken"; exit 3 }
+      if (seenhyper == 0) { print "not measured: Hyper was on screen in none of " n " frames"; exit 3 }
+      if (seenpanel == 0) { print "the panel was on screen in none of " n " frames"; exit 1 }
+      if (moved < minmoved) { print "not measured: Hyper moved in " moved + 0 " of " n " frames, under " minmoved ": the drag did not happen"; exit 3 }
+      bad = 0
+      if (nopanel) { print "the panel was off screen in " nopanel " of " n " frames, first at " firstgone " ms"; bad = 1 }
+      if (outside) { print "the panel was outside the usable area in " outside " frames, first at " firstout " ms"; bad = 1 }
+      if (jumps) { print "the offset moved past " hold " pt without a hop " jumps " times, first at " firstjump " ms"; bad = 1 }
+      if (back) { print "a hop came within " backms " ms of the one before, first at " firstback " ms"; bad = 1 }
+      if (inhop) { print "a change of the offset at " hopstart " ms had not settled when the samples ended"; bad = 1 }
+      if (!hops) { print "no hop: AC-6 drags Hyper through one, so the panel has to change sides"; bad = 1 }
+      printf "%d frames, Hyper moved in %d, %d hops; outside hops the offset held within %.1f pt\n", n, moved, hops, held
+      exit bad
+    }' "$1"
 }
 
 # #1061: Home opened from a saved place off the display lies wholly on it, moved the least: its
@@ -353,9 +466,13 @@ recorded_count() {
 # live_close <list>: the verdict, then the report's last line. A verdict that failed without
 # adding a `not ok` (a list empty or unreadable) still makes the exit line non-zero, so the
 # ledger never reads such a run as green (review 1 of PR 959).
+# A check awaiting a slice (rig/awaiting-checks.txt) that reported its `not ok` does not turn the
+# exit line red: the verdict alone decides then (spec 1049, slice 1).
 live_close() {
-  if ! live_verdict "$1" > /dev/null && [ "$failures" -eq 0 ]; then
-    failures=1
+  if ! live_verdict "$1" > /dev/null; then
+    [ "$failures" -ne 0 ] || failures=1
+  else
+    failures=0
   fi
   say "# exit $failures"
 }
@@ -392,11 +509,20 @@ tracking_body() { # <report> [unreliable checks, one a line] [broken lists]
   if [ -n "${2:-}" ] && [ -s "$2" ]; then
     sed -n 's/^\([a-z_]*\)$/- live::\1: unreliable (red, then ok on the retry)/p' "$2"
   fi
-  awk '
+  # A check awaiting a slice (rig/awaiting-checks.txt) is named as such, not as failed; whether
+  # its line is red is live_verdict's to say, in the night's word. A `not ok` a verdict wrote for
+  # it, because it did not report once (the next line says so), is a failure all the same.
+  awk -v awaiting=" $(awaiting_names live 2> /dev/null | tr '\n' ' ') " '
+    function flush(failed) {
+      if (held != "") print "- live::" held (failed ? ": failed" : ": not ok, awaiting the slice that makes it pass")
+      held = ""
+    }
+    held != "" { flush($0 ~ /^#   reported [0-9]+ times, not once$/) }
+    /^not ok / && $0 == "not ok " $3 && index(awaiting, " " $3 " ") { n++; held = $3; next }
     /^not ok / { n++; if ($3 ~ /^[a-z_]+$/) print "- live::" $3 ": failed"; else print "- a check whose name is not a check name: failed"; next }
     /^ok [^ ]+ # SKIP/ { n++; if ($2 ~ /^[a-z_]+$/) print "- live::" $2 ": not measured"; else print "- a check whose name is not a check name: not measured"; next }
     /^ok / { n++; good++ }
-    END { printf "\n%d of %d checks ok\n", good, n }
+    END { flush(0); printf "\n%d of %d checks ok\n", good, n }
   ' "$1"
 }
 
@@ -581,9 +707,20 @@ merge_reports() { # <checks> <first> <retry>
     fi
     [ -n "$line" ] || continue
     echo "$line"
+    # A `not ok` a verdict wrote for a check that did not report keeps its reason line, so an
+    # awaiting check that never ran stays red after the merge (spec 1049, slice 1).
+    if [ "$line" = "not ok $t" ] && { [ "$line" = "$first" ] && not_reported "$2" "$t" || { [ "$line" = "$retry" ] && not_reported "$3" "$t"; }; }; then
+      echo "#   reported 0 times, not once"
+    fi
     case "$line" in "ok $t") ;; *) bad=1 ;; esac
   done
   echo "# exit $bad"
+}
+
+# not_reported <report> <check>: 0 when the report's `not ok <check>` is one a verdict wrote
+# because the check did not report exactly once (its next line says so).
+not_reported() {
+  awk -v t="$2" 'after && /^#   reported [0-9]+ times, not once$/ { found = 1 } { after = ($0 == "not ok " t) } END { exit !found }' "$1"
 }
 
 # The night's word, for the tracking issue (AC-32) and the run's conclusion: `red` when the final

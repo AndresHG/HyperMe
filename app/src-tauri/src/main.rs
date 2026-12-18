@@ -73,6 +73,10 @@ mod dev_bundle_tests;
 mod samples;
 #[cfg(target_os = "macos")]
 mod settings;
+// Spec 1049: the native quick panel's events (section 7.2); pure. Slice 1 uses it only in the rig
+// build, to decode the events an end to end test injects; slice 2's panel uses it everywhere.
+#[cfg(any(all(target_os = "macos", feature = "rig"), test))]
+mod quick_panel;
 #[cfg(target_os = "macos")]
 mod sheet;
 #[cfg(target_os = "macos")]

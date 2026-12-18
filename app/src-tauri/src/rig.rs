@@ -218,6 +218,55 @@ fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
     }))
 }
 
+/// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
+/// the cleanup stand-in's port. `None` for any other request.
+///
+/// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
+///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
+///   503 until `setup` kept the app's handle.
+/// - `POST /rig/panel/<kind>` with the event's JSON as the body (none for an event without
+///   fields): the bytes Swift's callback sends (section 7.2), decoded by `quick_panel::decode`.
+///   400 with the reason when they are not an event. A decoded event goes to the panel's handler;
+///   slice 1 has no panel, so the answer is 409, `{"event": …, "delivered": false, "why": "no
+///   panel"}`, with the event as Rust read it. Slice 2 hands it to the panel here.
+fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
+    use serde_json::json;
+    let line = request.lines().next().unwrap_or("");
+    if line.starts_with("POST /rig/bubble-click ") {
+        let Some(app) = app else {
+            return Some((
+                "503 Service Unavailable",
+                json!({"why": "no app yet"}).to_string(),
+            ));
+        };
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { crate::native_bubble::mac::rig_click(&app) });
+        return Some(("202 Accepted", json!({"sent": "click"}).to_string()));
+    }
+    let kind = line
+        .strip_prefix("POST /rig/panel/")?
+        .split(' ')
+        .next()?
+        .parse::<u8>();
+    let body = request.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+    Some(match kind {
+        Err(_) => (
+            "400 Bad Request",
+            json!({"error": "the kind is not a byte"}).to_string(),
+        ),
+        Ok(kind) => match crate::quick_panel::decode(kind, body.as_bytes()) {
+            Err(why) => (
+                "400 Bad Request",
+                json!({"error": why.to_string()}).to_string(),
+            ),
+            Ok(event) => (
+                "409 Conflict",
+                json!({"event": event, "delivered": false, "why": "no panel"}).to_string(),
+            ),
+        },
+    })
+}
+
 /// Whether the end-to-end driver's plugins are registered (slice 7): only under a scenario
 /// [`begin`] accepted, which it accepts only on a hosted runner. Their WebDriver server runs any
 /// script in any page, so a rig build without a scenario must not have it (review of PR 934).
@@ -738,6 +787,14 @@ mod stand_ins {
                 None => "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
                     .to_owned(),
             };
+            tcp.write_all(response.as_bytes()).await?;
+            return tcp.shutdown().await;
+        }
+        if let Some((status, body)) = super::panel_request(&request, super::APP.get()) {
+            let response = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
             tcp.write_all(response.as_bytes()).await?;
             return tcp.shutdown().await;
         }
@@ -1741,6 +1798,46 @@ hold_ms = 1600
         assert!(
             device[..refused].contains("if crate::rig::scenario().is_some()"),
             "{device}"
+        );
+    }
+
+    /// Spec 1049 AC-2 (slice 1's part, section 9 "Driving the panel"): an end to end test's event
+    /// reaches Rust as Swift's would, through `quick_panel::decode`; what is not an event is
+    /// refused with the reason; with no panel yet the answer says so and echoes what Rust read;
+    /// a click on Hyper waits for the app's handle; any other request is not the panel's.
+    #[test]
+    fn the_rig_injects_the_panels_events() {
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let (status, body) = panel_request(&post("/rig/panel/2", r#"{"n":1}"#), None).unwrap();
+        assert_eq!(status, "409 Conflict");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"event": {"event": "tab", "n": 1}, "delivered": false, "why": "no panel"})
+        );
+        let (status, _) = panel_request(&post("/rig/panel/11", ""), None).unwrap();
+        assert_eq!(status, "409 Conflict");
+        for (path, body) in [
+            ("/rig/panel/2", r#"{"n":7}"#),
+            ("/rig/panel/99", "{}"),
+            ("/rig/panel/x", "{}"),
+            ("/rig/panel/1", r#"{"row_id":"r"}"#),
+        ] {
+            let (status, answer) = panel_request(&post(path, body), None).unwrap();
+            assert_eq!(status, "400 Bad Request", "{path} {body}");
+            assert!(answer.contains("error"), "{answer}");
+        }
+        let (status, _) = panel_request(&post("/rig/bubble-click", ""), None).unwrap();
+        assert_eq!(status, "503 Service Unavailable");
+        assert_eq!(panel_request("GET /rig/marks HTTP/1.1\r\n\r\n", None), None);
+        assert_eq!(
+            panel_request(&post("/v1/chat/completions", "{}"), None),
+            None
         );
     }
 

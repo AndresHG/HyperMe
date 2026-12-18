@@ -791,7 +791,10 @@ said yes.
   input. The report runs with `--require key-down`.
 - **Gestures:** a helper posts mouse events at the bubble's place, which the focus log gives.
 - **Checks and their names** are listed in `rig/live-checks.txt`; the job's last step compares
-  the list with what ran (AC-29).
+  the list with what ran (AC-29). A check added before the code it checks is also on
+  `rig/awaiting-checks.txt` (spec section 5, "Checks added red"): its `not ok` is expected until
+  its slice takes it off, and its `ok` is red. The end to end run (`$tests` in
+  `scripts/rig-e2e-lib.sh`, judged by `e2e_verdict`) reads the same list.
 - **Memory and CPU** get wide limits on a shared runner (idle memory under 130 MB, CPU under
   2%): the job is there to catch a leak or a busy loop. It does not hold the budget; that stays
   with layer 7 and the M runs.

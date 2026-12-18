@@ -14,6 +14,9 @@
 # `[google]` starts; the_google_stand_in_saw_nothing_forbidden ends the packet capture, so it
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
 # Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
+# A test may join before the code it tests, failing: it then goes on rig/awaiting-checks.txt with
+# the slice that will make it pass, and must report `not ok` once until that slice takes it off
+# (e2e_verdict, below).
 tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
@@ -32,6 +35,9 @@ tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 # Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
 tests="$tests a_near_form_of_the_name_routes"
+# Issue 1025, AC-3 and AC-5: the languages switch, turned off in the page between two presses, in a
+# start of its own (`languages`).
+tests="$tests the_languages_switch_reaches_the_next_dictation"
 # #1043, AC-6: a dictation through AssemblyAI's stand-in, in a start of its own (`assemblyai`).
 tests="$tests a_dictation_through_assemblyai_reaches_history"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
@@ -42,6 +48,10 @@ tests="$tests chat_answers_in_the_language_of_the_question"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
+# Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
+# its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
+# awaits slice 3 (rig/awaiting-checks.txt).
+tests="$tests panel_tabs_show_the_seed"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -260,7 +270,7 @@ a_limit_without_fallback_says_so() {
 # speech stand-in, and the router takes it as a command: its `router` span is in the trace store
 # (written only in the command stages, crates/hyperme-core/src/commands/stages.rs; a command never
 # hands its words back to paste, spec 27 R-23). The speech session the stand-in saw asked for
-# `multi` and sent no word list.
+# `multi`, sent no word list, and (issue 1025, AC-1 and AC-5) expected English and Spanish.
 routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
 a_near_form_of_the_name_routes() {
   local why="" starts
@@ -268,10 +278,46 @@ a_near_form_of_the_name_routes() {
     why="no router span in the trace store; dictations: $(sql "SELECT state || ' ' || coalesce(kind, '-') FROM dictations" | paste -sd, -)"
   fi
   starts=$(rig_get /rig/speech-starts)
-  if [ -z "$why" ] && ! echo "$starts" | jq -e 'length >= 1 and all(.[]; .language == "multi" and (has("additional_vocab") | not))' > /dev/null 2>&1; then
+  if [ -z "$why" ] && ! echo "$starts" | jq -e 'length >= 1 and all(.[]; .language == "multi" and (has("additional_vocab") | not) and .language_hints == ["en", "es"])' > /dev/null 2>&1; then
     why="the speech stand-in saw: $starts"
   fi
   report a_near_form_of_the_name_routes "$why"
+}
+
+# Issue 1025, AC-3 and AC-5: the start `languages` presses twice (scripts/rig-e2e.sh). The first
+# speech session expects English and Spanish; then "I dictate in English and Spanish" is turned off
+# on Settings › Speech to text, the line reaches `[speech]` in config.toml, and the second session,
+# with no restart, sends no `language_hints`.
+speech_starts() { [ "$(rig_get /rig/speech-starts | jq 'length' 2> /dev/null)" -ge "$1" ] 2> /dev/null; }
+one_start() { speech_starts 1; }
+two_starts() { speech_starts 2; }
+# Asks for Settings › Speech to text on every try: a first ask made before Home's page has loaded
+# is lost (seen on b8ed3a8's run, where the switch was never reached).
+languages_row() {
+  [ "$(js home "if (!document.querySelector('#speech') && window.openSettings) window.openSettings('speech');
+    return !!document.querySelector('#speech .languages input[type=checkbox]')")" = true ]
+}
+languages_off_in_config() { grep -Eq '^english_and_spanish_only = false' "$data_dir/config.toml" 2> /dev/null; }
+the_languages_switch_reaches_the_next_dictation() {
+  local why="" starts
+  if ! until_n 60 one_start; then why="no speech session in 60 s"; fi
+  if [ -z "$why" ]; then
+    open_home home
+    if ! until_n 10 languages_row; then
+      why="no languages switch on Speech to text: $(js home 'return (document.querySelector("#speech") || document.body).innerText.slice(0, 300)')"
+    else
+      js home "const b = document.querySelector('#speech .languages input[type=checkbox]');
+        if (b.checked) b.click(); return b.checked" > /dev/null
+      if ! until_n 10 languages_off_in_config; then why="config.toml says: $(grep -E '^english_and_spanish_only' "$data_dir/config.toml" 2> /dev/null)"; fi
+    fi
+    if home_is_open; then close_home; fi
+  fi
+  if [ -z "$why" ] && ! until_n 120 two_starts; then why="no second speech session in 120 s"; fi
+  starts=$(rig_get /rig/speech-starts)
+  if [ -z "$why" ] && ! echo "$starts" | jq -e '.[0].language_hints == ["en", "es"] and (.[1] | has("language_hints") | not) and .[1].language == "multi"' > /dev/null 2>&1; then
+    why="the speech stand-in saw: $starts"
+  fi
+  report the_languages_switch_reaches_the_next_dictation "$why"
 }
 
 # #1043, AC-6: with speech on AssemblyAI (the start's config names the `assemblyai-rt` stand-in),
@@ -643,6 +689,75 @@ calendar_tool_off_shows_its_line() {
     "Calendar is not updating: list_events is Off." calendar_reviewed_without_events
 }
 
+# --- Spec 1049: the native quick panel ----------------------------------------------------------
+#
+# WebDriver cannot see the native panel, so it is read through accessibility by the reader
+# (rig/probe/Reader.swift, its path in RIG_READER; e2e.yml builds it), and driven with the rig's
+# injected events (rig.rs, panel_request): a click on Hyper, and the panel's own events of section
+# 7.2. What the panel must expose, which slices 2 and 3 build to: its window titled "Quick panel";
+# each tab a control with the accessibility id `tab:<todo|chat|dictations>`, its title the tab's
+# name, the shown one with value 1 (or selected); To do's count an element `count:todo` whose value
+# or title is the number; each row `row:<kind>:<row id>`, kind one of event, waiting, task, mail,
+# dictation, turn.
+PANEL_TITLE="Quick panel"
+# Section 5.7: the three tabs, in order, by id and name.
+PANEL_TABS="tab:todo To do|tab:chat Chat|tab:dictations Dictations"
+# AC-7: the seeded event, a connector's approval, an overdue task, a GitHub task and a mail thread,
+# in section 5.7's order, and the count 4 (the event left out).
+PANEL_TODO_KINDS="event waiting task task mail"
+PANEL_TODO_COUNT=4
+
+# rig_post <path> [body]: a request to the rig's own answers (rig.rs, rig_url); prints the body.
+rig_post() {
+  curl -s --max-time 5 -X POST --data-binary "${2:-}" "$(rig_url "$1")"
+}
+# panel_read: the panel's tree, as the reader prints it, into <work>/panel/tree.jsonl; fails when
+# there is no reader or it found no window titled "Quick panel".
+panel_read() {
+  [ -n "${RIG_READER:-}" ] && [ -n "$pid" ] \
+    && "$RIG_READER" tree "$pid" --window "$PANEL_TITLE" > "$work/panel/tree.jsonl" 2>&1
+}
+
+# panel_tabs_verdict <tree>: AC-7's tabs, from the reader's lines: the three tabs in order with
+# their names, To do shown, its count, and its rows' kinds in order. Says each fault; 0 when none.
+panel_tabs_verdict() {
+  local tabs shown count kinds bad=0
+  tabs=$(jq -rs '[.[] | select((.id // "") | startswith("tab:")) | "\(.id) \(.title // .label // "")"] | join("|")' "$1" 2> /dev/null)
+  shown=$(jq -rs '[.[] | select((.id // "") | startswith("tab:")) | select(.value == 1 or .selected == true) | .id] | join(" ")' "$1" 2> /dev/null)
+  count=$(jq -rs '[.[] | select(.id == "count:todo") | (.value // .title // "") | tostring] | join(" ")' "$1" 2> /dev/null)
+  kinds=$(jq -rs '[.[] | select((.id // "") | startswith("row:")) | .id | split(":")[1]] | join(" ")' "$1" 2> /dev/null)
+  if [ "$tabs" != "$PANEL_TABS" ]; then echo "the tabs are '${tabs}', not '$PANEL_TABS'"; bad=1; fi
+  if [ "$shown" != tab:todo ]; then echo "the tab shown is '${shown}', not To do"; bad=1; fi
+  if [ "$count" != "$PANEL_TODO_COUNT" ]; then echo "To do's count is '${count}', not $PANEL_TODO_COUNT"; bad=1; fi
+  if [ "$kinds" != "$PANEL_TODO_KINDS" ]; then echo "To do's rows are '${kinds}', not '$PANEL_TODO_KINDS'"; bad=1; fi
+  return "$bad"
+}
+
+# AC-7 (its tab part): a click on Hyper opens the panel; the tab event for To do reaches it; the
+# reader finds three tabs and To do's seeded rows in order. A second click closes it, as on Hyper.
+panel_tabs_show_the_seed() {
+  local t=panel_tabs_show_the_seed sent why
+  mkdir -p "$work/panel"
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  rig_post /rig/bubble-click > "$work/panel/click.json"
+  if ! until_n 10 panel_read; then
+    not_ok "$t" "no window titled $PANEL_TITLE 10 s after a click on Hyper: $(head -c 300 "$work/panel/tree.jsonl" 2> /dev/null)"
+  else
+    sent=$(rig_post /rig/panel/2 '{"n":0}')
+    if [ "$(echo "$sent" | jq -r '.delivered // false' 2> /dev/null)" != true ]; then
+      not_ok "$t" "the tab event reached no panel: ${sent:-no answer}"
+    else
+      sleep 1
+      panel_read
+      if why=$(panel_tabs_verdict "$work/panel/tree.jsonl"); then ok "$t"; else not_ok "$t" "$why"; fi
+    fi
+  fi
+  rig_post /rig/bubble-click > /dev/null
+}
+
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
 # seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
@@ -769,9 +884,13 @@ chat_answers_in_the_language_of_the_question() {
 # rig_get <path>: the rig's own answers on the cleanup stand-in's port (rig.rs): /rig/marks,
 # /rig/requests, /rig/drafts, /rig/keychain-calls.
 rig_get() {
+  curl -s --max-time 5 "$(rig_url "$1")"
+}
+# rig_url <path>: that path on the cleanup stand-in's port, read from the start's config.toml.
+rig_url() {
   local port
   port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
-  curl -s --max-time 5 "http://127.0.0.1:${port:-1}$1"
+  echo "http://127.0.0.1:${port:-1}$1"
 }
 # marks_are <parked> <lit>: /rig/marks says both (R-16), each true or false.
 marks_are() {
@@ -1161,9 +1280,11 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
+    panel_tabs_show_the_seed) echo panel ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
+    the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
@@ -1264,4 +1385,84 @@ tally() {
     n=$(grep -cE "^(not )?ok $t\$" "$tap")
     if [ "$n" -ne 1 ]; then not_ok "$t" "reported $n times, not once"; fi
   done
+}
+
+# Spec 1049, slice 1: checks added red before the slice that makes them pass. rig/awaiting-checks.txt
+# names them, one a line, `<e2e|live>::<check> <spec>/<slice>`. A listed check must report
+# `not ok` exactly once, from its own run: then it is not red. It is red when it reports `ok` (the
+# slice that makes it pass takes it off the list in its own pull request), is not reported, is
+# reported more than once or is not measured. A name on the list that is no check, a line that
+# does not read, or a list that cannot be read, is red too. RIG_AWAITING names another list (tests).
+AWAITING=${RIG_AWAITING:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/rig/awaiting-checks.txt}
+
+# awaiting_names <e2e|live>: that kind's awaiting checks, one a line; fails, saying why, when the
+# list cannot be read or a line of it is not `<e2e|live>::<check> <spec>/<slice>`.
+awaiting_names() {
+  [ -r "$AWAITING" ] || { echo "the awaiting list $AWAITING cannot be read"; return 1; }
+  awk -v k="$1" '
+    { sub(/#.*/, ""); sub(/[ \t]+$/, "") }
+    $0 == "" { next }
+    $0 !~ /^(e2e|live)::[a-z0-9_]+ [0-9]+\/[0-9]+[a-z]?$/ { print "line " NR " of the awaiting list does not read: " $0; bad = 1; next }
+    index($1, k "::") == 1 { names[++n] = substr($1, length(k) + 3) }
+    END { if (bad) exit 1; for (i = 1; i <= n; i++) print names[i] }' "$AWAITING"
+}
+
+# awaiting_slice <e2e|live> <check>: the `<spec>/<slice>` that check awaits.
+awaiting_slice() {
+  awk -v c="$1::$2" '{ sub(/#.*/, "") } $1 == c { print $2; exit }' "$AWAITING" 2> /dev/null
+}
+
+# awaited <report> <check>: 0 when the report holds `not ok <check>` exactly once, from the check
+# itself, and no `ok` line for it. The `not ok` a verdict writes for a check that did not report
+# once (tally's and live_verdict's, followed by "reported N times, not once") is not the check's.
+awaited() {
+  awk -v t="$2" '
+    after && /^#   reported [0-9]+ times, not once$/ { marked = 1 }
+    { after = 0 }
+    $0 == "not ok " t { no++; after = 1; next }
+    $0 == "ok " t || index($0, "ok " t " #") == 1 { other++ }
+    END { exit !(no == 1 && !other && !marked) }' "$1"
+}
+
+# e2e_verdict: the end to end run's verdict on its report ($tap) for its tests ($tests): each test
+# `ok` exactly once and never `not ok`, but an awaiting one `not ok` exactly once (above). Says
+# each fault, and each awaiting test, on stdout; status 0 only when all hold. scripts/rig-e2e.sh's
+# exit and e2e.yml's step both judge by it.
+e2e_verdict() {
+  local names t bad=0 ok_n not_n
+  if ! names=$(awaiting_names e2e); then
+    echo "$names"
+    return 1
+  fi
+  if [ -z "$tests" ]; then
+    echo "no test is listed"
+    return 1
+  fi
+  for t in $names; do
+    case " $tests " in
+      *" $t "*) ;;
+      *) echo "$t is on the awaiting list, but no test of that name is listed"; bad=1 ;;
+    esac
+  done
+  for t in $tests; do
+    if printf '%s\n' "$names" | grep -qx "$t"; then
+      if grep -qx "ok $t" "$tap"; then
+        echo "$t passes now: take it off rig/awaiting-checks.txt in this pull request"
+        bad=1
+      elif awaited "$tap" "$t"; then
+        echo "$t awaits spec $(awaiting_slice e2e "$t" | sed 's|/| slice |'): not ok, as expected"
+      else
+        echo "$t awaits a slice, but did not report not ok exactly once"
+        bad=1
+      fi
+    else
+      ok_n=$(grep -cx "ok $t" "$tap")
+      not_n=$(grep -cx "not ok $t" "$tap")
+      if [ "$ok_n" != 1 ] || [ "$not_n" != 0 ]; then
+        echo "$t did not report ok exactly once"
+        bad=1
+      fi
+    fi
+  done
+  return "$bad"
 }

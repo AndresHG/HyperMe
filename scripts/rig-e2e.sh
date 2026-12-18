@@ -12,8 +12,10 @@
 # registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
 # scripts/rig-ledger.sh (`# e2e`, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
-# listed in scripts/rig-e2e-lib.sh did not report exactly once. The tests themselves are in that
-# file, which scripts/test-rig-e2e.sh checks offline.
+# listed in scripts/rig-e2e-lib.sh did not report exactly once (e2e_verdict). A test on
+# rig/awaiting-checks.txt was added red before the slice that makes it pass: it must report
+# `not ok` once, and its `ok` is red until that slice takes it off the list. The tests themselves
+# are in that file, which scripts/test-rig-e2e.sh checks offline.
 #
 # What it drives: the pages, as the app's own code does (Tauri commands invoked from the pill's
 # page, `window.openSettings`, a `change` event on a select, a button's `click()`). That click is
@@ -62,11 +64,16 @@ echo "# e2e" > "$tap"
 
 trap 'stop; capture_stop' EXIT
 finish() {
+  local code=0 said line
   stop
   capture_stop
   tally
-  say "# exit $failures"
-  if [ "$failures" -ne 0 ]; then
+  # The verdict, with the checks that await a slice (rig/awaiting-checks.txt): an awaiting test's
+  # `not ok` is expected and not red; its `ok` is.
+  said=$(e2e_verdict) || code=1
+  while IFS= read -r line; do [ -z "$line" ] || say "#   $line"; done <<< "$said"
+  say "# exit $code"
+  if [ "$code" -ne 0 ]; then
     echo "--- the app's output (last 40 lines) ---" >&2
     tail -40 "$work/app.out" >&2
     exit 1
@@ -77,13 +84,17 @@ finish() {
 # scenario <start>: writes that start's scenario and prints its path. `main`: the scripted press
 # (20 s after the start, before any window is opened, so nothing of the app's own is in front when
 # its words are pasted) and one Google account. `name` (issue 1021, AC-5): the same press, with a
-# transcript that opens with a near form of the name no list holds. Spec 975 slice 4's own starts, each with its own
+# transcript that opens with a near form of the name no list holds. `languages` (issue 1025): plain
+# words pressed twice, at 20 s and at 110 s, so the page can turn the languages switch off between
+# the two. Spec 975 slice 4's own starts, each with its own
 # folders: `slow`, get_thread answering after 4 s and create_draft asking Gmail's approval once
 # (AC-25, AC-28); `two`, a second account and create_draft asking once (AC-29, AC-30); `grant`,
 # every sign-in granted mail and calendar but not compose (#990); `lang`, the cleanup stand-in
 # answering by the language Chat's rules name (#971). Their cleanup words are a reply, which a
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
-# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Every start scripts the two
+# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
+# the quick panel's tests click Hyper, which must not leave a sheet open for another start's
+# tests. Every start scripts the two
 # add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
@@ -97,6 +108,10 @@ scenario() {
   if [ "$1" = name ]; then
     said="$near_name"
     text="$near_name_cleaned"
+  fi
+  if [ "$1" = languages ]; then
+    said="the light in the kitchen is warm"
+    text="The light in the kitchen is warm."
   fi
   mkdir -p "$dir"
   {
@@ -112,12 +127,15 @@ scenario() {
       limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
       limitraw) echo "limited = true" ;;
     esac
-    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = assemblyai ]; then
+    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
     if [ "$1" = lang ]; then
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
+    fi
+    if [ "$1" = languages ]; then
+      printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
     if [ "$1" = limit ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n[[keys]]\nat_ms = 30000\nhold_ms = 1600\n'

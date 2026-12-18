@@ -53,6 +53,9 @@ built_in_mic_with_bluetooth = true
 # [providers.<name>] section here (see the comments in default-providers.toml).
 provider = "speechmatics"
 model = "melia-1"
+# Tell Speechmatics to expect only English and Spanish (its `language_hints`). Turn off if you
+# dictate in other languages.
+english_and_spanish_only = true
 # Optional: another endpoint for this provider, such as Speechmatics' global region.
 # endpoint = "wss://global.rt.speechmatics.com/v2"
 

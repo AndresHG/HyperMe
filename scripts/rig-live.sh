@@ -28,7 +28,9 @@
 # password fields", the answer card; each compared with its approved image in rig/look/.
 # Writes <work>/live.tap for scripts/rig-ledger.sh (`# live`, one line per check of
 # rig/live-checks.txt, `# exit N` last), so its checks are named `live::<check>`. Exits non-zero
-# when any check is not ok or a listed check did not report exactly once (AC-29). The decisions
+# when any check is not ok or a listed check did not report exactly once (AC-29); a check on
+# rig/awaiting-checks.txt was added red before the slice that makes it pass, and its own `not ok`
+# is expected, its `ok` red, until that slice takes it off the list (live_verdict). The decisions
 # are in scripts/rig-live-lib.sh, which scripts/test-rig-live.sh checks offline; the helpers
 # (driver calls, waits, the report, `tally`) are the end-to-end run's, scripts/rig-e2e-lib.sh.
 #
@@ -389,6 +391,26 @@ sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/outcomes.txt
 traced=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
 report_check dictations_traced traced_verdict "$traced"
 fx "mark unwatch"
+
+# Spec 1049 AC-6: a click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of
+# the screen, through the hop to the panel's other side; the sampler (rig-windows frames) records
+# both frames from the window server at 60 a second, from just before the press to about 3 s past
+# the drop, so the frames after it show the panel still open; Escape closes the panel.
+# Added red in slice 1 (rig/awaiting-checks.txt): today's click opens the web quick sheet, and no
+# window titled "Quick panel" is on screen. The samples are kept as evidence (drag.tsv).
+if [ -n "${bubble:-}" ]; then
+  # shellcheck disable=SC2086 # the bubble's "x y"
+  "$gesture" click $bubble
+  sleep 1
+  rw frames "$pid" 14 "$work/drag.tsv" > "$work/drag-sampler.txt" 2>&1 &
+  sampler=$!
+  sleep 0.5
+  "$gesture" drag "${bubble% *}" "${bubble#* }" 150 "${bubble#* }" 10 > "$work/drag-gesture.txt" 2>&1 || true
+  wait "$sampler" || true
+  "$gesture" key escape hid
+fi
+# With no bubble to drag there are no samples, and drag_verdict says it was not measured.
+report_check panel_follows_drag drag_verdict "$work/drag.tsv"
 # Evidence, not a verdict: one memory reading of run 1, so a run without the soak still shows
 # whether the app's WebKit helpers were found (run3/memory.txt).
 app_kib run1 > /dev/null

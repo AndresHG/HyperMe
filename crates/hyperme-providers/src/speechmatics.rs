@@ -46,6 +46,8 @@ pub struct Speechmatics {
     endpoint: String,
     model: String,
     key: String,
+    /// Issue 1025: hint English and Spanish.
+    english_and_spanish_only: bool,
 }
 
 impl fmt::Debug for Speechmatics {
@@ -65,6 +67,7 @@ impl Speechmatics {
             endpoint: config.endpoint.clone(),
             model: config.model.clone(),
             key,
+            english_and_spanish_only: config.english_and_spanish_only,
         }
     }
 
@@ -82,7 +85,7 @@ impl Speechmatics {
         // From here on the socket closes with a Close frame on every path, including a
         // dictation cancelled while this future is still running.
         let mut sink = Closer(Some(sink));
-        let start = start_recognition(&self.model).to_string();
+        let start = start_recognition(&self.model, self.english_and_spanish_only).to_string();
         if let Err(e) = sink.get().send(Message::text(start)).await {
             // Speechmatics may refuse right after the handshake, before it reads anything: the
             // reason is then waiting on the stream, and it beats "the connection dropped".
@@ -176,13 +179,20 @@ async fn close_after_transcript(mut sink: Sink, mut stream: Stream) {
     let _ = timeout(Duration::from_secs(2), sink.send(Message::Close(None))).await;
 }
 
-/// The `StartRecognition` message: raw 16-bit PCM at [`SAMPLE_RATE`], no partials, and no
-/// expected language (R-10): `multi` lets the model detect it.
-fn start_recognition(model: &str) -> Value {
+/// The `StartRecognition` message: raw 16-bit PCM at [`SAMPLE_RATE`] and no partials. `multi`
+/// lets the model detect the language (R-10); with `english_and_spanish_only` (issue 1025) the
+/// labels are restricted to English and Spanish and transcription is biased toward them
+/// (`language_hints`, used by melia-1 and oak-1, the models that take `multi`; checked on
+/// 17 December 2026 against docs.speechmatics.com/speech-to-text/realtime/input).
+fn start_recognition(model: &str, english_and_spanish_only: bool) -> Value {
+    let mut config = json!({"model": model, "language": "multi"});
+    if english_and_spanish_only {
+        config["language_hints"] = json!(["en", "es"]);
+    }
     json!({
         "message": "StartRecognition",
         "audio_format": {"type": "raw", "encoding": "pcm_s16le", "sample_rate": SAMPLE_RATE},
-        "transcription_config": {"model": model, "language": "multi"},
+        "transcription_config": config,
     })
 }
 
@@ -570,10 +580,11 @@ mod tests {
         assert_eq!(transcript.text, "Hola.");
     }
 
-    /// AC-7 (R-10): no expected language is sent; `multi` lets the model detect it.
+    /// AC-7 (R-10): `multi` lets the model detect the language; with the switch off (issue 1025,
+    /// AC-3) no languages are hinted.
     #[test]
     fn start_recognition_names_no_language() {
-        let start = start_recognition("melia-1");
+        let start = start_recognition("melia-1", false);
         assert_eq!(
             start["audio_format"],
             json!({"type": "raw", "encoding": "pcm_s16le", "sample_rate": 24000})
@@ -589,7 +600,18 @@ mod tests {
     /// session open sends exactly the model and `multi`, and no word list that would end it.
     #[test]
     fn start_recognition_sends_no_word_list() {
-        let config = &start_recognition("melia-1")["transcription_config"];
+        let config = &start_recognition("melia-1", false)["transcription_config"];
         assert_eq!(config, &json!({"model": "melia-1", "language": "multi"}));
+    }
+
+    /// Issue 1025, AC-1: by default the session expects English and Spanish (R-10 as amended),
+    /// and nothing else in the config changes: still `multi`, still no word list.
+    #[test]
+    fn issue1025_start_recognition_hints_english_and_spanish() {
+        let config = &start_recognition("melia-1", true)["transcription_config"];
+        assert_eq!(
+            config,
+            &json!({"model": "melia-1", "language": "multi", "language_hints": ["en", "es"]})
+        );
     }
 }

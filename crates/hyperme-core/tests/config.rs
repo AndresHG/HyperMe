@@ -846,3 +846,24 @@ fn the_sheet_shortcut_is_option_space_and_refuses_a_clash() {
         Some("dictation key")
     );
 }
+
+/// Issue 1025, AC-2 and AC-3: speech expects English and Spanish by default, in a file written
+/// before the switch too, and Settings can turn it off, adding the line to `[speech]`.
+#[test]
+fn issue1025_english_and_spanish_only_is_on_by_default_and_can_be_turned_off() {
+    use hyperme_core::config::set_value;
+    assert!(
+        parse(DEFAULT_CONFIG)
+            .unwrap()
+            .speech
+            .english_and_spanish_only
+    );
+    let older: String = DEFAULT_CONFIG
+        .lines()
+        .filter(|l| !l.starts_with("english_and_spanish_only"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert!(parse(&older).unwrap().speech.english_and_spanish_only);
+    let off = set_value(&older, "speech", "english_and_spanish_only", "false").unwrap();
+    assert!(!parse(&off).unwrap().speech.english_and_spanish_only);
+}
