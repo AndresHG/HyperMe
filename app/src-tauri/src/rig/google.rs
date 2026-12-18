@@ -33,6 +33,8 @@ use hyperme_core::secrets::SecretStore;
 use hyperme_standin::google::Seed;
 use hyperme_standin::{Account, Failure, Script, StandIn};
 use serde::Deserialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 /// The preset the stand-in plays.
 pub const GOOGLE: &str = "google";
@@ -131,6 +133,45 @@ pub fn seed(google: &Google) -> Result<Seed, String> {
     toml::from_str(&text).map_err(|e| format!("the seed {}: {e}", google.seed.display()))
 }
 
+/// Issue #1072: `seed` with every date moved by the same whole number of days, so that its newest
+/// inbox message falls in the day before `now`. The seed's file keeps fixed dates for the record;
+/// the run sees them as recent, inside the mail cache's 14 days and the 7 days of the answer
+/// window on any day it runs. Whole days keep each time of day and the spacing between dates.
+pub fn dated_to(mut seed: Seed, now: OffsetDateTime) -> Result<Seed, String> {
+    const DAY_MS: i64 = 86_400_000;
+    let newest = seed
+        .threads
+        .iter()
+        .filter(|t| !t.trashed)
+        .flat_map(|t| &t.messages)
+        .filter(|m| m.labels.iter().any(|l| l == "INBOX"))
+        .filter_map(|m| m.internal_date)
+        .max();
+    let Some(newest) = newest else {
+        return Ok(seed);
+    };
+    let now_ms = i64::try_from(now.unix_timestamp_nanos() / 1_000_000)
+        .map_err(|_| format!("the clock is out of range: {now}"))?;
+    let days = (now_ms - newest).div_euclid(DAY_MS);
+    for message in seed.threads.iter_mut().flat_map(|t| &mut t.messages) {
+        if let Some(at) = &mut message.internal_date {
+            *at += days * DAY_MS;
+        }
+    }
+    let moved = |text: &str| {
+        let at = OffsetDateTime::parse(text, &Rfc3339)
+            .map_err(|e| format!("the seed's event time {text}: {e}"))?;
+        (at + time::Duration::days(days))
+            .format(&Rfc3339)
+            .map_err(|e| format!("the seed's event time {text}: {e}"))
+    };
+    for event in &mut seed.events {
+        event.start = moved(&event.start)?;
+        event.end = moved(&event.end)?;
+    }
+    Ok(seed)
+}
+
 /// The bearer token the stand-in knows the account `label` by; the keychain holds only its
 /// refresh token ([`StandIn::refresh_token`]), which refreshes to this one.
 fn access_token(label: &str) -> String {
@@ -141,7 +182,7 @@ fn access_token(label: &str) -> String {
 /// start line on a restart), with the scenario's scripts; keeps it and its addresses for
 /// [`addresses`]. An error refuses the scenario (R-11).
 pub fn start(google: &Google, data_dir: &Path) -> Result<Addresses, String> {
-    let seed = seed(google)?;
+    let seed = dated_to(seed(google)?, OffsetDateTime::now_utc())?;
     let accounts = google
         .accounts
         .iter()
