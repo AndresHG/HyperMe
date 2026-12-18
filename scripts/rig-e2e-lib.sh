@@ -127,8 +127,13 @@ close_home() {
   until_n 5 home_is_closed
 }
 # For the steps after the window test: whatever its close did, nothing later depends on it.
+# A close that asked first (an edited correction) gives up, and the destroy from the page lands a
+# moment later: it waits for Home to be gone, so no caller reads it still open (#1073).
 gone_home() {
-  close_home || js home "window.__TAURI__.window.getCurrentWindow().destroy(); return true" > /dev/null
+  close_home || {
+    js home "window.__TAURI__.window.getCurrentWindow().destroy(); return true" > /dev/null
+    until_n 5 home_is_closed
+  }
 }
 page_has() { # window text, case ignored
   [ "$(js "$1" "return document.body.innerText.toLowerCase().includes($(jq -n --arg t "$2" '$t | ascii_downcase'))")" = true ]
@@ -372,8 +377,7 @@ a_dock_click_keeps_the_correction() {
     steps=$why
   fi
   gone_home
-  # A close that asked first ends in a destroy from the page, which lands a moment later.
-  if [ "$steps" = kept ] && until_n 5 home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
+  if [ "$steps" = kept ] && home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
     # A closed Home opens at its home page, as before the fix.
     if until_n 10 at_home; then opened="opened"; else opened="opened at $(js home 'return location.hash')"; fi
   fi

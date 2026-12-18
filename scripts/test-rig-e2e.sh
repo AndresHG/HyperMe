@@ -377,8 +377,8 @@ if [ "$got" = " ok ok" ]; then
 else
   fail "an unread draft count fails AC-28 and AC-29 ($got)"
 fi
-# The Dock test waits for a closed Home to be gone before the reopen: a Home whose close asked first
-# is destroyed from its page, which lands a moment later (#1026's run 50290541997 read it still open
+# A Home whose close asked first is destroyed from its page, which lands a moment later: gone_home
+# waits for it, so the Dock test reads it gone before the reopen (#1026's run 50290541997 read it still open
 # once, sent no reopen, and said "not opened").
 slow_close=$(
   setup slowclose > /dev/null
@@ -388,7 +388,9 @@ slow_close=$(
   open_correction() { :; }
   correction_kept() { true; }
   at_home() { true; }
-  gone_home() { rm -f "$work/reopened"; echo 2 > "$work/closing"; }
+  # The close asks first and gives up; the destroy from the page lands after two reads.
+  close_home() { rm -f "$work/reopened"; return 1; }
+  js() { echo 2 > "$work/closing"; echo true; }
   # Open while the close lands (two reads), then closed until the reopen, then open again.
   home_is_open() {
     local left
@@ -396,7 +398,6 @@ slow_close=$(
     if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$work/closing"; return 0; fi
     [ -f "$work/reopened" ]
   }
-  home_is_closed() { ! home_is_open; }
   a_dock_click_keeps_the_correction
 )
 if grep -qx "ok a_dock_click_keeps_the_correction" <<< "$slow_close"; then
