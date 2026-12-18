@@ -386,6 +386,13 @@ test('history-correct-fits-text', async ({ page }) => {
   await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
   await page.keyboard.type(' More.');
   expect(await lines()).toEqual({ lines: 10, scrolls: true });
+  // Fitting never moves the sheet: scrolled to its end, a key keeps it there (review of #1066).
+  const sheetScroll = () => page.locator('.sheet').evaluate((s) => s.scrollTop);
+  await page.locator('.sheet').evaluate((s) => { s.scrollTop = s.scrollHeight; });
+  const scrolled = await sheetScroll();
+  expect(scrolled).toBeGreaterThan(0);
+  await page.keyboard.type(' Again.');
+  expect(await sheetScroll()).toBe(scrolled);
 
   // AC-4: a box made taller by hand keeps that height while the user types.
   const box = await editor.boundingBox();

@@ -6,7 +6,7 @@
 export interface FitText {
   min: number;
   max: number;
-  /** The text, so the box fits again when it changes without typing. */
+  /** The text: the box fits again when it changes, typed or set by code. */
   text: string;
 }
 
@@ -20,22 +20,28 @@ export function fitText(node: HTMLTextAreaElement, options: FitText) {
     const line = parseFloat(s.lineHeight);
     const pad = parseFloat(s.paddingTop) + parseFloat(s.paddingBottom);
     const border = parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
-    const { min, max } = current;
+    // Measuring shrinks the box for a moment, which would scroll whatever holds it back up:
+    // every scrolled ancestor keeps its place (review of #1066).
+    const kept: [Element, number][] = [];
+    for (let a = node.parentElement; a; a = a.parentElement) if (a.scrollTop) kept.push([a, a.scrollTop]);
     node.style.height = 'auto';
-    const content = Math.min(Math.max(node.scrollHeight - pad, min * line), max * line);
+    const content = Math.min(Math.max(node.scrollHeight - pad, current.min * line), current.max * line);
     node.style.height = `${content + pad + border}px`;
+    for (const [a, top] of kept) a.scrollTop = top;
     given = node.offsetHeight;
   }
 
   fit();
-  node.addEventListener('input', fit);
+  // A narrower window wraps the same text onto more lines.
+  addEventListener('resize', fit);
   return {
     update(next: FitText) {
+      const changed = next.text !== current.text || next.min !== current.min || next.max !== current.max;
       current = next;
-      fit();
+      if (changed) fit();
     },
     destroy() {
-      node.removeEventListener('input', fit);
+      removeEventListener('resize', fit);
     },
   };
 }
