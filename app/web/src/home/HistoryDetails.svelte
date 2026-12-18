@@ -269,7 +269,10 @@
   .track { position: relative; height: 8px; }
   .fill { position: absolute; top: 0; height: 8px; min-width: 2px; border-radius: var(--radius-small); background: var(--color-accent); opacity: 0.7; }
   .ms { text-align: right; font-variant-numeric: tabular-nums; }
-  .buttons { display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-4); border-top: var(--border-width) solid var(--color-separator); }
+  /* Pinned to the sheet's bottom edge, over what scrolls under it, so Save and Cancel are always in
+     view (#1050, owner, 18 December 2026: "Botones fijos abajo"). It reaches through the sheet's
+     own padding to its edge, with that padding as its own. */
+  .buttons { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-4) 0 var(--space-5); margin-bottom: calc(-1 * var(--space-5)); border-top: var(--border-width) solid var(--color-separator); position: sticky; bottom: calc(-1 * var(--space-5)); background: var(--color-content-bg); }
   .grow { flex: 1; }
   .danger { color: var(--color-red-text); }
 </style>

@@ -372,7 +372,10 @@ test('history-correct-fits-text', async ({ page }) => {
   await expect(editor).toBeFocused();
   expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
   expect(await lines()).toEqual({ lines: 10, scrolls: true });
-  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  // What scrolls passes under the pinned footer, which covers it (history-correct-buttons-in-view
+  // proves the footer is on top): each is checked on its own.
+  expect(await layoutProblems(page, '#details > :not(.buttons)')).toEqual([]);
+  expect(await layoutProblems(page, '#details > .buttons')).toEqual([]);
   await expect(page).toHaveScreenshot('history-correct-long.png');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
@@ -416,6 +419,36 @@ test('history-correct-fits-text', async ({ page }) => {
   await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
   await page.keyboard.type(' And one more line.');
   expect((await editor.boundingBox()).height).toBe(dragged);
+});
+
+// #1050 (owner, 18 December 2026, "Botones fijos abajo"): Save and Cancel are a footer pinned to
+// the bottom of the details sheet, in view whatever the box's size: at 900×600, with a 10-line
+// box and "What was heard" shown, and with the sheet scrolled either way.
+test('history-correct-buttons-in-view', async ({ page }) => {
+  const sentence = 'Mention that the release moved to Thursday, that the design review is done, and ask who can take the support rotation next week. ';
+  await page.addInitScript((longText) => {
+    const actions = [{ id: 'details', label: 'Details', key: 'Space' }, { id: 'correct', label: 'Correct for ground truth', key: '⌘E' }, { id: 'undo-edit', label: 'Undo AI edit', key: '' }];
+    const item = { id: 2, started_ms: Date.now() - 5 * 60000, app: 'Mail', language: 'en', text: longText, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 12000, heard: `um ${longText.toLowerCase()}`, actions };
+    window.__mockOverrides = { home_page: () => [item] };
+  }, sentence.repeat(12).trim());
+  await open(page, 'home.html#history');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  const sheet = page.locator('#details');
+  await expect(sheet.locator('textarea')).toBeFocused();
+  await expect(sheet.getByText('What was heard')).toBeVisible();
+  // In view, and the button itself is what a click at its middle reaches.
+  const inView = (name) => sheet.getByRole('button', { name, exact: true }).evaluate((b) => {
+    const r = b.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.bottom <= innerHeight && r.top >= 0 && !!top && b.contains(top);
+  });
+  for (const end of ['top', 'bottom']) {
+    await page.locator('.sheet').evaluate((s, end) => { s.scrollTop = end === 'top' ? 0 : s.scrollHeight; }, end);
+    expect(await inView('Cancel'), `Cancel with the sheet at its ${end}`).toBe(true);
+    expect(await inView('Save as ground truth'), `Save with the sheet at its ${end}`).toBe(true);
+  }
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
 });
 
 // #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
