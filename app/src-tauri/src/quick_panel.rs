@@ -617,9 +617,12 @@ impl Panel {
     }
 
     /// The drag ended with Hyper's cell at `cell`, where the panel is now at its offset from it:
-    /// nothing moves (5.2, "Drop").
+    /// nothing is placed (5.2, "Drop"), but the window server carried the child panel with
+    /// Hyper, so its frame moves by the drag (R-19).
     pub fn drag_ended(&mut self, cell: Rect) {
         if self.dragging && self.parented {
+            self.frame.x += cell.x - self.cell.x;
+            self.frame.y += cell.y - self.cell.y;
             self.cell = cell;
         }
         self.dragging = false;
@@ -628,6 +631,11 @@ impl Panel {
     /// Whether the idle close waits: during a drag, or with the pointer over the panel (R-8).
     pub fn holds_idle(&self) -> bool {
         self.open && (self.dragging || self.pointer_over)
+    }
+
+    /// Whether the pointer at `at` (top-left points) is inside the panel's frame (R-8).
+    pub fn holds_pointer(&self, at: (f64, f64)) -> bool {
+        self.open && crate::sheet_panel::inside(at, self.frame)
     }
 
     /// Hyper moved without a drag to `cell` (a glide's end, a screen change; 5.2): the panel,
@@ -899,7 +907,7 @@ pub mod mac {
             .ok()
             .flatten()
             .map_or(1.0, |m| m.scale_factor());
-        crate::sheet_panel::inside((at.x / scale, at.y / scale), p.frame)
+        p.holds_pointer((at.x / scale, at.y / scale))
     }
 
     /// Hyper moved without a drag to `cell` (Reset position's glide, a screen change, a drop's
@@ -1548,13 +1556,48 @@ mod tests {
         panel.drag_ended(dropped);
         assert!(!panel.holds_idle());
         assert_eq!(panel.cell, dropped);
-        assert_eq!((panel.frame, panel.side), (before.frame, before.side));
+        // The window server carried the child panel with Hyper: Rust's frame moved by the drag.
+        let carried = Rect {
+            x: before.frame.x - 50.0,
+            y: before.frame.y - 40.0,
+            ..before.frame
+        };
+        assert_eq!((panel.frame, panel.side), (carried, before.side));
         // Closed, nothing is placed either.
         let mut closed = open_panel();
         closed.open = false;
         assert_eq!(
             closed.replace(cell(100.0, 100.0), &[LAPTOP], SHEET_DEFAULT),
             None
+        );
+    }
+
+    /// Spec 1049 R-19, AC-6a: a panel above Hyper at the bottom centre, dragged 300 pt along the
+    /// bottom and dropped, then placed again after the drop's glide, keeps its offset to Hyper;
+    /// and the pointer test of the idle close (R-8) reads the frame where the panel now is.
+    #[test]
+    fn drag_drop_then_replace_keeps_the_offset() {
+        let mut panel = open_panel();
+        assert_eq!(panel.side, PanelSide::Above);
+        let before = panel;
+        panel.drag_started();
+        let dropped = cell(before.cell.x - 300.0, before.cell.y);
+        panel.drag_ended(dropped);
+        let centre = |f: Rect| (f.x + f.width / 2.0, f.y + f.height / 2.0);
+        assert!(panel.holds_pointer(centre(Rect {
+            x: before.frame.x - 300.0,
+            ..before.frame
+        })));
+        assert!(!panel.holds_pointer((before.frame.right() - 1.0, before.frame.y + 1.0)));
+        // The drop's glide snaps Hyper 10 pt further.
+        let snap = cell(dropped.x - 10.0, dropped.y);
+        panel.replace(snap, &[LAPTOP], SHEET_DEFAULT);
+        assert_eq!(panel.side, PanelSide::Above);
+        assert!(
+            (panel.frame.x - snap.x - (before.frame.x - before.cell.x)).abs() < 1e-9,
+            "{:?} against {:?}",
+            panel.frame,
+            snap
         );
     }
 
