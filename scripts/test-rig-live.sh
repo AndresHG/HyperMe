@@ -533,6 +533,7 @@ said_awaiting() {
 }
 expect 0 "the verdict says which slice an awaiting check waits for" said_awaiting
 printf 'live::three 1049/6\n' > "$scratch/awaiting-three.txt"
+# shellcheck disable=SC2016 # a script, written as is
 expect 1 "a name on the awaiting list that is no check is red" \
   env -u RIG_AWAITING bash -c '. "$1/scripts/rig-e2e-lib.sh" && . "$1/scripts/rig-live-lib.sh" && AWAITING="$2" && tap="$3" && printf "# live\nok one\nok two\n" > "$tap" && failures=0 && live_verdict "$4"' \
   _ "$root" "$scratch/awaiting-three.txt" "$scratch/a3.tap" "$scratch/checks.txt"
