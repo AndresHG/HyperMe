@@ -323,3 +323,44 @@ async fn the_drafts_are_counted_per_account() {
         serde_json::json!({"rig": seed.drafts.len()})
     );
 }
+
+/// Issue #1072: run on any day, here 15 January 2027 (past the 24 December 2026 the fixed dates
+/// expired on), the seed's mail stays inside the mail cache's window and its answer window, none
+/// of it in the future, and its events keep their time of day and their place after the mail.
+#[test]
+fn the_seed_is_dated_to_the_run() {
+    use time::format_description::well_known::Rfc3339;
+    use time::{Duration, OffsetDateTime, macros::datetime};
+
+    let file = seed(&google(seed_file())).unwrap();
+    let now = datetime!(2027-01-15 08:00 UTC);
+    let dated = dated_to(file.clone(), now).unwrap();
+    let ms = |at: OffsetDateTime| (at.unix_timestamp_nanos() / 1_000_000) as i64;
+    for thread in dated.threads.iter().filter(|t| !t.trashed) {
+        let at = thread.messages.last().unwrap().internal_date.unwrap();
+        assert!(
+            at <= ms(now) && at > ms(now - Duration::days(1)),
+            "{} at {at} is not in the day before {now}",
+            thread.id
+        );
+        assert!(at >= ms(now - hyperme_core::sync::KEEP_MAIL));
+    }
+    // Every date moved by the same whole number of days.
+    let shift = dated.threads[0].messages[0].internal_date.unwrap()
+        - file.threads[0].messages[0].internal_date.unwrap();
+    assert_eq!(shift % 86_400_000, 0);
+    for (moved, was) in dated.threads.iter().zip(&file.threads) {
+        let date = |t: &hyperme_standin::google::Thread| t.messages[0].internal_date.unwrap();
+        assert_eq!(date(moved) - date(was), shift, "{}", moved.id);
+    }
+    for (moved, was) in dated.events.iter().zip(&file.events) {
+        let at = |s: &str| OffsetDateTime::parse(s, &Rfc3339).unwrap();
+        assert_eq!(
+            ms(at(&moved.start)) - ms(at(&was.start)),
+            shift,
+            "{}",
+            moved.id
+        );
+        assert_eq!(ms(at(&moved.end)) - ms(at(&was.end)), shift, "{}", moved.id);
+    }
+}

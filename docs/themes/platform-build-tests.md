@@ -519,7 +519,9 @@ scripts: a delay, a failure (HTTP 503 or a tool error) and Gmail's approval form
 it to the rig: a scenario's `[google]` (a seed in `rig/google/`, accounts, scripts) starts it in
 `rig::prepare` on fresh loopback ports and refuses the scenario if it cannot start; the accounts
 go into the first config as the setup sheet adds them, an invented client and each account's
-refresh token into the in-memory keychain; and `connectors::app_registry`, now the only place the
+refresh token into the in-memory keychain; the seed's dates are moved by whole days so its newest
+inbox message falls in the day before the run starts (`rig::google::dated_to`, #1072), so a fixed
+seed never falls out of the 14-day mail cache; and `connectors::app_registry`, now the only place the
 app builds its connector registry (a source test holds it to one), moves the Google preset's five
 addresses to the stand-in and nothing else. The E2E run starts it with one account and drives
 M-2 to M-6 through the account page's tool selects and Review, and ends with a check that the

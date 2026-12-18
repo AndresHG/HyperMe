@@ -1,6 +1,8 @@
 # Spec 975 (R-3, R-19): the stand-in Google connector's seed for the end-to-end run, invented.
 # T-1 and T-2 of the 0.3.1 steps wait in the inbox; one thread is in the trash; one draft and two
 # events. Only example.com and example.org addresses. Times are milliseconds since 1970.
+# The run moves every date here by whole days so the newest inbox message falls in the day before
+# it starts (rig/google.rs, `dated_to`; issue #1072): the dates below never expire.
 
 [[threads]]
 id = "thread-t1"
