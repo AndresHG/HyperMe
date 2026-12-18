@@ -4,8 +4,8 @@
 // of the main screen; a 420 x 520 non-activating panel is its child window, 8 pt to its left,
 // bottoms level (spec 391 R-10). A press on the stand-in calls `performDrag(with:)`, the window
 // server's drag that Hyper uses (`HyperMeBubble`). A thread of this program posts the press, a
-// drag across the screen at 120 events a second, and the release, at the HID level, as a hand
-// would; so it refuses to run anywhere but a GitHub-hosted macOS runner, with the checks of
+// drag across the screen paced for 120 events a second (the summary gives the rate reached: a
+// virtual runner's sleeps stretch), and the release, at the HID level, as a hand would; so it refuses to run anywhere but a GitHub-hosted macOS runner, with the checks of
 // rig/probe/guard.sh, before it opens anything.
 //
 // It records, and writes to <out>/samples.tsv and <out>/summary.txt:
@@ -14,8 +14,10 @@
 //   - on the main thread, a timer in the common modes: whether the main thread runs during the
 //     window server's drag, and the drag events this program receives (a local monitor);
 //   - in the middle of the drag, from the main thread, a hop (the child moves to Hyper's other
-//     side once it would leave the screen) and later a shrink (520 to 400 pt high), each placed from
-//     the press frame plus the pointer's move (spec 1049, 5.2).
+//     side once it would leave the screen) placed from the press frame plus the pointer's move
+//     (spec 1049, 5.2), and later a shrink (520 to 400 pt high) placed from Hyper's frame as the
+//     window server has it; each logs every source of Hyper's frame, and the offset the child
+//     holds afterwards is compared with the one asked for.
 // It answers 7.4 risk 1's three questions: does the child follow in the same frame; does this
 // program get pointer samples while the window server drags; can the child be re-framed while its
 // parent is being moved. Then risk 2's text field: the child, hidden and shown three times, takes
@@ -130,7 +132,7 @@ final class State: @unchecked Sendable {
     var shrunk = false
     var mainTicksInDrag = 0
     var dragEventsSeen = 0
-    var hopError: String? = nil
+    var reframes: [(at: Double, name: String, side: CGFloat, height: CGFloat)] = []
 
     func dragStart(window: NSRect, pointer: NSPoint) {
         pressFrame = window; pressPointer = pointer; dragging = true
@@ -141,6 +143,16 @@ final class State: @unchecked Sendable {
         drops += 1
         // By hand, one drag that reached the left edge (the hop) is the whole run.
         if byHand && hopped { DispatchQueue.main.async { finish() } }
+    }
+
+    /// Sets the child's frame for Hyper at `h`, logging every source of Hyper's frame.
+    func reframe(_ name: String, from h: NSRect) {
+        let asked = childFrame(for: h, side: side, height: height)
+        let est = hyperNow(), app = hyper.frame, ws = serverHyper() ?? .zero
+        child.setFrame(asked, display: true)
+        reframes.append((now(), name, side, height))
+        notes.add(String(format: "%.3f\t%@: used x %.1f y %.1f; press+pointer x %.1f y %.1f; AppKit x %.1f y %.1f; window server x %.1f y %.1f; child asked x %.1f, child.frame after x %.1f",
+                         now(), name, h.minX, h.minY, est.minX, est.minY, app.minX, app.minY, ws.minX, ws.minY, asked.minX, child.frame.minX))
     }
 
     /// Hyper's frame from the press frame plus the pointer's move (5.2).
@@ -160,12 +172,10 @@ final class State: @unchecked Sendable {
         let h = hyperNow()
         if !hopped, h.minX - gap - childSize.width < usable.minX {
             side = 1; hopped = true
-            child.setFrame(childFrame(for: h, side: side, height: height), display: true)
-            notes.add("\(now())\thop to the right, from hyper x \(Int(h.minX))")
-        } else if hopped, !shrunk, h.minX > usable.minX + 600 {
+            reframe("hop (press plus pointer)", from: h)
+        } else if hopped, !shrunk, h.minX > usable.minX + 600, let ws = serverHyper() {
             height = 400; shrunk = true
-            child.setFrame(childFrame(for: h, side: side, height: height), display: true)
-            notes.add("\(now())\tshrink to 400, from hyper x \(Int(h.minX))")
+            reframe("shrink (window server)", from: ws)
         }
     }
 }
@@ -192,6 +202,12 @@ func cgBounds(_ ids: [CGWindowID]) -> [CGWindowID: CGRect] {
         out[CGWindowID(n)] = r
     }
     return out
+}
+
+/// Hyper's frame as the window server has it, in AppKit's bottom-left coordinates.
+func serverHyper() -> NSRect? {
+    guard let b = cgBounds([CGWindowID(hyper.windowNumber)])[CGWindowID(hyper.windowNumber)] else { return nil }
+    return NSRect(x: b.minX, y: screen.frame.maxY - b.maxY, width: b.width, height: b.height)
 }
 
 // CVDisplayLink, deprecated since macOS 15 but working, because it calls back on its own thread:
@@ -250,9 +266,13 @@ func script() {
             usleep(8_333)
         }
     }
+    let glideStart = now()
     glide(from, leftmost, seconds: 4)
     let back = CGPoint(x: usable.minX + 900, y: leftmost.y)
     glide(leftmost, back, seconds: 3)
+    let glideSeconds = (now() - glideStart) / 1000
+    notes.add(String(format: "%.3f\tposted %d drag events over %.1f s (%.0f a second; paced for 120)",
+                     now(), 7 * 120, glideSeconds, Double(7 * 120) / glideSeconds))
     usleep(200_000)
     post(.leftMouseUp, back)
     usleep(1_000_000)
@@ -295,16 +315,20 @@ func finish() {
 
     // Risk 1, question 1: the child's offset from Hyper, frame by frame. Between re-frames the
     // offset must not change while Hyper moves; a frame where it does (by over 1 pt) is a lag.
+    // Rows before both windows show (zero bounds) are left out, and so is each pair of frames
+    // within 150 ms after a re-frame, which the re-frame itself moves.
+    let s = State.shared
+    let settling = { (t: Double) in s.reframes.contains { t >= $0.at && t <= $0.at + 150 } }
     var moved = 0, lagged = 0, maxLag: Double = 0
     var prev: [Double]? = nil
+    var good: [[Double]] = []
     for line in rows {
         let v = line.split(separator: "\t").compactMap { Double($0) }
-        guard v.count == 9 else { continue }
+        guard v.count == 9, v[5] > 0, v[1] != 0 || v[2] != 0 else { continue }
+        good.append(v)
         if let p = prev {
             let hyperMoved = abs(v[1] - p[1]) > 0.5 || abs(v[2] - p[2]) > 0.5
-            let reframed = abs(v[5] - p[5]) > 0.5 || abs(v[6] - p[6]) > 0.5 ||
-                abs((v[3] - v[1]) - (p[3] - p[1])) > 300 // the hop changes side
-            if hyperMoved && !reframed {
+            if hyperMoved && !settling(v[0]) && !settling(p[0]) {
                 moved += 1
                 let dx = (v[3] - v[1]) - (p[3] - p[1])
                 let dy = (v[4] - v[2]) - (p[4] - p[2])
@@ -315,7 +339,17 @@ func finish() {
         }
         prev = v
     }
-    let s = State.shared
+    // The offset the child holds after each re-frame, against the one asked for (window-server
+    // coordinates: top-left origin, so y is Hyper's 96 pt less the child's height).
+    var reframeLines: [String] = []
+    for r in s.reframes {
+        guard let v = good.first(where: { $0[0] > r.at + 150 }) else { continue }
+        let wantX = r.side > 0 ? 96 + gap : -(gap + childSize.width)
+        let wantY = 96 - r.height
+        reframeLines.append(String(format: "after %@, child offset from Hyper\t%.1f, %.1f (asked %.0f, %.0f)",
+                                   r.name, v[3] - v[1], v[4] - v[2], wantX, wantY))
+    }
+    let roundsOK = fieldResults.count == 3 && fieldResults.allSatisfy { $0.hasSuffix("key=true\tfieldEditor=true\ttext=x") }
     let final = cgBounds([CGWindowID(hyper.windowNumber), CGWindowID(child.windowNumber)])
     var summary = [
         "display frames sampled\t\(rows.count)",
@@ -326,7 +360,7 @@ func finish() {
         "drag events this program received during the drag\t\(s.dragEventsSeen)",
         "hopped mid-drag\t\(s.hopped)",
         "shrunk mid-drag\t\(s.shrunk)",
-    ]
+    ] + reframeLines
     if let h = final[CGWindowID(hyper.windowNumber)], let c = final[CGWindowID(child.windowNumber)] {
         summary.append(String(format: "after the drop, child offset from Hyper\t%.1f, %.1f; size %.0f x %.0f",
                               c.minX - h.minX, c.minY - h.minY, c.width, c.height))
@@ -338,7 +372,9 @@ func finish() {
     try? text.write(to: outDir.appendingPathComponent("summary.txt"), atomically: true, encoding: .utf8)
     print(text, terminator: "")
     // A run that saw no frames, or never saw Hyper move, measured nothing: it fails.
-    exit(rows.isEmpty || moved == 0 ? 1 : 0)
+    // Scripted, it also fails without the hop, the shrink and three good text-field rounds.
+    let measured = !good.isEmpty && moved > 0
+    exit(measured && (byHand || (s.hopped && s.shrunk && roundsOK)) ? 0 : 1)
 }
 
 // MARK: - Start

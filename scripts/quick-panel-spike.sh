@@ -10,7 +10,7 @@
 #    Escape. Click to the panel's first frame with content from the perf marks (`click`, then
 #    `drawn sheet`, as scripts/gate-391.sh reads them), the first open apart. Memory (the app and
 #    the WebKit helpers it is responsible for) with Hyper alone, with the panel open, and 30 s after
-#    it closed; processor time over 30 s in each of those three states.
+#    it closed; processor time over 30 s alone and after, over 100 s open (spec 1049 R-21).
 # 2. The spike (spikes/quickpanel-child/Spike.swift): 7.4 risk 1's three questions and risk 2's
 #    text field; its summary is copied into the report.
 # 3. SwiftUI linked and never opened (7.3, risk 4): the idle program built with and without
@@ -76,20 +76,24 @@ app_mb() {
 "
   done
   printf '# %s\n%s' "$1" "$readings" >> "$mem"
+  local own total
   total=$(printf '%s' "$readings" | memory_total "$pid")
-  own=$(printf '%s' "$readings" | awk -v app="$pid" '$1 == app { print $2 }')
-  printf '%s %s' "$(echo "scale=1; ${own:-0} / 1024" | bc)" "$(echo "scale=1; ${total:-0} / 1024" | bc)"
+  own=$(printf '%s' "$readings" | awk -v app="$pid" '$1 == app && $2 ~ /^[0-9]+$/ { print $2 }')
+  # A reading that failed is n/a, never 0; the run fails on it.
+  printf '%s %s' "$(mb "$own")" "$(mb "$total")"
 }
-# Processor time of the app and its helpers over 30 s, as a share of one core.
-cpu_30s() {
+mb() { if [ -n "$1" ]; then echo "scale=1; $1 / 1024" | bc; else echo n/a; fi; }
+# Processor time of the app and its helpers over <seconds>, as a share of one core. The helpers are
+# those alive at the start.
+cpu_over() {
   local pids a b
   pids="$pid $(hm_responsible_pids "$pid" | tr '\n' ' ')"
   # shellcheck disable=SC2086 # one argument per pid
   a=$(hm_cpu_seconds $pids)
-  sleep 30
+  sleep "$1"
   # shellcheck disable=SC2086
   b=$(hm_cpu_seconds $pids)
-  echo "scale=2; ($b - $a) * 100 / 30" | bc
+  echo "scale=2; ($b - $a) * 100 / $1" | bc
 }
 # shellcheck disable=SC2329 # called through until_n
 sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ]; }
@@ -134,7 +138,7 @@ opened=0
 if [ "$web_ok" = 1 ]; then
   sleep 30
   read -r idle_own idle_all <<< "$(app_mb idle)"
-  idle_cpu=$(cpu_30s)
+  idle_cpu=$(cpu_over 30)
   for i in $(seq 1 20); do
     # shellcheck disable=SC2086 # two numbers
     "$gesture" click $bubble
@@ -146,7 +150,7 @@ if [ "$web_ok" = 1 ]; then
     sleep 2
     if [ "$i" = 20 ]; then
       read -r open_own open_all <<< "$(app_mb open)"
-      open_cpu=$(cpu_30s)
+      open_cpu=$(cpu_over 100)
     fi
     "$gesture" key escape hid
     until_n 10 sheet_closed || say "# web: open $i: the panel still open 10 s after Escape"
@@ -154,7 +158,7 @@ if [ "$web_ok" = 1 ]; then
   done
   sleep 28
   read -r after_own after_all <<< "$(app_mb after)"
-  after_cpu=$(cpu_30s)
+  after_cpu=$(cpu_over 30)
 fi
 stop
 
@@ -182,7 +186,7 @@ idle_mb() {
   kib=$(hm_footprint_exact_kib "$p")
   kill "$p" 2> /dev/null
   wait "$p" 2> /dev/null
-  echo "scale=2; ${kib:-0} / 1024" | bc
+  if [ -n "$kib" ]; then echo "scale=2; $kib / 1024" | bc; else echo n/a; fi
 }
 appkit_mb=$(idle_mb "$idle_appkit")
 swiftui_mb=$(idle_mb "$idle_swiftui")
@@ -225,11 +229,13 @@ if [ -n "$gate_copy" ] && until_n 90 said "now click Hyper" && until_n 10 gate_b
     "$gesture" click $outside
     sleep 2
   done
+  # The owner clicks the terminal before this open; here stdin is a pipe, so there is no window
+  # to click, and gate-391.sh's own check (the panel open at Return and through the 100 s) holds.
   # shellcheck disable=SC2086
   "$gesture" click $gate_hyper
   sleep 3
   echo >&3
-  if until_n 60 said "close the panel with a click"; then
+  if until_n 130 said "close the panel with a click"; then
     # shellcheck disable=SC2086
     "$gesture" click $outside
     sleep 1
@@ -252,7 +258,13 @@ gate_exit=$?
 [ "$gate_exit" = 0 ] || gate_ok=0
 # Its numbers must be there: 21 timed opens and the three memory readings.
 grep -q '| Opened | .* | 21 |' "$work/gate-sheet.md" 2> /dev/null || gate_ok=0
+grep -q '| Outside | 21 |' "$work/gate-sheet.md" 2> /dev/null || gate_ok=0
 grep -q 'n/a' "$work/gate-sheet.md" 2> /dev/null && gate_ok=0
+# The web panel's and the idle programs' readings: none may be n/a.
+mem_ok=1
+case " $idle_own $idle_all $open_own $open_all $after_own $after_all $appkit_mb $swiftui_mb $appkit_mb2 $swiftui_mb2 " in
+  *" n/a "* | *"  "*) mem_ok=0; say "# a memory reading failed (n/a)" ;;
+esac
 
 # --- The report -------------------------------------------------------------------------------
 
@@ -271,11 +283,11 @@ grep -q 'n/a' "$work/gate-sheet.md" 2> /dev/null && gate_ok=0
   echo "| --- | --- | --- | --- | --- | --- |"
   echo "| ms | ${first:-n/a} | $(pick 0.5) | $(pick 0.9) | $(echo "$rest" | tail -1) | $n_rest |"
   echo
-  echo "| State | App (MB) | App and WebKit helpers (MB) | Processor, app and helpers, over 30 s (% of one core) |"
+  echo "| State | App (MB) | App and WebKit helpers (MB) | Processor, app and helpers (% of one core) |"
   echo "| --- | --- | --- | --- |"
-  echo "| Hyper alone, settled | ${idle_own:-n/a} | ${idle_all:-n/a} | ${idle_cpu:-n/a} |"
-  echo "| Panel open (20th open, 2 s after) | ${open_own:-n/a} | ${open_all:-n/a} | ${open_cpu:-n/a} |"
-  echo "| 30 s after it closed | ${after_own:-n/a} | ${after_all:-n/a} | ${after_cpu:-n/a} |"
+  echo "| Hyper alone, settled (CPU over 30 s) | ${idle_own:-n/a} | ${idle_all:-n/a} | ${idle_cpu:-n/a} |"
+  echo "| Panel open (20th open, 2 s after; CPU over 100 s) | ${open_own:-n/a} | ${open_all:-n/a} | ${open_cpu:-n/a} |"
+  echo "| 30 s after it closed (CPU over 30 s) | ${after_own:-n/a} | ${after_all:-n/a} | ${after_cpu:-n/a} |"
   echo
   echo "## The child-window spike (7.4, risks 1 and 2)"
   echo
@@ -300,4 +312,4 @@ grep -q 'n/a' "$work/gate-sheet.md" 2> /dev/null && gate_ok=0
 } > "$report"
 cat "$report"
 cat "$tap"
-[ "$web_ok" = 1 ] && [ "$opened" -gt 0 ] && [ "$spike_exit" = 0 ] && [ "$gate_ok" = 1 ]
+[ "$web_ok" = 1 ] && [ "$opened" -gt 0 ] && [ "$mem_ok" = 1 ] && [ "$spike_exit" = 0 ] && [ "$gate_ok" = 1 ]

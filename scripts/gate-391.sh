@@ -32,10 +32,11 @@
 #
 # `--only sheet` is slice 3's live check of the quick sheet: one copy, the bubble in the middle of
 # the main screen, clicks that open the sheet (`HYPERME_GATE_391_SHEET`). The person follows the
-# steps the terminal prints (spec 1049, slice 0: 55 s untouched, 20 opens each closed by a click outside and
-# a 21st left open, Return, a click outside, Return, 60 s untouched; about 5 minutes). It reports click to the sheet's
-# first frame with content (R-32), memory and CPU with Hyper alone, with the panel open and after it
-# closed, each close cause seen (R-26) and the focus table.
+# steps the terminal prints (spec 1049, slice 0: 55 s untouched, 20 opens each closed by a click outside;
+# a click on the terminal, a 21st open, Return, 100 s untouched; a click outside, Return, 60 s untouched;
+# about 7 minutes). It reports click to the sheet's first frame with content (R-32), memory and CPU
+# with Hyper alone, with the panel open (over 100 s, R-21) and after it closed, each close cause seen
+# (R-26) and the focus table. A reading taken while the panel was not in the state it names is n/a.
 #
 # `--only gestures` runs the native copy for the owner's gestures alone: no taps, no idle
 # windows, the bubble in the middle of the main screen (away from the owner's own HyperMe), a live
@@ -276,6 +277,11 @@ hyper() {
 # The copy's memory with its helpers; n/a when no WebKit helper was found, since the copy alone is
 # not the measure (spec 1049, slice 0: the first runner pass counted the copy alone, 19 MB).
 sheet_memory() { if [ "$(pids | wc -l)" -gt 1 ]; then memory "$1"; else echo n/a; fi; }
+# Whether the panel is open now, from the marks: its last "drawn sheet" after its last "closed …".
+sheet_is_open() {
+  sort -t "$(printf '\t')" -k2,2n "$work/sheet.marks" 2>/dev/null | awk -F '\t' '
+    $1 == "drawn sheet" { o = 1 } $1 ~ /^closed / { o = 0 } END { exit !o }'
+}
 sheet() {
   webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/sheet.marks" \
@@ -285,21 +291,36 @@ sheet() {
   started=$(date +%s)
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped at launch." >&2; app_pid=""; exit 1; }
-  # Spec 1049, slice 0: memory and CPU with Hyper alone, with the panel open, and after it closed,
-  # each over 30 s, with the person's steps in between.
+  # Spec 1049, slice 0: memory and CPU with Hyper alone (30 s), with the panel open (100 s, R-21)
+  # and after it closed (30 s), with the person's steps in between.
   echo "sheet: pid $app_pid. Hyper, the test bubble, is in the middle of the screen. Touch nothing for 55 s." >&2
   sleep 25
   sheet_mem_idle=$(sheet_memory sheet-idle); c0=$(cpu); sleep 30; sheet_cpu_idle=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
   notify "Your turn: open and close the panel"
   # A test copy holds no Esc without HYPERME_DEV_KEYS (#845): a click outside closes the panel.
-  echo "sheet: now click Hyper 20 times, closing the panel each time with a click on an empty part of the desktop; then click Hyper once more, leave the panel open, and press Return here." >&2
+  # The terminal is clicked before the 21st open: a click in another app closes the panel.
+  echo "sheet: now click Hyper 20 times, closing the panel each time with a click on an empty part of the desktop. Then click this terminal window, click Hyper once more, and press Return here without clicking anything else; touch nothing for 100 s." >&2
   read -r _ || true
-  sheet_mem_open=$(sheet_memory sheet-open); c0=$(cpu); sleep 30; sheet_cpu_open=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  sleep 1
+  if sheet_is_open; then
+    sheet_mem_open=$(sheet_memory sheet-open); c0=$(cpu); sleep 100
+    if sheet_is_open; then
+      sheet_cpu_open=$(echo "scale=2; ($(cpu) - $c0) * 100 / 100" | bc)
+    else
+      sheet_mem_open=n/a; echo "sheet: the panel closed during the 100 s; the open row is n/a." >&2
+    fi
+  else
+    echo "sheet: the panel was not open when Return came; the open row is n/a." >&2
+  fi
   notify "Close the panel"
   echo "sheet: close the panel with a click on an empty part of the desktop, then press Return here and touch nothing for 60 s." >&2
   read -r _ || true
   sleep 30
-  sheet_mem_after=$(sheet_memory sheet-after); c0=$(cpu); sleep 30; sheet_cpu_after=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  if sheet_is_open; then
+    echo "sheet: the panel is still open; the after row is n/a." >&2
+  else
+    sheet_mem_after=$(sheet_memory sheet-after); c0=$(cpu); sleep 30; sheet_cpu_after=$(echo "scale=2; ($(cpu) - $c0) * 100 / 30" | bc)
+  fi
   kill "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
   echo "All done, thank you. The test copy is gone." >&2
@@ -450,7 +471,7 @@ if [ "$only" = sheet ]; then
 | Copy and its WebKit helpers (spec 1049, slice 0) | Memory (MB) | CPU over 30 s (% of one core) |
 | --- | --- | --- |
 | Hyper alone, settled | ${sheet_mem_idle:-n/a} | ${sheet_cpu_idle:-n/a} |
-| Panel open | ${sheet_mem_open:-n/a} | ${sheet_cpu_open:-n/a} |
+| Panel open (over 100 s) | ${sheet_mem_open:-n/a} | ${sheet_cpu_open:-n/a} |
 | 30 s after it closed | ${sheet_mem_after:-n/a} | ${sheet_cpu_after:-n/a} |
 
 | Closed by | Times |
