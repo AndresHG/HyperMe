@@ -660,7 +660,10 @@ it is listed, its own `not ok`, reported exactly once, does not turn the run red
 a missing line or a second line does. The slice that makes it pass takes it off the list in its
 own pull request, so no check turns green unseen and none stays red by mistake. Slice 1 adds
 `e2e::panel_tabs_show_the_seed` (awaiting slice 3) and `live::panel_follows_drag` (awaiting
-slice 6, the hop).
+slice 6, the hop). Slice 1's `drag_verdict` checks the offset, the hop and the usable area in
+every frame; before slice 6 takes the drag check off the list it adds the rest of AC-6 and R-19:
+Rust received one `placed` per hop with the new side, Hyper's `set_sheet_open` side followed it,
+and while the panel shrinks the offset is the one geometry gives for that frame.
 
 ### The panel and its interface
 

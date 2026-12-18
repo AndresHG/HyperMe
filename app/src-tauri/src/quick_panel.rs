@@ -337,8 +337,8 @@ mod tests {
         }
     }
 
-    /// The rig's answer echoes the decoded event with its name, so an end to end test reads what
-    /// Rust understood (`scripts/rig-e2e-lib.sh`, `rig_panel`).
+    /// Spec 1049 AC-2: the rig's answer echoes the decoded event with its name, so an end to end
+    /// test reads what Rust understood (`scripts/rig-e2e-lib.sh`, `rig_post`).
     #[test]
     fn a_decoded_event_echoes_with_its_name() {
         let event = decode(kind::TAB, br#"{"n":0}"#).unwrap();

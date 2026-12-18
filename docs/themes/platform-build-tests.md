@@ -579,6 +579,14 @@ morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its fi
 quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
 
+**Checks added red** (spec 1049 slice 1, approved by the coordinator on 18 December 2026): a live
+or end to end check may join before the code it checks, failing. It then also goes on
+`rig/awaiting-checks.txt` with the spec and slice that will make it pass. While it is listed, its
+own `not ok`, once, keeps the night and the end to end run green; its `ok`, a skip, a missing line
+or a second line is red, and so is a name on the list that is not a check. The slice that makes
+it pass takes it off the list in its own pull request. Unlike the quarantine, the list holds
+checks that never passed, and has no end date. See spec 671, section 5, "Checks added red".
+
 **System dialogs are never clicked**, not even Deny: a permission, the keychain, a password.
 Stop your own copy by pid and report the dialog. Screenshots are of your own test windows only.
 
