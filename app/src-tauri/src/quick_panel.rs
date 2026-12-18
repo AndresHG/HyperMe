@@ -539,6 +539,56 @@ pub struct Panel {
     pub cell: Rect,
     pub frame: Rect,
     pub side: PanelSide,
+    /// Which opening of the panel this is (`mac::open` counts them), so work started for one
+    /// opening never acts on a later one (review of slice 2, items 2 and 7).
+    pub opening: u64,
+}
+
+/// What an open came to (review of slice 2, items 2 and 5).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Opened {
+    /// Set, and the sheet is still the slot's view: draw it.
+    Open(Panel),
+    /// A newer view took the slot before the check: the open was undone (R-14b).
+    Replaced,
+    /// No screen to open on: nothing was set, and the caller ends the sheet.
+    NoScreen,
+}
+
+/// Opens the panel as opening `opening` in `slot` on `screen` (Hyper's place, `None` when
+/// hidden, and the usable area): the panel is set first, then `still` (the view slot's check,
+/// taken under the runtime's lock, never with `slot` held) says whether the sheet is still the
+/// slot's view. A view that took the slot after the check finds the panel set and closes it; one
+/// that took it before makes this undo the open, unless the panel was opened again meanwhile.
+pub fn open_in(
+    slot: &std::sync::Mutex<Option<Panel>>,
+    screen: Option<(Option<Place>, Rect)>,
+    opening: u64,
+    still: impl FnOnce() -> bool,
+) -> Opened {
+    fn guard(s: &std::sync::Mutex<Option<Panel>>) -> std::sync::MutexGuard<'_, Option<Panel>> {
+        s.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    let Some((place, area)) = screen else {
+        return Opened::NoScreen;
+    };
+    // Slice 2 has no rows: To do's count is 0, so it agrees with "Nothing to do right now";
+    // slice 3 fills both from the reads Home uses.
+    let p = Panel {
+        opening,
+        ..Panel::opened(place, area, geometry::SHEET_DEFAULT, 0, 0)
+    };
+    *guard(slot) = Some(p);
+    if still() {
+        return Opened::Open(p);
+    }
+    if let Some(q) = guard(slot)
+        .as_mut()
+        .filter(|q| q.open && q.opening == opening)
+    {
+        q.open = false;
+    }
+    Opened::Replaced
 }
 
 impl Panel {
@@ -558,6 +608,7 @@ impl Panel {
             cell: place.cell(),
             frame: sheet.frame,
             side: sheet.side,
+            opening: 0,
         }
     }
 
@@ -638,7 +689,23 @@ impl Panel {
 
     /// Whether the pointer at `at` (top-left points) is inside the panel's frame (R-8).
     pub fn holds_pointer(&self, at: (f64, f64)) -> bool {
-        self.open && crate::sheet_panel::inside(at, self.frame)
+        let f = self.frame;
+        self.open && at.0 >= f.x && at.0 < f.right() && at.1 >= f.y && at.1 < f.bottom()
+    }
+
+    /// [`Panel::replace`] for the opening `opening` only: `None` when the panel was closed and
+    /// opened again since that work started (review of slice 2, item 7).
+    pub fn replace_for(
+        &mut self,
+        opening: u64,
+        cell: Rect,
+        areas: &[Rect],
+        saved: Size,
+    ) -> Option<Follow> {
+        if self.opening != opening {
+            return None;
+        }
+        self.replace(cell, areas, saved)
     }
 
     /// Hyper moved without a drag to `cell` (a glide's end, a screen change; 5.2): the panel,
@@ -808,22 +875,23 @@ pub mod mac {
         })
     }
 
-    /// Opens the native panel as the view slot's `sheet` (R-14b): beside Hyper, as its child, or
-    /// with Hyper hidden where Hyper would rest, with no parent (R-14c). Not under the runtime's
-    /// lock.
-    pub fn open(app: &AppHandle) {
-        let Some((place, area)) = crate::runtime::screen(app) else {
-            return;
-        };
-        let Some(screens) = crate::native_bubble::mac::screens(app) else {
-            return;
+    /// Opens the native panel as the view slot's `sheet` shown at `generation` (R-14b): beside
+    /// Hyper, as its child, or with Hyper hidden where Hyper would rest, with no parent (R-14c).
+    /// Not under the runtime's lock; the slot is checked again after the panel is set
+    /// ([`super::open_in`]).
+    pub fn open(app: &AppHandle, generation: u64) -> super::Opened {
+        static OPENINGS: AtomicU64 = AtomicU64::new(0);
+        let screens = crate::native_bubble::mac::screens(app);
+        let screen = crate::runtime::screen(app).filter(|_| screens.is_some());
+        let opening = OPENINGS.fetch_add(1, Ordering::Relaxed) + 1;
+        let opened = super::open_in(&PANEL, screen, opening, || {
+            crate::runtime::sheet_still_shown(app, generation)
+        });
+        let (super::Opened::Open(p), Some(screens)) = (opened, screens) else {
+            return opened;
         };
         let flip = screens.main_height;
         FLIP.store(flip.to_bits(), Ordering::Relaxed);
-        // Slice 2 has no rows: To do's count is 0, so it agrees with "Nothing to do right now";
-        // slice 3 fills both from the reads Home uses.
-        let p = Panel::opened(place, area, SHEET_DEFAULT, 0, 0);
-        *panel() = Some(p);
         let main = Main(app.clone());
         main.geometry_context(&super::context(&screens.areas, flip, SHEET_DEFAULT));
         main.open(
@@ -832,6 +900,7 @@ pub mod mac {
             p.side.byte(),
             p.parented,
         );
+        opened
     }
 
     /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
@@ -917,9 +986,9 @@ pub mod mac {
     /// glide; 5.2): once the move is over, the open panel gets the screens again and is placed
     /// inside the usable area (AC-6a). Never during a drag (`Panel::replace`).
     pub fn bubble_moved(app: &AppHandle, cell: Rect, glide_ms: u32) {
-        if !is_open() {
+        let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
             return;
-        }
+        };
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             if glide_ms > 0 {
@@ -937,7 +1006,8 @@ pub mod mac {
                     return;
                 };
                 let before = (p.frame, p.side);
-                p.replace(cell, &screens.areas, SHEET_DEFAULT)
+                // Closed and opened again during the glide: that opening placed itself.
+                p.replace_for(opening, cell, &screens.areas, SHEET_DEFAULT)
                     .filter(|f| (f.frame, f.side) != before || f.hopped)
             };
             let main = Main(app.clone());
@@ -1601,6 +1671,67 @@ mod tests {
             "{:?} against {:?}",
             panel.frame,
             snap
+        );
+    }
+
+    /// Spec 1049 R-14b (review of slice 2, item 2): the panel is set before the view slot is
+    /// checked again, so a card that takes the slot after the check finds it open and closes it;
+    /// a card that took it before the check undoes the open. Undoing never closes a panel opened
+    /// since. Item 5: with no screen nothing opens, so the caller ends the sheet.
+    #[test]
+    fn a_card_between_the_check_and_the_open_wins() {
+        let slot = std::sync::Mutex::new(None::<Panel>);
+        let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
+        let seen = std::cell::Cell::new(false);
+        let opened = open_in(&slot, area, 1, || {
+            seen.set(
+                slot.lock()
+                    .unwrap()
+                    .is_some_and(|p| p.open && p.opening == 1),
+            );
+            true
+        });
+        assert!(seen.get(), "set before the check");
+        assert_eq!(opened, Opened::Open(slot.lock().unwrap().unwrap()));
+        let replaced = open_in(&slot, area, 2, || false);
+        assert_eq!(replaced, Opened::Replaced);
+        assert!(!slot.lock().unwrap().unwrap().open, "undone");
+        // Opened again (5) while 4 was being checked: undoing 4 leaves 5 alone.
+        let late = open_in(&slot, area, 4, || {
+            *slot.lock().unwrap() = Some(Panel {
+                opening: 5,
+                ..open_panel()
+            });
+            false
+        });
+        assert_eq!(late, Opened::Replaced);
+        assert!(
+            slot.lock()
+                .unwrap()
+                .is_some_and(|p| p.open && p.opening == 5)
+        );
+        // Item 5: no screen, nothing set.
+        let empty = std::sync::Mutex::new(None::<Panel>);
+        assert_eq!(open_in(&empty, None, 6, || true), Opened::NoScreen);
+        assert!(empty.lock().unwrap().is_none());
+    }
+
+    /// Spec 1049 AC-6a (review of slice 2, item 7): a place computed for one opening of the panel
+    /// (a glide's end, after its sleep) is dropped when the panel was closed and opened again.
+    #[test]
+    fn a_place_for_an_earlier_opening_is_dropped() {
+        let mut panel = Panel {
+            opening: 2,
+            ..open_panel()
+        };
+        let home = Place::bottom_centre(LAPTOP).cell();
+        let moved = cell(home.x - 400.0, home.y);
+        assert_eq!(panel.replace_for(1, moved, &[LAPTOP], SHEET_DEFAULT), None);
+        assert_eq!(panel.cell, home);
+        assert!(
+            panel
+                .replace_for(2, moved, &[LAPTOP], SHEET_DEFAULT)
+                .is_some()
         );
     }
 

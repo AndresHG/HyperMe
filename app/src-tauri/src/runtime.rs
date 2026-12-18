@@ -1469,7 +1469,17 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         }
         paint_hidden(app, generation);
         place(app, geometry::PILL_SIZE.0);
-        crate::quick_panel::mac::open(app);
+        // Checked again once the panel is set: a card that took the slot in between wins (R-14b).
+        match crate::quick_panel::mac::open(app, generation) {
+            crate::quick_panel::Opened::Open(_) => {}
+            crate::quick_panel::Opened::Replaced => return None,
+            // Nothing to open on: the sheet ends, so no claim on the keyboard is left (review of
+            // slice 2, item 5).
+            crate::quick_panel::Opened::NoScreen => {
+                close_sheet(app, crate::sheet_panel::Close::Page);
+                return None;
+            }
+        }
     } else if view.kind == crate::sheet_panel::KIND {
         // Spec 391, R-15: one resize at the sheet's size beside the bubble, then the page's
         // spring; only while the sheet is still this view (review of PR 446: a dictation starting
@@ -1510,7 +1520,7 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
 }
 
 /// The sheet shown at `generation` is still the view on the panel.
-fn sheet_still_shown(app: &AppHandle, generation: u64) -> bool {
+pub(crate) fn sheet_still_shown(app: &AppHandle, generation: u64) -> bool {
     let shared = lock(app);
     crate::sheet_panel::still_shown(
         shared.view.as_ref().map(|v| v.kind),
