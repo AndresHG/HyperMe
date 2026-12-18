@@ -187,6 +187,10 @@ Not here: the tools a command calls on a connector
   - **The owner decided Q-1 on 18 December 2026:** one joined call on Haiku for now, with that
     thread line, revisited with OpenRouter later
     ([#1074](https://github.com/AndresHG/hyperme/issues/1074)).
+  - **Q-5, the owner, 18 December 2026, by button on
+    [#1083](https://github.com/AndresHG/hyperme/issues/1083):** "Automático y aviso". People
+    whose earlier pick of the default model was removed get Automatic, and the release notes
+    say so.
   - [Spec 1037](../../specs/1037-commands-model/spec.md) also keeps today's split for models
     with no scores, among them Groq gpt-oss-20b (the default) and, for now, GPT-6 Luna. It
     adds an Automatic Commands model under Advanced.
