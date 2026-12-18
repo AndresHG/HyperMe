@@ -39,7 +39,9 @@ asked to measure three splits before choosing:
 
 - When the Commands model has been measured with a split, a command's words go to that model
   alone. Every command that stage 1 leaves undecided is understood at least as accurately as
-  with today's split, measured on the same cases in the same sitting, and within the deadline.
+  with the split it replaces, within the deadline. That split is the classifier and stage 3 on
+  the same model (option b), measured on the same cases in the same sitting. Today's classifier
+  on Groq gpt-oss-20b is not measured: the owner chose no paid Groq (Q-2).
 - When the Commands model has not been measured, commands work as they do today.
 - The Commands model is chosen automatically from the providers the person has keys for, by a
   rule that reads measured numbers. It can be changed under Advanced.
@@ -99,10 +101,11 @@ asked to measure three splits before choosing:
   request.
 - R-1b. When a mail thread is open in Chat, and the joined call offers `draft_reply`, its prompt
   shall also carry one line with the draft_reply row's own description from the config: "This
-  chat is about one email thread. draft_reply: <the row's description>." Code shall not repeat
-  the description's words. *Without the line, a joined Haiku call pasted 27 of 90 reply asks
-  as dictation; with it, none (research note, "Results on the bigger set").*
-- R-1a. When the Commands model has no scores, HyperMe shall run today's split (spec 27, C-8):
+  chat is about one email thread. draft_reply: <the row's description>." It goes after stage 3's
+  prompt and before the personal dictionary line. Code shall not repeat the description's words.
+  *The measured prompt had an empty dictionary.* *Without the line, a joined Haiku call missed 27 of 90 reply asks
+  (23 pasted as dictation, 4 made into tasks); with it, none (research note, "Results on the bigger set").*
+- R-1a. When the Commands model has no score for the joined split, HyperMe shall run today's split (spec 27, C-8):
   the classifier on the cleanup model, then stage 3. *This keeps the default Groq-only setup as
   it is today until that model is measured (Q-2).*
 - R-2. When stage 1 decides one row, HyperMe shall send the same stage 3 request as today.
@@ -117,8 +120,11 @@ asked to measure three splits before choosing:
   A `just_dictation` answer shows the "didn't understand" card (`Understood::Paste`; spec 27,
   R-23 as amended on 5 December 2026). The router counts as sure, as it does today after a
   classifier's row.
-- R-5. When the Commands model fails, including on a rate limit (#1036), the joined call shall go
-  to the cleanup fallback, as stage 3 does today (spec 27, R-21; spec 560, R-23 and R-24a).
+- R-5. When the Commands model fails on a stage 1 miss, including on a rate limit (#1036),
+  HyperMe shall run today's split on the cleanup fallback: the classifier, then stage 3, as
+  today (spec 27, R-21; spec 560, R-23 and R-24a). *The joined call is measured only on the
+  scored model, and the fallback is the unmeasured default (Groq gpt-oss-20b), so it gets the
+  path it runs today.*
 - R-6. In a mail thread, when the joined call's only tools besides `just_dictation` would be
   `draft_reply`, HyperMe shall skip the model as today (spec 381, R-23b). When other rows are
   offered too, the joined call is sent, and `draft_reply` is one of its tools. *This amends
@@ -141,7 +147,8 @@ asked to measure three splits before choosing:
   model shall write `[models.commands]`. Picking Automatic shall remove that section (spec 560,
   R-51).
 - R-12. While the setting is Automatic, HyperMe shall use the model this rule chooses:
-  1. Candidates are catalogue models that have scores and belong to a provider with a key.
+  1. Candidates are catalogue models that have a score for the joined split and belong to a
+     provider with a key.
   2. Drop a candidate whose p90 of stages 2 and 3, plus the speech allowance, passes the command
      deadline (spec 27, R-20).
   3. Keep the candidates with the highest count right. Two counts within one answer of each
@@ -156,7 +163,8 @@ asked to measure three splits before choosing:
 - R-13. A model's command scores shall be a nested table under its catalogue entry
   (`default-providers.toml`, `ModelEntry`), read with `serde(default)` so that entries without
   scores stay valid. A score holds:
-  - the split and the reasoning level measured;
+  - the split (only `joined` for now; the reader refuses any other value) and the reasoning
+    level measured;
   - the number of answers and the count right;
   - p50 and p90 of stages 2 and 3;
   - the cost per command in USD;
@@ -204,14 +212,16 @@ asked to measure three splits before choosing:
   stages::a_joined_dictation_answer_shows_the_card,
   stages::an_invalid_joined_answer_is_asked_again_once]
 - AC-6. With the Commands model answering 429 and a fallback set, a stage 1 miss is answered by
-  the fallback, and no classifier request is sent. (R-5) [check:
+  the fallback with today's split: a classifier request and then a stage 3 request, both to the
+  fallback, and no joined request to it. (R-5) [check:
   stages::a_limited_commands_model_falls_back_for_the_joined_call]
 - AC-7. In a mail thread with only `draft_reply` offered, no model is asked. With other rows
   offered too, the joined call includes `draft_reply`. (R-6) [check:
   stages::a_lone_draft_reply_still_skips_the_model,
   stages::a_joined_call_in_a_thread_offers_draft_reply]
-- AC-7a. In a mail thread, the joined call's prompt ends with the thread line, made from the
-  draft_reply row's description in the config. Outside a thread, the prompt has no such line.
+- AC-7a. In a mail thread, the joined call's prompt carries the thread line, made from the
+  draft_reply row's description in the config, after stage 3's prompt and before the dictionary
+  line. Outside a thread, the prompt has no such line.
   (R-1b) [check: stages::a_joined_call_in_a_thread_carries_the_thread_line]
 - AC-8. A ticket word on a stage 1 miss starts the early search before the joined call returns.
   (R-7) [check: voice_commands::the_joined_call_still_warms_the_ticket_search]
@@ -262,7 +272,7 @@ asked to measure three splits before choosing:
   2026), and the free plan allows 100 requests a day, shared with his own cleanup. A small sample
   in a and b runs on quota the overnight refill restores. Until its numbers mean something, 20b
   has no scores, so it keeps today's split (R-1a).
-- Option c, unless the owner chooses it in Q-1.
+- Options b and c for measured models. The owner chose a (Q-1).
 - Local models for commands.
 - A redesign of the AI models page (spec 560, R-52).
 - Scores per connector setup. The bench offers the owner's setup: GitHub and a Google calendar,
@@ -279,10 +289,9 @@ asked to measure three splits before choosing:
   accepted this (Q-3).
 - **Scores go stale when a provider changes a model.** Each score carries its date and source,
   and AC-14 re-measures before each release that touches commands. A score with no expiry is a
-  known gap: #<to open>.
-- **The fallback receives a joined prompt it was never measured on.** On a 429, R-5 sends the
-  joined call to the cleanup model. That is gpt-oss-20b by default, which is unmeasured joined.
-  Answer: AC-14 includes a run with the fallback forced, for the default fallback.
+  known gap: [#1082](https://github.com/AndresHG/hyperme/issues/1082).
+- **The fallback receives a joined prompt it was never measured on.** Answered by R-5: on a
+  failure, the fallback runs today's split, not the joined call.
 - **The default Groq setup gets an unmeasured joined call.** Answered by R-1a: unscored models
   keep today's split.
 - **A user with many connectors offers a long tool list.** This is a non-goal for scores. R-8
@@ -314,6 +323,16 @@ asked to measure three splits before choosing:
 
 ## Decisions
 
+- **Critic pass on PR 1071 (clean context, 18 December 2026): fix first.** Answered:
+  1. The Goal claimed a baseline of today's Groq split: it now names b, and says Groq is
+     unmeasured.
+  2. The fallback would run an unmeasured joined call: R-5 and AC-6 now send it today's split.
+  3. A score for a split other than joined fell between R-1 and R-1a: R-1a, R-12 and R-13 now
+     read only joined scores.
+  4. The thread-line run was not cited: the research note names it, with its commit and times.
+  5. R-1b misstated the misses: 23 were pasted and 4 made into tasks.
+  6. The placeholder issue: #1082.
+  7. Compiled Python files were committed: they are removed and ignored.
 - **Q-1, the owner, 18 December 2026:** one joined call on Haiku for now, with the thread line
   (R-1b); OpenRouter and other models later (#1074). Luna gets no score until then.
 - Measured first, as the owner asked: `docs/research/2026-12-18-command-stage-split.md`
@@ -337,8 +356,9 @@ asked to measure three splits before choosing:
 - **Critic pass (clean context, 18 December 2026): fix first.** Answered:
   1. The default was unmeasured: R-1a.
   2. The research note was missing: it is committed.
-  3. No baseline: the evening sitting interleaves today's split with every option. Q-1 goes to
-     the owner only after that sitting.
+  3. No baseline: the sittings interleave option b (the classifier and stage 3 on the same
+     model) with a and c. Today's classifier on Groq gpt-oss-20b was not run, because the
+     owner chose no paid Groq (Q-2). So the baseline in the Goal is b, not today's Groq path.
   4. Cost and tail: Q-1 and the research note show them per option.
   5. Confounds: the evening run is one process from a clean commit, and Luna's latency is shown
      by run.

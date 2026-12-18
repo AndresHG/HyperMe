@@ -946,6 +946,55 @@ mod tests {
         assert_eq!(o.call.unwrap()["tool"], "add_tasks");
     }
 
+    // #1037, --joined-context: the joined request carries the line; a separate setup's requests
+    // do not.
+    #[tokio::test]
+    async fn the_joined_line_reaches_only_the_joined_request() {
+        let world = world();
+        let joined = joined_world(&world);
+        let call = r#"{"tasks": [{"title": "call the plumber"}]}"#;
+        let routed = json!({"choices": [{"message": {"content": "tasks"}}],
+            "usage": {"prompt_tokens": 300, "completion_tokens": 2}});
+        let (base, handle) = testserver::serve(vec![
+            tool_answer("add_tasks", call),
+            testserver::ok("application/json", &routed.to_string()),
+            tool_answer("add_tasks", call),
+        ])
+        .await;
+        let setups = [
+            Setup {
+                label: "joined".to_owned(),
+                option: "a, joined".to_owned(),
+                router: Router::Joined,
+                fields: chat(&base),
+            },
+            Setup {
+                label: "separate".to_owned(),
+                option: "b, same model".to_owned(),
+                router: Router::Words {
+                    spec: "openai:gpt-6-luna:none".to_owned(),
+                    model: Box::new(chat(&base)),
+                },
+                fields: chat(&base),
+            },
+        ];
+        let line = "This chat is about one email thread. draft_reply: test row.";
+        let opts = Options {
+            joined_line: Some(line.to_owned()),
+            ..options(&world, &joined, &setups)
+        };
+        let shared = Mutex::new(HashMap::new());
+        one(&opts, &setups[0], &routed_case(), 1, &shared, &[]).await;
+        one(&opts, &setups[1], &routed_case(), 1, &shared, &[]).await;
+        let requests = handle.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests[0].contains(line),
+            "the joined request lacks the line"
+        );
+        assert!(!requests[1].contains(line) && !requests[2].contains(line));
+    }
+
     // Two setups on one classifier: one stage 2 request, its time and tokens in both.
     #[tokio::test]
     async fn a_shared_classifier_is_asked_once_and_counted_in_each_setup() {

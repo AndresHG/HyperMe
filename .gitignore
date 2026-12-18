@@ -29,3 +29,4 @@ app/src-tauri/gen/
 # summary (spec 381), in full next to its set.
 crates/hyperme-quality/sets/*/edit-texts-*.md
 crates/hyperme-quality/sets/*/mail-texts-*.md
+__pycache__/

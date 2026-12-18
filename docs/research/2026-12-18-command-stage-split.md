@@ -187,7 +187,8 @@ in this note, in either split.
 It is the most accurate, has the best fields and the fastest median, and uses one provider. It
 costs about 1.6 times as much, in fractions of a cent.
 
-What the Automatic rule (spec R-12) would pick from these numbers:
+What the Automatic rule (spec R-12) would have picked from the second sitting's numbers. This is
+superseded by the bigger set and the owner's decision: Haiku only, for now (last section):
 - With an Anthropic key and an OpenAI key, Haiku and Luna tie on right answers (222 each), so
   the cheaper one wins: **Luna, joined**.
 - With only an Anthropic key: **Haiku, joined**.
@@ -414,12 +415,20 @@ With `commands.json` and `routing.json`, these are the cases that reach stage 2:
 - **The code-checked parts stay code-checked:** the tool, the task count and the day.
 - **Labelling cost:** USD 2.02 of Ultra credits (Opus) and USD 0.13 on the OpenAI key (Sol).
 
-### Results on the bigger set (18 December 2026, 13:57 to 19:44)
+### Results on the bigger set (18 December 2026, 13:57 to 20:05)
 
 **How it was run.**
 - `flowbench --split`, three runs, with Haiku 5.5 (effort low) and GPT-6 Luna (effort none), each joined (a) and separate on the same model (b).
 - The 441 cases that reach stage 2 were run outside a mail thread (1,323 asks per setup). The 60 thread cases were run with `--in-mail` (180 asks per setup).
-- Machine: MacBookPro18,3 on Wi-Fi, commit b3fea92. The full tables are in the bench's `target/split-4.md` and `target/split-5.md`.
+- Machine: MacBookPro18,3 on Wi-Fi.
+- Runs and their full tables, in the bench's `target/`:
+  - `split-4.md`: outside a thread, 13:57 to 19:27, commit b3fea92;
+  - `split-5.md`: in a thread, 19:27 to 19:44, commit b3fea92;
+  - `split-6.md`: in a thread with the thread line, 20:02.
+- About `split-6.md`: it was built from commit 3799f8d with the `--joined-context` change not
+  yet committed. That change was committed unchanged as 82461df.
+- The thread line did reach the call: the joined Haiku input rose from 2,951 to 3,041 tokens per
+  command.
 
 **Outside a mail thread** (441 cases × 3 runs):
 
@@ -454,7 +463,8 @@ Right tool by expected tool (over the three runs):
 | answer or today | 138/138 | 135/138 | 129/138 | 127/138 |
 | just_dictation | 246/282 | 255/282 | 220/282 | 219/282 |
 
-- For every setup, the weak spot is dictation that looks like a command (78 % to 90 %).
+- Dictation that looks like a command is a weak spot for every setup (78 % to 90 %). For Haiku
+  separate, update_task is lower still (86 of 102, 84 %).
 - Luna reads more dictation as a command than Haiku does, whether joined or separate.
 
 **Fields** (Opus 5.5 judge, run 1, on the 359 cases that every setup routed right):
@@ -474,8 +484,8 @@ The four are tied. The fields do not decide between joined and separate.
   draft_reply row's own words, as a separate stage 2 sees them: "This chat is about one email
   thread. draft_reply: write a reply draft to the email this chat is about, or rework the last
   draft."
-- **When it ran.** The four other rows ran at 19:27. The thread-line rows ran on the same evening,
-  after the first result had shown the gap.
+- **When it ran.** The four other rows ran from 19:27 to 19:44 (`split-5.md`). The thread-line
+  rows ran at 20:02 (`split-6.md`), after the first result had shown the gap.
 
 | Setup | Right / 180 | Reply drafts / 90 | Tasks / 18 | Events / 12 | Tickets / 12 | Dictation / 48 | p50 / p90 (ms) | Over deadline | USD per 1,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -486,8 +496,8 @@ The four are tied. The fields do not decide between joined and separate.
 | Luna a, joined + thread line | 160 | 85 | 18 | 12 | 9 | 36 | 877 / 1,204 | 0 | 0.149 |
 | Luna b, separate | 157 | 72 | 18 | 12 | 7 | 48 | 944 / 2,175 | 1 | 0.039 |
 
-- **Joined without the line loses reply drafts.** It pastes a third of the reply asks as
-  dictation, for example "say thanks and that I'll review it tomorrow". A joined call does not
+- **Joined without the line loses reply drafts.** With Haiku, it misses 27 of 90 reply asks:
+  23 pasted as dictation and 4 made into tasks. An example of the asks it misses is "say thanks and that I'll review it tomorrow". A joined call does not
   know that a bare "say thanks" is meant for the email.
 - **With the line, the loss is gone.**
   - Haiku joined is right on 178 of 180, against 177 separate, with every reply draft right.
@@ -526,7 +536,7 @@ The four are tied. The fields do not decide between joined and separate.
   separate (178 against 177 of 180). Luna joined is a little ahead overall, but it reads a
   quarter of the thread's dictation as a reply draft. So R-1's joined call must carry the
   offered rows' own words when a row adds context, as the draft_reply row does.
-- **Every setup's weak spot is dictation that looks like a command.** This is the same for joined and separate. A model change, not the split, would have to fix it (the later study, #1074).
+- **Dictation that looks like a command is a weak spot of every setup.** This is the same for joined and separate. A model change, not the split, would have to fix it (the later study, #1074).
 
 ## The owner's decision (18 December 2026)
 

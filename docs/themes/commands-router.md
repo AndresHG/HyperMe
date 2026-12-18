@@ -178,7 +178,8 @@ Not here: the tools a command calls on a connector
   Measured on 18 December 2026
   ([research note](../research/2026-12-18-command-stage-split.md)):
   - The joined call (one stage 3 call offered every row's tools) was right on 222 of 222 with
-    both Haiku and Luna, had the best fields and the fastest median, and costs about 1.6 times as
+    both Haiku and Luna in the second sitting, had the best fields and the fastest median (on the
+    bigger set the fields are tied), and costs about 1.6 times as
     much.
   - On a bigger set (441 cases, and 60 said in a mail thread, three runs each), joined was as
     accurate as separate and faster. In a thread it lost reply drafts until its call carried
