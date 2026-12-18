@@ -121,9 +121,7 @@ sudo_2() {
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
   <key>Nice</key><integer>10</integer>
-  <key>ProcessType</key><string>Background</string>
-  <key>LowPriorityIO</key><true/>
-  <key>LowPriorityBackgroundIO</key><true/>
+  <key>ProcessType</key><string>Standard</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key><string>/Users/$user</string>
@@ -140,7 +138,6 @@ CARGO_INCREMENTAL=0
 CARGO_HOME=$volume/cargo
 RUSTUP_HOME=$volume/rustup
 npm_config_cache=$volume/npm
-TMPDIR=$volume/tmp
 XDG_CACHE_HOME=$volume/cache
 CLANG_MODULE_CACHE_PATH=$volume/cache/clang
 RUNNER_VOLUME=$volume
@@ -166,7 +163,8 @@ sudo install -o root -g wheel -m 644 "$out/.env" $runner_home/.env
 sudo install -o root -g wheel -m 644 "$out/.path" $runner_home/.path
 sudo chflags uchg $runner_home/.env $runner_home/.path
 
-# 3. The LaunchDaemon: starts the runner at boot as $user, at low priority, and again if it stops.
+# 3. The LaunchDaemon: starts the runner at boot as $user, at a lower CPU priority (Nice 10),
+#    and again if it stops.
 sudo install -o root -g wheel -m 644 "$out/$plist_name.plist" /Library/LaunchDaemons/$plist_name.plist
 sudo launchctl bootstrap system /Library/LaunchDaemons/$plist_name.plist
 
