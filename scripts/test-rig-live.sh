@@ -517,6 +517,13 @@ expect 1 "#1028: a correction lost to ⌘Tab is red" dock_verdict kept restored 
 expect 1 "#1028: a correction lost to a click on Home is red" dock_verdict kept restored home kept "lost: #home"
 expect 1 "#1028: a case not run is red" dock_verdict kept "" home kept kept
 expect 1 "#1028: a way back not run is red" dock_verdict kept restored home kept ""
+expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
+expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
+expect 1 "#1061: Home shrunk on a display it fits is red" home_on_screen_verdict "304 40 700 480 0 0 1024 768" "40 720 480"
+expect 1 "#1061: Home 516 points off the right of the display is red" home_on_screen_verdict "820 40 720 480 0 0 1024 768" "40 720 480"
+expect 1 "#1061: Home above the display is red" home_on_screen_verdict "100 -20 720 480 0 0 1024 768" "40 720 480"
+expect 1 "#1061: a frame not read is red" home_on_screen_verdict "gesture: none of the app's 0 windows has a minimise button" "40 720 480"
+expect 1 "#1061: a frame not taken is red" home_on_screen_verdict "" "40 720 480"
 expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict "BlackHole 2ch" "BlackHole 2ch" 1
 expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
 expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
@@ -535,6 +542,7 @@ verdict_for() {
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
     dock_click_keeps_home) echo dock_verdict ;;
+    home_on_screen) echo home_on_screen_verdict ;;
     *) return 1 ;;
   esac
 }
