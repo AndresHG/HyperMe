@@ -377,6 +377,34 @@ if [ "$got" = " ok ok" ]; then
 else
   fail "an unread draft count fails AC-28 and AC-29 ($got)"
 fi
+# The Dock test waits for a closed Home to be gone before the reopen: a Home whose close asked first
+# is destroyed from its page, which lands a moment later (#1026's run 50290541997 read it still open
+# once, sent no reopen, and said "not opened").
+slow_close=$(
+  setup slowclose > /dev/null
+  swiftc() { printf '#!/bin/sh\ntouch "%s/reopened"\n' "$work" > "${@: -1}"; chmod +x "${@: -1}"; }
+  open() { :; }
+  sleep() { :; }
+  open_correction() { :; }
+  correction_kept() { true; }
+  at_home() { true; }
+  gone_home() { rm -f "$work/reopened"; echo 2 > "$work/closing"; }
+  # Open while the close lands (two reads), then closed until the reopen, then open again.
+  home_is_open() {
+    local left
+    left=$(cat "$work/closing" 2> /dev/null || echo 0)
+    if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$work/closing"; return 0; fi
+    [ -f "$work/reopened" ]
+  }
+  home_is_closed() { ! home_is_open; }
+  a_dock_click_keeps_the_correction
+)
+if grep -qx "ok a_dock_click_keeps_the_correction" <<< "$slow_close"; then
+  pass "the Dock test waits for a closed Home to be gone"
+else
+  fail "the Dock test waits for a closed Home to be gone: $slow_close"
+fi
+
 # #1028: no test leaves a `why` behind. Under the Mac's bash 3.2 a later test's bare `local why`
 # is unbound once a global `why` exists, and `set -u` ended run 50110493258 there, eight tests short.
 leaked=$(

@@ -372,7 +372,8 @@ a_dock_click_keeps_the_correction() {
     steps=$why
   fi
   gone_home
-  if [ "$steps" = kept ] && home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
+  # A close that asked first ends in a destroy from the page, which lands a moment later.
+  if [ "$steps" = kept ] && until_n 5 home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
     # A closed Home opens at its home page, as before the fix.
     if until_n 10 at_home; then opened="opened"; else opened="opened at $(js home 'return location.hash')"; fi
   fi
