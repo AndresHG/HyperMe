@@ -82,8 +82,9 @@ tokio = { workspace = true, features = ["sync", "time"] }
 hyperme-devtrace = { path = "../../crates/hyperme-devtrace" }
 # Warnings and errors as events, for the warnings file (spec 182, R-14). Already in the tree.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
-# The clock for Settings → Connectors' sync ages (connectors.rs). Already in the tree.
-time = { workspace = true, features = ["std"] }
+# The clock for Settings → Connectors' sync ages (connectors.rs), and the rig's seed dates moved
+# to the run (rig/google.rs, issue #1072). Already in the tree.
+time = { workspace = true, features = ["std", "parsing", "formatting"] }
 # The macOS save panel for Save audio in History (rfd under it, MIT).
 tauri-plugin-dialog = "2.8.4"
 # The bubble's right-click menu is popped from a block on the main dispatch queue, outside tao's

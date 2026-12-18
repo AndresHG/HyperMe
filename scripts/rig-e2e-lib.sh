@@ -137,8 +137,13 @@ close_home() {
   until_n 5 home_is_closed
 }
 # For the steps after the window test: whatever its close did, nothing later depends on it.
+# A close that asked first (an edited correction) gives up, and the destroy from the page lands a
+# moment later: it waits for Home to be gone, so no caller reads it still open (#1073).
 gone_home() {
-  close_home || js home "window.__TAURI__.window.getCurrentWindow().destroy(); return true" > /dev/null
+  close_home || {
+    js home "window.__TAURI__.window.getCurrentWindow().destroy(); return true" > /dev/null
+    until_n 5 home_is_closed
+  }
 }
 page_has() { # window text, case ignored
   [ "$(js "$1" "return document.body.innerText.toLowerCase().includes($(jq -n --arg t "$2" '$t | ascii_downcase'))")" = true ]

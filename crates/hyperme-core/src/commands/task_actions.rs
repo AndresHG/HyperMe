@@ -515,9 +515,11 @@ pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
 
 /// A task title as a command writes it (#1027, owner's feedback 22): its first letter in capitals
 /// and every other character as said. A leading quote, bracket or emoji is kept. A title whose
-/// first word starts with a digit or a capital, has a capital inside it ("iPhone"), is a link
-/// or an address, or follows `@`, `#` or `/` (a handle, a tag, a path) is left as it was, so
-/// names, acronyms and URLs are never changed.
+/// first word starts with a digit or a capital, has a capital inside it ("iPhone"), is a link,
+/// an address, a domain, a path or a file name, or follows `@`, `#` or `/` (a handle, a tag, a
+/// path) is left as it was, so names, acronyms, URLs and paths are never changed. A domain,
+/// path or file name is a word with a `/` in it, or a `.` followed by a letter or digit
+/// ("example.com", "src/main.rs", "package.json"; #1057); "etc." still gets its capital.
 fn task_title(title: &str) -> String {
     let Some((at, first)) = title.char_indices().find(|(_, c)| c.is_alphanumeric()) else {
         return title.to_owned();
@@ -526,9 +528,11 @@ fn task_title(title: &str) -> String {
     let leave = !first.is_lowercase()
         || title[..at].ends_with(['@', '#', '/'])
         || word.chars().skip(1).any(char::is_uppercase)
-        || word.contains("://")
-        || word.contains('@')
-        || word.starts_with("www.");
+        || word.contains(['/', '@'])
+        || word
+            .split('.')
+            .skip(1)
+            .any(|rest| rest.starts_with(char::is_alphanumeric));
     if leave {
         return title.to_owned();
     }
