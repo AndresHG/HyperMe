@@ -93,6 +93,7 @@ scenario() {
     dir="$work/$1"
     text="$reply"
   fi
+  if [ "$1" = assemblyai ]; then text="$cleaned"; fi
   # Issue #1036: the cleanup model at its limit; `limit` with a fallback, `limitraw` without.
   case "$1" in limit | limitraw) said="please send the numbers to the team" ;; esac
   if [ "$1" = name ]; then
@@ -110,13 +111,14 @@ scenario() {
     echo "[speech]"
     echo "transcript = \"$said\""
     echo "delay_ms = 120"
+    if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
     echo "[cleanup]"
     echo "text = \"$text\""
     case "$1" in
       limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
       limitraw) echo "limited = true" ;;
     esac
-    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ]; then
+    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
     if [ "$1" = lang ]; then
@@ -174,7 +176,8 @@ start_app() {
   if [ "$1" = main ]; then draft_words=$cleaned; else draft_words=$reply; fi
   started=$1
   say "#   start: $1"
-  HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # No walkthrough when the app is opened again: the runner grants no permission (#1028).
+  HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')

@@ -49,8 +49,7 @@ fn at_launch(app: &AppHandle) -> AtLaunch {
 /// Returns whether it opened.
 pub fn open_if_needed(app: &AppHandle) -> bool {
     app.manage(MicTest::default());
-    // scripts/measure-idle.sh sets this so a baseline measures the idle app, not the walkthrough.
-    if std::env::var_os("HYPERME_NO_WALKTHROUGH").is_some() {
+    if switched_off() {
         return false;
     }
     let step = launch_step_at_start(
@@ -64,6 +63,13 @@ pub fn open_if_needed(app: &AppHandle) -> bool {
     step.is_some()
 }
 
+/// `HYPERME_NO_WALKTHROUGH`: no walkthrough in this process, at launch or when opened again.
+/// scripts/measure-idle.sh sets it so a baseline measures the idle app, and scripts/rig-e2e.sh so
+/// a Dock click on a runner without permissions reaches Home (#1028).
+fn switched_off() -> bool {
+    std::env::var_os("HYPERME_NO_WALKTHROUGH").is_some()
+}
+
 /// The screen the walkthrough opens on at launch, if any, for this process's test-copy verdict.
 fn launch_step_at_start(
     resume: Option<onboarding::Step>,
@@ -74,12 +80,26 @@ fn launch_step_at_start(
 }
 
 /// The app was opened again while running: the walkthrough while setup is unfinished, on the
-/// screen it was on, otherwise Home.
+/// screen it was on; otherwise an open Home as the user left it (#1028), or a closed one at its
+/// home page.
 pub fn reopen(app: &AppHandle) {
-    let needed = onboarding::should_open(&at_launch(app));
-    match onboarding::launch_step(resume_step(app), needed, false, true) {
-        Some(step) => open(app, step),
-        None => crate::home::open(app, "home"),
+    let step = if switched_off() {
+        None
+    } else {
+        let needed = onboarding::should_open(&at_launch(app));
+        onboarding::launch_step(resume_step(app), needed, false, true)
+    };
+    let home_open = app.get_webview_window(crate::home::HOME).is_some();
+    match onboarding::reopen(step, home_open) {
+        onboarding::Reopen::Walkthrough(step) => open(app, step),
+        onboarding::Reopen::HomeAsLeft => {
+            // A minimised Home comes back too: focus alone leaves it in the Dock.
+            if let Some(window) = app.get_webview_window(crate::home::HOME) {
+                let _ = window.unminimize();
+            }
+            crate::home::bring_to_front(app);
+        }
+        onboarding::Reopen::Home => crate::home::open(app, "home"),
     }
 }
 

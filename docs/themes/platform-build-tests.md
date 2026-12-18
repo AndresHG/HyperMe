@@ -551,7 +551,13 @@ The fixture's own log says whether it kept the front, its key window and its sel
 each of those moments (`live::focus_stays`); the field holds each dictation once and the
 clipboard comes back (`live::paste_lands`); the secure field records nothing once the pill said
 "Not available in password fields" (`live::secure_field_is_silent`); at least 20 dictations are
-traced (`live::dictations_traced`). The checks are listed in `rig/live-checks.txt`; a run is red
+traced (`live::dictations_traced`). A run of its own (#1028) opens a correction in History with
+the fixture in front: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home
+each keep it, a real click on Home's
+minimise button and another on the tile bring Home back with it, and with Home closed the event
+the Dock sends (`scripts/rig-reopen.swift`) opens Home at its home page
+(`live::dock_click_keeps_home`; the gesture helper finds the tile and the button through
+accessibility). The checks are listed in `rig/live-checks.txt`; a run is red
 when one did not report exactly once or the list is empty. Its decisions are in
 `scripts/rig-live-lib.sh`, proven offline by `scripts/test-rig-live.sh` on Linux
 (`live-tools.yml`, on pull requests that touch them), which also holds the workflow's rules: no

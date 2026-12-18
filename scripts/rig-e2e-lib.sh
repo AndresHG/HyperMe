@@ -14,7 +14,7 @@
 # `[google]` starts; the_google_stand_in_saw_nothing_forbidden ends the packet capture, so it
 # comes after every test that reaches the stand-in. Restart is last, since it ends the app.
 # Slice 4's tests run in starts of their own (start_of); the last two run in the last start.
-tests="a_dictation_reaches_history home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
@@ -33,6 +33,8 @@ tests="$tests a_near_form_of_the_name_routes"
 # Issue 1025, AC-3 and AC-5: the languages switch, turned off in the page between two presses, in a
 # start of its own (`languages`).
 tests="$tests the_languages_switch_reaches_the_next_dictation"
+# #1043, AC-6: a dictation through AssemblyAI's stand-in, in a start of its own (`assemblyai`).
+tests="$tests a_dictation_through_assemblyai_reaches_history"
 # #990: a sign-in that Google grants without compose, in a start of its own (`grant`).
 tests="$tests a_sign_in_without_compose_reads_drafts_as_off"
 # #971: Chat answers in the question's language, in a start of its own (`lang`) whose cleanup
@@ -305,6 +307,32 @@ the_languages_switch_reaches_the_next_dictation() {
   report the_languages_switch_reaches_the_next_dictation "$why"
 }
 
+# #1043, AC-6: with speech on AssemblyAI (the start's config names the `assemblyai-rt` stand-in),
+# the scripted press dictates through it and the History page shows the cleaned text. The session
+# the stand-in saw asked for the dictionary's terms (the name, "Hyper", is always one), language
+# detection, and no language list.
+a_dictation_through_assemblyai_reaches_history() {
+  local why="" starts
+  if ! grep -q '^protocol = "assemblyai-rt"' "${data_dir:-$work/data}/config.toml" 2> /dev/null; then
+    why="the start's config does not name AssemblyAI's protocol"
+  elif ! until_n 90 in_history_db; then
+    why="no done dictation with the cleaned text; dictations: $(sql "SELECT state || ' ' || coalesce(text, '-') FROM dictations" | paste -sd, -)"
+  else
+    open_home history
+    if ! until_n 15 on_history; then
+      why="in the store, not on the History page: $(js home 'return location.hash')"
+    fi
+  fi
+  starts=$(rig_get /rig/speech-starts)
+  if [ -z "$why" ] && ! echo "$starts" | jq -e '[.[] | select(.protocol == "assemblyai")] as $a
+      | ($a | length) >= 1 and all($a[]; (.keyterms_prompt | index("Hyper")) != null
+        and .language_detection == "true" and (has("language_codes") | not))' > /dev/null 2>&1; then
+    why="the speech stand-in saw: $starts"
+  fi
+  if home_is_open; then gone_home; fi
+  report a_dictation_through_assemblyai_reaches_history "$why"
+}
+
 # AC-28: Home asked for twice at once is one more window than before; closed through the
 # window's own close, it is gone again; twice over.
 home_opens_once() {
@@ -326,6 +354,65 @@ home_opens_once() {
     ok "home_opens_once"
   else
     not_ok "home_opens_once" "windows beyond the $baseline before Home, after each step:$steps; open now: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
+  fi
+  if home_is_open; then gone_home; fi
+}
+
+# #1028 (feedback item 45): a Dock click, the reopen Apple Event scripts/rig-reopen.swift sends,
+# brings Home back as it was left: History, with the correction open and its edited text; with
+# Home closed, the same event opens Home. The second half proves the event reaches the app, so
+# the first cannot pass because nothing arrived. Runs after a_dictation_reaches_history, whose
+# dictation it corrects.
+correction_box='textarea[aria-label="The text as it should have been"]'
+edit_mark="rig reopen keeps this edit"
+correction_kept() {
+  [ "$(js home "const t = document.querySelector('$correction_box');
+    return location.hash.startsWith('#history') && !!t && t.value === '$edit_mark'")" = true ]
+}
+correcting() { [ "$(js home "return !!document.querySelector('$correction_box')")" = true ]; }
+at_home() { [ "$(js home "return location.hash")" = '"#home"' ]; }
+# open_correction: Home on History, the first dictation's correction open with edit_mark typed in;
+# fails, saying the row's buttons, when no correction opened (also used by scripts/rig-live.sh).
+open_correction() {
+  open_home history
+  until_n 15 on_history
+  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
+  if ! until_n 10 correcting; then
+    echo "no correction opened: $(js home "return [...document.querySelectorAll('#history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
+    return 1
+  fi
+  js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';
+    t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+}
+a_dock_click_keeps_the_correction() {
+  local reopen="$work/rig-reopen" opened="" steps="" why=""
+  if ! swiftc -O "$root/scripts/rig-reopen.swift" -o "$reopen" 2> "$work/rig-reopen-build.txt"; then
+    not_ok "a_dock_click_keeps_the_correction" "scripts/rig-reopen.swift did not compile: $(head -3 "$work/rig-reopen-build.txt")"
+    return
+  fi
+  if why=$(open_correction); then
+    # Another app in front, as when the owner switched away before the Dock click.
+    open -a Finder 2> /dev/null
+    sleep 1
+    if "$reopen" "$pid" 2> "$work/rig-reopen.txt"; then
+      # Long enough for the move to History's opposite to land if the reopen still did it.
+      sleep 3
+      if correction_kept; then steps="kept"; else steps="lost: $(js home 'return location.hash')"; fi
+    else
+      steps="not sent: $(head -1 "$work/rig-reopen.txt")"
+    fi
+  else
+    steps=$why
+  fi
+  gone_home
+  if [ "$steps" = kept ] && home_is_closed && "$reopen" "$pid" 2>> "$work/rig-reopen.txt" && until_n 10 home_is_open; then
+    # A closed Home opens at its home page, as before the fix.
+    if until_n 10 at_home; then opened="opened"; else opened="opened at $(js home 'return location.hash')"; fi
+  fi
+  if [ "$steps" = kept ] && [ "$opened" = opened ]; then
+    ok "a_dock_click_keeps_the_correction"
+  else
+    not_ok "a_dock_click_keeps_the_correction" "with the correction open: $steps; with Home closed: ${opened:-not opened}; windows: $(wd GET "/session/$session/window/handles" | jq -c '.value')"
   fi
   if home_is_open; then gone_home; fi
 }
@@ -1052,6 +1139,7 @@ start_of() {
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_near_form_of_the_name_routes) echo name ;;
+    a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;

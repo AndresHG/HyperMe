@@ -254,7 +254,7 @@
         {#if pending}
           <p class="state warn">Until {shown.name} works, dictation keeps using {inUse ? inUse.name : r.provider}.</p>
         {/if}
-        <div data-search data-words="api key test keychain {shown.name}">
+        <div data-search data-words="api key test keychain privacy data training {shown.name}">
           <div class="label">
             API key
             {#if shown.has_key_page}
@@ -279,6 +279,17 @@
             {#if shown.key_note}<p class="note">{shown.key_note}</p>{/if}
           {/if}
           <StateMark small mark={keyMark} id="role-state-{role}" />
+          {#if shown.data_note}
+            <!-- #1043, AC-5: what the provider may do with the audio, with or without a key. -->
+            <p class="note" id="data-note-{role}">
+              {shown.data_note}
+              {#if shown.has_data_page}
+                <a class="link nowrap" href="#data" onclick={(e) => (e.preventDefault(), commands.providerDataPage(shown.id))}
+                  >Data controls →</a
+                >
+              {/if}
+            </p>
+          {/if}
         </div>
 
         <div class="label">Model</div>
@@ -372,6 +383,7 @@
   .prov.on .mono { background: var(--color-accent); color: var(--color-on-accent); }
   .label { display: flex; justify-content: space-between; align-items: baseline; font-weight: var(--weight-medium); margin: var(--space-3) 0 var(--space-2); }
   .label .link { font-weight: var(--weight-regular); font-size: var(--text-callout); }
+  .nowrap { white-space: nowrap; }
   .key {
     display: flex; align-items: center; gap: var(--space-1); height: var(--control-height-large); padding: 0 var(--space-1) 0 var(--field-padding-x);
     border-radius: var(--radius-control); border: var(--border-width) solid var(--color-control-border); background: var(--color-control-bg);

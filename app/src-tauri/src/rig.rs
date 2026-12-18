@@ -14,6 +14,7 @@
 //! [speech]
 //! transcript = "add a task to call the bank"   # invented
 //! delay_ms = 120
+//! protocol = "speechmatics"       # or "assemblyai" (#1043): the stand-in's protocol
 //! [cleanup]
 //! text = "Add a task to call the bank."
 //! [[cleanup.replies]]              # #971: another answer when the rules hold these words
@@ -108,6 +109,19 @@ pub struct Speech {
     pub transcript: String,
     #[serde(default)]
     pub delay_ms: u64,
+    /// The protocol the stand-in speaks and the rig's speech provider is written with (#1043).
+    #[serde(default)]
+    pub protocol: SpeechProtocol,
+}
+
+/// The speech protocols the stand-in speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpeechProtocol {
+    #[default]
+    Speechmatics,
+    /// AssemblyAI's v3 streaming API (#1043, AC-6).
+    Assemblyai,
 }
 
 /// What the cleanup stand-in answers to every request: the first of `replies` whose words are
@@ -362,7 +376,11 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
         google::begin(g, &scenario.data_dir)?;
     }
     if !config.exists() {
-        let mut text = config_text(port_of(&speech)?, port_of(&cleanup)?)?;
+        let mut text = config_text_with(
+            port_of(&speech)?,
+            port_of(&cleanup)?,
+            scenario.speech.protocol,
+        )?;
         if scenario.cleanup.fallback.is_some() {
             text = hyperme_core::config::set_fallback(
                 &text,
@@ -433,16 +451,30 @@ fn ports_in(config: &Path) -> Option<(u16, u16)> {
 /// The scenario's first `config.toml`: the app's default config with two providers added on the
 /// stand-ins, neither needing a key, and chosen as Settings would choose them, for speech,
 /// cleanup and every task.
+#[cfg(test)]
 pub fn config_text(speech_port: u16, cleanup_port: u16) -> Result<String, String> {
+    config_text_with(speech_port, cleanup_port, SpeechProtocol::Speechmatics)
+}
+
+/// [`config_text`], with the speech stand-in reached over `protocol` (#1043, AC-6).
+pub fn config_text_with(
+    speech_port: u16,
+    cleanup_port: u16,
+    protocol: SpeechProtocol,
+) -> Result<String, String> {
     use hyperme_core::config::{self as edit, DEFAULT_CONFIG, Role, Task};
+    let (speech_protocol, speech_path) = match protocol {
+        SpeechProtocol::Speechmatics => ("speechmatics-rt", "v2"),
+        SpeechProtocol::Assemblyai => ("assemblyai-rt", "v3/ws"),
+    };
     let providers = format!(
         r#"
 # Added by a rig build (spec 671, R-27): speech and cleanup on loopback stand-ins that answer
 # with the scenario's words. No key, no network.
 [providers.{SPEECH}]
 name = "Rig speech"
-protocol = "speechmatics-rt"
-endpoint = "ws://127.0.0.1:{speech_port}/v2"
+protocol = "{speech_protocol}"
+endpoint = "ws://127.0.0.1:{speech_port}/{speech_path}"
 roles = ["speech"]
 key_required = false
 
@@ -532,14 +564,31 @@ mod stand_ins {
 
     /// Speechmatics' real-time protocol, as far as the app's client uses it: `RecognitionStarted`
     /// for `StartRecognition`; for `ForceEndOfUtterance`, after the scenario's delay, its
-    /// transcript as one forced `AddTranscript`; `EndOfTranscript` for `EndOfStream`.
+    /// transcript as one forced `AddTranscript`; `EndOfTranscript` for `EndOfStream`. A session
+    /// on `/v3/ws` gets AssemblyAI's instead ([`assemblyai_session`]).
+    // The handshake callback's error type is tungstenite's, large by design.
+    #[allow(clippy::result_large_err)]
     pub async fn serve_speech(listener: TcpListener, speech: super::Speech) {
         while let Ok((tcp, _)) = listener.accept().await {
             let speech = speech.clone();
             tokio::spawn(async move {
-                let Ok(mut socket) = tokio_tungstenite::accept_async(tcp).await else {
+                let mut uri = String::new();
+                let accepted = tokio_tungstenite::accept_hdr_async(
+                    tcp,
+                    |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                     response| {
+                        uri = request.uri().to_string();
+                        Ok(response)
+                    },
+                )
+                .await;
+                let Ok(mut socket) = accepted else {
                     return;
                 };
+                if uri.starts_with("/v3/ws") {
+                    assemblyai_session(socket, &uri, &speech).await;
+                    return;
+                }
                 while let Some(Ok(message)) = socket.next().await {
                     let Message::Text(text) = message else {
                         continue;
@@ -560,6 +609,69 @@ mod stand_ins {
     /// The `transcription_config` of each `StartRecognition` the speech stand-in got, in order
     /// (issue 1021, AC-5), for `GET /rig/speech-starts`.
     static SPEECH_STARTS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
+    /// AssemblyAI's v3 streaming protocol, as far as the app's client uses it (#1043, AC-6):
+    /// `Begin` naming the model the query asked for; for `ForceEndpoint`, after the scenario's
+    /// delay, its transcript as one ended, formatted `Turn`; `Termination` for `Terminate`, then
+    /// the close. The query's settings go to `/rig/speech-starts`, the key terms as a list.
+    async fn assemblyai_session(
+        mut socket: tokio_tungstenite::WebSocketStream<TcpStream>,
+        uri: &str,
+        speech: &super::Speech,
+    ) {
+        let pairs: Vec<(String, String)> = url::Url::parse(&format!("ws://rig{uri}"))
+            .map(|url| url.query_pairs().into_owned().collect())
+            .unwrap_or_default();
+        let mut start = serde_json::Map::new();
+        start.insert("protocol".into(), json!("assemblyai"));
+        for (key, value) in &pairs {
+            let value = match key.as_str() {
+                "keyterms_prompt" => serde_json::from_str(value).unwrap_or(json!(value)),
+                _ => json!(value),
+            };
+            start.insert(key.clone(), value);
+        }
+        SPEECH_STARTS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(Value::Object(start));
+        let model = pairs
+            .iter()
+            .find(|(k, _)| k == "speech_model")
+            .map_or("", |(_, v)| v.as_str());
+        let begin = json!({"type": "Begin", "id": "rig", "configuration": {"model": model}});
+        if socket.send(Message::text(begin.to_string())).await.is_err() {
+            return;
+        }
+        while let Some(Ok(message)) = socket.next().await {
+            let Message::Text(text) = message else {
+                continue;
+            };
+            let Ok(got) = serde_json::from_str::<Value>(text.as_str()) else {
+                continue;
+            };
+            let replies = match got["type"].as_str() {
+                Some("ForceEndpoint") => {
+                    tokio::time::sleep(std::time::Duration::from_millis(speech.delay_ms)).await;
+                    vec![json!({"type": "Turn", "turn_order": 0, "end_of_turn": true,
+                        "turn_is_formatted": true, "transcript": speech.transcript,
+                        "language_code": "en"})]
+                }
+                Some("Terminate") => vec![json!({"type": "Termination"})],
+                _ => Vec::new(),
+            };
+            let ends = got["type"] == "Terminate";
+            for reply in replies {
+                if socket.send(Message::text(reply.to_string())).await.is_err() {
+                    return;
+                }
+            }
+            if ends {
+                let _ = socket.close(None).await;
+                return;
+            }
+        }
+    }
 
     async fn speech_replies(got: &Value, speech: &super::Speech) -> Vec<Value> {
         match got["message"].as_str() {
@@ -880,6 +992,7 @@ mod tests {
             speech: Speech {
                 transcript: "add a task to call the bank".to_owned(),
                 delay_ms: 0,
+                protocol: SpeechProtocol::Speechmatics,
             },
             cleanup: Cleanup {
                 text: "Add a task to call the bank.".to_owned(),
@@ -1113,10 +1226,11 @@ hold_ms = 1600
             tcp.read_to_string(&mut answer).await.unwrap();
             let starts: serde_json::Value =
                 serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
-            // The list is the process's: every session in it asked for `multi` and no word list.
+            // The list is the process's: every Speechmatics session in it asked for `multi` and
+            // no word list (AssemblyAI's, from another test, are told apart by `protocol`).
             let starts = starts.as_array().unwrap();
             assert!(!starts.is_empty());
-            for start in starts {
+            for start in starts.iter().filter(|s| s["protocol"] != "assemblyai") {
                 assert_eq!(start["language"], "multi");
                 assert!(start.get("additional_vocab").is_none(), "{start}");
             }
@@ -1128,6 +1242,74 @@ hold_ms = 1600
                 .await
                 .unwrap();
             assert_eq!(cleaned, scenario.cleanup.text);
+        });
+    }
+
+    /// #1043, AC-6: with the scenario's speech on AssemblyAI, the config the rig writes resolves
+    /// to the app's own AssemblyAI client with no key, the stand-in answers its words through it,
+    /// and `/rig/speech-starts` holds the session's settings: the dictionary's terms, language
+    /// detection, no language list.
+    #[test]
+    fn the_assemblyai_stand_in_answers_through_the_real_client() {
+        use hyperme_core::traits::{LiveSession, SpeechProvider};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let speech = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let cleanup_port = cleanup.local_addr().unwrap().port();
+            let text = config_text_with(
+                speech.local_addr().unwrap().port(),
+                cleanup_port,
+                SpeechProtocol::Assemblyai,
+            )
+            .unwrap();
+            let mut scenario = scenario_in("/a".into(), "/b".into());
+            scenario.speech.protocol = SpeechProtocol::Assemblyai;
+            tokio::spawn(stand_ins::serve_speech(speech, scenario.speech.clone()));
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
+
+            let config =
+                hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let dictionary = hyperme_core::dictionary::live(&Default::default());
+            let providers = hyperme_providers::any::with_dictionary(
+                hyperme_providers::any::resolve(&config, &keys).unwrap(),
+                &dictionary,
+                40,
+            );
+            assert!(matches!(
+                **providers.speech.main(),
+                hyperme_providers::any::AnySpeech::AssemblyAi(_)
+            ));
+            let mut session = providers.speech.open().await.unwrap();
+            session.send_audio(&[0; 2400]).await.unwrap();
+            let transcript = session.finish().await.unwrap();
+            assert_eq!(transcript.text, scenario.speech.transcript);
+
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", cleanup_port))
+                .await
+                .unwrap();
+            tcp.write_all(b"GET /rig/speech-starts HTTP/1.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            tcp.read_to_string(&mut answer).await.unwrap();
+            let starts: serde_json::Value =
+                serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let start = starts
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["protocol"] == "assemblyai")
+                .cloned()
+                .unwrap();
+            assert_eq!(start["keyterms_prompt"], serde_json::json!(["Hyper"]));
+            assert_eq!(start["language_detection"], "true");
+            assert!(start.get("language_codes").is_none(), "{start}");
         });
     }
 

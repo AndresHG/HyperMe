@@ -1291,6 +1291,39 @@ for (const name of ['speech', 'language']) {
   });
 }
 
+// #1043, AC-5: AssemblyAI chosen for speech, with no key yet. The line on what AssemblyAI may do
+// with the audio shows under the key, with its link to AssemblyAI's own data settings.
+test('settings-speech-assemblyai', async ({ page }) => {
+  await page.addInitScript(() => {
+    const assemblyai = { id: 'assemblyai', name: 'AssemblyAI', recommended: false, key_required: true, has_key: false,
+      has_key_page: true, key_note: null, has_data_page: true,
+      data_note: 'AssemblyAI may use your audio to improve its models. Paid accounts can turn this off.',
+      models: [{ id: 'assemblyai-stt-3-7-realtime', reasoning_effort: ['off'] }] };
+    const speechmatics = { id: 'speechmatics', name: 'Speechmatics', recommended: true, key_required: true, has_key: true,
+      has_key_page: true, key_note: null, has_data_page: false, data_note: null,
+      models: [{ id: 'melia-1', reasoning_effort: ['off'] }] };
+    window.__mockSettingsPatch = { roles: [
+      { role: 'speech', label: 'Speech', provider: 'assemblyai', model: 'assemblyai-stt-3-7-realtime', reasoning_effort: null,
+        fallback: null, providers: [speechmatics, assemblyai] },
+      { role: 'cleanup', label: 'Cleanup', provider: 'groq', model: 'llama-3.3-70b-versatile', reasoning_effort: 'off', fallback: null,
+        providers: [{ id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true,
+          key_note: null, has_data_page: false, data_note: null, models: [{ id: 'llama-3.3-70b-versatile', reasoning_effort: ['off'] }] }] },
+    ] };
+    // The hint core::hints gives AssemblyAI from the catalogue ($0.30 an hour, 15 hours a
+    // month, no measurement yet), not the fixture's Speechmatics figures.
+    window.__mockOverrides = { provider_hint: { cost: 'About $5 a month for 30 min a day', speed: 'Speed not measured', source: null, mine: null } };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('speech'));
+  const note = page.locator('#data-note-speech');
+  await expect(note).toHaveText('AssemblyAI may use your audio to improve its models. Paid accounts can turn this off. Data controls →');
+  await note.getByRole('link', { name: 'Data controls →' }).click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls)).toContain('provider_data_page');
+  await page.addStyleTag({ content: '#speech .mode input[type=radio] { visibility: hidden; }' });
+  await expect(page).toHaveScreenshot('settings-speech-assemblyai.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
 test('onboarding', async ({ page }) => {
   await open(page, 'onboarding.html#keys', { width: 640, height: 620 });
   await expect(page.locator('#choices button').first()).toBeVisible();

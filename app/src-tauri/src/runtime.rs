@@ -981,19 +981,18 @@ impl TimingLog for SharedTiming {
     }
 }
 
-/// The cleanup provider with the user's dictionary in its prompt (spec 93, R-4).
+/// The providers with the user's dictionary: the cleanup prompt (spec 93, R-4) and the speech
+/// provider's words to expect (#1043, AC-7).
 fn with_dictionary(
     providers: Providers<any::Speech, any::Cleanup>,
     dictionary: &Dictionary,
     config: &Config,
 ) -> Providers<any::Speech, any::Cleanup> {
-    let cap = config.dictation.dictionary_prompt_cap as usize;
-    Providers {
-        cleanup: providers
-            .cleanup
-            .with_dictionary(&dictionary.prompt_line(cap)),
-        ..providers
-    }
+    any::with_dictionary(
+        providers,
+        dictionary,
+        config.dictation.dictionary_prompt_cap as usize,
+    )
 }
 
 /// Hands a dictionary saved in Settings to the running dictation (spec 93, R-10a). Before the

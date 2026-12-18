@@ -20,7 +20,7 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-use crate::ws::{self, Sink, Stream, auth_error, provider_error};
+use crate::ws::{self, Closer, Sink, Stream, auth_error, busy_error, capitalised, provider_error};
 
 /// The rate of the PCM the session expects: mono, 16-bit. Phase 0 measured at this rate.
 pub const SAMPLE_RATE: u32 = 24_000;
@@ -160,34 +160,6 @@ async fn refusal(provider: &str, stream: &mut Stream) -> Option<Error> {
         .await
         .ok()
         .flatten()
-}
-
-/// The write half of a session's socket. Dropping it sends a Close frame on a spawned task:
-/// Speechmatics counts a session against the plan's limit of sessions at once until it is
-/// closed, and a socket dropped without one kept its place for seconds (29 November 2026).
-struct Closer(Option<Sink>);
-
-impl Closer {
-    /// Only while opening, before anything can take the sink.
-    fn get(&mut self) -> &mut Sink {
-        self.0
-            .as_mut()
-            .expect("the sink is taken only when the session ends")
-    }
-}
-
-impl Drop for Closer {
-    fn drop(&mut self) {
-        let Some(mut sink) = self.0.take() else {
-            return;
-        };
-        // Without a runtime (the app quitting) the socket just drops.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = timeout(Duration::from_secs(2), sink.send(Message::Close(None))).await;
-            });
-        }
-    }
 }
 
 /// After the forced end of utterance the transcript is in hand, but the session is still
@@ -429,20 +401,6 @@ async fn read_until_final(mut stream: Stream, provider: String) -> Read {
     (Err(error), None)
 }
 
-/// "Speechmatics is busy: …": the plan's sessions at once are all in use. It names the
-/// provider (R-21) in words the pill and History can show as they are.
-fn busy_error(provider: &str) -> Error {
-    let mut name = provider.chars();
-    let name: String = name
-        .next()
-        .map(|c| c.to_uppercase().chain(name).collect())
-        .unwrap_or_default();
-    Error {
-        kind: ErrorKind::Busy,
-        message: format!("{name} is busy: too many sessions at once. Try again."),
-    }
-}
-
 /// An `Error` event from the server.
 fn server_error(provider: &str, value: &Value) -> Error {
     let kind = value["type"].as_str().unwrap_or("unknown_error");
@@ -450,7 +408,7 @@ fn server_error(provider: &str, value: &Value) -> Error {
         return auth_error(provider);
     }
     if kind == "quota_exceeded" {
-        return busy_error(provider);
+        return busy_error(&capitalised(provider), "too many sessions at once");
     }
     let reason = value["reason"].as_str().unwrap_or_default();
     provider_error(provider, ErrorKind::Other, format!("{kind}: {reason}"))
@@ -460,7 +418,9 @@ fn server_error(provider: &str, value: &Value) -> Error {
 fn closed_error(provider: &str, frame: Option<&tungstenite::protocol::CloseFrame>) -> Error {
     match frame {
         Some(frame) if frame.code == CloseCode::from(CLOSE_NOT_AUTHORISED) => auth_error(provider),
-        Some(frame) if frame.code == CloseCode::from(CLOSE_QUOTA_EXCEEDED) => busy_error(provider),
+        Some(frame) if frame.code == CloseCode::from(CLOSE_QUOTA_EXCEEDED) => {
+            busy_error(&capitalised(provider), "too many sessions at once")
+        }
         Some(frame) => provider_error(
             provider,
             ErrorKind::Network,
@@ -569,6 +529,19 @@ impl Collector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the plan's limit (code 4005) reads as busy; any other close is a dropped
+    /// connection (PR 367).
+    #[test]
+    fn only_the_quota_close_reads_as_busy() {
+        let frame = |code: u16| tungstenite::protocol::CloseFrame {
+            code: CloseCode::from(code),
+            reason: "".into(),
+        };
+        let kind = |code| closed_error("speechmatics", Some(&frame(code))).kind;
+        assert_eq!(kind(CLOSE_QUOTA_EXCEEDED), ErrorKind::Busy);
+        assert_eq!(kind(1011), ErrorKind::Network);
+    }
 
     #[test]
     fn words_are_spaced_and_punctuation_attached_across_messages() {
