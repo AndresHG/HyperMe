@@ -1,7 +1,8 @@
 # How to split command stages 2 and 3, and which model runs commands
 
 **Date:** 18 December 2026. **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037)
-(feedback item 48). **Status:** research; the recommendation waits for the owner. Groq gpt-oss-20b is not measured yet.
+(feedback item 48). **Status:** research. Part 1 (Haiku and Luna) is measured. The owner asked for
+a wider study before deciding; its plan is the last section. Groq gpt-oss-20b is not measured yet.
 **Spec it feeds:** [`specs/1037-commands-model/spec.md`](../../specs/1037-commands-model/spec.md).
 
 ## The question
@@ -216,3 +217,125 @@ What the Automatic rule (spec R-12) would pick from these numbers:
 | Judge trial, 3 cases (Opus 5.5) | Ultra credits | 0.01 |
 | Judge, second sitting run 1 (Opus 5.5) | Ultra credits | 0.61 |
 | **Total on API keys** (cap USD 5) | | **about 0.63** |
+
+## Next: the wider study (proposal, 18 December 2026; nothing run yet)
+
+The owner did not decide Q-1. He asked for a wider study first:
+1. joined against separate, which the tables above answer for Haiku and Luna (part 1);
+2. which models do best at deciding and at filling the fields under each approach, beyond Haiku
+   and Luna: market options, OpenRouter, and cheap, fast open models (Qwen, Llama, Mistral and
+   Gemma class), with their real speed and price;
+3. whether Opus 5.5 should make the ground truth, given a possible bias toward Haiku.
+
+This section is the plan. No paid call has been made for it.
+
+### Candidates
+
+Prices are USD per million tokens, input / output. They come from OpenRouter's public model list
+and per-model endpoint list (`openrouter.ai/api/v1/models` and `.../endpoints`), read on
+18 December 2026 with no key. "Cheapest host" is the lowest-priced host that takes tools. Per
+1,000 commands is an estimate at 3,000 input and 400 output tokens per command. That is above
+what Haiku joined used (0.38 USD per 1,000 at 0.10 / 0.50).
+
+| Model | Open weights | Hosts with tools (examples) | Cheapest host, in / out | Est. USD per 1,000 |
+| --- | --- | --- | --- | --- |
+| Claude Haiku 5.5 (measured) | no | Anthropic, Bedrock, Vertex | 0.10 / 0.50 | 0.38 measured |
+| GPT-6 Luna (measured) | no | OpenAI, Azure | 0.10 / 0.50 | 0.15 measured |
+| GPT-6 Luna Pro | no | OpenAI | 0.10 / 0.50 | 0.50 |
+| gpt-oss-20b | yes | Groq (0.17 / 0.36), DeepInfra, CoreWeave | 0.024 / 0.112 | 0.14 (0.65 on Groq) |
+| gpt-oss-120b | yes | Cerebras (0.35 / 0.75), Groq (0.33 / 0.71), DeepInfra | 0.03 / 0.15 | 0.41 (1.35 on Cerebras) |
+| Mistral 5 Nano | not stated | Mistral | 0.042 / 0.12 | 0.17 |
+| Mistral 5 Flash | not stated | Mistral | 0.084 / 0.24 | 0.35 |
+| Gemma 4 26B A4B | yes | DeepInfra, Chutes, Bedrock, Google | 0.033 / 0.121 | 0.15 |
+| Gemma 4 31B | yes | CoreWeave, DeepInfra, Bedrock | 0.10 / 0.34 | 0.44 |
+| Qwen4 35B-A3B | yes | Alibaba, DeepInfra, many | 0.06 / 0.36 | 0.32 |
+| Qwen3.7 Flash | no (API) | Alibaba | 0.03 / 0.13 | 0.14 |
+| GLM-5.3 Flash | yes | Fireworks, Together, Z.AI, many | 0.037 / 0.125 | 0.20 |
+| DeepSeek V4.1 Flash (1214) | yes | Fireworks, Together, DeepSeek, many | 0.034 / 0.50 | 0.30 |
+| Meta Muse Glimmer 30B | yes (Apache 2.0) | via OpenRouter | 0.13 / 0.90 | 0.75 |
+| Llama 4 Scout | yes | DeepInfra only | 0.08 / 0.24 | 0.42 |
+| MiniMax M3.1 Flash | yes | Together, Fireworks, MiniMax | 0.09 / 0.45 | 0.69 |
+| Gemini 3.5 Flash-Lite | no | Google | 0.15 / 1.25 | 1.90 |
+| Claude Sonnet 5.5 (stronger extractor) | no | Anthropic | 2.00 / 10.00 | 10.0 |
+
+Notes on the list:
+- **Llama.** Meta has released no Llama after Llama 4 (April 2025). Its newer open model is
+  Muse Glimmer, a 30B model under Apache 2.0 (Phoronix, "Meta Publishes Muse Glimmer As 30B Open
+  Agentic Model"). Scout stays as the Llama-class reference; only one host serves it.
+- **Speed.** No public figure answers our question: a short tool call at low effort, 9 tools,
+  about 3,000 tokens. Artificial Analysis's leaderboard (read 18 December 2026, no date on the
+  page) measures time to first answer token on long prompts at each model's own effort. It gives
+  Haiku 5.5 at medium effort 9.9 s, where we measured 1.25 s at the median. Its low-effort and
+  non-reasoning rows are the closest: gpt-oss-20b low 1.4 s, Llama 4 Scout 1.2 s and Gemini 3.5
+  Flash-Lite 4.9 s. Its rows at maximum effort (Mistral 5 Flash 31 s, Qwen4 35B-A3B 47 s,
+  GLM-5.3 Flash 92 s) say nothing about low effort. **Expected speed is a host class, not a
+  number:** Groq and Cerebras hosts are the fast class, a provider's own API is the middle class,
+  and shared GPU hosts are the slow and variable class. The bench measures each one, and the
+  speed figures in the plan come only from it.
+- **Effort.** Every reasoning model runs at its lowest level that still calls tools (none,
+  minimal or low), as Haiku (low) and Luna (none) did. One level per model, written in the table.
+- **Hosts.** On OpenRouter each open model is pinned to one named host
+  (`provider.order` with no fallbacks), so a run does not mix hosts. Each model runs on one cheap
+  host. gpt-oss runs on the fast hosts too.
+
+### The matrix
+
+- **Part 1 (done).** Haiku and Luna, a, b and c. The tables above.
+- **Part 2, screen.** Every candidate in the table except Sonnet, as **a (joined)** and **b
+  (separate, same model)**, run 1 only: 113 cases, about 2 × 15 setups. It passes when it has
+  at least 70 of the 74 stage 2 cases right, and p90 plus the speech allowance under 4000 ms.
+- **Part 2, full.** The passing models, at most 6, in a and b with three runs, in one process,
+  setups taking turns. The same tables as the second sitting.
+- **Part 3, a small model decides and a stronger one fills** (option b with two models). The
+  deciders are the two fastest passing models from the screen. The fillers are Sonnet 5.5 and
+  Luna Pro. That makes 4 setups, three runs each. It answers whether a cheap, fast decision plus
+  a strong filler beats one joined call on fields, at what cost and time.
+- **gpt-oss-20b**, today's default, is in the screen through OpenRouter on its Groq host: the
+  same model and hardware as the app, with no use of the owner's Groq quota. This is paid Groq
+  hosting through OpenRouter, about USD 0.45 for a and b, so the owner decides it (decision 3
+  below). Until then the free-quota evening sample goes on.
+
+### The ground truth
+
+The tool and day checks are rules in code, with no model involved, so they have no bias. Only
+the field scores need a judge.
+- **Opus 5.5 as the main judge, on Ultra credits.** It scores blind, as now: no model name, and
+  answers shuffled.
+- **A second judge from another family:** OpenAI's GPT-6.2 Sol (2 / 10), on a stratified sample
+  of 300 judged calls. The sample has the same number from Anthropic, OpenAI and open models,
+  and both languages.
+- **Report:**
+  - agreement on "a person would accept it" (percentage and Cohen's kappa);
+  - the mean gap on the 1 to 5 score;
+  - each judge's own-family gap. For example, if Opus scores Haiku higher than Sol does by more
+    than it scores the other families higher, that is visible bias.
+- **The ranking holds** if Opus and Sol put the models in the same order (Spearman's rho on the
+  per-setup mean). If they disagree, the note says so, and the decision rests on the rule-based
+  "right" count and on the fields both judges accept.
+
+### Cost
+
+| Item | Paid by | Est. USD |
+| --- | --- | --- |
+| Screen, about 30 setups, run 1 | OpenRouter, OpenAI | 2 |
+| Full, up to 12 setups, three runs | OpenRouter, Anthropic, OpenAI | 3 |
+| Part 3, 4 setups (Sonnet fills in 2 of them) | Anthropic, OpenAI, OpenRouter | 5 |
+| Second judge, 300 calls (GPT-6.2 Sol) | OpenAI | 2 |
+| Main judge, about 3,000 calls (Opus 5.5) | Ultra credits | 3 |
+| **On API keys** | | **about 12; proposed cap 15** |
+
+- **An OpenRouter key is needed** for the open models and Mistral. Mistral, Cerebras and Gemini
+  could each be reached with their own key, but that is three keys for one study. The owner
+  creates the OpenRouter account and key himself and adds credit (about USD 10 covers its part).
+  The bench reads the key from the keychain, the same way as the others. OpenRouter charges a fee
+  when credit is bought (not verified here: see its pricing page).
+- **HyperMe has no OpenRouter provider today** (spec 560: Anthropic, OpenAI, Groq). If an
+  OpenRouter-only model wins, using it in the app is a separate change. For each winner the note
+  also names a direct host where one exists (Mistral, Groq, Cerebras).
+
+### For the owner to decide
+
+1. Run this plan, with a USD 15 cap on API keys and about USD 3 of Ultra credits for the judge.
+2. Create an OpenRouter key and add about USD 10 of credit.
+3. Measure gpt-oss-20b on its Groq host through OpenRouter (paid, about USD 0.45), or keep only
+   the free-quota sample.

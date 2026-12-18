@@ -2,8 +2,8 @@
 
 **Status:** draft, 18 December 2026. The architect and critic passes were run on the first draft
 (both: changes first). Their findings are answered here and listed in Decisions. The
-measurement is in, without Groq. The owner answered Q-2. The spec waits for his answers to Q-1,
-Q-3 and Q-4.
+measurement is in, without Groq. The owner answered Q-2, Q-3 and Q-4. Q-1 waits for a wider
+study of models and splits that he asked for on 18 December 2026.
 **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037) (the owner's answers of
 17 December 2026; feedback item 48, theme B).
 **Size:** L. It changes which provider receives a command's words, an interface of
@@ -117,7 +117,7 @@ asked to measure three splits before choosing:
 - R-6. In a mail thread, when the joined call's only tools besides `just_dictation` would be
   `draft_reply`, HyperMe shall skip the model as today (spec 381, R-23b). When other rows are
   offered too, the joined call is sent, and `draft_reply` is one of its tools. *This amends
-  spec 381 R-23b for stage 1 misses. Q-4 asks the owner.*
+  spec 381 R-23b for stage 1 misses. The owner agreed (Q-4).*
 - R-7. The early ticket search (#476) shall start before the joined call is sent, when
   `create_ticket` is among its tools and a ticket word was said (`noted` over the union).
 - R-8. The joined call shall record one `fields` span with `tools_offered` and no `classifier`
@@ -175,10 +175,10 @@ asked to measure three splits before choosing:
     the fallback when the Commands model fails, as today.
   - When Automatic picks a model on a provider that before received only other kinds of
     requests (for example Anthropic, used for chat), that provider now also receives commands.
-    Q-3 asks the owner.
+    The owner agreed, as long as Settings shows it (Q-3, R-14).
   - A stage 1 miss sends the selection to the Commands model before HyperMe knows the words
     are a command. Today the classifier sees the words only. This stays inside the privacy
-    boundary (`handler.rs:33-35`); Q-4 asks the owner.
+    boundary (`handler.rs:33-35`). The owner agreed (Q-4).
 
 ## Acceptance criteria
 
@@ -267,8 +267,8 @@ asked to measure three splits before choosing:
   release; R-9 warms the host. The largest tool union in daily use is recorded on the `fields`
   span (R-8), so it can be checked.
 - **Automatic picks a model on a provider the person did not expect, at a higher price.** R-12
-  only considers providers they gave a key to, R-14 says which model and why, and Q-3 asks the
-  owner first.
+  only considers providers they gave a key to, and R-14 says which model and why. The owner
+  accepted this (Q-3).
 - **Scores go stale when a provider changes a model.** Each score carries its date and source,
   and AC-14 re-measures before each release that touches commands. A score with no expiry is a
   known gap: #<to open>.
@@ -282,7 +282,11 @@ asked to measure three splits before choosing:
 
 ## Open questions
 
-- **Q-1 (owner, blocking): which split for measured models, a, b or c?** Recommended: a. In the second
+- **Q-1 (owner, blocking): which split for measured models, a, b or c?** Not decided. On
+  18 December 2026 the owner asked for a wider study first: joined against separate, more models
+  for the decision and for the fields (OpenRouter and open models among them), and a ground truth
+  whose bias toward one family can be seen. The plan is in the research note, "Next: the wider
+  study". The Haiku and Luna result below is its part 1. Recommended so far: a. In the second
   sitting, run alone, joined was right on 222 of 222 with both Haiku and Luna, against 217 and
   212 for b and 222 and 217 for c. It had the best fields by the blind judge, and the fastest
   median: 1247 ms with Haiku and 1173 ms with Luna. It was over the deadline on 0 and 2 of 222.
@@ -291,12 +295,12 @@ asked to measure three splits before choosing:
 - **Q-2 (answered by the owner, 18 December 2026): no paid Groq for now.** With no
   measured model reachable, which includes the default Groq-only setup, commands keep today's
   split (R-1a). The free-quota sample may give 20b scores later.
-- **Q-3 (owner, blocking): may Automatic move commands to a better-measured model on another
-  provider the person has a key for?** Moving them changes which provider receives command words
-  and what they cost. Recommended: yes, shown in Settings (R-14) and said in the release notes.
-- **Q-4 (owner, blocking): on a stage 1 miss, may the selection go to the Commands provider
-  before HyperMe knows it is a command, and may a joined call in a mail thread offer
-  `draft_reply` beside other rows?** Recommended: yes to both, inside the privacy boundary.
+- **Q-3 (answered by the owner, 18 December 2026): yes.** Automatic may move commands to a
+  measured model on another provider the person has a key for, shown in Settings (R-14). The
+  release notes say so.
+- **Q-4 (answered by the owner, 18 December 2026): yes to both.** On a stage 1 miss the
+  selection goes to the Commands provider (R-20), and a joined call in a mail thread offers
+  `draft_reply` beside other rows (R-6).
 
 ## Decisions
 
@@ -328,7 +332,7 @@ asked to measure three splits before choosing:
      by run.
   6. The rule: a named speech allowance, ties counted in answers, cost before p50, no "failing"
      state, scores tied to split and level, and staleness as a known gap.
-  7. Q-3 is blocking.
+  7. Q-3 was asked of the owner; he answered yes.
   8. If the owner picks b or c, the requirements of "Which split runs" are rewritten before
      approval.
   9. The ACs are named, and AC-4's ticket condition is stated.
