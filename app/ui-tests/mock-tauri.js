@@ -193,9 +193,12 @@
     },
     home_today: {
       lines: [
-        { id: 1, title: 'Review the design tokens pull request', marks: ['new'], rolled: 0 },
-        { id: 2, title: 'Send the weekly update', marks: ['due today'], rolled: 0 },
-        { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0 },
+        // #1029: a mail task (sender, then subject, Reply and Draft), a GitHub and a Linear
+        // mirror, and one added by hand, each with its source tag.
+        { id: 1, title: 'Review the design tokens pull request', marks: ['new'], rolled: 0, source: { key: 'github', label: 'GitHub' } },
+        { id: 2, title: 'Send the weekly update', marks: ['due today'], rolled: 0, source: { key: 'linear', label: 'Linear' } },
+        { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, source: { key: 'you', label: 'You' } },
+        { id: 4, title: 'Slides for the quarterly planning review', sender: 'Alexandra Moreno-Villanueva', marks: [], rolled: 0, reply: true, source: { key: 'mail', label: 'Mail' } },
       ],
       done_today: 2, waiting: [], tomorrow: '2026-11-28', later: [],
       meetings: [
@@ -206,11 +209,11 @@
     // Spec 391, slice 3: the quick sheet's reads (sheet.rs), cut from the same fixtures as Home.
     sheet_open: () => ({
       tab: 'today',
-      today: { page: sheetToday(), count: 3 },
+      today: { page: sheetToday(), count: 4 },
       waiting: sheetWaiting,
       empty: ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'],
     }),
-    sheet_today: () => ({ page: sheetToday(), count: 3 }),
+    sheet_today: () => ({ page: sheetToday(), count: 4 }),
     home_waiting: () => sheetWaiting,
     sheet_closed: null,
     sheet_pop_out: null,

@@ -8,11 +8,22 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     let now = UtcDateTime::now();
     let view = load_today(&store, &MacClock, &rules, now).await?;
     let meetings = sync::meetings_on(&*store, view.date, &MacClock)?;
-    let mut page = today_page(&view, &meetings, now, &MacClock);
-    let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _, _)| s).collect();
-    mark_replies(&mut page, &view, &mirrors);
-    page.later = load_later(&store, &MacClock, &rules, now).await?;
+    let labels = row_labels(app, &store);
+    let mut page = today_page(&view, &meetings, now, &MacClock, &labels);
+    page.later = load_later(&store, &MacClock, &rules, now, &labels).await?;
     Ok(page)
+}
+
+/// The labels of Today's rows (#1029): the registry's mirroring pulls and the mail cache's
+/// senders. With no registry, rows still show, as from an unknown source.
+pub(crate) fn row_labels(app: &tauri::AppHandle, store: &SqliteTaskStore) -> RowLabels {
+    match connector_registry(app) {
+        Ok(registry) => RowLabels::new(&registry, store),
+        Err(e) => {
+            tracing::warn!("task rows: connector registry: {e}");
+            RowLabels::default()
+        }
+    }
 }
 
 /// Each mail pull that mirrors Reply tasks, by server, with its link (spec 381 R-1).
