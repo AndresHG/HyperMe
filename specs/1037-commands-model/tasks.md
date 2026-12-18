@@ -8,7 +8,7 @@ reviews. A slice that changes what the user sees brings its machine check (CLAUD
 
 - R-13. A nested `commands` table under `ModelEntry`, `serde(default)`, `split` a string.
 - Claude Haiku 5.5 at `low` gets its joined score: 1,241 of 1,323, p50 1,270 ms, p90 2,028 ms,
-  USD 0.38 per 1,000, measured 18 December 2026, `docs/research/2026-12-18-command-stage-split.md`.
+  USD 0.38 per 1,000, measured 18 December 2026, `docs/results/2026-12-18-command-split.md`.
   No other model gets one.
 - `Config::command_score(provider, model, level)`.
 - Tests: the built-in catalogue still loads; an unknown split is ignored and logged; Haiku has
