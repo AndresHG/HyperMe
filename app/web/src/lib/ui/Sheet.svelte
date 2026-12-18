@@ -83,15 +83,23 @@
 
   // #662, AC-2: focus that falls to the page while this sheet is on top goes back into it, once
   // the page has had its turn to place it (its effects run before a timer).
+  // It goes back to the control that lost it while that is still in the sheet (a focus given
+  // while the sheet mounts is never seen as `last`; #1050), else to `last`.
   function fell(e: FocusEvent) {
     if (e.relatedTarget !== null || !onTop()) return;
+    const lost = e.target;
     setTimeout(() => {
       if (!onTop() || !box) return;
       const now = document.activeElement;
       if (now !== null && now !== document.body && now !== document.documentElement) return;
-      // A control that is gone or hidden takes no focus: then the sheet's first one.
-      if (last?.isConnected && box.contains(last)) last.focus();
-      if (!box.contains(document.activeElement)) controls()[0]?.focus();
+      // A control that is gone or hidden takes no focus: then the next, and last the sheet's first.
+      // The one that lost it is where the user is: nothing scrolls (a text area given its focus back
+      // would scroll to the end of its selection). `last` is brought into view, as before.
+      for (const [el, preventScroll] of [[lost, true], [last, false]] as const) {
+        if (el instanceof HTMLElement && el.isConnected && box.contains(el)) el.focus({ preventScroll });
+        if (box.contains(document.activeElement)) return;
+      }
+      controls()[0]?.focus();
     });
   }
 

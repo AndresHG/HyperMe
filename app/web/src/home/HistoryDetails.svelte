@@ -16,7 +16,7 @@
   import { player, seek, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { commands } from '../lib/ipc';
-  import { onTopSheet } from '../lib/ui';
+  import { fitText, onTopSheet } from '../lib/ui';
 
   let {
     item,
@@ -176,7 +176,7 @@
       <textarea
         bind:this={editor}
         bind:value={editing.text}
-        rows="4"
+        use:fitText={{ min: 4, max: 10, text: editing.text }}
         aria-label="The text as it should have been"
         onkeydown={(e) => {
           if (e.isComposing) return;
@@ -258,7 +258,7 @@
   .text.failed { color: var(--color-orange-text); }
   .heard { color: var(--color-label-secondary); }
   .edit { display: flex; flex-direction: column; gap: var(--space-1); }
-  textarea { font: inherit; font-size: var(--text-body); line-height: 1.45; padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
+  textarea { font: inherit; font-size: var(--text-body); line-height: var(--leading-body); padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
   .hint { margin: 0; font-size: var(--text-callout); color: var(--color-label-secondary); }
   .hint.bad { color: var(--color-red-text); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); padding: 0 var(--space-1); }
@@ -269,7 +269,10 @@
   .track { position: relative; height: 8px; }
   .fill { position: absolute; top: 0; height: 8px; min-width: 2px; border-radius: var(--radius-small); background: var(--color-accent); opacity: 0.7; }
   .ms { text-align: right; font-variant-numeric: tabular-nums; }
-  .buttons { display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-4); border-top: var(--border-width) solid var(--color-separator); }
+  /* Pinned to the sheet's bottom edge, over what scrolls under it, so Save and Cancel are always in
+     view (#1050, owner, 18 December 2026: "Botones fijos abajo"). It reaches through the sheet's
+     own padding to its edge, with that padding as its own. */
+  .buttons { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-4) 0 var(--space-5); margin-bottom: calc(-1 * var(--space-5)); border-top: var(--border-width) solid var(--color-separator); position: sticky; bottom: calc(-1 * var(--space-5)); background: var(--color-content-bg); }
   .grow { flex: 1; }
   .danger { color: var(--color-red-text); }
 </style>

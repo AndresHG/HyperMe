@@ -175,6 +175,25 @@ Not here: the tools a command calls on a connector
   classifier error that is the limit still fails the command at once (R-21). The owner wants the
   classifier off the cleanup model, on a model of its own set in an advanced section of Settings
   (17 December 2026, #1037): pending theme B.
+  Measured on 18 December 2026
+  ([research note](../research/2026-12-18-command-stage-split.md)):
+  - The joined call (one stage 3 call offered every row's tools) was right on 222 of 222 with
+    both Haiku and Luna in the second sitting, had the best fields and the fastest median (on the
+    bigger set the fields are tied), and costs about 1.6 times as
+    much.
+  - On a bigger set (441 cases, and 60 said in a mail thread, three runs each), joined was as
+    accurate as separate and faster. In a thread it lost reply drafts until its call carried
+    the draft_reply row's own words.
+  - **The owner decided Q-1 on 18 December 2026:** one joined call on Haiku for now, with that
+    thread line, revisited with OpenRouter later
+    ([#1074](https://github.com/AndresHG/hyperme/issues/1074)).
+  - **Q-5, the owner, 18 December 2026, by button on
+    [#1083](https://github.com/AndresHG/hyperme/issues/1083):** "Automático y aviso". People
+    whose earlier pick of the default model was removed get Automatic, and the release notes
+    say so.
+  - [Spec 1037](../../specs/1037-commands-model/spec.md) also keeps today's split for models
+    with no scores, among them Groq gpt-oss-20b (the default) and, for now, GPT-6 Luna. It
+    adds an Automatic Commands model under Advanced.
 
 ## Open questions
 

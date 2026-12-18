@@ -444,6 +444,79 @@ with one run unless the Groq plan is paid: `--stage2 groq-structured:openai/gpt-
 --stage2 groq:openai/gpt-oss-20b:low --runs 1 --pace-ms 7000` (about 80,000 Groq tokens and 20
 minutes). It informs spec 567's structured chooser, not the switch to Decisions.
 
+## 9c. How to split stages 2 and 3 (issue #1037)
+
+`--split` compares ways of answering a command's stage 2 (which kind of command) and stage 3
+(its fields), each through the app's own `Stages`, on the owner's rows (GitHub connected, a
+calendar that may add events). The cases are those of section 9b: run 1 asks all 113, later
+runs only the 74 that stage 1 leaves to stage 2, the only cases where the setups differ. A setup
+is one of:
+
+| Spec | What it is |
+| --- | --- |
+| `sep:groq:openai/gpt-oss-20b:low+FIELDS` | Today: stage 2 on the cleanup model (C-8), stage 3 on FIELDS |
+| `joined:FIELDS` | Option a: one call. When stage 1 decides nothing, stage 3 is offered every row's tools and `just_dictation`, and no classifier is asked |
+| `sep:same+FIELDS` | Option b: two calls, stage 2 in words on FIELDS itself (its own connection, its own tokens) |
+| `sep:openai-decisions:gpt-6-luna+FIELDS` | Option c: stage 2 on OpenAI Decisions, stage 3 on FIELDS |
+
+FIELDS is a stage 3 spec of section 9 (`anthropic-messages:claude-haiku-5-5:low`,
+`openai:gpt-6-luna:none` and so on). A stage 2 answer is asked once per classifier, case and run
+and shared by every setup on that classifier; each setup still counts its time and tokens. A rate
+limit, a 5xx, a timeout or a network failure is asked again after 5 s and 15 s, the time is the
+last try's, and retries are counted apart. Setups take turns going first. Every model is warmed
+before the run, so the times are on open connections (in the app only the cleanup host is
+reliably warm).
+
+The report (`target/split*.md`) gives, per setup, on the routed cases over all runs and on all
+cases of run 1: right, right route, right fields (count and day), pasted as dictation, wrong
+tool, invalid, failed, stage 2, stage 3 and stages 2+3 p50 / p90, over the deadline, and USD per
+1,000 commands (stage 2 and stage 3 tokens at list price); then right by language and by run,
+the spread, retries, tools offered and tokens; then the misses by case id. Beside it,
+`target/split*.jsonl` holds each case's stage 3 call for the blind judge,
+`judge/fields_judge.py`, which scores the rest of the fields (titles in the speaker's words,
+nothing invented or dropped, times as said) with Claude Opus 5.5 on run 1.
+
+```bash
+target/release/flowbench --runs 3 --pace-ms 3500 \
+  --split sep:groq:openai/gpt-oss-20b:low+anthropic-messages:claude-haiku-5-5:low \
+  --split joined:anthropic-messages:claude-haiku-5-5:low \
+  --split sep:same+anthropic-messages:claude-haiku-5-5:low \
+  --split sep:openai-decisions:gpt-6-luna+anthropic-messages:claude-haiku-5-5:low \
+  --split sep:groq:openai/gpt-oss-20b:low+openai:gpt-6-luna:none \
+  --split joined:openai:gpt-6-luna:none \
+  --split sep:same+openai:gpt-6-luna:none \
+  --split sep:openai-decisions:gpt-6-luna+openai:gpt-6-luna:none
+```
+
+Keys come from the environment as in section 9b. A setup whose key is missing is left out and
+named. Groq's gpt-oss-20b is the app's own cleanup model: the Groq classifier above makes about
+220 requests and 100,000 tokens of its daily quota, so check what is left first.
+
+### The bigger case set and the mail thread (18 December 2026)
+
+- **Case files.** `--commands-file` can be given more than once.
+  - `wide.json`: 367 more cases that reach stage 2.
+  - `thread.json`: 60 cases said in a mail thread in Chat.
+- **Checks.** `--check-cases` checks, with no paid call, that every case reaches stage 2. It
+  stops with an error when one does not.
+- **Mail thread.**
+  - `--in-mail` runs the cases as said in a mail thread, so the draft_reply row is offered.
+  - `--joined-context` (with `--in-mail`) adds the draft_reply row's words to the joined call's
+    prompt, as spec 1037 R-1b asks.
+- **The judges in `judge/`**, all with keys from the environment:
+  - `fields_judge.py` scores the fields. Use `--judge openai:gpt-6.2-sol --sample 150` for the
+    second judge.
+  - `label_cases.py` labels cases blind.
+  - `agreement.py A.json B.json` compares two judges.
+
+```sh
+target/release/flowbench --check-cases --commands-file commands.json \
+  --commands-file routing.json --commands-file wide.json
+target/release/flowbench --runs 3 --in-mail --joined-context --commands-file thread.json \
+  --split joined:anthropic-messages:claude-haiku-5-5:low \
+  --split sep:same+anthropic-messages:claude-haiku-5-5:low
+```
+
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
 `--mail` sends each invented thread in `crates/hyperme-quality/sets/mail/threads.json` (32
@@ -509,6 +582,7 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--commands` | off | Score voice-command models through the app's stages (section 9) |
 | `--commands-file PATH` | `commands.json` (`--stage2`: it and `routing.json`) | Command cases for `--commands` and `--stage2` |
 | `--stage2 MODEL` | none | Score stage 2 alone per classifier (section 9b); repeat to compare |
+| `--split SETUP` | none | Compare ways to split command stages 2 and 3 (section 9c); repeat to compare |
 | `--classifier SPEC` | `groq:openai/gpt-oss-20b:low` | Stage 2 model, `provider:model[:effort]` |
 | `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare (also `openai-responses:` and `anthropic-messages:`) |
 | `--pace-ms N` | `1500` | Pause between commands, for per-minute rate limits |
@@ -566,6 +640,8 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/net.rs` | TCP round trips, `--net` |
 | `src/commands.rs` | `--commands`: the cases through the app's stages, their scores and times |
 | `src/stage2.rs` | `--stage2`: stage 2 alone, today's classifier against Decisions and structured output |
+| `src/split.rs` | `--split`: ways to split command stages 2 and 3, each through the app's `Stages` (issue #1037) |
+| `judge/fields_judge.py` | Blind judge of the fields a command filled, on `--split`'s calls |
 | `routing.json` | `--stage2`'s extra cases, all of which stage 1 leaves to stage 2 |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
