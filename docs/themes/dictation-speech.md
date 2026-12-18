@@ -223,8 +223,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   - Cleanup (18 December, for the owner to decide): Qwen for quality, or `gpt-oss-20b` for time.
     On his real dictations `qwen3.8-27b` beats 20b on the blind judge (+0.3 to +0.8, 42
     dictations, one pass), mostly on sentences; edits against his gold and faithfulness are ties.
-    On the same 42, Speechmatics + 20b is 770 ms at p90 and + Qwen 860 ms, so by the agreed rules
-    20b stays; on average the two times are a tie. Qwen is a Groq preview model. Groq plan: stay
+    The agreed cleanup rule does not decide it. Against the 800 ms budget, on the same 42,
+    Speechmatics + 20b is 770 ms at p90 and + Qwen 860 ms; on average the two are a tie, and on the
+    57 clips the order was reversed. Qwen is a Groq preview model. Groq plan: stay
     free while one Groq model only cleans (busiest day 86 against about 90: a thin margin). The catalogue's Groq price is out of date
     ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
   - Ground truth taken from Wispr Flow (transcript plus a heavy cleanup) stays out of speech

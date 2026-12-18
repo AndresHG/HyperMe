@@ -1357,7 +1357,7 @@ Judge spend for the 3: USD 0.06 (main) and USD 0.03 (paired block).
 | gt | e2e-live47-groq-120b | 47 | 10.84 | 0.0% | 0 | 0/47 | -0.9 to +2.3 (tie) (n=47) | +0.0 to +0.0 (tie) (n=47) |
 | gt | e2e-live47-groq-qwen | 47 | 10.70 | 0.0% | 0 | 0/47 | -1.5 to +3.3 (tie) (n=47) | +0.0 to +0.0 (tie) (n=47) |
 
-Groq cleanup time on the live block, p50 / p90 ms: 120b 602 / 957, Qwen 336 / 627; 0 of 47 over the 1.5 s deadline for both. Estimated totals on the live block (times.py): Speechmatics + Qwen 466 / 824 (6/47 over 800 ms), AssemblyAI + Qwen 535 / 915 (10/47), Speechmatics + 120b 737 / 1130 (17/47). 20b's cleanup time on these dictations is not recorded (History keeps whole-dictation spans only).
+Groq cleanup time on the live block, p50 / p90 ms: 120b 602 / 957, Qwen 336 / 627; 0 of 47 over the 1.5 s deadline for both. Estimated totals on the live block (times.py): Speechmatics + Qwen 466 / 824 (6/47 over 800 ms), AssemblyAI + Qwen 535 / 915 (10/47), Speechmatics + 120b 737 / 1130 (17/47). 20b's cleanup time on these dictations is not recorded (History keeps whole-dictation spans only); timed later, see "18 December 2026, evening".
 
 ### Cleanup edits against gold, baseline sm-none
 
@@ -1454,7 +1454,7 @@ Spend on 18 December: paid speech and cleanup on the 9 clips about USD 0.35 (run
 
 Machine: the owner's Mac (Apple silicon), home network. Free Groq plan. gpt-oss-20b, reasoning
 effort low (the app's setting), deadline 1500 ms, paced 7 s. Run 22:19 to 22:25 CET: 99 requests
-left before (after the probe), 56 after. Qwen's run on these dictations was at about 14:10.
+left before (read after the first probe), 56 after: 42 cleanups and the closing probe, no retries. Qwen's run on these dictations was at about 14:10.
 
 | Pipeline (42) | Speech p50 / p90 | Cleanup p50 / p90 | Total p50 / p90 | Over 800 ms | Cleanup fallbacks |
 | --- | --- | --- | --- | --- | --- |
