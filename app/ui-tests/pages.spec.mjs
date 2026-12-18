@@ -523,16 +523,16 @@ test('history-correct-fits-text', async ({ page }) => {
   // proves the footer is on top): each is checked on its own.
   expect(await layoutProblems(page, '#details > :not(.buttons)')).toEqual([]);
   expect(await layoutProblems(page, '#details > .buttons')).toEqual([]);
-  // The page behind the sheet is at its top: where it settles after ↓ and ⌘E depends on timing
-  // (32 or 64 px down on a loaded runner), and the image is of the sheet.
-  await page.locator('main').evaluate((m) => { m.scrollTop = 0; });
   // Focus that falls to the page goes back to the box it left, its text still selected, not to the
   // sheet's first control: WebKit dropped it to the page while the image was taken on a loaded
   // runner, and the sheet sent it to Play (#1050, run 50314261344).
   await editor.evaluate((t) => t.blur());
   await expect(editor).toBeFocused();
   expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
-  await expect(page).toHaveScreenshot('history-correct-long.png');
+  // The image is of the sheet alone: where the page behind it settles after ↓ and ⌘E depends on
+  // timing (0, 32 or 64 px down; setting it was undone on CI's runner), and history-correct's image
+  // already shows that page.
+  await expect(page.locator('.sheet')).toHaveScreenshot('history-correct-long.png');
   // The image is of that state: nothing moved the focus or the selection while it was taken.
   await expect(editor).toBeFocused();
   expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
