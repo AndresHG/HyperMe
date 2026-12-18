@@ -2,7 +2,7 @@
 
 **Status:** draft, 18 December 2026. The architect and critic passes were run on the first draft
 (both: changes first). Their findings are answered here and listed in Decisions. The
-measurement is in, without Groq. Q-5 (#1083) waits for the owner. He answered Q-1 to Q-4 (Q-1 on 18 December 2026: one
+measurement is in, without Groq. The owner answered Q-1 to Q-5 (Q-5 on 18 December 2026, #1083). Q-1 to Q-4 (Q-1 on 18 December 2026: one
 joined call on Haiku for now, revisited with OpenRouter later, #1074).
 **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037) (the owner's answers of
 17 December 2026; feedback item 48, theme B).
@@ -217,11 +217,10 @@ asked to measure three splits before choosing:
   person picked.
 - R-15a (Q-5). Spec 560 R-51 already removed `[models.commands]` for everyone who set the Commands row
   to the default model. After this change, those people read as Automatic. With a key to a
-  provider that has a scored model, their commands move to that provider. *This is the owner's
-  decision, Q-5 (blocking card
-  [#1083](https://github.com/AndresHG/hyperme/issues/1083)). The recommended answer is that
-  Q-3 covers it and the release notes say so. The other choice is a migration that writes the
-  default back as a pick.*
+  provider that has a scored model, their commands move to that provider. The release notes of
+  the version that ships this shall say so in one line: "Voice commands now pick their model
+  automatically; if you had set them to your default model, check Settings → Advanced." *The
+  owner chose this, Q-5 ("Automático y aviso", 18 December 2026, #1083). There is no migration.*
 - R-10a. The menu shall show the reasoning level beside each model. A picked model is scored
   only at its measured level (R-1).
 - R-16. Settings' Test on this row shall test the model Automatic chose, or the model the person
@@ -383,10 +382,10 @@ asked to measure three splits before choosing:
   - **The evidence** is in the research note, "Results on the bigger set". It covers 441 cases
     outside a mail thread and 60 inside one, three runs each, judged by Opus 5.5 and
     cross-checked by GPT-6.2 Sol.
-- **Q-5 (owner, blocking): do people whose earlier pick of the default model was removed get
-  Automatic?** Card [#1083](https://github.com/AndresHG/hyperme/issues/1083), R-15a. The
-  recommended answer is yes, under Q-3, with a line in the release notes. The spec is approved
-  only once he has answered.
+- **Q-5 (answered by the owner, 18 December 2026, by button on card
+  [#1083](https://github.com/AndresHG/hyperme/issues/1083), relayed by the coordinator):
+  "Automático y aviso".** People whose earlier pick of the default model was removed by spec
+  560 R-51 get Automatic, covered by Q-3. The release notes say so (R-15a).
 - **Q-2 (answered by the owner, 18 December 2026): no paid Groq for now.** With no
   measured model reachable, which includes the default Groq-only setup, commands keep today's
   split (R-1a). The free-quota sample may give 20b scores later.
