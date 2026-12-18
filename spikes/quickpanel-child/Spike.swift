@@ -14,10 +14,10 @@
 //   - on the main thread, a timer in the common modes: whether the main thread runs during the
 //     window server's drag, and the drag events this program receives (a local monitor);
 //   - in the middle of the drag, from the main thread, a hop (the child moves to Hyper's other
-//     side once it would leave the screen) placed from the press frame plus the pointer's move
-//     (spec 1049, 5.2), and later a shrink (520 to 400 pt high) placed from Hyper's frame as the
-//     window server has it; each logs every source of Hyper's frame, and the offset the child
-//     holds afterwards is compared with the one asked for.
+//     side once it would leave the screen) and later a shrink (520 to 400 pt high), both placed
+//     from Hyper's frame as AppKit holds it (`hyper.frame`); each logs every source of Hyper's
+//     frame (that one, the press frame plus the pointer's move of 5.2, the window server's), and
+//     the offset the child holds afterwards must be within 1 pt of the one asked for.
 // It answers 7.4 risk 1's three questions: does the child follow in the same frame; does this
 // program get pointer samples while the window server drags; can the child be re-framed while its
 // parent is being moved. Then risk 2's text field: the child, hidden and shown three times, takes
@@ -172,10 +172,10 @@ final class State: @unchecked Sendable {
         let h = hyperNow()
         if !hopped, h.minX - gap - childSize.width < usable.minX {
             side = 1; hopped = true
-            reframe("hop (press plus pointer)", from: h)
-        } else if hopped, !shrunk, h.minX > usable.minX + 600, let ws = serverHyper() {
+            reframe("hop (AppKit frame)", from: hyper.frame)
+        } else if hopped, !shrunk, h.minX > usable.minX + 600 {
             height = 400; shrunk = true
-            reframe("shrink (window server)", from: ws)
+            reframe("shrink (AppKit frame)", from: hyper.frame)
         }
     }
 }
@@ -341,13 +341,18 @@ func finish() {
     }
     // The offset the child holds after each re-frame, against the one asked for (window-server
     // coordinates: top-left origin, so y is Hyper's 96 pt less the child's height).
+    // The child keeps its offset from the parent's frame as AppKit holds it (run 50190435494: the
+    // offset was off by exactly AppKit's frame less the frame used), so the re-frames use
+    // `hyper.frame` and each must land within 1 pt of the asked offset.
     var reframeLines: [String] = []
+    var offsetsOK = s.reframes.count == 2
     for r in s.reframes {
         guard let v = good.first(where: { $0[0] > r.at + 150 }) else { continue }
         let wantX = r.side > 0 ? 96 + gap : -(gap + childSize.width)
         let wantY = 96 - r.height
         reframeLines.append(String(format: "after %@, child offset from Hyper\t%.1f, %.1f (asked %.0f, %.0f)",
                                    r.name, v[3] - v[1], v[4] - v[2], wantX, wantY))
+        if abs(v[3] - v[1] - wantX) > 1 || abs(v[4] - v[2] - wantY) > 1 { offsetsOK = false }
     }
     let roundsOK = fieldResults.count == 3 && fieldResults.allSatisfy { $0.hasSuffix("key=true\tfieldEditor=true\ttext=x") }
     let final = cgBounds([CGWindowID(hyper.windowNumber), CGWindowID(child.windowNumber)])
@@ -372,9 +377,10 @@ func finish() {
     try? text.write(to: outDir.appendingPathComponent("summary.txt"), atomically: true, encoding: .utf8)
     print(text, terminator: "")
     // A run that saw no frames, or never saw Hyper move, measured nothing: it fails.
-    // Scripted, it also fails without the hop, the shrink and three good text-field rounds.
+    // Scripted, it also fails without the hop, the shrink, both offsets within 1 pt and three good
+    // text-field rounds.
     let measured = !good.isEmpty && moved > 0
-    exit(measured && (byHand || (s.hopped && s.shrunk && roundsOK)) ? 0 : 1)
+    exit(measured && (byHand || (s.hopped && s.shrunk && roundsOK && offsetsOK)) ? 0 : 1)
 }
 
 // MARK: - Start
