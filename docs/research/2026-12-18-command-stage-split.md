@@ -534,8 +534,8 @@ The four are tied. The fields do not decide between joined and separate.
 - **Outside a thread, joined is at least as good, and faster.** It is as accurate as separate with Haiku and a little more accurate with Luna. It is faster with both, and far less often late.
 - **Inside a mail thread, joined needs the thread line.** With it, Haiku joined is as good as
   separate (178 against 177 of 180). Luna joined is a little ahead overall, but it reads a
-  quarter of the thread's dictation as a reply draft. So R-1's joined call must carry the
-  offered rows' own words when a row adds context, as the draft_reply row does.
+  quarter of the thread's dictation as a reply draft. So the joined call carries the
+  draft_reply row's words in a mail thread (spec 1037, R-1b).
 - **Dictation that looks like a command is a weak spot of every setup.** This is the same for joined and separate. A model change, not the split, would have to fix it (the later study, #1074).
 
 ## The owner's decision (18 December 2026)

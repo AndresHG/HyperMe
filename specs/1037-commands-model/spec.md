@@ -2,7 +2,7 @@
 
 **Status:** draft, 18 December 2026. The architect and critic passes were run on the first draft
 (both: changes first). Their findings are answered here and listed in Decisions. The
-measurement is in, without Groq. The owner answered Q-1 to Q-4 (Q-1 on 18 December 2026: one
+measurement is in, without Groq. Q-5 (#1083) waits for the owner. He answered Q-1 to Q-4 (Q-1 on 18 December 2026: one
 joined call on Haiku for now, revisited with OpenRouter later, #1074).
 **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037) (the owner's answers of
 17 December 2026; feedback item 48, theme B).
@@ -40,8 +40,9 @@ asked to measure three splits before choosing:
 - When the Commands model has been measured with a split, a command's words go to that model
   alone. Every command that stage 1 leaves undecided is understood at least as accurately as
   with the split it replaces, within the deadline. That split is the classifier and stage 3 on
-  the same model (option b), measured on the same cases in the same sitting. Today's classifier
-  on Groq gpt-oss-20b is not measured: the owner chose no paid Groq (Q-2).
+  the same model (option b), measured on the same cases. Outside a thread the two ran in one
+  process. In a thread, the thread-line run came half an hour after b; AC-14 pairs them.
+  Today's classifier on Groq gpt-oss-20b is not measured: the owner chose no paid Groq (Q-2).
 - When the Commands model has not been measured, commands work as they do today.
 - The Commands model is chosen automatically from the providers the person has keys for, by a
   rule that reads measured numbers. It can be changed under Advanced.
@@ -138,6 +139,13 @@ asked to measure three splits before choosing:
   The whole command keeps the deadline (spec 27, R-20). A failure that comes late shows
   "too long", as today.
 
+  How the answer is shown:
+  - It is marked `by_fallback`.
+  - The card's step reads "Read by the fallback model" when the fallback answered, and "Read by
+    the cleanup model" when the cleanup model did (`read_by`, `voice_commands.rs`).
+  - The joined call's failure counts toward the Commands model's failure streak and its alert
+    (`pill.rs`), as a stage 3 failure does today.
+
   *The joined call is measured only on the scored model, and neither the cleanup model nor its
   fallback is measured joined. So on a failure they get the path they run today. Stage 3 on the
   cleanup model when no fallback is set keeps commands working for a person whom Automatic
@@ -180,8 +188,15 @@ asked to measure three splits before choosing:
 
   The chosen model runs at the reasoning level its scores were measured at.
 - R-12a. One pure function in `hyperme-core` shall implement R-12:
-  `automatic_commands(config, has_key)`. `any::command_models`, the Settings view and Settings'
-  Test shall all call it, so they agree.
+  `automatic_commands(config, has_key)`. Every reader of the Commands model shall call it, so
+  they agree:
+  - `any::command_models`;
+  - the Settings view and Settings' Test;
+  - the Privacy section's destinations (`Config::destinations`, `config/mod.rs`);
+  - the failure alert (`pill.rs`);
+  - the other-key notes (`cost.rs`, `other_key_notes`).
+
+  No code shall read `config.task(Task::Commands)` for the Commands provider directly.
 - R-13. A model's command scores shall be a nested table under its catalogue entry
   (`default-providers.toml`, `ModelEntry`), read with `serde(default)` so that entries without
   scores stay valid. A score holds:
@@ -200,11 +215,13 @@ asked to measure three splits before choosing:
 - R-15. HyperMe shall work out Automatic again when a key is added or removed, or when the
   catalogue changes. That rebuilds `command_models`. HyperMe shall never replace a model the
   person picked.
-- R-15a. Spec 560 R-51 already removed `[models.commands]` for everyone who set the Commands row
+- R-15a (Q-5). Spec 560 R-51 already removed `[models.commands]` for everyone who set the Commands row
   to the default model. After this change, those people read as Automatic. With a key to a
-  provider that has a scored model, their commands move to that provider. *The coordinator puts
-  this to the owner as a default-and-veto card. The default is that Q-3 covers it and the
-  release notes say so. The other choice is a migration that writes the default back as a pick.*
+  provider that has a scored model, their commands move to that provider. *This is the owner's
+  decision, Q-5 (blocking card
+  [#1083](https://github.com/AndresHG/hyperme/issues/1083)). The recommended answer is that
+  Q-3 covers it and the release notes say so. The other choice is a migration that writes the
+  default back as a pick.*
 - R-10a. The menu shall show the reasoning level beside each model. A picked model is scored
   only at its measured level (R-1).
 - R-16. Settings' Test on this row shall test the model Automatic chose, or the model the person
@@ -243,16 +260,23 @@ asked to measure three splits before choosing:
   stages::an_invalid_joined_answer_is_asked_again_once]
 - AC-6. With the Commands model answering 429 and a fallback set, a stage 1 miss is answered
   with today's split: a classifier request to the cleanup host, then a stage 3 request to the
-  fallback host. Neither host gets a joined request. (R-5) [check:
+  fallback host. Neither host gets a joined request. The answer is marked `by_fallback`, its
+  step reads "Read by the fallback model", and the failure counts toward the streak. (R-5)
+  [check:
   stages::a_limited_commands_model_falls_back_for_the_joined_call]
 - AC-6a. With a scored Commands model chosen by Automatic, the Commands host answering 500, and
   no fallback set, a stage 1 miss is answered with today's split on the cleanup host: a
-  classifier request, then a stage 3 request. (R-5, R-12) [check:
+  classifier request, then a stage 3 request. Its step reads "Read by the cleanup model".
+  (R-5, R-12) [check:
   stages::a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup]
 - AC-6b. A configured, scored Commands model whose provider has no key is replaced by the cleanup
   fallback (issue 868). A stage 1 miss then runs today's split, and no joined request is sent to
   the fallback. (R-1, R-5) [check:
   stages::a_stand_in_for_an_unbuilt_commands_model_runs_todays_split]
+- AC-6c. With the default Groq setup and an Anthropic key, Automatic picks Haiku, and the
+  Privacy section lists Anthropic as the commands destination. The failure alert and the
+  other-key notes name Anthropic too. (R-12a, R-20) [check:
+  config::destinations_name_the_automatic_commands_provider]
 - AC-7. In a mail thread with only `draft_reply` offered, no model is asked. With other rows
   offered too, the joined call includes `draft_reply`. (R-6) [check:
   stages::a_lone_draft_reply_still_skips_the_model,
@@ -268,7 +292,8 @@ asked to measure three splits before choosing:
 - AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
   (R-8) [check: stages::a_joined_call_records_one_fields_span]
 - AC-10. A spoken command, on a stand-in Commands host that is not cleanup's, sends its words and
-  selection to the Commands host once, and nothing to the cleanup host. (R-3, R-20) [check:
+  selection to the Commands host once. No request to the cleanup host carries the words or the
+  selection; the key-down warm-up may still reach it. (R-3, R-20) [check:
   e2e::a_spoken_command_reaches_only_the_commands_host]
 - AC-11. Automatic picks by R-12, from catalogue numbers: the most accurate reachable model; on
   a tie, the cheaper one; never one whose p90 plus the speech allowance passes the deadline;
@@ -289,9 +314,9 @@ asked to measure three splits before choosing:
   model's settings, three runs, on `commands.json`, `routing.json` and `wide.json`, and on
   `thread.json` with `--in-mail` and the real R-1b line. Each score in the catalogue matches
   that run: the share right is not worse by a paired test (McNemar, p < 0.05) and within one
-  point, and p90 is within 15 %. In the thread run, reply drafts are right within the same
-  tolerance. The thread run is done twice: with an empty personal dictionary, and with ten
-  terms. This is a recorded run with paid calls, never a CI step. (R-1, R-1b, R-13)
+  point, and p90 is within 15 %. The thread run puts joined and b in one process, and joined's
+  reply drafts are not worse than b's in that run. The thread run is done twice: with an empty
+  personal dictionary, and with ten terms. This is a recorded run with paid calls, never a CI step. (R-1, R-1b, R-13)
   [record: docs/results/command-split-real-path.md]
 
 ## Prior art and reuse
@@ -358,6 +383,10 @@ asked to measure three splits before choosing:
   - **The evidence** is in the research note, "Results on the bigger set". It covers 441 cases
     outside a mail thread and 60 inside one, three runs each, judged by Opus 5.5 and
     cross-checked by GPT-6.2 Sol.
+- **Q-5 (owner, blocking): do people whose earlier pick of the default model was removed get
+  Automatic?** Card [#1083](https://github.com/AndresHG/hyperme/issues/1083), R-15a. The
+  recommended answer is yes, under Q-3, with a line in the release notes. The spec is approved
+  only once he has answered.
 - **Q-2 (answered by the owner, 18 December 2026): no paid Groq for now.** With no
   measured model reachable, which includes the default Groq-only setup, commands keep today's
   split (R-1a). The free-quota sample may give 20b scores later.
@@ -405,6 +434,16 @@ asked to measure three splits before choosing:
   - R-13 ignores an unknown split.
   - R-10a shows the level.
   - A line reference was corrected.
+- **Fourth critic pass on PR 1071 (clean context, 18 December 2026): fix first.** Answered:
+  1. The Privacy section, the alert and the key notes read the Commands model directly:
+     R-12a names every reader, and AC-6c checks it.
+  2. R-15a needed a card: Q-5, #1083.
+  3. R-5's label and streak were open: R-5 states them, and AC-6 and AC-6a check them.
+
+  Smaller fixes:
+  - The warm-up request is allowed in AC-10.
+  - The thread run is paired with b in one process (AC-14).
+  - The Goal says when the runs ran.
 - **Q-1, the owner, 18 December 2026:** one joined call on Haiku for now, with the thread line
   (R-1b); OpenRouter and other models later (#1074). Luna gets no score until then.
 - Measured first, as the owner asked: `docs/research/2026-12-18-command-stage-split.md`
