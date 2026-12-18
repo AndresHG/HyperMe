@@ -509,6 +509,65 @@ expect 0 "AC-29: a failing verdict's reason and count reach the report" wired_re
 said_v() { echo "memory grew 12 KiB"; }
 wired_said() { tap="$scratch/w2.tap"; : > "$tap"; failures=0; report_check wired said_v > /dev/null; [ "$(cat "$tap")" = "$(printf 'ok wired\n#   memory grew 12 KiB')" ]; }
 expect 0 "AC-8b-1: a passing verdict's numbers stay in the report, as a comment" wired_said
+# --- Spec 1049 AC-6: the panel follows a drag (drag_verdict, on made-up sampler files) ---------
+
+# drag_samples <mode> <file>: 200 display frames, 16.7 ms apart, of Hyper (96 pt) dragged left 2 pt
+# a frame from x 900 on a 1512 by 884 usable area, with the panel (420 by 520) 8 pt to its left,
+# bottoms level, as the window server reports them. Each mode spoils one thing:
+#   follow   the panel keeps its offset in every frame
+#   lag      in one frame the panel is 3 pt behind (a frame the child did not follow)
+#   hop      at frame 100 the panel hops to Hyper's right, sliding for 6 frames (100 ms)
+#   jump     at frame 100 the panel moves 20 pt on the same side and stays: not a hop
+#   hopback  a hop at frame 100 and another back at frame 115 (250 ms later)
+#   gone     the panel is off screen from frame 150 (it closed during the drag)
+#   never    no panel in any frame
+#   outside  the usable area starts 200 pt from the left, so the last frames leave it
+#   still    Hyper never moves (the drag did not happen)
+#   nousable no usable area line
+drag_samples() {
+  awk -v mode="$1" 'BEGIN {
+    OFS = "\t"
+    if (mode != "nousable") printf "# usable %d 33 %d 884\n", (mode == "outside" ? 200 : 0), (mode == "outside" ? 1312 : 1512)
+    hy = 800
+    for (i = 0; i < 200; i++) {
+      t = sprintf("%.1f", i * 16.7)
+      hx = (mode == "still") ? 900 : 900 - 2 * i
+      px = hx - 428; py = hy + 96 - 520
+      if (mode == "lag" && i == 80) px += 3
+      if ((mode == "hop" || mode == "hopback") && i >= 100) px = (i < 106) ? hx - 428 + 30 * (i - 99) : hx + 104
+      if (mode == "hopback" && i >= 115) px = (i < 121) ? hx + 104 - 30 * (i - 114) : hx - 428
+      if (mode == "jump" && i >= 100) px = hx - 448
+      p = px "\t" py "\t420\t520"
+      if (mode == "never" || (mode == "gone" && i >= 150)) p = "-\t-\t-\t-"
+      print t, hx, hy, 96, 96, p
+    }
+    print "# cost samples=200 seconds=3.3 cpu_ms=90 per_second_ms=27.3"
+  }' > "$2"
+}
+drag_case() { # <mode>: the verdict on that mode's samples (none: no file); its status is the case's
+  [ "$1" = none ] || drag_samples "$1" "$scratch/drag-$1.tsv"
+  drag_verdict "$scratch/drag-$1.tsv"
+}
+drag_status() { # <want status> <mode>
+  local got=0
+  drag_case "$2" > "$scratch/drag.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "AC-6: a panel that keeps its offset in every frame of the drag is green" drag_status 0 follow
+expect 0 "AC-6: one frame where the panel is 3 pt behind is red" drag_status 1 lag
+expect 0 "AC-6: a hop to Hyper's other side, settled after it, is green" drag_status 0 hop
+expect 0 "AC-6: an offset that moves on the same side is not a hop, and is red" drag_status 1 jump
+hop_back() { drag_status 1 hopback && grep -q '^a hop came within 400 ms' "$scratch/drag.out" && ! grep -q 'usable area' "$scratch/drag.out"; }
+expect 0 "R-7: a hop back within 400 ms is red, for that reason" hop_back
+expect 0 "R-8: a panel gone during the drag is red" drag_status 1 gone
+expect 0 "AC-6: no panel in any frame (today's app) is red, not unmeasured" drag_status 1 never
+expect 0 "AC-6: a panel outside the usable area is red" drag_status 1 outside
+expect 0 "AC-6: a drag that never moved Hyper is not measured, never green" drag_status 3 still
+expect 0 "AC-6: samples with no usable area are not measured" drag_status 3 nousable
+expect 0 "AC-6: missing samples are not measured" drag_status 3 none
+said_hops() { drag_case hop > "$scratch/drag.out" 2>&1; grep -q ', 1 hops;' "$scratch/drag.out" && grep -q '^cost samples=200 ' "$scratch/drag.out"; }
+expect 0 "AC-6: the verdict counts the hop and states the sampler's own cost" said_hops
+
 expect 0 "#1028: a Dock click that kept, restored and opened Home is green" dock_verdict kept restored home kept kept
 expect 1 "#1028: a correction lost to a Dock click is red" dock_verdict "lost: #home" restored home kept kept
 expect 1 "#1028: a minimised Home left in the Dock is red" dock_verdict kept "still minimised" home kept kept

@@ -12,6 +12,11 @@
 //                              that has one (Home: the bubble and the pill have none)
 //   gesture title <pid>        one left click in the middle of the title strip of that window
 //   gesture switch             one ⌘Tab, as a hand presses it: back to the app used before
+//   gesture drag <x1> <y1> <x2> <y2> <seconds>
+//                              a press at the first point, the pointer dragged in a straight line
+//                              to the second over that long (events paced for 120 a second, as
+//                              the slice 0 spike did), and the release there (spec 1049 AC-6);
+//                              prints the events posted and the rate the runner reached
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
@@ -27,7 +32,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session | dock PID | minimise PID | title PID | switch\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape hid|session | dock PID | minimise PID | title PID | switch\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -178,6 +183,36 @@ case "switch":
     commandUp.flags = []
     commandUp.post(tap: .cghidEventTap)
     usleep(60_000)
+case "drag":
+    guard args.count == 6, let x1 = Double(args[1]), let y1 = Double(args[2]), let x2 = Double(args[3]),
+          let y2 = Double(args[4]), let seconds = Double(args[5]), seconds > 0 else { usage() }
+    let from = CGPoint(x: x1, y: y1), to = CGPoint(x: x2, y: y2)
+    // As spikes/quickpanel-child/Spike.swift posted its drag: the pointer there, a press, a
+    // straight glide, a short rest, the release. Each event is posted without post()'s 60 ms
+    // pause, which would cut the pace to 16 a second.
+    func send(_ type: CGEventType, _ at: CGPoint) {
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
+        event?.flags = []
+        event?.post(tap: .cghidEventTap)
+    }
+    send(.mouseMoved, from)
+    usleep(300_000)
+    send(.leftMouseDown, from)
+    usleep(100_000)
+    let n = max(1, Int(seconds * 120))
+    let start = Date()
+    for i in 1...n {
+        let t = Double(i) / Double(n)
+        send(.leftMouseDragged, CGPoint(x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t))
+        // Each event waits for its time on the clock; one already late is followed at once.
+        let due = start.addingTimeInterval(seconds * t)
+        let wait = due.timeIntervalSinceNow
+        if wait > 0 { usleep(UInt32(wait * 1e6)) }
+    }
+    let took = Date().timeIntervalSince(start)
+    usleep(200_000)
+    send(.leftMouseUp, to)
+    print(String(format: "posted %d drag events over %.1f s (%.0f a second; paced for 120)", n, took, Double(n) / took))
 case "move":
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
 case "click":

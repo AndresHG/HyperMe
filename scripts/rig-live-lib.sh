@@ -124,6 +124,86 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
   return "$bad"
 }
 
+# Spec 1049 AC-6 (R-19, R-7): the panel follows a drag of Hyper. <samples> is the frame sampler's
+# file (`rig-windows frames`, scripts/rig-windows.swift): `# usable X Y W H`, then one line a
+# display frame, `<ms> <Hyper x y w h> <panel x y w h>` (`-` for a window not on screen), both
+# from the window server in the same call, top-left points. In every frame the panel is on screen
+# and fully inside the usable area, and the offset from Hyper's origin to the panel's corner
+# nearest Hyper's middle stays within DRAG_HOLD_PT of the settled one. A change past that opens a
+# hop: for DRAG_HOP_MS any offset is allowed, then the panel must be on Hyper's other side on
+# some axis (else it moved without a hop), its new offset settles, and another hop may not start
+# within DRAG_HOP_BACK_MS (R-7). A shrink keeps the nearest corner, so it needs no exception here.
+# Status 0 green; 1 red; 3 not measured (no usable area, no sample, Hyper on screen in no frame,
+# or moved in fewer than DRAG_MIN_MOVED frames: the drag did not happen), never green. Says the
+# frames, hops and largest offset change, and the sampler's own cost line when there is one.
+DRAG_HOLD_PT=1
+DRAG_HOP_MS=250
+DRAG_HOP_BACK_MS=400
+DRAG_MIN_MOVED=30
+drag_verdict() { # <samples>
+  [ -r "$1" ] || { echo "not measured: no samples at '$1'"; return 3; }
+  grep '^# cost ' "$1" | sed 's/^# //'
+  awk -F'\t' -v hold="$DRAG_HOLD_PT" -v hopms="$DRAG_HOP_MS" -v backms="$DRAG_HOP_BACK_MS" -v minmoved="$DRAG_MIN_MOVED" '
+    function abs(v) { return v < 0 ? -v : v }
+    function sgn(v) { return v > 0.5 ? 1 : (v < -0.5 ? -1 : 0) }
+    /^# usable / { split($0, u, " "); ux = u[3]; uy = u[4]; uw = u[5]; uh = u[6]; usable = 1; next }
+    /^#/ { next }
+    NF < 9 { next }
+    {
+      n++
+      t = $1; hx = $2; hy = $3; hw = $4; hh = $5; px = $6; py = $7; pw = $8; ph = $9
+      if (hx == "-") { nohyper++; next }
+      seenhyper++
+      if (havelast && (abs(hx - lx) > 0.5 || abs(hy - ly) > 0.5)) moved++
+      lx = hx; ly = hy; havelast = 1
+      if (px == "-") { if (!nopanel++) firstgone = t; next }
+      seenpanel++
+      if (px < ux - 0.5 || py < uy - 0.5 || px + pw > ux + uw + 0.5 || py + ph > uy + uh + 0.5) {
+        if (!outside++) firstout = t
+      }
+      cx = hx + hw / 2; cy = hy + hh / 2
+      best = -1
+      for (i = 0; i < 4; i++) {
+        kx = px + (i % 2) * pw; ky = py + int(i / 2) * ph
+        d = (kx - cx) ^ 2 + (ky - cy) ^ 2
+        if (best < 0 || d < best) { best = d; ox = kx - hx; oy = ky - hy }
+      }
+      sx = sgn(px + pw / 2 - cx); sy = sgn(py + ph / 2 - cy)
+      if (!settled) { sox = ox; soy = oy; ssx = sx; ssy = sy; settled = 1; next }
+      if (inhop) {
+        if (t - hopstart < hopms) next
+        inhop = 0
+        if (sx == hsx && sy == hsy) {
+          if (!jumps++) firstjump = hopstart
+        } else {
+          hops++
+          if (lasthop != "" && hopstart - lasthop < backms) { if (!back++) firstback = hopstart }
+          lasthop = hopstart
+        }
+        sox = ox; soy = oy; ssx = sx; ssy = sy
+        next
+      }
+      dev = abs(ox - sox) > abs(oy - soy) ? abs(ox - sox) : abs(oy - soy)
+      if (dev > hold) { inhop = 1; hopstart = t; hsx = ssx; hsy = ssy; if (dev > worst) worst = dev; next }
+      if (dev > held) held = dev
+    }
+    END {
+      if (!usable) { print "not measured: the samples name no usable area"; exit 3 }
+      if (n == 0) { print "not measured: no sample was taken"; exit 3 }
+      if (seenhyper == 0) { print "not measured: Hyper was on screen in none of " n " frames"; exit 3 }
+      if (seenpanel == 0) { print "the panel was on screen in none of " n " frames"; exit 1 }
+      if (moved < minmoved) { print "not measured: Hyper moved in " moved + 0 " of " n " frames, under " minmoved ": the drag did not happen"; exit 3 }
+      bad = 0
+      if (nopanel) { print "the panel was off screen in " nopanel " of " n " frames, first at " firstgone " ms"; bad = 1 }
+      if (outside) { print "the panel was outside the usable area in " outside " frames, first at " firstout " ms"; bad = 1 }
+      if (jumps) { print "the offset moved past " hold " pt without a hop " jumps " times, first at " firstjump " ms"; bad = 1 }
+      if (back) { print "a hop came within " backms " ms of the one before, first at " firstback " ms"; bad = 1 }
+      if (inhop) { print "a change of the offset at " hopstart " ms had not settled when the samples ended"; bad = 1 }
+      printf "%d frames, Hyper moved in %d, %d hops; outside hops the offset held within %.1f pt\n", n, moved, hops, held
+      exit bad
+    }' "$1"
+}
+
 # A check's line in the report, from its verdict's <status> and <why>: 0 `ok`, 3 not measured,
 # anything else `not ok` with the reason. Not measured is TAP's skip, which the ledger reads as not
 # run (scripts/rig-ledger.sh) and live_verdict as red (AC-8b-1).
