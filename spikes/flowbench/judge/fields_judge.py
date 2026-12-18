@@ -18,7 +18,11 @@ words. Usage (key from the environment; prints numbers only):
         --cases ../routing.json \
         --out ../target/split-judge.json
 
-Needs the ``anthropic`` package.
+A second judge from another family (OpenAI, ``--judge openai:gpt-6.2-sol``) scores a seeded
+sample of the same cases (``--sample N``, half in each language), so ``agreement.py`` can show
+how far the two agree and whether either favours its own family's candidates.
+
+Needs the ``anthropic`` package, and ``openai`` for an OpenAI judge.
 """
 
 from __future__ import annotations
@@ -35,9 +39,12 @@ from pathlib import Path
 import anthropic
 from pydantic import BaseModel
 
-MODEL = "claude-opus-5-5"
-# USD per million tokens, Claude API, read 18 December 2026 (claude-api skill, models table).
-PRICE_IN, PRICE_OUT = 4.00, 20.00
+# USD per million tokens, input and output: Claude API (claude-api skill, models table) and
+# OpenAI (OpenRouter's public list, which carries OpenAI's own price), read 18 December 2026.
+PRICES = {
+    "anthropic:claude-opus-5-5": (4.00, 20.00),
+    "openai:gpt-6.2-sol": (2.00, 10.00),
+}
 
 SYSTEM = """You check what a voice assistant understood from a spoken command. The speaker \
 said the words; the assistant chose a tool (already known to be the right kind of action) and \
@@ -69,7 +76,52 @@ def canonical(call: dict) -> str:
     return json.dumps(call, sort_keys=True, ensure_ascii=False)
 
 
-def judge_case(client, words, selection, now, distinct, seed, case_id, effort):
+def ask(judge, client, user, effort):
+    """One structured answer from the judge: (Verdict or None, input tokens, output tokens)."""
+    provider, model = judge.split(":", 1)
+    if provider == "anthropic":
+        response = client.messages.parse(
+            model=model,
+            max_tokens=8000,
+            system=SYSTEM,
+            output_config={"effort": effort},
+            messages=[{"role": "user", "content": user}],
+            output_format=Verdict,
+        )
+        usage = (response.usage.input_tokens, response.usage.output_tokens)
+        if response.stop_reason == "refusal":
+            return None, *usage
+        return response.parsed_output, *usage
+    response = client.responses.parse(
+        model=model,
+        instructions=SYSTEM,
+        input=user,
+        reasoning={"effort": effort},
+        store=False,
+        text_format=Verdict,
+    )
+    return response.output_parsed, response.usage.input_tokens, response.usage.output_tokens
+
+
+def client_for(judge):
+    if judge.startswith("anthropic:"):
+        return anthropic.Anthropic()
+    import openai
+
+    return openai.OpenAI()
+
+
+def sample_ids(ids, cases, n, seed):
+    """`n` case ids, half in each language, drawn with a fixed seed."""
+    picked = []
+    for lang in ("en", "es"):
+        of = [i for i in ids if cases[i]["lang"] == lang]
+        random.Random(f"{seed}:sample:{lang}").shuffle(of)
+        picked += of[: n // 2]
+    return sorted(picked)
+
+
+def judge_case(judge, client, words, selection, now, distinct, seed, case_id, effort):
     order = list(distinct)
     random.Random(f"{seed}:{case_id}").shuffle(order)
     parts = [f"<said_at>{now}</said_at>", f"<words>{words}</words>"]
@@ -78,18 +130,11 @@ def judge_case(client, words, selection, now, distinct, seed, case_id, effort):
     for i, text in enumerate(order, 1):
         parts.append(f'<call number="{i}">\n{text}\n</call>')
     parts.append(f"Score all {len(order)} calls, one entry each, by number.")
-    response = client.messages.parse(
-        model=MODEL,
-        max_tokens=8000,
-        system=SYSTEM,
-        output_config={"effort": effort},
-        messages=[{"role": "user", "content": "\n\n".join(parts)}],
-        output_format=Verdict,
-    )
-    usage = (response.usage.input_tokens, response.usage.output_tokens)
-    if response.stop_reason == "refusal" or response.parsed_output is None:
+    verdict, tin, tout = ask(judge, client, "\n\n".join(parts), effort)
+    usage = (tin, tout)
+    if verdict is None:
         return {}, usage
-    by_number = {s.candidate: s for s in response.parsed_output.scores}
+    by_number = {s.candidate: s for s in verdict.scores}
     return (
         {
             text: {"fields": by_number[i].fields, "accept": by_number[i].accept}
@@ -111,6 +156,8 @@ def main() -> int:
     ap.add_argument("--seed", default="1037")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--judge", default="anthropic:claude-opus-5-5", choices=sorted(PRICES))
+    ap.add_argument("--sample", type=int, help="judge only this many cases, half per language")
     args = ap.parse_args()
 
     cases = {}
@@ -126,15 +173,17 @@ def main() -> int:
         if r["verdict"] in right_tool and r.get("call") and "tool" in r["call"]:
             by_case[r["id"]].append(r)
     ids = sorted(by_case)[: args.limit] if args.limit else sorted(by_case)
+    if args.sample:
+        ids = sample_ids(ids, cases, args.sample, args.seed)
 
-    client = anthropic.Anthropic()
+    client = client_for(args.judge)
     scored, tin, tout = {}, 0, 0
 
     def work(case_id):
         distinct = sorted({canonical(r["call"]) for r in by_case[case_id]})
         c = cases[case_id]
         return case_id, judge_case(
-            client, c["text"], c.get("selection"), args.now or by_case[case_id][0].get("now"),
+            args.judge, client, c["text"], c.get("selection"), args.now or by_case[case_id][0].get("now"),
             distinct, args.seed, case_id,
             args.effort,
         )
@@ -167,7 +216,8 @@ def main() -> int:
             f"{setup:<70} judged {n:>3}  fields {summary[setup]['fields_mean']}  "
             f"accepted {summary[setup]['accepted']}/{n}"
         )
-    cost = tin / 1e6 * PRICE_IN + tout / 1e6 * PRICE_OUT
+    price_in, price_out = PRICES[args.judge]
+    cost = tin / 1e6 * price_in + tout / 1e6 * price_out
     print(f"judge tokens {tin} in, {tout} out: USD {cost:.2f}")
     # Scores by case id and setup only: no words, no fields.
     per_case = {
@@ -177,7 +227,10 @@ def main() -> int:
         for case_id in ids
     }
     args.out.write_text(
-        json.dumps({"summary": summary, "cases": per_case, "usd": round(cost, 2)}, indent=1)
+        json.dumps(
+            {"judge": args.judge, "summary": summary, "cases": per_case, "usd": round(cost, 2)},
+            indent=1,
+        )
     )
     return 0
 

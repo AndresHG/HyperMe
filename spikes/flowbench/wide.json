@@ -1,0 +1,2401 @@
+{
+ "_note": "Synthetic command cases for --split (issue #1037), added on 18 December 2026 so the cases stage 1 leaves to the model are enough to tell a 2 to 3 point difference between setups (about 450 with commands.json and routing.json). Written for the bench by models from a brief, checked by hand and by a second labeller (judge/label_cases.py): never anyone's words, invented names only. Every case avoids the keyword rows, so stage 1 hands it to stage 2 (`flowbench --check-cases`). Fields as in commands.json. After the second labeller (Opus 5.5, 18 December 2026): dropping a task is finish_task (how: dropped), so eight cases were relabelled; thirteen dictation cases a careful reader could take as a command were removed (one more after GPT-6.2 Sol's labels of a sample).",
+ "commands": [
+  {
+   "id": "w-add-en-1",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, I've got to call the plumber tomorrow morning"
+  },
+  {
+   "id": "w-add-en-2",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "I need to send the invoice to Globex today"
+  },
+  {
+   "id": "w-add-en-3",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, buy milk and bread on the way home tomorrow"
+  },
+  {
+   "id": "w-add-en-4",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "pick up the dry cleaning before six today"
+  },
+  {
+   "id": "w-add-en-5",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, I have to renew my passport next week"
+  },
+  {
+   "id": "w-add-en-6",
+   "lang": "en",
+   "expect": [
+    "add_tasks",
+    "create_event"
+   ],
+   "tasks": 1,
+   "text": "book the car for its service on Friday"
+  },
+  {
+   "id": "w-add-en-7",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, I should review Priya's pull request tomorrow first thing"
+  },
+  {
+   "id": "w-add-en-8",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "I need to pay the electricity bill today"
+  },
+  {
+   "id": "w-add-en-9",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, get the Q1 budget numbers to Marcos by Thursday"
+  },
+  {
+   "id": "w-add-en-10",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "call the dentist tomorrow to change my appointment"
+  },
+  {
+   "id": "w-add-en-11",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, it would be good to update the onboarding docs next week"
+  },
+  {
+   "id": "w-add-en-12",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "I have to reply to Laura about the contract this afternoon"
+  },
+  {
+   "id": "w-add-en-13",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, prepare the slides for the Acme demo tomorrow"
+  },
+  {
+   "id": "w-add-en-14",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "water the plants on Saturday"
+  },
+  {
+   "id": "w-add-en-15",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "Hyper, I must order the birthday cake for Ana today"
+  },
+  {
+   "id": "w-add-en-16",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "sign the school permission form tomorrow at 8"
+  },
+  {
+   "id": "w-add-en-17",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, I ought to back up the laptop this weekend"
+  },
+  {
+   "id": "w-add-en-18",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "check the deploy logs at 5 pm today"
+  },
+  {
+   "id": "w-add-en-19",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, send the Northwind proposal Monday morning"
+  },
+  {
+   "id": "w-add-en-20",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "I've got to take the recycling out tomorrow night"
+  },
+  {
+   "id": "w-add-en-21",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "day": "tomorrow",
+   "text": "Hyper, tomorrow I need to call the bank and also buy batteries for the remote"
+  },
+  {
+   "id": "w-add-en-22",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 3,
+   "day": "today",
+   "text": "today: groceries, gym, and pick the kids up from school at four"
+  },
+  {
+   "id": "w-add-en-23",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "text": "Hyper, I have to renew the domain and pay the AWS invoice, both before Friday"
+  },
+  {
+   "id": "w-add-en-24",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "day": "tomorrow",
+   "text": "tomorrow send the release notes to Tom and then update the status page"
+  },
+  {
+   "id": "w-add-en-25",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 3,
+   "text": "Hyper, I need to buy a charger, return the library books and book a haircut"
+  },
+  {
+   "id": "w-add-en-26",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "Hyper, I should really clean up my inbox"
+  },
+  {
+   "id": "w-add-en-27",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "need to get new running shoes"
+  },
+  {
+   "id": "w-add-en-28",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "Hyper, it'd be good to read that article on vector databases at some point"
+  },
+  {
+   "id": "w-add-en-29",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "I have to fix the leaky tap in the bathroom"
+  },
+  {
+   "id": "w-add-en-30",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "Hyper, look into a cheaper phone plan"
+  },
+  {
+   "id": "w-add-en-31",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, uh, I need to, um, call Marcos about the offsite on Wednesday, no wait, Thursday"
+  },
+  {
+   "id": "w-add-en-32",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "so I have to email the landlord about the heating today, actually no, tomorrow, today's packed"
+  },
+  {
+   "id": "w-add-en-33",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, I must not forget to renew the gym membership before the end of the month"
+  },
+  {
+   "id": "w-add-en-34",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, get flowers for mum tomorrow"
+  },
+  {
+   "id": "w-add-en-35",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "day": "today",
+   "text": "okay so today I've got to finish, er, wrap up the security review, and then, uh, also send Priya the test plan, yeah"
+  },
+  {
+   "id": "w-add-en-36",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, I want to call Globex's account manager Tuesday at ten about the renewal"
+  },
+  {
+   "id": "w-add-en-37",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "prep questions for the candidate interview at three today"
+  },
+  {
+   "id": "w-add-en-38",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, by next Friday I should have the hiring plan written up"
+  },
+  {
+   "id": "w-add-en-39",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "get the bike tyres pumped"
+  },
+  {
+   "id": "w-add-en-40",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, I need to chase Northwind for the signed contract tomorrow, they've gone quiet"
+  },
+  {
+   "id": "w-add-es-1",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, tengo que llamar al fontanero mañana por la mañana"
+  },
+  {
+   "id": "w-add-es-2",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "tengo que mandar la factura a Globex hoy"
+  },
+  {
+   "id": "w-add-es-3",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, comprar leche y pan mañana al volver a casa"
+  },
+  {
+   "id": "w-add-es-4",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "recoger la ropa de la tintorería antes de las seis hoy"
+  },
+  {
+   "id": "w-add-es-5",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, tengo que renovar el pasaporte la semana que viene"
+  },
+  {
+   "id": "w-add-es-6",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "llevar el coche al taller el viernes"
+  },
+  {
+   "id": "w-add-es-7",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, revisar la pull request de Laura mañana a primera hora"
+  },
+  {
+   "id": "w-add-es-8",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "pagar el recibo de la luz hoy sin falta"
+  },
+  {
+   "id": "w-add-es-9",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, tengo que pasarle los números del presupuesto a Marcos antes del jueves"
+  },
+  {
+   "id": "w-add-es-10",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "llamar al dentista mañana para retrasar la cita"
+  },
+  {
+   "id": "w-add-es-11",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, estaría bien actualizar la documentación del onboarding la semana que viene"
+  },
+  {
+   "id": "w-add-es-12",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "tengo que contestar a Ana lo del contrato esta tarde"
+  },
+  {
+   "id": "w-add-es-13",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, preparar las slides para la demo de Acme para mañana"
+  },
+  {
+   "id": "w-add-es-14",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "regar las plantas el sábado"
+  },
+  {
+   "id": "w-add-es-15",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "Hyper, encargar la tarta de cumpleaños de Lucía hoy"
+  },
+  {
+   "id": "w-add-es-16",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "firmar la autorización del cole de los niños mañana a las ocho"
+  },
+  {
+   "id": "w-add-es-17",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, debería hacer una copia de seguridad del portátil este finde"
+  },
+  {
+   "id": "w-add-es-18",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "revisar los logs del deploy hoy a las cinco"
+  },
+  {
+   "id": "w-add-es-19",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, mandar la propuesta a Northwind el lunes por la mañana"
+  },
+  {
+   "id": "w-add-es-20",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "sacar el reciclaje mañana por la noche"
+  },
+  {
+   "id": "w-add-es-21",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "day": "tomorrow",
+   "text": "Hyper, mañana tengo que llamar al banco y comprar pilas para el mando"
+  },
+  {
+   "id": "w-add-es-22",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 3,
+   "day": "today",
+   "text": "hoy: hacer la compra, ir al gimnasio y recoger a los niños del cole a las cuatro"
+  },
+  {
+   "id": "w-add-es-23",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "text": "Hyper, tengo que renovar el dominio y pagar la factura de AWS, las dos cosas antes del viernes"
+  },
+  {
+   "id": "w-add-es-24",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "day": "tomorrow",
+   "text": "mañana mandar las release notes a Pablo y luego actualizar la status page"
+  },
+  {
+   "id": "w-add-es-25",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 3,
+   "text": "Hyper, tengo que comprar un cargador, devolver los libros a la biblioteca y pedir cita en la peluquería"
+  },
+  {
+   "id": "w-add-es-26",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "Hyper, debería limpiar la bandeja de entrada de una vez"
+  },
+  {
+   "id": "w-add-es-27",
+   "lang": "es",
+   "expect": [
+    "add_tasks",
+    "just_dictation"
+   ],
+   "tasks": 1,
+   "day": "none",
+   "text": "necesito comprarme unas zapatillas nuevas para correr"
+  },
+  {
+   "id": "w-add-es-28",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "Hyper, estaría bien leer ese artículo sobre bases de datos vectoriales algún día"
+  },
+  {
+   "id": "w-add-es-29",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "tengo que arreglar el grifo del baño que gotea"
+  },
+  {
+   "id": "w-add-es-30",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "Hyper, mirar alguna tarifa de móvil más barata"
+  },
+  {
+   "id": "w-add-es-31",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, eh, tengo que, mmm, llamar a Marcos por lo del offsite el miércoles, no, espera, el jueves"
+  },
+  {
+   "id": "w-add-es-32",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "a ver, tengo que escribir al casero por la calefacción hoy, bueno no, mañana, que hoy voy fatal"
+  },
+  {
+   "id": "w-add-es-33",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, no puedo olvidar renovar la cuota del gimnasio antes de fin de mes"
+  },
+  {
+   "id": "w-add-es-34",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, acuérdate de comprar flores para mi madre mañana"
+  },
+  {
+   "id": "w-add-es-35",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 2,
+   "day": "today",
+   "text": "vale, pues hoy tengo que cerrar, bueno, rematar la revisión de seguridad y luego pasarle a Priya el plan de pruebas"
+  },
+  {
+   "id": "w-add-es-36",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, llamar al de cuentas de Globex el martes a las diez por la renovación"
+  },
+  {
+   "id": "w-add-es-37",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "today",
+   "text": "preparar preguntas para la entrevista del candidato de las tres de hoy"
+  },
+  {
+   "id": "w-add-es-38",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, para el viernes que viene tengo que tener escrito el plan de contratación"
+  },
+  {
+   "id": "w-add-es-39",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "none",
+   "text": "hinchar las ruedas de la bici"
+  },
+  {
+   "id": "w-add-es-40",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, mañana hay que perseguir a Northwind para que manden el contrato firmado, que no dicen nada"
+  },
+  {
+   "id": "w-b-en-1",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, I sent the invoice to Northwind, you can tick that off"
+  },
+  {
+   "id": "w-b-en-2",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "The dentist thing is sorted, cross it off"
+  },
+  {
+   "id": "w-b-en-3",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, I already called the bank, so that one's handled, check it off"
+  },
+  {
+   "id": "w-b-en-4",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Cross off the groceries, I picked them up on the way home"
+  },
+  {
+   "id": "w-b-en-5",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, the Q1 budget review I had on the list is complete"
+  },
+  {
+   "id": "w-b-en-6",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "I've paid the electricity bill, tick it off please"
+  },
+  {
+   "id": "w-b-en-7",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, consider the onboarding flow review closed, I wrapped it up this morning"
+  },
+  {
+   "id": "w-b-en-8",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Got the slides to Laura, you can check that one off"
+  },
+  {
+   "id": "w-b-en-9",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, um, the call with Acme that was on today's list, that happened, cross it out"
+  },
+  {
+   "id": "w-b-en-10",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Gym membership renewal is sorted, tick that off"
+  },
+  {
+   "id": "w-b-en-11",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, booked the flights for Lisbon, so that item's complete"
+  },
+  {
+   "id": "w-b-en-12",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Check off picking up the dry cleaning, it's in the car"
+  },
+  {
+   "id": "w-b-en-13",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, I signed the kids' school forms, tick that one"
+  },
+  {
+   "id": "w-b-en-14",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "The release notes for 2.3 went out, cross that off for me"
+  },
+  {
+   "id": "w-b-en-15",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, I already replied to Marcos about the contract, so you can clear that one"
+  },
+  {
+   "id": "w-b-en-16",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Tick off booking the vet, I sorted it at lunch"
+  },
+  {
+   "id": "w-b-en-17",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, the expense report, the one due Friday, I submitted it, so cross it off"
+  },
+  {
+   "id": "w-b-en-18",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Okay so I renewed the passport, no wait, I sent the renewal form, that's the one on there, check it off"
+  },
+  {
+   "id": "w-b-en-19",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Hyper, push the dentist call to Thursday"
+  },
+  {
+   "id": "w-b-en-20",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Postpone the Northwind invoice to next week"
+  },
+  {
+   "id": "w-b-en-21",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Hyper, bump the budget review to Monday"
+  },
+  {
+   "id": "w-b-en-22",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Shift the grocery run to tomorrow"
+  },
+  {
+   "id": "w-b-en-23",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, scrap the gym session item, I cancelled my membership"
+  },
+  {
+   "id": "w-b-en-24",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Forget about calling Marcos, he already sorted it himself"
+  },
+  {
+   "id": "w-b-en-25",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Hyper, the vendor contract one can't happen until legal signs off, note that it's waiting on them"
+  },
+  {
+   "id": "w-b-en-26",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Call the slides item Q1 deck for Laura instead"
+  },
+  {
+   "id": "w-b-en-27",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Hyper, the passport renewal, let's push that to after the holidays"
+  },
+  {
+   "id": "w-b-en-28",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Get rid of the dry cleaning one, it's not needed anymore"
+  },
+  {
+   "id": "w-b-en-29",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Hyper, retitle the Acme follow-up to send Acme the pricing sheet"
+  },
+  {
+   "id": "w-b-en-30",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "The release notes item is blocked on Priya's review, so park it until she gets back to me"
+  },
+  {
+   "id": "w-b-en-31",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Hyper, push calling the plumber to Friday afternoon"
+  },
+  {
+   "id": "w-b-en-32",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Postpone the expense report until Wednesday, I'm swamped"
+  },
+  {
+   "id": "w-b-en-33",
+   "lang": "en",
+   "expect": "finish_task",
+   "text": "Hyper, delete the school forms one, the school cancelled the trip"
+  },
+  {
+   "id": "w-b-en-34",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Bump booking the flights to next Tuesday, no actually Wednesday"
+  },
+  {
+   "id": "w-b-en-35",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "Hyper, the onboarding flow review waits for Tom's mockups, so hold it until then"
+  },
+  {
+   "id": "w-b-en-36",
+   "lang": "en",
+   "expect": "update_task",
+   "text": "That thing about renewing the car insurance, uh, push it out a couple of weeks"
+  },
+  {
+   "id": "w-b-en-37",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, block Friday morning for planning"
+  },
+  {
+   "id": "w-b-en-38",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Set up a call with Priya on Tuesday at 4"
+  },
+  {
+   "id": "w-b-en-39",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, book a meeting with Marcos and Ana Thursday at 10 to go over the Q1 budget"
+  },
+  {
+   "id": "w-b-en-40",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, the dentist is next Wednesday at 9:30, book it in for me"
+  },
+  {
+   "id": "w-b-en-41",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Book two hours tomorrow afternoon for deep work on the onboarding flow"
+  },
+  {
+   "id": "w-b-en-42",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, set up a 30-minute sync with the Globex team on Monday at 11"
+  },
+  {
+   "id": "w-b-en-43",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Lunch with Laura on Thursday at 1:30, block it"
+  },
+  {
+   "id": "w-b-en-44",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, hold Wednesday from 2 to 4 for the release review"
+  },
+  {
+   "id": "w-b-en-45",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Schedule a call with Northwind next Tuesday at 9 about the renewal"
+  },
+  {
+   "id": "w-b-en-46",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, I've got the parent-teacher meeting at the school on the 12th at 5, block that time"
+  },
+  {
+   "id": "w-b-en-47",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Block 8 to 9 tomorrow morning for the gym"
+  },
+  {
+   "id": "w-b-en-48",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, invite Tom and Priya to a retro Friday at 3"
+  },
+  {
+   "id": "w-b-en-49",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Set up a one-on-one with Ana for Monday at 10"
+  },
+  {
+   "id": "w-b-en-50",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, schedule the Acme demo for Thursday at 4 pm, an hour long"
+  },
+  {
+   "id": "w-b-en-51",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Book a slot Tuesday at noon for the haircut"
+  },
+  {
+   "id": "w-b-en-52",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, um, can you set up a meeting with Marcos, Wednesday, no, Thursday at 3, to review the contract"
+  },
+  {
+   "id": "w-b-en-53",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Reserve Friday afternoon for the offsite prep, from 2 till 6"
+  },
+  {
+   "id": "w-b-en-54",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Call with the accountant on the 20th at 10, get it booked with a video link"
+  },
+  {
+   "id": "w-b-es-1",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, lo del dentista ya está"
+  },
+  {
+   "id": "w-b-es-2",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Ya llamé al banco, táchalo"
+  },
+  {
+   "id": "w-b-es-3",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, ya le mandé la factura a Northwind, puedes tacharlo"
+  },
+  {
+   "id": "w-b-es-4",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Lo de la compra ya lo tengo, táchalo de la lista"
+  },
+  {
+   "id": "w-b-es-5",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, ya he pagado la luz, tacha eso"
+  },
+  {
+   "id": "w-b-es-6",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Ya revisé el presupuesto del Q1, eso lo puedes dar por cerrado"
+  },
+  {
+   "id": "w-b-es-7",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, la call con Acme de hoy ya la hice, fuera de la lista"
+  },
+  {
+   "id": "w-b-es-8",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Lo de recoger el paquete de Correos ya está, táchalo"
+  },
+  {
+   "id": "w-b-es-9",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, ya le he enviado las slides a Laura, eso ya sale de la lista"
+  },
+  {
+   "id": "w-b-es-10",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Lo del gimnasio ya está renovado, táchalo"
+  },
+  {
+   "id": "w-b-es-11",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, ya reservé los vuelos a Lisboa, así que eso ya está"
+  },
+  {
+   "id": "w-b-es-12",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Ya firmé las autorizaciones del cole, tacha eso"
+  },
+  {
+   "id": "w-b-es-13",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, el deploy de la 2.3 ya salió, táchame lo del deploy"
+  },
+  {
+   "id": "w-b-es-14",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Ya le contesté a Marcos lo del contrato, eso dalo por hecho"
+  },
+  {
+   "id": "w-b-es-15",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, la cita del veterinario ya está pedida, táchala"
+  },
+  {
+   "id": "w-b-es-16",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Ya he mandado el informe de gastos, lo puedes tachar"
+  },
+  {
+   "id": "w-b-es-17",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, eh, lo de llamar al fontanero, que ya le llamé esta mañana, táchalo"
+  },
+  {
+   "id": "w-b-es-18",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Lo de renovar el DNI, bueno, pedir la cita para el DNI, eso ya está, tachado"
+  },
+  {
+   "id": "w-b-es-19",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Hyper, pasa lo del dentista al jueves"
+  },
+  {
+   "id": "w-b-es-20",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Retrasa lo de la factura de Northwind a la semana que viene"
+  },
+  {
+   "id": "w-b-es-21",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, olvídate de llamar a Marcos, ya lo ha solucionado él"
+  },
+  {
+   "id": "w-b-es-22",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Bórrame lo del gimnasio, me he dado de baja"
+  },
+  {
+   "id": "w-b-es-23",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Hyper, lo del presupuesto del Q1 déjalo para el lunes"
+  },
+  {
+   "id": "w-b-es-24",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Lo del seguimiento de Acme, llámalo mejor enviar el pricing a Acme"
+  },
+  {
+   "id": "w-b-es-25",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Hyper, lo de las release notes está esperando a la review de Priya, déjalo parado hasta entonces"
+  },
+  {
+   "id": "w-b-es-26",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Pásame lo de la compra a mañana"
+  },
+  {
+   "id": "w-b-es-27",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Hyper, retrasa la renovación del pasaporte a después de Navidad"
+  },
+  {
+   "id": "w-b-es-28",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Lo de la tintorería, fuera, ya no hace falta"
+  },
+  {
+   "id": "w-b-es-29",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Hyper, lo del contrato del proveedor depende de que legal lo firme, que espere a eso"
+  },
+  {
+   "id": "w-b-es-30",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Aplaza lo de los vuelos al martes, no, mejor al miércoles"
+  },
+  {
+   "id": "w-b-es-31",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Hyper, ponle de nombre revisar mockups con Tom a lo del onboarding"
+  },
+  {
+   "id": "w-b-es-32",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Lo del informe de gastos pásalo al miércoles que hoy no llego"
+  },
+  {
+   "id": "w-b-es-33",
+   "lang": "es",
+   "expect": "finish_task",
+   "text": "Hyper, borra lo del fontanero, al final viene mi cuñado a arreglarlo"
+  },
+  {
+   "id": "w-b-es-34",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Lo de las autorizaciones del cole espera a que me las mande la tutora"
+  },
+  {
+   "id": "w-b-es-35",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Hyper, eh, lo de llamar al seguro del coche, retrásalo un par de semanas"
+  },
+  {
+   "id": "w-b-es-36",
+   "lang": "es",
+   "expect": "update_task",
+   "text": "Lo de preparar la demo para Globex déjalo para el viernes"
+  },
+  {
+   "id": "w-b-es-37",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, agenda una reunión con Laura el martes a las 10"
+  },
+  {
+   "id": "w-b-es-38",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Bloquéame el viernes por la mañana para planificación"
+  },
+  {
+   "id": "w-b-es-39",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, monta una call con Priya el jueves a las 4"
+  },
+  {
+   "id": "w-b-es-40",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Resérvame dos horas mañana por la tarde para trabajar en el onboarding"
+  },
+  {
+   "id": "w-b-es-41",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, convoca a Marcos y a Ana el lunes a las 11 para revisar el presupuesto"
+  },
+  {
+   "id": "w-b-es-42",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Cita con el dentista el miércoles a las nueve y media, agéndala"
+  },
+  {
+   "id": "w-b-es-43",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, bloquea de 2 a 4 el miércoles para la review de la release"
+  },
+  {
+   "id": "w-b-es-44",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Comida con Tom el jueves a la una y media, resérvamelo"
+  },
+  {
+   "id": "w-b-es-45",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, ponme una call con Northwind el martes que viene a las 9 sobre la renovación"
+  },
+  {
+   "id": "w-b-es-46",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "La reunión de padres del cole es el día 12 a las 5, bloquéame esa hora"
+  },
+  {
+   "id": "w-b-es-47",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, agéndame gimnasio mañana de 8 a 9"
+  },
+  {
+   "id": "w-b-es-48",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Monta una retro con el equipo el viernes a las 3"
+  },
+  {
+   "id": "w-b-es-49",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, un one-on-one con Ana el lunes a las 10, agéndalo"
+  },
+  {
+   "id": "w-b-es-50",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Agenda la demo de Acme para el jueves a las 4 de la tarde, una hora"
+  },
+  {
+   "id": "w-b-es-51",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, resérvame el martes a mediodía para la peluquería"
+  },
+  {
+   "id": "w-b-es-52",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Oye, móntame una reunión con Marcos el miércoles, no, el jueves a las 3, para lo del contrato"
+  },
+  {
+   "id": "w-b-es-53",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, bloquea el viernes por la tarde de 2 a 6 para preparar el offsite"
+  },
+  {
+   "id": "w-b-es-54",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Llamada con la gestora el día 20 a las 10, agéndala con enlace de videollamada"
+  },
+  {
+   "id": "w-c-en-1",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, log in GitHub that the export button crashes on Safari"
+  },
+  {
+   "id": "w-c-en-2",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "file a report in the tracker: the login page hangs with SSO enabled"
+  },
+  {
+   "id": "w-c-en-3",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, open something in GitHub saying the CSV import drops rows with emojis"
+  },
+  {
+   "id": "w-c-en-4",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "report to the tracker that the dark mode toggle resets after every update"
+  },
+  {
+   "id": "w-c-en-5",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, can you log a problem in our GitHub repo, the search results page is blank on mobile"
+  },
+  {
+   "id": "w-c-en-6",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "open a feature request in GitHub for exporting reports as PDF"
+  },
+  {
+   "id": "w-c-en-7",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, this goes to the tracker, not my personal list: the payments webhook times out for Northwind"
+  },
+  {
+   "id": "w-c-en-8",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "log it in GitHub: the onboarding flow skips the welcome screen for invited users"
+  },
+  {
+   "id": "w-c-en-9",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, um, file something in the repo about the API returning a 500 if the date field is empty"
+  },
+  {
+   "id": "w-c-en-10",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "I need a GitHub entry for the broken password reset link, assign it to Priya"
+  },
+  {
+   "id": "w-c-en-11",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, report in GitHub that the dashboard charts load really slowly for Acme"
+  },
+  {
+   "id": "w-c-en-12",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "feature request for the tracker: let users pick a default timezone"
+  },
+  {
+   "id": "w-c-en-13",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, open a report in GitHub, the Slack integration posts duplicate messages, no wait, only on Mondays"
+  },
+  {
+   "id": "w-c-en-14",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "log in the tracker that the iOS app crashes if you rotate the screen on the settings page"
+  },
+  {
+   "id": "w-c-en-15",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, write up in GitHub that the invoice totals are off by one cent for Globex"
+  },
+  {
+   "id": "w-c-en-16",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "please file in GitHub a request for keyboard shortcuts in the editor"
+  },
+  {
+   "id": "w-c-en-17",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "Hyper, the sync stops after an hour, log that in GitHub for the backend team"
+  },
+  {
+   "id": "w-c-en-18",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "send to the tracker that the release notes page shows last month's version"
+  },
+  {
+   "id": "w-c-en-19",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "give me the gist of Laura's email about the contract"
+  },
+  {
+   "id": "w-c-en-20",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "Hyper, can you sum up the thread from the bank"
+  },
+  {
+   "id": "w-c-en-21",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "Hyper, I need the short version of Tom's mail about the Q1 budget"
+  },
+  {
+   "id": "w-c-en-22",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "quick recap of the email thread with Northwind about the renewal"
+  },
+  {
+   "id": "w-c-en-23",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "Hyper, boil down the long thread from Priya on the launch plan"
+  },
+  {
+   "id": "w-c-en-24",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "skim the email from HR about the new holiday policy and give me the main points"
+  },
+  {
+   "id": "w-c-en-25",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "Hyper, tell me in two lines the gist of Marcos's email about the invoice"
+  },
+  {
+   "id": "w-c-en-26",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "sum up the Acme email chain about the delayed shipment"
+  },
+  {
+   "id": "w-c-en-27",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "Hyper, condense the mail from the landlord about the rent increase"
+  },
+  {
+   "id": "w-c-en-28",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "the key points of Ana's email on the hiring plan, please"
+  },
+  {
+   "id": "w-c-en-29",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "Hyper, brief me on the thread from Globex legal about the NDA"
+  },
+  {
+   "id": "w-c-en-30",
+   "lang": "en",
+   "expect": "summarize_mail",
+   "text": "give me a quick rundown of the school's email about the field trip"
+  },
+  {
+   "id": "w-c-en-31",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "tell me if I'm free this afternoon"
+  },
+  {
+   "id": "w-c-en-32",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, show me my day"
+  },
+  {
+   "id": "w-c-en-33",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "give me a rundown of today"
+  },
+  {
+   "id": "w-c-en-34",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, is there anything left for this morning"
+  },
+  {
+   "id": "w-c-en-35",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "do I have meetings after lunch"
+  },
+  {
+   "id": "w-c-en-36",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, let me see today's plan"
+  },
+  {
+   "id": "w-c-en-37",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "am I double booked at three today"
+  },
+  {
+   "id": "w-c-en-38",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, check whether the call with Acme is still on for today"
+  },
+  {
+   "id": "w-c-en-39",
+   "lang": "en",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "I wonder if I've got anything before the standup"
+  },
+  {
+   "id": "w-c-en-40",
+   "lang": "en",
+   "expect": "answer",
+   "text": "explain the difference between a mutex and a semaphore"
+  },
+  {
+   "id": "w-c-en-41",
+   "lang": "en",
+   "expect": "answer",
+   "text": "Hyper, I need to know the capital of Australia"
+  },
+  {
+   "id": "w-c-en-42",
+   "lang": "en",
+   "expect": "answer",
+   "text": "tell me the time in Tokyo right now"
+  },
+  {
+   "id": "w-c-en-43",
+   "lang": "en",
+   "expect": "answer",
+   "text": "Hyper, is it rude to decline a meeting with no agenda"
+  },
+  {
+   "id": "w-c-en-44",
+   "lang": "en",
+   "expect": "answer",
+   "text": "give me a polite way to say no to extra work"
+  },
+  {
+   "id": "w-c-en-45",
+   "lang": "en",
+   "expect": "answer",
+   "text": "Hyper, convert 30 miles to kilometres"
+  },
+  {
+   "id": "w-c-en-46",
+   "lang": "en",
+   "expect": "answer",
+   "text": "I'm curious whether Postgres supports partial indexes"
+  },
+  {
+   "id": "w-c-en-47",
+   "lang": "en",
+   "expect": "answer",
+   "text": "Hyper, list three tips for running a good retro"
+  },
+  {
+   "id": "w-c-en-48",
+   "lang": "en",
+   "expect": "answer",
+   "text": "should I use UUIDs or integers as primary keys"
+  },
+  {
+   "id": "w-c-es-1",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, abre algo en GitHub: el login falla con SSO"
+  },
+  {
+   "id": "w-c-es-2",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "registra en GitHub que el botón de exportar peta en Safari"
+  },
+  {
+   "id": "w-c-es-3",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, mete en el tracker que la búsqueda no devuelve nada en el móvil"
+  },
+  {
+   "id": "w-c-es-4",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "sube a GitHub un reporte: el import de CSV se come las filas con emojis"
+  },
+  {
+   "id": "w-c-es-5",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, abre una petición de feature en GitHub para exportar informes a PDF"
+  },
+  {
+   "id": "w-c-es-6",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "reporta en el tracker que el modo oscuro se resetea con cada update"
+  },
+  {
+   "id": "w-c-es-7",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, esto va al tracker, no a mi lista personal: el webhook de pagos da timeout con Northwind"
+  },
+  {
+   "id": "w-c-es-8",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "deja constancia en GitHub de que el onboarding se salta la pantalla de bienvenida"
+  },
+  {
+   "id": "w-c-es-9",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, eh, registra un fallo en el repo, la API devuelve un 500 si la fecha va vacía"
+  },
+  {
+   "id": "w-c-es-10",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "abre en GitHub lo del enlace de reset de contraseña que no funciona y asígnaselo a Priya"
+  },
+  {
+   "id": "w-c-es-11",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, reporta en GitHub que los gráficos del dashboard cargan lentísimo para Acme"
+  },
+  {
+   "id": "w-c-es-12",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "petición para el tracker: que el usuario pueda elegir la zona horaria por defecto"
+  },
+  {
+   "id": "w-c-es-13",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, abre un reporte en GitHub, la integración con Slack duplica mensajes, bueno no, solo los lunes"
+  },
+  {
+   "id": "w-c-es-14",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "registra en el tracker que la app de iOS se cuelga al girar la pantalla en ajustes"
+  },
+  {
+   "id": "w-c-es-15",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, mete en GitHub que los totales de las facturas de Globex salen con un céntimo de diferencia"
+  },
+  {
+   "id": "w-c-es-16",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "porfa, crea en GitHub una petición de atajos de teclado para el editor"
+  },
+  {
+   "id": "w-c-es-17",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "Hyper, la sincronización se para al cabo de una hora, súbelo a GitHub para el equipo de backend"
+  },
+  {
+   "id": "w-c-es-18",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "manda al tracker que la página de release notes enseña la versión del mes pasado"
+  },
+  {
+   "id": "w-c-es-19",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "léeme por encima el correo de Marcos sobre la factura"
+  },
+  {
+   "id": "w-c-es-20",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "Hyper, dame un resumen rápido del hilo del banco"
+  },
+  {
+   "id": "w-c-es-21",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "Hyper, dame lo esencial del email de Laura sobre el contrato"
+  },
+  {
+   "id": "w-c-es-22",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "en dos líneas, el hilo de Northwind sobre la renovación"
+  },
+  {
+   "id": "w-c-es-23",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "Hyper, resúmeme el hilo de Priya del plan de lanzamiento"
+  },
+  {
+   "id": "w-c-es-24",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "échale un ojo al correo de recursos humanos sobre las vacaciones y dime lo importante"
+  },
+  {
+   "id": "w-c-es-25",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "Hyper, cuéntame por encima el mail de Tom sobre el presupuesto del Q1"
+  },
+  {
+   "id": "w-c-es-26",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "los puntos clave del correo de Ana sobre las contrataciones, porfa"
+  },
+  {
+   "id": "w-c-es-27",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "Hyper, condénsame la cadena de emails de Acme por el envío retrasado"
+  },
+  {
+   "id": "w-c-es-28",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "dame un resumen del mail del casero sobre la subida del alquiler"
+  },
+  {
+   "id": "w-c-es-29",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "Hyper, ponme al día del hilo con el equipo legal de Globex sobre el NDA"
+  },
+  {
+   "id": "w-c-es-30",
+   "lang": "es",
+   "expect": "summarize_mail",
+   "text": "lo principal del correo del colegio sobre la excursión"
+  },
+  {
+   "id": "w-c-es-31",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "dime si tengo algo esta tarde"
+  },
+  {
+   "id": "w-c-es-32",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, enséñame mi día"
+  },
+  {
+   "id": "w-c-es-33",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, a ver el plan de hoy"
+  },
+  {
+   "id": "w-c-es-34",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "¿tengo reuniones después de comer?"
+  },
+  {
+   "id": "w-c-es-35",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, me pregunto si la call con Acme sigue en pie hoy"
+  },
+  {
+   "id": "w-c-es-36",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "repásame lo de hoy"
+  },
+  {
+   "id": "w-c-es-37",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, ¿estoy libre a las cinco?"
+  },
+  {
+   "id": "w-c-es-38",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "dime si me queda algo para esta mañana"
+  },
+  {
+   "id": "w-c-es-39",
+   "lang": "es",
+   "expect": [
+    "today",
+    "answer"
+   ],
+   "text": "Hyper, ¿se me pisan dos reuniones a las tres?"
+  },
+  {
+   "id": "w-c-es-40",
+   "lang": "es",
+   "expect": "answer",
+   "text": "necesito saber la capital de Australia"
+  },
+  {
+   "id": "w-c-es-41",
+   "lang": "es",
+   "expect": "answer",
+   "text": "Hyper, explícame la diferencia entre un mutex y un semáforo"
+  },
+  {
+   "id": "w-c-es-42",
+   "lang": "es",
+   "expect": "answer",
+   "text": "dime la hora que es ahora en Tokio"
+  },
+  {
+   "id": "w-c-es-43",
+   "lang": "es",
+   "expect": "answer",
+   "text": "Hyper, ¿es de mala educación rechazar una reunión sin agenda?"
+  },
+  {
+   "id": "w-c-es-44",
+   "lang": "es",
+   "expect": "answer",
+   "text": "dame una forma educada de decir que no a más trabajo"
+  },
+  {
+   "id": "w-c-es-45",
+   "lang": "es",
+   "expect": "answer",
+   "text": "Hyper, pásame 30 millas a kilómetros"
+  },
+  {
+   "id": "w-c-es-46",
+   "lang": "es",
+   "expect": "answer",
+   "text": "me pregunto si Postgres soporta índices parciales"
+  },
+  {
+   "id": "w-c-es-47",
+   "lang": "es",
+   "expect": "answer",
+   "text": "Hyper, dame tres consejos para que una retro salga bien"
+  },
+  {
+   "id": "w-c-es-48",
+   "lang": "es",
+   "expect": "answer",
+   "text": "¿es mejor usar UUID o enteros como clave primaria?"
+  },
+  {
+   "id": "w-dic-en-1",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, I'll send you the slides before the standup tomorrow"
+  },
+  {
+   "id": "w-dic-en-2",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "hey Marcos, can you call the plumber on Friday, I won't make it"
+  },
+  {
+   "id": "w-dic-en-4",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "I still have to pick up the kids at five, so I'll leave a bit early today"
+  },
+  {
+   "id": "w-dic-en-5",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Tom, don't forget to bring your laptop charger to the offsite"
+  },
+  {
+   "id": "w-dic-en-6",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, Priya, could you renew the domain before it expires next week"
+  },
+  {
+   "id": "w-dic-en-8",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "hi team, please review the onboarding copy by Thursday, I need it for the release"
+  },
+  {
+   "id": "w-dic-en-9",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "heads up, I have to buy groceries after work so I'll be offline from six"
+  },
+  {
+   "id": "w-dic-en-10",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, thanks Ana, I'll check the contract tonight and get back to you"
+  },
+  {
+   "id": "w-dic-en-11",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "can someone water the plants in the office while I'm away next week"
+  },
+  {
+   "id": "w-dic-en-12",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, Marcos said he'll book the flights for the conference once the budget is approved"
+  },
+  {
+   "id": "w-dic-en-13",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "I'll take care of the dentist appointment for Leo, you just pick him up from school"
+  },
+  {
+   "id": "w-dic-en-14",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, sounds good, I'll update the roadmap doc after lunch and share it with you"
+  },
+  {
+   "id": "w-dic-en-15",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "heads up everyone, expense reports are due on the last Friday of the month"
+  },
+  {
+   "id": "w-dic-en-17",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "hi Laura, can we meet on Tuesday at ten to go over the pricing proposal"
+  },
+  {
+   "id": "w-dic-en-18",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, I'm free after three tomorrow if you want to jump on a quick call"
+  },
+  {
+   "id": "w-dic-en-19",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "the retro is at four today in the big room, bring your notes"
+  },
+  {
+   "id": "w-dic-en-20",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, Northwind asked for a demo next week, let me know if Wednesday works for you"
+  },
+  {
+   "id": "w-dic-en-21",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "let's push our one on one to Friday, I'm stuck in a workshop all morning"
+  },
+  {
+   "id": "w-dic-en-22",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, the offsite is in Lisbon on the twelfth and thirteenth, flights are on the company"
+  },
+  {
+   "id": "w-dic-en-23",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "I can't make the planning meeting tomorrow, Ana will go in my place"
+  },
+  {
+   "id": "w-dic-en-24",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, Tom, the call with Globex got shifted to eleven, same link as before"
+  },
+  {
+   "id": "w-dic-en-25",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "we'll have the kickoff with the new designers on Monday morning, I'll send the invite later"
+  },
+  {
+   "id": "w-dic-en-27",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "the build has been red since this morning, I think it's the new linter rule"
+  },
+  {
+   "id": "w-dic-en-29",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "heads up, the payments service is timing out for some customers in Germany"
+  },
+  {
+   "id": "w-dic-en-31",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Marcos, the staging server is out of disk again, could you take a look"
+  },
+  {
+   "id": "w-dic-en-32",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "the dashboard shows the wrong totals for March, they're off by about two percent"
+  },
+  {
+   "id": "w-dic-en-33",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, quick update, the memory leak is fixed on main and goes out with the next release"
+  },
+  {
+   "id": "w-dic-en-34",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, Laura, I got the email from Acme about the renewal, I'll answer it tomorrow and let you know"
+  },
+  {
+   "id": "w-dic-en-35",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Laura, I forwarded you the email from the auditors, it needs a reply by Friday"
+  },
+  {
+   "id": "w-dic-en-36",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, thanks for your email, I'll look into the invoice and come back to you this week"
+  },
+  {
+   "id": "w-dic-en-37",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "sorry for the slow reply to your email, I was out sick yesterday"
+  },
+  {
+   "id": "w-dic-en-38",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, as I mentioned in my last email, the price includes support for the first year"
+  },
+  {
+   "id": "w-dic-en-39",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "please keep me in copy on any mail with Globex from now on"
+  },
+  {
+   "id": "w-dic-en-40",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "sure, I'll write to the vendor this afternoon and ask for a new quote, will keep you posted"
+  },
+  {
+   "id": "w-dic-en-41",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, the new onboarding cut setup time from twenty minutes to about five"
+  },
+  {
+   "id": "w-dic-en-42",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "our goal for this quarter is to double the number of active teams"
+  },
+  {
+   "id": "w-dic-en-43",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, I really enjoyed the talk, thanks for sharing your slides"
+  },
+  {
+   "id": "w-dic-en-44",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "the main risk is that the integration takes longer than we planned"
+  },
+  {
+   "id": "w-dic-en-45",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, happy birthday Ana, hope you have a great day"
+  },
+  {
+   "id": "w-dic-en-46",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "in short, the pilot went well and the customer wants to expand it to two more offices"
+  },
+  {
+   "id": "w-dic-en-47",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hyper, lunch was great, we should do it again soon"
+  },
+  {
+   "id": "w-dic-en-48",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "this release focuses on speed, stability and a cleaner settings page"
+  },
+  {
+   "id": "w-dic-es-1",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, hola Laura, mañana te paso el presupuesto revisado antes de las diez"
+  },
+  {
+   "id": "w-dic-es-2",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Marcos, ¿puedes llamar al fontanero el viernes? yo no llego"
+  },
+  {
+   "id": "w-dic-es-4",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "tengo que recoger a los niños a las cinco, así que hoy me voy un poco antes"
+  },
+  {
+   "id": "w-dic-es-5",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Lucía, no te olvides de traer el portátil a la offsite"
+  },
+  {
+   "id": "w-dic-es-6",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, gracias Pablo, esta noche miro el contrato y te digo algo"
+  },
+  {
+   "id": "w-dic-es-8",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "hola equipo, por favor revisad los textos del onboarding antes del jueves, los necesito para la release"
+  },
+  {
+   "id": "w-dic-es-10",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "yo me ocupo de pedir cita en el dentista para Leo, tú solo recógelo del cole"
+  },
+  {
+   "id": "w-dic-es-11",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, perfecto, después de comer actualizo el roadmap y te lo comparto"
+  },
+  {
+   "id": "w-dic-es-12",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "¿alguien puede regar las plantas de la oficina la semana que viene? yo estoy fuera"
+  },
+  {
+   "id": "w-dic-es-13",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, aviso para todos, los gastos se entregan el último viernes del mes"
+  },
+  {
+   "id": "w-dic-es-14",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Sergio, renueva el dominio antes de que caduque, que vence la semana que viene"
+  },
+  {
+   "id": "w-dic-es-15",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, vale, yo compro el regalo de Carmen y vosotros firmáis la tarjeta"
+  },
+  {
+   "id": "w-dic-es-16",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, el cliente quiere vernos el jueves por la tarde, dime si te encaja"
+  },
+  {
+   "id": "w-dic-es-17",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "hola Laura, ¿nos vemos el martes a las diez para repasar la propuesta?"
+  },
+  {
+   "id": "w-dic-es-18",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, mañana estoy libre a partir de las tres, si quieres hacemos una call rápida"
+  },
+  {
+   "id": "w-dic-es-19",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "la retro es hoy a las cuatro en la sala grande, traed vuestras notas"
+  },
+  {
+   "id": "w-dic-es-20",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, Northwind ha pedido una demo la semana que viene, ¿te va bien el miércoles?"
+  },
+  {
+   "id": "w-dic-es-21",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "oye, retrasamos nuestro one on one al viernes, tengo un taller toda la mañana"
+  },
+  {
+   "id": "w-dic-es-23",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "mañana no puedo ir a la planning, va Ana en mi lugar"
+  },
+  {
+   "id": "w-dic-es-24",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, Tomás, la call con Globex ha pasado a las once, mismo enlace de siempre"
+  },
+  {
+   "id": "w-dic-es-25",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "el lunes por la mañana hacemos el kickoff con los nuevos diseñadores, luego os mando la invitación"
+  },
+  {
+   "id": "w-dic-es-27",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "la build está en rojo desde esta mañana, creo que es por la nueva regla del linter"
+  },
+  {
+   "id": "w-dic-es-29",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "ojo, el servicio de pagos da timeout a algunos clientes de Alemania"
+  },
+  {
+   "id": "w-dic-es-31",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Marcos, el servidor de staging se ha quedado sin disco otra vez, ¿le echas un ojo?"
+  },
+  {
+   "id": "w-dic-es-32",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "el dashboard saca mal los totales de marzo, se desvía un dos por ciento más o menos"
+  },
+  {
+   "id": "w-dic-es-33",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, novedades, la fuga de memoria está arreglada en main y sale con el próximo deploy"
+  },
+  {
+   "id": "w-dic-es-34",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, Laura, me ha llegado el correo de Acme sobre la renovación, mañana lo contesto y te cuento"
+  },
+  {
+   "id": "w-dic-es-35",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Laura, te he reenviado el correo de los auditores, hay que responder antes del viernes"
+  },
+  {
+   "id": "w-dic-es-36",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, gracias por tu correo, reviso la factura y te digo algo esta semana"
+  },
+  {
+   "id": "w-dic-es-37",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "perdona por tardar en contestar tu email, ayer estuve malo"
+  },
+  {
+   "id": "w-dic-es-38",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, como te comenté en mi último correo, el precio incluye soporte el primer año"
+  },
+  {
+   "id": "w-dic-es-39",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "por favor, ponedme en copia en cualquier correo con Globex a partir de ahora"
+  },
+  {
+   "id": "w-dic-es-40",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "vale, esta tarde escribo al proveedor para pedirle un presupuesto nuevo, ya os digo algo"
+  },
+  {
+   "id": "w-dic-es-41",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, el nuevo onboarding ha bajado el tiempo de configuración de veinte minutos a unos cinco"
+  },
+  {
+   "id": "w-dic-es-42",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "nuestro objetivo este trimestre es duplicar los equipos activos"
+  },
+  {
+   "id": "w-dic-es-43",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, me encantó la charla, gracias por compartir las slides"
+  },
+  {
+   "id": "w-dic-es-44",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "el riesgo principal es que la integración tarde más de lo previsto"
+  },
+  {
+   "id": "w-dic-es-45",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, feliz cumple Ana, que pases un día genial"
+  },
+  {
+   "id": "w-dic-es-46",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "en resumen, el piloto salió bien y el cliente quiere ampliarlo a dos oficinas más"
+  },
+  {
+   "id": "w-dic-es-47",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hyper, la comida estuvo genial, a ver si repetimos pronto"
+  },
+  {
+   "id": "w-dic-es-48",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "esta versión se centra en velocidad, estabilidad y una pantalla de ajustes más limpia"
+  }
+ ]
+}

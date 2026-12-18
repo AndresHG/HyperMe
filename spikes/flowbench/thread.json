@@ -1,0 +1,379 @@
+{
+ "_note": "Synthetic command cases said in a mail thread in Chat (issue #1037, 18 December 2026), where draft_reply is offered too (spec 381, R-23): run with --in-mail. Written for the bench from a brief, never anyone's words. Every case reaches stage 2 (`flowbench --check-cases --in-mail`).",
+ "commands": [
+  {
+   "id": "w-thr-en-1",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "Hyper, reply that Thursday works but only after 3"
+  },
+  {
+   "id": "w-thr-en-2",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "tell him we accept and ask for the invoice"
+  },
+  {
+   "id": "w-thr-en-3",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "say thanks and that I'll review it tomorrow"
+  },
+  {
+   "id": "w-thr-en-4",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "a bit more formal please"
+  },
+  {
+   "id": "w-thr-en-5",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "Hyper, answer that we can't do Monday and suggest Wednesday morning instead"
+  },
+  {
+   "id": "w-thr-en-6",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "let her know I'm out next week and Priya will cover for me"
+  },
+  {
+   "id": "w-thr-en-7",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "Hyper, write back saying yes to the new price, but we need the contract signed by the 15th"
+  },
+  {
+   "id": "w-thr-en-8",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "politely decline, we're fully booked this quarter"
+  },
+  {
+   "id": "w-thr-en-9",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "less stiff, sound a bit friendlier"
+  },
+  {
+   "id": "w-thr-en-10",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "Hyper, respond to Marcos that the review looks fine, just two small comments on the pricing section"
+  },
+  {
+   "id": "w-thr-en-11",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "reply asking if they can send the slides before the call"
+  },
+  {
+   "id": "w-thr-en-12",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "uh tell Laura thanks, and that yeah Friday at noon is good, no wait, make it Friday at 1"
+  },
+  {
+   "id": "w-thr-en-13",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "Hyper, also mention that the deposit was paid last week"
+  },
+  {
+   "id": "w-thr-en-14",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "take out the part about the discount and sign it with just my first name"
+  },
+  {
+   "id": "w-thr-en-15",
+   "lang": "en",
+   "expect": "draft_reply",
+   "text": "Hyper, answer Tom that I can't join but Ana from my team can go"
+  },
+  {
+   "id": "w-thr-en-16",
+   "lang": "en",
+   "expect": [
+    "add_tasks",
+    "draft_reply"
+   ],
+   "tasks": 1,
+   "text": "I need to review their proposal by Friday"
+  },
+  {
+   "id": "w-thr-en-17",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "set up the call they propose on Tuesday at 10"
+  },
+  {
+   "id": "w-thr-en-18",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "log in GitHub the crash they report"
+  },
+  {
+   "id": "w-thr-en-19",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, I have to get legal to sign the NDA tomorrow"
+  },
+  {
+   "id": "w-thr-en-20",
+   "lang": "en",
+   "expect": "create_event",
+   "text": "Hyper, book the demo with Northwind for Thursday at 4 pm, one hour"
+  },
+  {
+   "id": "w-thr-en-21",
+   "lang": "en",
+   "expect": "create_ticket",
+   "text": "open one in GitHub for the login timeout Priya describes in this email"
+  },
+  {
+   "id": "w-thr-en-22",
+   "lang": "en",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, I should check the invoice numbers they sent before Monday"
+  },
+  {
+   "id": "w-thr-en-23",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Thanks for the quick turnaround, the numbers look good to me."
+  },
+  {
+   "id": "w-thr-en-24",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Hi Laura, sorry for the delay, I was travelling all week."
+  },
+  {
+   "id": "w-thr-en-25",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Best regards and have a great weekend"
+  },
+  {
+   "id": "w-thr-en-26",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "The new pricing applies from January for all existing customers."
+  },
+  {
+   "id": "w-thr-en-27",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "I think the second option is the better one for our team."
+  },
+  {
+   "id": "w-thr-en-28",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Looking forward to seeing you all in Madrid next month."
+  },
+  {
+   "id": "w-thr-en-29",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Our shipping address changed, it's now 14 Harbour Street, second floor."
+  },
+  {
+   "id": "w-thr-en-30",
+   "lang": "en",
+   "expect": "just_dictation",
+   "text": "Happy to jump on a call if that's easier for you."
+  },
+  {
+   "id": "w-thr-es-1",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "Hyper, contéstale que sí, pero que necesitamos una semana más"
+  },
+  {
+   "id": "w-thr-es-2",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "dile a Marcos que el jueves me va bien pero a partir de las cinco"
+  },
+  {
+   "id": "w-thr-es-3",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "respóndele que aceptamos la propuesta y que nos manden la factura"
+  },
+  {
+   "id": "w-thr-es-4",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "un poco más formal, por favor"
+  },
+  {
+   "id": "w-thr-es-5",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "Hyper, escríbele a Laura que gracias y que lo reviso mañana por la mañana"
+  },
+  {
+   "id": "w-thr-es-6",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "dile que el lunes no podemos, que proponemos el miércoles a primera hora"
+  },
+  {
+   "id": "w-thr-es-7",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "más cercano, que suena muy seco"
+  },
+  {
+   "id": "w-thr-es-8",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "Hyper, contesta que el precio nos encaja pero que necesitamos el contrato firmado antes del día 15"
+  },
+  {
+   "id": "w-thr-es-9",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "recházalo con educación, este trimestre vamos a tope"
+  },
+  {
+   "id": "w-thr-es-10",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "respóndele pidiendo que nos pasen las slides antes de la call"
+  },
+  {
+   "id": "w-thr-es-11",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "eh, dile a Ana que vale, que el viernes a las doce, no, espera, mejor a la una"
+  },
+  {
+   "id": "w-thr-es-12",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "Hyper, menciona también que el pago ya se hizo la semana pasada"
+  },
+  {
+   "id": "w-thr-es-13",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "sácale lo del descuento y fírmalo solo con mi nombre"
+  },
+  {
+   "id": "w-thr-es-14",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "Hyper, contéstale a Tom que yo no puedo ir pero que va Priya de mi equipo"
+  },
+  {
+   "id": "w-thr-es-15",
+   "lang": "es",
+   "expect": "draft_reply",
+   "text": "Hyper, respóndele que el deploy se retrasa a la semana que viene y que lo sentimos"
+  },
+  {
+   "id": "w-thr-es-16",
+   "lang": "es",
+   "expect": [
+    "add_tasks",
+    "draft_reply"
+   ],
+   "tasks": 1,
+   "text": "tengo que revisar su propuesta antes del viernes"
+  },
+  {
+   "id": "w-thr-es-17",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "monta la call que proponen el martes a las diez"
+  },
+  {
+   "id": "w-thr-es-18",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "abre en GitHub lo del crash que reportan"
+  },
+  {
+   "id": "w-thr-es-19",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "day": "tomorrow",
+   "text": "Hyper, mañana tengo que pedirle a legal que firme el NDA"
+  },
+  {
+   "id": "w-thr-es-20",
+   "lang": "es",
+   "expect": "create_event",
+   "text": "Hyper, reserva la demo con Northwind el jueves a las cuatro, una hora"
+  },
+  {
+   "id": "w-thr-es-21",
+   "lang": "es",
+   "expect": "create_ticket",
+   "text": "crea uno en GitHub con el error de login que describe Priya en este correo"
+  },
+  {
+   "id": "w-thr-es-22",
+   "lang": "es",
+   "expect": "add_tasks",
+   "tasks": 1,
+   "text": "Hyper, debería comprobar los números de la factura antes del lunes"
+  },
+  {
+   "id": "w-thr-es-23",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Gracias por la respuesta tan rápida, los números me cuadran."
+  },
+  {
+   "id": "w-thr-es-24",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Hola Laura, perdona el retraso, he estado de viaje toda la semana."
+  },
+  {
+   "id": "w-thr-es-25",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Un saludo y buen fin de semana."
+  },
+  {
+   "id": "w-thr-es-26",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Los nuevos precios se aplican desde enero a todos los clientes actuales."
+  },
+  {
+   "id": "w-thr-es-27",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Creo que la segunda opción encaja mejor con nuestro equipo."
+  },
+  {
+   "id": "w-thr-es-28",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Nos vemos en Barcelona el mes que viene, con muchas ganas."
+  },
+  {
+   "id": "w-thr-es-29",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Nuestra dirección de envío ha cambiado, ahora es calle Mayor 14, segunda planta."
+  },
+  {
+   "id": "w-thr-es-30",
+   "lang": "es",
+   "expect": "just_dictation",
+   "text": "Si os resulta más fácil, hacemos una call y lo vemos."
+  }
+ ]
+}
