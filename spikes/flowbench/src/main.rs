@@ -8,6 +8,7 @@ mod cleanup;
 mod commands;
 mod fake;
 mod http;
+mod split;
 mod stage2;
 // The Spanish-or-English check lives in the core, where mail drafts name the thread's language
 // (spec 381 R-16); the spike reads the same file, so there is one copy.
@@ -224,6 +225,12 @@ struct Args {
     #[arg(long, value_name = "MODEL")]
     stage2: Vec<String>,
 
+    /// How to split command stages 2 and 3 (issue #1037): sep:CLASSIFIER+FIELDS (CLASSIFIER a
+    /// model in words, openai-decisions:MODEL, or same) or joined:FIELDS; repeat to compare.
+    /// Real paid calls
+    #[arg(long, value_name = "SETUP")]
+    split: Vec<String>,
+
     /// Pause between commands in --commands and --stage2, to stay under per-minute rate limits
     #[arg(long, default_value_t = 1500)]
     pace_ms: u64,
@@ -375,6 +382,9 @@ async fn main() -> Result<()> {
         };
         print!("{}", net::report(&hosts).await);
         return Ok(());
+    }
+    if !args.split.is_empty() {
+        return split_run(&args).await;
     }
     if !args.stage2.is_empty() {
         return stage2_run(&args).await;
@@ -557,6 +567,52 @@ async fn commands_run(args: &Args) -> Result<()> {
     println!("\n{content}");
     let path = report::write_new(&crate_dir().join("target"), "command-models", &content)?;
     println!("Written to {}", path.display());
+    Ok(())
+}
+
+/// `--split`: the ways to split command stages 2 and 3 (issue #1037); the report and the calls
+/// for the judge go to target/.
+async fn split_run(args: &Args) -> Result<()> {
+    let world = stage2::owner_world()?;
+    let joined = split::joined_world(&world);
+    let files = match &args.commands_file {
+        Some(file) => vec![file.clone()],
+        None => vec![
+            crate_dir().join("commands.json"),
+            crate_dir().join("routing.json"),
+        ],
+    };
+    let fixtures = stage2::cases(&world, &files)?;
+    let (setups, skipped) = split::setups(&args.split, &http_client()?)?;
+    for line in &skipped {
+        println!("Not run: {line}");
+    }
+    let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
+    let (body, calls) = split::run(split::Options {
+        world: &world,
+        joined: &joined,
+        fixtures: &fixtures,
+        setups: &setups,
+        skipped: &skipped,
+        prices: &prices,
+        runs: args.runs,
+        pace: Duration::from_millis(args.pace_ms),
+        stt_ms: args.stt_ms.iter().copied().max().unwrap_or(0),
+        now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
+        time_zone: time_zone(),
+        app: args.app.clone(),
+    })
+    .await?;
+    let content = commands::header()?
+        .replace("# Command models", "# Splitting command stages 2 and 3")
+        + &body;
+    println!("\n{content}");
+    let dir = crate_dir().join("target");
+    let path = report::write_new(&dir, "split", &content)?;
+    // The calls beside the report, for judge/fields_judge.py: synthetic cases only.
+    let calls_path = path.with_extension("jsonl");
+    std::fs::write(&calls_path, calls)?;
+    println!("Written to {} and {}", path.display(), calls_path.display());
     Ok(())
 }
 
