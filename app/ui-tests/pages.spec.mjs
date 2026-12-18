@@ -470,20 +470,164 @@ test('history-correct', async ({ page }) => {
   await expect(sheet.locator('textarea')).toBeFocused();
 });
 
-// #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
-// type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
-test('history-correct-audio', async ({ page }) => {
-  // No audio is served here: a stand-in element plays silently from wherever it is told.
-  await page.addInitScript(() => {
+// No audio is served to the pages here: a stand-in element plays silently from wherever it is
+// told. It never loads its source either: WebKit would try to fetch `hyperme-audio://`, fail, and
+// stop the player, which moved the focus while an image was taken (#1050, run 50281393633).
+function silentAudio(page) {
+  return page.addInitScript(() => {
     const P = HTMLMediaElement.prototype;
-    // It never loads its source either: Linux's WebKit would try to fetch `hyperme-audio://`,
-    // fail, and stop the player (macOS's waits for play, which is stood in for here).
     Object.defineProperty(P, 'src', { get() { return this.__src ?? ''; }, set(v) { this.__src = v; } });
     P.load = function () {};
     Object.defineProperty(P, 'paused', { get() { return !this.__on; } });
     P.play = function () { this.__on = true; this.dispatchEvent(new Event('play')); return Promise.resolve(); };
     P.pause = function () { this.__on = false; this.dispatchEvent(new Event('pause')); };
   });
+}
+
+// #1050 (owner, 17 December 2026): the correction box fits its text, from a minimum of 4 lines
+// up to a maximum of 10, then scrolls; the user can still make it taller or shorter by hand.
+test('history-correct-fits-text', async ({ page }) => {
+  const short = 'Send the weekly update to the team before lunch.';
+  const sentence = 'Mention that the release moved to Thursday, that the design review is done, and ask who can take the support rotation next week. ';
+  await page.addInitScript(([short, longText]) => {
+    const actions = [{ id: 'details', label: 'Details', key: 'Space' }, { id: 'correct', label: 'Correct for ground truth', key: '⌘E' }];
+    const item = (id, minutes, text) => ({ id, started_ms: Date.now() - minutes * 60000, app: 'Mail', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 12000, heard: text, actions });
+    window.__mockOverrides = { home_page: () => [item(2, 5, longText), item(1, 12, short)] };
+  }, [short, sentence.repeat(12).trim()]);
+  await silentAudio(page);
+  await open(page, 'home.html#history');
+  const sheet = page.locator('#details');
+  const editor = sheet.locator('textarea');
+  const correct = async (id) => {
+    const row = page.locator(`.row[data-id="${id}"]`);
+    await row.hover();
+    await row.locator('button[aria-label="Correct for ground truth"]').click();
+    await expect(editor).toBeFocused();
+  };
+  // The text opens selected (spec 267, R-4): typing goes after it once the caret is at its end.
+  // Heights in lines of the box's own type, its padding and border left out.
+  const lines = () => editor.evaluate((t) => {
+    const s = getComputedStyle(t);
+    const inner = t.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+    return { lines: Math.round((inner / parseFloat(s.lineHeight)) * 10) / 10, scrolls: t.scrollHeight > t.clientHeight + 1 };
+  });
+
+  // AC-2: a dictation longer than 10 lines opens at the maximum, 10 lines, and scrolls. The image
+  // is taken first, opened by keys (↓, ⌘E) as history-correct's is, with the text selected.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
+  expect(await lines()).toEqual({ lines: 10, scrolls: true });
+  // What scrolls passes under the pinned footer, which covers it (history-correct-buttons-in-view
+  // proves the footer is on top): each is checked on its own.
+  expect(await layoutProblems(page, '#details > :not(.buttons)')).toEqual([]);
+  expect(await layoutProblems(page, '#details > .buttons')).toEqual([]);
+  // Focus that falls to the page goes back to the box it left, its text still selected, not to the
+  // sheet's first control: WebKit dropped it to the page while the image was taken on a loaded
+  // runner, and the sheet sent it to Play (#1050, run 50314261344).
+  await editor.evaluate((t) => t.blur());
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
+  // The image is of the sheet alone: where the page behind it settles after ↓ and ⌘E depends on
+  // timing (0, 32 or 64 px down; setting it was undone on CI's runner), and history-correct's image
+  // already shows that page.
+  await expect(page.locator('.sheet')).toHaveScreenshot('history-correct-long.png');
+  // The image is of that state: nothing moved the focus or the selection while it was taken.
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((t) => t.selectionStart === 0 && t.selectionEnd === t.value.length)).toBe(true);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+
+  // AC-1: a one-line dictation opens at the minimum, 4 lines, with nothing to scroll.
+  await correct(1);
+  expect(await lines()).toEqual({ lines: 4, scrolls: false });
+  // AC-3: the box grows with what is typed, line by line, and shrinks back, never under 4.
+  await editor.fill(`${short}\n2\n3\n4\n5\n6`);
+  expect(await lines()).toEqual({ lines: 6, scrolls: false });
+  await editor.fill(short);
+  expect(await lines()).toEqual({ lines: 4, scrolls: false });
+  // Esc ends the edit, a second Esc closes the details.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+
+  // AC-2, typing: a box at the maximum stays there.
+  await correct(2);
+  expect(await lines()).toEqual({ lines: 10, scrolls: true });
+  await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
+  await page.keyboard.type(' More.');
+  expect(await lines()).toEqual({ lines: 10, scrolls: true });
+  // Fitting never moves the sheet: scrolled to its end, a key keeps it there (review of #1066).
+  const sheetScroll = () => page.locator('.sheet').evaluate((s) => s.scrollTop);
+  await page.locator('.sheet').evaluate((s) => { s.scrollTop = s.scrollHeight; });
+  const scrolled = await sheetScroll();
+  expect(scrolled).toBeGreaterThan(0);
+  await page.keyboard.type(' Again.');
+  expect(await sheetScroll()).toBe(scrolled);
+
+  // AC-4: a box made taller by hand keeps that height while the user types. The box offers its
+  // handle, and the sheet goes back to its top first, so the box's corner is not under the pinned
+  // footer and is the box's own.
+  expect(await editor.evaluate((t) => getComputedStyle(t).resize)).toBe('vertical');
+  await page.locator('.sheet').evaluate((s) => { s.scrollTop = 0; });
+  const box = await editor.boundingBox();
+  expect(await editor.evaluate((t, [x, y]) => document.elementFromPoint(x, y) === t, [box.x + box.width - 3, box.y + box.height - 3])).toBe(true);
+  if (process.platform === 'darwin') {
+    // The real handle, on the Mac's WebKit, the app's own (also run on every pull request by
+    // pages-look.yml's `npm test` on macos-26).
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height + 60, { steps: 5 });
+    await page.mouse.up();
+  } else {
+    // Linux's headless WebKit never moved the handle under a mouse drag (the box stayed at its
+    // 178 px on four CI runs, with the corner the box's own): what the handle does, an inline
+    // height on the box, is set here instead, and the rest of the check is the same.
+    await editor.evaluate((t, h) => { t.style.height = `${h}px`; }, box.height + 60);
+  }
+  const dragged = (await editor.boundingBox()).height;
+  expect(dragged).toBeGreaterThan(box.height + 40);
+  await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
+  await page.keyboard.type(' And one more line.');
+  expect((await editor.boundingBox()).height).toBe(dragged);
+});
+
+// #1050 (owner, 18 December 2026, "Botones fijos abajo"): Save and Cancel are a footer pinned to
+// the bottom of the details sheet, in view whatever the box's size: at 900×600, with a 10-line
+// box and "What was heard" shown, and with the sheet scrolled either way.
+test('history-correct-buttons-in-view', async ({ page }) => {
+  const sentence = 'Mention that the release moved to Thursday, that the design review is done, and ask who can take the support rotation next week. ';
+  await page.addInitScript((longText) => {
+    const actions = [{ id: 'details', label: 'Details', key: 'Space' }, { id: 'correct', label: 'Correct for ground truth', key: '⌘E' }, { id: 'undo-edit', label: 'Undo AI edit', key: '' }];
+    const item = { id: 2, started_ms: Date.now() - 5 * 60000, app: 'Mail', language: 'en', text: longText, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 12000, heard: `um ${longText.toLowerCase()}`, actions };
+    window.__mockOverrides = { home_page: () => [item] };
+  }, sentence.repeat(12).trim());
+  await open(page, 'home.html#history');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  const sheet = page.locator('#details');
+  await expect(sheet.locator('textarea')).toBeFocused();
+  await expect(sheet.getByText('What was heard')).toBeVisible();
+  // In view, and the button itself is what a click at its middle reaches.
+  const inView = (name) => sheet.getByRole('button', { name, exact: true }).evaluate((b) => {
+    const r = b.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.bottom <= innerHeight && r.top >= 0 && !!top && b.contains(top);
+  });
+  for (const end of ['top', 'bottom']) {
+    await page.locator('.sheet').evaluate((s, end) => { s.scrollTop = end === 'top' ? 0 : s.scrollHeight; }, end);
+    expect(await inView('Cancel'), `Cancel with the sheet at its ${end}`).toBe(true);
+    expect(await inView('Save as ground truth'), `Save with the sheet at its ${end}`).toBe(true);
+  }
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+});
+
+// #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
+// type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
+test('history-correct-audio', async ({ page }) => {
+  await silentAudio(page);
   await open(page, 'home.html#history');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
