@@ -338,6 +338,20 @@ test('history-correct', async ({ page }) => {
   await expect(sheet.locator('textarea')).toBeFocused();
 });
 
+// No audio is served to the pages here: a stand-in element plays silently from wherever it is
+// told. It never loads its source either: WebKit would try to fetch `hyperme-audio://`, fail, and
+// stop the player, which moved the focus while an image was taken (#1050, run 50281393633).
+function silentAudio(page) {
+  return page.addInitScript(() => {
+    const P = HTMLMediaElement.prototype;
+    Object.defineProperty(P, 'src', { get() { return this.__src ?? ''; }, set(v) { this.__src = v; } });
+    P.load = function () {};
+    Object.defineProperty(P, 'paused', { get() { return !this.__on; } });
+    P.play = function () { this.__on = true; this.dispatchEvent(new Event('play')); return Promise.resolve(); };
+    P.pause = function () { this.__on = false; this.dispatchEvent(new Event('pause')); };
+  });
+}
+
 // #1050 (owner, 17 December 2026): the correction box fits its text, from a minimum of 4 lines
 // up to a maximum of 10, then scrolls; the user can still make it taller or shorter by hand.
 test('history-correct-fits-text', async ({ page }) => {
@@ -348,6 +362,7 @@ test('history-correct-fits-text', async ({ page }) => {
     const item = (id, minutes, text) => ({ id, started_ms: Date.now() - minutes * 60000, app: 'Mail', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 12000, heard: text, actions });
     window.__mockOverrides = { home_page: () => [item(2, 5, longText), item(1, 12, short)] };
   }, [short, sentence.repeat(12).trim()]);
+  await silentAudio(page);
   await open(page, 'home.html#history');
   const sheet = page.locator('#details');
   const editor = sheet.locator('textarea');
@@ -461,17 +476,7 @@ test('history-correct-buttons-in-view', async ({ page }) => {
 // #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
 // type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
 test('history-correct-audio', async ({ page }) => {
-  // No audio is served here: a stand-in element plays silently from wherever it is told.
-  await page.addInitScript(() => {
-    const P = HTMLMediaElement.prototype;
-    // It never loads its source either: Linux's WebKit would try to fetch `hyperme-audio://`,
-    // fail, and stop the player (macOS's waits for play, which is stood in for here).
-    Object.defineProperty(P, 'src', { get() { return this.__src ?? ''; }, set(v) { this.__src = v; } });
-    P.load = function () {};
-    Object.defineProperty(P, 'paused', { get() { return !this.__on; } });
-    P.play = function () { this.__on = true; this.dispatchEvent(new Event('play')); return Promise.resolve(); };
-    P.pause = function () { this.__on = false; this.dispatchEvent(new Event('pause')); };
-  });
+  await silentAudio(page);
   await open(page, 'home.html#history');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
