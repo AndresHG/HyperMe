@@ -218,7 +218,11 @@ What the Automatic rule (spec R-12) would pick from these numbers:
 | Judge, second sitting run 1 (Opus 5.5) | Ultra credits | 0.61 |
 | **Total on API keys** (cap USD 5) | | **about 0.63** |
 
-## Next: the wider study (proposal, 18 December 2026; nothing run yet)
+## Later: the wider model study (#1074; proposal, nothing run)
+
+The owner wants this study later (18 December 2026): first a bigger case set and a re-run with
+Haiku and Luna (the next section). The plan below stays as it was written; its costs were
+worked out on 113 cases and grow with the bigger set.
 
 The owner did not decide Q-1. He asked for a wider study first:
 1. joined against separate, which the tables above answer for Haiku and Luna (part 1);
@@ -339,3 +343,72 @@ the field scores need a judge.
 2. Create an OpenRouter key and add about USD 10 of credit.
 3. Measure gpt-oss-20b on its Groq host through OpenRouter (paid, about USD 0.45), or keep only
    the free-quota sample.
+
+## The bigger case set (18 December 2026, afternoon)
+
+The owner judged 74 stage 2 cases too few to compare well. He asked for more realistic cases in
+both languages, a ground truth labelled by Opus, and a cross-check by a GPT judge.
+
+### How many cases
+
+- **The basis is a simulation of a paired test (McNemar)** on two setups scored on the same
+  cases, with half of the better setup's misses shared.
+  - With 450 cases that reach stage 2, there is about a 90 % chance of showing a 3-point gap
+    (99 % against 96 %), and about a 65 % chance for a 2-point gap.
+  - A 2-point gap with 80 % confidence needs about 600.
+  - The three runs repeat the same words, so they do not count as new cases.
+- **Per command**, 20 to 50 cases show only large gaps, of about 10 points. Per-command figures
+  are signals, not proof.
+
+### What was added
+
+- **`wide.json`**: 367 cases that reach stage 2 (checked by `flowbench --check-cases` and a
+  test).
+- **`thread.json`**: 60 cases said in a mail thread in Chat, where `draft_reply` is offered too
+  (`--in-mail`).
+- **How they were written**: invented content only, from a brief (generic names, companies and
+  projects, work and personal life), by five writers working in parallel, each checking its own
+  file against stage 1.
+
+With `commands.json` and `routing.json`, these are the cases that reach stage 2:
+
+| Expected tool | English | Spanish |
+| --- | --- | --- |
+| add_tasks | 53 | 54 |
+| finish_task (done or dropped) | 25 | 26 |
+| update_task (move, rename, due, waits for) | 16 | 18 |
+| create_event | 21 | 21 |
+| create_ticket | 22 | 21 |
+| summarize_mail | 12 | 12 |
+| answer or today | 23 | 23 |
+| just_dictation (looks like a command) | 48 | 46 |
+| **Total: 441** | **220** | **221** |
+
+| Mail thread, expected tool | English | Spanish |
+| --- | --- | --- |
+| draft_reply | 15 | 15 |
+| add_tasks, create_event, create_ticket | 7 | 7 |
+| just_dictation | 8 | 8 |
+
+### Labels: Opus 5.5, and GPT-6.2 Sol on a sample
+
+- **Opus labels every case.** Opus 5.5 (effort low, Ultra credits) labelled every case blind to
+  the written label: which tools a careful person would accept, most fitting first, and whether
+  the case is ambiguous (`judge/label_cases.py`).
+- **A fault in the writers' brief.** The brief had said that dropping a task is `update_task`.
+  In the app it is `finish_task` (`how: dropped`). Eight new cases were relabelled, and the task
+  cases were labelled again with the app's own tool descriptions. After that, Opus's first
+  choice is within the written label on 96 of 97 task cases and on all 60 thread cases.
+- **Dictation cases removed.** Thirteen dictation cases were removed, because Opus put a command
+  first or marked the case ambiguous, and a person could read the words either way. Example:
+  "Hyper, the export to CSV loses the last row", which could mean "log it".
+- **One label widened.** One task case accepts an event too.
+- **Agreement with GPT-6.2 Sol** (effort low, OpenAI key), on a seeded sample of 150 (75 per
+  language), 149 of which are still in the set:
+  - Sol's first choice is the same as Opus's on 144 of 149;
+  - each one's first choice is in the other's list on 148 of 149;
+  - Sol's first choice is within the written label on 145 of 149, against 149 of 149 for Opus.
+    Opus's figure is partly circular: its labels were used to clean the set;
+  - Sol leans toward a command on dictation that mentions a problem or a meeting.
+- **The code-checked parts stay code-checked:** the tool, the task count and the day.
+- **Labelling cost:** USD 2.02 of Ultra credits (Opus) and USD 0.13 on the OpenAI key (Sol).
