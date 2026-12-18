@@ -251,15 +251,15 @@
       { label: 'Daily', minutes_per_day: 30, detail: '30 minutes a day, about', shown_as: 'About $1.20 a month', speech_usd: 0.9, cleanup_usd: 0.3 },
       { label: 'Heavy', minutes_per_day: 90, detail: '90 minutes a day, about', shown_as: 'About $3.60 a month', speech_usd: 2.7, cleanup_usd: 0.9 } ] },
     settings_view: {
-      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, built_in_mic_with_bluetooth: true, speech_provider: 'groq', speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, keep_chats: true, chats_retention_days: 30, keep_usage: true, timing_log: false, sheet_hotkey: null, sheet_hotkey_clash: null },
+      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, built_in_mic_with_bluetooth: true, speech_provider: 'groq', english_and_spanish_only: true, speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, keep_chats: true, chats_retention_days: 30, keep_usage: true, timing_log: false, sheet_hotkey: null, sheet_hotkey_clash: null },
       config_error: null, config_warnings: [], config_path: '~/Library/Application Support/HyperMe/config.toml',
       keys: { speech: true, cleanup: true }, destinations: [],
       roles: [
-        { role: 'speech', label: 'Speech', provider: 'groq', model: 'whisper-large-v3-turbo', reasoning_effort: null, fallback: null, providers: [
+        { role: 'speech', label: 'Speech', provider: 'groq', model: 'whisper-large-v3-turbo', reasoning_effort: null, fallback: null, language_hints: false, providers: [
           { id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'whisper-large-v3-turbo', reasoning_effort: ['off'] }] },
           { id: 'speechmatics', name: 'Speechmatics', recommended: false, key_required: true, has_key: false, has_key_page: true, key_note: null, models: [{ id: 'melia-1', reasoning_effort: ['off'] }] } ] },
         { role: 'cleanup', label: 'Cleanup', provider: 'groq', model: 'llama-3.3-70b-versatile', reasoning_effort: 'off',
-          fallback: { provider: 'openai', name: 'OpenAI', model: 'gpt-5-mini', ready: true }, providers: [
+          fallback: { provider: 'openai', name: 'OpenAI', model: 'gpt-5-mini', ready: true }, language_hints: false, providers: [
           { id: 'groq', name: 'Groq', recommended: true, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'llama-3.3-70b-versatile', reasoning_effort: ['off'] }, { id: 'openai/gpt-oss-120b', reasoning_effort: ['off', 'low', 'medium', 'high'] }] },
           { id: 'openai', name: 'OpenAI', recommended: false, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'gpt-5-mini', reasoning_effort: ['off', 'low'] }] },
           { id: 'local', name: 'Local server', recommended: false, key_required: false, has_key: false, has_key_page: false, key_note: null, models: [] } ] },
@@ -279,6 +279,8 @@
   window.__fixtureHomePage = fixtures.home_page;
   // Home's Today, for a check that adds Later's days (#531).
   window.__fixtureHomeToday = fixtures.home_today;
+  // Settings, for a check that puts Speechmatics in the speech role (issue 1025).
+  window.__fixtureSettings = fixtures.settings_view;
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];

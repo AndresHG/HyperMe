@@ -49,8 +49,12 @@ EARS form. "The app" is HyperMe running on macOS.
 - R-9. When the hotkey is released, the app shall send the provider's explicit end-of-audio or
   finalize message and wait for the final transcript. It shall not rely on server-side turn
   detection.
-- R-10. The app shall not tell the speech provider which language to expect. It shall accept
-  English and Spanish, one language per dictation, detected by the provider.
+- R-10. The app shall not tell the speech provider which single language to expect. It shall accept
+  English and Spanish, one language per dictation, detected by the provider. Amended on
+  17 December 2026 (issue 1025; the owner on card #1020, option E: "Sí, español e inglés"): by
+  default Speechmatics is told to expect only English and Spanish (`language_hints`), with
+  detection still its own; a switch in Settings › Speech to text, "I dictate in English and
+  Spanish", turns the hint off.
 - R-11. When the final transcript arrives, the app shall send it to the cleanup model with the
   cleanup prompt, the name of the frontmost app, and reasoning turned off or set to its lowest
   level.
@@ -148,8 +152,9 @@ test servers; *(live)* ones are measured by hand on the owner's Mac and recorded
 - AC-5 *(fake)*: At the maximum length, recording stops and the dictation is processed. (R-7)
 - AC-6 *(fake)*: On release, the app sends the provider's finalize message and pastes only after
   the final transcript. (R-9)
-- AC-7 *(fake)*: No language parameter is sent to the speech provider; an English and a Spanish
-  fixture both come back in their own language. (R-10)
+- AC-7 *(fake)*: No single language is sent to the speech provider (`multi`, with the hints
+  `en` and `es` unless the switch is off, issue 1025); an English and a Spanish fixture both come
+  back in their own language. (R-10)
 - AC-8 *(fake)*: When the fake cleanup server is slower than the deadline, the raw transcript is
   pasted at the deadline, give or take 20 ms. When it fails, the raw transcript is pasted and the
   pill says "Raw text". (R-12, R-20)

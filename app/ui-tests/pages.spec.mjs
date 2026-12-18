@@ -1317,6 +1317,43 @@ test('settings-microphone-bluetooth-switch', async ({ page }) => {
   await expect(page.locator('#banner')).toHaveCount(0);
 });
 
+// Issue 1025, AC-3: with Speechmatics for speech, Settings → Speech to text has the switch "I dictate
+// in English and Spanish", on by default, with its line; switching it off saves
+// `[speech] english_and_spanish_only = false` and asks for no restart. A speech provider that takes
+// no language hints (the fixture's Groq) shows no switch, nor does the language model's page.
+test('settings-speech-languages-switch', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('speech'));
+  await expect(page.locator('#speech .model').first()).toBeVisible();
+  await expect(page.locator('#speech .languages')).toHaveCount(0);
+  await page.addInitScript(() => {
+    // Read when the page asks: this script runs before the mock defines the fixture.
+    window.__mockOverrides = {
+      settings_view: () => {
+        const view = structuredClone(window.__fixtureSettings);
+        view.roles = view.roles.map((r) =>
+          r.role === 'speech' ? { ...r, provider: 'speechmatics', model: 'melia-1', language_hints: true } : r,
+        );
+        return view;
+      },
+    };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('speech'));
+  const row = page.locator('#speech .languages .row');
+  await expect(row).toContainText('I dictate in English and Spanish');
+  await expect(row).toContainText('Speech to text listens for these two. Turn off if you dictate in other languages.');
+  const box = row.locator('input[type="checkbox"]');
+  await expect(box).toBeChecked();
+  await expect(row).toHaveScreenshot('settings-speech-languages.png');
+  await box.uncheck();
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([{ section: 'speech', key: 'english_and_spanish_only', value: false }]);
+  await expect(page.locator('#banner')).toHaveCount(0);
+  await page.evaluate(() => window.openSettings('language'));
+  await expect(page.locator('#language .languages')).toHaveCount(0);
+});
+
 // #723 AC-5: the line "Last dictation used …" follows a dictation while Settings stays open: the app
 // sends `home://refresh` with the target `microphone`, and the page reads the microphones again.
 // Another target leaves it alone.
