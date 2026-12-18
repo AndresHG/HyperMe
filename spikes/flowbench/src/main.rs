@@ -8,6 +8,7 @@ mod cleanup;
 mod commands;
 mod fake;
 mod http;
+mod split;
 mod stage2;
 // The Spanish-or-English check lives in the core, where mail drafts name the thread's language
 // (spec 381 R-16); the spike reads the same file, so there is one copy.
@@ -204,9 +205,25 @@ struct Args {
     #[arg(long)]
     commands: bool,
 
-    /// Command cases for --commands
+    /// Command cases for --commands, --stage2 and --split; repeat for several files (--commands
+    /// reads the first)
     #[arg(long, value_name = "PATH")]
-    commands_file: Option<PathBuf>,
+    commands_file: Vec<PathBuf>,
+
+    /// Check the case files with no call: each loads, and stage 1 leaves it to stage 2. Prints
+    /// the cases stage 1 decides, and fails if there are any
+    #[arg(long)]
+    check_cases: bool,
+
+    /// --split and --stage2: the cases are said inside a mail thread in Chat, where the
+    /// draft_reply row is offered too (spec 381, R-23)
+    #[arg(long)]
+    in_mail: bool,
+
+    /// --split with --in-mail: the joined call's prompt also gets the draft_reply row's words,
+    /// as the separate stage 2 sees them (#1037)
+    #[arg(long, requires = "in_mail")]
+    joined_context: bool,
 
     /// Stage 2 model for --commands, as provider:model[:effort]; default: the app's cleanup
     #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
@@ -223,6 +240,12 @@ struct Args {
     /// Decisions API); repeat to compare. Real paid calls
     #[arg(long, value_name = "MODEL")]
     stage2: Vec<String>,
+
+    /// How to split command stages 2 and 3 (issue #1037): sep:CLASSIFIER+FIELDS (CLASSIFIER a
+    /// model in words, openai-decisions:MODEL, or same) or joined:FIELDS; repeat to compare.
+    /// Real paid calls
+    #[arg(long, value_name = "SETUP")]
+    split: Vec<String>,
 
     /// Pause between commands in --commands and --stage2, to stay under per-minute rate limits
     #[arg(long, default_value_t = 1500)]
@@ -376,6 +399,12 @@ async fn main() -> Result<()> {
         print!("{}", net::report(&hosts).await);
         return Ok(());
     }
+    if args.check_cases {
+        return check_cases(&args);
+    }
+    if !args.split.is_empty() {
+        return split_run(&args).await;
+    }
     if !args.stage2.is_empty() {
         return stage2_run(&args).await;
     }
@@ -525,7 +554,8 @@ async fn commands_run(args: &Args) -> Result<()> {
     let fixtures = commands::load(
         &args
             .commands_file
-            .clone()
+            .first()
+            .cloned()
             .unwrap_or_else(|| crate_dir().join("commands.json")),
         &world,
     )?;
@@ -560,16 +590,97 @@ async fn commands_run(args: &Args) -> Result<()> {
     Ok(())
 }
 
-/// `--stage2`: stage 2 alone, per classifier; the report goes to target/.
-async fn stage2_run(args: &Args) -> Result<()> {
-    let world = stage2::owner_world()?;
-    let files = match &args.commands_file {
-        Some(file) => vec![file.clone()],
-        None => vec![
+/// `--check-cases`: every case loads and reaches stage 2; no request is sent.
+fn check_cases(args: &Args) -> Result<()> {
+    let world = stage2::owner_world_in(args.in_mail)?;
+    let fixtures = stage2::cases(&world, &case_files(args))?;
+    let decided: Vec<&commands::Fixture> = fixtures
+        .iter()
+        .filter(|f| !stage2::routed(&world, f))
+        .collect();
+    for f in &decided {
+        println!("decided by stage 1: {} {}", f.id, f.text);
+    }
+    println!(
+        "{} cases, {} reach stage 2, {} decided by stage 1",
+        fixtures.len(),
+        fixtures.len() - decided.len(),
+        decided.len()
+    );
+    if !decided.is_empty() {
+        bail!("{} cases do not reach stage 2", decided.len());
+    }
+    Ok(())
+}
+
+/// The case files of --stage2 and --split: those given, else commands.json and routing.json.
+fn case_files(args: &Args) -> Vec<PathBuf> {
+    if args.commands_file.is_empty() {
+        vec![
             crate_dir().join("commands.json"),
             crate_dir().join("routing.json"),
-        ],
-    };
+        ]
+    } else {
+        args.commands_file.clone()
+    }
+}
+
+/// `--split`: the ways to split command stages 2 and 3 (issue #1037); the report and the calls
+/// for the judge go to target/.
+async fn split_run(args: &Args) -> Result<()> {
+    let world = stage2::owner_world_in(args.in_mail)?;
+    let joined = split::joined_world(&world);
+    let files = case_files(args);
+    let fixtures = stage2::cases(&world, &files)?;
+    let (mut setups, skipped) = split::setups(&args.split, &http_client()?)?;
+    if args.joined_context {
+        for setup in setups
+            .iter_mut()
+            .filter(|s| s.label.starts_with("joined: "))
+        {
+            setup.label.push_str(", thread line");
+        }
+    }
+    for line in &skipped {
+        println!("Not run: {line}");
+    }
+    let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
+    let (body, calls) = split::run(split::Options {
+        world: &world,
+        joined: &joined,
+        fixtures: &fixtures,
+        setups: &setups,
+        skipped: &skipped,
+        prices: &prices,
+        runs: args.runs,
+        pace: Duration::from_millis(args.pace_ms),
+        stt_ms: args.stt_ms.iter().copied().max().unwrap_or(0),
+        now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
+        time_zone: time_zone(),
+        app: args.app.clone(),
+        joined_line: args
+            .joined_context
+            .then(|| split::thread_line(&world))
+            .transpose()?,
+    })
+    .await?;
+    let content = commands::header()?
+        .replace("# Command models", "# Splitting command stages 2 and 3")
+        + &body;
+    println!("\n{content}");
+    let dir = crate_dir().join("target");
+    let path = report::write_new(&dir, "split", &content)?;
+    // The calls beside the report, for judge/fields_judge.py: synthetic cases only.
+    let calls_path = path.with_extension("jsonl");
+    std::fs::write(&calls_path, calls)?;
+    println!("Written to {} and {}", path.display(), calls_path.display());
+    Ok(())
+}
+
+/// `--stage2`: stage 2 alone, per classifier; the report goes to target/.
+async fn stage2_run(args: &Args) -> Result<()> {
+    let world = stage2::owner_world_in(args.in_mail)?;
+    let files = case_files(args);
     let fixtures = stage2::cases(&world, &files)?;
     let candidates = stage2::candidates(&args.stage2, &http_client()?)?;
     let prices = commands::load_prices(&crate_dir().join("prices.json"))?;

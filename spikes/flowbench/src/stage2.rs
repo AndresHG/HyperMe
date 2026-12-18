@@ -88,6 +88,16 @@ pub fn owner_world() -> Result<World> {
     })
 }
 
+/// [`owner_world`], inside a mail thread in Chat when `in_mail`: the draft_reply row is offered
+/// too, as the app's `mail_summary::with_tools` does (spec 381, R-23).
+pub fn owner_world_in(in_mail: bool) -> Result<World> {
+    let mut world = owner_world()?;
+    if in_mail {
+        world.registry = world.registry.with_draft_reply();
+    }
+    Ok(world)
+}
+
 /// The words template of spec 567 (R-6): instructions, the reply line, one `value: description`
 /// line per option, then the note.
 pub fn words_prompt(instructions: &str, options: &[(String, String)], note: &str) -> String {
@@ -1181,6 +1191,23 @@ mod tests {
             assert!(of.iter().any(|f| right_rows(&world, f) == [DICTATION]));
             assert!(of.iter().any(|f| right_rows(&world, f) != [DICTATION]));
         }
+    }
+
+    // #1037: every case of wide.json reaches stage 2, and so does every case of thread.json said
+    // in a mail thread, so none was written in vain; draft_reply is a known tool only there.
+    #[test]
+    fn the_wider_cases_all_reach_stage_2() {
+        let world = world();
+        for f in cases(&world, &[dir().join("wide.json")]).unwrap() {
+            assert!(routed(&world, &f), "{} is decided by stage 1", f.id);
+        }
+        let in_mail = owner_world_in(true).unwrap();
+        let thread = cases(&in_mail, &[dir().join("thread.json")]).unwrap();
+        assert!(thread.iter().any(|f| f.expect[0] == "draft_reply"));
+        for f in &thread {
+            assert!(routed(&in_mail, f), "{} is decided by stage 1", f.id);
+        }
+        assert!(cases(&world, &[dir().join("thread.json")]).is_err());
     }
 
     // #567: misses are named by kind, and an answer with no single name is scored as the app
