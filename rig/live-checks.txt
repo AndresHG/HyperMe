@@ -17,6 +17,10 @@ live::secure_field_is_silent
 # AC-31: window captures of the bubble, the pill and the answer card match their approved images
 # in rig/look/.
 live::native_look
+# #1028: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home keep Home's open
+# correction; a Dock click brings a minimised Home
+# back, and the app opened again with Home closed shows Home at its home page.
+live::dock_click_keeps_home
 # AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
 # any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
 live::soak

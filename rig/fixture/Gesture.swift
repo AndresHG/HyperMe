@@ -6,6 +6,12 @@
 //   gesture move <x> <y>       the pointer to a point (global, top-left origin)
 //   gesture click <x> <y>      the pointer there, then one left click
 //   gesture key escape hid|session   one press of Escape, at that level
+//   gesture dock <pid>         one left click on that app's tile in the Dock (#1028), found
+//                              through the Dock's accessibility; prints the point clicked
+//   gesture minimise <pid>     one left click on the minimise button of that app's one window
+//                              that has one (Home: the bubble and the pill have none)
+//   gesture title <pid>        one left click in the middle of the title strip of that window
+//   gesture switch             one ⌘Tab, as a hand presses it: back to the app used before
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
@@ -21,7 +27,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | key escape hid|session | dock PID | minimise PID | title PID | switch\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -43,15 +49,139 @@ func post(_ event: CGEvent?) {
     usleep(60_000)
 }
 
-switch args.first {
-case "move":
-    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
-case "click":
-    let at = point()
+func fail(_ why: String) -> Never {
+    FileHandle.standardError.write("gesture: \(why)\n".data(using: .utf8)!)
+    exit(1)
+}
+
+func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value as? T
+}
+
+func children(_ element: AXUIElement) -> [AXUIElement] {
+    attribute(element, kAXChildrenAttribute) ?? []
+}
+
+func leftClick(_ at: CGPoint) {
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
     usleep(300_000)
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left))
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left))
+}
+
+// The centre of the app's Dock tile, by its name: the Dock's list holds one item per tile.
+func dockTile(of pid: pid_t) -> CGPoint {
+    guard let app = NSRunningApplication(processIdentifier: pid), let name = app.localizedName else {
+        fail("no running app with pid \(pid)")
+    }
+    guard AXIsProcessTrusted() else { fail("no accessibility: the Dock's tiles cannot be read") }
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+        fail("the Dock is not running")
+    }
+    var titles: [String] = []
+    for list in children(AXUIElementCreateApplication(dock.processIdentifier))
+    where (attribute(list, kAXRoleAttribute) as String?) == kAXListRole {
+        for item in children(list) {
+            let title: String = attribute(item, kAXTitleAttribute) ?? ""
+            titles.append(title)
+            guard title == name,
+                  let p: AXValue = attribute(item, kAXPositionAttribute),
+                  let s: AXValue = attribute(item, kAXSizeAttribute) else { continue }
+            var origin = CGPoint.zero, size = CGSize.zero
+            AXValueGetValue(p, .cgPoint, &origin)
+            AXValueGetValue(s, .cgSize, &size)
+            return CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        }
+    }
+    fail("no Dock tile named '\(name)'; tiles: \(titles.joined(separator: ", "))")
+}
+
+// The frame of an accessibility element, in global top-left points.
+func frame(_ element: AXUIElement) -> CGRect? {
+    guard let p: AXValue = attribute(element, kAXPositionAttribute),
+          let s: AXValue = attribute(element, kAXSizeAttribute) else { return nil }
+    var origin = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(p, .cgPoint, &origin)
+    AXValueGetValue(s, .cgSize, &size)
+    return CGRect(origin: origin, size: size)
+}
+
+// The app's first window that has a minimise button (Home: the bubble and the pill have none),
+// with that button's frame.
+func windowWithButton(of pid: pid_t) -> (window: CGRect, button: CGRect) {
+    guard AXIsProcessTrusted() else { fail("no accessibility: the app's windows cannot be read") }
+    let windows: [AXUIElement] = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) ?? []
+    for window in windows {
+        guard let button: AXUIElement = attribute(window, kAXMinimizeButtonAttribute),
+              let b = frame(button), let w = frame(window) else { continue }
+        return (w, b)
+    }
+    fail("none of the app's \(windows.count) windows has a minimise button")
+}
+
+switch args.first {
+case "minimise":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    let b = windowWithButton(of: pid).button
+    let at = CGPoint(x: b.midX, y: b.midY)
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "title":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    // The middle of the part of the window's title strip that is on screen, level with its
+    // buttons: no control there. Accessibility says whose element is at that point before the
+    // click, so a point off screen or under another window fails with what is there (#1028).
+    let found = windowWithButton(of: pid)
+    let shown = found.window.intersection(CGDisplayBounds(CGMainDisplayID()))
+    guard !shown.isNull, shown.width > 0 else {
+        fail("the window \(found.window) is off the display \(CGDisplayBounds(CGMainDisplayID()))")
+    }
+    let at = CGPoint(x: max(shown.midX, found.button.maxX + 40), y: found.button.midY)
+    // Only another app's element there is a miss; an element accessibility cannot name (a web
+    // view's title strip answers no hit test, run 50181490211) gets the click.
+    var hit: AXUIElement?
+    var owner: pid_t = 0
+    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(at.x), Float(at.y), &hit) == .success,
+       let element = hit, AXUIElementGetPid(element, &owner) == .success, owner != pid {
+        let role: String = attribute(element, kAXRoleAttribute) ?? "an element"
+        fail("at \(Int(at.x)) \(Int(at.y)) is \(role) of pid \(owner), not \(pid); window \(found.window), display \(CGDisplayBounds(CGMainDisplayID()))")
+    }
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "dock":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    let at = dockTile(of: pid)
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "switch":
+    guard args.count == 1 else { usage() }
+    // Command down, Tab down and up, Command up; the Tab carries Command, as a hand's does. Each
+    // event's modifiers are written out, never taken from the HID state (issue 960).
+    func key(_ code: CGKeyCode, _ down: Bool) -> CGEvent {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+            fail("the ⌘Tab event could not be made")
+        }
+        return event
+    }
+    let commandDown = key(55, true), tabDown = key(48, true), tabUp = key(48, false), commandUp = key(55, false)
+    commandDown.flags = .maskCommand
+    commandDown.post(tap: .cghidEventTap)
+    usleep(60_000)
+    tabDown.flags = .maskCommand
+    tabDown.post(tap: .cghidEventTap)
+    usleep(60_000)
+    tabUp.flags = .maskCommand
+    tabUp.post(tap: .cghidEventTap)
+    usleep(60_000)
+    commandUp.flags = []
+    commandUp.post(tap: .cghidEventTap)
+    usleep(60_000)
+case "move":
+    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
+case "click":
+    leftClick(point())
 case "key":
     // `hid` posts where a keyboard's keys enter; `session` where the login session's do (after
     // the HID level's taps).
