@@ -98,20 +98,23 @@ asked to measure three splits before choosing:
   joined split, HyperMe shall send one request to the Commands model. That request shall offer
   the deduplicated tools of every row `KeywordTable::offered` gives for this command, then
   `just_dictation`, with stage 3's prompt (spec 27, R-9). HyperMe shall send no classifier
-  request.
+  request. A score applies only at the reasoning level it was measured at. A model at any other
+  level counts as unscored (R-1a).
 - R-1b. When a mail thread is open in Chat, and the joined call offers `draft_reply`, its prompt
   shall also carry one line with the draft_reply row's own description from the config: "This
   chat is about one email thread. draft_reply: <the row's description>." It goes after stage 3's
   prompt and before the personal dictionary line. Code shall not repeat the description's words.
   *The measured prompt had an empty dictionary.* *Without the line, a joined Haiku call missed 27 of 90 reply asks
   (23 pasted as dictation, 4 made into tasks); with it, none (research note, "Results on the bigger set").*
-- R-1a. When the Commands model has no score for the joined split, HyperMe shall run today's split (spec 27, C-8):
+- R-1a. When the Commands model has no score for the joined split at the reasoning level in use,
+  HyperMe shall run today's split (spec 27, C-8):
   the classifier on the cleanup model, then stage 3. *This keeps the default Groq-only setup as
   it is today until that model is measured (Q-2).*
 - R-2. When stage 1 decides one row, HyperMe shall send the same stage 3 request as today.
 - R-3. When R-1 applies, HyperMe shall send the command's words, and the selection when there is
-  one, to the Commands model's provider only. If R-5 applies, it shall also send them to the
-  cleanup fallback. The cleanup model shall receive no classifier request. *Amends spec 27 C-8
+  one, to the Commands model's provider only. The cleanup model shall receive no classifier
+  request. If R-5 applies, the words then also go where they go today: to the cleanup model
+  and, when one is set, to the cleanup fallback. *Amends spec 27 C-8
   and spec 560 R-24 for measured models only.*
 - R-4. The answer of a joined call shall be read as stage 3's answer is today:
   - checked against the tool's schema, and asked again once when invalid (R-10, R-23);
@@ -120,11 +123,17 @@ asked to measure three splits before choosing:
   A `just_dictation` answer shows the "didn't understand" card (`Understood::Paste`; spec 27,
   R-23 as amended on 5 December 2026). The router counts as sure, as it does today after a
   classifier's row.
-- R-5. When the Commands model fails on a stage 1 miss, including on a rate limit (#1036),
-  HyperMe shall run today's split on the cleanup fallback: the classifier, then stage 3, as
-  today (spec 27, R-21; spec 560, R-23 and R-24a). *The joined call is measured only on the
-  scored model, and the fallback is the unmeasured default (Groq gpt-oss-20b), so it gets the
-  path it runs today.*
+- R-5. When the joined call fails, including on a rate limit (#1036), HyperMe shall run today's
+  split for that command:
+  1. the classifier on the cleanup model (`[cleanup]`), as today;
+  2. then stage 3 on the cleanup fallback (`[cleanup.fallback]`) when one is set, and otherwise
+     on the cleanup model.
+
+  *The joined call is measured only on the scored model, and neither the cleanup model nor its
+  fallback is measured joined. So on a failure they get the path they run today. Stage 3 on the
+  cleanup model when no fallback is set keeps commands working for a person whom Automatic
+  moved off cleanup's provider (R-12), when the new provider fails (spec 27, R-21; spec 560,
+  R-23 and R-24a).*
 - R-6. In a mail thread, when the joined call's only tools besides `just_dictation` would be
   `draft_reply`, HyperMe shall skip the model as today (spec 381, R-23b). When other rows are
   offered too, the joined call is sent, and `draft_reply` is one of its tools. *This amends
@@ -144,15 +153,17 @@ asked to measure three splits before choosing:
   model of each provider that has a key, listed as the AI models menus list them (spec 560,
   R-50).
 - R-11. When `config.toml` has no `[models.commands]`, the setting shall be Automatic. Picking a
-  model shall write `[models.commands]`. Picking Automatic shall remove that section (spec 560,
-  R-51).
+  model shall write `[models.commands]`, even when the pick equals `[models.default]`. Picking
+  Automatic shall remove that section. *This amends spec 560 R-51, which removed the section
+  when it equalled the default. Under this spec, a missing section means Automatic, so a pick
+  of the default model must stay a pick (R-15).*
 - R-12. While the setting is Automatic, HyperMe shall use the model this rule chooses:
   1. Candidates are catalogue models that have a score for the joined split and belong to a
      provider with a key.
   2. Drop a candidate whose p90 of stages 2 and 3, plus the speech allowance, passes the command
      deadline (spec 27, R-20).
-  3. Keep the candidates with the highest count right. Two counts within one answer of each
-     other, on the same number of answers, are equal.
+  3. Keep the candidates with the highest share right. Two shares within one point of each
+     other are equal.
   4. Among those, choose the lowest cost per command. Then choose the lowest p50.
   5. With no candidate, use `[models.default]` with today's split (R-1a), as today.
 
@@ -201,7 +212,8 @@ asked to measure three splits before choosing:
   stages::a_stage_1_miss_on_a_measured_model_asks_it_once_with_every_row]
 - AC-2. With an unscored Commands model, a stage 1 miss asks the classifier on cleanup and then
   stage 3, exactly as before this change. (R-1a) [check:
-  stages::an_unmeasured_commands_model_keeps_the_classifier]
+  stages::an_unmeasured_commands_model_keeps_the_classifier, and with a scored model at a level
+  it was not measured at, config::a_score_applies_only_at_its_level]
 - AC-3. A stage 1 hit sends the same request as before this change, byte for byte. (R-2) [check:
   stages::a_stage_1_hit_sends_the_request_it_sent_before]
 - AC-4. The joined call never offers a turned-off command. With no tracker ready, it offers
@@ -211,10 +223,14 @@ asked to measure three splits before choosing:
   answer is asked again once, then refused. (R-4) [check:
   stages::a_joined_dictation_answer_shows_the_card,
   stages::an_invalid_joined_answer_is_asked_again_once]
-- AC-6. With the Commands model answering 429 and a fallback set, a stage 1 miss is answered by
-  the fallback with today's split: a classifier request and then a stage 3 request, both to the
-  fallback, and no joined request to it. (R-5) [check:
+- AC-6. With the Commands model answering 429 and a fallback set, a stage 1 miss is answered
+  with today's split: a classifier request to the cleanup host, then a stage 3 request to the
+  fallback host. Neither host gets a joined request. (R-5) [check:
   stages::a_limited_commands_model_falls_back_for_the_joined_call]
+- AC-6a. With a scored Commands model chosen by Automatic, the Commands host answering 500, and
+  no fallback set, a stage 1 miss is answered with today's split on the cleanup host: a
+  classifier request, then a stage 3 request. (R-5, R-12) [check:
+  stages::a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup]
 - AC-7. In a mail thread with only `draft_reply` offered, no model is asked. With other rows
   offered too, the joined call includes `draft_reply`. (R-6) [check:
   stages::a_lone_draft_reply_still_skips_the_model,
@@ -237,15 +253,21 @@ asked to measure three splits before choosing:
   config::automatic_breaks_a_tie_on_cost, config::automatic_drops_a_model_over_the_deadline,
   config::automatic_skips_providers_without_a_key, config::automatic_falls_back_unmeasured]
 - AC-12. Adding a key that brings a more accurate scored model changes Automatic's pick. It
-  leaves a picked model alone. (R-15) [check:
-  config::automatic_follows_keys_and_never_overrides_a_pick]
+  leaves a picked model alone. Picking the default model, with an Anthropic key present, keeps
+  `[models.commands]`, and commands do not reach Anthropic. (R-11, R-15) [check:
+  config::automatic_follows_keys_and_never_overrides_a_pick,
+  config::picking_the_default_model_stays_a_pick]
 - AC-13. Settings → Advanced shows "Voice commands model" with "Automatic: <model>, …". Picking
   a model writes `[models.commands]`; picking Automatic removes it. The AI models page no longer
   shows the row. Test tests the model shown. (R-10, R-11, R-14, R-16) [check:
   e2e::the_commands_model_is_set_under_advanced]
 - AC-14. Before release, `flowbench --split` is run on the real `Stages` path, with each scored
-  model's settings. Each score in the catalogue matches that run: count right within one answer,
-  and p90 within 15 %. This is a recorded run with paid calls, never a CI step. (R-1, R-13)
+  model's settings, three runs, on `commands.json`, `routing.json` and `wide.json`, and on
+  `thread.json` with `--in-mail` and the real R-1b line. Each score in the catalogue matches
+  that run: the share right is not worse by a paired test (McNemar, p < 0.05) and within one
+  point, and p90 is within 15 %. In the thread run, reply drafts are right within the same
+  tolerance. The thread run is done twice: with an empty personal dictionary, and with ten
+  terms. This is a recorded run with paid calls, never a CI step. (R-1, R-1b, R-13)
   [record: docs/results/command-split-real-path.md]
 
 ## Prior art and reuse
@@ -333,6 +355,17 @@ asked to measure three splits before choosing:
   5. R-1b misstated the misses: 23 were pasted and 4 made into tasks.
   6. The placeholder issue: #1082.
   7. Compiled Python files were committed: they are removed and ignored.
+- **Second critic pass on PR 1071 (clean context, 18 December 2026): fix first.** Answered:
+  1. Spec 560 R-51 removed `[models.commands]` when a pick equalled the default, which would now
+     read as Automatic: R-11 amends it, and AC-12 checks it.
+  2. The fallback path was misdescribed: R-5 names the cleanup model for the classifier, and
+     the fallback, or else the cleanup model, for stage 3. R-3 and AC-6 agree with it, and
+     AC-6a covers a failure with no fallback set.
+  3. AC-14 was tighter than the bench's own spread and left out the thread: it now uses a
+     paired test and a one-point margin, names the case files, and runs the thread with and
+     without a dictionary.
+  4. A level with no score: R-1 and R-1a say a score applies only at its own level.
+  5. R-12's tie rule compares shares within one point.
 - **Q-1, the owner, 18 December 2026:** one joined call on Haiku for now, with the thread line
   (R-1b); OpenRouter and other models later (#1074). Luna gets no score until then.
 - Measured first, as the owner asked: `docs/research/2026-12-18-command-stage-split.md`

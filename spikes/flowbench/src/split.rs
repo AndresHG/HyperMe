@@ -164,9 +164,6 @@ pub fn setup(spec: &str, http: &reqwest::Client) -> Result<Setup> {
     })
 }
 
-/// The owner's world, and the same world with one more row whose tools are every row's: the
-/// joined setups' stand-in classifier names it, so `Stages` offers stage 3 everything at once.
-/// The row has no keywords, so stage 1 never matches it.
 /// The joined call's line in a mail thread (#1037): what the draft_reply row tells a separate
 /// stage 2, which a joined call does not see.
 pub fn thread_line(world: &World) -> Result<String> {
@@ -182,6 +179,9 @@ pub fn thread_line(world: &World) -> Result<String> {
     ))
 }
 
+/// The owner's world, and the same world with one more row whose tools are every row's: the
+/// joined setups' stand-in classifier names it, so `Stages` offers stage 3 everything at once.
+/// The row has no keywords, so stage 1 never matches it.
 pub fn joined_world(world: &World) -> World {
     let mut tools: Vec<String> = Vec::new();
     for (_, row_tools) in world.table.offered(&world.registry) {
