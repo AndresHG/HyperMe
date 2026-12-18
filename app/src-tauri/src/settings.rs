@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hyperme_core::config::{self, Config, ConfigError, Hotkey, Protocol, Retention, Role, Task};
+use hyperme_core::config::{
+    self, Config, ConfigError, Hotkey, Protocol, ResolvedTask, Retention, Role, Task,
+};
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::SpeechProvider;
 use hyperme_platform::keychain::KeychainStore;
@@ -275,7 +277,8 @@ fn config_view(config: &Config) -> ConfigView {
     }
 }
 
-fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
+/// `commands` is the model that runs voice commands, the held choice (spec 1037, R-12a).
+fn roles_view(config: &Config, keys: &dyn SecretStore, commands: &ResolvedTask) -> Vec<RoleView> {
     // Spec 27, R-25: the Commands row.
     [
         (Role::Speech, "Dictation speech"),
@@ -284,7 +287,6 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
     ]
     .into_iter()
     .map(|(role, label)| {
-        let commands = config.task(Task::Commands);
         let (provider, model, reasoning_effort) = match role {
             Role::Speech => (&config.speech.provider, &config.speech.model, None),
             Role::Cleanup => (
@@ -378,6 +380,7 @@ pub fn settings_view(app: AppHandle) -> View {
     let path = config_path(&app);
     let loaded = load(&app);
     let keys = provider_keychain();
+    let commands = crate::runtime::commands_choice(&app).task;
     let config = loaded.as_deref().ok();
     // A provider that shares another's key (D-2) reads that one.
     let has_key = |provider: Option<&str>| {
@@ -391,8 +394,8 @@ pub fn settings_view(app: AppHandle) -> View {
             speech: has_key(config.map(|c| c.speech.provider.as_str())),
             cleanup: has_key(config.map(|c| c.cleanup.provider.as_str())),
         },
-        roles: config.map_or_else(Vec::new, |c| roles_view(c, &keys)),
-        destinations: config.map_or_else(Vec::new, Config::destinations),
+        roles: config.map_or_else(Vec::new, |c| roles_view(c, &keys, &commands)),
+        destinations: config.map_or_else(Vec::new, |c| c.destinations(&commands)),
         config: config.map(config_view),
         config_warnings: config.map_or_else(Vec::new, |c| {
             c.unknown_keys().iter().map(ToString::to_string).collect()
@@ -477,14 +480,7 @@ fn commands_level(text: &str, level: &str) -> Result<String, ConfigError> {
     if !level.is_empty() {
         return config::set_task_reasoning(text, Task::Commands, level);
     }
-    let current = Config::parse(text, std::path::Path::new("config.toml"))?.task(Task::Commands);
-    config::choose_task_model(
-        text,
-        Task::Commands,
-        &current.provider,
-        &current.model,
-        None,
-    )
+    config::clear_task_reasoning(text, Task::Commands)
 }
 
 /// Saves one setting. A provider or model change reaches the next dictation at once (specs/96-
@@ -962,7 +958,7 @@ fn provider_for(app: &AppHandle, role: &str) -> Result<(Config, String), String>
     let provider = match role {
         "speech" => config.speech.provider.clone(),
         "cleanup" => config.cleanup.provider.clone(),
-        "commands" => config.task(Task::Commands).provider,
+        "commands" => crate::runtime::commands_choice(app).task.provider,
         other => return Err(format!("{other} is not a provider role")),
     };
     Ok((config, provider))
@@ -1081,7 +1077,9 @@ pub async fn key_test(
         drop(session);
     } else if role == "commands" {
         // Spec 27, R-25: the model must call a tool, not only answer.
-        let check = any::check_commands(&config, &keys).map_err(|e| e.message)?;
+        // Spec 1037, R-16: the model Automatic chose or the one picked, from this config.
+        let task = crate::runtime::choose_commands(&config, &keys).task;
+        let check = any::check_commands(&config, &task, &keys).map_err(|e| e.message)?;
         check.await.map_err(|e| e.message)?;
     } else {
         // R-13: a completion from the chosen model, so a wrong model fails here.
@@ -1265,11 +1263,15 @@ mod tests {
         // The roles whose row offers the switch.
         let hints_on = |text: &str| -> Vec<&'static str> {
             let config = Config::parse(text, path).unwrap();
-            super::roles_view(&config, &keys)
-                .into_iter()
-                .filter(|r| r.language_hints)
-                .map(|r| r.role)
-                .collect()
+            super::roles_view(
+                &config,
+                &keys,
+                &hyperme_core::config::automatic_commands(&config, &|_| false).task,
+            )
+            .into_iter()
+            .filter(|r| r.language_hints)
+            .map(|r| r.role)
+            .collect()
         };
         assert_eq!(hints_on(DEFAULT_CONFIG), ["speech"]);
         let openai = DEFAULT_CONFIG.replacen(
@@ -1653,7 +1655,8 @@ mod tests {
         use hyperme_core::config::{Config, DEFAULT_CONFIG, Role};
         use hyperme_core::secrets::MemorySecretStore;
         let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("c.toml")).unwrap();
-        let rows = super::roles_view(&config, &MemorySecretStore::default());
+        let commands = hyperme_core::config::automatic_commands(&config, &|_| false).task;
+        let rows = super::roles_view(&config, &MemorySecretStore::default(), &commands);
         let speech = rows
             .iter()
             .find(|r| r.role == Role::Speech.section())

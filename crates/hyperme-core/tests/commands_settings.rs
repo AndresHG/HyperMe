@@ -6,7 +6,8 @@
 use std::path::Path;
 
 use hyperme_core::config::{
-    Config, DEFAULT_CONFIG, Role, Task, choose_provider, reset_to_recommended, set_task_reasoning,
+    Config, DEFAULT_CONFIG, Role, Task, choose_provider, choose_task_model, reset_to_recommended,
+    set_task_reasoning,
 };
 
 fn parse(text: &str) -> Config {
@@ -113,8 +114,9 @@ fn a_provider_without_tools_is_refused_for_commands() {
 /// R-30 (Privacy): the Commands provider is listed where data goes.
 #[test]
 fn privacy_lists_the_commands_provider() {
-    let commands: Vec<_> = Config::default()
-        .destinations()
+    let config = Config::default();
+    let commands: Vec<_> = config
+        .destinations(&hyperme_core::config::automatic_commands(&config, &|_| false).task)
         .into_iter()
         .filter(|d| d.role == Role::Commands)
         .collect();
@@ -292,37 +294,40 @@ fn a_model_choice_keeps_no_level_or_a_level_the_model_takes() {
     );
 }
 
-/// Spec 560, AC-23 (R-51): the Commands row set to the default's provider, model and level, by
-/// its model menu or by its level menu, removes `[models.commands]` whole and leaves every other
-/// line as it was; a level of its own keeps the section.
+/// Spec 560, AC-23 (R-51), now for Chat: spec 1037 (R-11) keeps a Commands pick of the default
+/// as a pick, so the removal is checked on the chat task. Set to the default's provider, model
+/// and level, by its model or by its level, `[models.chat]` goes whole and every other line stays
+/// as it was; a level of its own keeps the section.
 #[test]
-fn ac23_the_row_set_to_the_default_removes_the_commands_section() {
+fn ac23_the_row_set_to_the_default_removes_the_task_section() {
     let own = format!(
-        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n\
+        "{DEFAULT_CONFIG}\n[models.chat]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n\
          reasoning = \"low\"\n"
     );
-    let by_model = choose_provider(&own, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    let by_model =
+        choose_task_model(&own, Task::Chat, "groq", "openai/gpt-oss-20b", Some("low")).unwrap();
     assert_eq!(by_model.trim_end(), DEFAULT_CONFIG.trim_end(), "{by_model}");
-    assert!(!parse(&by_model).models.contains_key("commands"));
+    assert!(!parse(&by_model).models.contains_key("chat"));
 
     let high = format!(
-        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n\
+        "{DEFAULT_CONFIG}\n[models.chat]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n\
          reasoning = \"high\"\n"
     );
-    let by_level = set_task_reasoning(&high, Task::Commands, "low").unwrap();
+    let by_level = set_task_reasoning(&high, Task::Chat, "low").unwrap();
     assert_eq!(by_level.trim_end(), DEFAULT_CONFIG.trim_end(), "{by_level}");
 
-    let kept = set_task_reasoning(&high, Task::Commands, "medium").unwrap();
+    let kept = set_task_reasoning(&high, Task::Chat, "medium").unwrap();
     assert_eq!(
-        parse(&kept).task(Task::Commands).reasoning.as_deref(),
+        parse(&kept).task(Task::Chat).reasoning.as_deref(),
         Some("medium")
     );
-    assert!(parse(&kept).models.contains_key("commands"));
+    assert!(parse(&kept).models.contains_key("chat"));
 }
 
-/// Issue #636, i1 (spec 560, R-51): the shipped `# [models.commands]` block, uncommented in
-/// place and set back to the default, is removed alone. The commented `[models.chat]` and
-/// `[models.email]` lines, the blank line and the commented connector examples below it stay.
+/// Issue #636, i1 (spec 560, R-51; spec 1037, R-11): the shipped `# [models.commands]` block,
+/// uncommented in place, is removed alone when the row goes back to Automatic ("Reset to
+/// recommended"). The commented `[models.chat]` and `[models.email]` lines, the blank line and
+/// the commented connector examples below it stay.
 #[test]
 fn i1_the_shipped_block_uncommented_in_place_is_removed_alone() {
     let block = "# [models.commands]\n# provider = \"anthropic\"\n# model = \"claude-haiku-5-5\"\n\
@@ -337,19 +342,19 @@ fn i1_the_shipped_block_uncommented_in_place_is_removed_alone() {
         parse(&uncommented).task(Task::Commands).provider,
         "anthropic"
     );
-    let out = choose_provider(&uncommented, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    let out = reset_to_recommended(&uncommented).unwrap();
     assert_eq!(out, DEFAULT_CONFIG.replace(block, ""), "{out}");
 }
 
-/// Issue #636, i7 (R-51): a comment inside the removed section that is not a setting stays,
-/// where it was; the section's settings, set or commented out, go.
+/// Issue #636, i7 (R-51; spec 1037, R-11): a comment inside the removed section that is not a
+/// setting stays, where it was; the section's settings, set or commented out, go.
 #[test]
 fn i7_other_comments_in_a_removed_section_stay() {
     let own = format!(
         "{DEFAULT_CONFIG}\n[models.commands]\n# Mine, for the demo.\nprovider = \"anthropic\"\n\
          # endpoint = \"https://example.com/v1\"\nmodel = \"claude-haiku-5-5\"\nreasoning = \"low\"\n"
     );
-    let out = choose_provider(&own, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    let out = reset_to_recommended(&own).unwrap();
     assert_eq!(
         out,
         format!("{DEFAULT_CONFIG}\n# Mine, for the demo.\n"),

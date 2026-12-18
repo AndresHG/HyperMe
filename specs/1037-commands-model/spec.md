@@ -236,8 +236,9 @@ asked to measure three splits before choosing:
 
     `cost::other_key_notes` is called for cleanup only, and `hints::hint` takes its model from
     the page: neither changes. Code that reads the configured row itself keeps doing so: the
-    checks in `validate.rs`, the migrations in `models.rs`, `edit.rs` and `config_file.rs`. A
-    test scans the sources and allows `config.task(Task::Commands)` in those files only.
+    checks in `validate.rs`, the migrations in `models.rs`, `edit.rs`, `config_file.rs`, and
+    `cost.rs`, whose Commands arm `other_key_notes` never reaches. A test scans the sources
+    and allows `config.task(Task::Commands)` in those files and `commands_model.rs` only.
 
 - R-13. A model's command scores shall be a nested table under its catalogue entry
   (`default-providers.toml`, `ModelEntry`), read with `serde(default)` so that entries without
@@ -354,13 +355,14 @@ asked to measure three splits before choosing:
 - AC-6c. With the default Groq setup and an Anthropic key, Automatic picks Haiku, and the
   Privacy section lists Anthropic as the commands destination. Settings' provider for commands
   is Anthropic too. (R-12a, R-20) [check:
-  config::destinations_name_the_automatic_commands_provider]
+  commands_model::destinations_name_the_automatic_commands_provider]
 - AC-6d. With the joined call failing and the fallback failing too, the command fails as today,
   with no third request. (R-5) [check:
   stages::a_failed_rescue_fails_the_command]
 - AC-6e. No code outside the allowed files reads `config.task(Task::Commands)`. A
   `[models.commands]` section with only `reasoning` is a pick. (R-12a) [check:
-  config::only_the_allowed_files_read_the_commands_row, config::a_level_only_section_is_a_pick]
+  commands_model::only_the_allowed_files_read_the_commands_row,
+  commands_model::a_level_only_section_is_a_pick]
 - AC-7. In a mail thread with only `draft_reply` offered, no model is asked. With other rows
   offered too, the joined call includes `draft_reply`. (R-6) [check:
   stages::a_lone_draft_reply_still_skips_the_model,
@@ -384,14 +386,20 @@ asked to measure three splits before choosing:
 - AC-11. Automatic picks by R-12, from catalogue numbers: the most accurate reachable model; on
   a tie, the cheaper one; never one whose p90 plus the speech allowance passes the deadline;
   never one whose provider has no key; and `[models.default]` with today's split when none has
-  scores. (R-12, R-12a, R-13) [check: config::automatic_picks_the_most_accurate_reachable,
-  config::automatic_breaks_a_tie_on_cost, config::automatic_drops_a_model_over_the_deadline,
-  config::automatic_skips_providers_without_a_key, config::automatic_falls_back_unmeasured]
+  scores. (R-12, R-12a, R-13) [check:
+  commands_model::automatic_picks_the_most_accurate_reachable,
+  commands_model::automatic_breaks_a_tie_on_cost,
+  commands_model::automatic_drops_a_model_over_the_deadline,
+  commands_model::automatic_skips_providers_without_a_key,
+  commands_model::automatic_falls_back_unmeasured]
 - AC-12. Adding a key that brings a more accurate scored model changes Automatic's pick. It
   leaves a picked model alone. Picking the default model, with an Anthropic key present, keeps
   `[models.commands]`, and commands do not reach Anthropic. (R-11, R-15) [check:
-  config::automatic_follows_keys_and_never_overrides_a_pick,
-  config::picking_the_default_model_stays_a_pick]
+  commands_model::automatic_follows_keys_and_never_overrides_a_pick,
+  commands_model::picking_the_default_model_stays_a_pick,
+  commands_model::a_level_change_onto_the_default_keeps_the_section,
+  commands_model::reset_to_recommended_makes_commands_automatic,
+  commands_model::chat_and_email_still_drop_a_pick_equal_to_the_default]
 - AC-13. Settings → Advanced shows "Voice commands model" with "Automatic: <model>, …". Picking
   a model writes `[models.commands]`; picking Automatic removes it. The AI models page no longer
   shows the row. Test tests the model shown. (R-10, R-11, R-14, R-16) [check:
