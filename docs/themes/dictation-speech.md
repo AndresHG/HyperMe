@@ -220,11 +220,11 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   with 157 clips, Groq's 120b and Qwen on his 47 real dictations, and his corrections taken from
   Wispr Flow kept out of speech numbers).
   - Speech: decided (see Decisions): AssemblyAI selectable, Speechmatics the default.
-  - Cleanup (18 December, for the owner to decide): move to `qwen3.8-27b` on Groq. On his real
-    dictations it beats today's `gpt-oss-20b` on the blind judge (+0.3 to +0.8, 42 dictations, one
-    pass), mostly on sentences; edits against his gold and faithfulness are ties. No deadline
-    misses, but its estimated total there is 824 ms at p90, just over the budget (20b not timed on
-    the same dictations). It is a Groq preview model, so 20b stays as the way back. Groq plan: stay
+  - Cleanup (18 December, for the owner to decide): Qwen for quality, or `gpt-oss-20b` for time.
+    On his real dictations `qwen3.8-27b` beats 20b on the blind judge (+0.3 to +0.8, 42
+    dictations, one pass), mostly on sentences; edits against his gold and faithfulness are ties.
+    On the same 42, Speechmatics + 20b is 770 ms at p90 and + Qwen 860 ms, so by the agreed rules
+    20b stays; on average the two times are a tie. Qwen is a Groq preview model. Groq plan: stay
     free while one Groq model only cleans (busiest day 86 against about 90: a thin margin). The catalogue's Groq price is out of date
     ([#1032](https://github.com/AndresHG/hyperme/issues/1032)).
   - Ground truth taken from Wispr Flow (transcript plus a heavy cleanup) stays out of speech

@@ -1449,3 +1449,19 @@ Groq cleanup time on the live block, p50 / p90 ms: 120b 602 / 957, Qwen 336 / 62
 | sx-opus-ref | all | 157 | 268 / 330 | 2135 / 4277 | 2419 / 4572 | 157/157 | 0/157 |
 
 Spend on 18 December: paid speech and cleanup on the 9 clips about USD 0.35 (run on 17 December night); judges USD 0.22 + 0.10 + 0.42 in Anthropic credits; Groq on the free plan.
+
+## 18 December 2026, evening: gpt-oss-20b timed on the same 42 real dictations
+
+Machine: the owner's Mac (Apple silicon), home network. Free Groq plan. gpt-oss-20b, reasoning
+effort low (the app's setting), deadline 1500 ms, paced 7 s. Run 22:19 to 22:25 CET: 99 requests
+left before (after the probe), 56 after. Qwen's run on these dictations was at about 14:10.
+
+| Pipeline (42) | Speech p50 / p90 | Cleanup p50 / p90 | Total p50 / p90 | Over 800 ms | Cleanup fallbacks |
+| --- | --- | --- | --- | --- | --- |
+| Speechmatics + 20b | 148 / 223 | 316 / 604 | 481 / 770 | 4/42 | 0/42 |
+| Speechmatics + Qwen | 148 / 223 | 344 / 675 | 480 / 860 | 6/42 | 0/42 |
+| AssemblyAI + 20b | 208 / 329 | 316 / 604 | 537 / 842 | 7/42 | 0/42 |
+| AssemblyAI + Qwen | 208 / 329 | 344 / 675 | 558 / 939 | 10/42 | 0/42 |
+
+Qwen minus 20b per dictation (cleanup total): mean +31 ms, 95% bootstrap −17 to +80 (10,000
+resamples, seed 1); p90 difference −136 to +229 ms; Qwen faster on 15 of 42.

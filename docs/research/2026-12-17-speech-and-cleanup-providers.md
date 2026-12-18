@@ -32,8 +32,8 @@ Where a recommendation goes against them, the table says so, and the choice is t
 
 | Decision | What the agreed rules say | Recommendation | The numbers that decide it | Confidence |
 | --- | --- | --- | --- | --- |
-| Speech | **Stay on Speechmatics.** AssemblyAI meets 3 of the 4 rules on the 57 clips: names, time (just: about 791 ms at p90 with 20b, estimated per clip) and limits (on a paid account). With Qwen on his real dictations, time is not met either (915 ms), so 2 of 4. It misses on the word error rate: its interval reaches 1.3 points worse, and the rule allows 1. | **The owner's call** (taken: AssemblyAI selectable, Speechmatics the default). | On his voice (93 clips), names right: **55 of 60 against 28 of 60** (+33 to +58 points). Word error rate: a tie, between 2.8 points better and 1.3 points worse. Final text with the same cleanup model: the edit count is a tie, and the blind judge prefers AssemblyAI. | **Rules: stay, on word errors alone. Names: clear gain. Everything else: a tie or just inside the budget.** |
-| Cleanup | **Not a tie.** On his real dictations, Groq's `qwen3.8-27b` beats today's 20b on the blind judge (+0.3 to +0.8, 42 dictations; +0.2 to +0.8 without the Wispr-style corrections). So do 120b (+0.2 to +0.7) and Flash-Lite (+0.2 to +0.6, 27). Edits against his gold: a tie for all of them. The rule does not say what to do when the judge separates and the edit count ties; this report follows the judge, because the gold was made by editing 20b's own output. | **Move cleanup to `qwen3.8-27b` on Groq** (changed on 18 December; before: keep 20b). It is the better model closest to the next rules: 0 of 47 deadline misses on his real dictations, and an estimated total of 429 / 656 ms with Speechmatics on the 57 clips. **But on his real dictations, which are longer, the estimate is 466 / 824 ms: about 24 ms over the 800 ms budget at p90** (6 of 47 over). 20b's time on those same 47 was never measured, so whether Qwen is slower than today there is unknown (on the 57 clips Qwen's cleanup was faster, 246 / 481 against 323 / 596 ms: a pointer, not proof). 120b is clearly over (737 / 1130 ms there); Flash-Lite misses deadlines and is slow. | In the same judged pass: 20b 2.52, 120b 2.98, Qwen 3.07. The gain is in sentences (+0.3 to +1.0); faithfulness is a tie. On a paid Groq plan Qwen costs 0.74 against 0.11 USD per 1,000 dictations, under USD 2 a month on his busiest days; on the free plan both cost nothing. | **Likely, with three caveats.** One judged pass (5 of 47 refused by the judge, so 42), its time is just over the budget on his real dictations, and Groq lists Qwen as a preview model, not a production one [V], so it could change or be withdrawn. Keep 20b in the catalogue as the way back. |
+| Speech | **Stay on Speechmatics.** AssemblyAI meets 3 of the 4 rules on the 57 clips: names, time (just: about 791 ms at p90 with 20b, estimated per clip) and limits (on a paid account). On his real dictations time is not met with either cleanup (842 ms with 20b, 939 ms with Qwen, same 42), so 2 of 4. It misses on the word error rate: its interval reaches 1.3 points worse, and the rule allows 1. | **The owner's call** (taken: AssemblyAI selectable, Speechmatics the default). | On his voice (93 clips), names right: **55 of 60 against 28 of 60** (+33 to +58 points). Word error rate: a tie, between 2.8 points better and 1.3 points worse. Final text with the same cleanup model: the edit count is a tie, and the blind judge prefers AssemblyAI. | **Rules: stay, on word errors alone. Names: clear gain. Everything else: a tie or just inside the budget.** |
+| Cleanup | **Not a tie.** On his real dictations, Groq's `qwen3.8-27b` beats today's 20b on the blind judge (+0.3 to +0.8, 42 dictations; +0.2 to +0.8 without the Wispr-style corrections). So do 120b (+0.2 to +0.7) and Flash-Lite (+0.2 to +0.6, 27). Edits against his gold: a tie for all of them. The rule does not say what to do when the judge separates and the edit count ties; this report follows the judge, because the gold was made by editing 20b's own output. | **The owner's call: Qwen for quality, or 20b for time.** By the agreed rules alone, keep 20b: on the same 42 real dictations, timed the evening of 18 December, Speechmatics + 20b comes to an estimated **481 / 770 ms** (p50 / p90, 4 of 42 over 800 ms) and Speechmatics + Qwen to **480 / 860 ms** (6 of 42 over), so only 20b meets the 800 ms rule. The average difference per dictation is a tie (Qwen +31 ms, −17 to +80), and each model ran once, about 8 hours apart, so the 90 ms gap at p90 may be the network as much as the model. Qwen's gain is on the judge only. 120b is clearly over (737 / 1130 ms); Flash-Lite misses deadlines and is slow. | In the same judged pass: 20b 2.52, 120b 2.98, Qwen 3.07. The gain is in sentences (+0.3 to +1.0); faithfulness is a tie. On a paid Groq plan Qwen costs 0.74 against 0.11 USD per 1,000 dictations, under USD 2 a month on his busiest days; on the free plan both cost nothing. | **Likely on quality; time is close.** One judged pass (5 of 47 refused by the judge, so 42); one timed run of each model, at different hours; and Groq lists Qwen as a preview model, not a production one [V], so it could change or be withdrawn. Keep 20b in the catalogue as the way back. |
 | Groq plan | Plan threshold: about 90 dictations a day | **Stay on the free plan** while one Groq model does only cleanup (each model has its own daily quota) | His busiest day had 86 dictations. 469 real cleanups with 20b had no refusal and 1 deadline miss; Qwen has no record in his real use yet. The cap of 100 a day per model is read from Groq's page, where its plan label is unclear [U]; on 18 December the guard read 93 and 94 requests left before the runs. | **Likely, with a thin margin** (86 against about 90). Revisit if commands or a second feature move to a Groq model. |
 
 In plain words:
@@ -57,9 +57,9 @@ In plain words:
   - It costs twice what Melia does.
   - It pasted 7 of 25 commands as text.
 - **Cleanup.** Every cleanup model makes the text clearly better than no cleanup.
-  - On his real dictations, Groq's Qwen beats today's 20b on the judge, mostly on sentences; its
-    estimated total time there is just over the budget (824 ms at p90), and 20b's was not measured
-    on the same dictations. 120b and Flash-Lite beat 20b too, but they are clearly too slow, and
+  - On his real dictations, Groq's Qwen beats today's 20b on the judge, mostly on sentences. On
+    the same 42 dictations, today's 20b stays under the time budget (770 ms at p90 with
+    Speechmatics) and Qwen goes over it (860 ms), though on average the two are a tie. 120b and Flash-Lite beat 20b too, but they are clearly too slow, and
     Flash-Lite misses too many deadlines.
   - On the wider set, the cheap models tie with each other.
   - Opus 5.5 is better than all of them, but it takes 2 to 6 seconds and costs about 35 times as
@@ -100,7 +100,7 @@ How AssemblyAI does against each speech rule:
 | --- | --- |
 | 1. Names right | **Met**: +33 to +58 points (93 clips) |
 | 2. Word error rate | **Not met**: −2.8 to +1.3 on his 93 clips. The upper end is 1.3 points worse; the rule allows 1. On his read clips alone it is better (−5.9 to −0.9), but that subset was not chosen in advance. On his Spanish clips it is a tie (−2.3 to +3.0). With the 6 Wispr-style corrections counted, it would be −3.0 to +0.6 and pass; they are left out because their gold is not what he said. |
-| 3. Time, p90 ≤ 800 ms with the chosen cleanup | **Met on the 57 clips only, just, on an estimate**: with today's 20b, 535 / 791 ms. This is AssemblyAI's speech time plus 20b's cleanup time on the same 57 clips, measured apart and added clip by clip, never run together. With Qwen, now the recommended cleanup, it is 495 / 697 ms on the same 57 clips, but 535 / 915 ms on his 47 real dictations (longer), which would not meet this rule. |
+| 3. Time, p90 ≤ 800 ms with the chosen cleanup | **Met on the 57 clips only, just, on an estimate**: with today's 20b, 535 / 791 ms. This is AssemblyAI's speech time plus 20b's cleanup time on the same 57 clips, measured apart and added clip by clip, never run together. With Qwen it is 495 / 697 ms on the same 57 clips. On his 42 real dictations (longer) it is 537 / 842 ms with 20b and 558 / 939 ms with Qwen: neither meets this rule. |
 | 4. Limits | **Met on a paid account** (100 to 200 new sessions a minute [V]). **Not met on the free one** (5 a minute, run B). |
 
 ## What was measured
@@ -230,7 +230,7 @@ same clips [M].
 | None (raw transcript) | 2.74 | −0.6 to −0.3 (worse) | 3.35 | 3.53 | 10.5 | 1 | – | 0 | 0 | 0 |
 | **`gpt-oss-20b` (Groq), today** | see 2b | – | – | – | – | – | 0/57 (first round); 1 of 469 in his real use | 323 / 596 (first round) | 0.11 | 0.10 / 0.28 |
 | `gpt-oss-120b` (Groq) | 3.25 | tie | 3.51 | 4.19 | 11.4 | 1 | 3/57 | 430 / 892 | 0.21 | 0.19 / 0.54 |
-| **`qwen3.8-27b` (Groq, preview), recommended** | 3.40 | tie | 3.53 | 4.44 | 11.6 | 1 | **0/57** (0/47 on his real dictations) | **246 / 481** | 0.74 | 0.67 / 1.91 |
+| **`qwen3.8-27b` (Groq, preview), best on the judge** | 3.40 | tie | 3.53 | 4.44 | 11.6 | 1 | **0/57** (0/47 on his real dictations) | **246 / 481** | 0.74 | 0.67 / 1.91 |
 | GPT-6 Luna (OpenAI) | 3.16 | – | 3.51 | 4.11 | 10.4 | 1 | 24/99 (second run 18/79) | 812 / 1504 | 0.09 | 0.08 / 0.24 |
 | Haiku 5.5 (Anthropic) | 3.11 | tie | 3.37 | 4.10 | 16.9 | **3** | 7/99 (second run 2/79) | 779 / 1294 | 0.09 | 0.08 / 0.24 |
 | Gemini 3.1 Flash-Lite (79 clips) | 3.30 | tie | 3.52 | 4.18 | 11.0 | 0 | 8/79 (second run 2/79) | 660 / 1451 | 0.26 | 0.23 / 0.67 |
@@ -267,8 +267,8 @@ Notes on the table:
 - Three cheap models beat 20b here: Qwen, 120b and Flash-Lite. Qwen comes closest to the time and
   deadline rules: 0 of 47 misses, cleanup p50 / p90 of 336 / 627 ms on these dictations, an
   estimated 466 / 824 ms in total with Speechmatics (just over). 120b took 602 / 957 ms, 737 / 1130
-  in total. 20b's cleanup time on these same dictations was not recorded, so the two cannot be
-  compared on time here. Flash-Lite is rejected on deadline misses (4 of 27),
+  in total. 20b, timed on the same 42 on the evening of 18 December (table below), took 316 / 604
+  ms, 481 / 770 in total: under the budget, where Qwen is not (480 / 860 on the same 42). Flash-Lite is rejected on deadline misses (4 of 27),
   time (p90 1451 ms) and the free-tier quota and training terms of his Gemini key.
 - Qwen's gain is in sentences (+0.3 to +1.0); faithful to what he said is a tie (−0.1 to +0.3). It
   won 18 dictations, lost 3 and tied 21; all 6 Wispr-style ones are among its wins, so without them
@@ -333,7 +333,7 @@ Luna 3.17 (+0.2 to +1.4). AssemblyAI + Haiku 3.92 against 3.33 (+0.0 to +1.2). S
 | --- | --- | --- | --- | --- | --- |
 | Speechmatics + none | 148 / 220 | 0/99 | – | 0.0030 | 2.72 |
 | **Speechmatics + `gpt-oss-20b` (today)** | **470 / 771** | 6/57 | 0/57 (1 in 469 in his real use) | 0.0031 | 2.82 |
-| **Speechmatics + `qwen3.8-27b` (recommended)** | **429 / 656** | 4/57 | 0/57 (0/47 on his real dictations) | 0.0037 | 3.39 |
+| **Speechmatics + `qwen3.8-27b`** | **429 / 656** | 4/57 | 0/57 (0/47 on his real dictations) | 0.0037 | 3.39 |
 | Speechmatics + `gpt-oss-120b` | 574 / 1018 | 13/57 | 3/57 | 0.0032 | 2.91 |
 | Speechmatics + Haiku | 959 / 1478 | 73/99 | 7/99 | 0.0031 | 2.80 |
 | Speechmatics + Flash-Lite | 803 / 1581 | 41/79 | 8/79 | 0.0033 | 2.95 |
@@ -351,7 +351,20 @@ Luna 3.17 (+0.2 to +1.4). AssemblyAI + Haiku 3.92 against 3.33 (+0.0 to +1.2). S
 What the time table says:
 - On the 57 clips, only a Groq cleanup (20b or Qwen) keeps a pipeline under the 800 ms budget at
   p90. On his 47 real dictations, which are longer, Speechmatics + Qwen is estimated at 466 / 824 ms
-  and AssemblyAI + Qwen at 535 / 915 ms; 20b was not timed on those.
+  and AssemblyAI + Qwen at 535 / 915 ms.
+
+Same 42 real dictations, 20b against Qwen (estimated totals, speech and cleanup measured apart and
+added per dictation; 20b ran at 22:20, Qwen at about 14:10, one run each):
+
+| Pipeline | Cleanup p50 / p90 | Total p50 / p90 | Over 800 ms | Meets 800 ms at p90 |
+| --- | --- | --- | --- | --- |
+| Speechmatics + `gpt-oss-20b` (today) | 316 / 604 | **481 / 770** | 4/42 | yes |
+| Speechmatics + `qwen3.8-27b` | 344 / 675 | 480 / 860 | 6/42 | no |
+| AssemblyAI + `gpt-oss-20b` | 316 / 604 | 537 / 842 | 7/42 | no |
+| AssemblyAI + `qwen3.8-27b` | 344 / 675 | 558 / 939 | 10/42 | no |
+
+Per dictation, Qwen minus 20b: +31 ms on average (−17 to +80, 95% bootstrap), a tie; Qwen was
+faster on 15 of 42. The p90 difference is −136 to +229 ms. No fallbacks for either.
 - Haiku, Luna and Flash-Lite are over it for most dictations, whatever the speech provider.
 - Opus takes 2 to 6 s and is a reference only.
 
