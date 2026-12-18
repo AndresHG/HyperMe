@@ -740,6 +740,14 @@ pub mod mac {
         });
     }
 
+    /// Spec 1049, slice 1: the rig's click on Hyper (`POST /rig/bubble-click`, `rig.rs`), the
+    /// event Swift's callback queues for a click, handled by the same code. An end to end test
+    /// opens the panel this way, with no pointer event posted.
+    #[cfg(feature = "rig")]
+    pub fn rig_click(app: &AppHandle) {
+        handle(app, Event::Click);
+    }
+
     fn handle(app: &AppHandle, event: Event) {
         #[cfg(feature = "gate391")]
         crate::gate391::event(app, event);
