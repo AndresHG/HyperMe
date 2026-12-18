@@ -64,8 +64,8 @@ What exists (master at 74a2f64):
   **Not measured:** memory with the panel open (spec 391's AC-16 never took it), and drag frame
   rate with the panel open (the panel closes on a drag). Slice 0 measures both before any native
   code (section 9).
-- **Not built:** the row that grows on hover (#1048) is on branch `feat/1029-task-rows` (PR #1033,
-  open), in the web `TaskRow.svelte`.
+- **Built since in the web panel:** the row that grows on hover (#1048), in `TaskRow.svelte`
+  (PR #1033, merged 18 December 2026).
 
 ## 2. Goal
 

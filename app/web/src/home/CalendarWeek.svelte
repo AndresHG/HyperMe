@@ -116,7 +116,11 @@
   .allday.on { background: var(--color-accent-selected); }
   .allday .title { flex: 1; min-width: 0; font-size: var(--text-caption); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .allday .account { flex: none; font-size: var(--text-caption); color: var(--color-label-secondary); }
-  .cell :global(.task) { min-width: 0; min-height: 20px; padding: 0 var(--space-1); gap: var(--space-1); font-size: var(--text-callout); }
+  .cell :global(.task) { min-width: 0; min-height: 20px; padding: 0 var(--space-1); font-size: var(--text-callout); }
+  /* The row's gap and its text's height live on its line and text (#1029); keep the week's 4 and
+     its 20-point rows. */
+  .cell :global(.task .line) { gap: var(--space-1); }
+  .cell :global(.task .text) { height: auto; }
   .cell :global(.task .check) { width: 14px; height: 14px; }
   .more { align-self: flex-start; border: 0; background: none; padding: 0 var(--space-2); color: var(--color-accent-text); font-size: var(--text-caption); }
 </style>

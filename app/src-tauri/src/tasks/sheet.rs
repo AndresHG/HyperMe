@@ -61,11 +61,12 @@ pub fn sheet_tasks(
     now: UtcDateTime,
     zone: &dyn Zone,
     limit: usize,
+    labels: &RowLabels,
 ) -> SheetTasks {
     let view = brief::today(snapshot, at);
     SheetTasks {
         stale: stale_waits(&view, snapshot),
-        today: limit_today(today_page(&view, meetings, now, zone), limit),
+        today: limit_today(today_page(&view, meetings, now, zone, labels), limit),
     }
 }
 
@@ -80,8 +81,14 @@ pub(crate) async fn sheet_tasks_now(
     let now = UtcDateTime::now();
     let (snapshot, at) = load_snapshot(&store, &MacClock, &rules, now).await?;
     let meetings = sync::meetings_on(&*store, at.today, &MacClock)?;
+    // A read for the stale count alone (limit 0, the waiting mark) shows no rows: no labels.
+    let labels = if limit > 0 {
+        row_labels(app, &store)
+    } else {
+        RowLabels::default()
+    };
     Ok(sheet_tasks(
-        &snapshot, &at, &meetings, now, &MacClock, limit,
+        &snapshot, &at, &meetings, now, &MacClock, limit, &labels,
     ))
 }
 

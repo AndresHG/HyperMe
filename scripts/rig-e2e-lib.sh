@@ -18,6 +18,8 @@
 # the slice that will make it pass, and must report `not ok` once until that slice takes it off
 # (e2e_verdict, below).
 tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+# #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
+tests="$tests todays_rows_show_sender_subject_and_source"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
@@ -715,6 +717,62 @@ panel_tabs_show_the_seed() {
     fi
   fi
   rig_post /rig/bubble-click > /dev/null
+}
+
+# --- #1029: task rows (feedback theme C) --------------------------------------------------------
+#
+# seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
+# scenario's task store as a pull writes one (source = the pull's server). The rig has no GitHub or
+# Linear stand-in: the row's tag comes from the registry's presets, which this reaches unchanged.
+seed_mirror() {
+  local db="${data_dir:-$work/data}/hyperme.sqlite3"
+  sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, created_at, arrived_day, source_untrusted)
+    VALUES ('$3', '$1', '$2', $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
+}
+# row_of <title>: the Today row with that title in Home, as "sender|title|tag|Reply buttons".
+row_of() {
+  js home "const r = [...document.querySelectorAll('#today-root .tasks [data-piece=\"task-row\"]')]
+    .find(r => (r.querySelector('.title') || {}).textContent === $(jq -n --arg t "$1" '$t'));
+    if (!r) return null;
+    const t = (s) => (r.querySelector(s) || {}).textContent || '';
+    const answers = () => [...r.querySelectorAll('button')].filter(b => /^(Reply|Draft)$/.test(b.textContent));
+    const open = () => (r.querySelector('.actions') || {}).clientHeight > 0 ? answers().length : 0;
+    const atRest = open();
+    r.querySelector('.title').focus();
+    const focused = open();
+    document.activeElement.blur();
+    return [t('.sender'), t('.title'), t('.source'), answers().length, atRest, focused].join('|')"
+}
+rows_now() { js home "return document.querySelector('#today-root .tasks').innerText.replace(/\\s+/g, ' ').slice(0, 400)"; }
+rows_are_labelled() {
+  [ "$(row_of 'Lunch on Thursday?')" = '"Sam Rivera|Lunch on Thursday?|Mail|2|0|2"' ] &&
+    [ "$(row_of 'Fix the login page')" = '"|Fix the login page|GitHub|0|0|0"' ] &&
+    [ "$(row_of 'Plan the sprint')" = '"|Plan the sprint|Linear|0|0|0"' ] &&
+    [ "$(row_of 'Call the bank')" = '"|Call the bank|You|0|0|0"' ] &&
+    ! page_has home "Reply: Lunch"
+}
+# #1029 AC-1, AC-3, AC-4: the stand-in's thread T-1 reaches Home's Today as "Sam Rivera · Lunch on
+# Thursday?" with Reply, Draft and the Mail tag, and no "Reply:"; a GitHub and a Linear mirror carry
+# their connectors' names, and a task added in Home (`tasks_add`, Home's own command) reads "You".
+todays_rows_show_sender_subject_and_source() {
+  local why=""
+  has_reply_task thread-t1 rig || review gmail > /dev/null
+  if ! until_n 20 has_reply_task thread-t1 rig; then
+    why="no open Reply task for thread-t1 (tasks: $(tasks_seen))"
+  else
+    invoke add tasks_add '{"title":"Call the bank"}'
+    answer add > /dev/null
+    why="$(seed_mirror issues e2e-issue-1 "Fix the login page")$(seed_mirror linear e2e-linear-1 "Plan the sprint")"
+    [ -z "$why" ] || why="the task store refused a seeded mirror: $why"
+  fi
+  if [ -z "$why" ]; then
+    open_home home
+    if ! until_n 20 rows_are_labelled; then
+      why="Today's rows: $(rows_now); T-1: $(row_of 'Lunch on Thursday?'); GitHub: $(row_of 'Fix the login page'); Linear: $(row_of 'Plan the sprint'); yours: $(row_of 'Call the bank')"
+    fi
+    gone_home
+  fi
+  report todays_rows_show_sender_subject_and_source "$why"
 }
 
 # --- Spec 975, slice 4: Drafts, approvals and the sign-in ---------------------------------------
