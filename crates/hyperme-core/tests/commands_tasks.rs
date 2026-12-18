@@ -743,7 +743,8 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
 /// #1027 (owner's feedback 22): a task a command adds starts with a capital letter, in English
 /// and Spanish, and only that letter changes. A leading quote or emoji is kept, an accented
 /// letter is capitalised, and a title that already starts with a capital, a first word with a
-/// capital inside it, a link or a digit is left as it was.
+/// capital inside it, a link or a digit is left as it was; so is a bare domain, a path or a file
+/// name (#1057).
 #[tokio::test]
 async fn an_added_task_starts_with_a_capital_letter() {
     let cases = [
