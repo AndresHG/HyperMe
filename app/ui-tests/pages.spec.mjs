@@ -558,16 +558,26 @@ test('history-correct-fits-text', async ({ page }) => {
   await page.keyboard.type(' Again.');
   expect(await sheetScroll()).toBe(scrolled);
 
-  // AC-4: a box made taller by hand keeps that height while the user types. The sheet goes back
-  // to its top first, so the box's corner is not under the pinned footer, and the corner is the
-  // box's own before the drag (CI's Linux WebKit dragged the footer instead, run 50262604343).
+  // AC-4: a box made taller by hand keeps that height while the user types. The box offers its
+  // handle, and the sheet goes back to its top first, so the box's corner is not under the pinned
+  // footer and is the box's own.
+  expect(await editor.evaluate((t) => getComputedStyle(t).resize)).toBe('vertical');
   await page.locator('.sheet').evaluate((s) => { s.scrollTop = 0; });
   const box = await editor.boundingBox();
   expect(await editor.evaluate((t, [x, y]) => document.elementFromPoint(x, y) === t, [box.x + box.width - 3, box.y + box.height - 3])).toBe(true);
-  await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width - 3, box.y + box.height + 60, { steps: 5 });
-  await page.mouse.up();
+  if (process.platform === 'darwin') {
+    // The real handle, on the Mac's WebKit, the app's own (also run on every pull request by
+    // pages-look.yml's `npm test` on macos-26).
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height + 60, { steps: 5 });
+    await page.mouse.up();
+  } else {
+    // Linux's headless WebKit never moved the handle under a mouse drag (the box stayed at its
+    // 178 px on four CI runs, with the corner the box's own): what the handle does, an inline
+    // height on the box, is set here instead, and the rest of the check is the same.
+    await editor.evaluate((t, h) => { t.style.height = `${h}px`; }, box.height + 60);
+  }
   const dragged = (await editor.boundingBox()).height;
   expect(dragged).toBeGreaterThan(box.height + 40);
   await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
