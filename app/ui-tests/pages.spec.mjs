@@ -338,6 +338,68 @@ test('history-correct', async ({ page }) => {
   await expect(sheet.locator('textarea')).toBeFocused();
 });
 
+// #1050 (owner, 17 December 2026): the correction box fits its text, from a minimum of 4 lines
+// up to a maximum of 10, then scrolls; the user can still make it taller or shorter by hand.
+test('history-correct-fits-text', async ({ page }) => {
+  const short = 'Send the weekly update to the team before lunch.';
+  const sentence = 'Mention that the release moved to Thursday, that the design review is done, and ask who can take the support rotation next week. ';
+  await page.addInitScript(([short, longText]) => {
+    const actions = [{ id: 'details', label: 'Details', key: 'Space' }, { id: 'correct', label: 'Correct for ground truth', key: '⌘E' }];
+    const item = (id, minutes, text) => ({ id, started_ms: Date.now() - minutes * 60000, app: 'Mail', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 12000, heard: text, actions });
+    window.__mockOverrides = { home_page: () => [item(2, 5, longText), item(1, 12, short)] };
+  }, [short, sentence.repeat(12).trim()]);
+  await open(page, 'home.html#history');
+  const sheet = page.locator('#details');
+  const editor = sheet.locator('textarea');
+  const correct = async (id) => {
+    const row = page.locator(`.row[data-id="${id}"]`);
+    await row.hover();
+    await row.locator('button[aria-label="Correct for ground truth"]').click();
+    await expect(editor).toBeFocused();
+  };
+  // The text opens selected (spec 267, R-4): typing goes after it once the caret is at its end.
+  // Heights in lines of the box's own type, its padding and border left out.
+  const lines = () => editor.evaluate((t) => {
+    const s = getComputedStyle(t);
+    const inner = t.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+    return { lines: Math.round((inner / parseFloat(s.lineHeight)) * 10) / 10, scrolls: t.scrollHeight > t.clientHeight + 1 };
+  });
+
+  // AC-1: a one-line dictation opens at the minimum, 4 lines, with nothing to scroll.
+  await correct(1);
+  expect(await lines()).toEqual({ lines: 4, scrolls: false });
+  // AC-3: the box grows with what is typed, line by line, and shrinks back, never under 4.
+  await editor.fill(`${short}\n2\n3\n4\n5\n6`);
+  expect(await lines()).toEqual({ lines: 6, scrolls: false });
+  await editor.fill(short);
+  expect(await lines()).toEqual({ lines: 4, scrolls: false });
+  // Esc ends the edit, a second Esc closes the details.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+
+  // AC-2: a dictation longer than 10 lines opens at the maximum, 10 lines, and scrolls.
+  await correct(2);
+  expect(await lines()).toEqual({ lines: 10, scrolls: true });
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  await expect(page).toHaveScreenshot('history-correct-long.png');
+  await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
+  await page.keyboard.type(' More.');
+  expect(await lines()).toEqual({ lines: 10, scrolls: true });
+
+  // AC-4: a box made taller by hand keeps that height while the user types.
+  const box = await editor.boundingBox();
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height + 60, { steps: 5 });
+  await page.mouse.up();
+  const dragged = (await editor.boundingBox()).height;
+  expect(dragged).toBeGreaterThan(box.height + 40);
+  await editor.evaluate((t) => t.setSelectionRange(t.value.length, t.value.length));
+  await page.keyboard.type(' And one more line.');
+  expect((await editor.boundingBox()).height).toBe(dragged);
+});
+
 // #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
 // type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
 test('history-correct-audio', async ({ page }) => {

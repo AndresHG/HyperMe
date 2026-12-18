@@ -36,6 +36,10 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - No telemetry: traces stay on the Mac, with a Diagnostics view and a report bundle the user
   previews (owner, PRD Q-18, [spec 200](../../specs/200-diagnostics/spec.md)).
 - Insights are computed on the Mac.
+- History's correction box fits its text, 4 to 10 lines, then scrolls, and keeps a height set by
+  hand (owner, 17 December 2026, [#1050](https://github.com/AndresHG/hyperme/issues/1050)). The
+  sizing is `fitText` in `app/web/src/lib/ui`, since macOS 13's web view has no `field-sizing`;
+  Chat's field grows with code of its own and can move to it.
 
 ## Rules
 

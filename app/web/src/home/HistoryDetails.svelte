@@ -16,7 +16,7 @@
   import { player, seek, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { commands } from '../lib/ipc';
-  import { onTopSheet } from '../lib/ui';
+  import { fitText, onTopSheet } from '../lib/ui';
 
   let {
     item,
@@ -176,7 +176,7 @@
       <textarea
         bind:this={editor}
         bind:value={editing.text}
-        rows="4"
+        use:fitText={{ min: 4, max: 10, text: editing.text }}
         aria-label="The text as it should have been"
         onkeydown={(e) => {
           if (e.isComposing) return;
