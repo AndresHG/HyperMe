@@ -432,6 +432,12 @@ unless replaced here (section 12).
   `.sheet-frame` and `Card::sheet_frame()` (spec 577 draws the Draft at the panel's frame); and the
   Rust entry points the rig drives (`sheet_review`, `sheet_ask`, `sheet_pop_out`), which become
   plain Rust functions behind the rig feature where no page calls them.
+- R-17a. Until the slice that removes the web sheet (slice 7), the native panel shall be used only
+  when the app starts with `HYPERME_NATIVE_PANEL=1` (macOS, native bubble active), which the rig,
+  the end to end job and the live job set; without it a click on Hyper and ⌥Space open the web
+  sheet and a drag closes it, exactly as before slice 2. Slice 7 removes the variable with the web
+  sheet: the native panel is then the only one (coordinator, 18 December 2026, as the 0.2 and 0.3
+  preview switches were; the owner may veto).
 
 ### Budgets
 
@@ -780,8 +786,9 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   M] [record: docs/results/<date>-quick-panel-native-drag-120hz.md]
 - AC-15 (R-16): the Linux job builds the panel model, intents and geometry and runs their tests,
   with no Swift. [job: test (ubuntu)]
-- AC-16 (R-17, R-22): after the last slice, no `QuickSheet.svelte`, `sheet-key` or `ask-*` event
-  remains in the web page, while `.sheet-frame` and the Draft panel's tests still pass; key-down to
+- AC-16 (R-17, R-17a, R-22): after the last slice, no `QuickSheet.svelte`, `sheet-key` or `ask-*`
+  event remains in the web page and no `HYPERME_NATIVE_PANEL` remains in the code, the rig or the
+  workflows (a click on Hyper opens the native panel with no variable set), while `.sheet-frame` and the Draft panel's tests still pass; key-down to
   recording in the nightly budget report is no worse than before. [job: web sheet removed]
   [check: live::budgets]
 - AC-17 (taste, P3): the owner judges the motion (open, hop, grown row) in one batch, from the
@@ -817,11 +824,12 @@ checks are green.
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
 | 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
-| 7 | **The switch**: the web sheet removed (R-17), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
+| 7 | **The switch**: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
-Until slice 7, the native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1`,
-which the rig, the end to end job and the live job set; otherwise a click and ⌥Space open the web
-sheet as before, so no slice ships an unfinished panel to the owner. Slice 7 makes it the default.
+Until slice 7, the native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1`
+(R-17a), which the rig, the end to end job and the live job set; otherwise a click and ⌥Space open
+the web sheet as before, so no slice ships an unfinished panel to the owner. Slice 7 removes the
+variable and the web sheet (AC-16).
 The exact interface slice 2 builds is `interface.md` beside this file.
 
 Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own tab's files, and
