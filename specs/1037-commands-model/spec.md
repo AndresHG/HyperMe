@@ -1,200 +1,331 @@
-# Commands on their own model: one call for stages 2 and 3, and an automatic default
+# Commands on their own model: a measured split per model, and an automatic default
 
-**Status:** draft, 18 December 2026. Waits for the owner's choice of the split (Q-1) from the
-measurement, then the architect and critic passes.
+**Status:** draft, 18 December 2026. The architect and critic passes were run on the first draft
+(both: changes first). Their findings are answered here and listed in Decisions. The spec waits
+for the evening measurement and the owner's answers to Q-1 to Q-4.
 **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037) (the owner's answers of
 17 December 2026; feedback item 48, theme B).
 **Size:** L. It changes which provider receives a command's words, an interface of
-`hyperme-core` (`Stages`) and the Settings page.
-**Traces to:** spec [27](../27-voice-commands/spec.md) (C-3, C-8, R-8a, R-9, R-21, R-23); spec
-[560](../560-provider-layer/spec.md) (R-20 to R-24, R-51, R-52); spec
-[567](../567-choices/spec.md) (choices); the measurement in
-[`docs/research/2026-12-18-command-stage-split.md`](../../docs/research/2026-12-18-command-stage-split.md).
+`hyperme-core` (`Stages`), the catalogue and the Settings page.
+**Traces to:**
+- spec [27](../27-voice-commands/spec.md): C-8, R-8a, R-9, R-20, R-21, R-23;
+- spec [381](../381-mail-triage/spec.md): R-23b;
+- spec [560](../560-provider-layer/spec.md): R-20 to R-24, R-51, R-52, R-54;
+- the measurement in
+  [`docs/research/2026-12-18-command-stage-split.md`](../../docs/research/2026-12-18-command-stage-split.md).
 
 ## Problem
 
-A voice command that no keyword row decides goes through two models. Stage 2, the classifier,
-runs on the cleanup model (spec 27, C-8) and names a row. Stage 3, on the Commands model, fills
-that row's tool. So the words of such a command go to two providers. A failing or rate-limited
-cleanup provider stops every such command, even when the Commands model is fine (#1036, #1037).
-The Commands model is set on the AI models page beside speech and cleanup, though few people
+When no keyword row decides a voice command, it goes through two models:
+
+- **Stage 2, the classifier,** runs on the cleanup model (spec 27, C-8) and names a row.
+- **Stage 3** runs on the Commands model and fills that row's tool.
+
+So the words of such a command go to two providers. When the cleanup provider fails or is rate
+limited, every such command stops, even when the Commands model is fine (#1036, #1037). The
+Commands model is set on the AI models page, beside speech and cleanup, though few people
 change it.
 
 The owner, 17 December 2026: commands should run on a model of their own, set in an advanced
 section because people rarely change it, with a good default "that an algorithm works out". He
-asked to measure three splits before choosing: (a) stages 2 and 3 joined in one call, (b) two
-calls on the Commands model, (c) stage 2 on OpenAI Decisions and stage 3 on the Commands model.
+asked to measure three splits before choosing:
+
+- **a:** stages 2 and 3 joined in one call;
+- **b:** two calls, both on the Commands model;
+- **c:** stage 2 on OpenAI Decisions, stage 3 on the Commands model.
 
 ## Goal
 
-A command's words go to one model, the Commands model. Every command that stage 1 leaves
-undecided is understood as accurately as today or better, within the same deadline. The
-Commands model is chosen automatically from the providers the person has keys for, by a rule
-that reads measured numbers. It can be changed under Advanced.
+- When the Commands model has been measured with a split, a command's words go to that model
+  alone. Every command that stage 1 leaves undecided is understood at least as accurately as
+  with today's split, measured on the same cases in the same sitting, and within the deadline.
+- When the Commands model has not been measured, commands work as they do today.
+- The Commands model is chosen automatically from the providers the person has keys for, by a
+  rule that reads measured numbers. It can be changed under Advanced.
 
 ## Words used here
 
 - **Joined call:** one stage 3 request that is offered the tools of every row the classifier
-  would have chosen among, plus `just_dictation`. It replaces stage 2 and stage 3 when stage 1
-  decides nothing.
+  would have chosen among, plus `just_dictation`. It replaces the classifier and stage 3 when
+  stage 1 decides nothing.
+- **Today's split:** the classifier on the cleanup model, then stage 3 on the Commands model
+  (spec 27, C-8).
+- **Command scores:** a model's measured numbers for commands, kept in the catalogue (R-13).
+  They are tied to one reasoning level and one split.
 - **Automatic:** the Commands model setting when the person has not picked one. The rule of
   R-12 chooses the model.
-- **Command scores:** a model's measured numbers in the catalogue for the bench's stage 2 cases:
-  share right, p50 and p90 of stages 2 and 3, and the day they were measured.
+- **Speech allowance:** the time the deadline keeps for speech to text when scores are read:
+  **250 ms**. That is Speechmatics' release-to-text p90 of 226 ms on 137 clips
+  (`docs/results/2026-12-17-speech-and-cleanup-providers.md`, "Estimated time"), rounded up. The
+  bench's reports use 200 ms, close to that p50.
 
 ## What exists today
 
-- `Stages::understand` (`crates/hyperme-core/src/commands/stages.rs`) runs stage 1
-  (`KeywordTable::stage1`), then `classify` on `classifier` (built from the cleanup role,
-  `hyperme_providers::any::CommandModels`), then `call` on `fields`, with the cleanup fallback
-  for stage 3 only (R-21).
-- `KeywordTable::offered(registry)` lists the rows the classifier chooses among. The registry is
-  built per command, so a ticket row is offered only when a ticket word was said
-  (`ticket::plan_said`), and only connected connectors' tools appear.
-- `[models.commands]` overrides the default model for commands (spec 560, R-21). Settings shows it
-  as "Voice commands" on the AI models page (`ModelPage.svelte`, role `commands`).
-- Settings → Advanced (`Advanced.svelte`) is shown with "Show advanced" in General.
-- The catalogue (`default-providers.toml`) gives each model its prices and the day they were
-  checked.
-- `flowbench --split` (`spikes/flowbench/src/split.rs`) measures the splits through the app's own
-  `Stages`.
+- `Stages::understand` (`crates/hyperme-core/src/commands/stages.rs:234-280`) works like this:
+  - It runs stage 1 (`KeywordTable::stage1`).
+  - On a miss, it runs `classify` on `classifier`, the cleanup model
+    (`hyperme_providers::any::CommandModels`).
+  - Then `noted(&tools, sure)` runs, which can start the early ticket search (#476,
+    `voice_commands.rs:1895`).
+  - Then it skips a lone `draft_reply` (spec 381, R-23b; `without_fields`).
+  - Then it runs `call` on `fields`. `call` already has the fallback (R-21), the one retry, the
+    schema check and the date check (`stages.rs:284-343`).
+- The classifier is sent the words only (`data(command, None)`, `stages.rs:374`). Stage 3 is
+  sent the words and the selection (`stages.rs:295`).
+- `KeywordTable::offered(registry)` lists the rows the classifier chooses among:
+  - The registry is built per command, without `commands.off` (`voice_commands.rs:1355`).
+  - When no tracker is ready, a ticket row needs a ticket word to have been said. When a
+    tracker is ready, `create_ticket` is always offered (`ticket.rs:584-595`).
+  - `opens` only affects stage 1.
+- `[models.commands]` overrides the default model for commands (spec 560, R-21).
+  `Config::task` resolves it from config alone (`models.rs:23-58`). Key presence comes from the
+  keychain. `any::command_models` builds the models once per provider change (`any.rs:227`).
+- Settings shows the Commands model as "Voice commands" on the AI models page (role `commands`).
+  Settings → Advanced (`Advanced.svelte`) shows with "Show advanced" in General.
+- `StageModel::warm` exists (`commands.rs:110-114`) but nothing calls it. The classifier rides on
+  cleanup's connection, which is warm from key-down.
+- `flowbench --split` (`spikes/flowbench/src/split.rs`) measures the splits through `Stages`.
+  It builds the joined call with a stand-in classifier and one extra row.
 
 ## Requirements
 
-### The split (as recommended; the owner chooses in Q-1)
+### Which split runs
 
-- R-1. When stage 1 decides no single row, HyperMe shall send one request to the Commands model
-  that offers the tools of every row `KeywordTable::offered` gives for this command, then
-  `just_dictation`, with stage 3's prompt (spec 27, R-9). It shall send no classifier request.
+- R-1. When stage 1 decides no single row, and the Commands model's scores in use name the
+  joined split, HyperMe shall send one request to the Commands model. That request shall offer
+  the deduplicated tools of every row `KeywordTable::offered` gives for this command, then
+  `just_dictation`, with stage 3's prompt (spec 27, R-9). HyperMe shall send no classifier
+  request.
+- R-1a. When the Commands model has no scores, HyperMe shall run today's split (spec 27, C-8):
+  the classifier on the cleanup model, then stage 3. *This keeps the default Groq-only setup as
+  it is today until that model is measured (Q-2).*
 - R-2. When stage 1 decides one row, HyperMe shall send the same stage 3 request as today.
-- R-3. HyperMe shall send the words of a command to the Commands model's provider only, and to
-  the cleanup fallback when R-5 applies. The cleanup model shall receive no command words.
-  *Amends spec 27, C-8 and spec 560, R-24.*
-- R-4. The answer of a joined call shall be read as stage 3's answer is today: checked against the
-  tool's schema, asked again once when invalid (R-10, R-23), with its dates checked (R-11).
-  `just_dictation` shows the "didn't understand" card (spec 27, R-23 as amended
-  5 December 2026). The card counts the router as sure, as a classifier's row does today.
-- R-5. When the Commands model fails, the joined call shall go to the cleanup fallback, as
-  stage 3 does today (spec 27, R-21; spec 560, R-23 and R-24a). This includes a rate limit
-  (#1036). So a command no longer fails because the cleanup provider is limited.
-- R-6. When the only tool offered besides `just_dictation` is `draft_reply`, HyperMe shall skip
-  the model as today (spec 381, R-23b).
-- R-7. The joined call shall run inside the command deadline (spec 27, R-20) and record one
-  `fields` span with the number of tools offered. It shall record no `classifier` span. Traces
-  hold numbers and names only (spec 27, R-29).
+- R-3. When R-1 applies, HyperMe shall send the command's words, and the selection when there is
+  one, to the Commands model's provider only. If R-5 applies, it shall also send them to the
+  cleanup fallback. The cleanup model shall receive no classifier request. *Amends spec 27 C-8
+  and spec 560 R-24 for measured models only.*
+- R-4. The answer of a joined call shall be read as stage 3's answer is today:
+  - checked against the tool's schema, and asked again once when invalid (R-10, R-23);
+  - with its dates checked (R-11).
+
+  A `just_dictation` answer shows the "didn't understand" card (`Understood::Paste`; spec 27,
+  R-23 as amended on 5 December 2026). The router counts as sure, as it does today after a
+  classifier's row.
+- R-5. When the Commands model fails, including on a rate limit (#1036), the joined call shall go
+  to the cleanup fallback, as stage 3 does today (spec 27, R-21; spec 560, R-23 and R-24a).
+- R-6. In a mail thread, when the joined call's only tools besides `just_dictation` would be
+  `draft_reply`, HyperMe shall skip the model as today (spec 381, R-23b). When other rows are
+  offered too, the joined call is sent, and `draft_reply` is one of its tools. *This amends
+  spec 381 R-23b for stage 1 misses. Q-4 asks the owner.*
+- R-7. The early ticket search (#476) shall start before the joined call is sent, when
+  `create_ticket` is among its tools and a ticket word was said (`noted` over the union).
+- R-8. The joined call shall record one `fields` span with `tools_offered` and no `classifier`
+  span. Its "too long" label shall read "fields (stage 1 miss, joined)". Traces hold numbers and
+  names only (spec 27, R-29).
+- R-9. When the Commands model's host differs from cleanup's, HyperMe shall open its connection
+  at key-down, as it does for cleanup (`StageModel::warm`).
 
 ### The Commands model setting
 
 - R-10. Settings shall show the Commands model under Advanced, as "Voice commands model", and no
   longer on the AI models page. Its menu shall offer "Automatic" first, then every tool-calling
-  model of each provider that has a key, as the AI models menus list them (spec 560, R-50).
+  model of each provider that has a key, listed as the AI models menus list them (spec 560,
+  R-50).
 - R-11. When `config.toml` has no `[models.commands]`, the setting shall be Automatic. Picking a
-  model shall write `[models.commands]`. Picking Automatic shall remove the section (spec 560,
+  model shall write `[models.commands]`. Picking Automatic shall remove that section (spec 560,
   R-51).
-- R-12. While the setting is Automatic, HyperMe shall use the model that this rule chooses:
-  1. Candidates: catalogue models that have command scores, can call tools, and belong to a
-     provider that has a key and is not marked as failing.
-  2. Drop a candidate whose p90 of stages 2 and 3, plus the speech time the deadline assumes,
-     passes the command deadline.
-  3. Keep the candidates with the highest share right. Two shares within one case of the
-     measured set count as equal.
-  4. Among those, choose the lowest p50, then the lowest price per command.
-  5. With no candidate, use `[models.default]`, as today.
-- R-13. The command scores shall live in the catalogue, beside the model's prices, with the day
-  they were measured and the results file they come from. Code shall name no model (CLAUDE.md:
-  model names live in config).
-- R-14. Settings shall show which model Automatic chose and why, in one line: "Automatic: Claude
-  Haiku 5.5, most accurate of your providers on HyperMe's command test (18 December 2026)".
+- R-12. While the setting is Automatic, HyperMe shall use the model this rule chooses:
+  1. Candidates are catalogue models that have scores and belong to a provider with a key.
+  2. Drop a candidate whose p90 of stages 2 and 3, plus the speech allowance, passes the command
+     deadline (spec 27, R-20).
+  3. Keep the candidates with the highest count right. Two counts within one answer of each
+     other, on the same number of answers, are equal.
+  4. Among those, choose the lowest cost per command. Then choose the lowest p50.
+  5. With no candidate, use `[models.default]` with today's split (R-1a), as today.
+
+  The chosen model runs at the reasoning level its scores were measured at.
+- R-12a. One pure function in `hyperme-core` shall implement R-12:
+  `automatic_commands(config, has_key)`. `any::command_models`, the Settings view and Settings'
+  Test shall all call it, so they agree.
+- R-13. A model's command scores shall be a nested table under its catalogue entry
+  (`default-providers.toml`, `ModelEntry`), read with `serde(default)` so that entries without
+  scores stay valid. A score holds:
+  - the split and the reasoning level measured;
+  - the number of answers and the count right;
+  - p50 and p90 of stages 2 and 3;
+  - the cost per command in USD;
+  - the date it was measured and the results file it comes from.
+
+  Code shall name no model (CLAUDE.md: model names live in config).
+- R-14. Settings shall show which model Automatic chose and why, in one line. For example:
+  "Automatic: Claude Haiku 5.5, the most accurate of your providers on HyperMe's command test
+  (December 2026)". With no candidate, it reads "Automatic: <default model>, not yet measured
+  for commands".
 - R-15. HyperMe shall work out Automatic again when a key is added or removed, or when the
-  catalogue changes. It shall never replace a model the person picked.
-- R-16. Settings' Test on the row shall test the model Automatic chose, or the picked one (spec
-  560, R-54).
+  catalogue changes. That rebuilds `command_models`. HyperMe shall never replace a model the
+  person picked.
+- R-16. Settings' Test on this row shall test the model Automatic chose, or the model the person
+  picked (spec 560, R-54).
 
 ### Privacy
 
-- R-20. No new data leaves the Mac. With R-3, a command's words reach one provider instead of two
-  (plus the fallback when the Commands model fails, as today).
+- R-20. This change sends nothing to a provider the person has not given a key to.
+  - With a measured Commands model, a command's words reach one provider instead of two, plus
+    the fallback when the Commands model fails, as today.
+  - When Automatic picks a model on a provider that before received only other kinds of
+    requests (for example Anthropic, used for chat), that provider now also receives commands.
+    Q-3 asks the owner.
+  - A stage 1 miss sends the selection to the Commands model before HyperMe knows the words
+    are a command. Today the classifier sees the words only. This stays inside the privacy
+    boundary (`handler.rs:33-35`); Q-4 asks the owner.
 
 ## Acceptance criteria
 
-- AC-1. A command that stage 1 leaves undecided sends exactly one request, to the Commands model.
-  That request offers every row's tools and `just_dictation`, and the classifier model receives
-  nothing. (R-1, R-3) [check: stages::a_stage_1_miss_asks_the_commands_model_once_with_every_row]
-- AC-2. A stage 1 hit sends the same request as before this change, byte for byte. (R-2)
-  [check: stages::a_stage_1_hit_sends_the_request_it_sent_before]
-- AC-3. A ticket tool is offered in the joined call only when a ticket word was said, and a
-  disconnected connector's tools never are. (R-1) [check:
+- AC-1. With a scored Commands model, a stage 1 miss sends exactly one request, to the Commands
+  host. That request offers every offered row's tools once, and `just_dictation`. The cleanup host
+  receives nothing. (R-1, R-3) [check:
+  stages::a_stage_1_miss_on_a_measured_model_asks_it_once_with_every_row]
+- AC-2. With an unscored Commands model, a stage 1 miss asks the classifier on cleanup and then
+  stage 3, exactly as before this change. (R-1a) [check:
+  stages::an_unmeasured_commands_model_keeps_the_classifier]
+- AC-3. A stage 1 hit sends the same request as before this change, byte for byte. (R-2) [check:
+  stages::a_stage_1_hit_sends_the_request_it_sent_before]
+- AC-4. The joined call never offers a turned-off command. With no tracker ready, it offers
+  `create_ticket` only when a ticket word was said. (R-1) [check:
   stages::the_joined_call_offers_only_the_rows_the_classifier_would]
-- AC-4. A joined answer of `just_dictation` shows the "didn't understand" card. An invalid answer
-  is asked again once, then refused. (R-4) [check: stages::a_joined_dictation_answer_pastes,
+- AC-5. A joined answer of `just_dictation` shows the "didn't understand" card. An invalid
+  answer is asked again once, then refused. (R-4) [check:
+  stages::a_joined_dictation_answer_shows_the_card,
   stages::an_invalid_joined_answer_is_asked_again_once]
-- AC-5. With the Commands model answering 429 and a fallback set, a command that stage 1 leaves
-  undecided is answered by the fallback, and the cleanup model gets no request. (R-3, R-5)
-  [check: stages::a_limited_commands_model_falls_back_for_the_joined_call]
-- AC-6. The router, from key release, sends nothing to the cleanup host for a command (a recording
-  stand-in counts its requests). (R-3) [check: e2e::a_spoken_command_sends_no_words_to_cleanup]
-- AC-7. Automatic picks by R-12 from catalogue numbers: the most accurate reachable model; the
-  faster one on a tie; `[models.default]` when none has scores; never a model whose provider has
-  no key. (R-12, R-13) [check: config::automatic_commands_model_*]
-- AC-8. Settings → Advanced shows "Voice commands model" with "Automatic: <model>, …". Picking a
-  model writes `[models.commands]`; picking Automatic removes it; the AI models page no longer
-  shows the row. (R-10, R-11, R-14) [check: e2e::the_commands_model_is_set_under_advanced]
-- AC-9. Adding a key that brings a more accurate measured model changes Automatic's pick, and
-  leaves a picked model alone. (R-15) [check: config::automatic_follows_keys_and_never_overrides_a_pick]
-- AC-10. On `flowbench --split`, the shipped split keeps its numbers on the 74 stage 2 cases
-  over 3 runs: right no lower than the research note's, p90 of stages 2 and 3 under the
-  deadline less 1 s of speech. (R-1, R-7) [record: docs/results/2026-12-18-command-stage-split.md]
+- AC-6. With the Commands model answering 429 and a fallback set, a stage 1 miss is answered by
+  the fallback, and no classifier request is sent. (R-5) [check:
+  stages::a_limited_commands_model_falls_back_for_the_joined_call]
+- AC-7. In a mail thread with only `draft_reply` offered, no model is asked. With other rows
+  offered too, the joined call includes `draft_reply`. (R-6) [check:
+  stages::a_lone_draft_reply_still_skips_the_model,
+  stages::a_joined_call_in_a_thread_offers_draft_reply]
+- AC-8. A ticket word on a stage 1 miss starts the early search before the joined call returns.
+  (R-7) [check: voice_commands::the_joined_call_still_warms_the_ticket_search]
+- AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
+  (R-8) [check: stages::a_joined_call_records_one_fields_span]
+- AC-10. A spoken command, on a stand-in Commands host that is not cleanup's, sends its words and
+  selection to the Commands host once, and nothing to the cleanup host. (R-3, R-20) [check:
+  e2e::a_spoken_command_reaches_only_the_commands_host]
+- AC-11. Automatic picks by R-12, from catalogue numbers:
+  - the most accurate reachable model;
+  - on a tie, the cheaper one;
+  - never one whose p90 plus the speech allowance passes the deadline;
+  - never one whose provider has no key;
+  - `[models.default]` with today's split when none has scores.
+
+  (R-12, R-12a, R-13) [check: config::automatic_picks_the_most_accurate_reachable,
+  config::automatic_breaks_a_tie_on_cost, config::automatic_drops_a_model_over_the_deadline,
+  config::automatic_skips_providers_without_a_key, config::automatic_falls_back_unmeasured]
+- AC-12. Adding a key that brings a more accurate scored model changes Automatic's pick. It
+  leaves a picked model alone. (R-15) [check:
+  config::automatic_follows_keys_and_never_overrides_a_pick]
+- AC-13. Settings → Advanced shows "Voice commands model" with "Automatic: <model>, …". Picking
+  a model writes `[models.commands]`; picking Automatic removes it. The AI models page no longer
+  shows the row. Test tests the model shown. (R-10, R-11, R-14, R-16) [check:
+  e2e::the_commands_model_is_set_under_advanced]
+- AC-14. Before release, `flowbench --split` is run on the real `Stages` path, with each scored
+  model's settings. Each score in the catalogue matches that run: count right within one answer,
+  and p90 within 15 %. This is a recorded run with paid calls, never a CI step. (R-1, R-13)
+  [record: docs/results/2026-12-18-command-stage-split.md]
 
 ## Prior art and reuse
 
-- **This repository.** `Stages` keeps its shape. The joined call reuses `call` (stage 3) over the
-  union of `KeywordTable::offered`, which already applies the per-command filters (tickets said,
-  connectors ready, `commands.off`). No new parser and no new prompt: stage 3's prompt already
-  says "when the words are not a command, call just_dictation". The default rule reads the
-  catalogue the way prices are read (`providers.rs`, `price_*_per_million_usd`,
-  `prices_checked`), and the resolver of spec 560 (`Task::Commands`) gains Automatic as one
-  branch. Settings reuses `ModelPage.svelte`'s menu inside `Advanced.svelte`. The measurement is
-  `flowbench --split`, built on `--commands` and `--stage2`.
-- **Libraries.** None needed. Routing over a tool list with one tool call is the provider APIs'
-  own function calling, which every catalogue provider for commands supports (spec 560).
-- **Spec 567 (choices).** Option c would need Decisions, which only OpenAI offers. The
-  measurement shows the joined call matches it without a second provider (research note).
+- **This repository.**
+  - `Stages` keeps its shape. The joined call is `call` over the deduplicated union of
+    `KeywordTable::offered`, which already applies `commands.off` and the ticket filter.
+  - No new parser and no new prompt. Stage 3's prompt already tells the model to call
+    `just_dictation` when the words are not a command.
+  - Today's split stays as the path for unscored models, so its code is not deleted.
+  - Scores are read the way prices are read (`providers.rs`, `price_*_per_million_usd`).
+  - Settings reuses the menu of `ModelPage.svelte` inside `Advanced.svelte`.
+  - `StageModel::warm` exists for R-9.
+  - The measurement is `flowbench --split`.
+- **Libraries.** None needed. Routing over a tool list in one call is the providers' own
+  function calling.
+- **Option c (Decisions).** It would need an OpenAI key from every user. It was no more accurate
+  than the joined call with Haiku, and was less accurate with Luna (research note).
 
 ## Non-goals
 
-- Groq's gpt-oss-20b as the Commands model under the new split. It is not measured: that batch
-  needs more than one free Groq day, and the owner did not approve it (18 December 2026). Until
-  it is measured it has no command scores, so Automatic never picks it.
-- Option c (Decisions for stage 2) is not built.
+- Measuring Groq gpt-oss-20b in joined mode. That needs a Groq budget the owner has not approved
+  (Q-2). Until then it has no scores, so it keeps today's split (R-1a).
+- Option c, unless the owner chooses it in Q-1.
 - Local models for commands.
 - A redesign of the AI models page (spec 560, R-52).
+- Scores per connector setup. The bench offers the owner's setup: GitHub and a Google calendar,
+  9 tools at p50.
 
 ## Pre-mortem
 
-- *The joined call is slower on some model in daily use.* Its prompt is about twice as long.
-  The rule reads p90, not only the median, and AC-10 holds the shipped numbers. Luna's joined
-  tail in the morning sitting is in the research note.
-- *Automatic picks a model the person did not expect, on a provider they pay.* R-12 only
-  considers providers they gave a key. R-14 says which model and why.
-- *Catalogue numbers go stale when a provider changes a model.* R-13 keeps the date and the
-  source with them. A model without scores is never picked.
-- *A row's own description, which the classifier read, was what routed a hard case.* The joined
-  call sees tool descriptions only. The measurement shows no loss (research note). AC-10 keeps
-  the bench as the guard.
-- *People who never set `[models.commands]` get a different model after the update.* Q-3.
+- **The joined call is slower in daily use.** Its input is about twice as long, and it grows
+  with connectors. Answers: R-12 reads p90 with the speech allowance; AC-14 re-measures before
+  release; R-9 warms the host. The largest tool union in daily use is recorded on the `fields`
+  span (R-8), so it can be checked.
+- **Automatic picks a model on a provider the person did not expect, at a higher price.** R-12
+  only considers providers they gave a key to, R-14 says which model and why, and Q-3 asks the
+  owner first.
+- **Scores go stale when a provider changes a model.** Each score carries its date and source,
+  and AC-14 re-measures before each release that touches commands. A score with no expiry is a
+  known gap: #<to open>.
+- **The fallback receives a joined prompt it was never measured on.** On a 429, R-5 sends the
+  joined call to the cleanup model. That is gpt-oss-20b by default, which is unmeasured joined.
+  Answer: AC-14 includes a run with the fallback forced, for the default fallback.
+- **The default Groq setup gets an unmeasured joined call.** Answered by R-1a: unscored models
+  keep today's split.
+- **A user with many connectors offers a long tool list.** This is a non-goal for scores. R-8
+  records the size of the list.
 
 ## Open questions
 
-- Q-1 (owner). Which split: a, b or c? Recommended: a (research note).
-- Q-2 (owner, default and veto). With no scored model reachable, Automatic uses
-  `[models.default]`, as today. Recommended: yes.
-- Q-3 (owner, default and veto). A copy without `[models.commands]` used the default model for
-  commands. With this change it becomes Automatic and may switch to a scored model of a provider
-  that has a key (for example Haiku when there is an Anthropic key). Recommended: yes, and the
-  release notes say so.
+- **Q-1 (owner, blocking): which split for measured models, a, b or c?** Recommended: a. Its
+  accuracy matches c and beats b. It needs no second provider. It costs about 1.6 times as much
+  (under USD 0.40 per 1,000 commands). Luna's joined tail is in question until the evening
+  sitting. The research note shows every option's cost and tail side by side.
+- **Q-2 (owner, blocking): with no measured model reachable, which includes the default
+  Groq-only setup, do commands keep today's split, or do we first measure Groq gpt-oss-20b
+  joined?** Recommended: keep today's split now (R-1a), and measure later with a Groq budget
+  he approves.
+- **Q-3 (owner, blocking): may Automatic move commands to a better-measured model on another
+  provider the person has a key for?** Moving them changes which provider receives command words
+  and what they cost. Recommended: yes, shown in Settings (R-14) and said in the release notes.
+- **Q-4 (owner, blocking): on a stage 1 miss, may the selection go to the Commands provider
+  before HyperMe knows it is a command, and may a joined call in a mail thread offer
+  `draft_reply` beside other rows?** Recommended: yes to both, inside the privacy boundary.
 
 ## Decisions
 
 - Measured first, as the owner asked: `docs/research/2026-12-18-command-stage-split.md`
   (18 December 2026).
-- *The architect and critic findings and their answers go here before approval.*
+- **Architect pass (clean context, 18 December 2026): changes first.** Answered:
+  1. The default path was unmeasured: R-1a, Q-2.
+  2. The selection is now sent on a miss: R-20, Q-4, AC-10.
+  3. The early ticket search: R-7, AC-8.
+  4. A cold Commands host: R-9.
+  5. Automatic cannot live in `Config::task`: R-12a. "Not marked as failing" was dropped.
+  6. Missing score fields: R-13. The speech allowance is named.
+  7. Requirements with no AC: R-6, AC-7, AC-9 and AC-13. The tests this change turns over are
+     listed in the tasks.
+  8. AC-10 named its host, and AC-14 is a record.
+  9. Long tool lists: pre-mortem.
+  10. The bench's stand-in path: AC-14 re-measures on the real path.
+  11. AC-5's test name was corrected.
+- **Critic pass (clean context, 18 December 2026): fix first.** Answered:
+  1. The default was unmeasured: R-1a.
+  2. The research note was missing: it is committed.
+  3. No baseline: the evening sitting interleaves today's split with every option. Q-1 goes to
+     the owner only after that sitting.
+  4. Cost and tail: Q-1 and the research note show them per option.
+  5. Confounds: the evening run is one process from a clean commit, and Luna's latency is shown
+     by run.
+  6. The rule: a named speech allowance, ties counted in answers, cost before p50, no "failing"
+     state, scores tied to split and level, and staleness as a known gap.
+  7. Q-3 is blocking.
+  8. If the owner picks b or c, the requirements of "Which split runs" are rewritten before
+     approval.
+  9. The ACs are named, and AC-4's ticket condition is stated.
+  10. Pre-mortem: the fallback, long tool lists and the default.
