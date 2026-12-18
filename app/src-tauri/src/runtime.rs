@@ -652,7 +652,8 @@ fn sheet_shortcut(app: &AppHandle) {
                     hide_after_ms: None,
                     retry: false,
                 };
-                if sheet_still_shown(app, generation) {
+                // The native panel's box already took the cursor (`ask_take_cursor`).
+                if sheet_still_shown(app, generation) && !crate::quick_panel::mac::enabled() {
                     let _ = events::Pill(view).emit_to(app, PILL);
                 }
             } else {
@@ -1429,6 +1430,8 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     // A card that rose on its own, replaced before it was answered (spec 391, R-31).
     own_left(app, own.as_ref());
     if sheet_ended {
+        // Spec 1049 R-14b: the native panel goes before what replaces it shows.
+        crate::quick_panel::mac::close(app);
         crate::native_bubble::mac::sync_sheet(app);
     }
     if keyboard_back {
@@ -1451,6 +1454,15 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
                 place(&app, width);
             }
         });
+    } else if view.kind == crate::sheet_panel::KIND && crate::quick_panel::mac::enabled() {
+        // Spec 1049 R-14b: the native panel is the slot's sheet. The pill's page draws nothing,
+        // its panel stays at the pill's size beside Hyper as at rest, and Swift draws the panel.
+        if !sheet_still_shown(app, generation) {
+            return None;
+        }
+        paint_hidden(app, generation);
+        place(app, geometry::PILL_SIZE.0);
+        crate::quick_panel::mac::open(app);
     } else if view.kind == crate::sheet_panel::KIND {
         // Spec 391, R-15: one resize at the sheet's size beside the bubble, then the page's
         // spring; only while the sheet is still this view (review of PR 446: a dictation starting
@@ -1884,6 +1896,8 @@ fn show_card_as(
     }
     own_left(app, replaced_own.as_ref());
     if sheet_ended {
+        // Spec 1049 R-14b: the native panel goes before what replaces it shows.
+        crate::quick_panel::mac::close(app);
         crate::native_bubble::mac::sync_sheet(app);
     }
     // A command card from the ask box (R-53) took the sheet's place, or a draft's card changed
@@ -2193,7 +2207,7 @@ fn card_origin(app: &AppHandle, size: (f64, f64)) -> (f64, f64) {
 
 /// The native bubble's place and its screen's area while it shows; without it, no place and the
 /// main screen's area.
-fn screen(
+pub(crate) fn screen(
     app: &AppHandle,
 ) -> Option<(
     Option<hyperme_core::geometry::Place>,
@@ -3207,6 +3221,8 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // A card that rose on its own and left without an answer: its mark (spec 391, R-31).
     own_left(app, own.as_ref());
     if sheet_ended {
+        // Spec 1049 R-14b: the native panel goes before what replaces it shows.
+        crate::quick_panel::mac::close(app);
         crate::native_bubble::mac::sync_sheet(app);
     }
     // The sheet closed while its box had the cursor (review of PR 461), or the card under an
@@ -3545,14 +3561,12 @@ fn set_ask_cursor(shared: &mut Shared, on: bool) {
 /// becomes key without activating the app (the panel is non-activating). Refused unless the
 /// sheet is open.
 pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
-    {
-        let mut shared = lock(app);
-        if !crate::sheet_panel::box_may_take_cursor(shared.view.as_ref().map(|v| v.kind)) {
-            return Err("The ask box is on the open quick sheet".to_owned());
-        }
-        set_ask_cursor(&mut shared, true);
-        shared.sheet_touched = Instant::now();
-        shared.sheet_keys.let_go();
+    claim_ask_cursor(app)?;
+    // Spec 1049 AC-2: the native panel's box takes the keyboard (`hm_panel_focus_box`); the
+    // pill's panel stays as it is.
+    if crate::quick_panel::mac::enabled() {
+        crate::quick_panel::mac::focus_box(app, true);
+        return Ok(());
     }
     on_panel(app, |panel| {
         // Checked again on the main thread: the sheet may have gone since, or a paste into the
@@ -3561,6 +3575,21 @@ pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
             panel.make_key_window();
         }
     });
+    Ok(())
+}
+
+/// The ask box's claim on the cursor, under the lock (R-24): refused unless the sheet is open;
+/// otherwise the box holds the keyboard (`KeyHolder`, `field_has_keyboard`), the sheet's quiet
+/// minutes restart and its keys let go. The native panel's `ask_focus` asks this before Rust
+/// answers with `focus_box` (spec 1049 AC-2).
+pub(crate) fn claim_ask_cursor(app: &AppHandle) -> Result<(), String> {
+    let mut shared = lock(app);
+    if !crate::sheet_panel::box_may_take_cursor(shared.view.as_ref().map(|v| v.kind)) {
+        return Err("The ask box is on the open quick sheet".to_owned());
+    }
+    set_ask_cursor(&mut shared, true);
+    shared.sheet_touched = Instant::now();
+    shared.sheet_keys.let_go();
     Ok(())
 }
 
@@ -3656,6 +3685,9 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
 /// window, with its selection and cursor as they were. While something shows, that window is an
 /// unseen one that took key status from the panel, so the sheet never flashes (issue 606).
 fn give_keyboard_back(app: &AppHandle) {
+    // Spec 1049: the native panel's box lets go and the panel resigns key (nothing while it is
+    // closed, or without the native panel).
+    crate::quick_panel::mac::focus_box(app, false);
     on_panel(app, |panel| {
         let window: &tauri_nspanel::NSWindow = panel.as_panel();
         let showing = PANEL_SHOWING.load(Ordering::SeqCst);
@@ -3948,7 +3980,12 @@ fn on_panel(app: &AppHandle, action: fn(&dyn tauri_nspanel::Panel)) {
 #[tauri::command]
 #[specta::specta]
 pub fn pill_view(app: AppHandle) -> Option<View> {
-    lock(&app).view.clone()
+    // Spec 1049 R-14b: the native panel's sheet is not the page's to draw.
+    let native = crate::quick_panel::mac::enabled();
+    lock(&app)
+        .view
+        .clone()
+        .filter(|v| !(native && v.kind == crate::sheet_panel::KIND))
 }
 
 /// The page drew a state's first frame (`scripts/measure-pill.sh`): a mark in the
@@ -4189,7 +4226,10 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
             // A dictation keeps it open, however long it runs, into the box (review of PR 461)
             // or not (issue 561); the two minutes count from its end.
             let dictating = lock(&app).busy;
-            match idle(quiet, dictating || pointer_over_pill(&app)) {
+            // Spec 1049 R-8: the native panel's idle clock waits during a drag of Hyper and while
+            // the pointer is over it.
+            let held = pointer_over_pill(&app) || crate::quick_panel::mac::holds_idle(&app);
+            match idle(quiet, dictating || held) {
                 Idle::Wait(next) => wait = next,
                 Idle::Touched(next) => {
                     touch_sheet(&app);

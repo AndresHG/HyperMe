@@ -732,6 +732,8 @@ pub mod mac {
         }
         let _ = app.run_on_main_thread(|| {
             let (open, side) = super::sheet_command(crate::runtime::sheet_showing(), spot());
+            // Spec 1049 R-54: the native panel's side is the one Swift last placed it on.
+            let side = crate::quick_panel::mac::side().filter(|_| open).or(side);
             NATIVE.with(|cell| {
                 if let Some(bubble) = cell.get() {
                     bubble.set_sheet_open(open, side);
@@ -781,6 +783,23 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let busy = matches!(event, Event::DragEnded { .. }) && crate::runtime::bubble_now(app).busy;
+        // Spec 1049 R-8: the native panel's drag ends where Hyper was let go; nothing moves.
+        if let Event::DragEnded {
+            frame: (x, y, w, h),
+            ..
+        } = event
+        {
+            let origin = super::from_appkit(x, y, h, screens.main_height);
+            crate::quick_panel::mac::drag_ended(
+                app,
+                Rect {
+                    x: origin.x,
+                    y: origin.y,
+                    width: w,
+                    height: h,
+                },
+            );
+        }
         let action = super::on_event(event, spot, &screens, &places, busy);
         match action {
             Action::Nothing => {}
@@ -801,6 +820,11 @@ pub mod mac {
             Action::CloseSheet(cause) => {
                 if cause == crate::sheet_panel::Close::Drag {
                     crate::bubble::mac::dismiss(app);
+                    // Spec 1049 R-6: a drag no longer closes the native panel; it moves with
+                    // Hyper. The web sheet still closes (R-17a).
+                    if crate::quick_panel::mac::drag_started() {
+                        return;
+                    }
                 }
                 crate::runtime::close_sheet(app, cause);
             }
@@ -826,7 +850,10 @@ pub mod mac {
     /// rest, follows to the bubble's side, so the menu popped from it opens on the bubble's
     /// screen (reviews of PR 456).
     fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64) {
-        if super::moves(&action) {
+        // Spec 1049 (5.2): the native panel is Hyper's child and moves with it; it is placed
+        // again inside the usable area once the move ends. The web sheet still closes.
+        let native_open = crate::quick_panel::mac::is_open();
+        if super::moves(&action) && !native_open {
             crate::runtime::close_sheet(app, crate::sheet_panel::Close::Moved);
         }
         set_spot(spot);
@@ -838,6 +865,14 @@ pub mod mac {
             });
         });
         crate::runtime::bubble_moved(app);
+        if native_open {
+            let glide = if matches!(action, Action::Glide(_)) {
+                super::GLIDE_MS
+            } else {
+                0
+            };
+            crate::quick_panel::mac::bubble_moved(app, spot.place.cell(), glide);
+        }
     }
 
     /// R-11: "Reset position" in the menu puts the bubble back at the bottom centre of the main
@@ -924,7 +959,7 @@ pub mod mac {
     }
 
     /// The screens in top-left logical points, as `runtime::card_origin` reads them.
-    fn screens(app: &AppHandle) -> Option<Screens> {
+    pub(crate) fn screens(app: &AppHandle) -> Option<Screens> {
         let main = app.primary_monitor().ok()??;
         let monitors = app.available_monitors().ok()?;
         let logical = |m: &tauri::Monitor| {

@@ -226,9 +226,10 @@ fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
 ///   503 until `setup` kept the app's handle.
 /// - `POST /rig/panel/<kind>` with the event's JSON as the body (none for an event without
 ///   fields): the bytes Swift's callback sends (section 7.2), decoded by `quick_panel::decode`.
-///   400 with the reason when they are not an event. A decoded event goes to the panel's handler;
-///   slice 1 has no panel, so the answer is 409, `{"event": …, "delivered": false, "why": "no
-///   panel"}`, with the event as Rust read it. Slice 2 hands it to the panel here.
+///   400 with the reason when they are not an event. A decoded event goes to the open native
+///   panel's handler (`quick_panel::mac::deliver`, slice 2): 202, `{"event": …, "delivered":
+///   true}`. With no native panel open the answer is 409, `{"event": …, "delivered": false,
+///   "why": "no panel"}`, with the event as Rust read it.
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
@@ -259,10 +260,20 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
                 "400 Bad Request",
                 json!({"error": why.to_string()}).to_string(),
             ),
-            Ok(event) => (
-                "409 Conflict",
-                json!({"event": event, "delivered": false, "why": "no panel"}).to_string(),
-            ),
+            Ok(event) => match app.filter(|_| crate::quick_panel::mac::is_open()) {
+                Some(app) => {
+                    let answer = json!({"event": event, "delivered": true}).to_string();
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::quick_panel::mac::deliver(&app, event);
+                    });
+                    ("202 Accepted", answer)
+                }
+                None => (
+                    "409 Conflict",
+                    json!({"event": event, "delivered": false, "why": "no panel"}).to_string(),
+                ),
+            },
         },
     })
 }
