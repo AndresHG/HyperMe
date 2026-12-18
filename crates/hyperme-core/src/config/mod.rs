@@ -598,6 +598,18 @@ impl Config {
         model
     }
 
+    /// The joined command score of `model` at reasoning `level`, when one was measured
+    /// (spec 1037, R-13, AC-2). A score applies only at the level it was measured at.
+    pub fn command_score(&self, provider: &str, model: &str, level: &str) -> Option<&CommandScore> {
+        self.provider(provider)?
+            .models
+            .iter()
+            .find(|m| m.id == model)?
+            .commands
+            .iter()
+            .find(|s| s.split == providers::JOINED && s.reasoning == level)
+    }
+
     pub(super) fn catalogue_model(&self, provider: &str, model: &str) -> ModelEntry {
         self.provider(provider)
             .and_then(|entry| entry.models.iter().find(|m| m.id == model))

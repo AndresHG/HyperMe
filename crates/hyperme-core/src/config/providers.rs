@@ -226,7 +226,36 @@ pub struct ModelEntry {
     /// (specs/27-voice-commands, R-25).
     #[serde(default)]
     pub tools: bool,
+    /// How well it understood voice commands, one score per split and level this project
+    /// measured (specs/1037-commands-model, R-13). Empty for a model never measured.
+    #[serde(default)]
+    pub commands: Vec<CommandScore>,
 }
+
+/// One measurement of a model understanding voice commands (spec 1037, R-13): with one split of
+/// stages 2 and 3, at one reasoning level, on the project's case set.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandScore {
+    /// How stages 2 and 3 were run. Only [`JOINED`] is read; any other value is logged and
+    /// ignored, so a newer catalogue never stops an older build.
+    pub split: String,
+    /// The level measured, in the shared words ([`REASONING_LEVELS`]).
+    pub reasoning: String,
+    /// Asks answered, and how many of them right.
+    pub answers: u32,
+    pub right: u32,
+    /// Stages 2 and 3 together, from the words to the tool call.
+    pub p50_ms: u64,
+    pub p90_ms: u64,
+    pub usd_per_command: f64,
+    /// The day it was measured, "YYYY-MM-DD", and the file under `docs/results/`.
+    pub measured: String,
+    pub source: String,
+}
+
+/// The split spec 1037 runs: stages 2 and 3 in one call (R-1).
+pub const JOINED: &str = "joined";
 
 impl ModelEntry {
     /// A model the catalogue does not list, typed by hand (R-16): no prices, no measurement.

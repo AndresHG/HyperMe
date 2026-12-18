@@ -519,6 +519,20 @@ pub(super) fn validate_provider(
         })
     };
     let key = |field: &str| format!("providers.{id}.{field}");
+    for model in &entry.models {
+        for score in model
+            .commands
+            .iter()
+            .filter(|s| s.split != super::providers::JOINED)
+        {
+            tracing::warn!(
+                provider = id,
+                model = %model.id,
+                split = %score.split,
+                "a command score with a split this build does not read is ignored"
+            );
+        }
+    }
     if entry.name.trim().is_empty() {
         return invalid(key("name"), "is empty".to_owned());
     }

@@ -36,6 +36,9 @@
 # Claude through the Messages API in issue #547; OpenRouter and Gemini's OpenAI-compatible API
 # pass `tools` through by their docs (not measured here). A server on this Mac varies with its
 # model, so it is not marked.
+# `[[providers.x.models.commands]]` is a command score this project measured (spec 1037, R-13):
+# the split of stages 2 and 3 ("joined" is the only one read), the level, the answers right, p50
+# and p90 of the two stages, the cost per command and the results file.
 
 [providers.speechmatics]
 name = "Speechmatics"
@@ -250,6 +253,19 @@ price_input_per_million_usd = 0.10
 price_output_per_million_usd = 0.50
 prices_checked = "2026-12-05"
 reasoning = ["off", "low", "medium", "high"]
+
+# How well it understood voice commands with stages 2 and 3 in one call, on 441 cases x 3 runs
+# (specs/1037-commands-model, R-13). Automatic reads it only at this level.
+[[providers.anthropic.models.commands]]
+split = "joined"
+reasoning = "low"
+answers = 1323
+right = 1241
+p50_ms = 1270
+p90_ms = 2028
+usd_per_command = 0.00038
+measured = "2026-12-18"
+source = "docs/results/2026-12-18-command-split.md"
 
 [[providers.anthropic.models]]
 id = "claude-sonnet-5-5"
