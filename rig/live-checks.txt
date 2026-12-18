@@ -2,6 +2,11 @@
 # names them (`live::<name>`, from its first line `# live`). A run in which any of them did not
 # report exactly once, or reported `not ok`, is red; so is a run of this list with no name in it.
 # A check joins this list in the pull request that adds it, never after.
+#
+# A check may join before the code it checks, failing (spec 1049, section 9): it is then also on
+# rig/awaiting-checks.txt with the spec and slice that will make it pass. While listed there its
+# own `not ok` is expected and the night stays green; its `ok`, a skip or a missing line is red.
+# The slice that makes it pass takes it off that list in the same pull request.
 
 # The tone plays into the virtual input, which is the default input (design 9).
 live::virtual_input
@@ -26,6 +31,10 @@ live::home_on_screen
 # AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
 # any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
 live::soak
+# Spec 1049 AC-6: a 10 s drag of Hyper through a hop, sampled at 60 Hz from the window server;
+# the panel keeps its offset to 1 pt outside the hop, hops once, and stays inside the screen.
+# Awaits slice 6 (rig/awaiting-checks.txt).
+live::panel_follows_drag
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).

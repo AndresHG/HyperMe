@@ -12,8 +12,10 @@
 # registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
 # scripts/rig-ledger.sh (`# e2e`, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
-# listed in scripts/rig-e2e-lib.sh did not report exactly once. The tests themselves are in that
-# file, which scripts/test-rig-e2e.sh checks offline.
+# listed in scripts/rig-e2e-lib.sh did not report exactly once (e2e_verdict). A test on
+# rig/awaiting-checks.txt was added red before the slice that makes it pass: it must report
+# `not ok` once, and its `ok` is red until that slice takes it off the list. The tests themselves
+# are in that file, which scripts/test-rig-e2e.sh checks offline.
 #
 # What it drives: the pages, as the app's own code does (Tauri commands invoked from the pill's
 # page, `window.openSettings`, a `change` event on a select, a button's `click()`). That click is
@@ -62,11 +64,16 @@ echo "# e2e" > "$tap"
 
 trap 'stop; capture_stop' EXIT
 finish() {
+  local code=0 said line
   stop
   capture_stop
   tally
-  say "# exit $failures"
-  if [ "$failures" -ne 0 ]; then
+  # The verdict, with the checks that await a slice (rig/awaiting-checks.txt): an awaiting test's
+  # `not ok` is expected and not red; its `ok` is.
+  said=$(e2e_verdict) || code=1
+  while IFS= read -r line; do [ -z "$line" ] || say "#   $line"; done <<< "$said"
+  say "# exit $code"
+  if [ "$code" -ne 0 ]; then
     echo "--- the app's output (last 40 lines) ---" >&2
     tail -40 "$work/app.out" >&2
     exit 1
@@ -83,7 +90,9 @@ finish() {
 # every sign-in granted mail and calendar but not compose (#990); `lang`, the cleanup stand-in
 # answering by the language Chat's rules name (#971). Their cleanup words are a reply, which a
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
-# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Every start scripts the two
+# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
+# the quick panel's tests click Hyper, which must not leave a sheet open for another start's
+# tests. Every start scripts the two
 # add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"

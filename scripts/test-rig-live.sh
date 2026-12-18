@@ -36,6 +36,10 @@ expect() {
   fi
 }
 
+# The cases' checks are made up, so by default nothing awaits a slice; the awaiting cases name
+# their own list (spec 1049, slice 1).
+printf '# nothing awaits\n' > "$scratch/awaiting-none.txt"
+export RIG_AWAITING="$scratch/awaiting-none.txt"
 # A fresh report and the two libraries, as scripts/rig-live.sh has them.
 setup() {
   tap="$scratch/live.tap"
@@ -509,6 +513,131 @@ expect 0 "AC-29: a failing verdict's reason and count reach the report" wired_re
 said_v() { echo "memory grew 12 KiB"; }
 wired_said() { tap="$scratch/w2.tap"; : > "$tap"; failures=0; report_check wired said_v > /dev/null; [ "$(cat "$tap")" = "$(printf 'ok wired\n#   memory grew 12 KiB')" ]; }
 expect 0 "AC-8b-1: a passing verdict's numbers stay in the report, as a comment" wired_said
+# --- Spec 1049, slice 1: checks awaiting a slice (rig/awaiting-checks.txt) ------------------------
+# The made-up list's `two` awaits a slice: its own `not ok`, once, is not red; its `ok` is.
+printf 'live::two 1049/6\ne2e::elsewhere 1049/3\n' > "$scratch/awaiting-two.txt"
+awaiting_of() { # <report lines...>: the verdict with `two` awaiting
+  RIG_AWAITING="$scratch/awaiting-two.txt" AWAITING="$scratch/awaiting-two.txt" verdict_of "$@"
+}
+expect 0 "an awaiting check's own not ok is not red" awaiting_of "ok one" "not ok two" "#   why two"
+expect 1 "an awaiting check that reports ok is red: its slice takes it off the list" awaiting_of "ok one" "ok two"
+expect 1 "an awaiting check missing from the report is red" awaiting_of "ok one"
+expect 1 "an awaiting check not measured is red" awaiting_of "ok one" "ok two # SKIP no window"
+expect 1 "an awaiting check reported twice is red" awaiting_of "ok one" "not ok two" "not ok two"
+expect 1 "a check not on the list stays red when an awaiting one is not ok" awaiting_of "not ok one" "not ok two"
+said_awaiting() {
+  tap="$scratch/aw.tap"
+  printf '# live\nok one\nnot ok two\n' > "$tap"
+  AWAITING="$scratch/awaiting-two.txt" live_verdict "$scratch/checks.txt" > "$scratch/aw.out" \
+    && grep -qx 'not ok two (awaiting spec 1049 slice 6)' "$scratch/aw.out"
+}
+expect 0 "the verdict says which slice an awaiting check waits for" said_awaiting
+printf 'live::three 1049/6\n' > "$scratch/awaiting-three.txt"
+# shellcheck disable=SC2016 # a script, written as is
+expect 1 "a name on the awaiting list that is no check is red" \
+  env -u RIG_AWAITING bash -c '. "$1/scripts/rig-e2e-lib.sh" && . "$1/scripts/rig-live-lib.sh" && AWAITING="$2" && tap="$3" && printf "# live\nok one\nok two\n" > "$tap" && failures=0 && live_verdict "$4"' \
+  _ "$root" "$scratch/awaiting-three.txt" "$scratch/a3.tap" "$scratch/checks.txt"
+closes_green() {
+  tap="$scratch/ac.tap"
+  printf '# live\nok one\nnot ok two\n' > "$tap"
+  failures=1
+  AWAITING="$scratch/awaiting-two.txt" live_close "$scratch/checks.txt" > /dev/null
+  [ "$(tail -1 "$tap")" = "# exit 0" ]
+}
+expect 0 "a run whose only not ok awaits a slice ends its report '# exit 0'" closes_green
+never_ran_stays_red() { # the first try never reported `two`; the retry neither: the merge is red
+  printf '# live\nok one\nnot ok two\n#   reported 0 times, not once\n' > "$scratch/nr1.tap"
+  printf '# live\nok one\n' > "$scratch/nr2.tap"
+  merge_reports "$scratch/checks.txt" "$scratch/nr1.tap" "$scratch/nr2.tap" > "$scratch/nrm.tap"
+  tap="$scratch/nrm.tap"
+  ! AWAITING="$scratch/awaiting-two.txt" live_verdict "$scratch/checks.txt" > /dev/null 2>&1
+}
+expect 0 "an awaiting check that never reported stays red after the retry's merge" never_ran_stays_red
+no_retry_for_awaiting() {
+  printf '# live\nok one\nnot ok two\n' > "$scratch/nra.tap"
+  ! AWAITING="$scratch/awaiting-two.txt" needs_retry "$scratch/checks.txt" "$scratch/nra.tap" ""
+}
+expect 0 "an awaiting check's not ok alone does not start the retry" no_retry_for_awaiting
+body_names_awaiting() {
+  printf '# live\nok one\nnot ok two\n' > "$scratch/body.tap"
+  AWAITING="$scratch/awaiting-two.txt" tracking_body "$scratch/body.tap" > "$scratch/body.out"
+  grep -qx -- '- live::two: not ok, awaiting the slice that makes it pass' "$scratch/body.out" \
+    && ! grep -q 'two: failed' "$scratch/body.out"
+}
+expect 0 "the tracking issue names an awaiting check as awaiting, not failed" body_names_awaiting
+body_unreported_fails() {
+  printf '# live\nok one\nnot ok two\n#   reported 0 times, not once\n' > "$scratch/body2.tap"
+  AWAITING="$scratch/awaiting-two.txt" tracking_body "$scratch/body2.tap" > "$scratch/body2.out"
+  grep -qx -- '- live::two: failed' "$scratch/body2.out" && ! grep -q awaiting "$scratch/body2.out"
+}
+expect 0 "the tracking issue names an awaiting check that never reported as failed" body_unreported_fails
+real_live_list() { # the repository's own list reads, and each live name on it is a listed check
+  local names t
+  names=$(AWAITING="$root/rig/awaiting-checks.txt" awaiting_names live) || return 1
+  for t in $names; do live_names "$root/rig/live-checks.txt" | grep -qx "$t" || { echo "$t is not a listed check"; return 1; }; done
+}
+expect 0 "rig/awaiting-checks.txt reads, and its live names are checks of rig/live-checks.txt" real_live_list
+
+# --- Spec 1049 AC-6: the panel follows a drag (drag_verdict, on made-up sampler files) ---------
+
+# drag_samples <mode> <file>: 200 display frames, 16.7 ms apart, of Hyper (96 pt) dragged left 2 pt
+# a frame from x 900 on a 1512 by 884 usable area, with the panel (420 by 520) 8 pt to its left,
+# bottoms level, as the window server reports them. Each mode spoils one thing:
+#   follow   the panel keeps its offset in every frame, and never hops
+#   hop      at frame 100 the panel hops to Hyper's right, sliding for 6 frames (100 ms)
+#   lag      as hop, and in one frame before it the panel is 3 pt behind
+#   jump     at frame 100 the panel moves 20 pt on the same side and stays: not a hop
+#   hopback  a hop at frame 100 and another back at frame 115 (250 ms later)
+#   gone     the panel is off screen from frame 150 (it closed during the drag)
+#   never    no panel in any frame
+#   outside  the usable area starts 200 pt from the left, so the last frames leave it
+#   still    Hyper never moves (the drag did not happen)
+#   nousable no usable area line
+drag_samples() {
+  awk -v mode="$1" 'BEGIN {
+    OFS = "\t"
+    if (mode != "nousable") printf "# usable %d 33 %d 884\n", (mode == "outside" ? 200 : 0), (mode == "outside" ? 1312 : 1512)
+    hy = 800
+    for (i = 0; i < 200; i++) {
+      t = sprintf("%.1f", i * 16.7)
+      hx = (mode == "still") ? 900 : 900 - 2 * i
+      px = hx - 428; py = hy + 96 - 520
+      if (mode == "lag" && i == 80) px += 3
+      if ((mode == "hop" || mode == "hopback" || mode == "lag") && i >= 100) px = (i < 106) ? hx - 428 + 30 * (i - 99) : hx + 104
+      if (mode == "hopback" && i >= 115) px = (i < 121) ? hx + 104 - 30 * (i - 114) : hx - 428
+      if (mode == "jump" && i >= 100) px = hx - 448
+      p = px "\t" py "\t420\t520"
+      if (mode == "never" || (mode == "gone" && i >= 150)) p = "-\t-\t-\t-"
+      print t, hx, hy, 96, 96, p
+    }
+    print "# cost samples=200 seconds=3.3 cpu_ms=90 per_second_ms=27.3"
+  }' > "$2"
+}
+drag_case() { # <mode>: the verdict on that mode's samples (none: no file); its status is the case's
+  [ "$1" = none ] || drag_samples "$1" "$scratch/drag-$1.tsv"
+  drag_verdict "$scratch/drag-$1.tsv"
+}
+drag_status() { # <want status> <mode>
+  local got=0
+  drag_case "$2" > "$scratch/drag.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+no_hop() { drag_status 1 follow && grep -q '^no hop' "$scratch/drag.out" && ! grep -q 'without a hop' "$scratch/drag.out"; }
+expect 0 "AC-6: a panel that keeps its offset but never hops is red only for the missing hop" no_hop
+expect 0 "AC-6: a hop to Hyper's other side, with the offset held before and after it, is green" drag_status 0 hop
+expect 0 "AC-6: one frame where the panel is 3 pt behind is red" drag_status 1 lag
+expect 0 "AC-6: an offset that moves on the same side is not a hop, and is red" drag_status 1 jump
+hop_back() { drag_status 1 hopback && grep -q '^a hop came within 400 ms' "$scratch/drag.out" && ! grep -q 'usable area' "$scratch/drag.out"; }
+expect 0 "R-7: a hop back within 400 ms is red, for that reason" hop_back
+expect 0 "R-8: a panel gone during the drag is red" drag_status 1 gone
+expect 0 "AC-6: no panel in any frame (today's app) is red, not unmeasured" drag_status 1 never
+expect 0 "AC-6: a panel outside the usable area is red" drag_status 1 outside
+expect 0 "AC-6: a drag that never moved Hyper is not measured, never green" drag_status 3 still
+expect 0 "AC-6: samples with no usable area are not measured" drag_status 3 nousable
+expect 0 "AC-6: missing samples are not measured" drag_status 3 none
+said_hops() { drag_case hop > "$scratch/drag.out" 2>&1; grep -q ', 1 hops;' "$scratch/drag.out" && grep -q '^cost samples=200 ' "$scratch/drag.out"; }
+expect 0 "AC-6: the verdict counts the hop and states the sampler's own cost" said_hops
+
 expect 0 "#1028: a Dock click that kept, restored and opened Home is green" dock_verdict kept restored home kept kept
 expect 1 "#1028: a correction lost to a Dock click is red" dock_verdict "lost: #home" restored home kept kept
 expect 1 "#1028: a minimised Home left in the Dock is red" dock_verdict kept "still minimised" home kept kept
@@ -542,6 +671,7 @@ verdict_for() {
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
     dock_click_keeps_home) echo dock_verdict ;;
+    panel_follows_drag) echo drag_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     *) return 1 ;;
   esac

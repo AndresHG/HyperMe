@@ -143,6 +143,19 @@ else
   not_ok "the quick panel spike and idle program refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/qp-swiftc.out" 2> /dev/null))"
 fi
 
+# Spec 1049, slice 1: the accessibility reader, whose `fixture` opens a window, and its test
+# script. Given its fixture command: past a broken guard it would open a window, which this case
+# stops at 20 s; the guard comes first, so the refusal proves it.
+expect_refused "rig/probe/test-reader.sh refuses off a hosted runner and opens nothing" \
+  "$scratch/reader-test" bash "$root/rig/probe/test-reader.sh"
+if command -v swiftc > /dev/null 2>&1 \
+  && swiftc -O "$root/rig/probe/Reader.swift" -o "$scratch/reader" > "$scratch/reader-swiftc.out" 2>&1; then
+  expect_refused "the accessibility reader refuses off a hosted runner and opens no window" \
+    "$scratch/reader-log" "$scratch/reader" fixture "$scratch/reader-log"
+else
+  not_ok "the accessibility reader refuses off a hosted runner (not run: it could not be built here: $(head -c 200 "$scratch/reader-swiftc.out" 2> /dev/null))"
+fi
+
 # AC-33: the live workflow has a schedule only while section 12 of spec 671 records the owner's
 # yes to Q-1 (option A, under "The owner's answers"). With no answer recorded it is B: no
 # schedule. Read from the files, so a schedule added without the answer is red here.

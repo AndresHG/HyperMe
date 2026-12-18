@@ -21,6 +21,7 @@ on:
       - scripts/test-rig-guards.sh
       - .config/quarantine.txt
       - rig/live-checks.txt
+      - rig/awaiting-checks.txt
       - rig/fixture/**
       - rig/probe/Probe.swift
       - specs/671-test-rig/spec.md

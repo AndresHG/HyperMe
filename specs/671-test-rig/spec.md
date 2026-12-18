@@ -130,6 +130,16 @@ the probe (slice 5) to say what a runner allows. Layer 7 needs nothing new in th
   14 days out. A quarantined check still runs and is still reported; it does not turn a job red
   until its end date.
 
+**Checks added red** (spec 1049, slice 1; approved by the coordinator, 18 December 2026). A check
+may be added before the code it checks, failing, so the slice that builds the code turns it
+green. It then goes on `rig/awaiting-checks.txt`, in the same pull request, with the spec and slice
+that will make it pass (`<live|e2e>::<check> <spec>/<slice>`). While it is listed, its own `not ok`,
+reported exactly once, does not turn the live night or the end to end run red; its `ok`, a skip, a
+missing line or a second line does (R-8 still holds: a check that did not run is red). The slice
+that makes it pass takes it off the list in its own pull request. A name on the list that is not a
+check, or a list that cannot be read, is red. Unlike the quarantine (R-10), the list is for checks
+that have never passed, and it has no end date: its slice ends it.
+
 ### The replay microphone (slices 0 and 1)
 
 - **R-11** The capture code shall reach the system's audio input, its threads and its waits only
