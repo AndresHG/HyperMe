@@ -41,7 +41,7 @@ waits and runs, in order, after the drop; a place that came during the drag is d
 ## Events, Swift to Rust
 
 `HmPanelEvent = @convention(c) (UInt8, UnsafePointer<UInt8>?, Int) -> Void`: a kind byte and UTF-8
-JSON with its length, decoded by `quick_panel::decode` (slice 1), which refuses unknown fields. The callback copies the bytes and returns.
+JSON with its length (no bytes for an event with nothing to say), decoded by `quick_panel::decode` (slice 1), which refuses unknown fields. The callback copies the bytes and returns.
 
 | Kind | Name | JSON | Slice 2 sends it |
 | --- | --- | --- | --- |
@@ -49,13 +49,13 @@ JSON with its length, decoded by `quick_panel::decode` (slice 1), which refuses 
 | 2 | `tab` | `{"n":0}` 0 To do, 1 Chat, 2 Dictations | yes, on a tab click |
 | 3 | `ask_edited` | `{"text":"…"}` | no (slice 5) |
 | 4 | `ask_submit` | `{"text":"…"}` | no (slice 5) |
-| 5 | `ask_focus` | `{}` | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
-| 6 | `ask_release` | `{}` | yes, when the field loses the cursor any other way (⌘Tab) |
+| 5 | `ask_focus` | no bytes (length 0) | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
+| 6 | `ask_release` | no bytes (length 0) | yes, when the field loses the cursor any other way (⌘Tab) |
 | 7 | `pointer_over` | `{"over":true}` | yes, on entering and leaving the panel |
 | 8 | `resized` | `{"w":0,"h":0}` | no (slice 6) |
-| 9 | `grip_reset` | `{}` | no (slice 6) |
+| 9 | `grip_reset` | no bytes (length 0) | no (slice 6) |
 | 10 | `placed` | `{"frame":{"x":0,"y":0,"w":0,"h":0},"side":"up_left"}` (side by name: `up_left`, `above`, `up_right`, `down_left`, `below`, `down_right`) | yes, after every placement Swift applied |
-| 11 | `dismissed` | `{}` | yes, a click in another app while the panel shows |
+| 11 | `dismissed` | no bytes (length 0) | yes, a click in another app while the panel shows |
 
 ## The geometry function
 
@@ -82,8 +82,12 @@ screen's usable area as Rust computes it (Dock and menu-bar rules), in AppKit po
 ## The model, version 1
 
 Serde JSON; Swift decodes it with `Codable`, every field read. Golden files:
-`app/src-tauri/tests/panel-model/*.json`, written by `quick_panel::tests::golden_model` (with
-`HYPERME_UPDATE_GOLDEN=1` it rewrites them) and decoded by `QuickPanelTests::decodes_golden_model`.
+`crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperMeBubbleTests/panel-model/*.json`, inside
+the Swift package, written by `quick_panel::tests::golden_model` (with `HYPERME_UPDATE_GOLDEN=1` it
+rewrites them) and decoded by `QuickPanelTests::decodes_golden_model`. They live in the package
+because the Swift job copies only the package out of the checkout (#708) and runs only when a file
+under `crates/hyperme-platform/swift/` changes (`scripts/ci-swift.sh`): a renamed field that changes
+a golden file then always runs the Swift test.
 
 ```json
 {
