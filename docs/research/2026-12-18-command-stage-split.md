@@ -1,8 +1,9 @@
 # How to split command stages 2 and 3, and which model runs commands
 
 **Date:** 18 December 2026. **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037)
-(feedback item 48). **Status:** research. Part 1 (Haiku and Luna) is measured. The owner asked for
-a wider study before deciding; its plan is the last section. Groq gpt-oss-20b is not measured yet.
+(feedback item 48). **Status:** decided by the owner on 18 December 2026: one joined call on Haiku,
+with the thread line (last section). The wider model study is #1074. Groq gpt-oss-20b is not
+measured yet.
 **Spec it feeds:** [`specs/1037-commands-model/spec.md`](../../specs/1037-commands-model/spec.md).
 
 ## The question
@@ -518,7 +519,7 @@ The four are tied. The fields do not decide between joined and separate.
   - Opus labels: USD 2.02;
   - Opus judge: USD 2.70.
 
-### What it means for Q-1 (still the owner's decision)
+### What it means for Q-1
 
 - **Outside a thread, joined is at least as good, and faster.** It is as accurate as separate with Haiku and a little more accurate with Luna. It is faster with both, and far less often late.
 - **Inside a mail thread, joined needs the thread line.** With it, Haiku joined is as good as
@@ -526,3 +527,12 @@ The four are tied. The fields do not decide between joined and separate.
   quarter of the thread's dictation as a reply draft. So R-1's joined call must carry the
   offered rows' own words when a row adds context, as the draft_reply row does.
 - **Every setup's weak spot is dictation that looks like a command.** This is the same for joined and separate. A model change, not the split, would have to fix it (the later study, #1074).
+
+## The owner's decision (18 December 2026)
+
+Q-1 was answered: "un paso haiku de momento, pero valoremos luego con openrouter".
+
+- **The split:** one joined call (option a) on Claude Haiku 5.5, effort low.
+- **In a mail thread:** the call carries the thread line (spec 1037, R-1b).
+- **Luna:** GPT-6 Luna gets no catalogue score for now, so it keeps today's split.
+- **Later:** other models and hosts, OpenRouter among them, are compared in #1074.

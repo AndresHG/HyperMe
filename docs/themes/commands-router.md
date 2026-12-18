@@ -180,10 +180,15 @@ Not here: the tools a command calls on a connector
   - The joined call (one stage 3 call offered every row's tools) was right on 222 of 222 with
     both Haiku and Luna, had the best fields and the fastest median, and costs about 1.6 times as
     much.
-  - Spec [1037](../../specs/1037-commands-model/spec.md) is a draft: the joined split for
-    measured models, today's split for models with no scores (Groq gpt-oss-20b, the default, is
-    not measured), and an Automatic Commands model under Advanced. It waits for the owner's
-    Q-1, Q-3 and Q-4.
+  - On a bigger set (441 cases, and 60 said in a mail thread, three runs each), joined was as
+    accurate as separate and faster. In a thread it lost reply drafts until its call carried
+    the draft_reply row's own words.
+  - **The owner decided Q-1 on 18 December 2026:** one joined call on Haiku for now, with that
+    thread line, revisited with OpenRouter later
+    ([#1074](https://github.com/AndresHG/hyperme/issues/1074)).
+  - [Spec 1037](../../specs/1037-commands-model/spec.md) also keeps today's split for models
+    with no scores, among them Groq gpt-oss-20b (the default) and, for now, GPT-6 Luna. It
+    adds an Automatic Commands model under Advanced.
 
 ## Open questions
 

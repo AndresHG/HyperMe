@@ -2,8 +2,8 @@
 
 **Status:** draft, 18 December 2026. The architect and critic passes were run on the first draft
 (both: changes first). Their findings are answered here and listed in Decisions. The
-measurement is in, without Groq. The owner answered Q-2, Q-3 and Q-4. Q-1 waits for a wider
-study of models and splits that he asked for on 18 December 2026.
+measurement is in, without Groq. The owner answered Q-1 to Q-4 (Q-1 on 18 December 2026: one
+joined call on Haiku for now, revisited with OpenRouter later, #1074).
 **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037) (the owner's answers of
 17 December 2026; feedback item 48, theme B).
 **Size:** L. It changes which provider receives a command's words, an interface of
@@ -97,6 +97,11 @@ asked to measure three splits before choosing:
   the deduplicated tools of every row `KeywordTable::offered` gives for this command, then
   `just_dictation`, with stage 3's prompt (spec 27, R-9). HyperMe shall send no classifier
   request.
+- R-1b. When a mail thread is open in Chat, and the joined call offers `draft_reply`, its prompt
+  shall also carry one line with the draft_reply row's own description from the config: "This
+  chat is about one email thread. draft_reply: <the row's description>." Code shall not repeat
+  the description's words. *Without the line, a joined Haiku call pasted 27 of 90 reply asks
+  as dictation; with it, none (research note, "Results on the bigger set").*
 - R-1a. When the Commands model has no scores, HyperMe shall run today's split (spec 27, C-8):
   the classifier on the cleanup model, then stage 3. *This keeps the default Groq-only setup as
   it is today until that model is measured (Q-2).*
@@ -205,6 +210,9 @@ asked to measure three splits before choosing:
   offered too, the joined call includes `draft_reply`. (R-6) [check:
   stages::a_lone_draft_reply_still_skips_the_model,
   stages::a_joined_call_in_a_thread_offers_draft_reply]
+- AC-7a. In a mail thread, the joined call's prompt ends with the thread line, made from the
+  draft_reply row's description in the config. Outside a thread, the prompt has no such line.
+  (R-1b) [check: stages::a_joined_call_in_a_thread_carries_the_thread_line]
 - AC-8. A ticket word on a stage 1 miss starts the early search before the joined call returns.
   (R-7) [check: voice_commands::the_joined_call_still_warms_the_ticket_search]
 - AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
@@ -282,28 +290,18 @@ asked to measure three splits before choosing:
 
 ## Open questions
 
-- **Q-1 (owner, blocking): which split for measured models, a, b or c?** Not decided. On
-  18 December 2026 the owner asked for a wider study first: joined against separate, more models
-  for the decision and for the fields (OpenRouter and open models among them), and a ground truth
-  whose bias toward one family can be seen. The owner moved the model study to later (#1074) and first asked for a bigger case set. Its
-  result is in the research note, "Results on the bigger set". It covers 441 cases outside a
-  mail thread and 60 inside one, three runs each:
-  - **Outside a thread, joined is at least as good as separate, and faster.** Haiku is right
-    on 93.8 % joined against 93.6 % separate; Luna on 92.7 % against 91.1 %. The fields are
-    tied.
-  - **In a mail thread, joined as built loses reply drafts.** With Haiku it gets 63 of 90 right
-    joined, against 87 of 90 separate. Given the draft_reply row's own words as one line (the
-    bench's `--joined-context`), Haiku joined is right on 178 of 180, against 177 separate, with
-    all 90 drafts right.
-  - **Luna joined with that line** is right on 160 of 180, against 157 separate, but it reads
-    12 of 48 dictations as a reply draft.
-  - **If joined is chosen,** its call carries the words of rows that add context.
-  The second sitting below came first, on fewer cases. Recommended so far: a. In the second
-  sitting, run alone, joined was right on 222 of 222 with both Haiku and Luna, against 217 and
-  212 for b and 222 and 217 for c. It had the best fields by the blind judge, and the fastest
-  median: 1247 ms with Haiku and 1173 ms with Luna. It was over the deadline on 0 and 2 of 222.
-  It needs no second provider. It costs about 1.6 times c: USD 0.38 against 0.24 per 1,000 with
-  Haiku, and 0.15 against 0.10 with Luna. The research note has every option's full table.
+- **Q-1 (answered by the owner, 18 December 2026): a, one joined call, on Haiku for now.** His
+  words: "un paso haiku de momento, pero valoremos luego con openrouter". So:
+  - **What ships.** A measured Commands model runs one joined call (R-1), with the thread line
+    in a mail thread (R-1b).
+  - **What is scored.** For now the catalogue holds a joined score for Claude Haiku 5.5 only,
+    from the bigger set: 1,241 of 1,323 right, p50 1,270 ms, p90 2,028 ms, USD 0.38 per 1,000.
+    GPT-6 Luna was measured too, but it gets no score yet. So a person with only an OpenAI key
+    keeps today's split (R-1a) until the later study.
+  - **Revisited later.** Other models and OpenRouter come back in #1074.
+  - **The evidence** is in the research note, "Results on the bigger set". It covers 441 cases
+    outside a mail thread and 60 inside one, three runs each, judged by Opus 5.5 and
+    cross-checked by GPT-6.2 Sol.
 - **Q-2 (answered by the owner, 18 December 2026): no paid Groq for now.** With no
   measured model reachable, which includes the default Groq-only setup, commands keep today's
   split (R-1a). The free-quota sample may give 20b scores later.
@@ -316,6 +314,8 @@ asked to measure three splits before choosing:
 
 ## Decisions
 
+- **Q-1, the owner, 18 December 2026:** one joined call on Haiku for now, with the thread line
+  (R-1b); OpenRouter and other models later (#1074). Luna gets no score until then.
 - Measured first, as the owner asked: `docs/research/2026-12-18-command-stage-split.md`
   (18 December 2026). Two sittings. In the second, six setups ran in one process. The
   Opus judge scored the fields.
@@ -346,6 +346,6 @@ asked to measure three splits before choosing:
      state, scores tied to split and level, and staleness as a known gap.
   7. Q-3 was asked of the owner; he answered yes.
   8. If the owner picks b or c, the requirements of "Which split runs" are rewritten before
-     approval.
+     approval. He picked a.
   9. The ACs are named, and AC-4's ticket condition is stated.
   10. Pre-mortem: the fallback, long tool lists and the default.
