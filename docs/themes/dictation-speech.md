@@ -233,7 +233,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   unchanged by a test (`start_recognition_sends_no_word_list`, #1021).
 - AssemblyAI's release-to-text time: the benchmark's 205 ms median answered before
   `Termination`; HyperMe waits for it, and that wait is not measured yet. Read it from the trace
-  store on an install with AssemblyAI chosen ([#1043](https://github.com/AndresHG/hyperme/issues/1043)).
+  store on an install with AssemblyAI chosen ([#1053](https://github.com/AndresHG/hyperme/issues/1053)).
+- AssemblyAI follow-ups from [#1043](https://github.com/AndresHG/hyperme/issues/1043): an HTTP 429
+  at the handshake (too many new sessions this minute) reads as Other, not Busy: the audio is kept
+  and Retry offered, only the wording is off ([#1052](https://github.com/AndresHG/hyperme/issues/1052)); credit
+  running out mid-session is not tested yet, with the release-to-text time above
+  ([#1053](https://github.com/AndresHG/hyperme/issues/1053)). The live check on the owner's key
+  waits on him ([#1051](https://github.com/AndresHG/hyperme/issues/1051)).
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 
