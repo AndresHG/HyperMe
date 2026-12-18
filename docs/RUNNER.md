@@ -170,7 +170,9 @@ the two build folders, and `scripts/runner-clean-own-crates.sh` deletes this rep
 crates so they compile again, as `rust-cache` does on GitHub's Macs. The timed tests keep their
 limits: a factor large enough for Background would make them meaningless.
 
-**To apply it (your hands):** unlock the `.env` and `.path`, then run step 4 again
+**To apply it (your hands)**, once this change is on master, from an up-to-date checkout (`sudo-2`
+installs the hooks from the checkout you run it in), and when no job is running on the runner
+(stopping it ends a running job): unlock the `.env` and `.path`, then run step 4 again
 (`sh scripts/runner-setup.sh sudo-2` and the commands it prints), and restart the runner:
 
 ```bash
@@ -210,6 +212,9 @@ queue is still a real problem.
 - **Slow while you work.** At `Nice 10`, a build takes longer when the Mac is busy. The timed
   checks (the speed tests, the replay suite under 10 s, the budget report's test) may then run
   slow; if one fails only here, set `MAC_RUNNER_JOBS` to send that job back and open an issue.
+- **The Swift job empties the kept build.** Both jobs share one work folder, and the Swift job's
+  checkout cleans it, so a Rust job after a Swift job on this Mac builds from cold. With
+  `MAC_RUNNER_JOBS=swift` alone it does not matter.
 - **Disk.** Everything the jobs make is on the `GHRunner` volume, at most 60 GB; the runner itself
   and its logs stay in `/Users/ghrunner`. `target/` is kept between jobs up to 30 GB, then
   deleted, and the next job builds from cold.

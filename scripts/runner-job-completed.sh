@@ -40,7 +40,8 @@ for t in "$ws/target" "$ws/spikes/flowbench/target"; do
   if [ -n "$ws" ] && inside "$t"; then
     kept="$kept$t
 "
-    kb=$((kb + $(du -sk "$t" 2> /dev/null | cut -f1 || echo 0)))
+    size=$(du -sk "$t" 2> /dev/null | cut -f1)
+    kb=$((kb + ${size:-0}))
   elif [ -n "$ws" ] && [ -e "$t" ]; then
     echo "Runner clean-up: $t is outside $volume; left alone." >&2
   fi

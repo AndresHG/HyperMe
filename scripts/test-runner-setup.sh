@@ -123,8 +123,8 @@ STUB
 chmod +x "$work/fakebin/cargo"
 if (cd "$work/own" && CARGO="$work/fakebin/cargo" CLEAN_LOG="$work/clean.log" \
   sh "$root/scripts/runner-clean-own-crates.sh" a b > "$work/own.out" 2>&1) \
-  && [ "$(cat "$work/clean.log")" = "-p hyperme-core -p hyperme-app" ]; then
-  ok "1065 AC-3 cleans exactly this repository's crates, once, and skips a workspace never built"
+  && [ "$(cat "$work/clean.log")" = "--locked -p hyperme-core -p hyperme-app" ]; then
+  ok "1065 AC-3 cleans exactly this repository's crates, once, --locked, and skips a workspace never built"
 else
   not_ok "1065 AC-3 cleans exactly this repository's crates, once, and skips a workspace never built ($(cat "$work/own.out" "$work/clean.log" 2> /dev/null))"
 fi
@@ -137,6 +137,7 @@ fi
 job=$(awk '/^  rust-macos:/{on=1} on&&/^  [a-z-]+:$/&&!/rust-macos/{exit} on' "$root/.github/workflows/ci.yml")
 for want in "clean: \${{ runner.environment == 'github-hosted' }}" \
   "git clean -ffdx -e /target/ -e /spikes/flowbench/target/" \
+  "rm -rf target/rig-reports target/nextest spikes/flowbench/target/nextest" \
   "sh scripts/runner-clean-own-crates.sh . spikes/flowbench"; do
   if printf '%s\n' "$job" | grep -qF -- "$want"; then ok "1065 AC-3 rust-macos has '$want'"; else not_ok "1065 AC-3 rust-macos has '$want'"; fi
 done

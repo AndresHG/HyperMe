@@ -18,6 +18,8 @@ for ws in "$@"; do
   [ -n "$names" ] || { echo "$ws: cargo metadata named no package" >&2; exit 1; }
   set --
   for name in $names; do set -- "$@" -p "$name"; done
-  (cd "$ws" && "$cargo" clean "$@")
+  # --locked: without it cargo rewrites a Cargo.lock that no longer matches, and the job's later
+  # --locked steps would pass here though they fail on GitHub's Macs.
+  (cd "$ws" && "$cargo" clean --locked "$@")
   echo "$ws: cleaned $(printf '%s\n' "$names" | wc -l | tr -d ' ') crates, kept their dependencies"
 done

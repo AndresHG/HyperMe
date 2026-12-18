@@ -556,10 +556,14 @@ jobs:
           clean: ${{ runner.environment == 'github-hosted' }}
 
       # Everything git does not track goes, as the checkout's own clean would do, except the two
-      # build folders (issue 1065): a cold build took most of the job's 45 minutes there.
+      # build folders (issue 1065): a cold build took most of the job's 45 minutes there. The
+      # reports in them go too: a step that fails or is skipped must not leave an older job's
+      # report to be uploaded as this one's.
       - name: Clean all but the build folders (owner's Mac)
         if: runner.environment != 'github-hosted'
-        run: git clean -ffdx -e /target/ -e /spikes/flowbench/target/
+        run: |
+          git clean -ffdx -e /target/ -e /spikes/flowbench/target/
+          rm -rf target/rig-reports target/nextest spikes/flowbench/target/nextest
 
       # The build's start, before any cache is restored: scripts/ci-build-reads.sh reads only
       # what this job compiled (issue 711).
