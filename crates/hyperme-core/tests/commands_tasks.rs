@@ -743,7 +743,8 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
 /// #1027 (owner's feedback 22): a task a command adds starts with a capital letter, in English
 /// and Spanish, and only that letter changes. A leading quote or emoji is kept, an accented
 /// letter is capitalised, and a title that already starts with a capital, a first word with a
-/// capital inside it, a link or a digit is left as it was.
+/// capital inside it, a link or a digit is left as it was; so is a bare domain, a path or a file
+/// name (#1057).
 #[tokio::test]
 async fn an_added_task_starts_with_a_capital_letter() {
     let cases = [
@@ -761,6 +762,19 @@ async fn an_added_task_starts_with_a_capital_letter() {
         ("3 calls to make", "3 calls to make"),
         ("@ana review the draft", "@ana review the draft"),
         ("#bug triage", "#bug triage"),
+        // #1057: a first word that is a bare domain, a path or a file name is left as said.
+        ("example.com review", "example.com review"),
+        ("ejemplo.es revisar", "ejemplo.es revisar"),
+        ("github.com/org/repo triage", "github.com/org/repo triage"),
+        ("github.com/org/repo revisar", "github.com/org/repo revisar"),
+        ("src/main.rs fix", "src/main.rs fix"),
+        ("docs/x.md revisar", "docs/x.md revisar"),
+        ("~/notes.md tidy up", "~/notes.md tidy up"),
+        ("~/Documentos ordenar", "~/Documentos ordenar"),
+        ("package.json update", "package.json update"),
+        ("www.example.com check", "www.example.com check"),
+        ("ana@ejemplo.es contestar", "ana@ejemplo.es contestar"),
+        ("etc. llamar al banco", "Etc. llamar al banco"),
     ];
     for (said, want) in cases {
         let store = MemoryTaskStore::default();
