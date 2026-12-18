@@ -93,9 +93,10 @@
       const now = document.activeElement;
       if (now !== null && now !== document.body && now !== document.documentElement) return;
       // A control that is gone or hidden takes no focus: then the next, and last the sheet's first.
-      // Nothing scrolls: a text area given its focus back would scroll to the end of its selection.
-      for (const el of [lost, last]) {
-        if (el instanceof HTMLElement && el.isConnected && box.contains(el)) el.focus({ preventScroll: true });
+      // The one that lost it is where the user is: nothing scrolls (a text area given its focus back
+      // would scroll to the end of its selection). `last` is brought into view, as before.
+      for (const [el, preventScroll] of [[lost, true], [last, false]] as const) {
+        if (el instanceof HTMLElement && el.isConnected && box.contains(el)) el.focus({ preventScroll });
         if (box.contains(document.activeElement)) return;
       }
       controls()[0]?.focus();
