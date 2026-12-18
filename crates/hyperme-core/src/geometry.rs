@@ -730,7 +730,8 @@ pub struct Follow {
 /// live. Straight above or below, the axis along the edge keeps the panel's offset from Hyper and
 /// slides to stay 12 pt inside. Beside Hyper, the panel lies at the same 8 pt and the same line
 /// as [`sheet`] puts it, so with nothing forced the offset never changes (R-19). The result is
-/// always fully inside that screen's usable area. Pure: no allocation, no lock.
+/// always fully inside that screen's usable area. `None` with no screen, or when the panel would
+/// have no width or height there (nothing moves). Pure: no allocation, no lock.
 pub fn follow(
     cell: Rect,
     frame: Rect,
@@ -801,6 +802,10 @@ pub fn follow(
     // partly outside it during a drag.
     let width = width.min(x_axis.hi - x_axis.lo).max(0.0);
     let height = height.min(y_axis.hi - y_axis.lo).max(0.0);
+    // No room at all on its side and none to hop to: no frame (a panel of no size is never drawn).
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
     Some(Follow {
         frame: Rect {
             x: x.min(x_axis.hi - width).max(x_axis.lo),
@@ -2356,6 +2361,30 @@ mod tests {
     }
 
     /// AC-5: no screen, no frame.
+    #[test]
+    fn panel_with_no_room_gives_nothing() {
+        // Spec 1049 R-7 (review of slice 2, item 6): above Hyper at the very top of a short
+        // screen there is no room, and the side below cannot take the remembered height: no frame
+        // of no height is given (Swift would drop it while Rust kept it).
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 600.0,
+        };
+        let cell = cell_at(450.0, 0.0);
+        let frame = Rect {
+            x: 340.0,
+            y: 0.0,
+            width: 420.0,
+            height: 400.0,
+        };
+        assert_eq!(
+            follow(cell, frame, PanelSide::Above, SHEET_DEFAULT, &[area], None),
+            None
+        );
+    }
+
     #[test]
     fn panel_with_no_screen_gives_nothing() {
         let s = sheet(Place::bottom_centre(LAPTOP), LAPTOP, SHEET_DEFAULT);
