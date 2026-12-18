@@ -1,5 +1,7 @@
 //! The Today view in Home: meetings, task lines and what is waiting, and the actions on a row.
 
+use std::collections::HashMap;
+
 use super::*;
 
 /// One of today's meetings as Home lists it.
@@ -32,6 +34,138 @@ pub struct LineRow {
     pub rolled: u32,
     /// A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9).
     pub reply: bool,
+    /// Where the task came from, as the row's tag says it (#1029, AC-4).
+    pub source: SourceTag,
+    /// A mail task's sender, shown before its subject (#1029, AC-1).
+    pub sender: Option<String>,
+}
+
+/// A row's source tag (#1029, AC-4): `key` picks its colour on the page, `label` is its word.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct SourceTag {
+    /// `you` (added in HyperMe), `mail`, `calendar`, a connector's id (`github`, `linear`), or
+    /// `other` for a mirror whose pull is gone.
+    pub key: String,
+    pub label: String,
+}
+
+/// What a page read needs to label its rows (#1029): the tag of each pull that mirrors tasks,
+/// from the connectors' registry, and the sender of each cached mail thread. The default
+/// labels nothing: every mirror reads as `other` and no row is a Reply.
+#[derive(Debug, Default)]
+pub struct RowLabels {
+    /// Each mirroring pull's server, its tag, and whether it pulls mail.
+    pulls: Vec<(String, SourceTag, bool)>,
+    /// (account, thread id) to the sender's name, else address.
+    senders: HashMap<(String, String), String>,
+}
+
+impl RowLabels {
+    /// Reads the registry's mirroring pulls and the mail cache once. A mail pull is one that
+    /// `mail_pulls` (commands.rs) also counts, `into = "mail"` and mirrored, so the row's Reply
+    /// and the Reply command agree. Where two connectors share a server id, the first wins.
+    pub fn new(registry: &hyperme_core::registry::Registry, mail: &dyn sync::MailStore) -> Self {
+        let pulls = registry
+            .connectors()
+            .iter()
+            .flat_map(|c| c.pulls.iter().filter(|p| p.mirror).map(move |p| (c, p)))
+            .map(|(c, p)| {
+                let (key, label) = match p.into.as_str() {
+                    "mail" => ("mail".to_owned(), "Mail".to_owned()),
+                    "events" => ("calendar".to_owned(), "Calendar".to_owned()),
+                    _ => (c.id.clone(), c.name.clone()),
+                };
+                (p.server.clone(), SourceTag { key, label }, p.into == "mail")
+            })
+            .collect();
+        let senders = mail
+            .all(None)
+            .unwrap_or_else(|e| {
+                tracing::warn!("task rows: mail senders: {e}");
+                Vec::new()
+            })
+            .into_iter()
+            .filter_map(|t| {
+                let who = t.sender.name.or(t.sender.address)?;
+                Some(((t.account, t.id), who))
+            })
+            .collect();
+        RowLabels { pulls, senders }
+    }
+
+    /// A row for task `id` titled `title`, from the item it mirrors, if any.
+    fn row(&self, id: TaskId, title: &str, mirror: Option<Mirrored<'_>>) -> LineRow {
+        let mut row = LineRow {
+            id,
+            title: title.to_owned(),
+            marks: Vec::new(),
+            stale: false,
+            rolled: 0,
+            reply: false,
+            source: SourceTag {
+                key: "you".to_owned(),
+                label: "You".to_owned(),
+            },
+            sender: None,
+        };
+        let Some(m) = mirror else { return row };
+        match self.pulls.iter().find(|(server, _, _)| server == m.name) {
+            Some((_, tag, mail)) => {
+                row.source = tag.clone();
+                row.reply = *mail;
+                if *mail {
+                    // AC-3: stored titles keep "Reply: "; the row shows the subject alone.
+                    row.title = title.strip_prefix("Reply: ").unwrap_or(title).to_owned();
+                    row.sender = m.account.and_then(|account| {
+                        self.senders
+                            .get(&(account.to_owned(), m.reference.to_owned()))
+                            .cloned()
+                    });
+                }
+            }
+            None => {
+                row.source = SourceTag {
+                    key: "other".to_owned(),
+                    label: m.name.to_owned(),
+                };
+            }
+        }
+        row
+    }
+}
+
+/// The item a task mirrors, as [`RowLabels::row`] reads it.
+#[derive(Clone, Copy)]
+struct Mirrored<'a> {
+    name: &'a str,
+    account: Option<&'a str>,
+    reference: &'a str,
+}
+
+impl<'a> Mirrored<'a> {
+    fn of_line(m: &'a brief::MirrorRef) -> Self {
+        Mirrored {
+            name: &m.name,
+            account: m.account.as_deref(),
+            reference: &m.reference,
+        }
+    }
+
+    fn of_source(source: &'a Source) -> Option<Self> {
+        match source {
+            Source::HyperMe => None,
+            Source::Mirror {
+                name,
+                account,
+                reference,
+                ..
+            } => Some(Mirrored {
+                name,
+                account: account.as_deref(),
+                reference,
+            }),
+        }
+    }
 }
 
 /// A task under "Waiting on", with the blocker's title (R-10).
@@ -78,12 +212,14 @@ pub(super) fn hhmm(at: UtcDateTime, zone: &dyn Zone) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
-/// Builds the Today block from the view and today's meetings at `now`.
+/// Builds the Today block from the view and today's meetings at `now`, each row labelled by
+/// `labels` (#1029).
 pub fn today_page(
     view: &TodayView,
     meetings: &[sync::Meeting],
     now: UtcDateTime,
     zone: &dyn Zone,
+    labels: &RowLabels,
 ) -> TodayPage {
     let next = meetings.iter().position(|m| m.start > now);
     let meetings = meetings
@@ -123,12 +259,10 @@ pub fn today_page(
                 }
             }
             LineRow {
-                id: l.id,
-                title: l.title.clone(),
                 marks,
                 stale: l.stale,
                 rolled: l.rolled,
-                reply: false,
+                ..labels.row(l.id, &l.title, l.mirror.as_ref().map(Mirrored::of_line))
             }
         })
         .collect::<Vec<_>>();
@@ -155,8 +289,9 @@ pub fn today_page(
     }
 }
 
-/// Later's days from [`order_later`]'s lines, which are in day order (#531).
-pub fn later_days(lines: &[LaterLine<'_>], today: Date) -> Vec<LaterDay> {
+/// Later's days from [`order_later`]'s lines, which are in day order (#531), each row labelled
+/// by `labels` (#1029).
+pub fn later_days(lines: &[LaterLine<'_>], today: Date, labels: &RowLabels) -> Vec<LaterDay> {
     let mut days: Vec<LaterDay> = Vec::new();
     for line in lines {
         let task = line.task;
@@ -173,12 +308,9 @@ pub fn later_days(lines: &[LaterLine<'_>], today: Date) -> Vec<LaterDay> {
             marks.push(format!("after {}", on.title));
         }
         let row = LineRow {
-            id: task.id,
-            title: task.title.clone(),
             marks,
-            stale: false,
             rolled: task.rolled,
-            reply: false,
+            ..labels.row(task.id, &task.title, Mirrored::of_source(&task.source))
         };
         let key = line.day.to_string();
         match days.last_mut() {
@@ -203,16 +335,6 @@ fn later_label(day: Date, today: Date) -> String {
             format!("{} {}", crate::calendar::short_day(day), day.year())
         }
         _ => crate::calendar::short_day(day),
-    }
-}
-
-/// Marks the Reply tasks of `page` (spec 381 R-9): lines mirrored by a mail pull named in
-/// `mirrors`. Today's order is untouched.
-pub fn mark_replies(page: &mut TodayPage, view: &TodayView, mirrors: &[String]) {
-    for row in &mut page.lines {
-        row.reply = view.lines.iter().any(|l| {
-            l.id == row.id && l.mirror.as_ref().is_some_and(|m| mirrors.contains(&m.name))
-        });
     }
 }
 

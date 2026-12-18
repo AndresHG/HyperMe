@@ -67,6 +67,8 @@
 
   /* Colour, light: Apple's semantic system colours as AppKit reports them on macOS 26. */
   --color-blue: #0088ff;
+  --color-blue-text: #0063c7;         /* blue text that meets WCAG AA on white */
+  --color-blue-soft: rgba(0, 136, 255, 0.1);
   --color-label: rgba(0, 0, 0, 0.847);
   --color-label-secondary: rgba(0, 0, 0, 0.498);
   --color-label-tertiary: rgba(0, 0, 0, 0.259);
@@ -95,6 +97,10 @@
   --color-orange-soft: rgba(255, 141, 40, 0.14);
   --color-green: #34c759;
   --color-green-text: #1a7f37;
+  --color-green-soft: rgba(52, 199, 89, 0.12);
+  /* Linear's source colour in a task row (#1048): teal, so its tint never reads as the selected row. */
+  --color-teal-text: #00808a;
+  --color-teal-soft: rgba(0, 160, 170, 0.14);
   --color-yellow: #ffcc00;
   --color-fill: rgba(0, 0, 0, 0.05);
   --color-scrim: rgba(0, 0, 0, 0.2);
@@ -137,6 +143,8 @@
     --color-separator: rgba(255, 255, 255, 0.098);
     --color-window-bg: #1e1e1e;
     --color-blue: #0091ff;
+    --color-blue-text: #6cb8ff;         /* blue text that meets WCAG AA on the dark content background */
+    --color-blue-soft: rgba(0, 145, 255, 0.18);
     --color-content-bg: #1e1e1e;
     --color-sidebar-bg: #262628;
     --color-card-bg: #262629;
@@ -156,6 +164,9 @@
     --color-orange-soft: rgba(255, 146, 48, 0.16);
     --color-green: #30d158;
     --color-green-text: #4ade80;
+    --color-green-soft: rgba(48, 209, 88, 0.16);
+    --color-teal-text: #5fd4dc;
+    --color-teal-soft: rgba(95, 212, 220, 0.16);
     --color-yellow: #ffd600;
     --color-fill: rgba(255, 255, 255, 0.08);
     --color-scrim: rgba(0, 0, 0, 0.4);
@@ -176,6 +187,8 @@
   --color-separator: rgba(255, 255, 255, 0.098);
   --color-window-bg: #1e1e1e;
   --color-blue: #0091ff;
+  --color-blue-text: #6cb8ff;         /* blue text that meets WCAG AA on the dark content background */
+  --color-blue-soft: rgba(0, 145, 255, 0.18);
   --color-content-bg: #1e1e1e;
   --color-sidebar-bg: #262628;
   --color-card-bg: #262629;
@@ -195,6 +208,9 @@
   --color-orange-soft: rgba(255, 146, 48, 0.16);
   --color-green: #30d158;
   --color-green-text: #4ade80;
+  --color-green-soft: rgba(48, 209, 88, 0.16);
+  --color-teal-text: #5fd4dc;
+  --color-teal-soft: rgba(95, 212, 220, 0.16);
   --color-yellow: #ffd600;
   --color-fill: rgba(255, 255, 255, 0.08);
   --color-scrim: rgba(0, 0, 0, 0.4);
