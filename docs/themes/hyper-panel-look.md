@@ -21,12 +21,13 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   with one To do tab in place of Today and Waiting,
   with its scope rule ("glance and act on one thing in the panel; compose, configure, browse, edit
   and review in Home") and mockups in `docs/ux/quick-panel-native/`.
-  Slice 0 (18 December 2026, [results](../results/2026-12-18-quick-panel-slice-0.md)) settled two
-  things. On macOS 26 the child window follows Hyper's window-server drag in the same frame, so
-  the hide-and-show fallback is not needed there. Linking SwiftUI costs under 0.1 MB at rest, so
-  7.3 allows it, with AppKit still the default. Its one surprise: re-framing the child from
-  press-plus-pointer drifts 2 to 7 pt, so the hop and the shrink read Hyper's frame from the window
-  server instead.
+  Slice 0 (18 December 2026, [results](../results/2026-12-18-quick-panel-slice-0.md)), on the
+  macOS 26 runner: the child window follows Hyper's window-server drag in the same frame, and can be
+  re-framed mid-drag to the point when placed from Hyper's frame as AppKit holds it
+  (`hyper.frame`); placed from press plus pointer or the window server it held the gap to AppKit's
+  frame (2 to 7 pt). Slice 1 builds the child-window path; whether the hide-and-show fallback is
+  needed waits for the owner's run B. Linking SwiftUI costs under 0.1 MB at rest, so 7.3 allows
+  it, with AppKit still the default.
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
   [research](../research/2026-12-03-companion-avatar.md)).
 - The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec
