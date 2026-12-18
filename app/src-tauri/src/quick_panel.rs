@@ -215,9 +215,11 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
 // ---- Slice 2: the switch, the model, the geometry function and the panel's state ----
 
 /// The native panel's window title (`QuickPanel.swift`, AC-1), as the reader finds it.
+#[cfg(target_os = "macos")]
 pub const TITLE: &str = "Quick panel";
 
 /// R-17a: the environment variable that turns the native panel on until slice 7.
+#[cfg(target_os = "macos")]
 pub const SWITCH: &str = "HYPERME_NATIVE_PANEL";
 
 /// R-17a: the native panel only when the variable is exactly `1`.
@@ -499,7 +501,9 @@ fn place_in(
 }
 
 /// The commands Rust sends the panel (interface.md, "Commands, Rust to Swift"), behind a trait so
-/// the handler is tested with a fake on every platform. Frames are AppKit's.
+/// the handler is tested with a fake on every platform. Frames are AppKit's. Only the Mac opens,
+/// places and closes a panel, so elsewhere those methods are called by nothing but the tests.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub trait Renderer {
     fn geometry_context(&self, values: &[f64]);
     fn open(&self, model: &[u8], frame: Frame, side: u8, parented: bool);
