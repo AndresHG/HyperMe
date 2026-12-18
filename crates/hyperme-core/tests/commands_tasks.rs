@@ -761,6 +761,19 @@ async fn an_added_task_starts_with_a_capital_letter() {
         ("3 calls to make", "3 calls to make"),
         ("@ana review the draft", "@ana review the draft"),
         ("#bug triage", "#bug triage"),
+        // #1057: a first word that is a bare domain, a path or a file name is left as said.
+        ("example.com review", "example.com review"),
+        ("ejemplo.es revisar", "ejemplo.es revisar"),
+        ("github.com/org/repo triage", "github.com/org/repo triage"),
+        ("github.com/org/repo revisar", "github.com/org/repo revisar"),
+        ("src/main.rs fix", "src/main.rs fix"),
+        ("docs/x.md revisar", "docs/x.md revisar"),
+        ("~/notes.md tidy up", "~/notes.md tidy up"),
+        ("~/Documentos ordenar", "~/Documentos ordenar"),
+        ("package.json update", "package.json update"),
+        ("www.example.com check", "www.example.com check"),
+        ("ana@ejemplo.es contestar", "ana@ejemplo.es contestar"),
+        ("etc. llamar al banco", "Etc. llamar al banco"),
     ];
     for (said, want) in cases {
         let store = MemoryTaskStore::default();
