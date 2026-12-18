@@ -173,6 +173,37 @@ fn a_new_setting_is_left_out_until_it_is_allowed() {
     assert!(lines.contains("history.keep_traces = on"));
 }
 
+/// Issue 1025 AC-4: the English-and-Spanish switch shows as on or off when the file has it, and
+/// not at all when an older file lacks it.
+#[test]
+fn issue1025_the_languages_switch_shows_on_or_off() {
+    let line = |config: &toml::Table| {
+        settings_lines(config)
+            .into_iter()
+            .find(|l| l.starts_with("speech.english_and_spanish_only"))
+    };
+    let mut config = config();
+    assert_eq!(line(&config), None);
+    let speech = config["speech"].as_table_mut().unwrap();
+    speech.insert(
+        "english_and_spanish_only".into(),
+        toml::Value::Boolean(true),
+    );
+    assert_eq!(
+        line(&config).as_deref(),
+        Some("speech.english_and_spanish_only = on")
+    );
+    let speech = config["speech"].as_table_mut().unwrap();
+    speech.insert(
+        "english_and_spanish_only".into(),
+        toml::Value::Boolean(false),
+    );
+    assert_eq!(
+        line(&config).as_deref(),
+        Some("speech.english_and_spanish_only = off")
+    );
+}
+
 /// AC-7 (R-15, R-15a): the issue link opens the bug template with the context prefilled, under
 /// 6,000 characters even with many traces, with no warning line, crash text or description; a
 /// report started from a failed item puts that item first.
