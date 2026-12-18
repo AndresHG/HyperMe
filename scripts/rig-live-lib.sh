@@ -160,8 +160,11 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
 # nearest Hyper's middle stays within DRAG_HOLD_PT of the settled one. A change past that opens a
 # hop: for DRAG_HOP_MS any offset is allowed, then the panel must be on Hyper's other side on
 # some axis (else it moved without a hop), its new offset settles, and another hop may not start
-# within DRAG_HOP_BACK_MS (R-7). AC-6's drag goes through a hop, so a drag with none is red. A
-# shrink keeps the nearest corner, so it needs no exception here.
+# within DRAG_HOP_BACK_MS (R-7). AC-6's drag goes through a hop, so a drag with none is red.
+# Not here yet, for slice 6 to add before the check leaves rig/awaiting-checks.txt: R-19's other
+# exception (while the panel shrinks, the offset is the one geometry gives for that frame; today a
+# shrink that moves the nearest corner reads as a jump), and AC-6's one `placed` per hop with the
+# new side, and Hyper's set_sheet_open side following it.
 # Status 0 green; 1 red; 3 not measured (no usable area, no sample, Hyper on screen in no frame,
 # or moved in fewer than DRAG_MIN_MOVED frames: the drag did not happen), never green. Says the
 # frames, hops and largest offset change, and the sampler's own cost line when there is one.
@@ -482,13 +485,19 @@ tracking_body() { # <report> [unreliable checks, one a line] [broken lists]
     sed -n 's/^\([a-z_]*\)$/- live::\1: unreliable (red, then ok on the retry)/p' "$2"
   fi
   # A check awaiting a slice (rig/awaiting-checks.txt) is named as such, not as failed; whether
-  # its line is red is live_verdict's to say, in the night's word.
+  # its line is red is live_verdict's to say, in the night's word. A `not ok` a verdict wrote for
+  # it, because it did not report once (the next line says so), is a failure all the same.
   awk -v awaiting=" $(awaiting_names live 2> /dev/null | tr '\n' ' ') " '
-    /^not ok / && $0 == "not ok " $3 && index(awaiting, " " $3 " ") { n++; print "- live::" $3 ": not ok, awaiting the slice that makes it pass"; next }
+    function flush(failed) {
+      if (held != "") print "- live::" held (failed ? ": failed" : ": not ok, awaiting the slice that makes it pass")
+      held = ""
+    }
+    held != "" { flush($0 ~ /^#   reported [0-9]+ times, not once$/) }
+    /^not ok / && $0 == "not ok " $3 && index(awaiting, " " $3 " ") { n++; held = $3; next }
     /^not ok / { n++; if ($3 ~ /^[a-z_]+$/) print "- live::" $3 ": failed"; else print "- a check whose name is not a check name: failed"; next }
     /^ok [^ ]+ # SKIP/ { n++; if ($2 ~ /^[a-z_]+$/) print "- live::" $2 ": not measured"; else print "- a check whose name is not a check name: not measured"; next }
     /^ok / { n++; good++ }
-    END { printf "\n%d of %d checks ok\n", good, n }
+    END { flush(0); printf "\n%d of %d checks ok\n", good, n }
   ' "$1"
 }
 

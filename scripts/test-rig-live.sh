@@ -564,11 +564,18 @@ body_names_awaiting() {
     && ! grep -q 'two: failed' "$scratch/body.out"
 }
 expect 0 "the tracking issue names an awaiting check as awaiting, not failed" body_names_awaiting
-real_live_list() {
-  AWAITING="$root/rig/awaiting-checks.txt" awaiting_names live | grep -qx panel_follows_drag \
-    && live_names "$root/rig/live-checks.txt" | grep -qx panel_follows_drag
+body_unreported_fails() {
+  printf '# live\nok one\nnot ok two\n#   reported 0 times, not once\n' > "$scratch/body2.tap"
+  AWAITING="$scratch/awaiting-two.txt" tracking_body "$scratch/body2.tap" > "$scratch/body2.out"
+  grep -qx -- '- live::two: failed' "$scratch/body2.out" && ! grep -q awaiting "$scratch/body2.out"
 }
-expect 0 "rig/awaiting-checks.txt's live check is a check of rig/live-checks.txt" real_live_list
+expect 0 "the tracking issue names an awaiting check that never reported as failed" body_unreported_fails
+real_live_list() { # the repository's own list reads, and each live name on it is a listed check
+  local names t
+  names=$(AWAITING="$root/rig/awaiting-checks.txt" awaiting_names live) || return 1
+  for t in $names; do live_names "$root/rig/live-checks.txt" | grep -qx "$t" || { echo "$t is not a listed check"; return 1; }; done
+}
+expect 0 "rig/awaiting-checks.txt reads, and its live names are checks of rig/live-checks.txt" real_live_list
 
 # --- Spec 1049 AC-6: the panel follows a drag (drag_verdict, on made-up sampler files) ---------
 

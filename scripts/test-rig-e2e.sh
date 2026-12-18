@@ -240,11 +240,17 @@ verdict_case 1 "a line of the list that does not read is red" 'e2e::two\n' 'ok o
 verdict_case 0 "with nothing awaiting, every test ok once is green" '# none\n' 'ok one\nok two\n'
 unreadable() { (setup awaiting > /dev/null && AWAITING="$work/none.txt" && printf 'ok one\n' > "$tap" && tests=one e2e_verdict) > /dev/null 2>&1; }
 if unreadable; then fail "an awaiting list that cannot be read is red"; else pass "an awaiting list that cannot be read is red"; fi
-real_list() { (setup awaiting > /dev/null && awaiting_names e2e && awaiting_names live) > "$scratch/names.out" 2>&1; }
-if real_list && grep -qx panel_tabs_show_the_seed "$scratch/names.out" && grep -qx panel_follows_drag "$scratch/names.out"; then
-  pass "rig/awaiting-checks.txt reads, with this slice's two checks"
+# The repository's own list: it reads, and each e2e name on it is a listed test (the live ones are
+# scripts/test-rig-live.sh's).
+real_list() {
+  (setup awaiting > /dev/null && names=$(awaiting_names e2e) && for t in $names; do
+    case " $tests " in *" $t "*) ;; *) echo "$t is not a listed test"; exit 1 ;; esac
+  done) > "$scratch/names.out" 2>&1
+}
+if real_list; then
+  pass "rig/awaiting-checks.txt reads, and its e2e names are listed tests"
 else
-  fail "rig/awaiting-checks.txt reads, with this slice's two checks ($(tr '\n' ' ' < "$scratch/names.out"))"
+  fail "rig/awaiting-checks.txt reads, and its e2e names are listed tests ($(tr '\n' ' ' < "$scratch/names.out"))"
 fi
 
 # Spec 975, AC-32: the end-of-run check on the stand-in's record, the Keychain count and the
