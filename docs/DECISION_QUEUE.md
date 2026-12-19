@@ -73,10 +73,6 @@ If a thread is not sure which class a question is, it is blocking.
 - Default and veto: [#1119](https://github.com/AndresHG/hyperme/issues/1119), Shift-Return reaches the app in front unless a
   mail row in the quick panel is selected (spec 1049, section 5.6).
 - Default and veto: [#1122](https://github.com/AndresHG/hyperme/issues/1122), the quick panel's GitHub and Linear rows show a plain glyph, not the companies' logos (spec 1049, slice 3's design pass).
-- Default and veto: [#1123](https://github.com/AndresHG/hyperme/issues/1123), the next event is a plain row with the time as its note (spec 1049, slice 3's design pass).
-- Default and veto: [#1124](https://github.com/AndresHG/hyperme/issues/1124), the GitHub offer sits on its own line under the ticked row (spec 1049, slice 3's design pass).
-- Default and veto: [#1125](https://github.com/AndresHG/hyperme/issues/1125), notes such as due today are grey, not coloured (spec 1049, slice 3's design pass).
-- Default and veto: [#1126](https://github.com/AndresHG/hyperme/issues/1126), the red error line has no Retry button (spec 1049, slice 3's design pass).
 
 ## What is not a card
 
