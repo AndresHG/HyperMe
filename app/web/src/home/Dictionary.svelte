@@ -38,7 +38,7 @@
   const opened = new SvelteSet<string>();
   let fits = $state<Record<string, { n: number; left: number }>>({});
   let menuOpen = $state(false);
-  let menuAt = $state({ x: 0, y: 0 });
+  let menuAt = $state({ x: 0, y: 0, above: 0 });
   let menuFor = $state<Target | null>(null);
 
   const learned = $derived(view?.learned ?? []);
@@ -175,7 +175,7 @@
   function showMenu(e: MouseEvent, t: Target) {
     const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menuFor = t;
-    menuAt = { x: at.left, y: at.bottom + 4 };
+    menuAt = { x: at.left, y: at.bottom + 4, above: at.top };
     menuOpen = true;
   }
 
@@ -340,7 +340,7 @@
       </div>
     {/each}
   </div>
-  <Menu items={menuItems} bind:open={menuOpen} x={menuAt.x} y={menuAt.y} label="Misspelling" onpick={picked} />
+  <Menu items={menuItems} bind:open={menuOpen} x={menuAt.x} y={menuAt.y} above={menuAt.above} label="Misspelling" onpick={picked} />
   {#if view && !rows.length}
     <p class="dict-empty">No words yet. Add names, products and jargon, or fix a word from a dictation on Home.</p>
   {/if}

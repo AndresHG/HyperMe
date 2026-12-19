@@ -858,6 +858,10 @@ mod stand_ins {
         std::collections::BTreeMap<u16, std::collections::BTreeMap<String, Vec<String>>>,
     > = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+    /// Every model request and model list in the order they came, with the port that received
+    /// each (spec 1037, R-9): `models` for `GET /v1/models` (a warm-up), else the model named.
+    static HITS: std::sync::Mutex<Vec<(u16, String)>> = std::sync::Mutex::new(Vec::new());
+
     /// The last system message each model was sent (#971).
     static SYSTEMS: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -867,7 +871,8 @@ mod stand_ins {
     /// model it names and keeps the last system message of each (`GET /rig/system`, #971); `GET /v1/models` lists the
     /// four models (`rig` and one per task). `GET /rig/keychain-calls` answers how many times
     /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
-    /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/marks` the mark's state
+    /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/hits` every model request and
+    /// warm-up in order, by port (spec 1037, R-9); `GET /rig/marks` the mark's state
     /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
     /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5).
     pub async fn serve_cleanup(listener: TcpListener, cleanup: super::Cleanup) {
@@ -935,10 +940,19 @@ mod stand_ins {
         } else if request.starts_with("GET /rig/said ") {
             let said = SAID.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(said).to_string())
+        } else if request.starts_with("GET /rig/hits ") {
+            let hits: Vec<Value> = HITS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .map(|(port, hit)| json!({"port": port, "hit": hit}))
+                .collect();
+            ("application/json", json!(hits).to_string())
         } else if request.starts_with("GET /rig/system ") {
             let systems = SYSTEMS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(systems).to_string())
         } else if request.starts_with("GET ") {
+            hit(port, "models");
             let models: Vec<Value> = ["rig".to_owned(), super::SPARE.to_owned()]
                 .into_iter()
                 .chain(hyperme_core::config::Task::ALL.map(super::task_model))
@@ -1018,6 +1032,7 @@ mod stand_ins {
             .as_ref()
             .and_then(|b| b["model"].as_str().map(str::to_owned))
             .unwrap_or_default();
+        hit(port, &model);
         let system = body
             .as_ref()
             .and_then(|b| b["messages"].as_array())
@@ -1046,6 +1061,12 @@ mod stand_ins {
             .or_default()
             .push(said);
         (model, system)
+    }
+
+    fn hit(port: u16, what: &str) {
+        HITS.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((port, what.to_owned()));
     }
 
     fn body(request: &str) -> Option<Value> {
@@ -1655,7 +1676,8 @@ reasoning = ["off"]
     }
 
     /// Spec 1037 AC-10: `GET /rig/said` gives every request's body by the port that received it
-    /// and the model it named, so a test can tell which host received the words.
+    /// and the model it named, so a test can tell which host received the words; R-9: `GET
+    /// /rig/hits` gives the requests and warm-ups in order, so a test can tell which came first.
     #[test]
     fn the_cleanup_stand_in_keeps_each_request_by_port() {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1697,6 +1719,19 @@ reasoning = ["off"]
             assert_eq!(got.as_array().map(Vec::len), Some(1), "{said}");
             let got = got[0].as_str().unwrap();
             assert!(got.contains("<command>move it</command>") && got.contains("rules"));
+
+            // Spec 1037, R-9: a warm-up and a request, in the order they came, by port.
+            send("GET /v1/models HTTP/1.1\r\n\r\n".into()).await;
+            let hits: serde_json::Value =
+                serde_json::from_str(&send("GET /rig/hits HTTP/1.1\r\n\r\n".into()).await).unwrap();
+            let here: Vec<&str> = hits
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|h| h["port"] == port)
+                .map(|h| h["hit"].as_str().unwrap())
+                .collect();
+            assert_eq!(here, ["rig-said-test", "models"], "{hits}");
         });
     }
 

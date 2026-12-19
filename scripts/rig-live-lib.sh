@@ -237,6 +237,32 @@ drag_verdict() { # <samples>
     }' "$1"
 }
 
+# Spec 1037, R-9 (the owner's Q-8, #1087): the command key opens the Commands host before the
+# command is sent, and the dictation key never does. <port> and <model> are the Commands host's
+# (the scored stand-in's, on a port of its own). <after_fn> and <after_command> are the rig's
+# /rig/hits entries ({port, hit}, in order; hit `models` is a warm-up) that came after a real
+# press of the dictation key and after a real press of the command key. After the dictation key:
+# a model request on any port (the press landed) and no warm-up of the Commands host. After the
+# command key: a warm-up of the Commands host before its first request for the command.
+warm_verdict() { # <port> <model> <after_fn> <after_command>
+  local why
+  why=$(jq -nr --argjson p "$1" --arg m "$2" --argjson f "$3" --argjson c "$4" '
+    def first(cond): (to_entries | map(select(.value | cond)) | first | .key) // null;
+    ($f | first(.hit != "models")) as $fn_landed
+    | ($f | first(.port == $p and .hit == "models")) as $fn_warmed
+    | ($c | first(.port == $p and .hit == $m)) as $sent
+    | ($c | first(.port == $p and .hit == "models")) as $warmed
+    | if $fn_landed == null then "the dictation key made no model request: its press did not land"
+      elif $fn_warmed != null then "the dictation key warmed the Commands host (Q-8)"
+      elif $sent == null then "the command key made no request to the Commands host: its press did not land"
+      elif $warmed == null then "the command key did not warm the Commands host"
+      elif $warmed > $sent then "the Commands host was warmed after the command was sent"
+      else empty end' 2> /dev/null) || { echo "the rig's requests were not read"; return 1; }
+  [ -z "$why" ] && return 0
+  echo "$why"
+  return 1
+}
+
 # #1061: Home opened from a saved place off the display lies wholly on it, moved the least: its
 # saved <kept> `y width height` unchanged. <frame> is the gesture helper's `frame` line: Home's
 # window then the main display, `x y width height` each.

@@ -40,7 +40,7 @@
   let confirmDelete = $state(false);
   let models = $state<MenuItem[]>([]);
   let menuOpen = $state(false);
-  let menuAt = $state({ x: 0, y: 0 });
+  let menuAt = $state({ x: 0, y: 0, above: 0 });
   let field = $state<HTMLTextAreaElement>();
   let scroller = $state<HTMLElement>();
   // The list of chats (L-2): a popover under the Chats button, with the row the arrows are on.
@@ -51,7 +51,7 @@
   let searchField = $state<HTMLInputElement>();
   // The thread actions (L-1): Delete sits in a small menu, never as a bare button.
   let moreOpen = $state(false);
-  let moreAt = $state({ x: 0, y: 0 });
+  let moreAt = $state({ x: 0, y: 0, above: 0 });
   const moreItems: MenuItem[] = [{ id: 'delete', label: 'Delete chat…', danger: true }];
   // New question with nothing asked yet: the page offers the recent chats (L-4).
   const RECENT = 5;
@@ -219,7 +219,7 @@
 
   function showMore(e: MouseEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    moreAt = { x: rect.left, y: rect.bottom + 4 };
+    moreAt = { x: rect.left, y: rect.bottom + 4, above: rect.top };
     moreOpen = true;
   }
 
@@ -272,7 +272,7 @@
   async function switchModel(e: MouseEvent) {
     if (!info) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    menuAt = { x: rect.left, y: rect.bottom + 4 };
+    menuAt = { x: rect.left, y: rect.bottom + 4, above: rect.top };
     // A mail thread asks the email model, Chat the chat model (spec 560, R-26).
     const provider = mail ? info.email_provider : info.provider;
     const current = mail ? info.email_model : info.model;
@@ -520,8 +520,8 @@
       <p class="hint">↵ to send · ⇧↵ for a new line · hold {dictationKey} to dictate</p>
     {/if}
   </div>
-  <Menu items={moreItems} bind:open={moreOpen} x={moreAt.x} y={moreAt.y} label="Chat actions" onpick={() => (confirmDelete = true)} />
-  <Menu items={models} bind:open={menuOpen} x={menuAt.x} y={menuAt.y} label="Switch model" onpick={(id) => regenerate(id)} />
+  <Menu items={moreItems} bind:open={moreOpen} x={moreAt.x} y={moreAt.y} above={moreAt.above} label="Chat actions" onpick={() => (confirmDelete = true)} />
+  <Menu items={models} bind:open={menuOpen} x={menuAt.x} y={menuAt.y} above={menuAt.above} label="Switch model" onpick={(id) => regenerate(id)} />
 </section>
 
 <style>
