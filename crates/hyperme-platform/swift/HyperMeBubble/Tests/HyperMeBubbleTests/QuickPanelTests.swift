@@ -749,7 +749,7 @@ final class QuickPanelTests: XCTestCase {
         let (c, list) = try todoPanel()
         let offer = try XCTUnwrap(list.offerView)
         XCTAssertEqual(offer.accessibilityIdentifier(), "offer:task:13")
-        XCTAssertEqual(offer.question.stringValue, "Close it in GitHub too?")
+        XCTAssertEqual(offer.question.stringValue, "Close in GitHub?")
         XCTAssertEqual(offer.yes.title, "Yes")
         XCTAssertEqual(offer.notNow.title, "Not now")
         XCTAssertFalse(offer.keysHint.isHidden)
@@ -1126,24 +1126,31 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// 5.6 (design gate): at the smallest size the offer fits on its row: the question shortens
-    /// on one line and Yes and Not now stay whole inside the row.
+    /// 5.6 (design gate): at both sizes the offer fits on its row, one line: the question's whole
+    /// text shows (the title gives way, not the question), and Yes and Not now stay whole inside
+    /// the row.
     func testTheOfferFitsAtTheSmallestSize() throws {
-        let c = makeController()
-        c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: 360, height: 400), side: 1, parented: false))
-        c.apply(.update(todoModel))
-        layout(c)
-        let list = try XCTUnwrap(c.panel?.panelView.rowList)
-        let row = try XCTUnwrap(list.row("task:13"))
-        let offer = try XCTUnwrap(row.offer)
-        XCTAssertEqual(offer.question.maximumNumberOfLines, 1)
-        XCTAssertEqual(row.frame.height, Tokens.Size.rowHeight)
-        for b in [offer.yes, offer.notNow] {
-            let f = b.convert(b.bounds, to: row)
-            XCTAssertLessThanOrEqual(f.maxX, row.bounds.maxX + 0.5)
-            XCTAssertGreaterThanOrEqual(f.width, b.intrinsicContentSize.width - 0.5)
+        for width in [360.0, 420.0] {
+            let c = makeController()
+            let height = width == 360 ? 400.0 : 520.0
+            c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: width, height: height), side: 1, parented: false))
+            c.apply(.update(todoModel))
+            layout(c)
+            let list = try XCTUnwrap(c.panel?.panelView.rowList)
+            let row = try XCTUnwrap(list.row("task:13"))
+            let offer = try XCTUnwrap(row.offer)
+            XCTAssertEqual(offer.question.maximumNumberOfLines, 1)
+            XCTAssertEqual(row.frame.height, Tokens.Size.rowHeight)
+            XCTAssertGreaterThanOrEqual(
+                offer.question.frame.width, offer.question.intrinsicContentSize.width - 0.5,
+                "at \(width) pt the question is not truncated")
+            for v in [offer.question, offer.yes, offer.notNow] as [NSView] {
+                let f = v.convert(v.bounds, to: row)
+                XCTAssertLessThanOrEqual(f.maxX, row.bounds.maxX + 0.5)
+                XCTAssertGreaterThanOrEqual(f.width, v.intrinsicContentSize.width - 0.5)
+            }
+            c.apply(.close(cause: 0))
         }
-        c.apply(.close(cause: 0))
     }
 }
 

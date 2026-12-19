@@ -162,7 +162,7 @@ struct PanelRow: Decodable, Equatable {
     }
 }
 
-/// The GitHub offer ("Close it in GitHub too?") shown in the note line under its row.
+/// The GitHub offer ("Close in GitHub?", Rust's short form) shown in its row's note place.
 struct PanelOffer: Decodable, Equatable {
     var rowId: String
     var question: String

@@ -2533,7 +2533,7 @@ mod tests {
             selected: some("task:12"),
             offer: Some(Offer {
                 row_id: "task:13".into(),
-                question: "Close it in GitHub too?".into(),
+                question: "Close in GitHub?".into(),
                 keys: true,
             }),
             menu: None,

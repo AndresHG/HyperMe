@@ -119,6 +119,20 @@ pub fn long_day(iso: &str) -> Option<String> {
     Some(format!("{} {} {}", day.weekday(), day.day(), day.month()))
 }
 
+/// The offer's question in the short form the panel's note place holds beside Yes and Not now at
+/// the panel's smallest width (360 pt): "Close AndresHG/HyperMe#350 in GitHub too?" is "Close in
+/// GitHub?". A question of another shape is kept as it is.
+pub fn short_question(question: &str) -> String {
+    question
+        .strip_suffix(" too?")
+        .and_then(|q| q.rsplit_once(" in "))
+        .filter(|(start, service)| start.starts_with("Close") && !service.is_empty())
+        .map_or_else(
+            || question.to_owned(),
+            |(_, service)| format!("Close in {service}?"),
+        )
+}
+
 /// Minutes until an event as Home's Schedule says them (`format.ts`, `duration`): `45 min`,
 /// `1 h 30 min`.
 pub fn in_minutes(minutes: i64) -> String {
@@ -507,7 +521,7 @@ impl Todo {
     pub fn offer_view(&self, now_ms: u64) -> Option<OfferView> {
         self.offer_shown(now_ms).map(|o| OfferView {
             row_id: o.row_id.clone(),
-            question: o.question.clone(),
+            question: short_question(&o.question),
             keys: o.keys(now_ms),
         })
     }
@@ -1532,5 +1546,32 @@ mod tests {
             &HashSet::new(),
         );
         assert_eq!(list.rows[0].0.soon.as_deref(), Some("in 1 h 30 min"));
+    }
+
+    /// Spec 1049 5.6 (design gate): the offer's question keeps its words at 360 pt: Rust sends
+    /// the short form, "Close in GitHub?", "Close in Linear?".
+    #[test]
+    fn the_offer_question_is_short() {
+        assert_eq!(
+            short_question("Close AndresHG/HyperMe#350 in GitHub too?"),
+            "Close in GitHub?"
+        );
+        assert_eq!(
+            short_question("Close it in Linear too?"),
+            "Close in Linear?"
+        );
+        assert_eq!(short_question("Close it?"), "Close it?");
+        let mut todo = todo_with(vec![line(1, &[])]);
+        todo.offer = Some(Offer {
+            task: 1,
+            row_id: "task:1".to_owned(),
+            question: "Close AndresHG/HyperMe#350 in GitHub too?".to_owned(),
+            at_ms: 0,
+            keyed: false,
+        });
+        assert_eq!(
+            todo.offer_view(0).map(|o| o.question).as_deref(),
+            Some("Close in GitHub?")
+        );
     }
 }

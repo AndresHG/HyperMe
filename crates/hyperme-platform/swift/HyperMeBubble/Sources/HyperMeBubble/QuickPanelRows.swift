@@ -490,8 +490,9 @@ func quickPanelButton(_ title: String, style: QuickPanelButtonStyle = .raised) -
 }
 
 /// The GitHub offer, in the note's place on its ticked row (5.6, "in the note line"): the
-/// question, "⏎" when ↵ may answer it, Yes (the main button) and Not now. The question shortens to
-/// what fits; it never wraps.
+/// question, "⏎" when ↵ may answer it, Yes (the main button) and Not now. The question keeps its
+/// words: the row's title gives way first (Rust sends a short form that fits at 360 pt); it never
+/// wraps.
 final class QuickPanelOfferView: NSStackView {
     let rowId: String
     let question = NSTextField(labelWithString: "")
@@ -515,8 +516,9 @@ final class QuickPanelOfferView: NSStackView {
         question.textColor = Tokens.Color.pillLabelSecondary
         question.lineBreakMode = .byTruncatingTail
         question.maximumNumberOfLines = 1
-        // The question gives way before the row's title does.
-        question.setContentCompressionResistancePriority(.init(NSLayoutConstraint.Priority.defaultLow.rawValue - 1), for: .horizontal)
+        // The row's title (`defaultLow`) truncates before the question does: the user must read
+        // what Yes does.
+        question.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         keysHint.font = .systemFont(ofSize: Tokens.Text.callout)
         keysHint.textColor = Tokens.Color.pillLabelSecondary
         keysHint.setAccessibilityIdentifier("offer-keys:" + offer.rowId)

@@ -121,7 +121,7 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   "more": "2 more in HyperMe",
   "done_line": "3 done",
   "selected": "task:12",
-  "offer": {"row_id": "task:13", "question": "Close it in GitHub too?", "keys": true},
+  "offer": {"row_id": "task:13", "question": "Close in GitHub?", "keys": true},
   "menu": null,
   "held": true,
   "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
