@@ -406,7 +406,8 @@ asked to measure three splits before choosing:
   commands_model::reset_to_recommended_makes_commands_automatic,
   commands_model::a_level_under_automatic_picks_the_shown_model,
   commands_model::email_still_drops_a_pick_equal_to_the_default,
-  commands_settings::ac23_the_row_set_to_the_default_removes_the_task_section]
+  commands_settings::ac23_the_row_set_to_the_default_removes_the_task_section,
+  e2e::a_commands_test_checks_the_model_picked]
 - AC-13. Settings → Advanced shows "Voice commands model" with "Automatic: <model>, …". Picking
   a model writes `[models.commands]`; picking Automatic removes it. The AI models page no longer
   shows the row. Test tests the model shown. (R-10, R-11, R-14, R-16) [check:

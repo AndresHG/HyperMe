@@ -50,7 +50,7 @@ tests="$tests chat_answers_in_the_language_of_the_question"
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
 # Spec 1037 AC-6c: Automatic names the Commands model in Privacy, in a start of its own (`auto`)
 # whose config the run makes Automatic before the app reads it (automatic_config).
-tests="$tests privacy_names_the_automatic_commands_provider"
+tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_checks_the_model_picked"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
 # awaits slice 3 (rig/awaiting-checks.txt).
@@ -294,6 +294,9 @@ a_limit_without_fallback_says_so() {
 scored=rig-scored
 scored_name="Rig scored commands"
 scored_model=rig-scored
+# Its second model, unscored, which Settings' Test is asked to check (R-16): Automatic never
+# shows it.
+scored_pick=rig-scored-pick
 # automatic_config <config.toml>: the rig's first config made Automatic for commands. Its
 # [models.commands] goes (R-11), the default model is the cleanup stand-in's (so every task still
 # reaches a stand-in and a restart takes the config, rig.rs `ports_in`), and the scored stand-in
@@ -335,6 +338,13 @@ p90_ms = 500
 usd_per_command = 0.0
 measured = "2026-12-18"
 source = "docs/results/2026-12-18-command-split.md"
+
+[[providers.$scored.models]]
+id = "$scored_pick"
+tools = true
+price_input_per_million_usd = 0
+price_output_per_million_usd = 0
+reasoning = ["off"]
 EOF
   mv "$file.new" "$file"
 }
@@ -378,6 +388,37 @@ privacy_names_the_automatic_commands_provider() {
     ok privacy_names_the_automatic_commands_provider
   else
     not_ok privacy_names_the_automatic_commands_provider "$why"
+  fi
+}
+
+# Spec 1037 R-16, AC-12: the Commands row's Test checks the model it is asked about, not the one
+# Automatic shows. With the scored stand-in's key saved (again, so the test stands alone), Test on
+# its other model answers ok; the stand-in counts one more request for that model and none for
+# the shown one. Its scripted just_dictation call (scripts/rig-e2e.sh, `auto`) is the tool call
+# Test asks for.
+a_commands_test_checks_the_model_picked() {
+  local saved tested pick_before pick_after shown_before shown_after why=""
+  invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
+  saved=$(answer key)
+  pick_before=$(rig_count /rig/requests "$scored_pick")
+  shown_before=$(rig_count /rig/requests "$scored_model")
+  invoke test key_test "{\"role\":\"commands\",\"provider\":\"$scored\",\"model\":\"$scored_pick\"}"
+  tested=$(answer test)
+  pick_after=$(rig_count /rig/requests "$scored_pick")
+  shown_after=$(rig_count /rig/requests "$scored_model")
+  if [ "$(echo "$saved" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    why="saving its key answered $saved"
+  elif [ "$(echo "$tested" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    why="Test answered $tested"
+  elif ! is_number "$pick_before" || ! is_number "$pick_after" || ! is_number "$shown_before" || ! is_number "$shown_after"; then
+    why="the stand-in's request count was not read ($scored_pick: ${pick_before:-?} to ${pick_after:-?}; $scored_model: ${shown_before:-?} to ${shown_after:-?})"
+  elif [ "$pick_after" -le "$pick_before" ] || [ "$shown_after" -ne "$shown_before" ]; then
+    why="Test reached $scored_pick $((pick_after - pick_before)) time(s) and the shown $scored_model $((shown_after - shown_before)) time(s); want 1 or more and 0"
+  fi
+  if [ -z "$why" ]; then
+    ok a_commands_test_checks_the_model_picked
+  else
+    not_ok a_commands_test_checks_the_model_picked "$why"
   fi
 }
 
@@ -1378,7 +1419,7 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
-    privacy_names_the_automatic_commands_provider) echo auto ;;
+    privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     panel_tabs_show_the_seed) echo panel ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

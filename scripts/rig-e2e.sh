@@ -145,6 +145,10 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
+    if [ "$1" = auto ]; then
+      printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"
+    fi
     echo "[google]"
     echo "seed = \"$root/rig/google/two-threads.toml\""
     if [ "$1" = two ]; then

@@ -572,6 +572,33 @@ else
   fail "the Privacy test needs the default's row without the key and the scored stand-in's with it"
 fi
 
+# Spec 1037 R-16: the Commands Test check is ok only when Test answers ok, its picked model's count
+# rises and the shown model's does not (the mutants of PR 1091: Ok(0) at once, or the shown model
+# tested). The stand-in's counts: picked and shown, before and after Test.
+commands_test_with() { # Test's answer, picked after, shown after -> the test's line
+  (
+    setup "cmdtest-$RANDOM" > /dev/null
+    test_answer=$1 pick_count=$2 shown_count=$3
+    invoke() { if [ "$1" = test ]; then touch "$work/tested"; fi; }
+    answer() { if [ "$1" = test ]; then echo "$test_answer"; else echo '{"ok":null}'; fi; }
+    rig_count() {
+      if [ ! -f "$work/tested" ]; then echo 0
+      elif [ "$2" = rig-scored-pick ]; then echo "$pick_count"
+      else echo "$shown_count"; fi
+    }
+    a_commands_test_checks_the_model_picked > /dev/null 2>&1
+    grep -E '^(not )?ok a_commands_test_checks_the_model_picked$' "$tap"
+  )
+}
+verdicts="$(commands_test_with '{"ok":12}' 1 0 | cut -c1-2) $(commands_test_with '{"ok":0}' 0 0 | cut -c1-2)"
+verdicts="$verdicts $(commands_test_with '{"ok":12}' 0 1 | cut -c1-2) $(commands_test_with '{"ok":12}' 1 1 | cut -c1-2)"
+verdicts="$verdicts $(commands_test_with '{"err":"no"}' 1 0 | cut -c1-2) $(commands_test_with '{"ok":12}' '' 0 | cut -c1-2)"
+if [ "$verdicts" = "ok no no no no no" ]; then
+  pass "the Commands Test check needs an ok answer, a request to the picked model and none to the shown one"
+else
+  fail "the Commands Test check needs an ok answer, a request to the picked model and none to the shown one ($verdicts, not ok no no no no no)"
+fi
+
 # #1028: no test leaves a `why` behind. Under the Mac's bash 3.2 a later test's bare `local why`
 # is unbound once a global `why` exists, and `set -u` ended run 50110493258 there, eight tests short.
 leaked=$(
