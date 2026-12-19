@@ -122,9 +122,9 @@ pub async fn tasks_add(app: tauri::AppHandle, title: String) -> Result<(), Strin
 /// What Today asks after a mirrored issue is ticked done (spec 92 slice 11, D-5).
 #[derive(Debug, Serialize, specta::Type)]
 pub struct CloseOfferView {
-    task: TaskId,
+    pub task: TaskId,
     /// "Close AndresHG/HyperMe#350 in GitHub too?"
-    question: String,
+    pub question: String,
 }
 
 /// The close each offer would send, kept here so the page can only answer yes or no, and a

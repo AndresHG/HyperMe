@@ -244,8 +244,9 @@ pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, Strin
     Ok(view)
 }
 
-/// A tab the sheet shows: Today and Waiting clear their part of the mark on Hyper (R-13).
-fn shown(app: &AppHandle, tab: SheetTab) {
+/// A tab the sheet shows: Today and Waiting clear their part of the mark on Hyper (R-13). The
+/// native panel's To do shows both (spec 1049, 5.7).
+pub(crate) fn shown(app: &AppHandle, tab: SheetTab) {
     match tab {
         SheetTab::Today => crate::tasks::today_seen(app),
         SheetTab::Waiting => {
@@ -259,12 +260,22 @@ fn shown(app: &AppHandle, tab: SheetTab) {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_closed(app: AppHandle, tab: SheetTab) -> Result<(), String> {
-    let day = crate::tasks::today_now(&app)?;
+    closed_on(&app, tab)
+}
+
+/// The sheet or the native panel closed on `tab`: it opens there again today (R-14).
+pub(crate) fn closed_on(app: &AppHandle, tab: SheetTab) -> Result<(), String> {
+    let day = crate::tasks::today_now(app)?;
     *last() = Some(LastClosed {
         tab: tab.into(),
         day,
     });
     Ok(())
+}
+
+/// The tab the sheet or the native panel was last closed on, with its day (R-14).
+pub(crate) fn last_closed() -> Option<LastClosed> {
+    *last()
 }
 
 /// The Today tab when it is shown again: Home's Today block with the next event and the
@@ -285,11 +296,17 @@ pub async fn sheet_today(app: AppHandle, limit: usize) -> Result<crate::tasks::S
 pub async fn home_waiting(app: AppHandle) -> Result<Vec<WaitingView>, String> {
     shown(&app, SheetTab::Waiting);
     let stale = tasks(&app, 0).await.map(|t| t.stale).unwrap_or_default();
-    Ok(waiting_views(
-        &crate::tasks::needs_ok_now(&app),
-        &stale,
-        &crate::dictionary::suggestion_waits(&app),
-    ))
+    Ok(waiting_now(&app, &stale))
+}
+
+/// What waits now, newest first, with the `stale` tasks of a read of the task store: the
+/// sheet's Waiting, Home's Home page and the native panel's To do (R-17, R-19; spec 1049 R-9).
+pub(crate) fn waiting_now(app: &AppHandle, stale: &[StaleWait]) -> Vec<WaitingView> {
+    waiting_views(
+        &crate::tasks::needs_ok_now(app),
+        stale,
+        &crate::dictionary::suggestion_waits(app),
+    )
 }
 
 /// **Open in HyperMe ⌘↑** (R-27): the Home window at the tab's place, Chat on the thread shown.

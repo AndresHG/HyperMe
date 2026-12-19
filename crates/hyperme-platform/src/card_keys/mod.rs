@@ -62,6 +62,8 @@ pub enum CardKey {
     Return,
     /// ⌘↵: the second action.
     CmdReturn,
+    /// ⇧↵: a row's ⋯ menu in the native quick panel (spec 1049, 5.6).
+    ShiftReturn,
     /// Esc: close.
     Escape,
     /// ⌘K: more actions.
@@ -110,8 +112,9 @@ mod code {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub command: bool,
-    /// Shift, Option or Control: none of the declared keys uses them, so a key with one is
-    /// typing.
+    /// Shift: only ⇧↵ is a declared key with it; any other key with Shift is typing.
+    pub shift: bool,
+    /// Option or Control: none of the declared keys uses them, so a key with one is typing.
     pub other: bool,
 }
 
@@ -146,6 +149,13 @@ pub enum Verdict {
 fn card_key(code: u16, modifiers: Modifiers) -> Option<CardKey> {
     if modifiers.other {
         return None;
+    }
+    if modifiers.shift {
+        return matches!(
+            (code, modifiers.command),
+            (code::RETURN | code::KEYPAD_ENTER, false)
+        )
+        .then_some(CardKey::ShiftReturn);
     }
     let key = match (code, modifiers.command) {
         (code::RETURN | code::KEYPAD_ENTER, false) => CardKey::Return,
@@ -497,10 +507,17 @@ mod tests {
 
     const NONE: Modifiers = Modifiers {
         command: false,
+        shift: false,
         other: false,
     };
     const CMD: Modifiers = Modifiers {
         command: true,
+        shift: false,
+        other: false,
+    };
+    const SHIFT: Modifiers = Modifiers {
+        command: false,
+        shift: true,
         other: false,
     };
 
@@ -565,11 +582,44 @@ mod tests {
         let mut gate = KeyGate::new(&ANSWER, false);
         assert_eq!(gate.on(down(code::K, CMD)), Verdict::Release);
         let mut gate = KeyGate::new(&ANSWER, false);
-        let shift = Modifiers {
+        assert_eq!(gate.on(down(code::RETURN, SHIFT)), Verdict::Release);
+        // Option or Control with ↵ is typing too.
+        let mut gate = KeyGate::new(&ANSWER, false);
+        let option = Modifiers {
             command: false,
+            shift: false,
             other: true,
         };
-        assert_eq!(gate.on(down(code::RETURN, shift)), Verdict::Release);
+        assert_eq!(gate.on(down(code::RETURN, option)), Verdict::Release);
+    }
+
+    /// Spec 1049 5.6 (Q-5): ⇧↵ is its own key, taken only where declared (the native panel's
+    /// mail row opens its ⋯ menu); ⇧⌘↵ and ⇧ with any other key stay typing.
+    #[test]
+    fn shift_return_is_taken_only_where_declared() {
+        let panel = [CardKey::Return, CardKey::ShiftReturn, CardKey::Escape];
+        let mut gate = KeyGate::new(&panel, false);
+        assert_eq!(
+            gate.on(down(code::RETURN, SHIFT)),
+            Verdict::Take(CardKey::ShiftReturn)
+        );
+        assert_eq!(
+            gate.on(down(code::KEYPAD_ENTER, SHIFT)),
+            Verdict::Take(CardKey::ShiftReturn)
+        );
+        assert_eq!(
+            gate.on(down(code::RETURN, NONE)),
+            Verdict::Take(CardKey::Return)
+        );
+        let both = Modifiers {
+            command: true,
+            shift: true,
+            other: false,
+        };
+        let mut gate = KeyGate::new(&panel, false);
+        assert_eq!(gate.on(down(code::RETURN, both)), Verdict::Release);
+        let mut gate = KeyGate::new(&panel, false);
+        assert_eq!(gate.on(down(code::ESCAPE, SHIFT)), Verdict::Release);
     }
 
     /// A key held down before the card appeared, such as an Enter still repeating, does not
@@ -792,12 +842,8 @@ mod tests {
         let mut letter = KeyGate::new(&sheet, false);
         assert_eq!(letter.on(down(0, NONE)), Verdict::Release);
         // ↑ with Shift selects text in the app in front: typing.
-        let shift = Modifiers {
-            command: false,
-            other: true,
-        };
         let mut shifted = KeyGate::new(&sheet, false);
-        assert_eq!(shifted.on(down(code::UP, shift)), Verdict::Release);
+        assert_eq!(shifted.on(down(code::UP, SHIFT)), Verdict::Release);
     }
 
     /// A fake tap: counts the taps in place, fails when told to.

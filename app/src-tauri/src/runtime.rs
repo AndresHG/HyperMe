@@ -4234,7 +4234,12 @@ fn place_sheet(app: &AppHandle) {
 /// secure input on, click-only without the tap; the page shows which.
 fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
-    let keys = &crate::sheet_panel::KEYS;
+    // Spec 1049 5.6: the native panel adds ⇧↵ for a mail row's ⋯.
+    let keys: &[hyperme_platform::card_keys::CardKey] = if crate::quick_panel::mac::enabled() {
+        &crate::sheet_panel::PANEL_KEYS
+    } else {
+        &crate::sheet_panel::KEYS
+    };
     // Asked of the system before the lock is taken (review of PR 446).
     let typing = hyperme_platform::card_keys::typing_now() || !input_is_ascii();
     let secure = secure_input_on();
@@ -4257,6 +4262,8 @@ fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     let sink = crate::sheet_panel::ordered(move |event| sheet_key_event(&handle, serial, event));
     let state = shared.sheet_keys.card_shown(keys, typing, secure, sink);
     drop(shared);
+    // Spec 1049 5.4: the native panel's model says whether its keys are held.
+    crate::quick_panel::mac::keys_held(app, state == hyperme_platform::card_keys::KeysState::Held);
     let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
 }
 
@@ -4286,6 +4293,12 @@ fn sheet_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_k
         shared.sheet_touched = Instant::now();
     }
     let state = match event {
+        // Spec 1049 5.4: the native panel's keys act in Rust, on its state; Esc still closes.
+        CardEvent::Key(key)
+            if key_does(key) != KeyDoes::Close && crate::quick_panel::mac::key(app, key) =>
+        {
+            return;
+        }
         CardEvent::Key(key) => {
             match key_does(key) {
                 KeyDoes::Close => close_sheet(app, Close::Escape),
@@ -4308,6 +4321,7 @@ fn sheet_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_k
         }
         shared.sheet_keys.let_go();
     }
+    crate::quick_panel::mac::keys_held(app, false);
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 

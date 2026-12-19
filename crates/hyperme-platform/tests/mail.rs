@@ -224,3 +224,31 @@ fn a_sender_round_trips_as_address_and_name() {
     back.sort_by(|a, b| a.id.cmp(&b.id));
     assert_eq!(back, threads);
 }
+
+/// Spec 1049 5.6, AC-8: a thread hidden by the quick panel's Not now is kept with its last
+/// message's time, across a reopen of the file; hiding again replaces it, and ⌘Z removes it.
+#[test]
+fn not_now_keeps_the_hidden_thread_on_disk() {
+    let path = temp_db("not_now");
+    {
+        let store = SqliteTaskStore::open(&path).unwrap();
+        store.hide_mail("google:personal", "t1", 100).unwrap();
+        store.hide_mail("google:personal", "t2", 200).unwrap();
+        store.hide_mail("google:personal", "t1", 150).unwrap();
+    }
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut hidden = store.hidden_mail().unwrap();
+    hidden.sort();
+    assert_eq!(
+        hidden,
+        [
+            ("google:personal".to_owned(), "t1".to_owned(), 150),
+            ("google:personal".to_owned(), "t2".to_owned(), 200),
+        ]
+    );
+    store.unhide_mail("google:personal", "t1").unwrap();
+    assert_eq!(
+        store.hidden_mail().unwrap(),
+        [("google:personal".to_owned(), "t2".to_owned(), 200)]
+    );
+}

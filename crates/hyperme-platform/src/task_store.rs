@@ -205,6 +205,15 @@ const MIGRATIONS: &[&str] = &[
     // closed it, here or at the source (a reply), or it is open. Tasks closed before this read
     // as 0: never reopened.
     "ALTER TABLE task ADD COLUMN closed_by_source INTEGER NOT NULL DEFAULT 0;",
+    // 15: mail threads the quick panel's Not now hid (spec 1049, 5.6): each with the time of its
+    // last message then (Unix seconds, UTC), so a newer message shows it again. `IF NOT EXISTS`:
+    // the tests that rebuild an older schema leave this table in place.
+    "CREATE TABLE IF NOT EXISTS mail_not_now (
+        account     TEXT    NOT NULL,
+        thread      TEXT    NOT NULL,
+        received_at INTEGER NOT NULL,
+        PRIMARY KEY (account, thread)
+    ) WITHOUT ROWID;",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -1725,6 +1734,46 @@ impl MailStore for SqliteTaskStore {
                 "DELETE FROM mail_meta WHERE received_at < ?1",
                 params![unix(now - hyperme_core::sync::KEEP_MAIL)],
             )
+            .map_err(mail_error)
+    }
+}
+
+/// Mail threads hidden by the quick panel's Not now (spec 1049, 5.6): kept on disk, so a hidden
+/// thread stays hidden across a restart until a newer message arrives.
+impl SqliteTaskStore {
+    /// Hides `thread` of `account`, whose last message is at `received_at` (Unix seconds).
+    pub fn hide_mail(&self, account: &str, thread: &str, received_at: i64) -> Result<(), String> {
+        self.db()
+            .execute(
+                "INSERT OR REPLACE INTO mail_not_now (account, thread, received_at)
+                 VALUES (?1, ?2, ?3)",
+                params![account, thread, received_at],
+            )
+            .map(drop)
+            .map_err(mail_error)
+    }
+
+    /// Shows `thread` of `account` again (⌘Z, or a newer message).
+    pub fn unhide_mail(&self, account: &str, thread: &str) -> Result<(), String> {
+        self.db()
+            .execute(
+                "DELETE FROM mail_not_now WHERE account = ?1 AND thread = ?2",
+                params![account, thread],
+            )
+            .map(drop)
+            .map_err(mail_error)
+    }
+
+    /// Every hidden thread: account, thread and the time of its last message when hidden.
+    pub fn hidden_mail(&self) -> Result<Vec<(String, String, i64)>, String> {
+        let db = self.db();
+        let mut statement = db
+            .prepare("SELECT account, thread, received_at FROM mail_not_now")
+            .map_err(mail_error)?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(mail_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(mail_error)
     }
 }
