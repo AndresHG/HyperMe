@@ -628,23 +628,30 @@ if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
   awk '{ print } $0 == "hotkey = \"fn\"" { print "command_hotkey = \"right_option\"" }' \
     "$data_dir/config.toml" > "$data_dir/config.toml.new" && mv "$data_dir/config.toml.new" "$data_dir/config.toml"
   warm_port=$(scored_port)
-  if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
+  # Its own name, so the first start's log stays (review).
+  if HYPERME_NO_WALKTHROUGH=1 start_app run2c-auto "$warm_scenario"; then
     mkdir -p "$work/run2c"
     invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
     answer key > "$work/run2c/key.json"
     sleep 3
     front
-    # The dictation key: a dictation, whose cleanup request says the press landed.
+    # The dictation key: a dictation, whose cleanup request says the press landed. A count not
+    # read leaves the window empty, so the verdict is red, never widened (review).
     before=$(hits_count)
     "$gesture" hold fn 1600 hid > "$work/run2c/fn.txt" 2>&1 || true
-    until_n 30 hits_with "${before:-0}" "" rig || say "#   run 2c: no cleanup request in 30 s after the dictation key"
-    sleep 3
-    after_fn=$(hits_from "${before:-0}")
+    if is_count "$before"; then
+      until_n 30 hits_with "$before" "" rig || say "#   run 2c: no cleanup request in 30 s after the dictation key"
+      sleep 3
+      after_fn=$(hits_from "$before")
+    fi
     # The command key: a command, whose joined call reaches the Commands host.
     before=$(hits_count)
     "$gesture" hold right_option 1600 hid > "$work/run2c/command.txt" 2>&1 || true
-    until_n 30 hits_with "${before:-0}" "$warm_port" "$scored_model" || say "#   run 2c: no request to the Commands host in 30 s after the command key"
-    after_command=$(hits_from "${before:-0}")
+    # A count not read leaves the window empty, so the verdict is red, never widened (review).
+    if is_count "$before"; then
+      until_n 30 hits_with "$before" "$warm_port" "$scored_model" || say "#   run 2c: no request to the Commands host in 30 s after the command key"
+      after_command=$(hits_from "$before")
+    fi
     # Evidence: every hit of the run, and how the dictation and the command ended.
     hits_now > "$work/run2c/hits.json" 2>&1 || true
     sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/run2c/outcomes.txt" 2>&1 || true
