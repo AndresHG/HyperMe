@@ -751,7 +751,7 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// AC-8 (5.6, spec 391 R-18): the offer shows in its row's note place ("in the note line"),
+    /// AC-7, AC-8 (5.6, spec 391 R-18): the offer shows in its row's note place ("in the note line"),
     /// with Yes (the main button) and Not now, and no line under the row; "⏎" shows only when ↵
     /// may answer it (`keys`). The row's note comes back when the offer goes.
     func testTheOfferAndItsKeysHint() throws {
@@ -1069,7 +1069,7 @@ final class QuickPanelTests: XCTestCase {
 
     // MARK: The look of frames A and C (design gate, slice 3)
 
-    /// The title edge: every row's title, the mail row's buttons and the offer start on one edge
+    /// AC-11 (design gate): every row's title, the mail row's buttons and the offer start on one edge
     /// (`textEdge`), task rows with their circle and the others with an empty slot, the icons in
     /// one column; "n more · n done" and "Click to choose" on the rows' leading inset.
     func testTextEdgesLineUp() throws {
@@ -1093,7 +1093,7 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// 5.4 (design gate): "Click to choose" sits directly under the last row, above the "n more ·
+    /// AC-11 (5.4, design gate): "Click to choose" sits directly under the last row, above the "n more ·
     /// n done" line, not at the panel's bottom.
     func testClickToChooseSitsUnderTheLastRow() throws {
         let (c, list) = try todoPanel(todo { $0["held"] = false })
@@ -1109,11 +1109,18 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// Frames A and C: the header shows Rust's date and "Open in HyperMe ⌘↑", whose click is
-    /// `home` / `open` (what ⌘↑ does); the tab count sits inside its segment (#1127).
+    /// AC-7, AC-11 (frames A and C): the header shows Rust's date and "Open in HyperMe ⌘↑", whose
+    /// click is `home` / `open` (what ⌘↑ does), at their own heights with no layout conflict (the
+    /// header's height and its views' are all kept); the tab count sits inside its segment (#1127).
     func testTheHeaderAndTheSegmentedTabs() throws {
         let (c, _) = try todoPanel()
         let view = try XCTUnwrap(c.panel?.panelView)
+        layout(c)
+        let header = try XCTUnwrap(view.openButton.superview)
+        XCTAssertEqual(header.frame.height, Tokens.Size.controlHeight)
+        XCTAssertEqual(view.openButton.frame.height, Tokens.Size.controlHeightSmall)
+        XCTAssertEqual(view.openButton.frame.midY, header.bounds.midY, accuracy: 0.5)
+        XCTAssertEqual(view.dateLabel.frame.midY, header.bounds.midY, accuracy: 0.5)
         XCTAssertEqual(view.dateLabel.stringValue, "Thursday 17 December")
         XCTAssertEqual(view.openButton.title, "Open in HyperMe ⌘↑")
         XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.pillAccentText)
@@ -1127,7 +1134,7 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// Frames A and C: the event is a card in the accent tint with its time, its title and when
+    /// AC-7 (frames A and C): the event is a card in the accent tint with its time, its title and when
     /// it starts in the accent text colour, and Join as the main button; a note Rust marks
     /// `warn` (due today, overdue) is in the warning colour, every other note grey, whatever its
     /// words; Review is a quiet text button; Draft and Yes are the main button.

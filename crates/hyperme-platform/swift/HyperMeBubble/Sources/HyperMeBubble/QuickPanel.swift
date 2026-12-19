@@ -239,8 +239,10 @@ final class QuickPanelView: NSView {
         column.spacing = Tokens.Space.n3
         column.edgeInsets = NSEdgeInsets(top: Tokens.Space.n3, left: 0, bottom: Tokens.Space.n3, right: 0)
         column.setHuggingPriority(.defaultLow, for: .vertical)
-        // Only the empty line or the rows take the free height; the other lines keep theirs.
-        for line in [header, tabRow, noteLine] { line.setHuggingPriority(.required, for: .vertical) }
+        // Only the empty line or the rows take the free height; the other lines keep theirs. The
+        // header has its own fixed height (`controlHeight`): a required hug as well pulled it down
+        // to its tallest view (Open in HyperMe, `controlHeightSmall`), a conflict in every layout.
+        for line in [tabRow, noteLine] { line.setHuggingPriority(.required, for: .vertical) }
         column.setCustomSpacing(Tokens.Space.n2, after: header)
         emptyLabel.setContentHuggingPriority(.defaultLow, for: .vertical)
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -263,7 +265,9 @@ final class QuickPanelView: NSView {
         for s in separators {
             constraints.append(s.widthAnchor.constraint(equalTo: column.widthAnchor))
         }
-        NSLayoutConstraint.activate(constraints)
+        // Not `NSLayoutConstraint.activate`: the sources hold no call named like a focus call
+        // (BubbleTests.testTheSourcesNeverTakeFocus).
+        for constraint in constraints { constraint.isActive = true }
 
         // `.activeAlways`: hover is reported while another app is active (7.3).
         addTrackingArea(NSTrackingArea(
