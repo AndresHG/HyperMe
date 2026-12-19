@@ -917,7 +917,7 @@ panel_hidden_verdict() {
 
 # AC-10b (R-14c): with "Show while idle" off, ⌥Space (the shortcut's own handler, through the
 # rig) opens the panel on its own, the cursor in its box, and Hyper stays hidden. A second press
-# closes it.
+# closes it: the reader finds the panel no more.
 panel_shortcut_hyper_hidden() {
   local t=panel_shortcut_hyper_hidden why=""
   mkdir -p "$work/panel"
@@ -935,8 +935,13 @@ panel_shortcut_hyper_hidden() {
     why=$(panel_hidden_verdict "$work/panel/tree.jsonl" "$work/panel/windows.tsv") || true
   fi
   rig_post /rig/shortcut > /dev/null
+  if ! until_n 5 panel_gone; then
+    why="${why:+$why; }the panel is still on screen 5 s after a second press"
+  fi
   report "$t" "$why"
 }
+# The reader finds no window titled $PANEL_TITLE (it exits 1 then; rig/probe/Reader.swift).
+panel_gone() { ! panel_read; }
 
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
