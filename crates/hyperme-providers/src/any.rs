@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use hyperme_core::config::{self, Config, Protocol, ReasoningWire, ResolvedTask, Role, Task};
+use hyperme_core::config::{
+    self, CommandScore, CommandsChoice, Config, Protocol, ReasoningWire, ResolvedTask, Role,
+};
 use hyperme_core::dictation::Providers;
 use hyperme_core::dictionary::Dictionary;
 use hyperme_core::fallback::Fallback;
@@ -237,24 +239,30 @@ pub struct CommandModels {
     /// `fields` is the cleanup fallback, standing in for a Commands model that could not be
     /// built (issue 868): its answers are the fallback's, and there is no second fallback.
     pub fields_by_fallback: bool,
+    /// The Commands model's joined score at the level it runs at, when one was measured
+    /// (specs/1037-commands-model, R-12a).
+    pub score: Option<CommandScore>,
 }
 
+/// `choice` is the held [`CommandsChoice`] ([`config::automatic_commands`]; spec 1037, R-12a):
+/// stage 3 runs on its task.
 pub fn command_models(
     config: &Config,
+    choice: &CommandsChoice,
     keys: &dyn SecretStore,
     cleanup: &Cleanup,
 ) -> Result<CommandModels, Error> {
     let cleanup = cleanup.main();
-    let task = config.task(Task::Commands);
-    let fields = if on_host(&task, cleanup.host()) {
+    let task = &choice.task;
+    let fields = if on_host(task, cleanup.host()) {
         protocol(config, &task.provider).map(|protocol| {
             StageModel::new(
                 cleanup.inner().with_model(&task.model),
-                task_wire(config, &task, protocol),
+                task_wire(config, task, protocol),
             )
         })
     } else {
-        fields_model(config, &task, keys)
+        fields_model(config, task, keys)
     };
     // A fallback that cannot be built is skipped, and said in the log by its provider and the
     // error's kind alone: the message may hold what the user typed (R-8; issue #636).
@@ -295,6 +303,7 @@ pub fn command_models(
         fields,
         fallback,
         fields_by_fallback,
+        score: choice.score.clone(),
     })
 }
 
@@ -361,19 +370,21 @@ fn own_model(
 }
 
 /// Settings' Test for the Commands row (specs/27-voice-commands, R-25; spec 560, R-54): one
-/// tool-calling request to the commands task's model, which must call the tool it is offered. A
+/// tool-calling request to `task`, the model that runs commands (spec 1037, R-12a, R-16), which
+/// must call the tool it is offered. A
 /// model that answers in words, or a host that refuses tools, fails here instead of on the next
 /// command.
 ///
 /// The key is read when this is called; the request runs when the future is awaited.
 pub fn check_commands(
     config: &Config,
+    task: &ResolvedTask,
     keys: &dyn SecretStore,
 ) -> Result<impl std::future::Future<Output = Result<(), Error>> + Send + use<>, Error> {
     use hyperme_core::commands::stages::{CommandModel, ModelAnswer};
     use hyperme_core::commands::tools::ToolRegistry;
-    let task = config.task(Task::Commands);
-    let model = fields_model(config, &task, keys)?;
+    let model = fields_model(config, task, keys)?;
+    let task = task.clone();
     Ok(async move {
         let registry = ToolRegistry::built_in();
         let tools: Vec<_> = registry.get("just_dictation").into_iter().collect();

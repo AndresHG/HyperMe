@@ -147,7 +147,9 @@ fn a_fallback_of_the_wrong_kind_is_refused() {
 /// a server on this Mac as such.
 #[test]
 fn ac14_every_provider_set_is_a_destination_fallbacks_included() {
-    let only = Config::default().destinations();
+    // No keys: Automatic finds no scored model, so commands run on the default (spec 1037).
+    let default = Config::default();
+    let only = default.destinations(&config::automatic_commands(&default, &|_| false).task);
     let names: Vec<&str> = only.iter().map(|d| d.name.as_str()).collect();
     // Speech, cleanup and commands (spec 27 R-30), each on its own row.
     assert_eq!(names, ["Speechmatics", "Groq", "Groq"]);
@@ -168,9 +170,8 @@ fn ac14_every_provider_set_is_a_destination_fallbacks_included() {
         Some(("openai-speech", "gpt-live-transcribe")),
     )
     .unwrap();
-    let both = Config::parse(&text, Path::new("config.toml"))
-        .unwrap()
-        .destinations();
+    let set = Config::parse(&text, Path::new("config.toml")).unwrap();
+    let both = set.destinations(&config::automatic_commands(&set, &|_| false).task);
     let shown: Vec<(Role, &str, Option<&str>)> = both
         .iter()
         .map(|d| (d.role, d.name.as_str(), d.fallback_for.as_deref()))

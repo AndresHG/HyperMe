@@ -194,6 +194,15 @@ Not here: the tools a command calls on a connector
   - [Spec 1037](../../specs/1037-commands-model/spec.md) also keeps today's split for models
     with no scores, among them Groq gpt-oss-20b (the default) and, for now, GPT-6 Luna. It
     adds an Automatic Commands model under Advanced.
+  - **#1074, measured on 19 December 2026**
+    ([research note](../research/2026-12-19-openrouter-models.md)): eight cheap models through
+    OpenRouter, each pinned to one host, against Haiku direct. Nothing has been decided from it.
+    - Mistral 5 Flash alone matches Haiku on commands. It accepts 84.6 % against 86.9 %, a tie,
+      at about two thirds of the cost. Its tail is slower: 101 of 1,323 answers are past 4 s.
+    - The general set ran under the app's night rule for "today", which some models handle worse.
+      The note gives each row with the day not counted.
+    - Every other model is clearly below Haiku.
+    - Haiku through OpenRouter ran without thinking, so it does not measure what OpenRouter adds.
 
 ## Open questions
 
@@ -250,4 +259,5 @@ The stage timings measured so far are in `docs/results/2026-11-29-command-stages
   [567 choices](../../specs/567-choices/spec.md).
 - Design note: [the Commands page](../ux/commands-page.md).
 - Research: [voice commands](../research/2026-11-27-voice-commands.md),
-  [trackers](../research/2026-11-29-trackers.md).
+  [trackers](../research/2026-11-29-trackers.md),
+  [OpenRouter models, #1074](../research/2026-12-19-openrouter-models.md).

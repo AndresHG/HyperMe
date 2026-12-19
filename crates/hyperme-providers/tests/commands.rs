@@ -312,7 +312,13 @@ fn the_default_models_share_the_cleanup_host() {
     let keys = MemorySecretStore::default();
     keys.set("groq", KEY).unwrap();
     let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
-    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    let models = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &cleanup,
+    )
+    .unwrap();
     let chat = cleanup.main();
     assert_eq!(models.fields.model(), "openai/gpt-oss-20b");
     assert_eq!(models.classifier.model(), config.cleanup.model);
@@ -344,7 +350,13 @@ async fn another_provider_gets_its_own_host_and_warms_it() {
     keys.set("groq", KEY).unwrap();
     keys.set("openai", KEY).unwrap();
     let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
-    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    let models = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &cleanup,
+    )
+    .unwrap();
     let chat = cleanup.main();
     assert!(!models.fields.host().shares_connections_with(chat.host()));
     models.fields.warm().await.unwrap();
@@ -472,7 +484,12 @@ fn issue868_a_commands_model_without_a_key_leaves_stage_3_to_the_fallback() {
     let keys = MemorySecretStore::default();
     keys.set(config.key_account("groq"), KEY).unwrap();
     let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
-    let Err(error) = any::command_models(&config, &keys, &cleanup) else {
+    let Err(error) = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &cleanup,
+    ) else {
         panic!("no key and no fallback: nothing to run commands on");
     };
     assert_eq!(error.kind, ErrorKind::Auth, "{error:?}");
@@ -482,14 +499,26 @@ fn issue868_a_commands_model_without_a_key_leaves_stage_3_to_the_fallback() {
         model: "openai/gpt-oss-120b".to_owned(),
     });
     let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
-    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    let models = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &cleanup,
+    )
+    .unwrap();
     assert_eq!(models.fields.model(), "openai/gpt-oss-120b");
     assert!(models.fields_by_fallback);
     assert!(models.fallback.is_none(), "the fallback is not asked twice");
 
     // With the key, the Commands model is its own again.
     keys.set(config.key_account("anthropic"), KEY).unwrap();
-    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    let models = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &cleanup,
+    )
+    .unwrap();
     assert_eq!(models.fields.model(), "claude-haiku-5-5");
     assert!(!models.fields_by_fallback);
     assert!(models.fallback.is_some());

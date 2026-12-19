@@ -48,6 +48,9 @@ tests="$tests chat_answers_in_the_language_of_the_question"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
+# Spec 1037 AC-6c: Automatic names the Commands model in Privacy, in a start of its own (`auto`)
+# whose config the run makes Automatic before the app reads it (automatic_config).
+tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_checks_the_model_picked"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
 # awaits slice 3 (rig/awaiting-checks.txt).
@@ -288,6 +291,141 @@ a_limit_without_fallback_says_so() {
 # (written only in the command stages, crates/hyperme-core/src/commands/stages.rs; a command never
 # hands its words back to paste, spec 27 R-23). The speech session the stand-in saw asked for
 # `multi`, sent no word list, and (issue 1025, AC-1 and AC-5) expected English and Spanish.
+# --- Spec 1037, AC-6c: Automatic names the Commands model in Privacy ----------------------------
+
+# The scored stand-in that start `auto` adds (automatic_config): a provider that needs a key,
+# with a joined command score, as a hand-added provider file holds one (R-13).
+scored=rig-scored
+scored_name="Rig scored commands"
+scored_model=rig-scored
+# Its second model, unscored, which Settings' Test is asked to check (R-16): Automatic never
+# shows it.
+scored_pick=rig-scored-pick
+# automatic_config <config.toml>: the rig's first config made Automatic for commands. Its
+# [models.commands] goes (R-11), the default model is the cleanup stand-in's (so every task still
+# reaches a stand-in and a restart takes the config, rig.rs `ports_in`), and the scored stand-in
+# joins on the cleanup stand-in's port. Fails when the config names no cleanup stand-in.
+automatic_config() {
+  local file=$1 endpoint
+  endpoint=$(grep -Eo '^endpoint = "http://127\.0\.0\.1:[0-9]+/v1"' "$file" | head -1)
+  [ -n "$endpoint" ] || return 1
+  awk '
+    /^\[/ { drop = ($0 == "[models.commands]"); dflt = ($0 == "[models.default]") }
+    drop { next }
+    dflt && /^provider = / { print "provider = \"rig-cleanup\""; next }
+    dflt && /^model = / { print "model = \"rig\""; next }
+    dflt && /^reasoning = / { next }
+    { print }' "$file" > "$file.new" || return 1
+  cat >> "$file.new" << EOF
+
+# Spec 1037, AC-6c (scripts/rig-e2e-lib.sh, automatic_config): a scored stand-in that needs a key.
+[providers.$scored]
+name = "$scored_name"
+protocol = "openai-chat"
+$endpoint
+roles = ["cleanup", "tasks"]
+
+[[providers.$scored.models]]
+id = "$scored_model"
+tools = true
+price_input_per_million_usd = 0
+price_output_per_million_usd = 0
+reasoning = ["off"]
+
+[[providers.$scored.models.commands]]
+split = "joined"
+reasoning = "off"
+answers = 10
+right = 9
+p50_ms = 300
+p90_ms = 500
+usd_per_command = 0.0
+measured = "2026-12-18"
+source = "docs/results/2026-12-18-command-split.md"
+
+[[providers.$scored.models]]
+id = "$scored_pick"
+tools = true
+price_input_per_million_usd = 0
+price_output_per_million_usd = 0
+reasoning = ["off"]
+EOF
+  mv "$file.new" "$file"
+}
+# The Privacy row for voice commands, as the page shows it: "<provider> | <its small line>".
+commands_row() {
+  js home "const r = [...document.querySelectorAll('#privacy .row .what')]
+      .find(w => (w.querySelector('small') || {}).textContent?.startsWith('Voice commands'));
+    return r ? r.firstChild.textContent.trim() + ' | ' + r.querySelector('small').textContent : null" \
+    | jq -r '. // empty' 2> /dev/null
+}
+commands_row_is() { [ "$(commands_row)" = "$1" ]; }
+# privacy_lists <row>: Settings opened at Privacy, in a Home opened afresh (Settings reads its
+# view when it opens), lists <row> for voice commands within 10 s. Prints what it read.
+privacy_lists() {
+  open_home home
+  until_n 10 privacy_selects
+  until_n 10 commands_row_is "$1"
+  local code=$?
+  commands_row
+  gone_home
+  return $code
+}
+# AC-6c, in the running app: under Automatic (no [models.commands]), with the scored stand-in's
+# provider keyless Privacy lists the default model's provider for voice commands, as today; once
+# Settings saves a key for it (key_set, as its key field does; a test value, in the rig's
+# in-memory keychain), Privacy lists the scored stand-in.
+privacy_names_the_automatic_commands_provider() {
+  local without="Rig cleanup | Voice commands · rig" with="$scored_name | Voice commands · $scored_model"
+  local read_without read_with saved why=""
+  if ! read_without=$(privacy_lists "$without"); then
+    why="without its key, Privacy listed '${read_without:-no commands row}', not '$without'"
+  fi
+  invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
+  saved=$(answer key)
+  if [ "$(echo "$saved" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    why="${why:+$why; }saving its key answered $saved"
+  elif ! read_with=$(privacy_lists "$with"); then
+    why="${why:+$why; }with its key, Privacy listed '${read_with:-no commands row}', not '$with'"
+  fi
+  if [ -z "$why" ]; then
+    ok privacy_names_the_automatic_commands_provider
+  else
+    not_ok privacy_names_the_automatic_commands_provider "$why"
+  fi
+}
+
+# Spec 1037 R-16, AC-12: the Commands row's Test checks the model it is asked about, not the one
+# Automatic shows. With the scored stand-in's key saved (again, so the test stands alone), Test on
+# its other model answers ok; the stand-in counts one more request for that model and none for
+# the shown one. Its scripted just_dictation call (scripts/rig-e2e.sh, `auto`) is the tool call
+# Test asks for.
+a_commands_test_checks_the_model_picked() {
+  local saved tested pick_before pick_after shown_before shown_after why=""
+  invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
+  saved=$(answer key)
+  pick_before=$(rig_count /rig/requests "$scored_pick")
+  shown_before=$(rig_count /rig/requests "$scored_model")
+  invoke test key_test "{\"role\":\"commands\",\"provider\":\"$scored\",\"model\":\"$scored_pick\"}"
+  tested=$(answer test)
+  pick_after=$(rig_count /rig/requests "$scored_pick")
+  shown_after=$(rig_count /rig/requests "$scored_model")
+  if [ "$(echo "$saved" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    why="saving its key answered $saved"
+  elif [ "$(echo "$tested" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    why="Test answered $tested"
+  elif ! is_number "$pick_before" || ! is_number "$pick_after" || ! is_number "$shown_before" || ! is_number "$shown_after"; then
+    why="the stand-in's request count was not read ($scored_pick: ${pick_before:-?} to ${pick_after:-?}; $scored_model: ${shown_before:-?} to ${shown_after:-?})"
+  elif [ "$pick_after" -le "$pick_before" ] || [ "$shown_after" -ne "$shown_before" ]; then
+    why="Test reached $scored_pick $((pick_after - pick_before)) time(s) and the shown $scored_model $((shown_after - shown_before)) time(s); want 1 or more and 0"
+  fi
+  if [ -z "$why" ]; then
+    ok a_commands_test_checks_the_model_picked
+  else
+    not_ok a_commands_test_checks_the_model_picked "$why"
+  fi
+}
+
 routed() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'router'")" -ge 1 ] 2> /dev/null; }
 a_near_form_of_the_name_routes() {
   local why="" starts
@@ -929,9 +1067,10 @@ rig_get() {
   curl -s --max-time 5 "$(rig_url "$1")"
 }
 # rig_url <path>: that path on the cleanup stand-in's port, read from the start's config.toml.
+# The first such endpoint: `auto`'s scored stand-in names the same port again (automatic_config).
 rig_url() {
   local port
-  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
+  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null | head -1)
   echo "http://127.0.0.1:${port:-1}$1"
 }
 # marks_are <parked> <lit>: /rig/marks says both (R-16), each true or false.
@@ -1322,6 +1461,7 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
+    privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     panel_tabs_show_the_seed) echo panel ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;

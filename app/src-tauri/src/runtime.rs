@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use hyperme_core::config::{Config, ConfigError};
+use hyperme_core::config::{CommandsChoice, Config, ConfigError};
 use hyperme_core::config_file::ConfigFile;
 use hyperme_core::dictation::{
     DictionaryUpdates, Edits, Engine, Event, Parts, Providers, Settings, Status,
@@ -109,6 +109,10 @@ struct Shared {
     /// The voice-command models, built once per provider change on the cleanup host (spec 27),
     /// or why they could not be, as a command's card says it (issue 868).
     command_models: Result<Arc<any::CommandModels>, String>,
+    /// The model that runs voice commands, worked out with `command_models` from the same
+    /// config and keys and held even when they fail to build (spec 1037, R-12a). `None` until
+    /// the providers are first built.
+    commands_choice: Option<CommandsChoice>,
     /// The preferred microphones (#221) and the Bluetooth switch (#645), which Settings
     /// changes; a change reaches the next dictation.
     microphones: hyperme_platform::microphone::MicSettings,
@@ -312,6 +316,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         command: pill::CommandSlot::default(),
         command_pending: None,
         command_models: Err(crate::voice_commands::NO_PROVIDERS.to_owned()),
+        commands_choice: None,
         edited: None,
         microphones: Default::default(),
         mute: MuteSettings::new(true),
@@ -412,11 +417,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         &dictionary,
         &config,
     );
-    lock(app).command_models = build_command_models(
-        &config,
-        &crate::settings::provider_keychain(),
-        &providers.cleanup,
-    );
+    hold_command_models(app, &config, &providers.cleanup);
     let (switch, providers) = watch::channel(Arc::new(providers));
     let (timing, timing_on, traces) = {
         let shared = lock(app);
@@ -885,11 +886,7 @@ pub fn reload_providers(app: &AppHandle) -> Result<(), String> {
         store.set_labels(labels(&config));
         store.set_settings(TraceSettings::from_config(&config.history));
     }
-    lock(app).command_models = build_command_models(
-        &config,
-        &crate::settings::provider_keychain(),
-        &providers.cleanup,
-    );
+    hold_command_models(app, &config, &providers.cleanup);
     switch.send_replace(Arc::new(providers));
     Ok(())
 }
@@ -968,7 +965,8 @@ impl TraceSink for Streaks {
         let card = match (limit, roles.first()) {
             (Some(notice), _) => pill::limit_notice(&config(&self.app).unwrap_or_default(), notice),
             (None, Some(role)) => {
-                pill::fallback_notice(&config(&self.app).unwrap_or_default(), *role)
+                let commands = commands_choice(&self.app).task;
+                pill::fallback_notice(&config(&self.app).unwrap_or_default(), *role, &commands)
             }
             (None, None) => return,
         };
@@ -2666,16 +2664,49 @@ pub fn command_models(app: &AppHandle) -> Result<Arc<any::CommandModels>, String
     lock(app).command_models.clone()
 }
 
+/// The model that runs voice commands now (spec 1037, R-12a): held since the providers were
+/// last built, or worked out from the config when they have not been.
+pub fn commands_choice(app: &AppHandle) -> CommandsChoice {
+    if let Some(choice) = lock(app).commands_choice.clone() {
+        return choice;
+    }
+    choose_commands(
+        &config(app).unwrap_or_default(),
+        &crate::settings::provider_keychain(),
+    )
+}
+
+/// Automatic or the pick (spec 1037, R-12), with a provider counted as reachable when it has a
+/// key or needs none (`any::key_ready`).
+pub fn choose_commands(
+    config: &Config,
+    keys: &dyn hyperme_core::secrets::SecretStore,
+) -> CommandsChoice {
+    hyperme_core::config::automatic_commands(config, &|p| any::key_ready(config, p, keys))
+}
+
+/// Works out the Commands model once and builds the voice-command models on it, holding both
+/// (spec 1037, R-12a, R-15): at start-up and on every provider change.
+fn hold_command_models(app: &AppHandle, config: &Config, cleanup: &any::Cleanup) {
+    let keys = crate::settings::provider_keychain();
+    let choice = choose_commands(config, &keys);
+    let models = build_command_models(config, &choice, &keys, cleanup);
+    let mut shared = lock(app);
+    shared.command_models = models;
+    shared.commands_choice = Some(choice);
+}
+
 /// Builds the voice-command models for `providers` (spec 27): on the cleanup host, so the
 /// classifier and a Commands model on the same provider share its warm connection. Done when the
 /// providers are built, never per command; when they cannot be (the Commands model's key
 /// missing, with no fallback to stand in), commands then say why (issue 868).
 fn build_command_models(
     config: &Config,
+    choice: &CommandsChoice,
     keys: &dyn hyperme_core::secrets::SecretStore,
     cleanup: &any::Cleanup,
 ) -> Result<Arc<any::CommandModels>, String> {
-    any::command_models(config, keys, cleanup)
+    any::command_models(config, choice, keys, cleanup)
         .map(Arc::new)
         .map_err(|error| crate::voice_commands::no_commands_model(error.kind))
 }
@@ -4766,7 +4797,9 @@ mod tests {
         let keys = MemorySecretStore::default();
         keys.set(config.key_account("groq"), "test-key").unwrap();
         let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
-        let Err(why) = build_command_models(&config, &keys, &cleanup) else {
+        let Err(why) =
+            build_command_models(&config, &choose_commands(&config, &keys), &keys, &cleanup)
+        else {
             panic!("no key and no fallback: nothing to run commands on");
         };
         assert_eq!(
@@ -4780,7 +4813,8 @@ mod tests {
         });
         let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
         let models =
-            build_command_models(&config, &keys, &cleanup).expect("the fallback stands in");
+            build_command_models(&config, &choose_commands(&config, &keys), &keys, &cleanup)
+                .expect("the fallback stands in");
         assert!(models.fields_by_fallback);
     }
 

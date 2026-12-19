@@ -321,12 +321,20 @@ pub fn choose_task_model(
 
 /// `text` without `[models.<task>]` when that task's own model is the default's whole: its
 /// provider, model, level and endpoint (spec 560, R-51). The task then uses the default, as it
-/// did with the section, and the file says so.
+/// did with the section, and the file says so. Never for voice commands: there a missing
+/// section means Automatic, so a pick of the default stays a pick (spec 1037, R-11).
 fn drop_if_default(text: String, task: Task) -> Result<String, ConfigError> {
-    let path = Path::new("config.toml");
-    if !Config::parse(&text, path)?.uses_default_model(task) {
+    if task == Task::Commands
+        || !Config::parse(&text, Path::new("config.toml"))?.uses_default_model(task)
+    {
         return Ok(text);
     }
+    remove_task_section(text, task)
+}
+
+/// `text` without `[models.<task>]` and the settings under it, set or commented out.
+fn remove_task_section(text: String, task: Task) -> Result<String, ConfigError> {
+    let path = Path::new("config.toml");
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let Some((start, end)) = section_body(&lines, &task.section()) else {
         return Ok(text);
@@ -414,6 +422,36 @@ pub fn set_task_reasoning(text: &str, task: Task, reasoning: &str) -> Result<Str
     Ok(out)
 }
 
+/// Clears the reasoning level of the model `task` uses, as Settings' "Provider default" does:
+/// its own section then sends none, so the provider decides (spec 560, R-11c, R-51).
+pub fn clear_task_reasoning(text: &str, task: Task) -> Result<String, ConfigError> {
+    let current = Config::parse(text, Path::new("config.toml"))?.task(task);
+    choose_task_model(text, task, &current.provider, &current.model, None)
+}
+
+/// Sets the Commands row's level, or clears it for "Provider default" (`None`), on the model
+/// Settings shows: `shown` is the held choice (spec 1037, R-11, R-12a). Under Automatic there is
+/// no section, so the shown model is written as a pick at that level; otherwise the row's own
+/// model keeps it, as [`set_task_reasoning`] and [`clear_task_reasoning`] do.
+pub fn set_commands_level(
+    text: &str,
+    shown: &CommandsChoice,
+    level: Option<&str>,
+) -> Result<String, ConfigError> {
+    let task = Task::Commands;
+    if shown.how == How::Automatic
+        && !Config::parse(text, Path::new("config.toml"))?
+            .models
+            .contains_key(task.key())
+    {
+        return choose_task_model(text, task, &shown.task.provider, &shown.task.model, level);
+    }
+    match level {
+        Some(level) => set_task_reasoning(text, task, level),
+        None => clear_task_reasoning(text, task),
+    }
+}
+
 /// Sets or clears a role's fallback (R-24a: Settings calls this only after the fallback's Test
 /// passed). Keeps every other line; the result is validated, so a provider that cannot fill
 /// the role is refused and nothing changes.
@@ -464,14 +502,8 @@ pub fn reset_to_recommended(text: &str) -> Result<String, ConfigError> {
     let (provider, model) = Config::recommended(Role::Cleanup);
     let effort = defaults().cleanup.reasoning_effort.as_str();
     let text = choose(&text, Role::Cleanup, provider, model, true, Some(effort))?;
-    // Spec 560: a task's own model goes back to the default's; a file without one keeps none.
-    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    if section_body(&lines, &Task::Commands.section()).is_none() {
-        return Ok(text);
-    }
-    let (provider, model) = Config::recommended(Role::Commands);
-    let level = defaults().models[DEFAULT_MODEL].reasoning.as_deref();
-    choose_task_model(&text, Task::Commands, provider, model, level)
+    // Spec 1037, R-11: the Commands row goes back to Automatic, which has no section.
+    remove_task_section(text, Task::Commands)
 }
 
 /// Adds a cleanup provider at `endpoint` speaking the OpenAI-compatible protocol, as Settings'

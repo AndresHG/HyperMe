@@ -32,6 +32,7 @@ macro_rules! or_default {
     };
 }
 
+mod commands_model;
 mod edit;
 pub mod known;
 mod models;
@@ -39,6 +40,7 @@ mod providers;
 mod sections;
 mod validate;
 
+pub use commands_model::*;
 pub use edit::*;
 pub use models::{Migration, migrate_models};
 pub use providers::*;
@@ -477,8 +479,9 @@ impl Config {
     }
 
     /// Every provider dictation can send to, fallbacks included, in the order the Privacy
-    /// section lists them (R-29).
-    pub fn destinations(&self) -> Vec<Destination> {
+    /// section lists them (R-29). `commands` is the model that runs voice commands, the held
+    /// [`CommandsChoice`]'s task (spec 1037, R-12a): core reads no key.
+    pub fn destinations(&self, commands: &ResolvedTask) -> Vec<Destination> {
         let name = |id: &str| {
             self.provider(id)
                 .map_or_else(|| id.to_owned(), |p| p.name.clone())
@@ -504,12 +507,11 @@ impl Config {
         ];
         // Spec 27 (R-30): commands send to their own model too; a failing one falls back to the
         // cleanup fallback, listed above.
-        let task = self.task(Task::Commands);
         let commands = Some((
             Role::Commands,
-            &task.provider,
-            &task.model,
-            &task.endpoint,
+            &commands.provider,
+            &commands.model,
+            &commands.endpoint,
             None,
         ));
         for (role, provider, model, endpoint, fallback) in roles.into_iter().chain(commands) {

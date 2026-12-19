@@ -204,7 +204,13 @@ async fn ac4_stage_three_skips_the_limited_model() {
     let config = config(&main, Some(&spare));
     let keys = keys();
     let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
-    let m = command_models(&config, &keys, &cleanup).unwrap();
+    let m = command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &cleanup,
+    )
+    .unwrap();
     let (registry, table) = (
         ToolRegistry::built_in(),
         KeywordTable::new(&config.commands.keywords),
@@ -246,7 +252,13 @@ async fn ac4_a_limit_met_by_cleanup_holds_for_the_classifier() {
     let keys = keys();
     let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
     cleanup.clean("hi", None, &mut |_| {}).await.unwrap();
-    let m = command_models(&config, &keys, &cleanup).unwrap();
+    let m = command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &cleanup,
+    )
+    .unwrap();
     let (registry, table) = (
         ToolRegistry::built_in(),
         KeywordTable::new(&config.commands.keywords),

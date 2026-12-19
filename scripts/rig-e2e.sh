@@ -94,9 +94,9 @@ finish() {
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
-# tests; its `hidden`, no press, with Hyper hidden ("Show while idle" off, AC-10b). Every start
-# scripts the two
-# add_tasks calls of #1027.
+# tests; its `hidden`, no press, with Hyper hidden ("Show while idle" off, AC-10b). Spec 1037's
+# `auto`, no press: its config is made Automatic after its first launch (start_app). Every start
+# scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
   if [ "$1" != main ]; then
@@ -147,6 +147,10 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
+    if [ "$1" = auto ]; then
+      printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"
+    fi
     echo "[google]"
     echo "seed = \"$root/rig/google/two-threads.toml\""
     if [ "$1" = two ]; then
@@ -187,9 +191,21 @@ start_app() {
   if [ "$1" = main ]; then draft_words=$cleaned; else draft_words=$reply; fi
   started=$1
   say "#   start: $1"
+  launch "$file" || return 1
+  # Spec 1037, AC-6c: `auto`'s first launch writes the rig's config; it is made Automatic
+  # (automatic_config) and the app starts again on it, as a restart keeps a config (rig.rs).
+  if [ "$1" = auto ]; then
+    keep_keychain "$1"
+    stop
+    automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }
+    launch "$file" || return 1
+  fi
+}
+# launch <scenario>: starts the app under it and opens the driver's session.
+launch() {
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
   # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
-  HYPERME_NATIVE_PANEL=1 HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$file" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  HYPERME_NATIVE_PANEL=1 HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
