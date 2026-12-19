@@ -210,7 +210,8 @@ test('home-today-rows', async ({ page }) => {
 });
 
 // #1093: a row's "⋯" menu stays inside the window when the row sits at its bottom edge; it opened
-// past the edge, where no click reaches Drop.
+// past the edge, where no click reaches Drop. With no room under its button, it opens above it, so
+// the button and the task stay in sight (design pass on #1096, default and veto).
 test('home-today-menu-in-window', async ({ page }) => {
   await open(page, 'home.html#home', { width: 900, height: 2000 });
   const last = () => page.locator('#today-root .tasks [data-piece="task-row"]').last();
@@ -219,10 +220,13 @@ test('home-today-menu-in-window', async ({ page }) => {
   const bottom = Math.ceil((await last().boundingBox()).y + (await last().boundingBox()).height);
   await open(page, 'home.html#home', { width: 900, height: bottom + 8 });
   await hoverOpen(page, last());
-  await last().getByRole('button', { name: /^More actions/ }).click();
+  const more = last().getByRole('button', { name: /^More actions/ });
+  const button = await more.boundingBox();
+  await more.click();
   const menu = page.getByRole('menu');
   const box = await menu.boundingBox();
   expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(button.y);
   expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize().height);
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
   await page.getByRole('menuitem', { name: 'Drop' }).click({ timeout: 5000 });
@@ -1373,6 +1377,39 @@ test('history-menu', async ({ page }) => {
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Copy' })).toHaveCount(0);
   await expect(page).toHaveScreenshot('history-menu.png');
+});
+
+// Design pass on #1096 (default and veto): a menu wider or taller than the window is cut to it,
+// its long labels ending in "…" and its list scrolling, so every item can still be reached.
+test('history-menu-fits-a-small-window', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const long = 'Send this dictation to the shared notes of the weekly planning meeting with everyone on the team, and keep a copy in the archive of last year';
+    const actions = [
+      ...Array.from({ length: 8 }, (_, i) => ({ id: `copy-${i}`, label: `${long} (${i + 1})`, key: '' })),
+      { id: 'delete', label: 'Delete', key: '⌘⌫' },
+    ];
+    const item = { id: 9, started_ms: now - 60000, app: 'Notes', language: 'en', text: 'A short sentence.', state: 'done', message: null, has_audio: true, sample: false, audio_ms: 2000, heard: 'a short sentence', actions };
+    window.__mockOverrides = { home_page: [item], home_item: () => item };
+  });
+  await open(page, 'home.html#history', { width: 720, height: 300 });
+  const row = page.locator('.row[data-id="9"]');
+  await row.hover();
+  await row.locator('button[aria-label="More actions"]').click();
+  const menu = page.getByRole('menu');
+  const box = await menu.boundingBox();
+  const { width, height } = page.viewportSize();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+  // Long labels are cut inside the menu, not past it.
+  expect(await menu.locator('.label').first().evaluate((l) => l.scrollWidth > l.clientWidth)).toBe(true);
+  // The last item is reached by scrolling the list.
+  const last = menu.getByRole('menuitem', { name: 'Delete' });
+  await last.scrollIntoViewIfNeeded();
+  const item = await last.boundingBox();
+  expect(item.y + item.height).toBeLessThanOrEqual(height);
 });
 
 // Spec 151, AC-15 (R-28): a voice edit's row names its instruction; its menu offers Copy original
