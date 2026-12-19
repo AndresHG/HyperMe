@@ -1463,9 +1463,14 @@ hold_ms = 1600
                     .unwrap();
             let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
             let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
-            let models =
-                hyperme_providers::any::command_models(&config, &keys, &providers.cleanup)
-                    .unwrap();
+            let choice = crate::runtime::choose_commands(&config, &keys);
+            let models = hyperme_providers::any::command_models(
+                &config,
+                &choice,
+                &keys,
+                &providers.cleanup,
+            )
+            .unwrap();
             let registry = ToolRegistry::built_in();
             let tools = [registry.get("add_tasks").unwrap()];
             let answer = models

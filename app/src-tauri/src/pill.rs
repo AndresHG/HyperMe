@@ -2,7 +2,7 @@
 //! table is tested without a window; `main.rs` sends the view to the page and shows, sizes and
 //! hides the panel.
 
-use hyperme_core::config::{Config, Role};
+use hyperme_core::config::{Config, ResolvedTask, Role};
 use hyperme_core::dictation::Status;
 use hyperme_core::microphones::{Moved, Silent};
 use serde::Serialize;
@@ -1967,7 +1967,8 @@ pub fn card_size(view: &CardView) -> (f64, f64) {
 
 /// The alert after three fallbacks in a row: which provider keeps failing, which one stood in,
 /// and a link to the role's row in Settings → Providers (R-28).
-pub fn fallback_notice(config: &Config, role: Role) -> Card {
+/// `commands` is the model that runs voice commands (spec 1037, R-12a).
+pub fn fallback_notice(config: &Config, role: Role, commands: &ResolvedTask) -> Card {
     let name = |id: &str| {
         config
             .provider(id)
@@ -1983,10 +1984,7 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
             config.cleanup.fallback.as_ref(),
         ),
         // Commands fall back to cleanup's fallback (spec 27, R-21).
-        Role::Commands => (
-            config.task(hyperme_core::config::Task::Commands).provider,
-            config.cleanup.fallback.as_ref(),
-        ),
+        Role::Commands => (commands.provider.clone(), config.cleanup.fallback.as_ref()),
     };
     let spare = spare.map_or_else(|| "the fallback".to_owned(), |f| name(&f.provider));
     Card::Alert(AlertView {
@@ -2174,7 +2172,9 @@ mod tests {
         )
         .unwrap();
         let config = Config::parse(&text, std::path::Path::new("c.toml")).unwrap();
-        let super::Card::Alert(alert) = super::fallback_notice(&config, Role::Speech) else {
+        let commands = config::automatic_commands(&config, &|_| false).task;
+        let super::Card::Alert(alert) = super::fallback_notice(&config, Role::Speech, &commands)
+        else {
             panic!("an alert");
         };
         assert_eq!(alert.title, "Speechmatics keeps failing");

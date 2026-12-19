@@ -486,10 +486,14 @@ async fn settings_test_runs_on_both_protocols() {
     )
     .await;
     let config = config_with("anthropic", "claude-haiku-5-5", "off", &base);
-    any::check_commands(&config, &keys(&config))
-        .unwrap()
-        .await
-        .unwrap();
+    any::check_commands(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false).task,
+        &keys(&config),
+    )
+    .unwrap()
+    .await
+    .unwrap();
     assert!(requests.lock().unwrap()[0].starts_with("POST /v1/messages"));
 
     let (base, requests) = serve(
@@ -498,10 +502,14 @@ async fn settings_test_runs_on_both_protocols() {
     )
     .await;
     let config = config_with("openai", "gpt-6-luna", "low", &base);
-    any::check_commands(&config, &keys(&config))
-        .unwrap()
-        .await
-        .unwrap();
+    any::check_commands(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false).task,
+        &keys(&config),
+    )
+    .unwrap()
+    .await
+    .unwrap();
     assert!(requests.lock().unwrap()[0].starts_with("POST /v1/responses"));
 }
 
@@ -514,10 +522,14 @@ async fn shared_levels_reach_each_api_its_own_way() {
     let sent = async |provider: &str, model: &str, level: &str, answer: Answer| {
         let (base, requests) = serve(models(), answer).await;
         let config = config_with(provider, model, level, &base);
-        any::check_commands(&config, &keys(&config))
-            .unwrap()
-            .await
-            .unwrap();
+        any::check_commands(
+            &config,
+            &hyperme_core::config::automatic_commands(&config, &|_| false).task,
+            &keys(&config),
+        )
+        .unwrap()
+        .await
+        .unwrap();
         body(&requests.lock().unwrap()[0])
     };
     let claude = || messages_call("just_dictation", json!({"text": "test"}));
@@ -543,10 +555,14 @@ async fn shared_levels_reach_each_api_its_own_way() {
             reasoning: None,
         },
     );
-    any::check_commands(&config, &keys(&config))
-        .unwrap()
-        .await
-        .unwrap();
+    any::check_commands(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false).task,
+        &keys(&config),
+    )
+    .unwrap()
+    .await
+    .unwrap();
     let unset = body(&requests.lock().unwrap()[0]);
     assert!(unset.get("thinking").is_none(), "{unset}");
 
@@ -577,7 +593,13 @@ fn command_models_builds_the_protocol_named() {
     );
     let keys = keys(&config);
     let providers = any::resolve(&config, &keys).unwrap();
-    let models = any::command_models(&config, &keys, &providers.cleanup).unwrap();
+    let models = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys,
+        &providers.cleanup,
+    )
+    .unwrap();
     assert!(matches!(models.fields.inner(), AnyModel::Messages(_)));
     assert_eq!(models.fields.model(), "claude-haiku-5-5");
 }
@@ -655,7 +677,13 @@ async fn ac23_the_commands_fallback_speaks_its_providers_protocol() {
         config.providers.get_mut(provider).unwrap().endpoint = spare;
         let keys = keys(&config);
         let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
-        let models = any::command_models(&config, &keys, &cleanup).unwrap();
+        let models = any::command_models(
+            &config,
+            &hyperme_core::config::automatic_commands(&config, &|_| false),
+            &keys,
+            &cleanup,
+        )
+        .unwrap();
         assert!(matches!(models.fields.inner(), AnyModel::Messages(_)));
 
         let w = world();
@@ -696,11 +724,11 @@ async fn ac23_the_commands_fallback_speaks_its_providers_protocol() {
     }
 }
 
-/// Spec 560, AC-23 (R-51, R-54): the Commands row set to the default's provider, model and
-/// level removes `[models.commands]`, and the row's Test then asks the model the commands task
-/// resolves to, the default's, not the override that was there.
+/// Spec 560, AC-23 (R-54), as amended by spec 1037 (R-11, R-16): the Commands row set to the
+/// default's provider, model and level keeps `[models.commands]` as a pick, and the row's Test
+/// then asks the picked model, not the override that was there.
 #[tokio::test]
-async fn ac23_test_asks_the_resolved_model_once_the_row_picks_the_default() {
+async fn ac23_test_asks_the_picked_model_once_the_row_picks_the_default() {
     let (base, requests) = serve(
         models(),
         messages_call("just_dictation", json!({"text": "test"})),
@@ -727,13 +755,17 @@ async fn ac23_test_asks_the_resolved_model_once_the_row_picks_the_default() {
     )
     .unwrap();
     let out = hyperme_core::config::set_task_reasoning(&out, Task::Commands, "low").unwrap();
-    assert!(!out.contains("\n[models.commands]"), "{out}");
+    assert!(out.contains("\n[models.commands]"), "{out}");
     let config = Config::parse(&out, std::path::Path::new("config.toml")).unwrap();
-    assert!(!config.models.contains_key("commands"));
-    any::check_commands(&config, &keys(&config))
-        .unwrap()
-        .await
-        .unwrap();
+    assert!(config.models.contains_key("commands"));
+    any::check_commands(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false).task,
+        &keys(&config),
+    )
+    .unwrap()
+    .await
+    .unwrap();
     let sent = body(&requests.lock().unwrap()[0]);
     assert_eq!(sent["model"], "claude-haiku-5-5");
     assert_eq!(sent["output_config"], json!({"effort": "low"}));
@@ -906,7 +938,13 @@ fn i4_a_fallback_that_cannot_be_built_is_logged_without_the_key() {
         let _guard =
             tracing::subscriber::set_default(tracing_subscriber::registry().with(logged.clone()));
         let cleanup = any::cleanup_with_fallback(&config, &store).unwrap();
-        let built = any::command_models(&config, &store, &cleanup).unwrap();
+        let built = any::command_models(
+            &config,
+            &hyperme_core::config::automatic_commands(&config, &|_| false),
+            &store,
+            &cleanup,
+        )
+        .unwrap();
         assert!(built.fallback.is_none());
         let log = logged.0.lock().unwrap().clone();
         let lines: Vec<&str> = log.lines().filter(|l| l.contains("fallback")).collect();

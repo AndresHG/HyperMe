@@ -35,7 +35,7 @@ reviews. A slice that changes what the user sees brings its machine check (CLAUD
 - Tests: AC-1 to AC-9 with fakes, AC-6a to AC-6e, AC-7a; AC-10 as an E2E with a scored
   stand-in provider from the test config.
 - flowbench switched to `offered_union`, the shared thread line and the real route.
-- R-9's plain-key warm-up waits for Q-8 (#1087); the command key's warm-up is built.
+- R-9: the warm-up on the command key only (Q-8, #1087).
 
 ## Slice 4: Settings and the release note (after 2)
 

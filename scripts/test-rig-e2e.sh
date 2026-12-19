@@ -506,6 +506,99 @@ else
   fail "the Dock test waits for a closed Home to be gone: $slow_close"
 fi
 
+# Spec 1037 AC-6c: automatic_config makes the rig's config Automatic: [models.commands] gone, the
+# default model the cleanup stand-in's with no level, and the scored stand-in on its port.
+auto_config=$(
+  setup autoconfig > /dev/null
+  printf '%s\n' '[models.default]' 'provider = "groq"' 'model = "openai/gpt-oss-20b"' 'reasoning = "low"' \
+    '# [models.commands]' '[providers.rig-cleanup]' 'endpoint = "http://127.0.0.1:4321/v1"' \
+    '[models.commands]' 'provider = "rig-cleanup"' 'model = "rig-commands"' '[models.chat]' \
+    'provider = "rig-cleanup"' > "$work/config.toml"
+  automatic_config "$work/config.toml" && cat "$work/config.toml"
+)
+if [ "$(grep -c '^\[models.commands\]' <<< "$auto_config")" = 0 ] && grep -q '^# \[models.commands\]' <<< "$auto_config" \
+  && [ "$(sed -n 2,3p <<< "$auto_config" | tr '\n' ' ')" = 'provider = "rig-cleanup" model = "rig" ' ] \
+  && ! grep -q '^reasoning = "low"' <<< "$auto_config" && ! grep -q 'rig-commands' <<< "$auto_config" \
+  && grep -q '^\[models.chat\]' <<< "$auto_config" \
+  && [ "$(grep -c '^endpoint = "http://127.0.0.1:4321/v1"' <<< "$auto_config")" = 2 ] \
+  && grep -q '^\[\[providers.rig-scored.models.commands\]\]' <<< "$auto_config"; then
+  pass "automatic_config makes the rig's config Automatic, with the scored stand-in"
+else
+  fail "automatic_config makes the rig's config Automatic, with the scored stand-in: $(tr '\n' ' ' <<< "$auto_config")"
+fi
+# PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
+# twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
+auto_url=$(
+  setup autourl > /dev/null
+  data_dir="$work/data"
+  printf '%s\n' '[models.default]' 'provider = "groq"' '[providers.rig-cleanup]' \
+    'endpoint = "http://127.0.0.1:4321/v1"' > "$data_dir/config.toml"
+  automatic_config "$data_dir/config.toml" && rig_url /rig/keychain-calls
+)
+if [ "$auto_url" = "http://127.0.0.1:4321/rig/keychain-calls" ]; then
+  pass "an Automatic config's rig reads reach the cleanup stand-in"
+else
+  fail "an Automatic config's rig reads reach the cleanup stand-in (read: $(tr '\n' ' ' <<< "$auto_url"))"
+fi
+if (setup autonone > /dev/null && printf '[models.default]\n' > "$work/config.toml" && ! automatic_config "$work/config.toml"); then
+  pass "automatic_config fails on a config with no cleanup stand-in"
+else
+  fail "automatic_config fails on a config with no cleanup stand-in"
+fi
+# The Privacy test is ok only when the row turns from the default's to the scored stand-in's once
+# the key is saved.
+privacy_with() { # row before the key, row after -> the test's line
+  (
+    setup "privacy-$RANDOM" > /dev/null
+    printf '%s\n' "$1" > "$work/row"
+    after=$2
+    open_home() { :; }
+    gone_home() { :; }
+    privacy_selects() { true; }
+    commands_row() { cat "$work/row"; }
+    invoke() { printf '%s\n' "$after" > "$work/row"; }
+    answer() { echo '{"ok":null}'; }
+    privacy_names_the_automatic_commands_provider > /dev/null 2>&1
+    grep -E '^(not )?ok privacy_names_the_automatic_commands_provider$' "$tap"
+  )
+}
+default_row="Rig cleanup | Voice commands · rig"
+scored_row="Rig scored commands | Voice commands · rig-scored"
+if [ "$(privacy_with "$default_row" "$scored_row")" = "ok privacy_names_the_automatic_commands_provider" ] \
+  && [ "$(privacy_with "$default_row" "$default_row")" = "not ok privacy_names_the_automatic_commands_provider" ] \
+  && [ "$(privacy_with "$scored_row" "$scored_row")" = "not ok privacy_names_the_automatic_commands_provider" ]; then
+  pass "the Privacy test needs the default's row without the key and the scored stand-in's with it"
+else
+  fail "the Privacy test needs the default's row without the key and the scored stand-in's with it"
+fi
+
+# Spec 1037 R-16: the Commands Test check is ok only when Test answers ok, its picked model's count
+# rises and the shown model's does not (the mutants of PR 1091: Ok(0) at once, or the shown model
+# tested). The stand-in's counts: picked and shown, before and after Test.
+commands_test_with() { # Test's answer, picked after, shown after -> the test's line
+  (
+    setup "cmdtest-$RANDOM" > /dev/null
+    test_answer=$1 pick_count=$2 shown_count=$3
+    invoke() { if [ "$1" = test ]; then touch "$work/tested"; fi; }
+    answer() { if [ "$1" = test ]; then echo "$test_answer"; else echo '{"ok":null}'; fi; }
+    rig_count() {
+      if [ ! -f "$work/tested" ]; then echo 0
+      elif [ "$2" = rig-scored-pick ]; then echo "$pick_count"
+      else echo "$shown_count"; fi
+    }
+    a_commands_test_checks_the_model_picked > /dev/null 2>&1
+    grep -E '^(not )?ok a_commands_test_checks_the_model_picked$' "$tap"
+  )
+}
+verdicts="$(commands_test_with '{"ok":12}' 1 0 | cut -c1-2) $(commands_test_with '{"ok":0}' 0 0 | cut -c1-2)"
+verdicts="$verdicts $(commands_test_with '{"ok":12}' 0 1 | cut -c1-2) $(commands_test_with '{"ok":12}' 1 1 | cut -c1-2)"
+verdicts="$verdicts $(commands_test_with '{"err":"no"}' 1 0 | cut -c1-2) $(commands_test_with '{"ok":12}' '' 0 | cut -c1-2)"
+if [ "$verdicts" = "ok no no no no no" ]; then
+  pass "the Commands Test check needs an ok answer, a request to the picked model and none to the shown one"
+else
+  fail "the Commands Test check needs an ok answer, a request to the picked model and none to the shown one ($verdicts, not ok no no no no no)"
+fi
+
 # #1028: no test leaves a `why` behind. Under the Mac's bash 3.2 a later test's bare `local why`
 # is unbound once a global `why` exists, and `set -u` ended run 50110493258 there, eight tests short.
 leaked=$(

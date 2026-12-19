@@ -138,7 +138,13 @@ async fn ac31_cleanup_edit_test_and_classifier_use_the_providers_own_api() {
             .unwrap();
         cleanup.main().check().await.unwrap();
         assert_eq!(text, "Done.Done.", "{provider}");
-        let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+        let models = any::command_models(
+            &config,
+            &hyperme_core::config::automatic_commands(&config, &|_| false),
+            &keys(),
+            &cleanup,
+        )
+        .unwrap();
         let class = models.classifier.classify("Rules.", "hello").await.unwrap();
         assert_eq!(class, "dictation", "{provider}");
 
@@ -176,7 +182,13 @@ fn ac32_tasks_on_cleanups_provider_share_its_client_on_every_protocol() {
         let config = config(provider, model, effort, base, &extra);
         let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
         let host = cleanup.main().host();
-        let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+        let models = any::command_models(
+            &config,
+            &hyperme_core::config::automatic_commands(&config, &|_| false),
+            &keys(),
+            &cleanup,
+        )
+        .unwrap();
         assert!(models.classifier.host().shares_connections_with(host));
         assert!(
             models.fields.host().shares_connections_with(host),
@@ -314,7 +326,13 @@ async fn i4_cleanup_edit_and_classifier_send_no_include_on_responses() {
         .edit("shorter", "A long text.", None, &mut |_| {})
         .await
         .unwrap();
-    let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+    let models = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys(),
+        &cleanup,
+    )
+    .unwrap();
     models.classifier.classify("Rules.", "hello").await.unwrap();
     let seen = seen.lock().unwrap();
     let posts: Vec<Value> = seen
@@ -411,7 +429,13 @@ async fn i6_a_fallback_with_no_effort_list_sends_no_reasoning() {
     });
     config.providers.get_mut("openai").unwrap().endpoint = spare;
     let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
-    let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+    let models = any::command_models(
+        &config,
+        &hyperme_core::config::automatic_commands(&config, &|_| false),
+        &keys(),
+        &cleanup,
+    )
+    .unwrap();
     let fallback = models.fallback.expect("the fallback is built");
     let registry = hyperme_core::commands::tools::ToolRegistry::built_in();
     let tools: Vec<_> = registry.get("add_tasks").into_iter().collect();
