@@ -526,20 +526,22 @@ else
 fi
 
 # Spec 1037 AC-6c: automatic_config makes the rig's config Automatic: [models.commands] gone, the
-# default model the cleanup stand-in's with no level, and the scored stand-in on its port.
+# default model the cleanup stand-in's with no level, and the scored stand-in on a port of its
+# own (AC-10: a Commands host that is not cleanup's).
 auto_config=$(
   setup autoconfig > /dev/null
   printf '%s\n' '[models.default]' 'provider = "groq"' 'model = "openai/gpt-oss-20b"' 'reasoning = "low"' \
     '# [models.commands]' '[providers.rig-cleanup]' 'endpoint = "http://127.0.0.1:4321/v1"' \
     '[models.commands]' 'provider = "rig-cleanup"' 'model = "rig-commands"' '[models.chat]' \
     'provider = "rig-cleanup"' > "$work/config.toml"
-  automatic_config "$work/config.toml" && cat "$work/config.toml"
+  automatic_config "$work/config.toml" 4399 && cat "$work/config.toml"
 )
 if [ "$(grep -c '^\[models.commands\]' <<< "$auto_config")" = 0 ] && grep -q '^# \[models.commands\]' <<< "$auto_config" \
   && [ "$(sed -n 2,3p <<< "$auto_config" | tr '\n' ' ')" = 'provider = "rig-cleanup" model = "rig" ' ] \
   && ! grep -q '^reasoning = "low"' <<< "$auto_config" && ! grep -q 'rig-commands' <<< "$auto_config" \
   && grep -q '^\[models.chat\]' <<< "$auto_config" \
-  && [ "$(grep -c '^endpoint = "http://127.0.0.1:4321/v1"' <<< "$auto_config")" = 2 ] \
+  && [ "$(grep -c '^endpoint = "http://127.0.0.1:4321/v1"' <<< "$auto_config")" = 1 ] \
+  && [ "$(grep -c '^endpoint = "http://127.0.0.1:4399/v1"' <<< "$auto_config")" = 1 ] \
   && grep -q '^\[\[providers.rig-scored.models.commands\]\]' <<< "$auto_config"; then
   pass "automatic_config makes the rig's config Automatic, with the scored stand-in"
 else
@@ -616,6 +618,43 @@ if [ "$verdicts" = "ok no no no no no" ]; then
   pass "the Commands Test check needs an ok answer, a request to the picked model and none to the shown one"
 else
   fail "the Commands Test check needs an ok answer, a request to the picked model and none to the shown one ($verdicts, not ok no no no no no)"
+fi
+
+# Spec 1037 AC-10: the joined-call check is ok only when the key is saved, the press is sent, the
+# scored stand-in's own port is sent the words once and no other port at all (reviews of PR 1097:
+# the scored model's name on cleanup's port is a failure), and the trace shows a joined call. The
+# stand-in's record and the trace store, before the press and after it.
+joined_with() { # key, press, scored port after, cleanup port after, joined traces after -> line
+  (
+    setup "joined-$RANDOM" > /dev/null
+    key_answer=$1 press_answer=$2 told_scored=$3 told_cleanup=$4 traced=$5
+    printf '%s\n' '[providers.rig-cleanup]' 'endpoint = "http://127.0.0.1:4321/v1"' \
+      '[providers.rig-scored]' 'endpoint = "http://127.0.0.1:4399/v1"' > "$work/data/config.toml"
+    invoke() { :; }
+    answer() { echo "$key_answer"; }
+    rig_post() { touch "$work/pressed"; echo "$press_answer"; }
+    sql() { if [ -f "$work/pressed" ]; then echo "$traced"; else echo 0; fi; }
+    rig_get() {
+      if [ ! -f "$work/pressed" ]; then
+        echo '{"4399":{"rig-scored":["<command>other</command>"]},"4321":{"rig":["x"]}}'
+      else
+        jq -nc --argjson s "$told_scored" --argjson c "$told_cleanup" --arg w "{\"content\":\"<command>$joined_words</command>\"}" \
+          '{"4399": {"rig-scored": ([range($s)] | map($w))}, "4321": {"rig-scored": ([range($c)] | map($w))}}'
+      fi
+    }
+    a_spoken_command_reaches_only_the_commands_host > /dev/null 2>&1
+    grep -E '^(not )?ok a_spoken_command_reaches_only_the_commands_host$' "$tap"
+  )
+}
+sent='{"sent":"press"}'
+verdicts="$(joined_with '{"ok":null}' "$sent" 1 0 1 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 0 0 1 | cut -c1-2)"
+verdicts="$verdicts $(joined_with '{"ok":null}' "$sent" 2 0 1 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 1 1 1 | cut -c1-2)"
+verdicts="$verdicts $(joined_with '{"ok":null}' "$sent" 0 1 1 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 1 0 0 | cut -c1-2)"
+verdicts="$verdicts $(joined_with '{"err":"no"}' "$sent" 1 0 1 | cut -c1-2) $(joined_with '{"ok":null}' '{"why":"no app yet"}' 1 0 1 | cut -c1-2)"
+if [ "$verdicts" = "ok no no no no no no no" ]; then
+  pass "the joined-call check needs the words on the scored port once, on no other port, and a joined trace"
+else
+  fail "the joined-call check needs the words on the scored port once, on no other port, and a joined trace ($verdicts, not ok no no no no no no no)"
 fi
 
 # #1028: no test leaves a `why` behind. Under the Mac's bash 3.2 a later test's bare `local why`

@@ -215,6 +215,23 @@ impl KeywordTable {
             .collect()
     }
 
+    /// The tools of a joined call (spec 1037, R-1, R-27): every tool of every row [`offered`]
+    /// gives, each once and in the rows' order, then `just_dictation`.
+    ///
+    /// [`offered`]: Self::offered
+    pub fn offered_union(&self, registry: &ToolRegistry) -> Vec<String> {
+        let mut tools: Vec<String> = Vec::new();
+        for (_, row_tools) in self.offered(registry) {
+            for tool in row_tools {
+                if !tools.contains(&tool) {
+                    tools.push(tool);
+                }
+            }
+        }
+        tools.retain(|t| t != "just_dictation");
+        with_dictation(tools)
+    }
+
     /// Stage 1 for `command`, the transcript with the name stripped (R-8). A row matches when
     /// one of its keywords is in the command and the registry has at least one of its tools.
     /// The rows whose keywords are in `command`, whatever tools the registry has: what the

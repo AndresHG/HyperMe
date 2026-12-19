@@ -217,14 +217,10 @@ struct Args {
     check_cases: bool,
 
     /// --split and --stage2: the cases are said inside a mail thread in Chat, where the
-    /// draft_reply row is offered too (spec 381, R-23)
+    /// draft_reply row is offered too (spec 381, R-23); a joined call's prompt then carries the
+    /// app's thread line (spec 1037, R-1b)
     #[arg(long)]
     in_mail: bool,
-
-    /// --split with --in-mail: the joined call's prompt also gets the draft_reply row's words,
-    /// as the separate stage 2 sees them (#1037)
-    #[arg(long, requires = "in_mail")]
-    joined_context: bool,
 
     /// Stage 2 model for --commands, as provider:model[:effort]; default: the app's cleanup
     #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
@@ -675,11 +671,10 @@ fn case_files(args: &Args) -> Vec<PathBuf> {
 /// for the judge go to target/.
 async fn split_run(args: &Args) -> Result<()> {
     let world = stage2::owner_world_in(args.in_mail)?;
-    let joined = split::joined_world(&world);
     let files = case_files(args);
     let fixtures = stage2::cases(&world, &files)?;
     let (mut setups, skipped) = split::setups(&args.split, &http_client()?)?;
-    if args.joined_context {
+    if args.in_mail {
         for setup in setups
             .iter_mut()
             .filter(|s| s.label.starts_with("joined: "))
@@ -693,7 +688,6 @@ async fn split_run(args: &Args) -> Result<()> {
     let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
     let (body, calls) = split::run(split::Options {
         world: &world,
-        joined: &joined,
         fixtures: &fixtures,
         setups: &setups,
         skipped: &skipped,
@@ -704,10 +698,6 @@ async fn split_run(args: &Args) -> Result<()> {
         now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
         time_zone: time_zone(),
         app: args.app.clone(),
-        joined_line: args
-            .joined_context
-            .then(|| split::thread_line(&world))
-            .transpose()?,
     })
     .await?;
     let content = commands::header()?

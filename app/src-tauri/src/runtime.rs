@@ -452,7 +452,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let keys = global_keys::listeners(|permit| {
         let hotkey = global_keys::listen(permit, &config.dictation.hotkey, hotkey_events.clone())
             .map_err(|e| e.message)?;
-        let command_hotkey = command_key_listener(permit, &config, &hotkey_events);
+        let command_hotkey = command_key_listener(permit, app, &config, &hotkey_events);
         let sheet_hotkey = sheet_shortcut_listener(permit, app, &config);
         Ok((hotkey, command_hotkey, sheet_hotkey))
     })?;
@@ -515,10 +515,12 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     };
     let mut engine = Engine::new(parts, settings, status_tx);
     // Spec 151: voice edits.
-    engine.edits(Some(Edits::from_config(
-        &config,
-        Arc::new(hyperme_platform::selection::MacSelection),
-    )));
+    let selection: Arc<dyn hyperme_core::traits::Selection> =
+        Arc::new(hyperme_platform::selection::MacSelection);
+    // Spec 1037 AC-10: a rig scenario may name what is selected.
+    #[cfg(feature = "rig")]
+    let selection = crate::rig::selection().unwrap_or(selection);
+    engine.edits(Some(Edits::from_config(&config, selection)));
     // Spec 27 slice 8, spec 271: questions go to Chat.
     engine.questions(Some(
         hyperme_core::commands::questions::Questions::from_config(
@@ -570,8 +572,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
 
 /// The optional command key (spec 27, R-26): only with a key set. Its key-down starts a dictation routed as a command without the name; its key-up ends it like the
 /// dictation key's. A key that cannot be listened to leaves dictation working without it.
+/// After its key-down is sent, a measured Commands model on a host of its own is opened ahead of
+/// time (spec 1037, R-9).
 fn command_key_listener(
     permit: &global_keys::Permit,
+    app: &AppHandle,
     config: &Config,
     events: &mpsc::Sender<Event>,
 ) -> Option<global_keys::Listener> {
@@ -585,18 +590,45 @@ fn command_key_listener(
         }
     };
     let events = events.clone();
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
-            let event = match event {
-                Event::KeyDown => Event::CommandKeyDown,
-                other => other,
-            };
+            let (event, down) = command_key_event(event);
             if events.send(event).await.is_err() {
                 return;
+            }
+            if down {
+                warm_commands(&app);
             }
         }
     });
     Some(listener)
+}
+
+/// The event a press of the command key sends, and whether the Commands host is warmed after
+/// it: on its key-down only (spec 1037, R-9).
+fn command_key_event(event: Event) -> (Event, bool) {
+    match event {
+        Event::KeyDown => (Event::CommandKeyDown, true),
+        other => (other, false),
+    }
+}
+
+/// Opens the Commands model's host ahead of time, on the command key only (spec 1037, R-9; the
+/// owner, Q-8, #1087): spawned and never awaited, so key-down to recording is unchanged. A
+/// failure is logged by its kind alone and the command opens its own connection.
+fn warm_commands(app: &AppHandle) {
+    let Ok(models) = command_models(app) else {
+        return;
+    };
+    if !models.warms_on_command_key() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = models.fields.warm().await {
+            tracing::debug!(kind = ?error.kind, "the Commands host was not warmed");
+        }
+    });
 }
 
 /// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
@@ -690,6 +722,17 @@ async fn perf_taps(events: mpsc::Sender<Event>, taps: u32) {
         })
         .collect();
     press_keys(events, presses, true).await;
+}
+
+/// Spec 1037 AC-10: a press of the dictation key that an end-to-end test asks for
+/// (`POST /rig/press`), sent as a scenario's timed presses are. False before the app listens.
+#[cfg(feature = "rig")]
+pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
+    let Some(events) = lock(app).events.clone() else {
+        return false;
+    };
+    tauri::async_runtime::spawn(press_keys(events, vec![(Duration::ZERO, hold)], false));
+    true
 }
 
 /// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
@@ -4596,6 +4639,17 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then
+    /// warms the Commands host; its key-up warms nothing (the mutants run of PR 1097).
+    #[test]
+    fn only_the_command_keys_key_down_warms_the_commands_host() {
+        assert_eq!(
+            command_key_event(Event::KeyDown),
+            (Event::CommandKeyDown, true)
+        );
+        assert_eq!(command_key_event(Event::KeyUp), (Event::KeyUp, false));
+    }
 
     /// T-11 AC-3 (#836 item 3, spec 577 R-15c, W2): as a command's card is armed, the result of
     /// the Draft write in flight goes on once with its write's id; the same result again, or the

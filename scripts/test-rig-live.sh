@@ -646,6 +646,25 @@ expect 1 "#1028: a correction lost to ⌘Tab is red" dock_verdict kept restored 
 expect 1 "#1028: a correction lost to a click on Home is red" dock_verdict kept restored home kept "lost: #home"
 expect 1 "#1028: a case not run is red" dock_verdict kept "" home kept kept
 expect 1 "#1028: a way back not run is red" dock_verdict kept restored home kept ""
+# --- Spec 1037, R-9: the command key warms the Commands host, the dictation key does not --------
+fn_ok='[{"port":4321,"hit":"models"},{"port":4321,"hit":"rig"}]'
+cmd_ok='[{"port":4321,"hit":"models"},{"port":4399,"hit":"models"},{"port":4399,"hit":"rig-scored"}]'
+expect 0 "R-9: a warm-up of the Commands host before the command, none on dictation, is green" \
+  warm_verdict 4399 rig-scored "$fn_ok" "$cmd_ok"
+expect 1 "R-9: the dictation key warming the Commands host is red (Q-8)" \
+  warm_verdict 4399 rig-scored '[{"port":4399,"hit":"models"},{"port":4321,"hit":"rig"}]' "$cmd_ok"
+expect 1 "R-9: a dictation key press that never landed is red, never a pass" \
+  warm_verdict 4399 rig-scored '[{"port":4321,"hit":"models"}]' "$cmd_ok"
+expect 1 "R-9: no warm-up of the Commands host on the command key is red" \
+  warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4321,"hit":"models"},{"port":4399,"hit":"rig-scored"}]'
+expect 1 "R-9: a warm-up after the command was sent is red" \
+  warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4399,"hit":"rig-scored"},{"port":4399,"hit":"models"}]'
+expect 1 "R-9: a warm-up of cleanup's host alone is red" \
+  warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4321,"hit":"models"},{"port":4321,"hit":"rig-scored"}]'
+expect 1 "R-9: a command key press that never landed is red" \
+  warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4399,"hit":"models"}]'
+expect 1 "R-9: the rig's requests unread is red" warm_verdict 4399 rig-scored "" ""
+
 expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home shrunk on a display it fits is red" home_on_screen_verdict "304 40 700 480 0 0 1024 768" "40 720 480"
@@ -673,6 +692,7 @@ verdict_for() {
     dock_click_keeps_home) echo dock_verdict ;;
     panel_follows_drag) echo drag_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
+    command_key_warms_the_commands_host) echo warm_verdict ;;
     *) return 1 ;;
   esac
 }

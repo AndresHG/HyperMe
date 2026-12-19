@@ -61,7 +61,7 @@
   let input = $state<HTMLInputElement>();
   let done = false;
   let menu = $state(false);
-  let at = $state({ x: 0, y: 0 });
+  let at = $state({ x: 0, y: 0, above: 0 });
 
   async function rename() {
     if (!can('rename')) return;
@@ -82,7 +82,7 @@
 
   function openMenu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    at = { x: r.right - 200, y: r.bottom + 4 };
+    at = { x: r.right - 200, y: r.bottom + 4, above: r.top };
     menu = true;
   }
 
@@ -151,7 +151,7 @@
 </div>
 
 {#if tools.length}
-  <Menu bind:open={menu} x={at.x} y={at.y} label="Actions: {line.title}" items={tools.map((t) => ({ id: t.id, label: t.label }))} onpick={(id) => act(id as TaskAction)} />
+  <Menu bind:open={menu} x={at.x} y={at.y} above={at.above} label="Actions: {line.title}" items={tools.map((t) => ({ id: t.id, label: t.label }))} onpick={(id) => act(id as TaskAction)} />
 {/if}
 
 <style>

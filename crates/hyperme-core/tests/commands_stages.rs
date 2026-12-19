@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use hyperme_core::commands::dates::{self, DateCheck};
 use hyperme_core::commands::keywords::KeywordTable;
-use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
+use hyperme_core::commands::stages::{
+    CommandModel, Context, Joined, ModelAnswer, Noted, ReadBy, Rescue, Stages, Understood,
+};
 use hyperme_core::commands::tools::{Refusal, Tool, ToolCall, ToolRegistry};
 use hyperme_core::config::Config;
 use hyperme_core::tasks::DayRules;
@@ -93,6 +95,14 @@ fn failed(kind: ErrorKind, message: &str) -> Result<ModelAnswer, Error> {
     })
 }
 
+/// A `noted` callback for the router's choice before the joined call: anything else fails.
+fn chosen<'f>(f: impl Fn(&[String], bool) + Sync + 'f) -> impl Fn(Noted<'_>) + Sync + 'f {
+    move |noted| match noted {
+        Noted::Chosen { tools, sure } => f(tools, sure),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Thursday 26 November 2026, 09:00 in Europe/Madrid.
 fn context() -> Context {
     Context {
@@ -125,6 +135,7 @@ fn stages<'a>(world: &'a World, classifier: &'a Fake, fields: &'a Fake) -> Stage
         classifier,
         fields,
         fallback: None,
+        joined: None,
         deadline: Duration::from_secs(4),
     }
 }
@@ -509,15 +520,16 @@ async fn the_fallback_answers_when_the_model_fails() {
     )]);
     let stages = Stages {
         fallback: Some(&fallback),
+        joined: None,
         ..stages(&world, &classifier, &fields)
     };
     let understood = stages
         .understand("remind me to call the dentist", &context())
         .await;
-    let Understood::Call { by_fallback, .. } = understood else {
+    let Understood::Call { read_by, .. } = understood else {
         panic!("{understood:?}");
     };
-    assert!(by_fallback);
+    assert_eq!(read_by, ReadBy::Fallback);
     assert_eq!(fallback.asked().len(), 1);
 }
 
@@ -573,7 +585,7 @@ async fn the_router_names_its_tools_before_stage_three() {
             .push((tools.to_vec(), sure, fields.asked().len()));
     };
     stages(&world, &classifier, &fields)
-        .understand_noting("remind me to call the dentist", &context(), &noted)
+        .understand_noting("remind me to call the dentist", &context(), &chosen(noted))
         .await;
     assert_eq!(
         named.lock().unwrap().drain(..).collect::<Vec<_>>(),
@@ -603,7 +615,11 @@ async fn the_router_names_its_tools_before_stage_three() {
             .push((tools.to_vec(), sure, fields.asked().len()));
     };
     stages(&world, &classifier, &fields)
-        .understand_noting("pasa lo del seguro del coche al lunes", &context(), &noted)
+        .understand_noting(
+            "pasa lo del seguro del coche al lunes",
+            &context(),
+            &chosen(noted),
+        )
         .await;
     let seen = named.lock().unwrap().drain(..).collect::<Vec<_>>();
     assert_eq!(seen.len(), 1);
@@ -616,7 +632,7 @@ async fn the_router_names_its_tools_before_stage_three() {
     let noted =
         |tools: &[String], sure: bool| named.lock().unwrap().push((tools.to_vec(), sure, 0));
     stages(&world, &classifier, &fields)
-        .understand_noting("the weather was lovely today", &context(), &noted)
+        .understand_noting("the weather was lovely today", &context(), &chosen(noted))
         .await;
     assert!(named.lock().unwrap().is_empty());
 }
@@ -654,7 +670,7 @@ async fn the_router_is_sure_of_a_ticket_only_from_the_start_or_the_classifier() 
                     .push((tools.iter().any(|t| t == "create_ticket"), sure));
             };
             stages(world, &classifier, &fields)
-                .understand_noting(words, &context(), &noted)
+                .understand_noting(words, &context(), &chosen(noted))
                 .await;
             named.into_inner().unwrap()
         }
@@ -1504,4 +1520,485 @@ mod older_config_file {
                 .contains("create a ticket or issue in a tracker")
         );
     }
+}
+
+// Spec 1037, slice 3: the joined call on a measured Commands model.
+
+/// Stages with the joined call on, and `rescue` for R-5.
+fn joined<'a>(
+    world: &'a World,
+    classifier: &'a Fake,
+    fields: &'a Fake,
+    rescue: Option<Rescue<'a, Fake>>,
+) -> Stages<'a, Fake, Fake> {
+    Stages {
+        joined: Some(Joined { rescue }),
+        ..stages(world, classifier, fields)
+    }
+}
+
+const MISS: &str = "pasa lo del seguro del coche al lunes";
+
+fn names(tools: &[&str]) -> Vec<String> {
+    tools.iter().map(|t| (*t).to_owned()).collect()
+}
+
+/// AC-1 (R-1, R-3): with a measured Commands model, a stage 1 miss sends one request, to the
+/// Commands model, offered every offered row's tools once and `just_dictation` last, with the
+/// words and the selection; the classifier on cleanup is never asked.
+#[tokio::test]
+async fn a_stage_1_miss_on_a_measured_model_asks_it_once_with_every_row() {
+    let world = world();
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let mut context = context();
+    context.selection = Some("Quarterly report draft".to_owned());
+    let understood = joined(&world, &classifier, &fields, None)
+        .understand(MISS, &context)
+        .await;
+    let Understood::Call {
+        call,
+        sure,
+        read_by,
+        ..
+    } = understood
+    else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(call.tool.name, "update_task");
+    assert!(sure, "R-4: as sure as a classifier's row");
+    assert_eq!(read_by, ReadBy::Commands);
+
+    assert!(classifier.asked().is_empty(), "no classifier request");
+    let asked = fields.asked();
+    assert_eq!(asked.len(), 1, "exactly one request");
+    // The default config's rows the built-in registry serves: tasks and question.
+    assert_eq!(
+        asked[0].tools,
+        names(&[
+            "add_tasks",
+            "update_task",
+            "finish_task",
+            "answer",
+            "today",
+            "just_dictation"
+        ])
+    );
+    assert_eq!(
+        asked[0].user,
+        format!("<command>{MISS}</command>\n<selection>Quarterly report draft</selection>")
+    );
+    assert!(!asked[0].system.contains("email thread"), "no thread line");
+}
+
+/// AC-4 (R-1): the joined call is offered the rows the classifier would choose among and no
+/// more: never a command switched off, and, with no tracker ready, `create_ticket` only when a
+/// ticket word was said.
+#[tokio::test]
+async fn the_joined_call_offers_only_the_rows_the_classifier_would() {
+    let config = Config::default();
+    let table = KeywordTable::new(&config.commands.keywords);
+    let connectors = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+    let offered = |words: &str, off: &[&str]| -> Vec<String> {
+        let registry = ToolRegistry::built_in()
+            .with_tickets_said(
+                &connectors,
+                &config.connectors,
+                &config.connectors,
+                &table.rows_said(words),
+            )
+            .without(&names(off));
+        table.offered_union(&registry)
+    };
+    let all = offered("the car insurance on Monday", &[]);
+    assert!(!all.contains(&"create_ticket".to_owned()), "{all:?}");
+    assert_eq!(all.last().map(String::as_str), Some("just_dictation"));
+
+    let off = offered("the car insurance on Monday", &["update_task"]);
+    assert!(!off.contains(&"update_task".to_owned()), "{off:?}");
+    assert!(off.contains(&"add_tasks".to_owned()), "{off:?}");
+
+    let ticket = offered("remind me about the bug in the release", &[]);
+    assert!(ticket.contains(&"create_ticket".to_owned()), "{ticket:?}");
+    assert_eq!(
+        ticket.iter().filter(|t| *t == "just_dictation").count(),
+        1,
+        "{ticket:?}"
+    );
+}
+
+/// AC-5 (R-4): a joined answer of `just_dictation` shows the "didn't understand" card.
+#[tokio::test]
+async fn a_joined_dictation_answer_shows_the_card() {
+    let world = world();
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![call("just_dictation", json!({}))]);
+    let understood = joined(&world, &classifier, &fields, None)
+        .understand("the weather was lovely today", &context())
+        .await;
+    assert!(matches!(understood, Understood::Paste), "{understood:?}");
+    assert!(classifier.asked().is_empty());
+}
+
+/// AC-5 (R-4): an invalid joined answer is asked again once of the same model, then refused;
+/// the fallback and the classifier are never asked for it.
+#[tokio::test]
+async fn an_invalid_joined_answer_is_asked_again_once() {
+    let world = world();
+    let classifier = Fake::default();
+    let fallback = Fake::default();
+    let fields = Fake::answering(vec![Ok(ModelAnswer::Invalid), Ok(ModelAnswer::Invalid)]);
+    let rescue = Rescue {
+        model: &fallback,
+        by: ReadBy::Fallback,
+    };
+    let understood = joined(&world, &classifier, &fields, Some(rescue))
+        .understand(MISS, &context())
+        .await;
+    assert!(
+        matches!(understood, Understood::Refused(Refusal::Malformed)),
+        "{understood:?}"
+    );
+    assert_eq!(fields.asked().len(), 2);
+    assert!(classifier.asked().is_empty());
+    assert!(fallback.asked().is_empty());
+
+    let fields = Fake::answering(vec![
+        Ok(ModelAnswer::Invalid),
+        call(
+            "update_task",
+            json!({"task": "the car insurance", "day": "Monday"}),
+        ),
+    ]);
+    let understood = joined(&world, &classifier, &fields, None)
+        .understand(MISS, &context())
+        .await;
+    assert!(
+        matches!(understood, Understood::Call { .. }),
+        "{understood:?}"
+    );
+    assert_eq!(fields.asked().len(), 2);
+}
+
+/// AC-6 (R-5, R-25): the Commands model answering 429, with a fallback set: today's split, a
+/// classifier request to cleanup, then stage 3 to the fallback over the classifier's row only.
+/// Neither gets a joined request, and the answer is read by the fallback.
+#[tokio::test]
+async fn a_limited_commands_model_falls_back_for_the_joined_call() {
+    let world = world();
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![failed(ErrorKind::Limited, "anthropic: HTTP 429")]);
+    let fallback = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let stages = Stages {
+        fallback: Some(&fallback),
+        ..joined(
+            &world,
+            &classifier,
+            &fields,
+            Some(Rescue {
+                model: &fallback,
+                by: ReadBy::Fallback,
+            }),
+        )
+    };
+    let understood = stages.understand(MISS, &context()).await;
+    let Understood::Call { read_by, sure, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(read_by, ReadBy::Fallback);
+    assert!(sure);
+    assert_eq!(
+        fields.asked().len(),
+        1,
+        "the joined request, not asked again"
+    );
+    assert_eq!(classifier.asked().len(), 1, "one classifier request");
+    let asked = fallback.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].tools,
+        names(&["add_tasks", "update_task", "finish_task", "just_dictation"]),
+        "the classifier's row, not the joined tools"
+    );
+}
+
+/// AC-6a (R-5): the Commands model answering 500 with no fallback set: today's split on the
+/// cleanup model, a classifier request and then stage 3, read by the cleanup model.
+#[tokio::test]
+async fn a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup() {
+    let world = world();
+    let cleanup = Fake {
+        classify: Mutex::new(vec![Ok("tasks".to_owned())]),
+        calls: Mutex::new(vec![call(
+            "update_task",
+            json!({"task": "the car insurance", "day": "Monday"}),
+        )]),
+        ..Fake::default()
+    };
+    let fields = Fake::answering(vec![failed(ErrorKind::Other, "anthropic: HTTP 500")]);
+    let rescue = Rescue {
+        model: &cleanup,
+        by: ReadBy::Cleanup,
+    };
+    let understood = joined(&world, &cleanup, &fields, Some(rescue))
+        .understand(MISS, &context())
+        .await;
+    let Understood::Call { read_by, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(read_by, ReadBy::Cleanup);
+    let asked = cleanup.asked();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].tools.is_empty(), "first the classifier");
+    assert!(asked[0].system.contains("You route a voice command"));
+    assert_eq!(
+        asked[1].tools,
+        names(&["add_tasks", "update_task", "finish_task", "just_dictation"])
+    );
+}
+
+/// AC-6d (R-5): the joined call failing and the fallback failing too: the command fails, with
+/// no third stage 3 request. With no rescue at all, it fails at once and the classifier is not
+/// asked.
+#[tokio::test]
+async fn a_failed_rescue_fails_the_command() {
+    let world = world();
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![failed(ErrorKind::Limited, "anthropic: HTTP 429")]);
+    let fallback = Fake::answering(vec![failed(ErrorKind::Other, "openai: HTTP 500")]);
+    let stages = Stages {
+        fallback: Some(&fallback),
+        ..joined(
+            &world,
+            &classifier,
+            &fields,
+            Some(Rescue {
+                model: &fallback,
+                by: ReadBy::Fallback,
+            }),
+        )
+    };
+    let understood = stages.understand(MISS, &context()).await;
+    let Understood::Failed(error) = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(error.message, "openai: HTTP 500");
+    assert_eq!(fields.asked().len(), 1);
+    assert_eq!(classifier.asked().len(), 1);
+    assert_eq!(fallback.asked().len(), 1);
+
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![failed(ErrorKind::Other, "anthropic: HTTP 500")]);
+    let understood = joined(&world, &classifier, &fields, None)
+        .understand(MISS, &context())
+        .await;
+    assert!(
+        matches!(&understood, Understood::Failed(e) if e.message == "anthropic: HTTP 500"),
+        "{understood:?}"
+    );
+    assert!(classifier.asked().is_empty());
+}
+
+/// AC-6d (R-5), as the reviews of PR 1097 asked: a joined call whose invalid answer is asked
+/// again and then fails has failed, so the rescue runs once: the classifier, then one stage 3
+/// request to the rescue model, and no further request to the Commands model.
+#[tokio::test]
+async fn a_joined_call_failing_on_its_second_ask_is_rescued_once() {
+    let world = world();
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![
+        Ok(ModelAnswer::Invalid),
+        failed(ErrorKind::Limited, "anthropic: HTTP 429"),
+    ]);
+    let fallback = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let understood = joined(
+        &world,
+        &classifier,
+        &fields,
+        Some(Rescue {
+            model: &fallback,
+            by: ReadBy::Fallback,
+        }),
+    )
+    .understand(MISS, &context())
+    .await;
+    let Understood::Call { read_by, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(read_by, ReadBy::Fallback);
+    assert_eq!(fields.asked().len(), 2);
+    assert_eq!(classifier.asked().len(), 1);
+    assert_eq!(fallback.asked().len(), 1);
+}
+
+/// A mail thread's tools (spec 381): everything, plus the mail tools and `draft_reply`.
+fn mail_world(only_draft: bool) -> World {
+    let config = Config::default();
+    let registry = ToolRegistry::built_in().with_mail().with_draft_reply();
+    let registry = if only_draft {
+        let off: Vec<String> = registry
+            .tools()
+            .iter()
+            .map(|t| t.name.clone())
+            .filter(|n| n != "draft_reply" && n != "just_dictation")
+            .collect();
+        registry.without(&off)
+    } else {
+        registry
+    };
+    World {
+        registry,
+        table: KeywordTable::new(&config.commands.keywords),
+    }
+}
+
+/// AC-7 (R-6): in a mail thread with only `draft_reply` offered, a stage 1 miss asks no model.
+#[tokio::test]
+async fn a_lone_draft_reply_still_skips_the_model() {
+    let world = mail_world(true);
+    let classifier = Fake::default();
+    let fields = Fake::default();
+    let understood = joined(&world, &classifier, &fields, None)
+        .understand("write back to her politely", &context())
+        .await;
+    assert!(
+        matches!(&understood, Understood::Call { call, .. } if call.tool.name == "draft_reply"),
+        "{understood:?}"
+    );
+    assert!(fields.asked().is_empty() && classifier.asked().is_empty());
+}
+
+/// AC-7 (R-6): with other rows offered too, the joined call is sent and `draft_reply` is one of
+/// its tools.
+#[tokio::test]
+async fn a_joined_call_in_a_thread_offers_draft_reply() {
+    let world = mail_world(false);
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![call("draft_reply", json!({}))]);
+    let understood = joined(&world, &classifier, &fields, None)
+        .understand("write back to her politely", &context())
+        .await;
+    assert!(
+        matches!(&understood, Understood::Call { call, .. } if call.tool.name == "draft_reply"),
+        "{understood:?}"
+    );
+    let asked = fields.asked();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].tools.contains(&"draft_reply".to_owned()));
+    assert!(asked[0].tools.contains(&"add_tasks".to_owned()));
+}
+
+/// AC-7a (R-1b, R-26): in a mail thread the joined call's prompt carries one line made of the
+/// draft_reply row's description from the config, after stage 3's prompt and before the
+/// dictionary line; outside a thread it has none.
+#[tokio::test]
+async fn a_joined_call_in_a_thread_carries_the_thread_line() {
+    let config = Config::default();
+    let row = config
+        .commands
+        .keywords
+        .iter()
+        .find(|r| r.command == "draft_reply")
+        .unwrap();
+    let line = format!(
+        "\n\nThis chat is about one email thread. draft_reply: {}.",
+        row.description
+    );
+    let in_mail = mail_world(false);
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![call("draft_reply", json!({}))]);
+    joined(&in_mail, &classifier, &fields, None)
+        .understand("write back to her politely", &context())
+        .await;
+    let system = &fields.asked()[0].system;
+    let dictionary = context().dictionary;
+    assert!(
+        system.ends_with(&format!("call just_dictation.{line}{dictionary}")),
+        "{system}"
+    );
+
+    let world = world();
+    let fields = Fake::answering(vec![call("just_dictation", json!({}))]);
+    joined(&world, &classifier, &fields, None)
+        .understand("write back to her politely", &context())
+        .await;
+    assert!(!fields.asked()[0].system.contains("email thread"));
+}
+
+/// AC-8 (R-7, R-28): before the joined call is sent, `noted` hears its tools and the rows whose
+/// words were said; with a tracker ready, `create_ticket` is offered whether or not a ticket
+/// word was said, and `said` tells the two apart.
+#[tokio::test]
+async fn the_joined_call_notes_what_was_offered_and_said() {
+    let world = ticket_world();
+    let seen: Mutex<Vec<(bool, Vec<String>, usize)>> = Mutex::new(Vec::new());
+    for words in ["add a ticket for the crash on wake", MISS] {
+        let classifier = Fake::default();
+        let fields = Fake::answering(vec![call("just_dictation", json!({}))]);
+        let noted = |noted: Noted<'_>| match noted {
+            Noted::Offered { tools, said } => seen.lock().unwrap().push((
+                tools.iter().any(|t| t == "create_ticket"),
+                said.to_vec(),
+                fields.asked().len(),
+            )),
+            other => panic!("{other:?}"),
+        };
+        joined(&world, &classifier, &fields, None)
+            .understand_noting(words, &context(), &noted)
+            .await;
+    }
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen[0].0 && seen[0].1.contains(&"ticket".to_owned()),
+        "{seen:?}"
+    );
+    assert_eq!(seen[0].2, 0, "noted before the joined call was sent");
+    assert!(seen[1].0 && seen[1].1.is_empty(), "{seen:?}");
+}
+
+/// Spec 1037, R-28: on the rescue path (R-5) `noted` hears the joined call's offer once; the
+/// rescue's classifier does not call it again.
+#[tokio::test]
+async fn the_rescues_classifier_does_not_note_again() {
+    let world = world();
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![failed(ErrorKind::Limited, "anthropic: HTTP 429")]);
+    let fallback = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let seen: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let noted = |noted: Noted<'_>| {
+        seen.lock().unwrap().push(match noted {
+            Noted::Offered { .. } => "offered".to_owned(),
+            Noted::Chosen { .. } => "chosen".to_owned(),
+        })
+    };
+    let understood = joined(
+        &world,
+        &classifier,
+        &fields,
+        Some(Rescue {
+            model: &fallback,
+            by: ReadBy::Fallback,
+        }),
+    )
+    .understand_noting(MISS, &context(), &noted)
+    .await;
+    assert!(
+        matches!(understood, Understood::Call { .. }),
+        "{understood:?}"
+    );
+    assert_eq!(classifier.asked().len(), 1, "the rescue ran");
+    assert_eq!(seen.into_inner().unwrap(), ["offered"]);
 }

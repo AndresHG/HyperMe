@@ -89,6 +89,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         google: Some(google),
         commands: Vec::new(),
         hide_hyper: false,
+        selection: None,
     }
 }
 

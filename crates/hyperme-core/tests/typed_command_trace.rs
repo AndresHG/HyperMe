@@ -84,6 +84,7 @@ async fn a_typed_command_past_the_deadline_leaves_a_trace_and_one_warning() {
         classifier: &Slow,
         fields: &Slow,
         fallback: None,
+        joined: None,
         deadline: Duration::from_millis(100),
     };
     let context = Context {
