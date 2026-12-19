@@ -222,6 +222,18 @@ struct Args {
     #[arg(long)]
     in_mail: bool,
 
+    /// --split: a dictionary file in the app's format (one term a line, `written: heard, …`);
+    /// each case's context carries the app's dictionary line from it, with the built-in name
+    /// "Hyper" as the app adds (#1037, AC-14's second thread run). Default: the app's line for
+    /// an empty dictionary, the name alone
+    #[arg(long, value_name = "PATH")]
+    dictionary: Option<PathBuf>,
+
+    /// --split: stop asking once the calls' price, at the catalogue's prices, passes this many
+    /// USD (AC-14's paid run, a hard stop); every setup must have a price. Default: no cap
+    #[arg(long, value_name = "USD")]
+    cap_usd: Option<f64>,
+
     /// Stage 2 model for --commands, as provider:model[:effort]; default: the app's cleanup
     #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
     classifier: String,
@@ -686,6 +698,12 @@ async fn split_run(args: &Args) -> Result<()> {
         println!("Not run: {line}");
     }
     let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
+    let text = args
+        .dictionary
+        .as_ref()
+        .map(std::fs::read_to_string)
+        .transpose()?;
+    let (dictionary, dictionary_terms) = split::dictionary_line(text.as_deref())?;
     let (body, calls) = split::run(split::Options {
         world: &world,
         fixtures: &fixtures,
@@ -698,6 +716,9 @@ async fn split_run(args: &Args) -> Result<()> {
         now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
         time_zone: time_zone(),
         app: args.app.clone(),
+        dictionary,
+        dictionary_terms,
+        cap_usd: args.cap_usd,
     })
     .await?;
     let content = commands::header()?
