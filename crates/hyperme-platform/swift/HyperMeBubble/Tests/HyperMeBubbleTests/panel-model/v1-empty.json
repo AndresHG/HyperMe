@@ -1,6 +1,7 @@
 {
   "v": 1,
   "tab": 0,
+  "date": "",
   "tabs": [
     {"id": "tab:todo", "title": "To do", "count": null},
     {"id": "tab:chat", "title": "Chat", "count": null},

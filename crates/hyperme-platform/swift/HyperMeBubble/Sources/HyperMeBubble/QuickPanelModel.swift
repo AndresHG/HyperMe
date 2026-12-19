@@ -31,6 +31,9 @@ struct PanelModel: Decodable, Equatable {
     var v: Int
     /// The tab shown: 0 To do, 1 Chat, 2 Dictations.
     var tab: Int
+    /// The header's date, "Thursday 17 December", as Rust wrote it (Swift formats no date); ""
+    /// draws none.
+    var date: String
     var tabs: [PanelTab]
     var rows: [PanelRow]
     /// "n more in HyperMe" under the rows, or null.
@@ -55,7 +58,7 @@ struct PanelModel: Decodable, Equatable {
     var ask: PanelAsk
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case v, tab, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, info, ask
+        case v, tab, date, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, info, ask
     }
 
     init(from decoder: Decoder) throws {
@@ -64,6 +67,7 @@ struct PanelModel: Decodable, Equatable {
         v = try c.decode(Int.self, forKey: .v)
         guard v == 1 else { throw PanelModelRefused(description: "model version \(v), not 1") }
         tab = try c.decode(Int.self, forKey: .tab)
+        date = try c.decode(String.self, forKey: .date)
         tabs = try c.decode([PanelTab].self, forKey: .tabs)
         rows = try c.decode([PanelRow].self, forKey: .rows)
         // `decode` of an optional still needs the key: null is read, a missing key refused.
@@ -130,15 +134,17 @@ struct PanelRow: Decodable, Equatable {
     var title: String
     /// A mail row's sender, drawn "Sender · Subject".
     var sender: String?
-    /// The short text on the right ("09:30", "due today"), or null.
+    /// The short text on the right ("09:30", "due today"), or null; the event card's time.
     var note: String?
+    /// The event card's line under its title ("in 1 h 30 min"), or null.
+    var soon: String?
     /// The row's buttons, in order: `join`, `review`, `done` (the circle), `draft`, `reply`, `more`.
     var actions: [String]
     /// The done circle drawn filled.
     var done: Bool
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, kind, icon, title, sender, note, actions, done
+        case id, kind, icon, title, sender, note, soon, actions, done
     }
 
     init(from decoder: Decoder) throws {
@@ -150,6 +156,7 @@ struct PanelRow: Decodable, Equatable {
         title = try c.decode(String.self, forKey: .title)
         sender = try c.decode(String?.self, forKey: .sender)
         note = try c.decode(String?.self, forKey: .note)
+        soon = try c.decode(String?.self, forKey: .soon)
         actions = try c.decode([String].self, forKey: .actions)
         done = try c.decode(Bool.self, forKey: .done)
     }

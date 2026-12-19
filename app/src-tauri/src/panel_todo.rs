@@ -33,6 +33,8 @@ pub struct Event {
     pub title: String,
     /// Its local start, `09:30`.
     pub start: String,
+    /// When it starts, as Home's Schedule says it: `in 1 h 30 min`, or `now · until 10:00`.
+    pub soon: Option<String>,
     /// Its meeting address, when it has one.
     pub link: Option<String>,
 }
@@ -99,6 +101,32 @@ pub struct List {
     pub done_line: Option<String>,
     /// The rows that need doing, the event left out (5.7).
     pub count: u32,
+    /// Today, as the header says it: `Thursday 17 December` (frames A and C); empty when the
+    /// read had no day.
+    pub date: String,
+}
+
+/// `YYYY-MM-DD` as the panel's header says it: `Thursday 17 December`; `None` for anything else.
+pub fn long_day(iso: &str) -> Option<String> {
+    let mut parts = iso.splitn(3, '-').map(str::parse::<i32>);
+    let (year, month, day) = (
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    );
+    let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
+    let day = time::Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()?;
+    Some(format!("{} {} {}", day.weekday(), day.day(), day.month()))
+}
+
+/// Minutes until an event as Home's Schedule says them (`format.ts`, `duration`): `45 min`,
+/// `1 h 30 min`.
+pub fn in_minutes(minutes: i64) -> String {
+    if minutes < 60 {
+        format!("in {minutes} min")
+    } else {
+        format!("in {} h {} min", minutes / 60, minutes % 60)
+    }
 }
 
 fn row(id: String, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row {
@@ -109,6 +137,7 @@ fn row(id: String, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row
         title: title.to_owned(),
         sender: None,
         note: None,
+        soon: None,
         actions: actions.iter().map(|a| (*a).to_owned()).collect(),
         done: false,
     }
@@ -205,6 +234,7 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
                 actions,
             );
             r.note = Some(e.start.clone());
+            r.soon = e.soon.clone();
             (r, Target::Event(e.link.clone()))
         })
         .collect();
@@ -214,6 +244,7 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
         more: (total > LIMIT).then(|| format!("{} more in HyperMe", total - LIMIT)),
         done_line: (src.done_today > 0).then(|| format!("{} done", src.done_today)),
         count: u32::try_from(total).unwrap_or(u32::MAX),
+        date: String::new(),
     }
 }
 
@@ -327,8 +358,11 @@ pub enum Do {
     Summarise(TaskId),
     /// Open in HyperMe at this task (⋯).
     Open(TaskId),
-    /// "n more in HyperMe": Home at To do's place (`sheet_pop_out`).
+    /// "n more in HyperMe" or the header's "Open in HyperMe": Home at To do's place
+    /// (`sheet_pop_out`), as ⌘↑.
     PopOut,
+    /// Retry on the red line: To do is read again; the note is cleared already.
+    Retry,
     /// Not now (⋯): the thread is hidden until a new message; the caller answers with
     /// [`Todo::hid`] on success.
     NotNow(TaskId),
@@ -646,7 +680,15 @@ impl Todo {
             }
             _ => {}
         }
-        if row_id == "more" {
+        if row_id == "note" {
+            return if action == "retry" {
+                self.note = None;
+                Do::Retry
+            } else {
+                Do::Nothing
+            };
+        }
+        if row_id == "more" || row_id == "home" {
             return if action == "open" {
                 Do::PopOut
             } else {
@@ -833,6 +875,7 @@ mod tests {
         Event {
             title: "Standup".to_owned(),
             start: "09:30".to_owned(),
+            soon: Some("in 1 h 30 min".to_owned()),
             link: link.map(str::to_owned),
         }
     }
@@ -1159,6 +1202,8 @@ mod tests {
         assert_eq!(todo.menu, None);
         assert_eq!(todo.intent("more", "open", 0), Do::PopOut);
         assert_eq!(todo.intent("more", "done", 0), Do::Nothing);
+        // The header's "Open in HyperMe" does what ⌘↑ does (frames A and C).
+        assert_eq!(todo.intent("home", "open", 0), Do::PopOut);
         assert_eq!(todo.intent("task:99", "done", 0), Do::Nothing);
         // A menu whose row left closes with the read.
         todo.menu = Some("mail:14".to_owned());
@@ -1453,5 +1498,39 @@ mod tests {
         todo.intent("mail:14", "menu_opened", 4);
         assert_eq!(todo.key(Key::Enter, 5), Do::Nothing);
         assert_eq!(todo.selected_id(5).as_deref(), Some("mail:14"));
+    }
+
+    /// Spec 1049 7.6, frame C ("Retry"): Retry on the red line clears the note and reads To do
+    /// again; any other action on the note does nothing.
+    #[test]
+    fn retry_clears_the_note_and_reads_again() {
+        let mut todo = todo_with(vec![mail(14)]);
+        todo.note = Some("Couldn't reach Gmail.".to_owned());
+        assert_eq!(todo.intent("note", "open", 0), Do::Nothing);
+        assert!(todo.note.is_some());
+        assert_eq!(todo.intent("note", "retry", 0), Do::Retry);
+        assert_eq!(todo.note, None);
+    }
+
+    /// Spec 1049 frames A and C: the header says today's date in full, and the event card says
+    /// when it starts as Home's Schedule does.
+    #[test]
+    fn the_header_date_and_the_event_start() {
+        assert_eq!(
+            long_day("2026-12-17").as_deref(),
+            Some("Thursday 17 December")
+        );
+        assert_eq!(long_day("2026-02-30"), None);
+        assert_eq!(long_day("today"), None);
+        assert_eq!(in_minutes(45), "in 45 min");
+        assert_eq!(in_minutes(90), "in 1 h 30 min");
+        let list = build(
+            &Source {
+                event: Some(event(None)),
+                ..Source::default()
+            },
+            &HashSet::new(),
+        );
+        assert_eq!(list.rows[0].0.soon.as_deref(), Some("in 1 h 30 min"));
     }
 }

@@ -98,24 +98,25 @@ a golden file then always runs the Swift test.
 Decoding is strict on both sides (unknown fields refused, in the model and in a row). Rust writes
 every key, `null` when it has nothing; serde would also accept a missing `Option` key, but no
 model without one ever crosses, and Swift requires every key. Slice 3 (To do) added `more`,
-`done_line`, `selected`, `offer`, `menu`, `held` and `info` and defined a row, still as version 1
-(not shipped yet).
+`done_line`, `selected`, `offer`, `menu`, `held`, `info` and `date` and defined a row (with
+`soon` for the event card), still as version 1 (not shipped yet).
 
 ```json
 {
   "v": 1,
   "tab": 0,
+  "date": "Thursday 17 December",
   "tabs": [
     {"id": "tab:todo", "title": "To do", "count": 4},
     {"id": "tab:chat", "title": "Chat", "count": null},
     {"id": "tab:dictations", "title": "Dictations", "count": null}
   ],
   "rows": [
-    {"id": "event:next", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "actions": ["join"], "done": false},
-    {"id": "waiting:connector:google:personal", "kind": "waiting", "icon": "approval", "title": "Allow HyperMe to create a draft?", "sender": null, "note": "Needs your OK", "actions": ["review"], "done": false},
-    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "actions": ["done"], "done": false},
-    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "new", "actions": ["done"], "done": true},
-    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "actions": ["reply", "draft", "more"], "done": false}
+    {"id": "event:next", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "soon": "in 1 h 30 min", "actions": ["join"], "done": false},
+    {"id": "waiting:connector:google:personal", "kind": "waiting", "icon": "approval", "title": "Allow HyperMe to create a draft?", "sender": null, "note": "Needs your OK", "soon": null, "actions": ["review"], "done": false},
+    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "soon": null, "actions": ["done"], "done": false},
+    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "new", "soon": null, "actions": ["done"], "done": true},
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "soon": null, "actions": ["reply", "draft", "more"], "done": false}
   ],
   "more": "2 more in HyperMe",
   "done_line": "3 done",
@@ -130,24 +131,33 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
 }
 ```
 
-- `tabs[0].count`: To do's rows that need doing, the event left out, before the ten-row limit (5.7).
+- `date`: today as the header says it, "Thursday 17 December" (frames A and C), from the read's
+  day; `""` when the read had none. Swift never formats a date.
+- `tabs[0].count`: To do's rows that need doing, the event left out, before the ten-row limit
+  (5.7); `null` when there are none ("counts show only when there is a number"). Swift draws it
+  inside its tab's segment (#1127).
 - A row's `id` carries its kind: `event:next` (the one event line), `waiting:connector:<account>`,
   `waiting:stale_task:<task>`, `waiting:dictionary`, `waiting:proposals` (a repeat gets `#2`, `#3`),
   `task:<task id>`, `mail:<task id>` (the Reply task of the thread). Its accessibility id is
   `row:` + `id`.
 - `kind`: `event`, `waiting`, `task`, `mail`. `icon`: `calendar`, `approval`, `draft`, `rolled`,
   `dictionary`, `proposals`, `you`, `github`, `linear`, `mail`, `other`.
-- `note`: the row's short text on the right: the event's start; `Needs your OK` on a connector's
-  item; on a task `overdue`, else `due HH:MM`, else `new`; or `null`.
+- `note`: the row's short text on the right: the event's start (drawn large on the left of the
+  event card); `Needs your OK` on a connector's item; on a task `overdue`, else `due HH:MM`, else
+  `new`; or `null`. Swift draws `due today` and `overdue` in the warning orange, the rest grey.
+- `soon`: the event card's line under its title, as Home's Schedule says it: `in 1 h 30 min`, or
+  `now · until 10:00`; `null` on every other row. It is as of the last read.
 - `actions`: the row's buttons in order. Event: `join` (only with a meeting address). Waiting:
   `review`. Task: `done`. Mail: `reply`, `draft`, `more` (5.6's order; ↵ is Draft).
 - `done`: the circle drawn filled; a ticked row stays 600 ms at its place (longer while its offer
   shows), then folds into `done_line`.
 - `more`: "n more in HyperMe" past ten rows (waiting, task and mail rows count; the event does
-  not); a click sends `{"row_id":"more","action":"open"}`. `done_line`: "n done" or `null`.
+  not); a click sends `{"row_id":"more","action":"open"}`. `done_line`: "n done" or `null`. Both
+  show on one quiet line under the rows, "+ n more in HyperMe · n done" (frame C).
 - `selected`: the selected row's id; Rust owns it (5.4), hover is Swift's. A selected mail row
   is drawn grown at once.
-- `offer`: the GitHub offer in the note line under `row_id`; `keys` is true only once it has
+- `offer`: the GitHub offer, drawn in the note's place on `row_id`'s own line (no line under it):
+  the question, shortened to what fits, then Yes and Not now; `keys` is true only once it has
   shown 400 ms and no key was pressed while the tick ran, so Swift shows ⏎ on Yes only then.
 - `menu`: the mail row whose ⋯ Swift shows now (⇧↵), or `null`.
 - `held`: the panel keys are held (5.4); false once a key typed into the app in front let them
@@ -155,7 +165,8 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   changes.
 - `empty`: To do's line is "Nothing to do yet. Ask "Hyper, add a task …"" (5.7). Chat and
   Dictations keep "No chat yet" and "No dictations yet" until slices 4 and 5.
-- `note`: the red line, why the last action failed (up to two lines), or `null`.
+- `note`: the red line, why the last action failed (up to two lines), with Retry at its end, or
+  `null`.
 - `info`: a quiet line under the rows, in the secondary label colour (up to two lines), or `null`:
   "The GitHub issue is still closed." after ⌘Z took back a tick whose issue the offer's Yes closed
   (owner, 19 December 2026: the task comes back, nothing is written outside).
@@ -178,6 +189,8 @@ Kind 1, `{"row_id": "…", "action": "…"}`. Each maps to the command Home uses
 | `summarise` | mail | Summarise in Chat: the summary command for that thread, its card in the panel's place |
 | `open` | mail | Open in HyperMe: Home at that task (`sheet_review` at Today), then the panel closes |
 | `open` | `more` | `sheet_pop_out` on To do, then the panel closes |
+| `open` | `home` | the header's "Open in HyperMe ⌘↑": as ⌘↑, `sheet_pop_out` on To do |
+| `retry` | `note` | Retry on the red line: the note is cleared and To do is read again |
 | `not_now` | mail | hides the thread until a newer message arrives (on disk, `mail_not_now`); ⌘Z shows it |
 | `offer_yes`, `offer_no` | the offer's row | `tasks_close_at_source(task, true/false)` |
 | `menu_opened` | mail | a click on ⋯ opened the menu in Swift: `menu` becomes the row, and the panel keys let go while it shows |

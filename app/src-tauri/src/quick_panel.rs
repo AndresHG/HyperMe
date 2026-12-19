@@ -243,6 +243,8 @@ pub fn switch_on(value: Option<&str>) -> bool {
 pub struct Model {
     pub v: u8,
     pub tab: u8,
+    /// The header's date, `Thursday 17 December` (frames A and C); Swift never formats it.
+    pub date: String,
     pub tabs: Vec<TabHead>,
     pub rows: Vec<Row>,
     /// "n more in HyperMe" under To do's rows; a click sends `{"row_id":"more","action":"open"}`.
@@ -291,7 +293,11 @@ pub struct Row {
     /// A mail row's sender, shown before its subject.
     pub sender: Option<String>,
     /// The short text on the right: `09:30`, `due 16:00`, `new`, `overdue`, `Needs your OK`.
+    /// The event card shows it as its time, large on the left (frames A and C).
     pub note: Option<String>,
+    /// The event card's line under its title: `in 1 h 30 min`, `now · until 10:00`; null on
+    /// every other row.
+    pub soon: Option<String>,
     /// The row's buttons, in order: `join`, `review`, `done`, or `reply`, `draft`, `more`.
     pub actions: Vec<String>,
     /// The done circle drawn filled.
@@ -338,6 +344,7 @@ pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
     Model {
         v: MODEL_V,
         tab,
+        date: todo.list.date.clone(),
         tabs: vec![
             head(
                 "tab:todo",
@@ -1492,6 +1499,11 @@ pub mod mac {
                 .map(|m| panel_todo::Event {
                     title: m.title.clone(),
                     start: m.start.clone(),
+                    soon: if m.now {
+                        Some(format!("now · until {}", m.end))
+                    } else {
+                        m.starts_in_min.map(panel_todo::in_minutes)
+                    },
                     link: m.link.clone(),
                 }),
             waiting: waits,
@@ -1636,8 +1648,13 @@ pub mod mac {
             }
             None => HashSet::new(),
         };
+        let mut list = panel_todo::build(&source, &hidden);
+        list.date = tasks
+            .as_ref()
+            .and_then(|t| panel_todo::long_day(&t.today.page.today))
+            .unwrap_or_default();
         Read {
-            list: panel_todo::build(&source, &hidden),
+            list,
             places,
             threads: threads
                 .into_iter()
@@ -1747,7 +1764,8 @@ pub mod mac {
     async fn run(app: AppHandle, done: Do) {
         let app = &app;
         let result = match done {
-            Do::Nothing | Do::Draw | Do::PopOut => Ok(()),
+            // Retry: the note is cleared; the read below is the retry (7.6).
+            Do::Nothing | Do::Draw | Do::PopOut | Do::Retry => Ok(()),
             Do::Tick { task, n } => {
                 match crate::tasks::tasks_act(app.clone(), task, "done".to_owned(), None).await {
                     Ok(offer) => {
@@ -2116,7 +2134,13 @@ pub mod mac {
                 page: crate::tasks::TodayPage {
                     today: "2026-12-19".to_owned(),
                     tomorrow: "2026-12-20".to_owned(),
-                    meetings: vec![meeting("Earlier", true), meeting("Standup", false)],
+                    meetings: vec![
+                        meeting("Earlier", true),
+                        crate::tasks::MeetingRow {
+                            starts_in_min: Some(90),
+                            ..meeting("Standup", false)
+                        },
+                    ],
                     lines: vec![line(12, false), line(14, true)],
                     waiting: Vec::new(),
                     done_today: 3,
@@ -2132,6 +2156,7 @@ pub mod mac {
                 Some(panel_todo::Event {
                     title: "Standup".to_owned(),
                     start: "09:30".to_owned(),
+                    soon: Some("in 1 h 30 min".to_owned()),
                     link: Some("https://meet.example/abc".to_owned()),
                 })
             );
@@ -2428,6 +2453,7 @@ mod tests {
             title: title.to_owned(),
             sender: None,
             note: None,
+            soon: None,
             actions: actions.iter().map(|a| (*a).to_owned()).collect(),
             done: false,
         }
@@ -2442,6 +2468,7 @@ mod tests {
         let model = Model {
             v: MODEL_V,
             tab: 0,
+            date: "Thursday 17 December".into(),
             tabs: vec![
                 TabHead {
                     id: "tab:todo".into(),
@@ -2462,6 +2489,7 @@ mod tests {
             rows: vec![
                 Row {
                     note: some("09:30"),
+                    soon: some("in 1 h 30 min"),
                     ..row(
                         "event:evt-standup",
                         "event",
