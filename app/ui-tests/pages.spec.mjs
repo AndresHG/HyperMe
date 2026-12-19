@@ -233,6 +233,27 @@ test('home-today-menu-in-window', async ({ page }) => {
   await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)?.action).toBe('drop');
 });
 
+// #1099: a row's "⋯" menu opens inside the content area, under its button, never over the
+// sidebar. It was placed 200 px left of the button's right edge, which in a narrow column at
+// 900×355 fell across the sidebar's edge (about x 207).
+test('home-today-menu-beside-its-button', async ({ page }) => {
+  await open(page, 'home.html#home', { width: 900, height: 355 });
+  const last = page.locator('#today-root .tasks [data-piece="task-row"]').last();
+  await last.scrollIntoViewIfNeeded();
+  await hoverOpen(page, last);
+  const more = last.getByRole('button', { name: /^More actions/ });
+  const button = await more.boundingBox();
+  await more.click();
+  const box = await page.getByRole('menu').boundingBox();
+  const sidebar = await page.locator('nav[aria-label="Sections"]').boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
+  // Under or over its button, overlapping it sideways.
+  expect(box.x).toBeLessThanOrEqual(button.x + button.width);
+  expect(box.x + box.width).toBeGreaterThanOrEqual(button.x);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  await page.keyboard.press('Escape');
+});
+
 // #1029 AC-2, AC-6, AC-7: rows keep one height at rest on a wide and on the smallest window, a
 // hovered row moves none of its text, and nothing overlaps; the sender has more room in Home than
 // in the quick panel.
@@ -2292,6 +2313,31 @@ test('home-chat-list-enter-waits-for-search', async ({ page }) => {
   await expect(page.locator('#chat [role="listbox"] [role="option"]')).toHaveCount(1);
   await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
   await expect(page.locator('#chat .landing .recent .thread').first()).toContainText('About the dentist');
+});
+
+// #1098: a menu whose only item is destructive (Chat's "Delete chat…") draws no separator above
+// it; a separator only sits between items.
+test('home-chat-more-menu-no-lone-separator', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: [{ id: 1, started_ms: now - 60000, updated_ms: now - 60000, question: 'Capital of Peru?', turns: 1 }],
+      chat_turns: [{ id: 11, asked_ms: now, question: 'Capital of Peru?', answer: 'Lima.', state: 'answered', message: null, model: 'fake', has_audio: false }],
+    };
+  });
+  await open(page, 'home.html#chat/1', { width: 720, height: 480 });
+  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await page.getByRole('button', { name: 'More actions for this chat' }).click();
+  const item = page.getByRole('menu', { name: 'Chat actions' }).getByRole('menuitem', { name: 'Delete chat…' });
+  await expect(item).toBeVisible();
+  expect(await item.evaluate((el) => getComputedStyle(el, '::before').borderTopStyle)).toBe('none');
+  expect(await item.evaluate((el) => parseFloat(getComputedStyle(el).marginTop))).toBe(0);
+  await page.keyboard.press('Escape');
 });
 
 // Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
