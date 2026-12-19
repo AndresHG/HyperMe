@@ -305,7 +305,10 @@ pub enum Do {
     Draw,
     /// `tasks_act done` on `task`, as action `n`; the caller answers with [`Todo::ticked`] or
     /// [`Todo::tick_failed`] with that `n`.
-    Tick { task: TaskId, n: u64 },
+    Tick {
+        task: TaskId,
+        n: u64,
+    },
     /// `tasks_act undone`; the caller answers with [`Todo::undone`] or [`Todo::undo_failed`].
     Untick(TaskId),
     /// `tasks_open_meeting` with the event's address.
@@ -684,9 +687,7 @@ impl Todo {
             task,
             tick: Some((mut row, target, index)),
             ..
-        }) = self
-            .acting
-            .take_if(|a| a.n == n && a.tick.is_some())
+        }) = self.acting.take_if(|a| a.n == n && a.tick.is_some())
         else {
             return;
         };
@@ -1202,7 +1203,10 @@ mod tests {
         assert_eq!(todo.intent("mail:14", "reply", 0), Do::Reply(14));
         todo.settled(14);
         assert_eq!(todo.intent("task:12", "draft", 0), Do::Draw);
-        assert_eq!(todo.intent("task:12", "done", 0), Do::Tick { task: 12, n: 3 });
+        assert_eq!(
+            todo.intent("task:12", "done", 0),
+            Do::Tick { task: 12, n: 3 }
+        );
     }
 
     /// Spec 1049 5.7 (spec 391 R-14): the panel opens on To do while the ring is on and the first

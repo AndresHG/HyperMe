@@ -4262,8 +4262,8 @@ fn place_sheet(app: &AppHandle) {
 /// The sheet holds its keys as a card does (R-25): not while the user is typing, never with
 /// secure input on, click-only without the tap; the page shows which.
 fn hold_sheet_keys(app: &AppHandle, generation: u64) {
-    use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
     use hyperme_platform::card_keys::CardKey;
+    use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
     // Spec 1049 5.6: the native panel adds ⇧↵ for a mail row's ⋯, taken only while a mail row
     // is selected (`quick_panel::SHIFT_RETURN`, read at each key); otherwise it reaches the app.
     let (keys, only_while): (&[CardKey], _) = if crate::quick_panel::mac::enabled() {

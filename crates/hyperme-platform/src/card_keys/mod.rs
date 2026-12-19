@@ -678,12 +678,7 @@ mod tests {
         );
         // Read at each key: the flag turning off lets the next ⇧↵ through.
         MAIL.store(false, Ordering::SeqCst);
-        assert_eq!(
-            on.on(KeyIn::Up {
-                code: code::RETURN
-            }),
-            Verdict::Swallow
-        );
+        assert_eq!(on.on(KeyIn::Up { code: code::RETURN }), Verdict::Swallow);
         assert_eq!(on.on(down(code::RETURN, SHIFT)), Verdict::Release);
         // Other keys are untouched by the flag.
         let mut other = gate();
