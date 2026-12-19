@@ -70,6 +70,9 @@ tests="$tests panel_tabs_show_the_seed"
 # Spec 1049 slice 3, #1107's rows: To do follows a task added while it is open, and the pill's page
 # draws no web sheet while the native panel shows (`panel`).
 tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
+# Spec 1049 AC-7 (frames A and C, review of slice 3): the header's date and Open in HyperMe, the
+# event card's "in …" line, and Retry only after a read of To do that failed (`panel`).
+tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed_read"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_tick_and_undo panel_github_close_needs_yes"
@@ -1543,6 +1546,117 @@ no_web_sheet_with_the_native_panel() {
   report "$t" "$why"
 }
 
+# The header's date for today, as Rust says it (panel_todo::long_day): "Thursday 17 December".
+panel_today() { LC_ALL=C date '+%A %-d %B'; }
+# panel_header_verdict <tree> <date>: AC-7 (frames A and C): the header says that date and has
+# Open in HyperMe (`open-home`). Says each fault.
+panel_header_verdict() {
+  local said bad=0
+  said=$(panel_text "$1" date)
+  if [ "$said" != "$2" ]; then echo "the header says '${said}', not '$2'"; bad=1; fi
+  if ! panel_has "$1" open-home; then echo "the header has no Open in HyperMe (open-home)"; bad=1; fi
+  return "$bad"
+}
+# AC-7 (frames A and C): the panel's header says today's date in full and has Open in HyperMe,
+# whose click (its intent, `home` / `open`, as section 9 drives a click) opens Home on To do and
+# the panel leaves, as ⌘↑ does.
+panel_header() {
+  local t=panel_header why
+  if why=$(panel_open); then
+    panel_keep "$t"
+    if ! why=$(panel_header_verdict "$work/panel/tree.jsonl" "$(panel_today)"); then
+      :
+    elif ! panel_intent home open; then
+      why="Open in HyperMe reached no panel"
+    elif ! until_n 10 home_is_open; then
+      why="Open in HyperMe did not open Home"
+    elif ! until_n 5 panel_gone; then
+      why="the panel stayed after Open in HyperMe opened Home"
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_soon_verdict <tree>: AC-7 (frames A and C): the event card's line under its title
+# (`soon:<row>`) says when it starts as Home's Schedule does: "in …" or "now …". Says the fault.
+panel_soon_verdict() {
+  local event said
+  event=$(panel_row "$1" event) || { echo "To do has no event card (rows: $(panel_rows "$1" | tr '
+' ' '))"; return 1; }
+  said=$(panel_text "$1" "soon:$event")
+  case "$said" in
+    "in "* | now*) ;;
+    *) echo "the event card's soon:$event says '${said}', not in … or now"; return 1 ;;
+  esac
+}
+# AC-7 (frames A and C): the seed's event later today is a card whose line says when it starts.
+panel_event_card_says_when() {
+  local t=panel_event_card_says_when why
+  if why=$(panel_open); then
+    panel_keep "$t"
+    why=$(panel_soon_verdict "$work/panel/tree.jsonl")
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# The red line when To do could not be read (panel_todo::READ_FAILED).
+PANEL_READ_FAILED="Couldn't read your to-do list."
+# todo_read_fault <on|off>: the rig's To do read fault (rig.rs `TODO_READ_FAULT`); fails when the
+# rig did not take it.
+todo_read_fault() {
+  [ "$(rig_post "/rig/todo-read-fault/$1" | jq -r '.todo_read_fails | tostring' 2> /dev/null)" = "$([ "$1" = on ] && echo true || echo false)" ]
+}
+# panel_read_failed_verdict <tree>: AC-7 (7.6, frame C): the red line says To do could not be
+# read and Retry is beside it. Says each fault.
+panel_read_failed_verdict() {
+  local said bad=0
+  said=$(panel_text "$1" note)
+  if [ "$said" != "$PANEL_READ_FAILED" ]; then echo "the red line says '${said}', not $PANEL_READ_FAILED"; bad=1; fi
+  if ! panel_has "$1" retry; then echo "no Retry beside the red line"; bad=1; fi
+  return "$bad"
+}
+# panel_read_back_verdict <tree>: AC-7 (7.6): after Retry the red line and Retry are gone and To
+# do's tasks are back. Says each fault.
+panel_read_back_verdict() {
+  local bad=0
+  if [ -n "$(panel_text "$1" note)" ]; then echo "the red line still says '$(panel_text "$1" note)'"; bad=1; fi
+  if panel_has "$1" retry; then echo "Retry still shows"; bad=1; fi
+  if ! panel_row "$1" task > /dev/null; then echo "no task row came back (rows: $(panel_rows "$1" | tr '
+' ' '))"; bad=1; fi
+  return "$bad"
+}
+read_back() { panel_read && panel_read_back_verdict "$work/panel/tree.jsonl" > /dev/null; }
+# AC-7 (7.6, frame C; review of slice 3): with the rig's fault on, the panel's read of To do
+# fails: the red line says so, with Retry. With the fault cleared, Retry (its intent) reads To do
+# again: the tasks come back and the line and Retry go. The fault is cleared whatever happens.
+panel_retry_after_a_failed_read() {
+  local t=panel_retry_after_a_failed_read why
+  panel_close
+  if ! todo_read_fault on; then
+    why="the rig took no To do read fault"
+  elif why=$(panel_open); then
+    panel_keep "$t-failed"
+    if ! why=$(panel_read_failed_verdict "$work/panel/tree.jsonl"); then
+      :
+    elif ! todo_read_fault off; then
+      why="the rig did not clear its To do read fault"
+    elif ! panel_intent note retry; then
+      why="Retry reached no panel"
+    elif ! until_n 5 read_back; then
+      panel_keep "$t"
+      why="after Retry: $(panel_read_back_verdict "$work/panel/tree.jsonl")"
+    else
+      panel_keep "$t"
+    fi
+  fi
+  todo_read_fault off > /dev/null
+  panel_close
+  report "$t" "$why"
+}
+
 # AC-8: Join on the event line opens its meeting address (the rig records it); Review on the
 # `work` account's "Needs your OK" opens its place in Settings, and the stand-in connector got no
 # approval from `work` (approvals_sent, 0).
@@ -2533,6 +2647,7 @@ start_of() {
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
     panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
+    panel_header | panel_event_card_says_when | panel_retry_after_a_failed_read) echo panel ;;
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame) echo panel ;;

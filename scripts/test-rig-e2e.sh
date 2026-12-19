@@ -422,6 +422,36 @@ verdict_is 1 "AC-7: a count that is not 0 is red" on_tree "$empty_line"'{"id":"c
 verdict_is 1 "AC-7: a row with the line is red" on_tree "$empty_line"'{"id":"row:task:1"}\n' panel_empty_verdict
 verdict_is 1 "AC-7: a done line with the empty line is red" on_tree "$empty_line"'{"id":"done-line","value":"1 done"}\n' panel_empty_verdict
 
+# AC-7 (frames A and C): the header's date and Open in HyperMe.
+day='{"id":"date","role":"AXStaticText","value":"Thursday 17 December"}\n'
+home='{"id":"open-home","role":"AXButton","title":"Open in HyperMe ⌘↑"}\n'
+verdict_is 0 "AC-7: the header says the day and has Open in HyperMe" on_tree "$day$home" panel_header_verdict "Thursday 17 December"
+verdict_is 1 "AC-7: another day in the header is red" on_tree "$day$home" panel_header_verdict "Friday 18 December"
+verdict_is 1 "AC-7: an empty header date is red" on_tree '{"id":"date","value":""}\n'"$home" panel_header_verdict "Thursday 17 December"
+verdict_is 1 "AC-7: a header without Open in HyperMe is red" on_tree "$day" panel_header_verdict "Thursday 17 December"
+verdict_is 0 "AC-7: the header's day is Rust's long form" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_today | grep -qE '^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day [1-9][0-9]? (January|February|March|April|May|June|July|August|September|October|November|December)\$'"
+
+# AC-7 (frames A and C): the event card's line says when it starts.
+card='{"id":"row:event:event-standup","role":"AXGroup"}\n'
+soon() { on_tree "$card{\"id\":\"soon:event:event-standup\",\"value\":\"$1\"}\n" panel_soon_verdict; }
+verdict_is 0 "AC-7: the event card says in 45 min" soon "in 45 min"
+verdict_is 0 "AC-7: the event card says now · until 10:00" soon "now · until 10:00"
+verdict_is 1 "AC-7: an event card without its line is red" on_tree "$card" panel_soon_verdict
+verdict_is 1 "AC-7: an event card that says 09:30 is red" soon "09:30"
+verdict_is 1 "AC-7: no event card is red" on_tree '{"id":"row:task:1"}\n' panel_soon_verdict
+
+# AC-7 (7.6, frame C): a read of To do that failed, then Retry.
+failed='{"id":"note","role":"AXStaticText","value":"Couldn'"'"'t read your to-do list."}\n'
+retry='{"id":"retry","role":"AXButton","title":"Retry"}\n'
+verdict_is 0 "AC-7: a failed read says so with Retry" on_tree "$failed$retry" panel_read_failed_verdict
+verdict_is 1 "AC-7: a failed read without Retry is red" on_tree "$failed" panel_read_failed_verdict
+verdict_is 1 "AC-7: an action's red line is not the read's" on_tree '{"id":"note","value":"Couldn'"'"'t reach Gmail."}\n'"$retry" panel_read_failed_verdict
+verdict_is 1 "AC-7: no red line is red" on_tree "$retry" panel_read_failed_verdict
+verdict_is 0 "AC-7: after Retry the tasks are back, the line and Retry gone" on_tree '{"id":"row:task:3"}\n' panel_read_back_verdict
+verdict_is 1 "AC-7: the red line still there after Retry is red" on_tree "$failed"'{"id":"row:task:3"}\n' panel_read_back_verdict
+verdict_is 1 "AC-7: Retry still there after Retry is red" on_tree "$retry"'{"id":"row:task:3"}\n' panel_read_back_verdict
+verdict_is 1 "AC-7: no task back after Retry is red" on_tree '{"id":"row:waiting:connector:work"}\n' panel_read_back_verdict
+
 # AC-8: the thread's words in the stand-in model's requests, on any port, and the Google
 # connector's calls that are not reads; an unanswered rig or no record is never 0.
 said_of() { (setup s3 > /dev/null && said_body=$1 && rig_get() { printf '%s' "$said_body"; } && thread_said) || echo none; }
