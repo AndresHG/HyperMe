@@ -46,12 +46,14 @@ run() {
     > "$work/api/repos_owner_name_actions_runs_$1"
 }
 json() { if [ "$1" = null ]; then echo null; else printf '"%s"' "$1"; fi; }
-# jobs <id> <Rust (macOS) conclusion> <Swift conclusion>; "none" leaves a job out.
+# jobs <id> <Rust (macOS) conclusion> <Swift conclusion> [<Swift hosted twin conclusion>]; "none"
+# leaves a job out, and the twin is left out unless given (issue 1111).
 jobs() {
   {
     printf '{"jobs":[{"name":"Plan","conclusion":"success"}'
     [ "$2" = none ] || printf ',{"name":"Rust (macOS)","conclusion":%s}' "$(json "$2")"
     [ "$3" = none ] || printf ',{"name":"Native bubble (Swift, macOS)","conclusion":%s}' "$(json "$3")"
+    [ "${4:-none}" = none ] || printf ',{"name":"Native bubble (Swift, hosted Mac)","conclusion":%s}' "$(json "$4")"
     printf ']}'
   } > "$work/api/repos_owner_name_actions_runs_$1_jobs_per_page_100"
 }
@@ -84,6 +86,18 @@ fresh; good_run; jobs 7 failure success
 expect "true false" "Rust failed there"
 fresh; good_run; jobs 7 cancelled cancelled
 expect "true true" "both cancelled there"
+# Issue 1111: a Swift job that handed its tests over passed without running them; only its
+# hosted twin's pass vouches for the tree.
+fresh; good_run; jobs 7 success success failure
+expect "false true" "1111 the Swift job handed over and its hosted twin failed"
+fresh; good_run; jobs 7 success success cancelled
+expect "false true" "1111 the Swift job handed over and its hosted twin was cancelled"
+fresh; good_run; jobs 7 success success null
+expect "false true" "1111 the hosted twin still running"
+fresh; good_run; jobs 7 success success success
+expect "false false" "1111 the hosted twin passed"
+fresh; good_run; jobs 7 success success skipped
+expect "false false" "1111 no handoff, the hosted twin skipped"
 fresh; good_run; jobs 7 null null
 expect "true true" "both still running there"
 fresh; good_run; jobs 7 none none

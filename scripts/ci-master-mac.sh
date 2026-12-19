@@ -60,7 +60,12 @@ for id in $ids; do
     rust=false
     echo "ci-master-mac: Rust (macOS) passed on this tree in run $id; skipped here." >&2
   fi
-  if passed "$jobs" "Native bubble (Swift, macOS)"; then
+  # Issue 1111: the Swift job also passes when it handed its tests to its hosted twin and ran
+  # none, so it counts only when that twin passed or did not run (skipped, or absent from a run
+  # made before the twin existed).
+  if passed "$jobs" "Native bubble (Swift, macOS)" \
+    && printf '%s' "$jobs" | jq -e '[.jobs[] | select(.name == "Native bubble (Swift, hosted Mac)")]
+      | all(.conclusion == "success" or .conclusion == "skipped")' > /dev/null 2>&1; then
     swift=false
     echo "ci-master-mac: Native bubble (Swift, macOS) passed on this tree in run $id; skipped here." >&2
   fi
