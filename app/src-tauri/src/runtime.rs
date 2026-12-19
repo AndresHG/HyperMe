@@ -3778,6 +3778,13 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     hold_sheet_keys(app, generation);
 }
 
+/// Spec 1049 5.4, 5.6, R-14a: whether the ⋯ menu's opening and closing move the sheet's keys
+/// ([`panel_menu_keys`]): only while the sheet (`view`) shows and the ask box does not have the
+/// cursor (`ask_cursor`), whose keys stay the box's.
+fn menu_moves_keys(view: Option<&str>, ask_cursor: bool) -> bool {
+    crate::sheet_panel::closes(view) && !ask_cursor
+}
+
 /// Spec 1049 5.4, 5.6: the native panel's ⋯ menu shows (`shown`): the sheet's keys let go, so the
 /// menu gets ↑ ↓ ↵ and Esc (Esc closes the menu, not the panel), as they do for the ask box; it
 /// closed: they are held again, the keys pressed in HyperMe's own menu not counting as typing.
@@ -3785,7 +3792,7 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
 pub fn panel_menu_keys(app: &AppHandle, shown: bool) {
     let generation = {
         let mut shared = lock(app);
-        if !crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)) || shared.ask_cursor {
+        if !menu_moves_keys(shared.view.as_ref().map(|v| v.kind), shared.ask_cursor) {
             return;
         }
         if shown {
@@ -4689,6 +4696,16 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 1049 AC-8, R-14a (5.4, 5.6): the ⋯ menu lets go of the panel keys and holds them
+    /// again only while the sheet shows and the ask box does not have the cursor; with the box
+    /// focused its keys stay the box's, through the menu's open and close.
+    #[test]
+    fn the_menu_moves_the_keys_only_without_the_box() {
+        assert!(menu_moves_keys(Some(crate::sheet_panel::KIND), false));
+        assert!(!menu_moves_keys(Some(crate::sheet_panel::KIND), true));
+        assert!(!menu_moves_keys(None, false));
+    }
 
     /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then
     /// warms the Commands host; its key-up warms nothing (the mutants run of PR 1097).
