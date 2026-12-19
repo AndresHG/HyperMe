@@ -72,7 +72,6 @@ If a thread is not sure which class a question is, it is blocking.
   a grown mail row in view (spec 1049, sections 5.6 and 5.8).
 - Default and veto: [#1119](https://github.com/AndresHG/hyperme/issues/1119), Shift-Return reaches the app in front unless a
   mail row in the quick panel is selected (spec 1049, section 5.6).
-- Default and veto: [#1122](https://github.com/AndresHG/hyperme/issues/1122), the quick panel's GitHub and Linear rows show a plain glyph, not the companies' logos (spec 1049, slice 3's design pass).
 
 ## What is not a card
 

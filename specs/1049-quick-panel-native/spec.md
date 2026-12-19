@@ -281,8 +281,9 @@ question runs, a held ↵ counts once, ↵ while listening ends the dictation) a
 ### 5.6 Rows
 
 One line per row, 28 pt (`--row-height`). A task row has the done circle, a source icon (14 pt, no
-tint, the secondary label colour: a grey person for the owner's own tasks, the GitHub mark, the
-Linear mark), the title and a short note on the right ("due today", "new"). A mail row has an
+tint, the secondary label colour: a grey person for the owner's own tasks, a plain glyph of our
+own for GitHub and one for Linear, never the companies' logos (owner, 19 December 2026, #1122:
+the logos in the mockups are replaced by our own glyphs)), the title and a short note on the right ("due today", "new"). A mail row has an
 envelope icon and "Sender · Subject", and no done circle (#1048).
 
 - **Mail row, pointer:** after 250 ms on the row, it grows by 28 pt in 160 ms (ease-out,
