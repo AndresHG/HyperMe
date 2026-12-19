@@ -168,7 +168,7 @@ Kind 1, `{"row_id": "…", "action": "…"}`. Each maps to the command Home uses
 | `join` | event | `tasks_open_meeting` with its address |
 | `review` | waiting | `sheet_review` at its place |
 | `reply` | mail | `tasks_reply` (Gmail), then the panel closes |
-| `draft` | mail | `tasks_draft`: the Draft card takes the panel's place (R-11) |
+| `draft` | mail | `tasks_draft`: the Draft card takes the panel's place at its frame; the panel is ordered out when the page reports the Draft drawn (`pill_drawn("draft")`), or after 250 ms if it never does (R-11) |
 | `more` | mail | `menu` becomes the row (Swift may also show ⋯ on a click by itself) |
 | `summarise` | mail | Summarise in Chat: the summary command for that thread, its card in the panel's place |
 | `open` | mail | Open in HyperMe: Home at that task (`sheet_review` at Today), then the panel closes |
