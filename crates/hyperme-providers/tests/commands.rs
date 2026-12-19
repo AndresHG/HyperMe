@@ -599,6 +599,13 @@ fn the_joined_call_names_its_rescue() {
     assert_eq!(rescue.by, ReadBy::Fallback);
     assert_eq!(rescue.model.model(), "openai/gpt-oss-120b");
 
+    // A cleanup model the catalogue does not list with tools is no rescue, even when another
+    // model of its provider calls tools (R-5; the mutants run of PR 1097).
+    let (mut config, keys) = haiku_picked(true);
+    config.cleanup.model = "llama-3.1-8b-instant".to_owned();
+    let models = built(&config, &keys);
+    assert!(models.joined().expect("measured").rescue.is_none());
+
     // At a level it was not measured at, Haiku is unscored: no joined call (R-1a).
     let (mut config, keys) = haiku_picked(true);
     config.models.get_mut("commands").unwrap().reasoning = Some("medium".to_owned());
