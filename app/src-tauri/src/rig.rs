@@ -43,6 +43,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 pub mod browser;
+pub mod github;
 pub mod google;
 
 /// The variable that names the scenario file.
@@ -82,6 +83,68 @@ pub struct Scenario {
     /// nothing selected when empty. Unset, the app's own reader.
     #[serde(default)]
     pub selection: Option<String>,
+    /// Spec 1049 AC-8: the stand-in GitHub issues server and its account (`rig/github.rs`).
+    #[serde(default)]
+    pub github: Option<github::GitHub>,
+    /// Spec 1049 AC-7: tasks put in the task store at the first start ([`SeedTask`]).
+    #[serde(default)]
+    pub tasks: Vec<SeedTask>,
+}
+
+/// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
+/// through the store's own `add`, as Home's "Add a task" adds one: planned for today, or, with
+/// `due_days`, due that many days from today (negative: overdue) and planned for no day.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeedTask {
+    pub title: String,
+    #[serde(default)]
+    pub due_days: Option<i64>,
+}
+
+/// Adds `tasks` to the task store in `data_dir`, today read as the app reads it (the local day
+/// with `config`'s day start).
+fn seed_tasks(data_dir: &Path, config: &str, tasks: &[SeedTask]) -> Result<(), String> {
+    use hyperme_core::tasks::{Due, NewTask, Source, TaskStore};
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let rules = hyperme_core::config::Config::parse(config, Path::new("config.toml"))
+        .map_err(|e| e.to_string())?
+        .tasks
+        .day_rules();
+    let now = time::UtcDateTime::now();
+    let (today, _) = crate::tasks::today_of(&hyperme_platform::presence::MacClock, &rules, now);
+    let now_ms = i64::try_from((now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds())
+        .map_err(|e| e.to_string())?;
+    let store =
+        hyperme_platform::task_store::SqliteTaskStore::open(&data_dir.join("hyperme.sqlite3"))
+            .map_err(|e| format!("the task store: {e}"))?;
+    for task in tasks {
+        let due = match task.due_days {
+            Some(days) => Some(Due {
+                date: today
+                    .checked_add(time::Duration::days(days))
+                    .ok_or_else(|| format!("{}: due_days {days} is out of range", task.title))?,
+                time: None,
+            }),
+            None => None,
+        };
+        let new = NewTask {
+            title: task.title.clone(),
+            notes: None,
+            day: due.is_none().then_some(today),
+            due,
+            source: Source::HyperMe,
+            blocked_by: Vec::new(),
+            created_at: now_ms,
+            arrived_day: today,
+            check_date: false,
+        };
+        tauri::async_runtime::block_on(store.add(new))
+            .map_err(|e| format!("the task store refused {}: {e}", task.title))?;
+    }
+    Ok(())
 }
 
 /// The selection reader of a scenario that names its selection (spec 1037 AC-10).
@@ -286,6 +349,7 @@ const PRESS_HOLD: Duration = Duration::from_millis(1600);
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
+/// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
@@ -323,6 +387,24 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         hyperme_platform::keychain::fail_reads_of(account);
         return Some(("202 Accepted", json!({"failing": account}).to_string()));
+    }
+    // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
+    // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
+    if let Some(thread) = line
+        .strip_prefix("POST /rig/google/reply/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|t| !t.is_empty())
+    {
+        let accounts = google::add_reply(thread);
+        let status = if accounts > 0 {
+            "202 Accepted"
+        } else {
+            "404 Not Found"
+        };
+        return Some((
+            status,
+            json!({"thread": thread, "accounts": accounts}).to_string(),
+        ));
     }
     let sent = if line.starts_with("POST /rig/bubble-click ") {
         Some("click")
@@ -549,6 +631,10 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     if let Some(g) = &scenario.google {
         google::begin(g, &scenario.data_dir)?;
     }
+    // Spec 1049 AC-8: the stand-in GitHub issues server, likewise.
+    if let Some(g) = &scenario.github {
+        github::begin(g, &scenario.data_dir)?;
+    }
     if !config.exists() {
         let mut text = config_text_with(
             port_of(&speech)?,
@@ -566,7 +652,12 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
         if let Some(g) = &scenario.google {
             text = google::with_accounts(&text, g)?;
         }
+        if let Some(g) = &scenario.github {
+            text = github::with_account(&text, g)?;
+        }
         text = hyper_hidden(&text, scenario.hide_hyper)?;
+        // The first start only: a restart keeps the store as the run left it.
+        seed_tasks(&scenario.data_dir, &text, &scenario.tasks)?;
         std::fs::write(&config, text)
             .map_err(|e| format!("cannot write {}: {e}", config.display()))?;
     }
@@ -949,7 +1040,8 @@ mod stand_ins {
     /// warm-up in order, by port (spec 1037, R-9); `GET /rig/marks` the mark's state
     /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
     /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5); `GET /rig/opened` the
-    /// addresses the app would have opened (spec 1049 AC-8).
+    /// addresses the app would have opened, and `GET /rig/github` the issues the stand-in GitHub
+    /// server closed (spec 1049 AC-8).
     pub async fn serve_cleanup(listener: TcpListener, cleanup: super::Cleanup) {
         let port = listener.local_addr().map_or(0, |a| a.port());
         while let Ok((tcp, _)) = listener.accept().await {
@@ -1005,6 +1097,8 @@ mod stand_ins {
             )
         } else if request.starts_with("GET /rig/opened ") {
             ("application/json", super::opened().to_string())
+        } else if request.starts_with("GET /rig/github ") {
+            ("application/json", super::github::closed().to_string())
         } else if request.starts_with("GET /rig/speech-starts ") {
             let starts = SPEECH_STARTS
                 .lock()
@@ -1289,6 +1383,8 @@ mod tests {
             commands: vec![],
             hide_hyper: false,
             selection: None,
+            github: None,
+            tasks: Vec::new(),
         }
     }
 
@@ -2249,6 +2345,63 @@ reasoning = ["off"]
             Some("https://mail.google.com/mail/u/0/#all/rig-unit"),
             "{opened:?}"
         );
+    }
+
+    /// Spec 1049 AC-7 (an overdue task, and twelve rows): a scenario's `[[tasks]]` are in the
+    /// task store before the app opens it, through the store's own `add`: one with `due_days`
+    /// due that many days from the app's today and planned for no day, the others planned for
+    /// today. They read as documented in a scenario.
+    #[test]
+    fn a_scenario_seeds_its_tasks() {
+        use hyperme_core::tasks::TaskStore;
+        let scenario: Scenario = toml::from_str(
+            "data_dir = \"/a\"\nlogs_dir = \"/b\"\n[speech]\ntranscript = \"x\"\n[cleanup]\ntext = \"y\"\n\
+             [[tasks]]\ntitle = \"Call the bank\"\ndue_days = -2\n[[tasks]]\ntitle = \"Water the plants\"\n",
+        )
+        .unwrap();
+        let home = Home::new("seed-tasks");
+        let config = config_text(1, 2).unwrap();
+        seed_tasks(&home.0, &config, &scenario.tasks).unwrap();
+        let rules = hyperme_core::config::Config::parse(&config, Path::new("config.toml"))
+            .unwrap()
+            .tasks
+            .day_rules();
+        let (today, _) = crate::tasks::today_of(
+            &hyperme_platform::presence::MacClock,
+            &rules,
+            time::UtcDateTime::now(),
+        );
+        let store =
+            hyperme_platform::task_store::SqliteTaskStore::open(&home.0.join("hyperme.sqlite3"))
+                .unwrap();
+        let mut open = tauri::async_runtime::block_on(store.open()).unwrap();
+        open.sort_by_key(|t| t.id);
+        let seen: Vec<_> = open
+            .iter()
+            .map(|t| (t.title.as_str(), t.day, t.due.map(|d| d.date)))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Call the bank", None, Some(today - time::Duration::days(2))),
+                ("Water the plants", Some(today), None),
+            ]
+        );
+        seed_tasks(&home.0, &config, &[]).unwrap();
+    }
+
+    /// Spec 1049 AC-8 ("a new reply on that thread"): `POST /rig/google/reply/<thread>` adds the
+    /// reply through the running stand-in, and says 404 when no seed took it (a thread no seed
+    /// holds; another test's stand-in may be running); a request that names no thread is not the
+    /// reply's.
+    #[test]
+    fn a_reply_needs_a_seeded_thread() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) =
+            panel_request(&post("/rig/google/reply/thread-in-no-seed"), None).unwrap();
+        assert_eq!(status, "404 Not Found");
+        assert_eq!(body, r#"{"accounts":0,"thread":"thread-in-no-seed"}"#);
+        assert!(panel_request(&post("/rig/google/reply/"), None).is_none());
     }
 
     /// Spec 975 AC-16a (R-16, R-17): without a scenario the app's handle is not kept, so there is

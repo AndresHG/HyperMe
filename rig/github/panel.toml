@@ -1,0 +1,14 @@
+# Spec 1049 AC-7, AC-8: the stand-in GitHub issues server's seed for the quick panel's starts,
+# invented. One open issue assigned to the account, which the app's own pull mirrors as a task
+# (rig/github.rs); one already closed, which the pull leaves out. Only invented repositories.
+
+[[issues]]
+repo = "rig-example/demo"
+number = 7
+title = "Fix the login page"
+
+[[issues]]
+repo = "rig-example/demo"
+number = 3
+title = "An old crash"
+closed = true

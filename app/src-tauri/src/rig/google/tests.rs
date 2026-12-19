@@ -90,6 +90,8 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         commands: Vec::new(),
         hide_hyper: false,
         selection: None,
+        github: None,
+        tasks: Vec::new(),
     }
 }
 
@@ -372,4 +374,111 @@ fn the_seed_is_dated_to_the_run() {
         );
         assert_eq!(ms(at(&moved.end)) - ms(at(&was.end)), shift, "{}", moved.id);
     }
+}
+
+fn panel_seed() -> Seed {
+    let file = std::fs::canonicalize(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rig/google/panel.toml"),
+    )
+    .unwrap();
+    seed(&google(file)).unwrap()
+}
+
+/// Spec 1049 AC-7 (the seeded event, with Join): the panel seed's event marked `later_today` is
+/// placed an hour after the run starts, on its own local day, keeping its length and its meeting
+/// link; late in the day it starts halfway to midnight and ends a minute before; the other
+/// events stay where `dated_to` put them.
+#[test]
+fn an_event_is_placed_later_today() {
+    use time::macros::{datetime, offset};
+    let at =
+        |s: &str| OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap();
+    let seed = panel_seed();
+    let morning = later_today(seed.clone(), datetime!(2027-01-15 08:00 UTC), offset!(+1)).unwrap();
+    let standup = &morning.events[0];
+    assert_eq!(
+        standup.html_link.as_deref(),
+        Some("https://meet.example.net/rig-standup")
+    );
+    assert_eq!(at(&standup.start), datetime!(2027-01-15 10:00 +1));
+    assert_eq!(at(&standup.end), datetime!(2027-01-15 10:15 +1));
+    assert_eq!(
+        morning.events[1], seed.events[1],
+        "an event not marked stays"
+    );
+    let late = later_today(seed, datetime!(2027-01-15 22:40 UTC), offset!(+1)).unwrap();
+    assert_eq!(at(&late.events[0].start), datetime!(2027-01-15 23:50 +1));
+    assert_eq!(at(&late.events[0].end), datetime!(2027-01-15 23:59 +1));
+}
+
+/// Spec 1049 AC-7 ("a connector's approval"): a scenario's approval script naming an account
+/// makes only that account's calls of the tool wait for an OK the app's unattended pull never
+/// gives; the other account's same call is answered from its seed. And AC-8 ("a new reply on that
+/// thread"): a reply added while the stand-in runs is in the thread's next read.
+#[tokio::test]
+async fn one_account_waits_for_an_ok_and_a_reply_arrives() {
+    use hyperme_providers::mcp::{AccountAuth, ConnectorError, RemoteServer};
+    use std::sync::Arc;
+    let seed = panel_seed();
+    let account = |label: &str| hyperme_standin::Account {
+        label: label.to_owned(),
+        token: access_token(label),
+        seed: seed.clone(),
+    };
+    let standin = StandIn::try_google(vec![account("rig"), account("work")], None)
+        .await
+        .unwrap();
+    apply(
+        &standin,
+        &GoogleScript {
+            tool: Some("list_events".to_owned()),
+            approval: Some(1),
+            account: Some("work".to_owned()),
+            ..GoogleScript::default()
+        },
+    )
+    .unwrap();
+    let dir = Dir::new("approval-for");
+    let store = Arc::new(
+        hyperme_platform::task_store::SqliteTaskStore::open(&dir.0.join("t.sqlite3")).unwrap(),
+    );
+    let keys = Arc::new(KeychainStore::in_memory("HyperMe rig approval-for unit"));
+    let server = |label: &str, id: &str, url: String| {
+        keys.set(&format!("google:{label}"), &access_token(label))
+            .unwrap();
+        RemoteServer::new(
+            id,
+            &url,
+            Arc::new(AccountAuth::stored(
+                keys.clone(),
+                &format!("google:{label}"),
+                None,
+            )),
+            store.clone(),
+            Arc::new(|| time::Date::MIN),
+        )
+    };
+    let allow = ["list_events".to_owned(), "get_thread".to_owned()];
+    let listed = server("rig", "calendar", standin.calendar_url())
+        .call_tool("list_events", None, &allow)
+        .await
+        .unwrap();
+    assert_ne!(listed.is_error, Some(true));
+    let asked = server("work", "calendar", standin.calendar_url())
+        .call_tool("list_events", None, &allow)
+        .await;
+    assert!(
+        matches!(asked, Err(ConnectorError::ApprovalNeeded(_))),
+        "{asked:?}"
+    );
+
+    assert_eq!(standin.add_reply("thread-none", 1), 0);
+    assert_eq!(standin.add_reply("thread-t1", 1_797_000_000_000), 2);
+    let messages = standin.seed("rig").unwrap().threads[0].messages.clone();
+    let reply = messages.last().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(reply.sender, messages[0].sender);
+    assert_eq!(reply.subject.as_deref(), Some("Re: Lunch on Thursday?"));
+    assert_eq!(reply.internal_date, Some(1_797_000_000_000));
+    assert!(reply.labels.iter().any(|l| l == "INBOX"));
 }

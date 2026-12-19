@@ -17,6 +17,10 @@
 //! [[google.scripts]]
 //! tool = "create_draft"
 //! approval = 1
+//! [[google.scripts]]                             # spec 1049 AC-7: one account's pulls wait
+//! tool = "list_events"                           # for an OK the app never gives, so its
+//! approval = 1                                   # server "Needs your OK"; the other account's
+//! account = "work"                               # list_events are answered as usual
 //! [[google.scripts]]
 //! sign_in = "grant_only"
 //! scopes = ["https://www.googleapis.com/auth/gmail.readonly"]
@@ -87,6 +91,9 @@ pub struct GoogleScript {
     /// Gmail's approval form on the next N calls.
     #[serde(default)]
     pub approval: Option<usize>,
+    /// Spec 1049 AC-7: the approval asks only this account's calls (its label).
+    #[serde(default)]
+    pub account: Option<String>,
     /// `grant_only`: a sign-in is granted only `scopes`.
     #[serde(default)]
     pub sign_in: Option<String>,
@@ -172,6 +179,56 @@ pub fn dated_to(mut seed: Seed, now: OffsetDateTime) -> Result<Seed, String> {
     Ok(seed)
 }
 
+/// Spec 1049 AC-7: each seed event marked `later_today` placed later on the run's own local day
+/// (`offset` the local offset at `now`), so a seed whose dates [`dated_to`] moved to the past
+/// still has an event to come, with a meeting link the panel's Join opens. It starts an hour after
+/// `now`, or halfway to local midnight when that is sooner, and keeps its length, cut to end a
+/// minute before midnight. The other events are left as they are.
+pub fn later_today(
+    mut seed: Seed,
+    now: OffsetDateTime,
+    offset: time::UtcOffset,
+) -> Result<Seed, String> {
+    let local = now.to_offset(offset);
+    let midnight = local
+        .date()
+        .next_day()
+        .ok_or("the clock is out of range")?
+        .midnight()
+        .assume_offset(offset);
+    // Whole seconds, as Google writes its times.
+    let start = (local + (time::Duration::HOUR).min((midnight - local) / 2))
+        .replace_nanosecond(0)
+        .map_err(|e| e.to_string())?;
+    for event in seed.events.iter_mut().filter(|e| e.later_today) {
+        let at = |text: &str| {
+            OffsetDateTime::parse(text, &Rfc3339)
+                .map_err(|e| format!("the seed's event time {text}: {e}"))
+        };
+        let length = at(&event.end)? - at(&event.start)?;
+        let end = (start + length).min(midnight - time::Duration::MINUTE);
+        let text = |at: OffsetDateTime| {
+            at.format(&Rfc3339)
+                .map_err(|e| format!("the event time {at}: {e}"))
+        };
+        event.start = text(start)?;
+        event.end = text(end)?;
+    }
+    Ok(seed)
+}
+
+/// Spec 1049 AC-8: a new reply on `thread`, dated now, in every scenario account's seed that
+/// holds it, as mail that came while the app runs; the app sees it at its next pull. Returns how
+/// many seeds took it (none without a stand-in).
+pub fn add_reply(thread: &str) -> usize {
+    let running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    let at_ms = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+        .unwrap_or_default();
+    running
+        .as_ref()
+        .map_or(0, |(standin, _)| standin.add_reply(thread, at_ms))
+}
+
 /// The bearer token the stand-in knows the account `label` by; the keychain holds only its
 /// refresh token ([`StandIn::refresh_token`]), which refreshes to this one.
 fn access_token(label: &str) -> String {
@@ -182,7 +239,10 @@ fn access_token(label: &str) -> String {
 /// start line on a restart), with the scenario's scripts; keeps it and its addresses for
 /// [`addresses`]. An error refuses the scenario (R-11).
 pub fn start(google: &Google, data_dir: &Path) -> Result<Addresses, String> {
-    let seed = dated_to(seed(google)?, OffsetDateTime::now_utc())?;
+    use hyperme_core::schedule::Zone;
+    let now = OffsetDateTime::now_utc();
+    let offset = hyperme_platform::presence::MacClock.offset_at(now.to_utc());
+    let seed = later_today(dated_to(seed(google)?, now)?, now, offset)?;
     let accounts = google
         .accounts
         .iter()
@@ -257,7 +317,14 @@ fn apply(standin: &StandIn, script: &GoogleScript) -> Result<(), String> {
         };
         standin.add_script(Script::Fail { tool, count, how });
     } else if let Some(count) = script.approval {
-        standin.add_script(Script::Approval { tool, count });
+        standin.add_script(match script.account.clone() {
+            Some(account) => Script::ApprovalFor {
+                tool,
+                account,
+                count,
+            },
+            None => Script::Approval { tool, count },
+        });
     } else {
         return Err(wrong());
     }
