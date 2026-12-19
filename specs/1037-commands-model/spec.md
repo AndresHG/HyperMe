@@ -183,8 +183,8 @@ asked to measure three splits before choosing:
   The engine's cleanup warm-up is unchanged. The plain dictation key does not warm it. *The
   owner chose this, Q-8 ("Solo con la tecla de orden", 18 December 2026,
   [#1087](https://github.com/AndresHG/hyperme/issues/1087)).*
-  [check: live::command_key_warms_the_commands_host (rig/live-checks.txt), red until a scheduled
-  night runs it; commands::the_command_key_warms_only_a_measured_model_on_its_own_host;
+  [check: live::command_key_warms_the_commands_host (rig/live-checks.txt), done once a scheduled
+  night is green; commands::the_command_key_warms_only_a_measured_model_on_its_own_host;
   runtime::tests::only_the_command_keys_key_down_warms_the_commands_host]
 
 ### The Commands model setting
