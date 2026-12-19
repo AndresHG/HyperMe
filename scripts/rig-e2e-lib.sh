@@ -1153,6 +1153,10 @@ panel_tabs_show_the_seed() {
     not_ok "$t" "no accessibility reader (RIG_READER is not set)"
     return
   fi
+  if ! why=$(panel_seed_ready); then
+    not_ok "$t" "$why"
+    return
+  fi
   rig_post /rig/bubble-click > "$work/panel/click.json"
   if ! until_n 10 panel_read; then
     not_ok "$t" "no window titled $PANEL_TITLE 10 s after a click on Hyper: $(head -c 300 "$work/panel/tree.jsonl" 2> /dev/null)"
@@ -1211,6 +1215,111 @@ panel_shortcut_hyper_hidden() {
 }
 # The reader finds no window titled $PANEL_TITLE (it exits 1 then; rig/probe/Reader.swift).
 panel_gone() { ! panel_read; }
+
+# --- Spec 1049 slice 3: the rig's pieces for To do's checks (AC-7, AC-8, #1107) -----------------
+#
+# The `panel` and `panel-twelve` starts (scripts/rig-e2e.sh) seed To do through the app's own
+# paths: the overdue task through the store's `add` at the first start (rig.rs, [[tasks]]); the
+# mail thread T-1 and the event later today through the stand-in Google connector's pulls; the
+# GitHub issue through the stand-in GitHub server's pull (rig/github.rs); "Needs your OK" through
+# the `work` account's unattended calendar pull, which the stand-in asks for an OK (rig/google.rs,
+# `account` on an approval script). What the rig records for a check to read:
+#   GET /rig/opened            every address the app opened (Reply, Join), oldest first: ["…"]
+#   GET /rig/github            the issues the stand-in GitHub server closed: {"closed": ["o/r#7"]}
+#   POST /rig/google/reply/<t> a new reply on thread <t> while the app runs (seen at the next pull)
+# Their records: <data>/google-calls.jsonl and <data>/github-calls.jsonl.
+PANEL_GITHUB_ACCOUNT="github:rig"
+PANEL_GITHUB_ISSUE="https://github.com/rig-example/demo/issues/7"
+PANEL_GITHUB_CLOSED="rig-example/demo#7"
+PANEL_EVENT_LINK="https://meet.example.net/rig-standup"
+PANEL_OK_ACCOUNT="google:work"
+
+# github_task: the open task that mirrors the seeded issue, by its id; empty when there is none.
+github_task() {
+  task_db "SELECT id FROM task WHERE status = 'open' AND source = 'issues' AND source_account = '$PANEL_GITHUB_ACCOUNT' AND source_ref = '$PANEL_GITHUB_ISSUE' ORDER BY id LIMIT 1"
+}
+has_github_task() { [ -n "$(github_task)" ]; }
+# needs_ok <account> <server>: that server's saved state is "Needs your OK" (connector_server_status).
+needs_ok() { [ "$(task_db "SELECT state FROM connector_server_status WHERE account = '$1' AND server = '$2'")" = needs_ok ]; }
+# A task of that title in the store (any status).
+has_task_titled() { [ -n "$(task_db "SELECT id FROM task WHERE title = '$1' LIMIT 1")" ]; }
+
+# panel_seed_ready: the panel start's To do is in the app, each part pulled through the app's own
+# command when it is not yet: Gmail's Review for T-1's Reply task, GitHub's Review for the issue's
+# task, the calendar's ⌘R (`calendar_refresh`, the unattended sync of every account: the event, and
+# `work`'s "Needs your OK"). Waits 30 s for all; prints what is missing and fails when one is.
+panel_seed_ready() {
+  local missing=""
+  has_reply_task thread-t1 rig || review gmail > /dev/null
+  if ! has_github_task; then
+    invoke review_issues connectors_review "{\"account\":\"$PANEL_GITHUB_ACCOUNT\",\"server\":\"issues\"}"
+    answer review_issues > /dev/null
+  fi
+  if ! needs_ok "$PANEL_OK_ACCOUNT" calendar; then
+    invoke refresh calendar_refresh '{}'
+    answer refresh > /dev/null
+  fi
+  until_n 30 panel_seed_in && return 0
+  has_reply_task thread-t1 rig || missing="$missing no Reply task for thread-t1;"
+  has_github_task || missing="$missing no task for $PANEL_GITHUB_ISSUE;"
+  needs_ok "$PANEL_OK_ACCOUNT" calendar || missing="$missing $PANEL_OK_ACCOUNT's calendar is not \"Needs your OK\";"
+  has_task_titled "Renew the passport" || missing="$missing no overdue task;"
+  echo "the panel's seed is not in:$missing (tasks: $(tasks_seen))"
+  return 1
+}
+panel_seed_in() {
+  has_reply_task thread-t1 rig && has_github_task && needs_ok "$PANEL_OK_ACCOUNT" calendar \
+    && has_task_titled "Renew the passport"
+}
+
+# rig_opened: the addresses the app opened under the scenario, one a line, oldest first.
+rig_opened() { rig_get /rig/opened | jq -r '.[]?' 2> /dev/null; }
+# opened <address>: the app opened exactly that address at least once.
+opened() { rig_opened | grep -qxF "$1"; }
+# joined: Join opened the seeded event's meeting link (rig/google/panel.toml).
+joined() { opened "$PANEL_EVENT_LINK"; }
+# reply_opened <thread>: Reply opened that thread in Gmail (the Google preset's mail link, with
+# the account's address when the cache knows it: any Gmail address that names the thread).
+reply_opened() { rig_opened | grep -q "^https://mail\.google\.com/.*#all/$1\$"; }
+# github_closed: the issues the stand-in GitHub server closed, one a line (`owner/repo#number`).
+github_closed() { rig_get /rig/github | jq -r '.closed[]?' 2> /dev/null; }
+# issue_closed: the seeded issue was closed at the stand-in; `! issue_closed` before a yes.
+issue_closed() { github_closed | grep -qxF "$PANEL_GITHUB_CLOSED"; }
+# google_reply <thread>: a new reply on that thread at the stand-in; then pull (review gmail).
+# Fails when no account's seed took it.
+google_reply() { [ "$(rig_post "/rig/google/reply/$1" | jq -r '.accounts // 0' 2> /dev/null)" -gt 0 ] 2> /dev/null; }
+# approvals_sent <label>: how many calls of that account reached the stand-in Google connector
+# carrying an approval form back (its `request_state`, or a `choice`) in this start's record:
+# AC-8's "the stand-in connector receives no approval" is 0 for `work`. Empty when there is no
+# record, so a check on it fails rather than passes unread.
+approvals_sent() {
+  local record="${data_dir:-$work/data}/google-calls.jsonl"
+  [ -r "$record" ] || return 1
+  jq -c --arg a "$1" 'select(.rpc == "tools/call" and .account == $a and (.request_state != null or .choice != null))' \
+    "$record" 2> /dev/null | grep -c .
+  return 0
+}
+
+# panel_add_task: a task added while the panel is open, through the app's own typed ask (the
+# pill's `sheet_ask`, as typed_task sends it) and the scenario's scripted add_tasks call: "Call the
+# bank" (scripts/rig-e2e.sh). Waits 15 s for it in the store; fails when it is not there.
+panel_add_task() {
+  invoke panel_task sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "Hyper, add a task: call the bank" '$t')}"
+  answer panel_task > /dev/null
+  until_n 15 task_titled "Call the bank"
+}
+
+# panel_point <tree> <accessibility id>: the centre of that element's frame in the reader's lines
+# (global, top-left points), "x y" rounded, for a real click (rig/fixture/Gesture.swift `click`).
+# Fails, printing nothing, when the tree has no such element or it has no frame.
+panel_point() {
+  jq -er --arg id "$2" 'select(.id == $id) | .frame | select(type == "array" and length == 4)
+    | "\((.[0] + .[2] / 2) | round) \((.[1] + .[3] / 2) | round)"' "$1" 2> /dev/null | head -1 | grep .
+}
+# panel_shown_tab <tree>: the id of the tab shown (value 1 or selected), as panel_tabs_verdict reads it.
+panel_shown_tab() {
+  jq -rs '[.[] | select((.id // "") | startswith("tab:")) | select(.value == 1 or .selected == true) | .id] | join(" ")' "$1" 2> /dev/null
+}
 
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
