@@ -1953,9 +1953,16 @@ fn show_card_as(
         card_thread_gone(app, thread);
     }
     own_left(app, replaced_own.as_ref());
+    // Spec 1049 R-11: a Draft in the native panel's place opens at the panel's frame, and the
+    // panel leaves once the Draft is drawn; any other card shows after the panel went (R-14b).
+    let mut draft_frame = None;
     if sheet_ended {
-        // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        if card.sheet_frame() {
+            draft_frame = crate::quick_panel::mac::close_for_draft(app);
+        }
+        if draft_frame.is_none() {
+            crate::quick_panel::mac::close(app);
+        }
         crate::native_bubble::mac::sync_sheet(app);
     }
     // A command card from the ask box (R-53) took the sheet's place, or a draft's card changed
@@ -1977,7 +1984,7 @@ fn show_card_as(
     }
     // Painted only if no later show has painted yet, in the order the shows took the lock
     // (#707): a show that lost the race to the page paints nothing, the later one being there.
-    let frame = card_frame_for(app, &card);
+    let frame = draft_frame.or_else(|| card_frame_for(app, &card));
     paint_in_order(generation, || {
         if let Some(frame) = frame {
             set_card_frame(app, frame);
@@ -3771,6 +3778,26 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     hold_sheet_keys(app, generation);
 }
 
+/// Spec 1049 5.4, 5.6: the native panel's ⋯ menu shows (`shown`): the sheet's keys let go, so the
+/// menu gets ↑ ↓ ↵ and Esc (Esc closes the menu, not the panel), as they do for the ask box; it
+/// closed: they are held again, the keys pressed in HyperMe's own menu not counting as typing.
+/// Nothing once the sheet has gone, or while the ask box has the cursor.
+pub fn panel_menu_keys(app: &AppHandle, shown: bool) {
+    let generation = {
+        let mut shared = lock(app);
+        if !crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)) || shared.ask_cursor {
+            return;
+        }
+        if shown {
+            shared.sheet_keys.let_go();
+            return;
+        }
+        shared.generation
+    };
+    hyperme_platform::card_keys::forget_typing();
+    hold_sheet_keys(app, generation);
+}
+
 /// Gives the keyboard back to the app in front: the key window, now unable to become key again,
 /// is ordered out. The app was never activated, so the window server hands key status back to its
 /// window, with its selection and cursor as they were. While something shows, that window is an
@@ -4102,8 +4129,10 @@ pub fn pill_view(app: AppHandle) -> Option<View> {
 /// `HYPERME_PERF_LOG` file, and nothing when that is not set.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn pill_drawn(kind: String) {
+pub fn pill_drawn(app: AppHandle, kind: String) {
     hyperme_platform::perf_marks::mark(&format!("drawn {kind}"));
+    // Spec 1049 R-11: the native panel a Draft took the place of leaves once the Draft shows.
+    crate::quick_panel::mac::drawn(&app, &kind);
 }
 
 /// The hands-free pill's buttons (#167 AC-4): `stop` stops and pastes, otherwise ✕ cancels.

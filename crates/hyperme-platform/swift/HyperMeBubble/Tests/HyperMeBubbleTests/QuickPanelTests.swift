@@ -580,9 +580,10 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// AC-8 (5.6, Q-5): ⋯ shows Summarise in Chat, Open in HyperMe and Not now at the button; each
-    /// choice sends its intent, a close with no choice `menu_closed`. The model's `menu` (⇧↵)
-    /// opens it once, after the command returns.
+    /// AC-8 (5.4, 5.6, Q-5): ⋯ shows Summarise in Chat, Open in HyperMe and Not now at the
+    /// button; a click sends `menu_opened` first (Rust lets go of the panel keys), each choice
+    /// sends its intent, a close with no choice `menu_closed`. Rust's model naming that menu then
+    /// does not open it again. The model's `menu` (⇧↵) opens it once, after the command returns.
     func testTheMoreMenu() throws {
         let (c, list) = try todoPanel(todo { $0["selected"] = "mail:14" })
         let more = try XCTUnwrap(list.row("mail:14")?.buttons["more"])
@@ -595,9 +596,22 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(menus[0].menu.items.map(\.title), ["Summarise in Chat", "Open in HyperMe", "Not now"])
         XCTAssertTrue(menus.allSatisfy { $0.anchor === more })
         XCTAssertEqual(intents, [
-            intent("mail:14", "summarise"), intent("mail:14", "open"), intent("mail:14", "not_now"),
-            intent("mail:14", "menu_closed"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "summarise"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "open"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "not_now"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "menu_closed"),
         ])
+
+        // Rust's answer to `menu_opened` names the menu a click opened: it does not open again.
+        events = []
+        menus = []
+        c.apply(.update(todo {
+            $0["selected"] = "mail:14"
+            $0["menu"] = "mail:14"
+        }))
+        clock.advance(1)
+        XCTAssertTrue(menus.isEmpty, "a click's menu is not opened twice")
+        c.apply(.update(todo { $0["selected"] = "mail:14" }))
 
         events = []
         menus = []

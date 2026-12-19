@@ -551,7 +551,9 @@ impl Todo {
             ("summarise", Target::Mail(id)) => Do::Summarise(*id),
             ("open", Target::Mail(id)) => Do::Open(*id),
             ("not_now", Target::Mail(id)) => Do::NotNow(*id),
-            ("more", Target::Mail(_)) => {
+            // `menu_opened`: Swift showed the ⋯ menu itself, on a click of ⋯ (5.6), so the panel
+            // keys let go while it shows (5.4).
+            ("more" | "menu_opened", Target::Mail(_)) => {
                 self.menu = Some(row.id);
                 Do::Draw
             }
@@ -986,6 +988,22 @@ mod tests {
         // A menu whose row left closes with the read.
         todo.menu = Some("mail:14".to_owned());
         todo.read(build(&lines(Vec::new()), &HashSet::new()), 0);
+        assert_eq!(todo.menu, None);
+    }
+
+    /// Spec 1049 5.4, 5.6 (AC-8): Swift reports the ⋯ menu a click on ⋯ opened (`menu_opened`),
+    /// so `menu` names that mail row while it shows; on a row that is not mail, or a row that
+    /// left, nothing opens.
+    #[test]
+    fn a_menu_opened_by_a_click_is_the_models() {
+        let mut todo = todo_with(vec![mail(14), line(12, &[])]);
+        assert_eq!(todo.intent("mail:14", "menu_opened", 0), Do::Draw);
+        assert_eq!(todo.menu.as_deref(), Some("mail:14"));
+        assert_eq!(todo.intent("mail:14", "menu_closed", 0), Do::Draw);
+        assert_eq!(todo.menu, None);
+        assert_eq!(todo.intent("task:12", "menu_opened", 0), Do::Draw);
+        assert_eq!(todo.menu, None);
+        assert_eq!(todo.intent("mail:99", "menu_opened", 0), Do::Nothing);
         assert_eq!(todo.menu, None);
     }
 
