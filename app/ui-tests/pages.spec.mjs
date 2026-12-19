@@ -2913,6 +2913,7 @@ test('pill-command-not-done', async ({ page }) => {
     ['Not done', 'See why on the Commands page in Home', null],
     ['No AI model has a key', 'Add one in Settings → AI models', null],
   ];
+  let clicks = 0;
   for (const [title, line, shot] of cards) {
     const fix = title === 'Commands have no key' || title === 'Commands could not start';
     await page.evaluate((c) => window.__mockEmit('card', {
@@ -2928,7 +2929,9 @@ test('pill-command-not-done', async ({ page }) => {
     if (fix) {
       await page.locator('#card .keys button.main').click();
       const sent = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args));
-      expect(sent.at(-1)).toEqual({ serial: 9 });
+      clicks += 1;
+      // Each card's own click is one more call, so a card whose click sends nothing fails.
+      expect(sent).toEqual(Array(clicks).fill({ serial: 9 }));
     }
   }
 });

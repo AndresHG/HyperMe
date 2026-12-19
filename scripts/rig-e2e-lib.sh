@@ -588,7 +588,10 @@ the_could_not_start_card_opens_advanced() {
   grep -q '^\[models.commands\]' "$(commands_config)" || keyless_pick || true
   deadline=$(awk '/^\[/ { on = ($0 == "[cleanup]") } on && /^deadline_ms = / { print $3; exit }' "$(commands_config)")
   invoke rebuild settings_set "{\"section\":\"cleanup\",\"key\":\"deadline_ms\",\"value\":${deadline:-800}}"
-  answer rebuild > /dev/null
+  if [ "$(answer rebuild | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    not_ok the_could_not_start_card_opens_advanced "the providers were not built again: $(answer rebuild)"
+    return
+  fi
   invoke unready sheet_ask "{\"thread\":null,\"text\":\"Hyper, add buy oat milk to my list\"}"
   asked=$(answer unready)
   if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
