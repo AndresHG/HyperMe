@@ -357,6 +357,26 @@ verdict_is 0 "AC-8: ⋯ holds Summarise in Chat, Open in HyperMe and Not now, in
 verdict_is 1 "AC-8: ⋯ in another order is red" on_tree '{"role":"AXMenu"}\n'"$(item 'Not now')$(item 'Open in HyperMe')$(item 'Summarise in Chat')" panel_menu_verdict
 verdict_is 1 "AC-8: no menu read is red" on_tree '{"error":"no menu is open"}\n' panel_menu_verdict
 
+# AC-8 (5.6; review of slice 3, critic 2): Summarise in Chat from ⋯.
+summ() { setup s3 > /dev/null && panel_summarise_verdict "$@"; }
+verdict_is 0 "AC-8: Summarise sends the thread's words, shows its card, writes nothing" summ 0 1 0 false true
+verdict_is 0 "AC-8: Summarise after the Draft counts from the Draft's sends" summ 1 2 0 false true
+verdict_is 1 "AC-8: no new send of the thread's words for the summary is red" summ 1 1 0 false true
+verdict_is 1 "AC-8: unread sends are red" summ "" 1 0 false true
+verdict_is 1 "AC-8: a Google write during Summarise is red" summ 0 1 1 false true
+verdict_is 1 "AC-8: an unread write count is red" summ 0 1 "" false true
+verdict_is 1 "AC-8: the card already shown before Summarise is red" summ 0 1 0 true true
+verdict_is 1 "AC-8: no summary card is red" summ 0 1 0 false false
+
+# Owner, 19 December 2026: ⌘Z after the Yes says the GitHub issue is still closed.
+still='{"id":"info","value":"The GitHub issue is still closed."}\n'
+closes=$'rig-example/demo#7'
+verdict_is 0 "owner 19 Dec: ⌘Z after Yes reopens the task, says the issue is still closed, sends nothing" on_tree "$still" panel_still_closed_verdict open "$closes" "$closes"
+verdict_is 1 "owner 19 Dec: the task left done is red" on_tree "$still" panel_still_closed_verdict "done" "$closes" "$closes"
+verdict_is 1 "owner 19 Dec: no info line is red" on_tree '{"id":"note","value":"The GitHub issue is still closed."}\n' panel_still_closed_verdict open "$closes" "$closes"
+verdict_is 1 "owner 19 Dec: a close sent with ⌘Z is red" on_tree "$still" panel_still_closed_verdict open "$closes" "$closes"$'\n'"$closes"
+verdict_is 1 "owner 19 Dec: the issue never closed is red" on_tree "$still" panel_still_closed_verdict open "" ""
+
 # AC-8 (R-11): the Draft panel at the panel's frame, from the reader's frame of "Quick panel" and the
 # window server's list (number, pid, owner, layer, on screen, x, y, w, h, name).
 frame_case() { # <want> <case> <window list lines>
