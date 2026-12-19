@@ -907,11 +907,32 @@ final class QuickPanelTests: XCTestCase {
             $0["rows"] = NSMutableArray()
             $0["selected"] = NSNull()
             $0["offer"] = NSNull()
+            $0["more"] = NSNull()
+            $0["done_line"] = NSNull()
             $0["note"] = "Couldn't read your to-do list."
             $0["retry"] = true
         }))
         XCTAssertEqual(view.emptyLabel.stringValue, "", "never the empty line's words")
         XCTAssertFalse(view.retryButton.isHidden)
+        // Design pass, round 3: with no rows the red line and Retry sit where the empty line's
+        // words go, at the top of the list's place on its text edge; nothing sits at the bottom.
+        layout(c)
+        let top = view.noteLine.convert(view.noteLine.bounds, to: view)
+        let empty = view.emptyLabel.convert(view.emptyLabel.bounds, to: view)
+        // The view is not flipped: above is a larger y.
+        XCTAssertGreaterThan(top.minY, empty.maxY - 1, "above the empty place, at the top of the middle")
+        XCTAssertEqual(view.noteLabel.convert(view.noteLabel.bounds, to: view).minX, empty.minX, accuracy: 0.5,
+                       "on the empty line's text edge")
+        XCTAssertGreaterThan(empty.height, 100, "the list's height stays below it, not a bottom line")
+        XCTAssertEqual(view.noteLabel.accessibilityIdentifier(), "note")
+        XCTAssertEqual(view.retryButton.accessibilityIdentifier(), "retry")
+        // Rows again: the red line goes back under them.
+        c.apply(.update(todo {
+            $0["note"] = "Couldn't reach Gmail."
+        }))
+        layout(c)
+        let under = view.noteLabel.convert(view.noteLabel.bounds, to: view)
+        XCTAssertLessThan(under.maxY, view.rowList.frame.minY + 1)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.noteLabel.isHidden)
         c.apply(.close(cause: 0))
@@ -925,20 +946,31 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: 360, height: 400),
                       side: 1, parented: false))
         let list = try XCTUnwrap(c.panel?.panelView.rowList)
-        let note = "Couldn't reach Gmail. This is the list from the last read."
+        let note = "Couldn't reach Gmail. Showing the last list."
         c.apply(.update(todo {
             $0["selected"] = NSNull()
             $0["note"] = note
         }))
         layout(c)
         XCTAssertEqual(list.scroll.contentView.bounds.origin.y, 0)
+        // Design pass, round 3: the stale-list line is whole at 360 pt, its tooltip the same.
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertGreaterThanOrEqual(view.noteLabel.frame.width, view.noteLabel.intrinsicContentSize.width - 0.5)
+        XCTAssertEqual(view.noteLabel.toolTip, note)
         // The last row selected scrolls it into view; the keys let go, the list goes back up.
         c.apply(.update(todo {
             $0["selected"] = "mail:14"
             $0["note"] = note
         }))
         layout(c)
-        XCTAssertGreaterThan(list.scroll.contentView.bounds.origin.y, 0)
+        let clip = list.scroll.contentView.bounds
+        XCTAssertGreaterThan(clip.origin.y, 0)
+        // Design pass, round 3: the jump lands on a row's top, so no sliver of the event card
+        // stays under the separator, and the selected row is wholly in view.
+        XCTAssertTrue(list.rows.contains { abs($0.frame.minY - clip.minY) < 0.5 },
+                      "the visible top \(clip.minY) is a row's top")
+        let mail = try XCTUnwrap(list.row("mail:14")).frame
+        XCTAssertTrue(clip.contains(mail), "the selected row is whole")
         c.apply(.update(todo {
             $0["selected"] = "mail:14"
             $0["held"] = false

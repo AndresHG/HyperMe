@@ -91,11 +91,13 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
     notes stay secondary grey. Rust says which (`warn`); Swift never matches the words.
   - Retry shows on the red line only when To do could not be read; a failed action's line has
     none, and never says "try again". The red line is one line cut with "…", its whole text in
-    the tooltip.
+    the tooltip; its words are short enough to be whole at 360 pt. Under the rows when rows show;
+    with no rows it sits, with Retry, where the empty line's words go, at the top of the middle.
   - Every state keeps the panel's frame, header and bottom bar: with rows, with nothing to do,
     and after a read that failed, the list's place keeps its height.
   - With no row drawn selected, the list sits at its top, so the event card is never cut under
-    the separator.
+    the separator. A jump to the selected row lands on a row's top edge: a row at the top is
+    wholly shown or wholly hidden, never a sliver.
   - A waiting row shows Review alone on its right, with no note.
   - The main buttons (Join, Draft, Yes, Retry) fill with `accentStrong` under `onAccent`: white on
     `accent` is 4.35:1, below WCAG AA's 4.5:1 at 12 pt, and `accentStrong` gives 5.44:1. The

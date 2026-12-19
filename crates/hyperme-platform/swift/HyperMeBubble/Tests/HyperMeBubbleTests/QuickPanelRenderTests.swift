@@ -64,12 +64,11 @@ final class QuickPanelRenderTests: XCTestCase {
                 $0["note"] = "Couldn't read your to-do list."
                 $0["retry"] = true
             }),
-            // The panel keys let go ("Click to choose") and a failed action's red line, long
-            // enough to be cut on its one line, with no Retry (5.4, 7.6).
+            // The panel keys let go ("Click to choose") and a failed action's red line, whole at
+            // 360 pt, with no Retry (5.4, 7.6).
             ("todo-released-note", try todo {
                 $0["held"] = false
-                $0["note"] = "Couldn't reach Gmail. This is the list from the last read, kept "
-                    + "until the next one works."
+                $0["note"] = "Couldn't reach Gmail. Showing the last list."
             }),
         ]
     }

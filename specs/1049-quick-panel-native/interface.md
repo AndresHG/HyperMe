@@ -181,7 +181,9 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   now, ⌘Z, the offer's close, Join, Draft), or "Couldn't read your to-do list." when the read of
   To do failed.
 - `retry`: true only while `note` says To do could not be read; Swift then shows Retry at the
-  note's end (`QuickSheet.svelte:504`) and no empty line's words; the list's place keeps its
+  note's end (`QuickSheet.svelte:504`) and no empty line's words. With no rows the red line and
+  Retry sit where the empty line's words go, at the top of the list's place; with rows, under
+  them. The list's place keeps its
   height, so the panel's frame, header and bottom bar stay as they are with rows. A failed
   action's note has no Retry. The next read that works takes that note away.
 - `info`: a quiet line under the rows, in the secondary label colour (up to two lines), or `null`:

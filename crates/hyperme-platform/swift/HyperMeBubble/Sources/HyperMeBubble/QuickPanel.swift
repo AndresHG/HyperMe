@@ -318,6 +318,7 @@ final class QuickPanelView: NSView {
         noteLabel.stringValue = model.note ?? ""
         noteLabel.toolTip = model.note
         noteLine.isHidden = model.note == nil
+        placeNote(atTop: model.rows.isEmpty)
         noteLabel.isHidden = model.note == nil
         retryButton.isHidden = !model.retry
         infoLabel.stringValue = model.info ?? ""
@@ -373,6 +374,23 @@ final class QuickPanelView: NSView {
             }
             segments.append(segment)
             tabBar.addArrangedSubview(segment)
+        }
+    }
+
+    /// With no rows, the red line and Retry sit where the empty line's words go: at the top of
+    /// the list's place, on its text edge ("a state's words sit at the top of the middle"); with
+    /// rows, under them. The empty line, without words, still takes the height below.
+    private func placeNote(atTop: Bool) {
+        guard let column = noteLine.superview as? NSStackView,
+              let empty = column.arrangedSubviews.firstIndex(of: emptyLabel),
+              let at = column.arrangedSubviews.firstIndex(of: noteLine)
+        else { return }
+        let inset = atTop ? Tokens.Space.n2 : 0
+        noteLine.edgeInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
+        if atTop, at != empty - 1 {
+            column.insertArrangedSubview(noteLine, at: empty)
+        } else if !atTop, let rows = column.arrangedSubviews.firstIndex(of: rowList), at != rows + 1 {
+            column.insertArrangedSubview(noteLine, at: rows + (at < rows ? 0 : 1))
         }
     }
 

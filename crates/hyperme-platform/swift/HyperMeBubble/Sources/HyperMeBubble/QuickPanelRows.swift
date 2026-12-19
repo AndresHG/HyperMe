@@ -981,6 +981,20 @@ final class QuickPanelRowList: NSView {
     private func reveal(_ view: QuickPanelRowView) {
         layOutForScroll()
         view.scrollToVisible(view.bounds)
+        // The list's top lands on a row's edge, so no sliver of a row (the event card) stays under
+        // the separator: the row cut there is wholly hidden, or wholly shown when hiding it would
+        // push `view` out (design pass, round 3).
+        let clip = scroll.contentView
+        let y = clip.bounds.minY
+        let tops = rows.filter { $0.superview != nil && !$0.isHidden }.map(\.frame.minY).sorted()
+        guard !tops.contains(where: { abs($0 - y) < 0.5 }) else { return }
+        let end = (scroll.documentView?.frame.height ?? 0) - clip.bounds.height
+        let target = view.frame
+        let edge = tops.first { $0 > y && $0 <= end + 0.5 && $0 <= target.minY + 0.5 }
+            ?? tops.last { $0 < y && $0 + clip.bounds.height >= target.maxY - 0.5 }
+        guard let edge else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: edge))
+        scroll.reflectScrolledClipView(clip)
     }
 
     /// Lays out the panel, not only the rows: the list's own height may have just changed (it
