@@ -20,6 +20,9 @@
 #   2b. History with a correction open: a real click on the app's Dock tile keeps it, a minimised
 #      Home comes back on the next, and a closed Home opens at its home page (#1028); Home, saved
 #      at a place off the display, opens wholly on it (#1061);
+#   2c. Automatic with a Commands model on a host of its own: a real press of the dictation key
+#      does not warm that host, a real press of the command key warms it before its command
+#      (spec 1037, R-9);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -584,6 +587,77 @@ fi
 data_dir=""
 report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed" "$dock_switched" "$dock_clicked"
 report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
+
+# --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
+
+# Automatic with a scored Commands model on a host of its own (automatic_config, the scored
+# stand-in on a port of its own), its key saved, and a command key set. Nothing is selected, so a
+# command stage 1 cannot decide is one joined call to that host. A real press of the dictation key
+# (Fn) must not warm it (the owner's Q-8, #1087); a real press of the command key (right Option)
+# must warm it before the command is sent. The rig's /rig/hits says, in order, which port each
+# warm-up (`GET /v1/models`) and each model request reached.
+warm_scenario="data_dir = \"$work/run2c/data\"
+logs_dir = \"$work/run2c/logs\"
+selection = \"\"
+[speech]
+transcript = \"pasa lo del seguro del coche al lunes\"
+delay_ms = 120
+[cleanup]
+text = \"Pasa lo del seguro del coche al lunes.\"
+[[commands]]
+when = \"seguro del coche\"
+tool = \"add_tasks\"
+arguments = '{\"tasks\":[{\"title\":\"seguro del coche\"}]}'"
+data_dir="$work/run2c/data"
+warm_port=""
+after_fn=""
+after_command=""
+hits_now() { rig_get /rig/hits; }
+hits_count() { hits_now | jq -er 'length' 2> /dev/null; }
+# shellcheck disable=SC2329 # called through until_n
+# hits_with <count> <port> <hit>: true once an entry after the first <count> is <hit> on <port>
+# (on any port when <port> is empty).
+hits_with() {
+  hits_now | jq -ec --argjson n "$1" --arg p "$2" --arg h "$3" \
+    '.[$n:] | select(any(.[]; .hit == $h and ($p == "" or (.port | tostring) == $p)))' > /dev/null 2>&1
+}
+hits_from() { hits_now | jq -c --argjson n "$1" '.[$n:]' 2> /dev/null; }
+if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
+  stop
+  automatic_config "$data_dir/config.toml" || say "#   run 2c: no cleanup stand-in in its config"
+  awk '{ print } $0 == "hotkey = \"fn\"" { print "command_hotkey = \"right_option\"" }' \
+    "$data_dir/config.toml" > "$data_dir/config.toml.new" && mv "$data_dir/config.toml.new" "$data_dir/config.toml"
+  warm_port=$(scored_port)
+  if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
+    mkdir -p "$work/run2c"
+    invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
+    answer key > "$work/run2c/key.json"
+    sleep 3
+    front
+    # The dictation key: a dictation, whose cleanup request says the press landed.
+    before=$(hits_count)
+    "$gesture" hold fn 1600 hid > "$work/run2c/fn.txt" 2>&1 || true
+    until_n 30 hits_with "${before:-0}" "" rig || say "#   run 2c: no cleanup request in 30 s after the dictation key"
+    sleep 3
+    after_fn=$(hits_from "${before:-0}")
+    # The command key: a command, whose joined call reaches the Commands host.
+    before=$(hits_count)
+    "$gesture" hold right_option 1600 hid > "$work/run2c/command.txt" 2>&1 || true
+    until_n 30 hits_with "${before:-0}" "$warm_port" "$scored_model" || say "#   run 2c: no request to the Commands host in 30 s after the command key"
+    after_command=$(hits_from "${before:-0}")
+    # Evidence: every hit of the run, and how the dictation and the command ended.
+    hits_now > "$work/run2c/hits.json" 2>&1 || true
+    sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/run2c/outcomes.txt" 2>&1 || true
+  else
+    say "#   run 2c: the rig build's driver did not answer in 60 s after the restart"
+  fi
+  stop
+else
+  stop
+  say "#   run 2c: the rig build's driver did not answer in 60 s"
+fi
+report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
+data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
 
