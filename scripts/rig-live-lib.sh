@@ -219,8 +219,10 @@ hover_verdict() { # <folder>
 # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): the panel's keys as a hand types them,
 # with the fixture in front. <folder> holds the reader's trees and menus that scripts/rig-live.sh
 # keeps (run 2d) and the keys the fixture received:
-#   opened.jsonl      after a real click on Hyper: a mail row with nothing selected;
-#   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯);
+#   opened.jsonl      after a real click on Hyper: a mail row with nothing selected, and no
+#                     "Click to choose" (`click-to-choose`), the keys being held;
+#   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯), still no "Click to
+#                     choose";
 #   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
 #   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
 #   undone.jsonl      after ⌘Z: the row is back;
@@ -240,6 +242,10 @@ menu_keys_verdict() { # <folder>
   fi
   if panel_has "$d/opened.jsonl" "more:$mail"; then echo "$mail was selected before any ↓"; return 1; fi
   panel_has "$d/selected.jsonl" "more:$mail" || { echo "real ↓ did not select $mail"; return 1; }
+  # 5.4: the keys are held on open and after a panel key, so "Click to choose" does not show.
+  for got in opened selected; do
+    if panel_has "$d/$got.jsonl" click-to-choose; then echo "the panel said Click to choose in $got.jsonl, with its keys held"; return 1; fi
+  done
   got=$(panel_menu_verdict "$d/menu.jsonl") || { echo "after a real ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
   [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↵ in the menu"; return 1; }
   if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi

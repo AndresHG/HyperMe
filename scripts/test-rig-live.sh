@@ -777,6 +777,8 @@ menu_keys_files() {
     not_passed) : > "$d/passed.txt" ;;
     passed_twice) printf 'keydown code=36\nkeydown code=36\n' > "$d/passed.txt" ;;
     menu_on_nothing) printf '%b' "$menu" > "$d/menu-passed.jsonl" ;;
+    click_at_open) printf '{"depth":2,"id":"click-to-choose"}\n' >> "$d/opened.jsonl" ;;
+    click_when_selected) printf '{"depth":2,"id":"click-to-choose"}\n' >> "$d/selected.jsonl" ;;
     nomail) sed -i.bak 's/row:mail:14/row:task:14/' "$d/opened.jsonl" ;;
   esac
 }
@@ -788,7 +790,7 @@ menu_keys_status() { # <want status> [fault]
   [ "$got" = "$1" ]
 }
 expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
-for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing nomail; do
+for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected nomail; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done
 menu_keys_none() { local got=0; menu_keys_verdict "$scratch/no-menu-keys" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
