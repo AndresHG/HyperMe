@@ -251,6 +251,8 @@ test('home-today-menu-beside-its-button', async ({ page }) => {
   expect(box.x).toBeLessThanOrEqual(button.x + button.width);
   expect(box.x + box.width).toBeGreaterThanOrEqual(button.x);
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  // It leaves its button in sight, under or over it.
+  expect(box.y >= button.y + button.height || box.y + box.height <= button.y).toBe(true);
   await page.keyboard.press('Escape');
 });
 
@@ -1398,6 +1400,10 @@ test('history-menu', async ({ page }) => {
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Copy' })).toHaveCount(0);
   await expect(page).toHaveScreenshot('history-menu.png');
+  // #1098: Delete comes after other items, so it keeps its separator and the gap above it.
+  const del = menu.getByRole('menuitem', { name: 'Delete' });
+  expect(await del.evaluate((el) => getComputedStyle(el, '::before').borderTopStyle)).toBe('solid');
+  expect(await del.evaluate((el) => parseFloat(getComputedStyle(el).marginTop))).toBeGreaterThan(0);
 });
 
 // Design pass on #1096 (default and veto): a menu wider or taller than the window is cut to it,
