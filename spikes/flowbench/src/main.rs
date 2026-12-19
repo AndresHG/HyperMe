@@ -17,6 +17,7 @@ mod lang;
 mod mail;
 mod mic;
 mod net;
+mod orproxy;
 mod pipeline;
 mod quality;
 mod replay;
@@ -243,6 +244,29 @@ struct Args {
     #[arg(long, value_name = "SETUP")]
     split: Vec<String>,
 
+    /// OpenRouter host for a model, MODEL=HOST (for example openai/gpt-oss-20b=groq); repeat
+    /// per model. Starts a relay on loopback that pins each request to that host with no
+    /// fallback and logs its cost and host (#1074)
+    #[arg(long, value_name = "MODEL=HOST")]
+    openrouter_route: Vec<String>,
+
+    /// The relay stops forwarding once OpenRouter's reported costs reach this many USD
+    #[arg(long, default_value_t = 7.5)]
+    openrouter_cap_usd: f64,
+
+    /// Start only the relay, print its URL and keep it running, for another tool such as
+    /// hyperme-quality (its config's cleanup endpoint is the URL)
+    #[arg(long, requires = "openrouter_route")]
+    relay_only: bool,
+
+    /// Where the relay writes one JSON line per request
+    #[arg(
+        long,
+        value_name = "PATH",
+        default_value = "target/openrouter-calls.jsonl"
+    )]
+    openrouter_log: PathBuf,
+
     /// Pause between commands in --commands and --stage2, to stay under per-minute rate limits
     #[arg(long, default_value_t = 1500)]
     pace_ms: u64,
@@ -397,6 +421,28 @@ async fn main() -> Result<()> {
     }
     if args.check_cases {
         return check_cases(&args);
+    }
+    if !args.openrouter_route.is_empty() {
+        let routes = args
+            .openrouter_route
+            .iter()
+            .map(|r| orproxy::parse_route(r))
+            .collect::<Result<_>>()?;
+        let relay = orproxy::Relay {
+            routes,
+            cap_usd: args.openrouter_cap_usd,
+            log: args.openrouter_log.clone(),
+        };
+        let base = orproxy::start(relay, http_client()?, orproxy::UPSTREAM.to_owned()).await?;
+        if args.relay_only {
+            println!("relay {base}");
+            loop {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        }
+        commands::OPENROUTER_BASE
+            .set(base)
+            .map_err(|_| anyhow::anyhow!("relay started twice"))?;
     }
     if !args.split.is_empty() {
         return split_run(&args).await;

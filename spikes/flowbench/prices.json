@@ -12,6 +12,54 @@
       "output_per_million_usd": 0.0,
       "source": "https://developers.openai.com/api/docs/guides/decisions (output tokens are not charged)",
       "checked": "2026-12-06"
+    },
+    "openrouter:openai/gpt-oss-20b": {
+      "input_per_million_usd": 0.17,
+      "output_per_million_usd": 0.36,
+      "source": "https://openrouter.ai/api/v1/models/openai/gpt-oss-20b/endpoints (host groq)",
+      "checked": "2026-12-18"
+    },
+    "openrouter:openai/gpt-oss-120b": {
+      "input_per_million_usd": 0.35,
+      "output_per_million_usd": 0.75,
+      "source": "https://openrouter.ai/api/v1/models/openai/gpt-oss-120b/endpoints (host cerebras/fp16)",
+      "checked": "2026-12-18"
+    },
+    "openrouter:google/gemma-4-26b-a4b-it": {
+      "input_per_million_usd": 0.07,
+      "output_per_million_usd": 0.34,
+      "source": "https://openrouter.ai/api/v1/models/google/gemma-4-26b-a4b-it/endpoints (host deepinfra/fp8)",
+      "checked": "2026-12-18"
+    },
+    "openrouter:qwen/qwen4-35b-a3b": {
+      "input_per_million_usd": 0.06,
+      "output_per_million_usd": 0.36,
+      "source": "https://openrouter.ai/api/v1/models/qwen/qwen4-35b-a3b/endpoints (host alibaba)",
+      "checked": "2026-12-18"
+    },
+    "openrouter:z-ai/glm-5.3-flash": {
+      "input_per_million_usd": 0.15,
+      "output_per_million_usd": 0.5,
+      "source": "https://openrouter.ai/api/v1/models/z-ai/glm-5.3-flash/endpoints (host fireworks; Z.AI's own host takes no tool_choice required)",
+      "checked": "2026-12-18"
+    },
+    "openrouter:deepseek/deepseek-v4.1-flash": {
+      "input_per_million_usd": 0.14,
+      "output_per_million_usd": 0.42,
+      "source": "https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints (host deepinfra/fp8)",
+      "checked": "2026-12-18"
+    },
+    "openrouter:mistralai/mistral-5-flash": {
+      "input_per_million_usd": 0.105,
+      "output_per_million_usd": 0.3,
+      "source": "https://openrouter.ai/api/v1/models/mistralai/mistral-5-flash/endpoints (host mistral/zdr)",
+      "checked": "2026-12-18"
+    },
+    "openrouter:anthropic/claude-haiku-5.5": {
+      "input_per_million_usd": 0.1,
+      "output_per_million_usd": 0.5,
+      "source": "https://openrouter.ai/api/v1/models/anthropic/claude-haiku-5.5/endpoints (host anthropic)",
+      "checked": "2026-12-18"
     }
   }
 }

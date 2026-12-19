@@ -122,6 +122,9 @@ fn parse_spec(spec: &str) -> Result<(&str, &str, Option<&str>)> {
     })
 }
 
+/// The relay's URL once `--openrouter-route` started it; OpenRouter itself otherwise.
+pub static OPENROUTER_BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 fn preset(provider: &str) -> Result<(&'static str, &'static str)> {
     Ok(match provider {
         "groq" => ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
@@ -132,6 +135,14 @@ fn preset(provider: &str) -> Result<(&'static str, &'static str)> {
         "openai-responses" => ("https://api.openai.com/v1", "OPENAI_API_KEY"),
         "anthropic-messages" => ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
         "cerebras" => ("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
+        // OpenRouter through the bench's relay, which pins each model to one host (#1074).
+        "openrouter" => (
+            OPENROUTER_BASE
+                .get()
+                .map(String::as_str)
+                .unwrap_or(crate::orproxy::UPSTREAM),
+            "OPENROUTER_API_KEY",
+        ),
         // Google's OpenAI compatibility endpoint (beta), as in the app's provider catalogue.
         "gemini" => (
             "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -139,7 +150,7 @@ fn preset(provider: &str) -> Result<(&'static str, &'static str)> {
         ),
         other => bail!(
             "unknown provider {other}: groq, openai, anthropic, cerebras, gemini, \
-openai-responses or anthropic-messages"
+openrouter, openai-responses or anthropic-messages"
         ),
     })
 }
