@@ -2906,7 +2906,7 @@ test('pill-command-not-done', async ({ page }) => {
     .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
   const cards = [
     ['Commands have no key', 'Add one in Settings → AI models → Voice commands', 'pill-command-not-done.png'],
-    ['Commands could not start', 'Check Settings → Advanced', 'pill-command-could-not-start.png'],
+    ['Commands could not start', 'Check Settings → Advanced → Voice commands model', 'pill-command-could-not-start.png'],
     ['Not done', 'Took too long', null],
     // A provider's own words stay in the steps (review B of PR 872); before the providers
     // are built.

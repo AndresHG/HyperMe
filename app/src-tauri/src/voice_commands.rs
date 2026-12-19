@@ -853,7 +853,10 @@ const NO_KEY: (&str, &str) = (
     "Commands have no key",
     "Add one in Settings → AI models → Voice commands",
 );
-const NOT_SET_UP: (&str, &str) = ("Commands could not start", "Check Settings → Advanced");
+const NOT_SET_UP: (&str, &str) = (
+    "Commands could not start",
+    "Check Settings → Advanced → Voice commands model",
+);
 
 /// A reason as one line, for the pill of a dictated command: "Commands have no key: add one in
 /// Settings → AI models → Voice commands", where the key box of the provider in use stays
@@ -2670,7 +2673,7 @@ mod tests {
             card(&no_commands_model(ErrorKind::Other)),
             (
                 "Commands could not start".to_owned(),
-                vec!["Check Settings → Advanced".to_owned()]
+                vec!["Check Settings → Advanced → Voice commands model".to_owned()]
             )
         );
         assert_eq!(
