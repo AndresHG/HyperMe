@@ -74,6 +74,42 @@ pub struct Scenario {
     /// or spoken command reaches its action through the app's own router and provider client.
     #[serde(default)]
     pub commands: Vec<ScriptedCall>,
+    /// Spec 1037 AC-10: what the selection reader reports at key-down instead of asking
+    /// Accessibility, whose answer depends on the runner's screen: these words selected, or
+    /// nothing selected when empty. Unset, the app's own reader.
+    #[serde(default)]
+    pub selection: Option<String>,
+}
+
+/// The selection reader of a scenario that names its selection (spec 1037 AC-10).
+#[derive(Debug)]
+struct ScenarioSelection(String);
+
+impl hyperme_core::traits::Selection for ScenarioSelection {
+    fn probe(&self) -> hyperme_core::traits::Probe {
+        use hyperme_core::traits::{FocusId, Probe};
+        if self.0.is_empty() {
+            return Probe::Empty;
+        }
+        Probe::Text {
+            text: self.0.clone(),
+            focus: FocusId {
+                pid: std::process::id() as i32,
+                element: 0,
+            },
+        }
+    }
+
+    /// Never pasted over: an edit's result is shown with Copy.
+    fn still_focused(&self, _probe: &hyperme_core::traits::Probe) -> hyperme_core::traits::Focus {
+        hyperme_core::traits::Focus::Moved
+    }
+}
+
+/// The scenario's selection reader, when it names one (spec 1037 AC-10).
+pub fn selection() -> Option<std::sync::Arc<dyn hyperme_core::traits::Selection>> {
+    let text = scenario()?.selection.clone()?;
+    Some(std::sync::Arc::new(ScenarioSelection(text)))
 }
 
 /// One tool call the stand-in answers (#1027): to a request that offers `tool` and whose last
@@ -218,6 +254,9 @@ fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
     }))
 }
 
+/// How long `POST /rig/press` holds the key, as the scenarios' timed presses do.
+const PRESS_HOLD: Duration = Duration::from_millis(1600);
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
@@ -232,6 +271,19 @@ fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
+    // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
+    // presses are sent (`runtime::rig_press`): 202 once sent, 503 before the app listens.
+    if line.starts_with("POST /rig/press ") {
+        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, PRESS_HOLD));
+        return Some(if sent {
+            ("202 Accepted", json!({"sent": "press"}).to_string())
+        } else {
+            (
+                "503 Service Unavailable",
+                json!({"why": "no app yet"}).to_string(),
+            )
+        });
+    }
     if line.starts_with("POST /rig/bubble-click ") {
         let Some(app) = app else {
             return Some((
@@ -419,6 +471,16 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     };
     let speech = bind(speech_port)?;
     let cleanup = bind(cleanup_port)?;
+    // Spec 1037 AC-10: a provider a test added on a loopback port of its own (a Commands host
+    // that is not cleanup's) is served by the cleanup stand-in there too.
+    let others = if config.exists() {
+        other_ports(&config, [speech_port, cleanup_port])
+            .into_iter()
+            .map(bind)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
     // Spec 975 (R-11, R-13, R-15): the stand-in Google connector on fresh ports, before the
     // connector layer starts; refused if it cannot start; the keychain filled at each start.
     if let Some(g) = &scenario.google {
@@ -444,8 +506,37 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
         std::fs::write(&config, text)
             .map_err(|e| format!("cannot write {}: {e}", config.display()))?;
     }
-    stand_ins::start(speech, cleanup, scenario.clone());
+    stand_ins::start(speech, cleanup, others, scenario.clone());
     Ok(())
+}
+
+/// The loopback ports a config's rig providers (named `rig-…`, as a test names the ones it adds)
+/// name other than `taken` (the speech and cleanup stand-ins'), each once (spec 1037 AC-10). A
+/// catalogue provider on loopback, such as a local model server, is never bound.
+fn other_ports(config: &Path, taken: [u16; 2]) -> Vec<u16> {
+    let Ok(text) = std::fs::read_to_string(config) else {
+        return Vec::new();
+    };
+    let Ok(config) = hyperme_core::config::Config::parse(&text, config) else {
+        return Vec::new();
+    };
+    let mut ports: Vec<u16> = config
+        .providers
+        .iter()
+        .filter(|(name, _)| name.starts_with("rig-"))
+        .filter_map(|(_, p)| {
+            p.endpoint
+                .strip_prefix("http://127.0.0.1:")?
+                .split('/')
+                .next()?
+                .parse()
+                .ok()
+        })
+        .filter(|port| !taken.contains(port))
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
 }
 
 fn bind(port: u16) -> Result<std::net::TcpListener, String> {
@@ -592,6 +683,7 @@ mod stand_ins {
     pub fn start(
         speech: std::net::TcpListener,
         cleanup: std::net::TcpListener,
+        others: Vec<std::net::TcpListener>,
         scenario: Scenario,
     ) {
         tauri::async_runtime::spawn(async move {
@@ -599,6 +691,13 @@ mod stand_ins {
                 tracing::warn!("rig: the stand-ins could not start");
                 return;
             };
+            for other in others {
+                let Some(other) = listener(other) else {
+                    tracing::warn!("rig: a stand-in port could not start");
+                    continue;
+                };
+                tokio::spawn(serve_cleanup(other, scenario.cleanup.clone()));
+            }
             tokio::join!(
                 serve_speech(speech, scenario.speech.clone()),
                 serve_cleanup(cleanup, scenario.cleanup.clone())
@@ -752,6 +851,10 @@ mod stand_ins {
     static REQUESTS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+    /// The last user message of every request, by the model each named (spec 1037 AC-10).
+    static SAID: std::sync::Mutex<std::collections::BTreeMap<String, Vec<String>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+
     /// The last system message each model was sent (#971).
     static SYSTEMS: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -821,6 +924,9 @@ mod stand_ins {
         } else if request.starts_with("GET /rig/requests ") {
             let counts = REQUESTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(counts).to_string())
+        } else if request.starts_with("GET /rig/said ") {
+            let said = SAID.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            ("application/json", json!(said).to_string())
         } else if request.starts_with("GET /rig/system ") {
             let systems = SYSTEMS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             ("application/json", json!(systems).to_string())
@@ -919,6 +1025,18 @@ mod stand_ins {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(model.clone(), system.clone());
+        let said = body
+            .as_ref()
+            .and_then(|b| b["messages"].as_array())
+            .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        SAID.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(model.clone())
+            .or_default()
+            .push(said);
         (model, system)
     }
 
@@ -1063,6 +1181,7 @@ mod tests {
             }],
             google: None,
             commands: vec![],
+            selection: None,
         }
     }
 
@@ -1494,6 +1613,81 @@ hold_ms = 1600
             assert!(
                 !matches!(&other, Ok(hyperme_core::commands::stages::ModelAnswer::Calls(c)) if !c.is_empty()),
                 "other words get no scripted call: {other:?}"
+            );
+        });
+    }
+
+    /// Spec 1037 AC-10: a provider a test added on a loopback port of its own is served after a
+    /// restart; the stand-ins' own ports and the catalogue's remote hosts are not bound again.
+    #[test]
+    fn a_restart_serves_a_provider_on_a_port_of_its_own() {
+        let home = Home::new("other-ports");
+        let config = home.0.join("config.toml");
+        let added = r#"
+[providers.rig-scored]
+name = "Rig scored commands"
+protocol = "openai-chat"
+endpoint = "http://127.0.0.1:41005/v1"
+roles = ["cleanup", "tasks"]
+
+[[providers.rig-scored.models]]
+id = "rig-scored"
+tools = true
+price_input_per_million_usd = 0
+price_output_per_million_usd = 0
+reasoning = ["off"]
+"#;
+        let text = config_text(41001, 41002).unwrap();
+        std::fs::write(&config, &text).unwrap();
+        // The catalogue's local model server (Ollama, on loopback) is not the rig's.
+        assert_eq!(other_ports(&config, [41001, 41002]), Vec::<u16>::new());
+        std::fs::write(&config, format!("{text}{added}")).unwrap();
+        assert_eq!(other_ports(&config, [41001, 41002]), vec![41005]);
+        assert_eq!(ports_in(&config), Some((41001, 41002)));
+    }
+
+    /// Spec 1037 AC-10: `GET /rig/said` gives the last user message of every request, by the
+    /// model it named, so a test can tell which host received the words.
+    #[test]
+    fn the_cleanup_stand_in_keeps_what_each_model_was_told() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(stand_ins::serve_cleanup(
+                listener,
+                scenario_in("/a".into(), "/b".into()).cleanup,
+            ));
+            let send = |request: String| async move {
+                let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                tcp.write_all(request.as_bytes()).await.unwrap();
+                let mut answer = String::new();
+                tcp.read_to_string(&mut answer).await.unwrap();
+                answer.split_once("\r\n\r\n").unwrap().1.to_owned()
+            };
+            let body = serde_json::json!({"model": "rig-said-test", "messages": [
+                {"role": "system", "content": "rules"},
+                {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "<command>move it</command>"},
+            ]})
+            .to_string();
+            send(format!(
+                "POST /v1/chat/completions HTTP/1.1\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            ))
+            .await;
+            let said: serde_json::Value =
+                serde_json::from_str(&send("GET /rig/said HTTP/1.1\r\n\r\n".into()).await).unwrap();
+            assert_eq!(
+                said["rig-said-test"],
+                serde_json::json!(["<command>move it</command>"])
             );
         });
     }

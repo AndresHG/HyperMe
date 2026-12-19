@@ -78,7 +78,7 @@ fn names(trace: &FinishedTrace) -> Vec<&str> {
     trace
         .spans
         .iter()
-        .map(|s| &*s.name)
+        .map(|s| s.name)
         .skip_while(|name| *name != "command")
         .collect()
 }

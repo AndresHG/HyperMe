@@ -515,10 +515,12 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     };
     let mut engine = Engine::new(parts, settings, status_tx);
     // Spec 151: voice edits.
-    engine.edits(Some(Edits::from_config(
-        &config,
-        Arc::new(hyperme_platform::selection::MacSelection),
-    )));
+    let selection: Arc<dyn hyperme_core::traits::Selection> =
+        Arc::new(hyperme_platform::selection::MacSelection);
+    // Spec 1037 AC-10: a rig scenario may name what is selected.
+    #[cfg(feature = "rig")]
+    let selection = crate::rig::selection().unwrap_or(selection);
+    engine.edits(Some(Edits::from_config(&config, selection)));
     // Spec 27 slice 8, spec 271: questions go to Chat.
     engine.questions(Some(
         hyperme_core::commands::questions::Questions::from_config(
@@ -713,6 +715,17 @@ async fn perf_taps(events: mpsc::Sender<Event>, taps: u32) {
 /// a key-down `at` after the call and its key-up `hold` later, in order. With `mark`, each
 /// key-down is stamped `press` in the `HYPERME_PERF_LOG` file. `perf_taps` and a rig scenario's
 /// keys (spec 671, R-27) both send theirs here.
+/// Spec 1037 AC-10: a press of the dictation key that an end-to-end test asks for
+/// (`POST /rig/press`), sent as a scenario's timed presses are. False before the app listens.
+#[cfg(feature = "rig")]
+pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
+    let Some(events) = lock(app).events.clone() else {
+        return false;
+    };
+    tauri::async_runtime::spawn(press_keys(events, vec![(Duration::ZERO, hold)], false));
+    true
+}
+
 async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duration)>, mark: bool) {
     let started = tokio::time::Instant::now();
     for (at, hold) in presses {

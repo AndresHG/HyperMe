@@ -289,7 +289,9 @@ asked to measure three splits before choosing:
 ### How it fits the code (architect pass, 18 December 2026)
 
 - R-24. `Stages` (`stages.rs`) shall gain `joined: Option<Joined<'a, F>>`, with
-  `Joined { rescue: Option<&'a F> }`.
+  `Joined { rescue: Option<Rescue<'a, F>> }` and `Rescue { model: &'a F, by: ReadBy }`. *As
+  built (slice 3): `by` says which model the rescue is, the fallback or cleanup's, since
+  `Stages` cannot tell them apart.*
   - `Some` means a scored model that is not a stand-in. The app sets it from
     `CommandModels.score.is_some() && !fields_by_fallback`.
   - `rescue` is R-5's stage 3 model: the cleanup fallback if built, else cleanup's model when
@@ -325,13 +327,15 @@ asked to measure three splits before choosing:
 - AC-1. With a scored Commands model, a stage 1 miss sends exactly one request, to the Commands
   host. That request offers every offered row's tools once, and `just_dictation`. The cleanup host
   receives nothing. (R-1, R-3) [check:
-  stages::a_stage_1_miss_on_a_measured_model_asks_it_once_with_every_row]
+  stages::a_stage_1_miss_on_a_measured_model_asks_it_once_with_every_row,
+  commands_golden::a_joined_miss_reaches_only_the_commands_host]
 - AC-2. With an unscored Commands model, a stage 1 miss asks the classifier on cleanup and then
   stage 3, exactly as before this change. (R-1a) [check:
-  stages::an_unmeasured_commands_model_keeps_the_classifier, and with a scored model at a level
+  commands_golden::an_unmeasured_commands_model_keeps_the_classifier, and with a scored model at a level
   it was not measured at, command_scores::a_score_applies_only_at_its_level]
 - AC-3. A stage 1 hit sends the same request as before this change, byte for byte. (R-2) [check:
-  stages::a_stage_1_hit_sends_the_request_it_sent_before]
+  commands_golden::a_stage_1_hit_sends_the_request_it_sent_before, against requests recorded on
+  master before slice 3]
 - AC-4. The joined call never offers a turned-off command. With no tracker ready, it offers
   `create_ticket` only when a ticket word was said. (R-1) [check:
   stages::the_joined_call_offers_only_the_rows_the_classifier_would]
@@ -353,7 +357,8 @@ asked to measure three splits before choosing:
 - AC-6b. A configured, scored Commands model whose provider has no key is replaced by the cleanup
   fallback (issue 868). A stage 1 miss then runs today's split, and no joined request is sent to
   the fallback. (R-1, R-5) [check:
-  stages::a_stand_in_for_an_unbuilt_commands_model_runs_todays_split]
+  commands::a_stand_in_for_an_unbuilt_commands_model_runs_todays_split,
+  commands::the_joined_call_names_its_rescue]
 - AC-6c. With the default Groq setup and an Anthropic key, Automatic picks Haiku, and the
   Privacy section lists Anthropic as the commands destination. Settings' provider for commands
   is Anthropic too. (R-12a, R-20) [check:
@@ -381,12 +386,14 @@ asked to measure three splits before choosing:
   voice_commands::a_miss_without_a_ticket_word_warms_nothing]
 - AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
   On an R-5 path it records the joined `fields` span, a `classifier` span and a second `fields`
-  span. (R-8, R-29) [check: stages::a_joined_call_records_one_fields_span,
-  stages::a_rescued_call_records_three_spans]
+  span. (R-8, R-29) [check: commands_trace::the_stages_are_spans_in_the_trace, one test for
+  both, since spans in other tests of one binary race their callsites' registration]
 - AC-10. A spoken command, on a stand-in Commands host that is not cleanup's, sends its words and
   selection to the Commands host once. No request to the cleanup host carries the words or the
   selection; the key-down warm-up may still reach it. (R-3, R-20) [check:
-  e2e::a_spoken_command_reaches_only_the_commands_host]
+  e2e::a_spoken_command_reaches_only_the_commands_host, said with nothing selected, since a stage
+  1 miss over a selection is a voice edit (spec 27, R-5);
+  commands_golden::a_joined_miss_reaches_only_the_commands_host for the selection]
 - AC-11. Automatic picks by R-12, from catalogue numbers: the most accurate reachable model; on
   a tie, the cheaper one; never one whose p90 plus the speech allowance passes the deadline;
   never one whose provider has no key; and `[models.default]` with today's split when none has

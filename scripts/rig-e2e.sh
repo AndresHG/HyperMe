@@ -94,8 +94,9 @@ finish() {
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
-# tests. Spec 1037's `auto`, no press: its config is made Automatic after its first launch
-# (start_app). Every start scripts the two add_tasks calls of #1027.
+# tests. Spec 1037's `auto`, no timed press: its config is made Automatic after its first launch
+# (start_app), and its command is pressed when its test asks (/rig/press). Every start scripts the
+# two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
   if [ "$1" != main ]; then
@@ -109,6 +110,8 @@ scenario() {
     said="$near_name"
     text="$near_name_cleaned"
   fi
+  # Spec 1037 AC-10: a command stage 1 cannot decide, said with the name.
+  if [ "$1" = auto ]; then said="Hyper, pasa lo del seguro del coche al lunes"; fi
   if [ "$1" = languages ]; then
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
@@ -117,6 +120,8 @@ scenario() {
   {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
+    # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
+    if [ "$1" = auto ]; then echo 'selection = ""'; fi
     echo "[speech]"
     echo "transcript = \"$said\""
     echo "delay_ms = 120"
@@ -148,6 +153,9 @@ scenario() {
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
       printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"
+      # Spec 1037 AC-10: the scored stand-in's answer to the joined call, and nothing selected.
+      printf "[[commands]]\nwhen = \"seguro del coche\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+        '{"tasks":[{"title":"seguro del coche"}]}'
     fi
     echo "[google]"
     echo "seed = \"$root/rig/google/two-threads.toml\""
