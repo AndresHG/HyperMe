@@ -46,7 +46,8 @@
   // window's inset (--space-2) and, above a button, the gap under menus (--space-1). It stays
   // hidden until placed: WebKit can run the page's script before its stylesheet applies, and a
   // menu open from the start then had no tokens and no size yet, and stayed at the window's
-  // corner (#1116). It is placed again on the next frame, once the stylesheet is in.
+  // corner (#1116). It is placed again on the next frame, once the tokens and its own styles are
+  // in. Until then it takes no keys either: Enter must not pick from a menu nobody sees.
   $effect(() => {
     if (!menu) {
       placed = false;
@@ -59,7 +60,7 @@
     const place = () => {
       const space = (name: string) => parseFloat(getComputedStyle(el).getPropertyValue(name));
       const inset = space('--space-2');
-      if (Number.isNaN(inset)) {
+      if (Number.isNaN(inset) || getComputedStyle(el).position !== 'fixed') {
         frame = requestAnimationFrame(place);
         return;
       }
@@ -85,7 +86,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (!open) return;
+    if (!open || !placed) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % Math.max(1, items.length);
     } else if (e.key === 'Enter') {
