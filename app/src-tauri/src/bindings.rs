@@ -99,6 +99,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::settings::key_set,
         crate::settings::key_test,
         crate::settings::provider_choose,
+        crate::settings::commands_model_set,
         crate::settings::fallback_set,
         crate::settings::fallback_clear,
         crate::settings::providers_reset,

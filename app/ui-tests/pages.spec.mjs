@@ -371,6 +371,87 @@ test('settings-no-preview-row', async ({ page }) => {
   await expect(page.locator('#advanced')).not.toContainText(/preview/i);
 });
 
+// Spec 1037 AC-13 (R-10, R-10a, R-11, R-14): Advanced shows "Voice commands model" with the line
+// that says what Automatic chose; its menu has Automatic first, then each provider's models with
+// the level each is picked at; no level control under Automatic. A pick sends its provider, model
+// and level; Automatic sends no provider.
+test('settings-advanced-commands', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await page.locator('#general .row[data-words="advanced"] input').check();
+  await page.evaluate(() => window.openSettings('advanced'));
+  const row = page.locator('#commands-model');
+  await expect(row).toContainText('Voice commands model');
+  await expect(row.locator('#commands-model-line')).toHaveText(
+    "Automatic: Anthropic claude-haiku-5-5, the most accurate of your providers on HyperMe's command test (December 2026)",
+  );
+  const menu = row.getByRole('combobox', { name: 'Voice commands model' });
+  await expect(menu.locator('option')).toHaveText(['Automatic', 'openai/gpt-oss-120b · default', 'claude-haiku-5-5 · low', 'claude-sonnet-5-5 · default']);
+  await expect(menu.locator('optgroup')).toHaveCount(2);
+  await expect(menu).toHaveValue('');
+  await expect(row.getByRole('combobox', { name: 'Voice commands reasoning' })).toHaveCount(0);
+  await expect(page).toHaveScreenshot('settings-advanced-commands.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await menu.selectOption({ label: 'claude-haiku-5-5 · low' });
+  await menu.selectOption({ label: 'Automatic' });
+  const set = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'commands_model_set').map((c) => c.args));
+  expect(set).toEqual([
+    { provider: 'anthropic', model: 'claude-haiku-5-5', level: 'low' },
+    { provider: null, model: '', level: null },
+  ]);
+});
+
+// Spec 1037 R-10, R-10a (#1086's default): a pick shows its model and its level control.
+test('settings-advanced-commands-picked', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Read when Settings asks, after the fixture is set.
+    Object.defineProperty(window, '__mockSettingsPatch', {
+      get: () => ({ commands: { ...window.__fixtureSettings.commands, automatic: false, line: '', provider: 'groq', provider_name: 'Groq', model: 'openai/gpt-oss-120b', reasoning: null, levels: ['low', 'high'] } }),
+    });
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('advanced'));
+  const row = page.locator('#commands-model');
+  await expect(row.locator('#commands-model-line')).toHaveText('Groq openai/gpt-oss-120b');
+  await expect(row.getByRole('combobox', { name: 'Voice commands model' })).toHaveValue('groq\topenai/gpt-oss-120b');
+  await expect(row.getByRole('combobox', { name: 'Voice commands reasoning' }).locator('option')).toHaveText(['Provider default', 'low', 'high']);
+});
+
+// Spec 1037 R-10 (review of PR 1105): a pick the menu does not offer still shows in it.
+test('settings-advanced-commands-unlisted', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__mockSettingsPatch', {
+      get: () => ({ commands: { ...window.__fixtureSettings.commands, automatic: false, line: '', provider: 'openai', provider_name: 'OpenAI', model: 'gpt-5-mini', reasoning: null, levels: [] } }),
+    });
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('advanced'));
+  const menu = page.getByRole('combobox', { name: 'Voice commands model' });
+  await expect(menu).toHaveValue('openai\tgpt-5-mini');
+  await expect(menu.locator('option:checked')).toHaveText('OpenAI gpt-5-mini (not in the list)');
+});
+
+// Spec 1037 R-10 (#1086's default): the Voice commands page keeps the key and the tools; its model
+// menu is one line that opens Advanced.
+test('settings-commands-points-to-advanced', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__mockSettingsPatch', {
+      get: () => {
+        const roles = window.__fixtureSettings.roles;
+        return { roles: [...roles, { ...roles[1], role: 'commands', label: 'Voice commands', fallback: null }] };
+      },
+    });
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('commands'));
+  const here = page.locator('#commands-model-here');
+  await expect(here).toHaveText('Model: Automatic (Anthropic claude-haiku-5-5) · Change in Advanced');
+  await expect(page.locator('#commands [role="radiogroup"]')).toHaveCount(0);
+  await here.getByRole('link', { name: 'Change in Advanced' }).click();
+  await expect(page.locator('#commands-model')).toBeVisible();
+  await expect(page.locator('.settings nav a[href="#advanced"]')).toBeVisible();
+});
+
 // Spec 391, R-6, AC-1, AC-17 (QS-4, owner, 4 December 2026): Settings → Shortcuts has the
 // quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check refuses (it
 // clashes with the dictation key) says why; a default that clashes says so on the row.
@@ -2867,8 +2948,9 @@ test('pill-ticket-not-connected', async ({ page }) => {
 
 // Issue 868 AC-2: a typed "Hyper, …" whose router could not run on words that name an action
 // says why on a notice card, the problem as the title and where to fix it as the line (as the
-// ticket refusals, #748), each whole (a card's lines are never wrapped), with Paste as text
-// and no button that does anything else.
+// ticket refusals, #748), each whole (a card's lines are never wrapped), with Paste as text.
+// Only "Commands have no key" and "Commands could not start" have a main button, Open Settings
+// (#1086, the owner: "Sí, con botón", twice), which sends the card's serial.
 test('pill-command-not-done', async ({ page }) => {
   // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
   await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
@@ -2876,24 +2958,33 @@ test('pill-command-not-done', async ({ page }) => {
     .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
   const cards = [
     ['Commands have no key', 'Add one in Settings → AI models → Voice commands', 'pill-command-not-done.png'],
-    ['Commands could not start', 'Check Settings → AI models → Voice commands', null],
+    ['Commands could not start', 'Check Settings → Advanced → Voice commands model', 'pill-command-could-not-start.png'],
     ['Not done', 'Took too long', null],
     // A provider's own words stay in the steps (review B of PR 872); before the providers
     // are built.
     ['Not done', 'See why on the Commands page in Home', null],
     ['No AI model has a key', 'Add one in Settings → AI models', null],
   ];
+  let clicks = 0;
   for (const [title, line, shot] of cards) {
+    const fix = title === 'Commands have no key' || title === 'Commands could not start';
     await page.evaluate((c) => window.__mockEmit('card', {
-      kind: 'command', serial: 9, step: 'notice', title: c[0], lines: [c[1]], options: [], main: null,
-      second: 'Paste as text', attention: null, similar: [], note: null,
-    }), [title, line]);
+      kind: 'command', serial: 9, step: c[2] ? 'confirm' : 'notice', title: c[0], lines: [c[1]], options: [],
+      main: c[2] ? 'Open Settings' : null, second: 'Paste as text', attention: null, similar: [], note: null,
+    }), [title, line, fix]);
     await expect(page.locator('#card h1')).toHaveText(title);
     await expect(page.locator('#card .line')).toHaveText(line);
-    await expect(page.locator('#card .keys button.main')).toHaveCount(0);
+    await expect(page.locator('#card .keys button.main')).toHaveCount(fix ? 1 : 0);
     expect(await whole()).toEqual([]);
     expect(await layoutProblems(page)).toEqual([]);
     if (shot) await expect(page).toHaveScreenshot(shot);
+    if (fix) {
+      await page.locator('#card .keys button.main').click();
+      const sent = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args));
+      clicks += 1;
+      // Each card's own click is one more call, so a card whose click sends nothing fails.
+      expect(sent).toEqual(Array(clicks).fill({ serial: 9 }));
+    }
   }
 });
 

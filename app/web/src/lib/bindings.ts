@@ -336,6 +336,13 @@ export const commands = {
 	 */
 	providerChoose: (role: string, provider: string, model: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("provider_choose", { role, provider, model }, options),
 	/**
+	 *  Advanced's "Voice commands model" (spec 1037, R-10, R-11): a model of a provider with a key,
+	 *  at `level` (its measured level, or none for the provider's default), writes
+	 *  `[models.commands]`, even when it is the default model; no `provider` is Automatic, which
+	 *  removes it. The command models are built again on it (R-15).
+	 */
+	commandsModelSet: (provider: string | null, model: string, level: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("commands_model_set", { provider, model, level }, options),
+	/**
 	 *  Sets a role's fallback (R-24a): tests the provider and model first, with the key it has,
 	 *  and saves only when Test passes. Returns the time Test took in ms.
 	 */
@@ -1209,6 +1216,79 @@ export type CommandToolView_Serialize = {
 	/**  The connector a tool works through, such as "GitHub" for the ticket tool. */
 	connector: string | null,
 	on: boolean,
+};
+
+/**  One model the "Voice commands model" menu offers (R-10, R-10a). */
+export type CommandsOption = CommandsOption_Serialize | CommandsOption_Deserialize;
+
+/**  One model the "Voice commands model" menu offers (R-10, R-10a). */
+export type CommandsOption_Deserialize = {
+	provider: string,
+	provider_name: string,
+	model: string,
+	/**
+	 *  The level it is picked at: a scored model's measured level, so the pick is scored (R-1);
+	 *  none, the provider's default, for any other.
+	 */
+	level?: string | null,
+};
+
+/**  One model the "Voice commands model" menu offers (R-10, R-10a). */
+export type CommandsOption_Serialize = {
+	provider: string,
+	provider_name: string,
+	model: string,
+	/**
+	 *  The level it is picked at: a scored model's measured level, so the pick is scored (R-1);
+	 *  none, the provider's default, for any other.
+	 */
+	level: string | null,
+};
+
+/**
+ *  Advanced's "Voice commands model" row (spec 1037, R-10, R-10a, R-14): the model that runs
+ *  commands, whether Automatic chose it and why, and the models the person may pick instead.
+ */
+export type CommandsView = CommandsView_Serialize | CommandsView_Deserialize;
+
+/**
+ *  Advanced's "Voice commands model" row (spec 1037, R-10, R-10a, R-14): the model that runs
+ *  commands, whether Automatic chose it and why, and the models the person may pick instead.
+ */
+export type CommandsView_Deserialize = {
+	/**  No `[models.commands]`: Automatic chose (R-11). */
+	automatic: boolean,
+	/**  Under Automatic, which model it chose and why, in one line (R-14); empty for a pick. */
+	line: string,
+	provider: string,
+	provider_name: string,
+	model: string,
+	/**  The level it runs at; none for the provider's default. */
+	reasoning?: string | null,
+	/**  The levels the model takes, for the level control shown for a pick (R-10a). */
+	levels: string[],
+	/**  Every model that calls tools, of each provider with a key (R-10). */
+	options: CommandsOption_Deserialize[],
+};
+
+/**
+ *  Advanced's "Voice commands model" row (spec 1037, R-10, R-10a, R-14): the model that runs
+ *  commands, whether Automatic chose it and why, and the models the person may pick instead.
+ */
+export type CommandsView_Serialize = {
+	/**  No `[models.commands]`: Automatic chose (R-11). */
+	automatic: boolean,
+	/**  Under Automatic, which model it chose and why, in one line (R-14); empty for a pick. */
+	line: string,
+	provider: string,
+	provider_name: string,
+	model: string,
+	/**  The level it runs at; none for the provider's default. */
+	reasoning: string | null,
+	/**  The levels the model takes, for the level control shown for a pick (R-10a). */
+	levels: string[],
+	/**  Every model that calls tools, of each provider with a key (R-10). */
+	options: CommandsOption_Serialize[],
 };
 
 export type ConfigView = ConfigView_Serialize | ConfigView_Deserialize;
@@ -2870,6 +2950,8 @@ export type SettingsView_Deserialize = {
 	roles: RoleView_Deserialize[],
 	/**  Every provider dictation may send to, fallbacks included, for Privacy (R-29). */
 	destinations: Destination_Deserialize[],
+	/**  Advanced's "Voice commands model" row (spec 1037, R-10, R-14), when the config was read. */
+	commands?: CommandsView_Deserialize | null,
 	setup: SetupView_Deserialize,
 	version: string,
 	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
@@ -2892,6 +2974,8 @@ export type SettingsView_Serialize = {
 	roles: RoleView_Serialize[],
 	/**  Every provider dictation may send to, fallbacks included, for Privacy (R-29). */
 	destinations: Destination_Serialize[],
+	/**  Advanced's "Voice commands model" row (spec 1037, R-10, R-14), when the config was read. */
+	commands: CommandsView_Serialize | null,
 	setup: SetupView_Serialize,
 	version: string,
 	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */

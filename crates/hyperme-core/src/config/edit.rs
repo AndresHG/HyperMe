@@ -452,6 +452,12 @@ pub fn set_commands_level(
     }
 }
 
+/// Puts the Commands model back to Automatic, as Advanced's menu does: no `[models.commands]`
+/// (spec 1037, R-11).
+pub fn set_commands_automatic(text: &str) -> Result<String, ConfigError> {
+    remove_task_section(text.to_owned(), Task::Commands)
+}
+
 /// Sets or clears a role's fallback (R-24a: Settings calls this only after the fallback's Test
 /// passed). Keeps every other line; the result is validated, so a provider that cannot fill
 /// the role is refused and nothing changes.

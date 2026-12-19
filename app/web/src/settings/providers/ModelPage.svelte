@@ -90,13 +90,9 @@
 
   // A catalogue model's menu comes whole from the app, with "off" only where its protocol takes
   // it (#547: Claude Sonnet 5.5 refuses "off"); a model typed by hand gets "off" and its own.
-  // Voice commands (spec 560): a model with no levels shows no menu; otherwise the first choice
-  // is "Provider default", which is no level at all (''), so a saved level can be cleared.
+  // Voice commands set their level in Advanced (spec 1037, R-10a).
   const efforts = $derived.by(() => {
     const info = shown?.models.find((m) => m.id === activeModel);
-    if (info && role === 'commands' && info.reasoning_effort.length > 0) {
-      return ['', ...info.reasoning_effort];
-    }
     if (info) return info.reasoning_effort;
     return r?.reasoning_effort && r.reasoning_effort !== 'off' ? ['off', r.reasoning_effort] : ['off'];
   });
@@ -231,6 +227,7 @@
       {/if}
       <LocalServer oncancel={() => (mode = 'cloud')} />
     {:else}
+      {#if role !== 'commands'}
       <div class="providers" role="tablist" aria-label="{title} provider" data-search data-words="provider {cloud.map((p) => p.name).join(' ')} custom endpoint">
         {#each cloud as p (p.id)}
           <button class="prov" class:on={p.id === shownId} role="tab" aria-selected={p.id === shownId} onclick={() => pickProvider(p)}>
@@ -241,6 +238,15 @@
           <button class="prov" class:on={adding} onclick={() => (adding = !adding)}><span class="mono">+</span>Custom</button>
         {/if}
       </div>
+      {:else if s.view?.commands}
+        <!-- Spec 1037, R-10 (#1086's default): the model is chosen in Advanced; this page keeps
+             the key of the provider in use and the tools. -->
+        {@const c = s.view.commands}
+        <p class="note" id="commands-model-here" data-search data-words="model automatic advanced">
+          Model: {c.automatic ? `Automatic (${c.provider_name} ${c.model})` : `${c.provider_name} ${c.model}`} ·
+          <a class="link" href="#advanced" onclick={(e) => (e.preventDefault(), (s.advanced = true), s.go('advanced'))}>Change in Advanced</a>
+        </p>
+      {/if}
       {#if adding}
         <div class="add" data-search data-words="custom endpoint server openai compatible">
           <input type="text" placeholder="Name, such as My server" aria-label="Server name" bind:value={addName} />
@@ -292,6 +298,7 @@
           {/if}
         </div>
 
+        {#if role !== 'commands'}
         <div class="label">Model</div>
         <div class="models" role="radiogroup" aria-label="{title} model" data-search data-words="model {models.join(' ')}">
           {#each visible as m (m)}
@@ -322,13 +329,14 @@
               >{/if}{hint.mine ? ' · ' + hint.mine : ''}
           </p>
         {/if}
-        {#if (role === 'cleanup' || role === 'commands') && !pending && efforts.length > 0}
+        {#if role === 'cleanup' && !pending && efforts.length > 0}
           <div class="effort" data-search data-words="reasoning effort thinking">
             Reasoning effort
             <select aria-label="Reasoning effort" value={r.reasoning_effort ?? ''} onchange={(e) => s.save(role, 'reasoning_effort', e.currentTarget.value).then(() => s.refresh())}>
               {#each efforts as e (e)}<option value={e}>{e === '' ? 'Provider default' : e}</option>{/each}
             </select>
           </div>
+        {/if}
         {/if}
       {/if}
     {/if}
