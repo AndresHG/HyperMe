@@ -1,0 +1,2 @@
+<!-- Echo: Today's pill with one echo behind it. One-colour template, 16-unit grid. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><defs><mask id="m-c3" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="#fff"/><circle cx="12.2" cy="10" r="1.4" fill="#000"/></mask></defs><g fill="currentColor" mask="url(#m-c3)"><rect x="1" y="2.5" width="11" height="6.5" rx="3.25" fill="none" stroke="currentColor" stroke-width="1"/><rect x="3.75" y="6.75" width="11.75" height="6.5" rx="3.25"/></g></svg>
