@@ -448,9 +448,11 @@ advanced_pick() {
   js home "const s = document.querySelector('#commands-model select'); s.value = $(jq -n --arg v "$1" '$v');
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
 }
-commands_section_in_config() { grep -q '^\[models.commands\]$' "$work/data/config.toml" 2> /dev/null; }
+# The start's own config: `auto` writes to its data folder (data_dir), not main's (review).
+commands_config() { echo "${data_dir:-$work/data}/config.toml"; }
+commands_section_in_config() { grep -q '^\[models.commands\]$' "$(commands_config)" 2> /dev/null; }
 picked_in_config() {
-  sed -n '/^\[models.commands\]$/,/^\[/p' "$work/data/config.toml" 2> /dev/null | grep -q "^model = \"$scored_pick\"$"
+  sed -n '/^\[models.commands\]$/,/^\[/p' "$(commands_config)" 2> /dev/null | grep -q "^model = \"$scored_pick\"$"
 }
 no_commands_section() { ! commands_section_in_config; }
 # Spec 1037 AC-13 (R-10, R-11, R-14, R-16): with the scored stand-in's key saved, Advanced shows
@@ -474,7 +476,7 @@ the_commands_model_is_set_under_advanced() {
     shot home advanced-commands-automatic
     advanced_pick "$scored	$scored_pick"
     if ! until_n 10 picked_in_config; then
-      why="picking $scored_pick left [models.commands] as: $(sed -n '/^\[models.commands\]$/,/^\[/p' "$work/data/config.toml" 2> /dev/null | tr '\n' ' ')"
+      why="picking $scored_pick left [models.commands] as: $(sed -n '/^\[models.commands\]$/,/^\[/p' "$(commands_config)" 2> /dev/null | tr '\n' ' ')"
     elif ! until_n 10 advanced_row_names "$scored_name $scored_pick|$scored	$scored_pick"; then
       why="after the pick the row read '$(advanced_row)'"
     fi

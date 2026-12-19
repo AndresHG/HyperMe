@@ -191,7 +191,17 @@ fn commands_view(
                     level: m
                         .commands
                         .iter()
-                        .find(|s| s.split == config::JOINED)
+                        .filter(|s| s.split == config::JOINED && s.answers > 0)
+                        // Of several joined scores, the most accurate, then the cheapest, as
+                        // Automatic weighs them (review of PR 1105).
+                        .max_by(|a, b| {
+                            let share = |s: &config::CommandScore| {
+                                f64::from(s.right) / f64::from(s.answers)
+                            };
+                            share(a)
+                                .total_cmp(&share(b))
+                                .then(b.usd_per_command.total_cmp(&a.usd_per_command))
+                        })
                         .map(|s| s.reasoning.clone()),
                 })
         })
@@ -805,6 +815,16 @@ pub fn commands_model_set(
             let config = load(&app)?;
             if !any::key_ready(&config, &provider, &provider_keychain()) {
                 return Err(format!("{provider} has no key"));
+            }
+            // Only a level the model takes (the menu sends its measured one).
+            if let Some(level) = &level {
+                let takes = config
+                    .provider(&provider)
+                    .and_then(|p| p.models.iter().find(|m| m.id == model))
+                    .is_some_and(|m| m.reasoning.contains(level));
+                if !takes {
+                    return Err(format!("{model} does not take the level {level}"));
+                }
             }
             rewrite_config(&app, |text| {
                 config::choose_task_model(
@@ -1631,6 +1651,32 @@ mod tests {
             .find(|o| o.model == "claude-sonnet-5-5")
             .expect("Sonnet offered");
         assert_eq!(sonnet.level, None);
+        // A model scored at two levels is offered at its most accurate one (review of PR 1105).
+        // A split other than the joined call's is not read, however well it scored.
+        let score = |level: &str, right: u32, split: &str| {
+            format!(
+                "[[providers.two.models.commands]]\nsplit = \"{split}\"\nreasoning = \"{level}\"\n\
+                 answers = 100\nright = {right}\np50_ms = 300\np90_ms = 500\n\
+                 usd_per_command = 0.0\nmeasured = \"2026-12-18\"\nsource = \"x\"\n"
+            )
+        };
+        let text = format!(
+            "{DEFAULT_CONFIG}\n[providers.two]\nname = \"Two\"\nprotocol = \"openai-chat\"\n\
+             endpoint = \"http://127.0.0.1:1/v1\"\nroles = [\"tasks\"]\n\n\
+             [[providers.two.models]]\nid = \"twice\"\ntools = true\n\
+             reasoning = [\"medium\", \"high\"]\n\n{}\n{}",
+            score("high", 50, "joined"),
+            score("medium", 99, "joined")
+        ) + &score("low", 100, "split");
+        let two = Config::parse(&text, std::path::Path::new("c.toml")).unwrap();
+        keys.set(two.key_account("two"), "test-key").unwrap();
+        let choice = crate::runtime::choose_commands(&two, &keys);
+        let menu_two = super::commands_view(&two, &choice, &keys).options;
+        let twice = menu_two
+            .iter()
+            .find(|o| o.model == "twice")
+            .expect("offered");
+        assert_eq!(twice.level.as_deref(), Some("medium"));
         let anthropic = config.provider("anthropic").unwrap();
         assert!(
             menu.iter()

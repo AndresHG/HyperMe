@@ -369,6 +369,20 @@ test('settings-advanced-commands-picked', async ({ page }) => {
   await expect(row.getByRole('combobox', { name: 'Voice commands reasoning' }).locator('option')).toHaveText(['Provider default', 'low', 'high']);
 });
 
+// Spec 1037 R-10 (review of PR 1105): a pick the menu does not offer still shows in it.
+test('settings-advanced-commands-unlisted', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__mockSettingsPatch', {
+      get: () => ({ commands: { ...window.__fixtureSettings.commands, automatic: false, line: '', provider: 'openai', provider_name: 'OpenAI', model: 'gpt-5-mini', reasoning: null, levels: [] } }),
+    });
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('advanced'));
+  const menu = page.getByRole('combobox', { name: 'Voice commands model' });
+  await expect(menu).toHaveValue('openai\tgpt-5-mini');
+  await expect(menu.locator('option:checked')).toHaveText('OpenAI gpt-5-mini (no key)');
+});
+
 // Spec 1037 R-10 (#1086's default): the Voice commands page keeps the key and the tools; its model
 // menu is one line that opens Advanced.
 test('settings-commands-points-to-advanced', async ({ page }) => {
@@ -2833,7 +2847,7 @@ test('pill-command-not-done', async ({ page }) => {
     .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
   const cards = [
     ['Commands have no key', 'Add one in Settings → AI models → Voice commands', 'pill-command-not-done.png'],
-    ['Commands could not start', 'Check Settings → AI models → Voice commands', null],
+    ['Commands could not start', 'Check Settings → Advanced', null],
     ['Not done', 'Took too long', null],
     // A provider's own words stay in the steps (review B of PR 872); before the providers
     // are built.

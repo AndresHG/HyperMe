@@ -16,11 +16,14 @@
     const providers = options.map((o) => o.provider).filter((p, i, all) => all.indexOf(p) === i);
     return providers.map((p) => {
       const own = options.filter((o) => o.provider === p);
-      return { name: own[0]?.provider_name ?? p, options: own };
+      return { id: p, name: own[0]?.provider_name ?? p, options: own };
     });
   });
   const value = (provider: string, model: string) => provider + '\t' + model;
   const picked = $derived(c && !c.automatic ? value(c.provider, c.model) : '');
+  // A pick the menu does not offer (its provider lost its key, or a model typed by hand) is
+  // still shown, so the menu never reads blank (review of PR 1105).
+  const unlisted = $derived(picked !== '' && !c?.options.some((o) => value(o.provider, o.model) === picked));
   let testMark = $state<Mark | null>(null);
 
   async function pick(v: string) {
@@ -62,7 +65,8 @@
       <div class="controls">
         <select aria-label="Voice commands model" value={picked} onchange={(e) => pick(e.currentTarget.value)}>
           <option value="">Automatic</option>
-          {#each groups as g (g.name)}
+          {#if c && unlisted}<option value={picked}>{c.provider_name} {c.model} (no key)</option>{/if}
+          {#each groups as g (g.id)}
             <optgroup label={g.name}>
               {#each g.options as o (o.model)}
                 <option value={value(o.provider, o.model)}>{o.model} · {o.level ?? 'default'}</option>

@@ -358,7 +358,7 @@ mod tests {
         // Its row: the command ended failed (review J).
         let ended: Vec<_> = host.ended.lock().unwrap().iter().map(|e| e.0).collect();
         assert_eq!(ended, [crate::voice_commands::End::Failed]);
-        assert!(lines.contains(&"Add a key or pick a model in Settings → Advanced".to_owned()));
+        assert!(lines.contains(&"Add one in Settings → AI models → Voice commands".to_owned()));
         assert_eq!(
             ask("Hyper, what is due today?").await,
             Ok(SheetAsked::Thread { thread: 1 })
