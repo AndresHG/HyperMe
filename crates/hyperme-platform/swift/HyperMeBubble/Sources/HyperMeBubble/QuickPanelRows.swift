@@ -63,14 +63,22 @@ func quickPanelIcon(_ name: String) -> NSImage {
         return image
     }
     // GitHub and Linear have no SF Symbol. Their marks are trademarks, so these are plain generic
-    // glyphs drawn here, our own (#1122): a branch for GitHub, a plain rounded square for Linear
-    // (a hatched circle read as "blocked"; design pass, round 3).
+    // glyphs drawn here, our own (#1122): a branch for GitHub; for Linear a semibold "L" on a
+    // circle filled at low opacity. A hatched circle read as "blocked" and a rounded square as a
+    // checkbox; a stroked circle is too close to the done circle beside it (design pass, round 3).
     let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { _ in
         NSColor.black.setStroke()
         let path = NSBezierPath()
         path.lineWidth = 1.3
         if name == "linear" {
-            path.appendRoundedRect(NSRect(x: 2, y: 2, width: 10, height: 10), xRadius: 3, yRadius: 3)
+            NSColor.black.withAlphaComponent(0.3).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 12, height: 12)).fill()
+            let letter = NSAttributedString(string: "L", attributes: [
+                .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.black,
+            ])
+            let size = letter.size()
+            letter.draw(at: NSPoint(x: (14 - size.width) / 2, y: (14 - size.height) / 2))
+            return true
         } else if name == "github" {
             path.move(to: NSPoint(x: 4, y: 4.1))
             path.line(to: NSPoint(x: 4, y: 9.9))
