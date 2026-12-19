@@ -304,12 +304,14 @@ final class QuickPanelView: NSView {
         }
         dateLabel.stringValue = model.date
         emptyLabel.stringValue = model.empty
-        emptyLabel.isHidden = !model.rows.isEmpty
+        // A read that failed says so on the red line, never "nothing to do" (7.6).
+        emptyLabel.isHidden = !model.rows.isEmpty || model.retry
         rowList.isHidden = model.rows.isEmpty && model.more == nil && model.doneLine == nil
         rowList.draw(model)
         noteLabel.stringValue = model.note ?? ""
         noteLine.isHidden = model.note == nil
         noteLabel.isHidden = model.note == nil
+        retryButton.isHidden = !model.retry
         infoLabel.stringValue = model.info ?? ""
         infoLabel.isHidden = model.info == nil
         askField.placeholderAttributedString = NSAttributedString(

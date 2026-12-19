@@ -346,6 +346,16 @@ fn opened() -> serde_json::Value {
 /// How long `POST /rig/press` holds the key, as the scenarios' timed presses do.
 const PRESS_HOLD: Duration = Duration::from_millis(1600);
 
+/// Spec 1049 7.6, AC-7: while on, the quick panel's reads of To do fail as an unreadable task
+/// store would (`POST /rig/todo-read-fault/on`, `/off`), so a test reaches the red line with
+/// Retry and Retry's read after the fault is cleared.
+static TODO_READ_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the quick panel's next read of To do fails ([`TODO_READ_FAULT`]).
+pub fn todo_read_fails() -> bool {
+    TODO_READ_FAULT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
@@ -394,6 +404,19 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         hyperme_platform::keychain::fail_reads_of(account);
         return Some(("202 Accepted", json!({"failing": account}).to_string()));
+    }
+    // Spec 1049 AC-7: To do's reads fail from now on, or read again ([`TODO_READ_FAULT`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/todo-read-fault/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        TODO_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"todo_read_fails": on}).to_string()));
     }
     // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
     // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
@@ -2314,6 +2337,23 @@ reasoning = ["off"]
         assert!(keys.get("rig-unit-faulted").is_err());
         assert_eq!(keys.get("rig-unit-kept").unwrap().as_deref(), Some("b-key"));
         assert!(panel_request(&post("/rig/keychain-fault/"), None).is_none());
+    }
+
+    /// Spec 1049 AC-7: `POST /rig/todo-read-fault/on` makes To do's reads fail and `/off` lets
+    /// them through again; any other state is not the fault's.
+    #[test]
+    fn the_rig_fails_the_todo_read_until_cleared() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/todo-read-fault/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"todo_read_fails":true}"#)
+        );
+        assert!(todo_read_fails());
+        let (_, body) = panel_request(&post("/rig/todo-read-fault/off"), None).unwrap();
+        assert_eq!(body, r#"{"todo_read_fails":false}"#);
+        assert!(!todo_read_fails());
+        assert!(panel_request(&post("/rig/todo-read-fault/maybe"), None).is_none());
     }
 
     /// Spec 1049 AC-2 (slice 1's part, section 9 "Driving the panel"): an end to end test's event

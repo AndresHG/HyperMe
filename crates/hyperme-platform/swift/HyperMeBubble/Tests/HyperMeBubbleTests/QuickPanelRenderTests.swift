@@ -53,9 +53,16 @@ final class QuickPanelRenderTests: XCTestCase {
                 $0["selected"] = NSNull()
                 ($0["offer"] as? NSMutableDictionary)?["keys"] = false
             }),
-            // The red error line with Retry at its end, the keys held (7.6, frame C).
+            // To do could not be read: the red line with Retry at its end, no rows and no empty
+            // line, the keys held (7.6, frame C).
             ("todo-note-retry", try todo {
-                $0["note"] = "Couldn't reach Gmail. Check the connection and try again."
+                $0["rows"] = NSMutableArray()
+                $0["selected"] = NSNull()
+                $0["more"] = NSNull()
+                $0["done_line"] = NSNull()
+                (($0["tabs"] as? NSArray)?[0] as? NSMutableDictionary)?["count"] = NSNull()
+                $0["note"] = "Couldn't read your to-do list."
+                $0["retry"] = true
             }),
             // The panel keys let go ("Click to choose") and the red error line (5.4, 7.6).
             ("todo-released-note", try todo {

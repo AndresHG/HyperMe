@@ -16,6 +16,7 @@
   "held": true,
   "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
   "note": null,
+  "retry": false,
   "info": null,
   "ask": {"placeholder": "Ask Hyper", "text": ""}
 }

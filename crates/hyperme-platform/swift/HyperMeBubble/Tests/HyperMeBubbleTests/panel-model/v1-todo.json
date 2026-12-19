@@ -8,11 +8,11 @@
     {"id": "tab:dictations", "title": "Dictations", "count": null}
   ],
   "rows": [
-    {"id": "event:evt-standup", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "soon": "in 1 h 30 min", "actions": ["join"], "done": false},
-    {"id": "waiting:connector:gmail", "kind": "waiting", "icon": "approval", "title": "Gmail asks to send a message", "sender": null, "note": "Needs your OK", "soon": null, "actions": ["review"], "done": false},
-    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "soon": null, "actions": ["done"], "done": false},
-    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "due today", "soon": null, "actions": ["done"], "done": true},
-    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "soon": null, "actions": ["reply", "draft", "more"], "done": false}
+    {"id": "event:evt-standup", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "soon": "in 1 h 30 min", "warn": false, "actions": ["join"], "done": false},
+    {"id": "waiting:connector:gmail", "kind": "waiting", "icon": "approval", "title": "Gmail asks to send a message", "sender": null, "note": "Needs your OK", "soon": null, "warn": false, "actions": ["review"], "done": false},
+    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "soon": null, "warn": true, "actions": ["done"], "done": false},
+    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "due 16:00", "soon": null, "warn": true, "actions": ["done"], "done": true},
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false}
   ],
   "more": "2 more in HyperMe",
   "done_line": "3 done",
@@ -22,6 +22,7 @@
   "held": true,
   "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
   "note": null,
+  "retry": false,
   "info": null,
   "ask": {"placeholder": "Ask Hyper", "text": ""}
 }

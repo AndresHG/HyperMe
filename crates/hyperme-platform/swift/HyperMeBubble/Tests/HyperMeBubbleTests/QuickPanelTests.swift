@@ -162,6 +162,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.date, raw["date"] as? String)
             XCTAssertEqual(model.empty, raw["empty"] as? String)
             XCTAssertEqual(model.note, raw["note"] as? String)
+            XCTAssertEqual(model.retry, raw["retry"] as? Bool)
             XCTAssertEqual(model.info, raw["info"] as? String)
             let tabs = try XCTUnwrap(raw["tabs"] as? [NSDictionary])
             XCTAssertEqual(model.tabs.map(\.id), tabs.map { $0["id"] as? String })
@@ -178,6 +179,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.rows.map(\.sender), rows.map { $0["sender"] as? String })
             XCTAssertEqual(model.rows.map(\.note), rows.map { $0["note"] as? String })
             XCTAssertEqual(model.rows.map(\.soon), rows.map { $0["soon"] as? String })
+            XCTAssertEqual(model.rows.map(\.warn), rows.map { $0["warn"] as? Bool })
             XCTAssertEqual(model.rows.map(\.actions), rows.map { $0["actions"] as? [String] ?? ["?"] })
             XCTAssertEqual(model.rows.map(\.done), rows.map { $0["done"] as? Bool })
             XCTAssertEqual(model.more, raw["more"] as? String)
@@ -224,6 +226,11 @@ final class QuickPanelTests: XCTestCase {
             ("\"date\": \"Thursday 17 December\"", "\"date\": null"),
             ("\"soon\": \"in 1 h 30 min\", ", ""), ("\"soon\": \"in", "\"starts\": \"in"),
             ("\"soon\": \"in 1 h 30 min\"", "\"soon\": 90"),
+            // The note's warning (a task due today or overdue).
+            ("\"warn\": true, \"actions\": [\"done\"], \"done\": false", "\"actions\": [\"done\"], \"done\": false"),
+            ("\"warn\": true", "\"warn\": \"yes\""), ("\"warn\": false", "\"warning\": false"),
+            // Retry beside the note, only when To do could not be read (7.6).
+            ("\"retry\": false,", ""), ("\"retry\"", "\"can_retry\""), ("\"retry\": false", "\"retry\": null"),
         ] {
             let changed = todoText.replacingOccurrences(of: from, with: to)
             XCTAssertNotEqual(changed, todoText, from)
@@ -515,7 +522,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(list.rows.map { $0.isAccessibilityElement() }, Array(repeating: true, count: 5))
         XCTAssertEqual(list.rows.map(\.titleLabel.stringValue), words)
         XCTAssertEqual(list.rows.map(\.iconName), ["calendar", "approval", "you", "github", "mail"])
-        XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:30", "Needs your OK", "overdue", "due today", ""])
+        XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:30", "Needs your OK", "overdue", "due 16:00", ""])
         // task:13's note gives its place to the offer (5.6); the mail row has none.
         XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, false, false, true, true])
         XCTAssertEqual(list.rows.map { $0.doneCircle?.filled }, [nil, nil, false, true, nil])
@@ -813,16 +820,25 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// R-14a (7.6, frame C): the model's note is the red error line under the rows, wrapping to at
-    /// most two lines, with Retry as the main button at its end sending `note` / `retry`; null
+    /// R-14a (7.6, frame C), AC-7: the model's note is the red error line under the rows,
+    /// wrapping to at most two lines; when To do could not be read (`retry`) Retry, the main
+    /// button, sits at its end sending `note` / `retry`; a failed action's note has no Retry; null
     /// hides it.
     func testTheNoteIsTheRedErrorLine() throws {
         let (c, _) = try todoPanel()
         let view = try XCTUnwrap(c.panel?.panelView)
         XCTAssertTrue(view.noteLabel.isHidden)
-        let error = "Couldn't reach Gmail. Check the connection and try again; the panel keeps "
+        // A failed action: the red line alone.
+        c.apply(.update(todo { $0["note"] = "Couldn't reach Gmail." }))
+        layout(c)
+        XCTAssertFalse(view.noteLabel.isHidden)
+        XCTAssertTrue(view.retryButton.isHidden)
+        let error = "Couldn't read your to-do list. The task store did not answer; the panel keeps "
             + "what it had and will read the list again the next time it opens."
-        c.apply(.update(todo { $0["note"] = error }))
+        c.apply(.update(todo {
+            $0["note"] = error
+            $0["retry"] = true
+        }))
         layout(c)
         XCTAssertFalse(view.noteLabel.isHidden)
         XCTAssertEqual(view.noteLabel.stringValue, error)
@@ -845,6 +861,16 @@ final class QuickPanelTests: XCTestCase {
         let note = view.noteLabel.convert(view.noteLabel.bounds, to: view)
         XCTAssertLessThan(note.maxY, view.rowList.frame.minY + 1)
         XCTAssertGreaterThan(note.minY, view.askField.frame.maxY - 1)
+        // A read that failed with no rows: the red line, never the empty line.
+        c.apply(.update(todo {
+            $0["rows"] = NSMutableArray()
+            $0["selected"] = NSNull()
+            $0["offer"] = NSNull()
+            $0["note"] = "Couldn't read your to-do list."
+            $0["retry"] = true
+        }))
+        XCTAssertTrue(view.emptyLabel.isHidden)
+        XCTAssertFalse(view.retryButton.isHidden)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.noteLabel.isHidden)
         c.apply(.close(cause: 0))
@@ -879,7 +905,7 @@ final class QuickPanelTests: XCTestCase {
         let rows: [[String: Any]] = (1...30).map { n in
             [
                 "id": "task:\(n)", "kind": "task", "icon": "you", "title": "Task \(n)",
-                "sender": NSNull(), "note": NSNull(), "soon": NSNull(), "actions": ["done"], "done": false,
+                "sender": NSNull(), "note": NSNull(), "soon": NSNull(), "warn": false, "actions": ["done"], "done": false,
             ]
         }
         let many = todo {
@@ -1096,9 +1122,9 @@ final class QuickPanelTests: XCTestCase {
     }
 
     /// Frames A and C: the event is a card in the accent tint with its time, its title and when
-    /// it starts in the accent text colour, and Join as the main button; "due today" and
-    /// "overdue" are in the warning colour, other notes grey; Review is a quiet text button; Draft
-    /// and Yes are the main button.
+    /// it starts in the accent text colour, and Join as the main button; a note Rust marks
+    /// `warn` (due today, overdue) is in the warning colour, every other note grey, whatever its
+    /// words; Review is a quiet text button; Draft and Yes are the main button.
     func testTheRowsLook() throws {
         let (c, list) = try todoPanel(todo { $0["selected"] = NSNull() })
         let event = try XCTUnwrap(list.row("event:evt-standup"))
@@ -1111,6 +1137,13 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.orangeText)
         XCTAssertEqual(list.row("task:13")?.noteLabel.textColor, Tokens.Color.orangeText)
         XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        // Swift decides nothing: the colour follows `warn`, not the note's words.
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            (($0["rows"] as? NSArray)?[2] as? NSMutableDictionary)?["warn"] = false
+        }))
+        XCTAssertEqual(list.row("task:12")?.noteLabel.stringValue, "overdue")
+        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
         let review = try XCTUnwrap(list.row("waiting:connector:gmail")?.buttons["review"])
         XCTAssertEqual(review.layer?.backgroundColor, NSColor.clear.cgColor)
         XCTAssertEqual(review.contentTintColor, Tokens.Color.pillLabelSecondary)

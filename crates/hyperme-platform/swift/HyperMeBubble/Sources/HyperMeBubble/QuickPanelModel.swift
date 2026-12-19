@@ -52,13 +52,16 @@ struct PanelModel: Decodable, Equatable {
     var empty: String
     /// The red error line under the rows (up to two lines), or null.
     var note: String?
+    /// The note says To do could not be read: Retry shows beside it (7.6). A failed action's
+    /// note has none.
+    var retry: Bool
     /// The quiet line under the rows, in the secondary label colour ("The GitHub issue is still
     /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed), or null.
     var info: String?
     var ask: PanelAsk
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case v, tab, date, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, info, ask
+        case v, tab, date, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, retry, info, ask
     }
 
     init(from decoder: Decoder) throws {
@@ -79,6 +82,7 @@ struct PanelModel: Decodable, Equatable {
         held = try c.decode(Bool.self, forKey: .held)
         empty = try c.decode(String.self, forKey: .empty)
         note = try c.decode(String?.self, forKey: .note)
+        retry = try c.decode(Bool.self, forKey: .retry)
         info = try c.decode(String?.self, forKey: .info)
         ask = try c.decode(PanelAsk.self, forKey: .ask)
     }
@@ -134,17 +138,19 @@ struct PanelRow: Decodable, Equatable {
     var title: String
     /// A mail row's sender, drawn "Sender · Subject".
     var sender: String?
-    /// The short text on the right ("09:30", "due today"), or null; the event card's time.
+    /// The short text on the right ("09:30", "due 16:00"), or null; the event card's time.
     var note: String?
     /// The event card's line under its title ("in 1 h 30 min"), or null.
     var soon: String?
+    /// The note is a warning (a task due today or overdue): drawn in the warning colour.
+    var warn: Bool
     /// The row's buttons, in order: `join`, `review`, `done` (the circle), `draft`, `reply`, `more`.
     var actions: [String]
     /// The done circle drawn filled.
     var done: Bool
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, kind, icon, title, sender, note, soon, actions, done
+        case id, kind, icon, title, sender, note, soon, warn, actions, done
     }
 
     init(from decoder: Decoder) throws {
@@ -157,6 +163,7 @@ struct PanelRow: Decodable, Equatable {
         sender = try c.decode(String?.self, forKey: .sender)
         note = try c.decode(String?.self, forKey: .note)
         soon = try c.decode(String?.self, forKey: .soon)
+        warn = try c.decode(Bool.self, forKey: .warn)
         actions = try c.decode([String].self, forKey: .actions)
         done = try c.decode(Bool.self, forKey: .done)
     }

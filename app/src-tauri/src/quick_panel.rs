@@ -261,8 +261,11 @@ pub struct Model {
     /// them go, when Swift fades the selection and shows "Click to choose".
     pub held: bool,
     pub empty: String,
-    /// The red line: why an action failed (up to two lines).
+    /// The red line: why an action failed (up to two lines), or that To do could not be read.
     pub note: Option<String>,
+    /// The note says To do could not be read: Swift shows Retry beside it (7.6). False on a
+    /// failed action's note and with no note.
+    pub retry: bool,
     /// The quiet line under the rows, in the secondary label colour: "The GitHub issue is still
     /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed (5.6).
     pub info: Option<String>,
@@ -298,6 +301,9 @@ pub struct Row {
     /// The event card's line under its title: `in 1 h 30 min`, `now · until 10:00`; null on
     /// every other row.
     pub soon: Option<String>,
+    /// The note is a warning: a task due today (`due 16:00`) or overdue. Swift draws it in the
+    /// warning colour; every other note is grey.
+    pub warn: bool,
     /// The row's buttons, in order: `join`, `review`, `done`, or `reply`, `draft`, `more`.
     pub actions: Vec<String>,
     /// The done circle drawn filled.
@@ -367,6 +373,7 @@ pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
         held,
         empty: empty.to_owned(),
         note: todo.note.clone(),
+        retry: todo.retry && todo.note.is_some(),
         info: todo.info.clone(),
         ask: Ask {
             placeholder: "Ask Hyper".to_owned(),
@@ -1623,8 +1630,14 @@ pub mod mac {
     /// To do as the stores have it now (R-9: local only); threads a newer message showed again
     /// are forgotten by the store.
     async fn read(app: &AppHandle) -> Read {
-        let tasks = crate::tasks::sheet_tasks_now(app, usize::MAX)
-            .await
+        let tasks = crate::tasks::sheet_tasks_now(app, usize::MAX).await;
+        // Spec 1049 7.6, AC-7: a rig build can make this read fail (`POST /rig/todo-read-fault`).
+        #[cfg(feature = "rig")]
+        let tasks = tasks.and_then(|t| match crate::rig::todo_read_fails() {
+            true => Err("the rig's To do read fault is on".to_owned()),
+            false => Ok(t),
+        });
+        let tasks = tasks
             .inspect_err(|e| tracing::warn!("quick panel: tasks: {e}"))
             .ok();
         let stale = tasks.as_ref().map(|t| t.stale.clone()).unwrap_or_default();
@@ -1653,6 +1666,7 @@ pub mod mac {
             .as_ref()
             .and_then(|t| panel_todo::long_day(&t.today.page.today))
             .unwrap_or_default();
+        list.unread = tasks.is_none();
         Read {
             list,
             places,
@@ -2445,6 +2459,25 @@ mod tests {
         assert_eq!(model(1, &todo, 0, true).tabs[0].count, Some(2));
     }
 
+    /// Spec 1049 7.6, AC-7: the model asks Swift for Retry only while the note says To do could
+    /// not be read; a failed action's note goes without it.
+    #[test]
+    fn retry_is_sent_only_with_a_failed_read() {
+        let mut todo = Todo::default();
+        let unread = panel_todo::List {
+            unread: true,
+            ..panel_todo::List::default()
+        };
+        todo.read(unread, 0);
+        let m = model(0, &todo, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some(panel_todo::READ_FAILED), true)
+        );
+        todo.failed("Couldn't reach Gmail.".to_owned());
+        assert!(!model(0, &todo, 0, true).retry);
+    }
+
     fn row(id: &str, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row {
         Row {
             id: id.to_owned(),
@@ -2454,6 +2487,7 @@ mod tests {
             sender: None,
             note: None,
             soon: None,
+            warn: false,
             actions: actions.iter().map(|a| (*a).to_owned()).collect(),
             done: false,
         }
@@ -2510,10 +2544,12 @@ mod tests {
                 },
                 Row {
                     note: some("overdue"),
+                    warn: true,
                     ..row("task:12", "task", "you", "Call the bank", &["done"])
                 },
                 Row {
-                    note: some("due today"),
+                    note: some("due 16:00"),
+                    warn: true,
                     done: true,
                     ..row("task:13", "task", "github", "Fix the login page", &["done"])
                 },
@@ -2540,6 +2576,7 @@ mod tests {
             held: true,
             empty: panel_todo::EMPTY.to_owned(),
             note: None,
+            retry: false,
             info: None,
             ask: Ask {
                 placeholder: "Ask Hyper".into(),

@@ -104,6 +104,8 @@ pub struct List {
     /// Today, as the header says it: `Thursday 17 December` (frames A and C); empty when the
     /// read had no day.
     pub date: String,
+    /// The task store could not be read: To do says so on its red line, with Retry (7.6).
+    pub unread: bool,
 }
 
 /// `YYYY-MM-DD` as the panel's header says it: `Thursday 17 December`; `None` for anything else.
@@ -152,6 +154,7 @@ fn row(id: String, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row
         sender: None,
         note: None,
         soon: None,
+        warn: false,
         actions: actions.iter().map(|a| (*a).to_owned()).collect(),
         done: false,
     }
@@ -211,6 +214,8 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
             &["done"],
         );
         r.note = task_note(&l.marks);
+        // Due today or overdue: Swift draws the note in the warning colour (frames A and C).
+        r.warn = pressing(l);
         (r, Target::Task(l.id))
     };
     let tasks = src.lines.iter().filter(|l| !l.reply);
@@ -259,6 +264,7 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
         done_line: (src.done_today > 0).then(|| format!("{} done", src.done_today)),
         count: u32::try_from(total).unwrap_or(u32::MAX),
         date: String::new(),
+        unread: false,
     }
 }
 
@@ -310,6 +316,10 @@ pub enum Undo {
 /// The line under the rows after ⌘Z took back a tick whose GitHub issue the offer's Yes closed:
 /// the task is open again here, and nothing is written outside (owner, 19 December 2026).
 pub const STILL_CLOSED: &str = "The GitHub issue is still closed.";
+
+/// The red line when To do could not be read; only this note has Retry (7.6,
+/// `QuickSheet.svelte:504`).
+pub const READ_FAILED: &str = "Couldn't read your to-do list.";
 
 /// A row ticked done that stays on screen for [`TICK_STAYS_MS`], or while its offer shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -413,8 +423,11 @@ pub struct Todo {
     serial: u64,
     /// The number of the newest read taken in.
     read_n: u64,
-    /// The red line under the rows: why an action failed.
+    /// The red line under the rows: why an action failed, or [`READ_FAILED`].
     pub note: Option<String>,
+    /// The note is [`READ_FAILED`]: Retry shows beside it, and reads To do again. A failed
+    /// action's note has no Retry.
+    pub retry: bool,
     /// The quiet line under the rows: [`STILL_CLOSED`].
     pub info: Option<String>,
 }
@@ -470,6 +483,13 @@ impl Todo {
     /// (5.4, `QuickSheet.svelte:184`); a ⋯ menu whose row left closes; ticked rows that folded
     /// are forgotten.
     pub fn read(&mut self, list: List, now_ms: u64) {
+        if list.unread {
+            self.note = Some(READ_FAILED.to_owned());
+            self.retry = true;
+        } else if self.retry {
+            self.note = None;
+            self.retry = false;
+        }
         self.list = list;
         let ticked = std::mem::take(&mut self.ticked);
         self.ticked = ticked
@@ -695,8 +715,9 @@ impl Todo {
             _ => {}
         }
         if row_id == "note" {
-            return if action == "retry" {
+            return if action == "retry" && self.retry {
                 self.note = None;
+                self.retry = false;
                 Do::Retry
             } else {
                 Do::Nothing
@@ -779,6 +800,7 @@ impl Todo {
         if self.acting.take_if(|a| a.n == n).is_some() {
             self.keyed_while_acting = false;
             self.note = Some(why);
+            self.retry = false;
         }
     }
 
@@ -790,6 +812,7 @@ impl Todo {
     /// An action failed: its reason is the red line.
     pub fn failed(&mut self, why: String) {
         self.note = Some(why);
+        self.retry = false;
     }
 
     /// The offer's Yes on `task` went through: its issue is closed at its source, which ⌘Z on
@@ -832,6 +855,7 @@ impl Todo {
             self.undo.remove(i);
         }
         self.note = Some(why);
+        self.retry = false;
     }
 
     /// Not now on `task` went through: ⌘Z can bring the row back.
@@ -939,6 +963,10 @@ mod tests {
         assert_eq!(list.count, 5);
         assert_eq!(list.done_line.as_deref(), Some("3 done"));
         assert_eq!(list.more, None);
+        // Frames A and C: an overdue task and one due today (`due 16:00`) are warnings; a new
+        // task, a mail thread, the event and a waiting item are not.
+        let warn: Vec<_> = list.rows.iter().map(|(r, _)| r.warn).collect();
+        assert_eq!(warn, [false, false, true, true, false, false]);
     }
 
     /// Spec 1049 5.6, 5.7: each kind of row carries its icon, note and buttons: Join only with a
@@ -1514,16 +1542,52 @@ mod tests {
         assert_eq!(todo.selected_id(5).as_deref(), Some("mail:14"));
     }
 
-    /// Spec 1049 7.6, frame C ("Retry"): Retry on the red line clears the note and reads To do
-    /// again; any other action on the note does nothing.
+    /// Spec 1049 7.6, frame C ("Retry"), AC-7: a read that could not reach the task store puts
+    /// [`READ_FAILED`] on the red line with Retry; Retry clears it and reads To do again; the
+    /// next good read takes the line away.
     #[test]
-    fn retry_clears_the_note_and_reads_again() {
+    fn a_failed_read_says_so_with_retry() {
         let mut todo = todo_with(vec![mail(14)]);
-        todo.note = Some("Couldn't reach Gmail.".to_owned());
-        assert_eq!(todo.intent("note", "open", 0), Do::Nothing);
+        let unread = List {
+            unread: true,
+            ..List::default()
+        };
+        todo.read(unread.clone(), 1);
+        assert_eq!(todo.note.as_deref(), Some(READ_FAILED));
+        assert!(todo.retry);
+        assert_eq!(todo.intent("note", "open", 2), Do::Nothing);
         assert!(todo.note.is_some());
-        assert_eq!(todo.intent("note", "retry", 0), Do::Retry);
-        assert_eq!(todo.note, None);
+        assert_eq!(todo.intent("note", "retry", 2), Do::Retry);
+        assert_eq!((todo.note.as_deref(), todo.retry), (None, false));
+        // Retry's read failed again, then a later one went through.
+        todo.read(unread, 3);
+        assert!(todo.retry);
+        todo.read(build(&lines(vec![mail(14)]), &HashSet::new()), 4);
+        assert_eq!((todo.note.as_deref(), todo.retry), (None, false));
+        assert_eq!(todo.rows(4).len(), 1);
+    }
+
+    /// Spec 1049 7.6, AC-7: a failed action (a tick, Not now, an undo, the offer's close, Join,
+    /// Draft) keeps its red line without Retry, and Retry on it does nothing; a good read does not
+    /// take an action's line away.
+    #[test]
+    fn a_failed_action_has_no_retry() {
+        let mut todo = todo_with(vec![mail(14)]);
+        todo.read(
+            List {
+                unread: true,
+                ..List::default()
+            },
+            1,
+        );
+        todo.failed("Couldn't reach Gmail.".to_owned());
+        assert!(!todo.retry);
+        assert_eq!(todo.intent("note", "retry", 2), Do::Nothing);
+        assert_eq!(todo.note.as_deref(), Some("Couldn't reach Gmail."));
+        todo.read(build(&lines(vec![mail(14)]), &HashSet::new()), 3);
+        assert_eq!(todo.note.as_deref(), Some("Couldn't reach Gmail."));
+        todo.undo_failed(Undo::NotNow(14), "Couldn't undo that.".to_owned(), false);
+        assert!(!todo.retry);
     }
 
     /// Spec 1049 frames A and C: the header says today's date in full, and the event card says

@@ -196,8 +196,6 @@ final class QuickPanelRowView: NSView {
     /// (empty on rows with no circle) and the icon, each followed by the spacing. Every title, the
     /// mail row's buttons and the offer start here (design gate, slice 3).
     static let textEdge = 3 * Tokens.Space.n2 + QuickPanelDoneCircle.size + iconSize
-    /// Notes drawn in the warning colour (frames A and C); the rest are secondary grey.
-    static let warningNotes: Set<String> = ["due today", "overdue"]
 
     init(_ row: PanelRow) {
         self.row = row
@@ -280,7 +278,7 @@ final class QuickPanelRowView: NSView {
         noteLabel.isHidden = row.note == nil || offer != nil
         noteLabel.textColor =
             isEvent ? Tokens.Color.pillLabel
-            : Self.warningNotes.contains(row.note ?? "") ? Tokens.Color.orangeText
+            : row.warn ? Tokens.Color.orangeText
             : Tokens.Color.pillLabelSecondary
     }
 
