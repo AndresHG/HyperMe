@@ -316,15 +316,18 @@ verdict_is 1 "#1107: a row of that id with other words is red" on_tree '{"id":"r
 
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
-verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}'
-verdict_is 0 "#1107: pill_view's other view is not a sheet" no_sheet "$views" false false '{"ok":{"kind":"bead"}}'
-verdict_is 1 "#1107: a sheet view reaching the page is red" no_sheet '[{"kind":"sheet","label":null}]' false false '{"ok":null}'
-verdict_is 1 "#1107: the ask label reaching the page is red (⌥Space)" no_sheet '[{"kind":"other","label":"ask"}]' false false '{"ok":null}'
-verdict_is 1 "#1107: a sheet drawn after the click is red" no_sheet "$views" true false '{"ok":null}'
-verdict_is 1 "#1107: a sheet drawn after the shortcut is red" no_sheet "$views" false true '{"ok":null}'
-verdict_is 1 "#1107: pill_view giving a sheet is red" no_sheet "$views" false false '{"ok":{"kind":"sheet"}}'
-verdict_is 1 "#1107: pill_view unanswered is red" no_sheet "$views" false false '{"pending":true}'
-verdict_is 1 "#1107: no views recorded is red" no_sheet null false false '{"ok":null}'
+verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 0 "#1107: pill_view's other view is not a sheet" no_sheet "$views" false false '{"ok":{"kind":"bead"}}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: a sheet view reaching the page is red" no_sheet '[{"kind":"sheet","label":null}]' false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: the ask label reaching the page is red (⌥Space)" no_sheet '[{"kind":"other","label":"ask"}]' false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: a sheet drawn after the click is red" no_sheet "$views" true false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: a sheet drawn after the shortcut is red" no_sheet "$views" false true '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: pill_view giving a sheet is red" no_sheet "$views" false false '{"ok":{"kind":"sheet"}}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: pill_view unanswered is red" no_sheet "$views" false false '{"pending":true}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: no views recorded is red" no_sheet null false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "R-14b, #1107: pill_view giving nothing while the day card shows is red" no_sheet "$views" false false '{"ok":null}' '{"ok":null}'
+verdict_is 1 "R-14b, #1107: pill_view giving a sheet while the day card shows is red" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"sheet"}}'
+verdict_is 1 "R-14b, #1107: pill_view unanswered while the day card shows is red" no_sheet "$views" false false '{"ok":null}' '{"pending":true}'
 
 verdict_is 0 "AC-8: the ticked row gone and 1 done" on_tree '{"id":"row:task:1"}\n{"id":"done-line","value":"1 done"}\n' panel_folded_verdict task:2
 verdict_is 1 "AC-8: the ticked row still there is red" on_tree '{"id":"row:task:2"}\n{"id":"done-line","value":"1 done"}\n' panel_folded_verdict task:2
@@ -399,6 +402,17 @@ frame_case 1 "AC-8: the panel's own window does not stand for the Draft panel" '
 frame_case 1 "AC-8: another app's window at the frame is red" '9\t999\tother\t0\t1\t500\t300\t420\t520\tHyperMe\n'
 frame_case 1 "AC-8: a window off screen at the frame is red" '9\t4242\thyperme\t25\t0\t500\t300\t420\t520\tHyperMe\n'
 frame_case 1 "AC-8: no window list is red" ''
+
+# AC-8 (R-11): the panel a Draft replaced left because the page drew the Draft, from the perf marks
+# written since Draft (`<mark>\t<ns>`).
+left() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && panel_left_verdict "$work/marks.tsv"; }
+verdict_is 0 "R-11: the panel leaves on the Draft's first frame, within 100 ms" left 'press\t1\ndrawn draft\t5000000000\npanel left drawn\t5000200000\n'
+verdict_is 1 "R-11: the panel left by the 250 ms fallback is red" left 'panel left timeout\t5250000000\ndrawn draft\t5300000000\n'
+verdict_is 1 "R-11: no drawn draft mark is red (pill_drawn did nothing)" left 'panel left timeout\t5250000000\n'
+verdict_is 1 "R-11: a drawn mark with no leaving mark is red" left 'drawn draft\t5000000000\n'
+verdict_is 1 "R-11: leaving 100 ms or more after the Draft drew is red" left 'drawn draft\t5000000000\npanel left drawn\t5100000000\n'
+verdict_is 1 "R-11: leaving before the Draft drew is red" left 'panel left drawn\t4000000000\ndrawn draft\t5000000000\n'
+verdict_is 1 "R-11: no marks file is red" bash -c ". '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_left_verdict '$scratch/none.tsv'"
 
 ten() { # <n tasks> <first kind> <more line>
   local i lines="{\"id\":\"row:$2:x\"}\n"

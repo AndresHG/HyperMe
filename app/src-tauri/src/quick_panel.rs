@@ -1001,6 +1001,16 @@ pub fn orders_out(leaving: Option<u64>, now: Option<(u64, bool)>, why: Leave) ->
     }
 }
 
+/// R-11: the perf mark written when the panel a Draft replaced is ordered out, naming why: the
+/// Draft's first frame or the [`DRAFT_DRAWN_WAIT`] fallback (`e2e::panel_draft_takes_the_frame`
+/// reads it).
+pub fn left_mark(why: Leave) -> &'static str {
+    match why {
+        Leave::Drawn(_) => "panel left drawn",
+        Leave::Timeout(_) => "panel left timeout",
+    }
+}
+
 /// What the sheet's key holder does about the ⋯ menu (5.4, 5.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuKeys {
@@ -1324,6 +1334,7 @@ pub mod mac {
             super::orders_out(*leaving, now, why) && leaving.take().is_some()
         };
         if out {
+            hyperme_platform::perf_marks::mark(super::left_mark(why));
             Main(app.clone()).close(0);
         }
     }
@@ -2090,6 +2101,15 @@ pub mod mac {
             assert_eq!(rx.try_recv().unwrap(), (2, br#"{"n":1}"#.to_vec()));
         }
 
+        /// Spec 1049 interface.md, `hm_panel_open`, R-9: a read that ends on its first poll is
+        /// drawn in the opening's first frame; one that would wait is left for the read after
+        /// the open.
+        #[test]
+        fn a_read_that_would_wait_is_left_for_after_the_open() {
+            assert_eq!(now_or_never(async { 4 }), Some(4));
+            assert_eq!(now_or_never(std::future::pending::<u8>()), None);
+        }
+
         /// Spec 1049 interface.md: a frame goes to `hm_panel_open` and `hm_panel_place` as x, y,
         /// width and height, in that order.
         #[test]
@@ -2772,6 +2792,14 @@ mod tests {
         for (card, want) in cases {
             assert_eq!(panel_key(card), want, "{card:?}");
         }
+    }
+
+    /// Spec 1049 R-11, AC-8: the perf mark of the panel's leaving says why it left, so the end to
+    /// end check tells the Draft's first frame from the 250 ms fallback.
+    #[test]
+    fn the_leaving_mark_says_why() {
+        assert_eq!(left_mark(Leave::Drawn(DRAFT_DRAWN)), "panel left drawn");
+        assert_eq!(left_mark(Leave::Timeout(7)), "panel left timeout");
     }
 
     /// Spec 1049 R-11, AC-8: the native panel a Draft took the place of is ordered out only once

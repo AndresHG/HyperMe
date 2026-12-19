@@ -1493,9 +1493,11 @@ panel_todo_follows_a_change() {
 panel_follows() { panel_read && panel_follows_verdict "$work/panel/tree.jsonl" "$1" > /dev/null; }
 
 # no_web_sheet_verdict <views JSON> <sheet drawn, opened by a click> <sheet drawn, opened by the
-# shortcut> <pill_view's answer>: #1107 (R-14b, `pill_view`, `sheet_shortcut`): while the native
-# panel shows, no `sheet` view and no `ask` label reached the pill's page, the page drew no sheet
-# either way, and `pill_view` answered no sheet. Says each fault.
+# shortcut> <pill_view's answer> <pill_view's answer with the day card shown>: #1107 (R-14b,
+# `pill_view`, `sheet_shortcut`): while the native panel shows, no `sheet` view and no `ask` label
+# reached the pill's page, the page drew no sheet either way, and `pill_view` answered no sheet;
+# with the panel closed and the day card up (the typed day question), `pill_view` answers that card (not
+# nothing, not the sheet), so it filters only the sheet. Says each fault.
 no_web_sheet_verdict() {
   local bad=0 sheets asks
   sheets=$(echo "$1" | jq '[.[]? | select(.kind == "sheet")] | length' 2> /dev/null)
@@ -1508,15 +1510,23 @@ no_web_sheet_verdict() {
   if ! echo "$4" | jq -e 'has("ok") and ((.ok // {}) | .kind? // "") != "sheet"' > /dev/null 2>&1; then
     echo "pill_view answered a sheet, or nothing: ${4}"; bad=1
   fi
+  if ! echo "$5" | jq -e '.ok.kind? == "card"' > /dev/null 2>&1; then
+    echo "with the day card shown and the panel closed, pill_view answered ${5:-nothing}, not the card"; bad=1
+  fi
   return "$bad"
 }
+# pill_view_now: pill_view's answer now, as JSON ({"ok": <view or null>}).
+pill_view_now() { invoke view_now pill_view '{}'; answer view_now; }
+# card_view: pill_view answers the answer card now.
+card_view() { pill_view_now | jq -e '.ok.kind? == "card"' > /dev/null 2>&1; }
 sheet_drawn() { js pill "return !!document.querySelector('#sheet')"; }
 
 # #1107 (R-14b): the pill's page hears every `pill` view from before the panel opens; with the
 # panel opened by a click on Hyper, then by ⌥Space (`/rig/shortcut`), no sheet view and no `ask`
-# label reach it, it draws no sheet, and `pill_view` gives none.
+# label reach it, it draws no sheet, and `pill_view` gives none. Then, the panel closed, the day
+# card (the typed day question): `pill_view` gives that card (R-14b filters the sheet alone).
 no_web_sheet_with_the_native_panel() {
-  local t=no_web_sheet_with_the_native_panel why by_click=none by_key=none view=none views
+  local t=no_web_sheet_with_the_native_panel why by_click=none by_key=none view=none views card=none
   if [ -z "${RIG_READER:-}" ]; then
     not_ok "$t" "no accessibility reader (RIG_READER is not set)"
     return
@@ -1542,7 +1552,12 @@ no_web_sheet_with_the_native_panel() {
   until_n 5 panel_gone
   views=$(js pill "return window.__rigViews || null")
   echo "$views" > "$work/panel/$t-views.json"
-  why=$(no_web_sheet_verdict "$views" "$by_click" "$by_key" "$view")
+  invoke card sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
+  answer card > /dev/null
+  until_n 15 card_view
+  card=$(pill_view_now)
+  clear_pill
+  why=$(no_web_sheet_verdict "$views" "$by_click" "$by_key" "$view" "$card")
   report "$t" "$why"
 }
 
@@ -2027,11 +2042,12 @@ panel_frame_verdict() {
 # model's draft, at the frame the reader read for the panel; the model got the thread's words only
 # after Draft; the stand-in Google connector got nothing but reads (Draft saves nothing).
 panel_draft_takes_the_frame() {
-  local t=panel_draft_takes_the_frame why mail before after writes
+  local t=panel_draft_takes_the_frame why mail before after writes from left
   if why=$(panel_open); then
     panel_keep "$t-panel"
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
     before=$(thread_said)
+    from=$(perf_lines)
     if [ -z "$mail" ]; then
       why="no mail row (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
     elif [ "$before" != 0 ]; then
@@ -2053,11 +2069,38 @@ panel_draft_takes_the_frame() {
       if [ "$writes" != 0 ]; then
         why="${why:+$why; }the stand-in Google connector got ${writes:-an unread count of} calls that are not reads"
       fi
+      # Past DRAFT_DRAWN_WAIT (250 ms) since the close, so a fallback that fired as well has its mark.
+      sleep 0.5
+      tail -n +$((from + 1)) "$work/perf.log" > "$work/panel/$t-marks.tsv" 2> /dev/null
+      if ! left=$(panel_left_verdict "$work/panel/$t-marks.tsv"); then
+        why="${why:+$why; }$left"
+      fi
     fi
   fi
   clear_pill
   panel_close
   report "$t" "$why"
+}
+
+# The app's perf marks, `<mark>\t<ns>` in $work/perf.log (HYPERME_PERF_LOG, scripts/rig-e2e.sh's
+# launch).
+# perf_lines: how many marks the app wrote so far (0 with none).
+perf_lines() { if [ -r "$work/perf.log" ]; then grep -c . "$work/perf.log"; else echo 0; fi; }
+# panel_left_verdict <marks>: R-11 with the perf marks written since Draft: the panel left
+# because the page drew the Draft ("drawn draft", then "panel left drawn" within 100 ms, well under
+# DRAFT_DRAWN_WAIT's 250 ms), never by the fallback ("panel left timeout"). Says the fault.
+panel_left_verdict() {
+  awk -F'\t' '
+    $1 == "drawn draft" && drawn == "" { drawn = $2 }
+    $1 == "panel left drawn" && left == "" { left = $2 }
+    $1 == "panel left timeout" { timeout = 1 }
+    END {
+      if (timeout) { print "the panel left by the 250 ms fallback, not the Draft'"'"'s first frame"; exit 1 }
+      if (drawn == "") { print "no \"drawn draft\" mark after Draft"; exit 1 }
+      if (left == "") { print "no \"panel left drawn\" mark after Draft"; exit 1 }
+      if (left + 0 < drawn + 0) { print "the panel left before the Draft was drawn"; exit 1 }
+      if (left - drawn >= 100000000) { printf "the panel left %.0f ms after the Draft was drawn, not within 100\n", (left - drawn) / 1e6; exit 1 }
+    }' "$1" 2> /dev/null || { [ -r "$1" ] || echo "no perf marks at '$1'"; return 1; }
 }
 
 # panel_ten_rows_verdict <tree>: AC-7 with twelve rows that need doing: ten of them and the event
