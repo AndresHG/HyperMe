@@ -28,6 +28,9 @@ live::native_look
 live::dock_click_keeps_home
 # #1061: Home saved at a place mostly off the runner's display opens wholly on it.
 live::home_on_screen
+# Spec 1037 R-9 (the owner's Q-8): a real press of the command key opens the Commands host, on
+# a host of its own, before its command is sent; a real press of the dictation key does not.
+live::command_key_warms_the_commands_host
 # AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
 # any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
 live::soak

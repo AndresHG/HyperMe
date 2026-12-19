@@ -1965,3 +1965,40 @@ async fn the_joined_call_notes_what_was_offered_and_said() {
     assert_eq!(seen[0].2, 0, "noted before the joined call was sent");
     assert!(seen[1].0 && seen[1].1.is_empty(), "{seen:?}");
 }
+
+/// Spec 1037, R-28: on the rescue path (R-5) `noted` hears the joined call's offer once; the
+/// rescue's classifier does not call it again.
+#[tokio::test]
+async fn the_rescues_classifier_does_not_note_again() {
+    let world = world();
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![failed(ErrorKind::Limited, "anthropic: HTTP 429")]);
+    let fallback = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let seen: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let noted = |noted: Noted<'_>| {
+        seen.lock().unwrap().push(match noted {
+            Noted::Offered { .. } => "offered".to_owned(),
+            Noted::Chosen { .. } => "chosen".to_owned(),
+        })
+    };
+    let understood = joined(
+        &world,
+        &classifier,
+        &fields,
+        Some(Rescue {
+            model: &fallback,
+            by: ReadBy::Fallback,
+        }),
+    )
+    .understand_noting(MISS, &context(), &noted)
+    .await;
+    assert!(
+        matches!(understood, Understood::Call { .. }),
+        "{understood:?}"
+    );
+    assert_eq!(classifier.asked().len(), 1, "the rescue ran");
+    assert_eq!(seen.into_inner().unwrap(), ["offered"]);
+}

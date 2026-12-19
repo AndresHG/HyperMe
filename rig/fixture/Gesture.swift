@@ -19,6 +19,11 @@
 //                              to the second over that long (events paced for 120 a second, as
 //                              the slice 0 spike did), and the release there (spec 1049 AC-6);
 //                              prints the events posted and the rate the runner reached
+//   gesture hold fn|right_option <ms> hid|session
+//                              that modifier key pressed and, that long after, let go, as the
+//                              two flags-changed events a keyboard sends; the right Option key
+//                              carries its device bit, as HyperMe's hotkey reads it (spec 1037,
+//                              R-9: the dictation key and the command key)
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
@@ -34,7 +39,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape hid|session | dock PID | minimise PID | title PID | frame PID | switch\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -54,6 +59,12 @@ func post(_ event: CGEvent?) {
     event?.flags = []
     event?.post(tap: .cghidEventTap)
     usleep(60_000)
+}
+
+// Option with the right Option key's device bit (NX_DEVICERALTKEYMASK, 0x40), as a keyboard's
+// right Option sends it.
+extension CGEventFlags {
+    static let maskRightAlternate = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
 }
 
 func fail(_ why: String) -> Never {
@@ -239,6 +250,33 @@ case "key":
         event.post(tap: at)
         usleep(60_000)
     }
+case "hold":
+    // A modifier key's press and release are flags-changed events with that key's code; the flags
+    // are written out (issue 960): the Fn bit, or Option with the right key's device bit
+    // (.maskRightAlternate), as crates/hyperme-platform/src/hotkey reads them.
+    guard args.count == 4, let ms = UInt32(args[2]), ["fn", "right_option"].contains(args[1]),
+          ["hid", "session"].contains(args[3]) else { usage() }
+    let at: CGEventTapLocation = args[3] == "hid" ? .cghidEventTap : .cgSessionEventTap
+    func modifier(_ down: Bool) -> CGEvent {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: args[1] == "fn" ? 63 : 61, keyDown: down) else {
+            fail("the \(args[1]) event could not be made")
+        }
+        event.type = .flagsChanged
+        return event
+    }
+    let press = modifier(true)
+    if args[1] == "fn" {
+        press.flags = .maskSecondaryFn
+        press.post(tap: at)
+    } else {
+        press.flags = .maskRightAlternate
+        press.post(tap: at)
+    }
+    usleep(ms * 1000)
+    let release = modifier(false)
+    release.flags = []
+    release.post(tap: at)
+    usleep(60_000)
 default:
     usage()
 }
