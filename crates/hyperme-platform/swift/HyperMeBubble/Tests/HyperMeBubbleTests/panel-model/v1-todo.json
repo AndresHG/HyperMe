@@ -15,7 +15,7 @@
     {"id": "task:15", "kind": "task", "icon": "you", "title": "Send the invoice", "sender": null, "note": "due 17:00", "soon": null, "warn": true, "actions": ["done"], "done": false},
     {"id": "task:16", "kind": "task", "icon": "linear", "title": "Plan the sprint", "sender": null, "note": "new", "soon": null, "warn": false, "actions": ["done"], "done": false},
     {"id": "task:17", "kind": "task", "icon": "you", "title": "Write the quarterly summary of every team's numbers for the board meeting", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["done"], "done": false},
-    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false}
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": "2 h", "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false}
   ],
   "more": "2 more in HyperMe",
   "done_line": "3 done",

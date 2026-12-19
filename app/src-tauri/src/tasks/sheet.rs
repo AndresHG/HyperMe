@@ -147,6 +147,16 @@ pub(crate) fn next_day_starts_ms(app: &tauri::AppHandle) -> Result<i64, String> 
     Ok(ms(rules.starts_at(next).assume_offset(offset).to_utc()))
 }
 
+/// When today began as [`today_now`] counts it, as Unix milliseconds, and the local offset now:
+/// the quick panel's mail rows write their age against it ([`crate::panel_todo::mail_age`]).
+pub(crate) fn today_starts_ms(app: &tauri::AppHandle) -> Result<(i64, time::UtcOffset), String> {
+    use hyperme_platform::presence::MacClock;
+    let (_, rules) = state(app)?;
+    let now = UtcDateTime::now();
+    let (_, began) = today_of(&MacClock, &rules, now);
+    Ok((began, MacClock.offset_at(now)))
+}
+
 /// Today's local day, with the day start of the task rules (`01:00` is still yesterday).
 pub(crate) fn today_now(app: &tauri::AppHandle) -> Result<Date, String> {
     use hyperme_platform::presence::MacClock;

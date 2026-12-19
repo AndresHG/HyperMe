@@ -116,7 +116,7 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
     {"id": "waiting:connector:google:personal", "kind": "waiting", "icon": "approval", "title": "Allow HyperMe to create a draft?", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["review"], "done": false},
     {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "soon": null, "warn": true, "actions": ["done"], "done": false},
     {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "due 16:00", "soon": null, "warn": true, "actions": ["done"], "done": true},
-    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false}
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": "2 h", "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false}
   ],
   "more": "2 more in HyperMe",
   "done_line": "3 done",
@@ -145,8 +145,10 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
 - `kind`: `event`, `waiting`, `task`, `mail`. `icon`: `calendar`, `approval`, `draft`, `rolled`,
   `dictionary`, `proposals`, `you`, `github`, `linear`, `mail`, `other`.
 - `note`: the row's short text on the right: the event's start (drawn large on the left of the
-  event card); on a task `overdue`, else `due HH:MM`, else `new`; or `null`. A waiting row has
-  none: Review alone sits on its right (frames A and C).
+  event card); on a task `overdue`, else `due HH:MM`, else `new`; on a mail row its thread's age
+  (`now`, `12 min`, `2 h` the same day, `yesterday`, else `15 Dec`, with To do's day start as the
+  day's boundary; `panel_todo::mail_age`); or `null`. A waiting row has none: Review alone sits on
+  its right (frames A and C). A mail age in minutes reads To do again at the next minute.
 - `warn`: the note is a warning: true on a task that is overdue or due today (`overdue`,
   `due 16:00`), false on every other row. Swift draws the note in the warning orange when it is
   true and grey otherwise; it never reads the note's words to decide.

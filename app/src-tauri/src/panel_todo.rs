@@ -148,13 +148,19 @@ pub fn short_question(question: &str) -> String {
 
 /// When To do should be read again by itself while the panel shows, after a read at `now_ms`
 /// (frames A and C): at the next minute when a row has a `soon` line ("in 45 min" is "in 44 min"
-/// a minute on), and when the day ends (`next_day_ms`), so the header's date is today's. `None`
+/// a minute on) or a mail row's age is in minutes ("12 min" is "13 min"), and when the day ends (`next_day_ms`), so the header's date is today's. `None`
 /// when neither applies.
 pub fn read_again_at(list: &List, now_ms: u64, next_day_ms: Option<u64>) -> Option<u64> {
     let minute = list
         .rows
         .iter()
-        .any(|(r, _)| r.soon.is_some())
+        .any(|(r, _)| {
+            r.soon.is_some()
+                || (r.kind == "mail"
+                    && r.note
+                        .as_deref()
+                        .is_some_and(|n| n == "now" || n.ends_with(" min")))
+        })
         .then(|| (now_ms / 60_000 + 1) * 60_000);
     [minute, next_day_ms.filter(|&at| at > now_ms)]
         .into_iter()
@@ -169,6 +175,42 @@ pub fn in_minutes(minutes: i64) -> String {
         format!("in {minutes} min")
     } else {
         format!("in {} h {} min", minutes / 60, minutes % 60)
+    }
+}
+
+/// A mail thread's age as the panel's mail row says it (frames A and C): `now` under a minute,
+/// `12 min` under an hour, `2 h` the same day, `yesterday` the day before, else the short date
+/// (`17 Dec`). `day_start_ms` is when today began as To do counts days (its day start, in the
+/// local `offset`), so a 23:50 mail read at 00:10 is `yesterday`. The day before is taken as the
+/// 24 hours before `day_start_ms`.
+pub fn mail_age(
+    received_ms: i64,
+    now_ms: i64,
+    day_start_ms: i64,
+    offset: time::UtcOffset,
+) -> String {
+    const MINUTE: i64 = 60_000;
+    const HOUR: i64 = 60 * MINUTE;
+    let ago = now_ms.saturating_sub(received_ms);
+    if ago < MINUTE {
+        "now".to_owned()
+    } else if ago < HOUR && received_ms >= day_start_ms {
+        format!("{} min", ago / MINUTE)
+    } else if received_ms >= day_start_ms {
+        format!("{} h", ago / HOUR)
+    } else if received_ms >= day_start_ms - 24 * HOUR {
+        "yesterday".to_owned()
+    } else {
+        let at =
+            time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(received_ms) * 1_000_000)
+                .map(|t| t.to_offset(offset));
+        match at {
+            Ok(at) => {
+                let month = at.month().to_string();
+                format!("{} {}", at.day(), month.get(..3).unwrap_or(&month))
+            }
+            Err(_) => String::new(),
+        }
     }
 }
 
@@ -905,6 +947,40 @@ pub fn opening_tab<D: PartialEq>(ring_on: bool, last: Option<(u8, D)>, today: D)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 7 of the design pass, round 2 (frames A and C): a mail row's age in each form, with
+    /// To do's day start as the day boundary.
+    #[test]
+    fn a_mail_age_is_written_as_the_mockups_write_it() {
+        const MIN: i64 = 60_000;
+        const HOUR: i64 = 60 * MIN;
+        // 17 December 2026, 00:00 at UTC+1 is 16 December, 23:00 UTC.
+        let offset = time::UtcOffset::from_hms(1, 0, 0).unwrap();
+        let day_start = time::macros::datetime!(2026-12-16 23:00 UTC).unix_timestamp() * 1000;
+        let at = |h: i64, m: i64| day_start + h * HOUR + m * MIN;
+        let now = at(14, 0);
+        assert_eq!(mail_age(now - 30_000, now, day_start, offset), "now");
+        assert_eq!(
+            mail_age(now + 5_000, now, day_start, offset),
+            "now",
+            "a clock ahead"
+        );
+        assert_eq!(mail_age(now - 12 * MIN, now, day_start, offset), "12 min");
+        assert_eq!(
+            mail_age(now - 2 * HOUR - 10 * MIN, now, day_start, offset),
+            "2 h"
+        );
+        assert_eq!(mail_age(at(-2, 0), now, day_start, offset), "yesterday");
+        assert_eq!(mail_age(at(-24, 0), now, day_start, offset), "yesterday");
+        assert_eq!(mail_age(at(-24, 0) - MIN, now, day_start, offset), "15 Dec");
+        assert_eq!(mail_age(at(-24 * 30, 0), now, day_start, offset), "17 Nov");
+        // Midnight: a 23:50 mail read at 00:10 is yesterday's, not "20 min".
+        assert_eq!(
+            mail_age(at(0, -10), at(0, 10), day_start, offset),
+            "yesterday"
+        );
+        assert_eq!(mail_age(at(0, 5), at(0, 10), day_start, offset), "5 min");
+    }
 
     fn line(id: TaskId, marks: &[&str]) -> Line {
         Line {
@@ -1672,6 +1748,12 @@ mod tests {
         );
         assert_eq!(read_again_at(&tasks_only, at, Some(at)), None);
         assert_eq!(read_again_at(&tasks_only, at, None), None);
+        // A mail row's age in minutes reads again at the next minute; one in hours does not.
+        let mut mail_only = build(&lines(vec![mail(2)]), &HashSet::new());
+        mail_only.rows[0].0.note = Some("12 min".to_owned());
+        assert_eq!(read_again_at(&mail_only, at, None), Some(next_minute));
+        mail_only.rows[0].0.note = Some("2 h".to_owned());
+        assert_eq!(read_again_at(&mail_only, at, None), None);
         // Read on a minute's first millisecond: the next one, never now.
         assert_eq!(
             read_again_at(&with_event, next_minute, None),

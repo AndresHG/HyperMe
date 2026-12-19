@@ -295,7 +295,8 @@ pub struct Row {
     pub title: String,
     /// A mail row's sender, shown before its subject.
     pub sender: Option<String>,
-    /// The short text on the right: `09:30`, `due 16:00`, `new`, `overdue`; none on a waiting row.
+    /// The short text on the right: `09:30`, `due 16:00`, `new`, `overdue`, a mail thread's age
+    /// (`2 h`, `yesterday`); none on a waiting row.
     /// The event card shows it as its time, large on the left (frames A and C).
     pub note: Option<String>,
     /// The event card's line under its title: `in 1 h 30 min`, `now · until 10:00`; null on
@@ -1655,13 +1656,15 @@ pub mod mac {
             .map(|t| t.threads.clone())
             .unwrap_or_default();
         let (source, places) = source_of(tasks.as_ref().map(|t| &t.today), &waiting);
-        let hidden = match crate::tasks::shared_store(app) {
+        let store = crate::tasks::shared_store(app);
+        let received = store.as_deref().map(received).unwrap_or_default();
+        let hidden = match &store {
             Some(store) => {
                 let stored = store.hidden_mail().unwrap_or_else(|e| {
                     tracing::warn!("quick panel: hidden mail: {e}");
                     Vec::new()
                 });
-                let (hidden, shown) = hidden_now(&threads, &stored, &received(&store));
+                let (hidden, shown) = hidden_now(&threads, &stored, &received);
                 for (account, thread) in shown {
                     let _ = store.unhide_mail(&account, &thread);
                 }
@@ -1670,6 +1673,23 @@ pub mod mac {
             None => HashSet::new(),
         };
         let mut list = panel_todo::build(&source, &hidden);
+        // A mail row's note is its thread's age (frames A and C), against To do's day start.
+        if let Ok((day_start, offset)) = crate::tasks::today_starts_ms(app)
+            .inspect_err(|e| tracing::warn!("quick panel: today's start: {e}"))
+        {
+            let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+            for (row, target) in &mut list.rows {
+                let panel_todo::Target::Mail(id) = target else {
+                    continue;
+                };
+                let at = threads.iter().find(|(task, _, _)| task == id).and_then(
+                    |(_, account, thread)| received.get(&(account.clone(), thread.clone())),
+                );
+                if let Some((secs, _)) = at {
+                    row.note = Some(panel_todo::mail_age(secs * 1000, now, day_start, offset));
+                }
+            }
+        }
         list.date = tasks
             .as_ref()
             .and_then(|t| panel_todo::long_day(&t.today.page.today))
@@ -2605,6 +2625,7 @@ mod tests {
                 ),
                 Row {
                     sender: some("Sam Rivera"),
+                    note: some("2 h"),
                     ..row(
                         "mail:14",
                         "mail",

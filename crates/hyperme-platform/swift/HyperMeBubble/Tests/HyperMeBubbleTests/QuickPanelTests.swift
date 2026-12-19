@@ -555,10 +555,10 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(list.rows.map(\.iconName),
                        ["calendar", "approval", "you", "github", "you", "linear", "you", "mail"])
         XCTAssertEqual(list.rows.map(\.noteLabel.stringValue),
-                       ["09:30", "", "overdue", "due 16:00", "due 17:00", "new", "", ""])
+                       ["09:30", "", "overdue", "due 16:00", "due 17:00", "new", "", "2 h"])
         // task:13's note gives its place to the offer (5.6); the waiting row (Review alone, frames
-        // A and C), the plain task and the mail row have none.
-        XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, true, false, true, false, false, true, true])
+        // A and C) and the plain task have none; the mail row shows its age.
+        XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, true, false, true, false, false, true, false])
         XCTAssertEqual(list.rows.map { $0.doneCircle?.filled }, [nil, nil, false, true, false, false, false, nil])
         XCTAssertEqual(list.row("task:12")?.doneCircle?.accessibilityLabel(), "Done: Call the bank")
         XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [
