@@ -304,7 +304,10 @@ fn let_go(ends: &impl Ends, step: Step) {
             step,
             said: Some(said),
         } => ends.end(crate::event_card::end_when_let_go(&step), &said, None),
-        Step::Notice(_) | Step::Mail { said: None, .. } | Step::Event { said: None, .. } => {}
+        Step::Notice(_)
+        | Step::Fix { .. }
+        | Step::Mail { said: None, .. }
+        | Step::Event { said: None, .. } => {}
     }
 }
 
@@ -342,6 +345,13 @@ pub enum Step {
     Unclear { command: Command, said: Said },
     /// A line to read; with no History entry to keep them, the words for Paste as text (R-20).
     Notice(Option<Said>),
+    /// A notice whose main button opens Settings at `place`, where its line says to fix it:
+    /// "Commands have no key" opens the Voice commands key box (#1086, the owner: "Sí, con
+    /// botón"). The words for Paste as text as [`Step::Notice`]'s.
+    Fix {
+        place: &'static str,
+        words: Option<Said>,
+    },
     /// Draft on a mail (spec 381 slice 4): its own steps, on the same card. `said` is `None`
     /// once the command has ended (the draft saved).
     Mail {
@@ -378,9 +388,10 @@ impl Step {
             | Step::Done { said, .. }
             | Step::Undone { said }
             | Step::Unclear { said, .. } => Some(said),
-            Step::Notice(said) | Step::Mail { said, .. } | Step::Event { said, .. } => {
-                said.as_ref()
-            }
+            Step::Notice(said)
+            | Step::Fix { words: said, .. }
+            | Step::Mail { said, .. }
+            | Step::Event { said, .. } => said.as_ref(),
         }
     }
 }
@@ -728,7 +739,11 @@ fn for_box(typed: Typed, not_done: bool, said: &Said) -> Typed {
     match typed {
         Typed::Failed(message) if not_done => {
             let (title, line) = reason_card(&message);
-            let (step, card) = notice_for(Some(said), title, line);
+            let (step, card) = if (title, line) == NO_KEY {
+                fix_for(Some(said), title, line, "commands")
+            } else {
+                notice_for(Some(said), title, line)
+            };
             Typed::Card(Box::new(step), Some(card))
         }
         other => other,
@@ -754,7 +769,7 @@ fn typed_end(
                 "router"
             }),
         ),
-        Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
+        Typed::Card(step, _) if matches!(**step, Step::Notice(_) | Step::Fix { .. }) => {
             (Some(End::Failed), "failed", None)
         }
         Typed::Card(..) => (None, "card", None),
@@ -1594,6 +1609,12 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 None
             }
         },
+        // Opens Settings where the card says to fix it; the card goes, as Esc would close it.
+        Step::Fix { place, words } => {
+            crate::settings::open(app, place);
+            dropped(app, Step::Notice(words));
+            None
+        }
         // These have no main action: the step stays as it was.
         other @ (Step::Apply { .. }
         | Step::Offline { .. }
@@ -1708,7 +1729,10 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
             step: crate::event_card::Step::Card(_),
             said: Some(said),
         } => Ok((said, Some(End::Dropped))),
-        Step::Notice(Some(said)) => Ok((said, None)),
+        Step::Notice(Some(said))
+        | Step::Fix {
+            words: Some(said), ..
+        } => Ok((said, None)),
         other => Err(Box::new(other)),
     }
 }
@@ -2132,6 +2156,27 @@ fn notice_for(said: Option<&Said>, title: &str, line: &str) -> (Step, CommandVie
     (Step::Notice(words), view)
 }
 
+/// A notice with Open Settings (↵) at `place`, where its line says to fix it (#1086), and Paste
+/// as text when no History entry keeps the words.
+fn fix_for(
+    said: Option<&Said>,
+    title: &str,
+    line: &str,
+    place: &'static str,
+) -> (Step, CommandView) {
+    let words = unkept(said);
+    let view = CommandView {
+        step: CommandStep::Confirm,
+        main: Some(OPEN_SETTINGS.to_owned()),
+        second: words.as_ref().map(|_| "Paste as text".to_owned()),
+        ..notice(title, line)
+    };
+    (Step::Fix { place, words }, view)
+}
+
+/// The button of a notice that opens Settings where to fix it (#1086).
+const OPEN_SETTINGS: &str = "Open Settings";
+
 /// A card a new dictation got in the way of (review of PR 355): its step has ended, so it shows
 /// afterwards only as information, with Paste as text when no History entry keeps the words.
 pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
@@ -2521,6 +2566,24 @@ mod tests {
             Typed::Card(_, Some(view)) if view.title == "Commands have no key"
                 && view.lines == ["Add one in Settings → AI models → Voice commands"]
         ));
+        // #1086 (the owner, "Sí, con botón"): its button opens Settings at the Voice commands
+        // key box; the other reasons stay notices with no button.
+        assert!(matches!(
+            &typed,
+            Typed::Card(step, Some(view)) if view.main.as_deref() == Some("Open Settings")
+                && view.step == CommandStep::Confirm
+                && matches!(**step, Step::Fix { place: "commands", .. })
+        ));
+        let ((other, ..), _) = run(
+            "add buy oat milk to my list",
+            Some(&config),
+            &no_commands_model(ErrorKind::Other),
+        );
+        assert!(matches!(
+            &other,
+            Typed::Card(step, Some(view)) if view.main.is_none()
+                && matches!(**step, Step::Notice(_))
+        ));
         assert_eq!(
             (end, outcome, kind),
             (Some(End::Failed), "failed", Some("router"))
@@ -2577,7 +2640,11 @@ mod tests {
         let card =
             |message: &str| match for_box(Typed::Failed(message.to_owned()), true, &typed_said) {
                 Typed::Card(step, Some(view)) => {
-                    assert!(matches!(*step, Step::Notice(Some(_))));
+                    // The "no key" card opens Settings (#1086); each keeps Paste as text.
+                    assert!(matches!(
+                        *step,
+                        Step::Notice(Some(_)) | Step::Fix { words: Some(_), .. }
+                    ));
                     assert_eq!(view.second.as_deref(), Some("Paste as text"));
                     (view.title, view.lines)
                 }

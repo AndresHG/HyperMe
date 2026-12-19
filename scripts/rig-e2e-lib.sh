@@ -57,6 +57,9 @@ tests="$tests a_spoken_command_reaches_only_the_commands_host"
 # Spec 1037 AC-13: in `auto`, the Commands model is set under Advanced; it ends on Automatic, as
 # the tests above found it.
 tests="$tests the_commands_model_is_set_under_advanced"
+# #1086 (the owner: "Sí, con botón"): the "no key" card's button opens the Voice commands key
+# box, in a start of its own (`nokey`) whose Commands provider has no key.
+tests="$tests the_no_key_card_opens_the_key_box"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
 # awaits slice 3 (rig/awaiting-checks.txt).
@@ -507,6 +510,42 @@ the_commands_model_is_set_under_advanced() {
     ok the_commands_model_is_set_under_advanced
   else
     not_ok the_commands_model_is_set_under_advanced "$why"
+  fi
+}
+
+# #1086 (the owner, "Sí, con botón"): a command typed after the name in the quick sheet, with
+# the Commands model's provider keyless, shows "Commands have no key" with Open Settings; the
+# button opens Home at Settings → Voice commands, on the key box of that provider.
+key_box_shown() {
+  [ "$(js home "const p = document.querySelector('#commands');
+    return !!p && p.classList.contains('on') && !!p.querySelector('input[aria-label=' + JSON.stringify($(jq -n --arg n "$scored_name key" '$n')) + ']')")" = true ]
+}
+the_no_key_card_opens_the_key_box() {
+  local asked why=""
+  invoke nokey sheet_ask "{\"thread\":null,\"text\":\"Hyper, add buy oat milk to my list\"}"
+  asked=$(answer nokey)
+  if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
+    why="the box answered $asked, not a card"
+  elif ! until_n 10 page_has pill "Commands have no key"; then
+    why="the card read: $(pill_text)"
+  elif ! until_n 5 pill_button "Open Settings"; then
+    why="the card has no Open Settings button: $(pill_text)"
+  else
+    shot pill no-key-card
+    press_pill "Open Settings"
+    if ! until_n 15 home_is_open; then
+      why="Open Settings opened no Home window"
+    elif ! until_n 15 key_box_shown; then
+      why="Home is not at Settings → Voice commands with the $scored_name key box (at $(js home 'return location.hash'))"
+    else
+      shot home no-key-settings
+    fi
+  fi
+  home_is_open && gone_home
+  if [ -z "$why" ]; then
+    ok the_no_key_card_opens_the_key_box
+  else
+    not_ok the_no_key_card_opens_the_key_box "$why"
   fi
 }
 
@@ -1582,6 +1621,7 @@ start_of() {
     a_limit_without_fallback_says_so) echo limitraw ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
+    the_no_key_card_opens_the_key_box) echo nokey ;;
     panel_tabs_show_the_seed) echo panel ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

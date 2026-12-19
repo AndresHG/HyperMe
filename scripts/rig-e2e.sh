@@ -95,7 +95,9 @@ finish() {
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
 # tests. Spec 1037's `auto`, no timed press: its config is made Automatic after its first launch
-# (start_app), and its command is pressed when its test asks (/rig/press). Every start scripts the
+# (start_app), and its command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no
+# press: Automatic's config with the Commands model picked on the scored stand-in, whose key is
+# never saved, so a typed command shows "Commands have no key" (#1086). Every start scripts the
 # two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
@@ -200,10 +202,14 @@ start_app() {
   launch "$file" || return 1
   # Spec 1037, AC-6c: `auto`'s first launch writes the rig's config; it is made Automatic
   # (automatic_config) and the app starts again on it, as a restart keeps a config (rig.rs).
-  if [ "$1" = auto ]; then
+  if [ "$1" = auto ] || [ "$1" = nokey ]; then
     keep_keychain "$1"
     stop
     automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }
+    # #1086: `nokey` picks the scored stand-in, which needs a key it never gets.
+    if [ "$1" = nokey ]; then
+      printf '\n[models.commands]\nprovider = "%s"\nmodel = "%s"\n' "$scored" "$scored_model" >> "$data_dir/config.toml"
+    fi
     launch "$file" || return 1
   fi
 }

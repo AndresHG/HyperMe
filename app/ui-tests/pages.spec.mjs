@@ -2838,8 +2838,9 @@ test('pill-ticket-not-connected', async ({ page }) => {
 
 // Issue 868 AC-2: a typed "Hyper, …" whose router could not run on words that name an action
 // says why on a notice card, the problem as the title and where to fix it as the line (as the
-// ticket refusals, #748), each whole (a card's lines are never wrapped), with Paste as text
-// and no button that does anything else.
+// ticket refusals, #748), each whole (a card's lines are never wrapped), with Paste as text.
+// Only "Commands have no key" has a main button, Open Settings (#1086, the owner: "Sí, con
+// botón"), which sends the card's serial.
 test('pill-command-not-done', async ({ page }) => {
   // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
   await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
@@ -2855,16 +2856,22 @@ test('pill-command-not-done', async ({ page }) => {
     ['No AI model has a key', 'Add one in Settings → AI models', null],
   ];
   for (const [title, line, shot] of cards) {
+    const fix = title === 'Commands have no key';
     await page.evaluate((c) => window.__mockEmit('card', {
-      kind: 'command', serial: 9, step: 'notice', title: c[0], lines: [c[1]], options: [], main: null,
-      second: 'Paste as text', attention: null, similar: [], note: null,
-    }), [title, line]);
+      kind: 'command', serial: 9, step: c[2] ? 'confirm' : 'notice', title: c[0], lines: [c[1]], options: [],
+      main: c[2] ? 'Open Settings' : null, second: 'Paste as text', attention: null, similar: [], note: null,
+    }), [title, line, fix]);
     await expect(page.locator('#card h1')).toHaveText(title);
     await expect(page.locator('#card .line')).toHaveText(line);
-    await expect(page.locator('#card .keys button.main')).toHaveCount(0);
+    await expect(page.locator('#card .keys button.main')).toHaveCount(fix ? 1 : 0);
     expect(await whole()).toEqual([]);
     expect(await layoutProblems(page)).toEqual([]);
     if (shot) await expect(page).toHaveScreenshot(shot);
+    if (fix) {
+      await page.locator('#card .keys button.main').click();
+      const sent = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args));
+      expect(sent).toEqual([{ serial: 9 }]);
+    }
   }
 });
 
