@@ -625,6 +625,61 @@ data_dir=""
 report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed" "$dock_switched" "$dock_clicked"
 report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 
+# --- Run 2d: a hovered mail row (spec 1049 slice 3, AC-8, R-10) --------------------------------
+
+# A start of its own with the panel's Google seed (rig/google/panel.toml: thread-t1 waits for a
+# reply), pulled through Gmail's Review, so To do has a mail row. A real click on Hyper opens the
+# panel; the real pointer rests on the mail row's frame, as the accessibility reader finds it, for
+# 700 ms (250 ms before it grows, then 160 ms of growth), then leaves for a point left of the
+# panel for 700 ms (120 ms before it collapses, then 120 ms). The trees are kept as evidence
+# (hover/), and Escape closes the panel.
+hover="$work/hover"
+data_dir="$work/hover/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app hover "data_dir = \"$data_dir\"
+logs_dir = \"$work/hover/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/panel.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"calendar\"]"; then
+  mkdir -p "$hover" "$work/panel"
+  has_reply_task thread-t1 rig || review gmail > /dev/null
+  if ! until_n 20 has_reply_task thread-t1 rig; then
+    say "#   run 2d: no Reply task for thread-t1 20 s after Gmail's Review"
+  elif ! until_n 30 bubble_up; then
+    say "#   run 2d: no bubble window of the app on screen in 30 s"
+  else
+    hover_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
+    # shellcheck disable=SC2086 # the bubble's "x y"
+    "$gesture" click $hover_bubble
+    until_n 10 panel_read || say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
+    cp "$work/panel/tree.jsonl" "$hover/opened.jsonl" 2> /dev/null
+    mail=$(panel_row "$work/panel/tree.jsonl" mail)
+    if [ -n "$mail" ] && at=$(panel_point "$work/panel/tree.jsonl" "row:$mail"); then
+      # shellcheck disable=SC2086 # the row's "x y"
+      "$gesture" move $at
+      sleep 0.7
+      panel_read && cp "$work/panel/tree.jsonl" "$hover/over.jsonl"
+      "$gesture" move 5 "${at#* }"
+      sleep 0.7
+      panel_read && cp "$work/panel/tree.jsonl" "$hover/away.jsonl"
+    fi
+    "$gesture" key escape hid
+    until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after Escape"
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2d: the rig build's driver did not answer in 60 s"
+fi
+data_dir=""
+report_check panel_mail_row_hover hover_verdict "$hover"
+
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 
 # Automatic with a scored Commands model on a host of its own (automatic_config, the scored

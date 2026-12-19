@@ -42,6 +42,9 @@ live::panel_follows_drag
 # tab, then on To do, at their frames from the accessibility reader, each switches the tab shown,
 # through Swift's own event path.
 live::panel_tab_click
+# Spec 1049 slice 3 (AC-8, R-10): the real pointer resting on To do's mail row grows it with Reply,
+# Draft and ⋯; leaving collapses it.
+live::panel_mail_row_hover
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).
