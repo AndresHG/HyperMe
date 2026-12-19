@@ -24,6 +24,8 @@ on:
       - rig/awaiting-checks.txt
       - rig/fixture/**
       - rig/probe/Probe.swift
+      # #1107: rig-live.sh compiles the accessibility reader for live::panel_tab_click.
+      - rig/probe/Reader.swift
       - specs/671-test-rig/spec.md
       - .github/workflows/live.yml
       - .github/workflows/live-report.yml
