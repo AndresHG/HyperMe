@@ -3,7 +3,7 @@
   export interface MenuItem {
     id: string;
     label: string;
-    /** A destructive action (Delete), drawn in red with a separator above it. */
+    /** A destructive action (Delete), drawn in red with a separator above it unless it comes first. */
     danger?: boolean;
     key?: string;
   }
@@ -117,7 +117,9 @@
   }
   .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   [role='menuitem'].on { background: var(--color-accent-selected); }
-  [role='menuitem'].danger { color: var(--color-red-text); position: relative; margin-top: var(--space-2); }
-  [role='menuitem'].danger::before { content: ''; position: absolute; left: var(--space-2); right: var(--space-2); top: calc(-1 * var(--space-1) - var(--border-width)); border-top: var(--border-width) solid var(--color-separator); }
+  /* A separator sits between items only: a destructive item that comes first gets none (#1098). */
+  [role='menuitem'].danger { color: var(--color-red-text); position: relative; }
+  [role='menuitem'].danger:not(:first-child) { margin-top: var(--space-2); }
+  [role='menuitem'].danger:not(:first-child)::before { content: ''; position: absolute; left: var(--space-2); right: var(--space-2); top: calc(-1 * var(--space-1) - var(--border-width)); border-top: var(--border-width) solid var(--color-separator); }
   kbd { flex: none; font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); }
 </style>

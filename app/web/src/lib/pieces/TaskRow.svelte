@@ -82,7 +82,9 @@
 
   function openMenu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    at = { x: r.right - 200, y: r.bottom + 4, above: r.top };
+    // Under its button, from its left edge, as Chat's and the Dictionary's menus open; Menu keeps
+    // it inside the window. 200 px left of the button fell over the sidebar (#1099).
+    at = { x: r.left, y: r.bottom + 4, above: r.top };
     menu = true;
   }
 
