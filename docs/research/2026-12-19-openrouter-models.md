@@ -267,6 +267,8 @@ clips). The judge's scale is 1 to 5, and its intervals are 95 % against today's 
 | gpt-oss-20b today (Groq direct, A2) | 2.62 | baseline | 316 / 604 | 0 | – | 481 / 770 | 4 | – |
 | gpt-oss-120b (Groq direct, A2) | 3.07 | +0.2 to +0.7 | 623 / 982 | 0 | – | 749 / 1,145 | 17 | – |
 | Qwen 3.8 27b, preview (Groq direct, A2) | 3.10 | +0.2 to +0.7 | 344 / 675 | 0 | – | 480 / 860 | 6 | – |
+| gpt-oss-20b today, re-timed 19 Dec (Groq direct) | not judged | – | 253 / 436 | 0 | – | 414 / 656 | 2 | – |
+| Qwen 3.8 27b, re-timed 19 Dec (Groq direct) | not judged | – | 331 / 726 | 0 | – | 513 / 902 | 7 | – |
 | gpt-oss-20b (Groq via OpenRouter) | 2.50 | -0.3 to +0.0, tie | 359 / 589 | 0 | – | 543 / 778 | 3 | 0.131 |
 | gpt-oss-120b (Cerebras) | 3.10 | +0.3 to +0.7 | 384 / 547 | 0 | – | 533 / 719 | 2 | 0.325 |
 | Gemini 3.5 Flash-Lite (Google AI Studio) | 2.86 | +0.0 to +0.5 | 529 / 750 | 0 | – | 711 / 981 | 9 | 0.366 |
@@ -283,6 +285,8 @@ With AssemblyAI (208 / 329 ms), the totals are:
 | 20b today (Groq direct) | 537 / 842 | 7 |
 | 120b (Groq direct) | 835 / 1,259 | 22 |
 | Qwen 3.8 27b (Groq direct) | 558 / 939 | 10 |
+| 20b today, re-timed 19 Dec (Groq direct) | 508 / 737 | 3 |
+| Qwen 3.8 27b, re-timed 19 Dec (Groq direct) | 562 / 1,021 | 8 |
 | gpt-oss-20b (Groq via OpenRouter) | 613 / 825 | 7 |
 | gpt-oss-120b (Cerebras) | 611 / 809 | 5 |
 | Gemini 3.5 Flash-Lite | 764 / 1,058 | 17 |
@@ -314,9 +318,19 @@ With AssemblyAI (208 / 329 ms), the totals are:
 - **A2's Groq rows in this pass.** The judge scored A2's three Groq runs again in this pass:
   2.62, 3.07 and 3.10, against 2.52, 2.98 and 3.07 in A2's own pass. The order is the same, but
   compare within this table.
-- **Groq re-timing.** Timing today's 20b and Qwen on Groq again in this sitting needs the free
-  Groq quota. That waits for the window before its daily reset (standing rule) and is not in
-  this table yet.
+- **Groq re-timing (the two "re-timed 19 Dec" rows).** Today's 20b and Qwen 3.8 ran again on
+  Groq direct, one after the other in one sitting on 19 December, 21:52 to 22:02 CET. This was
+  the free quota's window before its daily reset, and 56 requests per model were left after it.
+  The run used A2's configs and 7 s pacing on the same 42 saved transcripts, with
+  hyperme-quality from this branch. There were no fallbacks and no failures.
+  - 20b: cleanup 253 / 436 ms, total 414 / 656 with Speechmatics, 2 of 42 over 800 ms.
+  - Qwen: cleanup 331 / 726 ms, total 513 / 902, 7 of 42 over 800 ms.
+  - In A2's earlier sittings, which were separate, the two were level at p50 (316 and 344 ms).
+    Side by side, Qwen is about 80 ms slower at p50 and about 290 ms slower at p90.
+  - The re-time is timing only, with no judge run, so Ultra was not used. The judge scores stay
+    the ones above.
+  - This sitting is still not the OpenRouter sitting (05:16 to 05:38). It is in the evening, not
+    at dawn, so it does not measure OpenRouter's overhead either.
 
 ## Reading
 
@@ -353,9 +367,14 @@ What the numbers say, for the owner to weigh. No default changes here.
     (20b today: 4).
   - It costs about 2.5 times 20b's charged cost: USD 0.33 against 0.13 per 1,000 dictations.
   - Its score ties A2's Groq 120b and Qwen 3.8 rows (3.07 and 3.10).
-  - The times can't be compared yet. Groq's rows (120b 623 / 982, Qwen 344 / 675) were timed in
-    A2's daytime sittings on 17 and 18 December; these rows at 05:16 to 05:38 on 19 December.
-    The Groq re-time in the same sitting is still to come.
+  - Its times come from another sitting than Groq's rows, so they compare only roughly:
+    - Groq's 120b (623 / 982) and Qwen (344 / 675) were timed in A2's daytime sittings on 17
+      and 18 December.
+    - These rows were timed at 05:16 to 05:38 on 19 December.
+    - The evening re-time of 20b and Qwen on Groq direct (19 December, one sitting) gave 20b
+      253 / 436 and Qwen 331 / 726.
+    - Groq's own timings spread by about 60 ms at p50 between sittings, so a gap of that size
+      between hosts is not a finding.
 - **GLM, DeepSeek and Gemma score highest (3.12 to 3.21) but are too slow for 800 ms.** Their
   totals are 0.95 to 1.4 s at p50, and at the app's 1.5 s deadline they fall back to the raw
   transcript on 3 to 16 of 42 dictations.
