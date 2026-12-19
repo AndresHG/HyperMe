@@ -515,13 +515,29 @@ the_commands_model_is_set_under_advanced() {
 
 # #1086 (the owner, "Sí, con botón"): a command typed after the name in the quick sheet, with
 # the Commands model's provider keyless, shows "Commands have no key" with Open Settings; the
-# button opens Home at Settings → Voice commands, on the key box of that provider.
+# button opens Home at Settings → Voice commands, on the key box of that provider. The pick is
+# made while the app runs, as a hand-edited config would make it: `[models.commands]` on the
+# scored stand-in, whose key is never saved, then the providers built again through Settings'
+# own write (the cleanup deadline saved at its value), as at a start (`hold_command_models`).
+keyless_pick() {
+  local file deadline
+  file=$(commands_config)
+  [ -f "$file" ] || return 1
+  printf '\n[models.commands]\nprovider = "%s"\nmodel = "%s"\n' "$scored" "$scored_model" >> "$file"
+  deadline=$(awk '/^\[/ { on = ($0 == "[cleanup]") } on && /^deadline_ms = / { print $3; exit }' "$file")
+  invoke pick settings_set "{\"section\":\"cleanup\",\"key\":\"deadline_ms\",\"value\":${deadline:-800}}"
+  [ "$(answer pick | jq -r 'has("ok")' 2> /dev/null)" = true ]
+}
 key_box_shown() {
   [ "$(js home "const p = document.querySelector('#commands');
     return !!p && p.classList.contains('on') && !!p.querySelector('input[aria-label=' + JSON.stringify($(jq -n --arg n "$scored_name key" '$n')) + ']')")" = true ]
 }
 the_no_key_card_opens_the_key_box() {
   local asked why=""
+  if ! keyless_pick; then
+    not_ok the_no_key_card_opens_the_key_box "the keyless pick was not saved: $(answer pick)"
+    return
+  fi
   invoke nokey sheet_ask "{\"thread\":null,\"text\":\"Hyper, add buy oat milk to my list\"}"
   asked=$(answer nokey)
   if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
