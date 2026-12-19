@@ -771,6 +771,11 @@ fn points(x: f64, y: f64, scale: f64) -> (f64, f64) {
 
 /// Whether a place after Hyper moved without a drag goes to Swift (`mac::bubble_moved`, AC-6a):
 /// only when the frame or the side changed, or the panel hopped.
+/// R-17a: the native panel needs both the switch and the native bubble.
+fn native(switch: bool, bubble: bool) -> bool {
+    switch && bubble
+}
+
 fn sent_again(before: (Rect, PanelSide), f: &Follow) -> bool {
     (f.frame, f.side) != before || f.hopped
 }
@@ -819,8 +824,9 @@ pub mod mac {
     /// `HYPERME_NATIVE_PANEL=1` (read once) and the native bubble is active.
     pub fn enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| super::switch_on(std::env::var(super::SWITCH).ok().as_deref()))
-            && crate::native_bubble::mac::active()
+        let switch =
+            *ON.get_or_init(|| super::switch_on(std::env::var(super::SWITCH).ok().as_deref()));
+        super::native(switch, crate::native_bubble::mac::active())
     }
 
     /// The native panel shows now.
@@ -1841,6 +1847,14 @@ mod tests {
         assert!(sent_again(before, &f(moved, PanelSide::Above, false)));
         assert!(sent_again(before, &f(frame, PanelSide::Below, false)));
         assert!(sent_again(before, &f(frame, PanelSide::Above, true)));
+    }
+
+    /// Spec 1049 R-17a: the switch alone or the bubble alone never turns the native panel on.
+    #[test]
+    fn the_native_panel_needs_the_switch_and_the_bubble() {
+        assert!(native(true, true));
+        assert!(!native(true, false));
+        assert!(!native(false, true));
     }
 
     /// Spec 1049 AC-6a (review of slice 2, item 7): a place computed for one opening of the panel
