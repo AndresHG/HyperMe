@@ -116,6 +116,8 @@ pub async fn tasks_add(app: tauri::AppHandle, title: String) -> Result<(), Strin
     let (today, _) = today_of(&hyperme_platform::presence::MacClock, &rules, now);
     add_today(&store, &title, today, ms(now)).await?;
     plan_nudges(&app);
+    // Spec 1049 (#1107): an open native panel's To do shows the new task.
+    crate::quick_panel::mac::todo_changed(&app);
     Ok(())
 }
 

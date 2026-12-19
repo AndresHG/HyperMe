@@ -388,6 +388,10 @@ final class QuickPanelOfferView: NSStackView {
         edgeInsets = NSEdgeInsets(top: 0, left: 2 * Tokens.Space.n2 + 14, bottom: 0, right: Tokens.Space.n2)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: Tokens.Size.rowHeight).isActive = true
+        // A stack view is not an accessibility element by itself: without this the offer's id
+        // never reaches the reader, only its buttons do (spec 1049 slice 3, e2e run 50529416753).
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         setAccessibilityIdentifier("offer:" + offer.rowId)
         question.font = .systemFont(ofSize: Tokens.Text.callout)
         question.textColor = Tokens.Color.pillLabelSecondary

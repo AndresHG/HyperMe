@@ -479,6 +479,9 @@ pub async fn review(
     after_review(&*store, account, &server.id, pulled.end, local_day(now))?;
     // Its "Needs your OK" may have ended or begun: the mark follows (spec 391, slice 5).
     crate::waiting_mark::refresh(app);
+    // Spec 1049 AC-8: a pull that changed only the mail cache (a new reply on a thread Not now
+    // hid) changes no task, so an open native panel reads To do again here.
+    crate::quick_panel::mac::todo_changed(app);
     Ok(check_line(connector, server, &pulled))
 }
 

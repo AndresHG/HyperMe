@@ -1337,7 +1337,8 @@ approvals_sent() {
 # pill's `sheet_ask`, as typed_task sends it) and the scenario's scripted add_tasks call: "Call the
 # bank" (scripts/rig-e2e.sh). Waits 15 s for it in the store; fails when it is not there.
 panel_add_task() {
-  invoke panel_task sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "Hyper, add a task: call the bank" '$t')}"
+  # Home's own command: the ask box's answer card would take the panel's place (R-11).
+  invoke panel_task tasks_add '{"title":"Call the bank"}'
   answer panel_task > /dev/null
   until_n 15 task_titled "Call the bank"
 }
@@ -1570,7 +1571,12 @@ panel_join_and_review() {
   panel_close
   report "$t" "$why"
 }
-review_shows_connectors() { [ "$(js home "return location.hash.includes('connectors')")" = true ]; }
+# Review on a connector's item opens Settings at that account's page, inside Home (sheet.rs
+# `opening`, spec 257): the Settings sheet is up with the account's tool switches; the address
+# stays Home's.
+review_shows_connectors() {
+  [ "$(js home "return !!document.querySelector('.settings') && !!document.querySelector('select[aria-label=\"search_threads\"]')")" = true ]
+}
 
 # AC-8 (5.6): a click on the overdue task's circle marks it done in the store, ⌘Z opens it again;
 # ticked again, its row folds after 600 ms into "1 done".
@@ -1846,11 +1852,12 @@ panel_summarise_verdict() {
   if ! [ "$1" -ge 0 ] 2> /dev/null; then echo "the model's requests could not be read before Summarise ('$1')"; bad=1
   elif ! [ "${2:-0}" -gt "$1" ] 2> /dev/null; then echo "the stand-in model got no request with the thread's words for the summary (${1} then ${2:-unread})"; bad=1; fi
   if [ "$3" != 0 ]; then echo "the stand-in Google connector got ${3:-an unread count of} calls that are not reads"; bad=1; fi
-  if [ "$4" != false ]; then echo "the pill's page showed Lunch on Thursday? before Summarise"; bad=1; fi
-  if [ "$5" != true ]; then echo "no summary card for Lunch on Thursday? 20 s after Summarise"; bad=1; fi
+  if [ "$4" != false ]; then echo "the pill's page showed a summary card before Summarise"; bad=1; fi
+  if [ "$5" != true ]; then echo "no summary card 20 s after Summarise on Lunch on Thursday?"; bad=1; fi
   return "$bad"
 }
-summary_shown() { page_has pill "Lunch on Thursday?"; }
+# The summary's card: its heading, under which the stand-in model's summary shows.
+summary_shown() { page_has pill "Summarise in Chat"; }
 
 # AC-8 (5.6; review of slice 3, critic 2): Summarise in Chat chosen from ⋯ on the mail row (⇧↵,
 # then the reader's menu choice): the summary command for that thread runs, its card shows the
