@@ -1097,6 +1097,55 @@ pub mod mac {
             drop(held);
             assert_eq!(rx.try_recv().unwrap(), (2, br#"{"n":1}"#.to_vec()));
         }
+
+        /// Spec 1049 interface.md: a frame goes to `hm_panel_open` and `hm_panel_place` as x, y,
+        /// width and height, in that order.
+        #[test]
+        fn a_frame_goes_to_swift_as_x_y_w_h() {
+            let f = Frame {
+                x: 1.0,
+                y: -2.0,
+                w: 3.0,
+                h: 4.0,
+            };
+            assert_eq!(tuple(f), (1.0, -2.0, 3.0, 4.0));
+        }
+
+        /// Spec 1049 R-6 and R-14b: what the runtime reads of the panel follows its state: open
+        /// and its side only while it shows, a drag taken only by an open panel, and the primary
+        /// screen's height as last stored.
+        #[test]
+        fn the_runtime_reads_the_panel_as_it_is() {
+            let area = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1440.0,
+                height: 900.0,
+            };
+            let shown = Panel::opened(None, area, SHEET_DEFAULT, 0, 0);
+            *panel() = Some(shown);
+            assert!(is_open());
+            assert_eq!(side(), Some(shown.side));
+            assert!(drag_started());
+            assert!(panel().is_some_and(|p| p.dragging));
+            *panel() = Some(Panel {
+                open: false,
+                ..shown
+            });
+            assert!(!is_open());
+            assert_eq!(side(), None);
+            assert!(!drag_started());
+            *panel() = None;
+            FLIP.store(900.5_f64.to_bits(), Ordering::Relaxed);
+            assert_eq!(flip(), 900.5);
+        }
+
+        /// Spec 1049 R-17a: without the native bubble (none runs in a test) the web sheet stays,
+        /// whatever the switch says.
+        #[test]
+        fn no_native_panel_without_the_bubble() {
+            assert!(!enabled());
+        }
     }
 }
 

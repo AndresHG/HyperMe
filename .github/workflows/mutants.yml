@@ -21,7 +21,9 @@ name: Mutants
 # macos-26 instead, never the owner's Mac, for code under `cfg(target_os = "macos")` that Linux
 # never compiles (spec 1049 slice 2: a tool limit is never a reason). `files` narrows the run to
 # some files of the diff (cargo-mutants `--file`, globs separated by spaces), as a Mac run of a
-# whole large diff may not fit the job's time.
+# whole large diff may not fit the job's time. `shard` (k/n, cargo-mutants `--shard`) splits one
+# run into n runs started side by side, each testing every n-th mutant, for when even one file's
+# mutants take longer than the job's time on the Mac (about 100 s each there).
 
 on:
   workflow_dispatch:
@@ -38,6 +40,11 @@ on:
         options: [linux, macos]
       files:
         description: "Only these files of the diff (globs separated by spaces); empty for all"
+        required: false
+        default: ""
+        type: string
+      shard:
+        description: "Only this part of the mutants, k/n (k from 0); empty for all"
         required: false
         default: ""
         type: string
@@ -61,10 +68,12 @@ jobs:
     env:
       PR: ${{ inputs.pr }}
       FILES: ${{ inputs.files }}
+      SHARD: ${{ inputs.shard }}
     steps:
       - name: Check the input
         run: |
           case "$PR" in ''|*[!0-9]*) echo "pr must be a pull request number, got '$PR'" >&2; exit 1 ;; esac
+          case "$SHARD" in ''|[0-9]*/[0-9]*) ;; *) echo "shard must be k/n, got '$SHARD'" >&2; exit 1 ;; esac
 
       - uses: actions/checkout@v4
         with:
@@ -120,6 +129,7 @@ jobs:
         run: |
           set --
           for f in $FILES; do set -- "$@" --file "$f"; done
+          if [ -n "$SHARD" ]; then set -- "$@" --shard "$SHARD"; fi
           set +e
           cargo mutants --no-shuffle -vV --test-tool nextest --in-diff "$RUNNER_TEMP/pr.diff" "$@"
           code=$?
