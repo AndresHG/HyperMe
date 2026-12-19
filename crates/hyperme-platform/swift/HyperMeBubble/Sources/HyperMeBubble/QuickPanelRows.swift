@@ -163,7 +163,9 @@ final class QuickPanelFlippedStack: NSStackView {
 }
 
 /// One row: a first line of 28 pt, and for a mail row a second line with its buttons shown when it
-/// grows. Its accessibility id is `row:` + the row's id, its label the words drawn.
+/// grows. The event row is a two-line card in the accent tint: its time large on the left, the
+/// title with when it starts under it, and Join (frames A and C). Its accessibility id is `row:` +
+/// the row's id, its label the words drawn.
 final class QuickPanelRowView: NSView {
     private(set) var row: PanelRow
     private(set) var grown = false
@@ -173,20 +175,34 @@ final class QuickPanelRowView: NSView {
     private(set) var iconName = ""
     private(set) var buttons: [String: QuickPanelButton] = [:]
     let titleLabel = NSTextField(labelWithString: "")
+    /// The note on the right; on the event card, its time on the left.
     let noteLabel = NSTextField(labelWithString: "")
+    /// The event card's line under its title ("in 1 h 30 min").
+    let soonLabel = NSTextField(labelWithString: "")
     /// The mail row's second line (its buttons), present only on mail rows.
     private(set) var secondLine: NSStackView?
+    /// The GitHub offer, drawn in the note's place while it shows (5.6).
+    private(set) var offer: QuickPanelOfferView?
+    private var firstLine: NSStackView?
     private var height: NSLayoutConstraint!
     var onAction: ((QuickPanelRowView, String, NSView) -> Void)?
     var onPointer: ((QuickPanelRowView, Bool) -> Void)?
 
     override var isFlipped: Bool { true }
 
+    /// The source icon's side (5.6).
+    static let iconSize: CGFloat = 14
+    /// Where a row's title starts, from the row's leading edge: the inset, the done circle's slot
+    /// (empty on rows with no circle) and the icon, each followed by the spacing. Every title, the
+    /// mail row's buttons and the offer start here (design gate, slice 3).
+    static let textEdge = 3 * Tokens.Space.n2 + QuickPanelDoneCircle.size + iconSize
+    /// Notes drawn in the warning colour (frames A and C); the rest are secondary grey.
+    static let warningNotes: Set<String> = ["due today", "overdue"]
+
     init(_ row: PanelRow) {
         self.row = row
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = Tokens.Radius.control
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
         height = heightAnchor.constraint(equalToConstant: Tokens.Size.rowHeight)
@@ -202,9 +218,12 @@ final class QuickPanelRowView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     var isMail: Bool { row.kind == "mail" }
+    var isEvent: Bool { row.kind == "event" }
     /// The words drawn: "Sender · Subject" for mail, else the title.
     var words: String { row.sender.map { "\($0) · \(row.title)" } ?? row.title }
     var rowHeight: CGFloat { height.constant }
+    /// The row's fill when neither selected nor under the pointer: the event card's accent tint.
+    var restColor: NSColor { isEvent ? Tokens.Color.accentSoft : .clear }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onPointer?(self, true) }
@@ -217,14 +236,18 @@ final class QuickPanelRowView: NSView {
         let rebuild = new.kind != row.kind || new.icon != row.icon || new.actions != row.actions
         row = new
         if rebuild {
+            let shown = offer
             subviews.forEach { $0.removeFromSuperview() }
             buttons = [:]
+            offer = nil
             build()
+            setOffer(shown)
             doneCircle?.setFilled(wasDone, animated: false)
         }
         titleLabel.stringValue = words
-        noteLabel.stringValue = new.note ?? ""
-        noteLabel.isHidden = new.note == nil
+        drawNote()
+        soonLabel.stringValue = new.soon ?? ""
+        soonLabel.isHidden = new.soon == nil
         setAccessibilityLabel(words)
         setAccessibilityTitle(words)
         doneCircle?.setAccessibilityLabel("Done: \(new.title)")
@@ -241,10 +264,47 @@ final class QuickPanelRowView: NSView {
 
     func startFolding() { folding = true }
 
+    /// Shows `new` in the note's place on the first line, or the note again when nil (5.6).
+    func setOffer(_ new: QuickPanelOfferView?) {
+        guard new !== offer || new?.superview !== firstLine else { return }
+        offer?.removeFromSuperview()
+        offer = new
+        if let new, let line = firstLine, let at = line.arrangedSubviews.firstIndex(of: noteLabel) {
+            line.insertArrangedSubview(new, at: at + 1)
+        }
+        drawNote()
+    }
+
+    private func drawNote() {
+        noteLabel.stringValue = row.note ?? ""
+        noteLabel.isHidden = row.note == nil || offer != nil
+        noteLabel.textColor =
+            isEvent ? Tokens.Color.pillLabel
+            : Self.warningNotes.contains(row.note ?? "") ? Tokens.Color.orangeText
+            : Tokens.Color.pillLabelSecondary
+    }
+
     private func build() {
         setAccessibilityIdentifier("row:" + row.id)
         setAccessibilityLabel(words)
         setAccessibilityTitle(words)
+        layer?.cornerRadius = isEvent ? Tokens.Radius.card : Tokens.Radius.control
+        titleLabel.textColor = Tokens.Color.pillLabel
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.stringValue = words
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The title takes the room left, so the note and the buttons sit on the right.
+        titleLabel.setContentHuggingPriority(.init(1), for: .horizontal)
+        titleLabel.setAccessibilityElement(false)
+        noteLabel.stringValue = row.note ?? ""
+        noteLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        if isEvent {
+            buildEventCard()
+            return
+        }
+        setHeight(Tokens.Size.rowHeight)
+        doneCircle = nil
+        secondLine = nil
 
         let first = line()
         if row.actions.contains("done") {
@@ -258,48 +318,44 @@ final class QuickPanelRowView: NSView {
             doneCircle = circle
             first.addArrangedSubview(circle)
         } else {
-            doneCircle = nil
+            // An empty slot where the circle would be: the icon sits in the tasks' icon column
+            // and every title starts on the same edge.
+            let slot = NSView()
+            slot.widthAnchor.constraint(equalToConstant: QuickPanelDoneCircle.size).isActive = true
+            first.addArrangedSubview(slot)
         }
         iconName = row.icon
         let icon = NSImageView(image: quickPanelIcon(row.icon))
         icon.contentTintColor = Tokens.Color.pillLabelSecondary
         icon.imageScaling = .scaleProportionallyDown
         icon.setAccessibilityElement(false)
-        icon.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 14).isActive = true
+        icon.widthAnchor.constraint(equalToConstant: Self.iconSize).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: Self.iconSize).isActive = true
         first.addArrangedSubview(icon)
 
         titleLabel.font = .systemFont(ofSize: Tokens.Text.body)
-        titleLabel.textColor = Tokens.Color.pillLabel
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.stringValue = words
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // The title takes the room left, so the note and the buttons sit on the right.
-        titleLabel.setContentHuggingPriority(.init(1), for: .horizontal)
-        titleLabel.setAccessibilityElement(false)
         first.addArrangedSubview(titleLabel)
-
         noteLabel.font = .systemFont(ofSize: Tokens.Text.subheadline)
-        noteLabel.textColor = Tokens.Color.pillLabelSecondary
-        noteLabel.stringValue = row.note ?? ""
-        noteLabel.isHidden = row.note == nil
-        noteLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         first.addArrangedSubview(noteLabel)
+        drawNote()
 
-        for action in row.actions where action == "join" || action == "review" {
-            first.addArrangedSubview(button(action, title: action == "join" ? "Join" : "Review"))
+        // The waiting row's Review is a quiet text button (frames A and C).
+        for action in row.actions where action == "review" {
+            first.addArrangedSubview(button(action, title: "Review", style: .quiet))
         }
         place(first, line: 0)
+        firstLine = first
 
         if isMail {
             let second = line()
-            // Under the text, never covering it (DESIGN.md, hover); buttons at their own width.
-            second.edgeInsets.left = 2 * Tokens.Space.n2 + 14
+            // Under the text, on its edge, never covering it (DESIGN.md, hover); buttons at their
+            // own width.
+            second.edgeInsets.left = Self.textEdge
             second.distribution = .gravityAreas
             for action in row.actions {
                 switch action {
                 case "reply": second.addArrangedSubview(button(action, title: "Reply"))
-                case "draft": second.addArrangedSubview(button(action, title: "Draft"))
+                case "draft": second.addArrangedSubview(button(action, title: "Draft", style: .primary))
                 case "more":
                     let more = button(action, title: "⋯")
                     more.setAccessibilityLabel("More")
@@ -311,9 +367,50 @@ final class QuickPanelRowView: NSView {
             second.wantsLayer = true
             place(second, line: 1)
             secondLine = second
-        } else {
-            secondLine = nil
         }
+    }
+
+    /// The event card: two lines, the time large on the left, the title with when it starts under
+    /// it in the accent text colour, and Join as the main button on the right (frames A and C).
+    private func buildEventCard() {
+        setHeight(2 * Tokens.Size.rowHeight)
+        doneCircle = nil
+        secondLine = nil
+        iconName = row.icon
+        noteLabel.font = .systemFont(ofSize: Tokens.Text.title3, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: Tokens.Text.body, weight: .semibold)
+        soonLabel.font = .systemFont(ofSize: Tokens.Text.callout, weight: .medium)
+        soonLabel.textColor = Tokens.Color.pillAccentText
+        soonLabel.stringValue = row.soon ?? ""
+        soonLabel.isHidden = row.soon == nil
+        soonLabel.lineBreakMode = .byTruncatingTail
+        soonLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        soonLabel.setAccessibilityIdentifier("soon:" + row.id)
+        drawNote()
+        let words = NSStackView(views: [titleLabel, soonLabel])
+        words.orientation = .vertical
+        words.alignment = .leading
+        words.spacing = 0
+        // The words take the room left, so Join sits on the right.
+        words.setHuggingPriority(.init(1), for: .horizontal)
+        words.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        let card = NSStackView(views: [noteLabel, words])
+        card.orientation = .horizontal
+        card.alignment = .centerY
+        card.spacing = Tokens.Space.n4
+        card.edgeInsets = NSEdgeInsets(top: 0, left: Tokens.Space.n3, bottom: 0, right: Tokens.Space.n3)
+        for action in row.actions where action == "join" {
+            card.addArrangedSubview(button(action, title: "Join", style: .primary))
+        }
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+        for c in [
+            card.leadingAnchor.constraint(equalTo: leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: trailingAnchor),
+            card.topAnchor.constraint(equalTo: topAnchor),
+            card.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ] { c.isActive = true }
+        firstLine = nil
     }
 
     private func line() -> NSStackView {
@@ -337,8 +434,8 @@ final class QuickPanelRowView: NSView {
         ] { c.isActive = true }
     }
 
-    private func button(_ action: String, title: String) -> QuickPanelButton {
-        let b = quickPanelButton(title)
+    private func button(_ action: String, title: String, style: QuickPanelButtonStyle = .raised) -> QuickPanelButton {
+        let b = quickPanelButton(title, style: style)
         b.target = self
         b.action = #selector(pressed(_:))
         b.identifier = NSUserInterfaceItemIdentifier(action)
@@ -353,30 +450,53 @@ final class QuickPanelRowView: NSView {
     }
 }
 
-/// A small borderless button of the panel: raised fill, the label colour.
+/// How a panel button is drawn.
+enum QuickPanelButtonStyle {
+    /// Raised fill, the label colour: Reply, ⋯, Not now.
+    case raised
+    /// The main action, the accent button (DESIGN.md: the accent is for the main button):
+    /// `accentStrong` under `onAccent`, 5.4 to 1, since `accent` under white is 4.3 to 1, short of
+    /// WCAG AA's 4.5 for text this size.
+    case primary
+    /// No fill, the secondary label colour: Review, "n more in HyperMe".
+    case quiet
+}
+
+/// A small borderless button of the panel, in `style`.
 @MainActor
-func quickPanelButton(_ title: String) -> QuickPanelButton {
+func quickPanelButton(_ title: String, style: QuickPanelButtonStyle = .raised) -> QuickPanelButton {
     let b = QuickPanelButton(title: title, target: nil, action: nil)
     b.isBordered = false
     b.wantsLayer = true
-    b.layer?.backgroundColor = Tokens.Color.pillRaised.cgColor
+    let fill: NSColor = switch style {
+    case .raised: Tokens.Color.pillRaised
+    case .primary: Tokens.Color.accentStrong
+    case .quiet: .clear
+    }
+    b.layer?.backgroundColor = fill.cgColor
     b.layer?.cornerRadius = Tokens.Radius.control
-    b.font = .systemFont(ofSize: Tokens.Text.callout, weight: .medium)
-    b.contentTintColor = Tokens.Color.pillLabel
+    b.font = .systemFont(ofSize: Tokens.Text.callout, weight: style == .quiet ? .regular : .medium)
+    b.contentTintColor = switch style {
+    case .raised: Tokens.Color.pillLabel
+    case .primary: Tokens.Color.onAccent
+    case .quiet: Tokens.Color.pillLabelSecondary
+    }
     b.setAccessibilityLabel(title)
     b.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightSmall).isActive = true
-    b.widthAnchor.constraint(greaterThanOrEqualToConstant: b.intrinsicContentSize.width + 2 * Tokens.Space.n2)
+    let pad = style == .quiet ? 0 : 2 * Tokens.Space.n2
+    b.widthAnchor.constraint(greaterThanOrEqualToConstant: b.intrinsicContentSize.width + pad)
         .isActive = true
     return b
 }
 
-/// The GitHub offer in the note line under its row: the question, Yes (with "⏎" when ↵ may
-/// answer it) and Not now.
+/// The GitHub offer, in the note's place on its ticked row (5.6, "in the note line"): the
+/// question, "⏎" when ↵ may answer it, Yes (the main button) and Not now. The question shortens to
+/// what fits; it never wraps.
 final class QuickPanelOfferView: NSStackView {
     let rowId: String
     let question = NSTextField(labelWithString: "")
     let keysHint = NSTextField(labelWithString: "⏎")
-    let yes = quickPanelButton("Yes")
+    let yes = quickPanelButton("Yes", style: .primary)
     let notNow = quickPanelButton("Not now")
 
     init(_ offer: PanelOffer) {
@@ -385,9 +505,7 @@ final class QuickPanelOfferView: NSStackView {
         orientation = .horizontal
         spacing = Tokens.Space.n2
         alignment = .centerY
-        edgeInsets = NSEdgeInsets(top: 0, left: 2 * Tokens.Space.n2 + 14, bottom: 0, right: Tokens.Space.n2)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: Tokens.Size.rowHeight).isActive = true
         // A stack view is not an accessibility element by itself: without this the offer's id
         // never reaches the reader, only its buttons do (spec 1049 slice 3, e2e run 50529416753).
         setAccessibilityElement(true)
@@ -396,7 +514,9 @@ final class QuickPanelOfferView: NSStackView {
         question.font = .systemFont(ofSize: Tokens.Text.callout)
         question.textColor = Tokens.Color.pillLabelSecondary
         question.lineBreakMode = .byTruncatingTail
-        question.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        question.maximumNumberOfLines = 1
+        // The question gives way before the row's title does.
+        question.setContentCompressionResistancePriority(.init(NSLayoutConstraint.Priority.defaultLow.rawValue - 1), for: .horizontal)
         keysHint.font = .systemFont(ofSize: Tokens.Text.callout)
         keysHint.textColor = Tokens.Color.pillLabelSecondary
         keysHint.setAccessibilityIdentifier("offer-keys:" + offer.rowId)
@@ -414,16 +534,27 @@ final class QuickPanelOfferView: NSStackView {
     }
 }
 
-/// To do's list: the rows (at most ten and the event line, as Rust sends them), the offer, "n more
-/// in HyperMe" and "n done", in a scroll view. Owns hover and the motion of section 5.6.
+/// To do's list: the rows (at most ten and the event card, as Rust sends them), "Click to choose"
+/// directly under the last row, and "+ n more in HyperMe · n done" as one quiet line (frame C), in
+/// a scroll view. Owns hover and the motion of section 5.6.
 final class QuickPanelRowList: NSView {
     /// The key every animation of the list is added under, so a test finds what runs.
     static let motionKey = "quickPanel.motion"
 
     let scroll = NSScrollView()
     let stack = QuickPanelFlippedStack()
-    let moreButton = quickPanelButton("")
+    let moreButton = quickPanelButton("", style: .quiet)
     let doneLabel = NSTextField(labelWithString: "")
+    /// "+ n more in HyperMe · n done" on the rows' leading edge: the "+", the "more" button, the
+    /// "·" between them when both show, and "n done".
+    let footer = NSStackView()
+    private let plusLabel = NSTextField(labelWithString: "+")
+    private let dotLabel = NSTextField(labelWithString: "·")
+    /// Shown once the panel keys let go while there are rows (5.4), directly under the last row.
+    let clickToChoose = NSTextField(labelWithString: "Click to choose")
+    private let clickToChooseLine = NSStackView()
+    /// "n more in HyperMe" at its words' width, so "·" follows it closely.
+    private lazy var moreWidth = moreButton.widthAnchor.constraint(equalToConstant: 0)
     /// The model's rows, in its order.
     private(set) var rows: [QuickPanelRowView] = []
     private(set) var offerView: QuickPanelOfferView?
@@ -483,16 +614,32 @@ final class QuickPanelRowList: NSView {
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
         ] { c.isActive = true }
 
-        moreButton.layer?.backgroundColor = NSColor.clear.cgColor
-        moreButton.contentTintColor = Tokens.Color.pillAccentText
         moreButton.alignment = .left
         moreButton.target = self
         moreButton.action = #selector(morePressed)
         moreButton.setAccessibilityIdentifier("more")
-        doneLabel.font = .systemFont(ofSize: Tokens.Text.callout)
-        doneLabel.textColor = Tokens.Color.pillLabelSecondary
         doneLabel.setAccessibilityIdentifier("done-line")
-        doneLabel.heightAnchor.constraint(equalToConstant: Tokens.Size.rowHeight).isActive = true
+        for label in [plusLabel, dotLabel, doneLabel, clickToChoose] {
+            label.font = .systemFont(ofSize: Tokens.Text.callout)
+            label.textColor = Tokens.Color.pillLabelSecondary
+        }
+        plusLabel.setAccessibilityElement(false)
+        dotLabel.setAccessibilityElement(false)
+        clickToChoose.setAccessibilityIdentifier("click-to-choose")
+        clickToChoose.isHidden = true
+        // Both lines start on the rows' leading inset, where the done circle does.
+        for (line, views) in [(footer, [plusLabel, moreButton, dotLabel, doneLabel]), (clickToChooseLine, [clickToChoose])] {
+            line.orientation = .horizontal
+            line.alignment = .centerY
+            line.spacing = Tokens.Space.n1
+            // Layer-backed, so it moves with a row that grows (5.6).
+            line.wantsLayer = true
+            line.edgeInsets = NSEdgeInsets(top: 0, left: Tokens.Space.n2, bottom: 0, right: Tokens.Space.n2)
+            line.setHuggingPriority(.init(1), for: .horizontal)
+            views.forEach(line.addArrangedSubview)
+            line.addArrangedSubview(NSView())
+            line.heightAnchor.constraint(equalToConstant: Tokens.Size.rowHeight).isActive = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -545,24 +692,28 @@ final class QuickPanelRowList: NSView {
         } else {
             offerView = nil
         }
+        for view in views { view.setOffer(offerView?.rowId == view.row.id ? offerView : nil) }
         moreButton.title = model.more ?? ""
+        moreWidth.constant = ceil(moreButton.attributedTitle.size().width)
+        moreWidth.isActive = true
         moreButton.setAccessibilityLabel(model.more)
         moreButton.setAccessibilityTitle(model.more)
         doneLabel.stringValue = model.doneLine ?? ""
+        plusLabel.isHidden = model.more == nil
+        moreButton.isHidden = model.more == nil
+        dotLabel.isHidden = model.more == nil || model.doneLine == nil
+        doneLabel.isHidden = model.doneLine == nil
+        clickToChoose.isHidden = model.held || model.rows.isEmpty
 
-        var arranged: [NSView] = []
-        for view in views {
-            arranged.append(view)
-            if let o = offerView, o.rowId == view.row.id { arranged.append(o) }
-        }
+        var arranged: [NSView] = views
         // A folding row keeps its place, after the view that was above it.
         for view in folding {
             let above = previous.prefix { $0 !== view }.last { a in arranged.contains { $0 === a } }
             let at = above.flatMap { a in arranged.firstIndex { $0 === a } }.map { $0 + 1 } ?? 0
             arranged.insert(view, at: at)
         }
-        if model.more != nil { arranged.append(moreButton) }
-        if model.doneLine != nil { arranged.append(doneLabel) }
+        if !clickToChoose.isHidden { arranged.append(clickToChooseLine) }
+        if model.more != nil || model.doneLine != nil { arranged.append(footer) }
         if arranged.map(ObjectIdentifier.init) != previous.map(ObjectIdentifier.init) {
             previous.forEach { $0.removeFromSuperview() }
             for v in arranged {
@@ -580,7 +731,7 @@ final class QuickPanelRowList: NSView {
         if was != highlighted, highlighted == nil, animated, let gone = was.flatMap(row(_:)), let layer = gone.layer {
             let fade = CABasicAnimation(keyPath: "backgroundColor")
             fade.fromValue = Tokens.Color.accentSelected.cgColor
-            fade.toValue = NSColor.clear.cgColor
+            fade.toValue = gone.restColor.cgColor
             fade.duration = QuickPanelMotion.highlightFade
             fade.timingFunction = QuickPanelMotion.easing
             layer.add(fade, forKey: Self.motionKey)
@@ -614,7 +765,7 @@ final class QuickPanelRowList: NSView {
         for view in rows {
             let color: NSColor =
                 view.row.id == highlighted ? Tokens.Color.accentSelected
-                : view.row.id == pointerRow ? Tokens.Color.hover : .clear
+                : view.row.id == pointerRow && !view.isEvent ? Tokens.Color.hover : view.restColor
             view.layer?.backgroundColor = color.cgColor
         }
         CATransaction.commit()
