@@ -1940,7 +1940,17 @@ mod tests {
         for _ in 0..=MAX_SCREENS {
             over.extend_from_slice(&ctx[5..9]);
         }
-        for bad in [&ctx[..4], &[][..], &ctx[..8], &half[..], &over[..]] {
+        // Two screens named, one screen's values sent.
+        let mut short = ctx[..9].to_vec();
+        short[4] = 2.0;
+        for bad in [
+            &ctx[..4],
+            &[][..],
+            &ctx[..8],
+            &half[..],
+            &over[..],
+            &short[..],
+        ] {
             assert_eq!(
                 place_in(bad, hyper, panel, side, (0.0, -1.0)),
                 None,
@@ -2017,5 +2027,25 @@ mod tests {
                 "{old} to {new}"
             );
         }
+    }
+
+    /// Spec 1049 R-10 and interface.md, "The model, version 1": a panel asked to open on a tab
+    /// past the last opens on the last, and says that tab's own empty line, not To do's.
+    #[test]
+    fn opened_past_the_last_tab_shows_the_last() {
+        let place = Some(Place::bottom_centre(LAPTOP));
+        let panel = Panel::opened(place, LAPTOP, SHEET_DEFAULT, TABS, 0);
+        assert_eq!(panel.model().empty, "No dictations yet");
+    }
+
+    /// Spec 1049 R-8: the frame holds the pointer on its left and top edges but not on its right
+    /// and bottom ones, so two frames side by side never both hold one point.
+    #[test]
+    fn the_right_and_bottom_edges_are_outside() {
+        let panel = open_panel();
+        let f = panel.frame;
+        assert!(panel.holds_pointer((f.x, f.y)));
+        assert!(!panel.holds_pointer((f.right(), f.y + 1.0)));
+        assert!(!panel.holds_pointer((f.x + 1.0, f.bottom())));
     }
 }
