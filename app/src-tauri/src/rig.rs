@@ -257,6 +257,29 @@ fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
     }))
 }
 
+/// Spec 1049 AC-8: the addresses the app asked the system to open under a scenario, in order
+/// (Reply's Gmail thread, Join's meeting), for `GET /rig/opened`.
+static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Under a scenario, records `url` in place of opening it, so a runner opens no browser and a
+/// test reads what would have opened (`GET /rig/opened`); `true` when recorded. Without a
+/// scenario it records nothing and the caller opens the address as usual.
+pub fn record_opened(url: &str) -> bool {
+    if scenario().is_none() {
+        return false;
+    }
+    OPENED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(url.to_owned());
+    true
+}
+
+/// `GET /rig/opened`: every address [`record_opened`] kept, oldest first, as a JSON array.
+fn opened() -> serde_json::Value {
+    serde_json::json!(*OPENED.lock().unwrap_or_else(|p| p.into_inner()))
+}
+
 /// How long `POST /rig/press` holds the key, as the scenarios' timed presses do.
 const PRESS_HOLD: Duration = Duration::from_millis(1600);
 
@@ -925,7 +948,8 @@ mod stand_ins {
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/hits` every model request and
     /// warm-up in order, by port (spec 1037, R-9); `GET /rig/marks` the mark's state
     /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
-    /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5).
+    /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5); `GET /rig/opened` the
+    /// addresses the app would have opened (spec 1049 AC-8).
     pub async fn serve_cleanup(listener: TcpListener, cleanup: super::Cleanup) {
         let port = listener.local_addr().map_or(0, |a| a.port());
         while let Ok((tcp, _)) = listener.accept().await {
@@ -979,6 +1003,8 @@ mod stand_ins {
                 "application/json",
                 super::google::drafts(&labels).to_string(),
             )
+        } else if request.starts_with("GET /rig/opened ") {
+            ("application/json", super::opened().to_string())
         } else if request.starts_with("GET /rig/speech-starts ") {
             let starts = SPEECH_STARTS
                 .lock()
@@ -2174,6 +2200,54 @@ reasoning = ["off"]
         assert_eq!(
             panel_request(&post("/v1/chat/completions", "{}"), None),
             None
+        );
+    }
+
+    /// Spec 1049 AC-8 (Reply and Join, "the rig records the URL opened"): under a scenario the
+    /// one place the app opens a web address (`tasks_open_meeting`, which Reply goes through too)
+    /// records it instead of opening a browser, and `GET /rig/opened` answers every recorded
+    /// address in order; without a scenario nothing is recorded, so the caller opens it.
+    #[test]
+    fn the_rig_records_each_address_the_app_opens() {
+        let url = "https://meet.example.com/rig-unit-recorded";
+        assert!(!record_opened(url), "no scenario: not recorded");
+        let home = Home::new("opened");
+        let _forced = forced::scenario(scenario_in(home.0.join("data"), home.0.join("logs")));
+        assert_eq!(crate::tasks::tasks_open_meeting(url.to_owned()), Ok(()));
+        assert!(record_opened(
+            "https://mail.google.com/mail/u/0/#all/rig-unit"
+        ));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let body = runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(stand_ins::serve_cleanup(
+                listener,
+                scenario_in(home.0.join("data"), home.0.join("logs")).cleanup,
+            ));
+            let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            tcp.write_all(b"GET /rig/opened HTTP/1.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            tcp.read_to_string(&mut answer).await.unwrap();
+            answer.split_once("\r\n\r\n").unwrap().1.to_owned()
+        });
+        let opened: Vec<String> = serde_json::from_str(&body).unwrap();
+        let at = opened
+            .iter()
+            .position(|u| u == url)
+            .expect("Join's address");
+        assert_eq!(
+            opened.get(at + 1).map(String::as_str),
+            Some("https://mail.google.com/mail/u/0/#all/rig-unit"),
+            "{opened:?}"
         );
     }
 
