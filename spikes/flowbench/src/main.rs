@@ -222,6 +222,12 @@ struct Args {
     #[arg(long)]
     in_mail: bool,
 
+    /// --split: a dictionary file in the app's format (one term a line, `written: heard, …`);
+    /// each case's context then carries the app's dictionary line, as a dictation would (#1037,
+    /// AC-14's second thread run). Default: no dictionary
+    #[arg(long, value_name = "PATH")]
+    dictionary: Option<PathBuf>,
+
     /// Stage 2 model for --commands, as provider:model[:effort]; default: the app's cleanup
     #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
     classifier: String,
@@ -698,6 +704,10 @@ async fn split_run(args: &Args) -> Result<()> {
         now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
         time_zone: time_zone(),
         app: args.app.clone(),
+        dictionary: match &args.dictionary {
+            Some(path) => split::dictionary_line(&std::fs::read_to_string(path)?)?,
+            None => String::new(),
+        },
     })
     .await?;
     let content = commands::header()?

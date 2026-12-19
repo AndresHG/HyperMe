@@ -1,0 +1,12 @@
+# Ten made-up terms for AC-14's second thread run (spec 1037): the app's dictionary format,
+# one term a line, `written: heard, …`. No real names.
+Kubernetes: cubernetes
+OAuth: oh auth
+PostgreSQL: postgres q l
+Quarkly: quarkley
+Zentrix: sentrix
+Vellum Labs: vellum lab
+nginx: engine x
+Grafana
+Terraform
+Brightwave: bright wave

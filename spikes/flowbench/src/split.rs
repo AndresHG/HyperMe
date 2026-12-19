@@ -381,6 +381,22 @@ pub struct Options<'a> {
     pub now: PrimitiveDateTime,
     pub time_zone: String,
     pub app: String,
+    /// The app's dictionary line for every case ([`dictionary_line`]); empty for none.
+    pub dictionary: String,
+}
+
+/// #1037, AC-14: the dictionary line the app puts in a command's context, from a file in the
+/// app's dictionary format (`Dictionary::parse`), at the default config's cap. Refused when the
+/// file holds no term, so a run that meant ten terms never runs with none.
+pub fn dictionary_line(text: &str) -> Result<String> {
+    let cap = hyperme_core::config::Config::default()
+        .dictation
+        .dictionary_prompt_cap as usize;
+    let line = hyperme_core::dictionary::Dictionary::parse(text).prompt_line(cap);
+    if line.is_empty() {
+        bail!("the dictionary file holds no term, or more than the cap of {cap}");
+    }
+    Ok(line)
 }
 
 /// Runs one case through `setup`.
@@ -425,7 +441,7 @@ async fn one(
         rules: world.rules,
         time_zone: opts.time_zone.clone(),
         app: Some(opts.app.clone()),
-        dictionary: String::new(),
+        dictionary: opts.dictionary.clone(),
         selection: fixture.selection.clone(),
     };
     let before = setup.fields.model.usage();
@@ -621,6 +637,12 @@ connections opened before the run. The app's deadline from key release to the ca
         opts.world.deadline_ms,
         opts.stt_ms,
     ));
+    // #1037, AC-14: the two thread runs differ only by the dictionary; the report says which.
+    out.push_str(if opts.dictionary.is_empty() {
+        "Dictionary: none.\n\n"
+    } else {
+        "Dictionary: the app's line from --dictionary, in every case's context.\n\n"
+    });
     for line in opts.skipped {
         out.push_str(&format!("Not run: {line}.\n\n"));
     }
@@ -845,6 +867,54 @@ mod tests {
             now: parse_now("2026-12-18 10:00").unwrap(),
             time_zone: "UTC".to_owned(),
             app: "Notes".to_owned(),
+            dictionary: String::new(),
+        }
+    }
+
+    // #1037, AC-14: the thread run is done again with ten dictionary terms; the bench hands the
+    // app's own dictionary line to each case, so the joined request carries it as the app's does.
+    #[tokio::test]
+    async fn a_dictionary_reaches_the_request_as_the_apps_line() {
+        let world = world();
+        let (base, handle) = testserver::serve(vec![tool_answer(
+            "add_tasks",
+            r#"{"tasks": [{"title": "call the plumber"}]}"#,
+        )])
+        .await;
+        let setups = [Setup {
+            label: "joined".to_owned(),
+            option: "a, joined".to_owned(),
+            router: Router::Joined,
+            fields: chat(&base),
+        }];
+        let line = dictionary_line("# terms\nKubernetes\nQuarkly: quarkley\n").unwrap();
+        assert!(
+            line.contains("Kubernetes") && line.contains("Quarkly"),
+            "{line}"
+        );
+        let mut opts = options(&world, &setups);
+        opts.dictionary = line.clone();
+        let shared = Mutex::new(HashMap::new());
+        one(&opts, &setups[0], &routed_case(), 1, &shared, &[]).await;
+        let requests = handle.await.unwrap();
+        // The request is JSON: the line is in it as a JSON string's escaped text.
+        let escaped = serde_json::to_string(&line).unwrap();
+        assert!(
+            requests[0].contains(&escaped[1..escaped.len() - 1]),
+            "the request lacks the dictionary line"
+        );
+        assert!(dictionary_line("# only a comment\n").is_err());
+        // The file AC-14's second thread run reads: ten terms, all in the line.
+        let ten = include_str!("../dictionary-ten.txt");
+        assert_eq!(
+            hyperme_core::dictionary::Dictionary::parse(ten)
+                .terms()
+                .len(),
+            10
+        );
+        let line = dictionary_line(ten).unwrap();
+        for term in ["Kubernetes", "Brightwave", "Vellum Labs", "nginx"] {
+            assert!(line.contains(term), "{term} not in {line}");
         }
     }
 
