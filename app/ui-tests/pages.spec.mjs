@@ -1901,6 +1901,36 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
   });
 }
 
+// #1116: WebKit can run a page's script before its stylesheet applies. A menu open from the start
+// then had no tokens and no size to place itself by, and stayed at the window's corner (0, 0) for
+// good. With the stylesheets held back, every frame where the menu is visible has it at its point
+// (the gallery opens it at 320, 360), never at the corner on the way there.
+test('controls-menu-placed-before-it-shows', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__menuFrames = [];
+    const look = () => {
+      const menu = document.querySelector('[role="menu"]');
+      if (menu) {
+        const box = menu.getBoundingClientRect();
+        window.__menuFrames.push({ x: box.x, y: box.y, visible: getComputedStyle(menu).visibility === 'visible' });
+      }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.route('**/*.css', async (route) => {
+    await new Promise((done) => setTimeout(done, 400));
+    await route.continue();
+  });
+  await open(page, 'gallery.html?menu', { width: 760, height: 720 });
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  expect(await menu.boundingBox()).toMatchObject({ x: 320, y: 360 });
+  const frames = await page.evaluate(() => window.__menuFrames);
+  expect(frames.length).toBeGreaterThan(0);
+  expect(frames.filter((f) => f.visible && (f.x !== 320 || f.y !== 360))).toEqual([]);
+});
+
 // #374, AC-2: the sheet Esc closes is the one drawn on top, whatever their order in the page: a
 // sheet opened over another is drawn over it even when it comes earlier in the page.
 test('controls-sheet-order', async ({ page }) => {

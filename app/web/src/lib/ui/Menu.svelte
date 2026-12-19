@@ -41,18 +41,37 @@
   let menu = $state<HTMLElement>();
   let left = $state(0);
   let top = $state(0);
+  let placed = $state(false);
   // Placed once drawn, so its own size is known; before the frame is painted. It keeps the
-  // window's inset (--space-2) and, above a button, the gap under menus (--space-1).
+  // window's inset (--space-2) and, above a button, the gap under menus (--space-1). It stays
+  // hidden until placed: WebKit can run the page's script before its stylesheet applies, and a
+  // menu open from the start then had no tokens and no size yet, and stayed at the window's
+  // corner (#1116). It is placed again on the next frame, once the stylesheet is in.
   $effect(() => {
-    if (!menu) return;
+    if (!menu) {
+      placed = false;
+      return;
+    }
+    const el = menu;
     void items.length;
-    const space = (name: string) => parseFloat(getComputedStyle(menu!).getPropertyValue(name));
-    const inset = space('--space-2');
-    const inside = (at: number, size: number, room: number) => Math.max(inset, Math.min(at, room - size - inset));
-    const height = menu.offsetHeight;
-    const up = above === undefined ? -1 : above - space('--space-1') - height;
-    left = inside(x, menu.offsetWidth, innerWidth);
-    top = y + height > innerHeight - inset && up >= inset ? up : inside(y, height, innerHeight);
+    const want = { x, y, above };
+    let frame = 0;
+    const place = () => {
+      const space = (name: string) => parseFloat(getComputedStyle(el).getPropertyValue(name));
+      const inset = space('--space-2');
+      if (Number.isNaN(inset)) {
+        frame = requestAnimationFrame(place);
+        return;
+      }
+      const inside = (to: number, size: number, room: number) => Math.max(inset, Math.min(to, room - size - inset));
+      const height = el.offsetHeight;
+      const up = want.above === undefined ? -1 : want.above - space('--space-1') - height;
+      left = inside(want.x, el.offsetWidth, innerWidth);
+      top = want.y + height > innerHeight - inset && up >= inset ? up : inside(want.y, height, innerHeight);
+      placed = true;
+    };
+    place();
+    return () => cancelAnimationFrame(frame);
   });
 
   $effect(() => {
@@ -84,7 +103,7 @@
 <svelte:window onkeydowncapture={onkeydown} onmousedown={() => (open = false)} />
 
 {#if open}
-  <div class="menu" role="menu" aria-label={label} bind:this={menu} style:left="{left}px" style:top="{top}px">
+  <div class="menu" role="menu" aria-label={label} bind:this={menu} style:left="{left}px" style:top="{top}px" style:visibility={placed ? null : 'hidden'}>
     {#each items as item, i (item.id)}
       <div
         role="menuitem"
