@@ -190,6 +190,8 @@ jobs:
             ${{ runner.temp }}/live/*.out
             ${{ runner.temp }}/live/logs
             ${{ runner.temp }}/live/run2/logs
+            ${{ runner.temp }}/live/tab-click
+            ${{ runner.temp }}/live/hover/*.jsonl
           retention-days: 7
           if-no-files-found: warn
 
