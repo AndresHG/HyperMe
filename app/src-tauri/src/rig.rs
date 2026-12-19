@@ -2407,7 +2407,10 @@ reasoning = ["off"]
     fn the_rig_sends_the_panel_keys_in_order() {
         use hyperme_platform::card_keys::CardKey;
         assert_eq!(
-            rig_keys("down,return,return,cmd-z,shift-return,cmd-return,cmd-up,cmd-3,up").unwrap(),
+            rig_keys(
+                "down,return,return,cmd-z,shift-return,cmd-return,cmd-up,cmd-1,cmd-2,cmd-3,up"
+            )
+            .unwrap(),
             [
                 CardKey::Down,
                 CardKey::Return,
@@ -2416,6 +2419,8 @@ reasoning = ["off"]
                 CardKey::ShiftReturn,
                 CardKey::CmdReturn,
                 CardKey::CmdUp,
+                CardKey::CmdDigit(1),
+                CardKey::CmdDigit(2),
                 CardKey::CmdDigit(3),
                 CardKey::Up,
             ]
