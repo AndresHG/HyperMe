@@ -106,10 +106,131 @@ pub struct View {
     roles: Vec<RoleView>,
     /// Every provider dictation may send to, fallbacks included, for Privacy (R-29).
     destinations: Vec<config::Destination>,
+    /// Advanced's "Voice commands model" row (spec 1037, R-10, R-14), when the config was read.
+    commands: Option<CommandsView>,
     setup: SetupView,
     version: &'static str,
     /// The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11).
     bubble: bool,
+}
+
+/// Advanced's "Voice commands model" row (spec 1037, R-10, R-10a, R-14): the model that runs
+/// commands, whether Automatic chose it and why, and the models the person may pick instead.
+#[derive(Debug, Serialize, specta::Type)]
+struct CommandsView {
+    /// No `[models.commands]`: Automatic chose (R-11).
+    automatic: bool,
+    /// Under Automatic, which model it chose and why, in one line (R-14); empty for a pick.
+    line: String,
+    provider: String,
+    provider_name: String,
+    model: String,
+    /// The level it runs at; none for the provider's default.
+    reasoning: Option<String>,
+    /// The levels the model takes, for the level control shown for a pick (R-10a).
+    levels: Vec<String>,
+    /// Every model that calls tools, of each provider with a key (R-10).
+    options: Vec<CommandsOption>,
+}
+
+/// One model the "Voice commands model" menu offers (R-10, R-10a).
+#[derive(Debug, Serialize, specta::Type)]
+struct CommandsOption {
+    provider: String,
+    provider_name: String,
+    model: String,
+    /// The level it is picked at: a scored model's measured level, so the pick is scored (R-1);
+    /// none, the provider's default, for any other.
+    level: Option<String>,
+}
+
+/// The "Voice commands model" row from the held choice (spec 1037, R-10, R-10a, R-14).
+fn commands_view(
+    config: &Config,
+    choice: &config::CommandsChoice,
+    keys: &dyn SecretStore,
+) -> CommandsView {
+    let task = &choice.task;
+    let name = |id: &str| {
+        config
+            .provider(id)
+            .map_or(id, |p| p.name.as_str())
+            .to_owned()
+    };
+    let line = match choice.how {
+        config::How::Picked => String::new(),
+        config::How::Automatic => format!(
+            "Automatic: {} {}, the most accurate of your providers on HyperMe's command test{}",
+            name(&task.provider),
+            task.model,
+            choice
+                .score
+                .as_ref()
+                .and_then(|s| month_year(&s.measured))
+                .map(|when| format!(" ({when})"))
+                .unwrap_or_default()
+        ),
+        config::How::Unmeasured => format!(
+            "Automatic: {} {}, not yet measured for commands",
+            name(&task.provider),
+            task.model
+        ),
+    };
+    let options = config
+        .providers_for(Role::Commands)
+        .filter(|(id, _)| any::key_ready(config, id, keys))
+        .flat_map(|(id, entry)| {
+            entry
+                .models
+                .iter()
+                .filter(|m| m.tools)
+                .map(move |m| CommandsOption {
+                    provider: id.to_owned(),
+                    provider_name: entry.name.clone(),
+                    model: m.id.clone(),
+                    level: m
+                        .commands
+                        .iter()
+                        .find(|s| s.split == config::JOINED)
+                        .map(|s| s.reasoning.clone()),
+                })
+        })
+        .collect();
+    CommandsView {
+        automatic: choice.how != config::How::Picked,
+        line,
+        provider: task.provider.clone(),
+        provider_name: name(&task.provider),
+        model: task.model.clone(),
+        reasoning: task.reasoning.clone(),
+        levels: config
+            .provider(&task.provider)
+            .and_then(|p| p.models.iter().find(|m| m.id == task.model))
+            .map(|m| m.reasoning.clone())
+            .unwrap_or_default(),
+        options,
+    }
+}
+
+/// "December 2026" from a measurement's date, `2026-12-18`.
+fn month_year(date: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let (year, rest) = date.split_once('-')?;
+    let month: usize = rest.get(..2)?.parse().ok()?;
+    Some(format!("{} {year}", MONTHS.get(month.checked_sub(1)?)?))
 }
 
 /// One row of the providers table: a role, what it uses, and what it could use.
@@ -380,7 +501,8 @@ pub fn settings_view(app: AppHandle) -> View {
     let path = config_path(&app);
     let loaded = load(&app);
     let keys = provider_keychain();
-    let commands = crate::runtime::commands_choice(&app).task;
+    let choice = crate::runtime::commands_choice(&app);
+    let commands = choice.task.clone();
     let config = loaded.as_deref().ok();
     // A provider that shares another's key (D-2) reads that one.
     let has_key = |provider: Option<&str>| {
@@ -396,6 +518,7 @@ pub fn settings_view(app: AppHandle) -> View {
         },
         roles: config.map_or_else(Vec::new, |c| roles_view(c, &keys, &commands)),
         destinations: config.map_or_else(Vec::new, |c| c.destinations(&commands)),
+        commands: config.map(|c| commands_view(c, &choice, &keys)),
         config: config.map(config_view),
         config_warnings: config.map_or_else(Vec::new, |c| {
             c.unknown_keys().iter().map(ToString::to_string).collect()
@@ -662,6 +785,40 @@ pub fn provider_choose(
     })?;
     use_new_providers(&app);
     Ok("saved")
+}
+
+/// Advanced's "Voice commands model" (spec 1037, R-10, R-11): a model of a provider with a key,
+/// at `level` (its measured level, or none for the provider's default), writes
+/// `[models.commands]`, even when it is the default model; no `provider` is Automatic, which
+/// removes it. The command models are built again on it (R-15).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commands_model_set(
+    app: AppHandle,
+    provider: Option<String>,
+    model: String,
+    level: Option<String>,
+) -> Result<(), String> {
+    match provider {
+        None => rewrite_config(&app, config::set_commands_automatic)?,
+        Some(provider) => {
+            let config = load(&app)?;
+            if !any::key_ready(&config, &provider, &provider_keychain()) {
+                return Err(format!("{provider} has no key"));
+            }
+            rewrite_config(&app, |text| {
+                config::choose_task_model(
+                    text,
+                    config::Task::Commands,
+                    &provider,
+                    &model,
+                    level.as_deref(),
+                )
+            })?;
+        }
+    }
+    use_new_providers(&app);
+    Ok(())
 }
 
 /// Sets a role's fallback (R-24a): tests the provider and model first, with the key it has,
@@ -1398,6 +1555,86 @@ mod tests {
         assert_eq!(
             (row.provider.as_str(), row.model.as_str()),
             ("anthropic", "claude-haiku-5-5")
+        );
+    }
+
+    /// Spec 1037 AC-13 (R-14): the Advanced row says which model Automatic chose and why, in one
+    /// line; with no scored model reachable, the default model, not yet measured; and nothing
+    /// for a pick.
+    #[test]
+    fn the_advanced_row_says_what_automatic_chose() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG};
+        use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+        let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("c.toml")).unwrap();
+        let keys = MemorySecretStore::default();
+        keys.set(config.key_account("groq"), "test-key").unwrap();
+        let view = |config: &Config| {
+            super::commands_view(
+                config,
+                &crate::runtime::choose_commands(config, &keys),
+                &keys,
+            )
+        };
+        let groq = view(&config);
+        assert!(groq.automatic);
+        assert_eq!(
+            groq.line,
+            "Automatic: Groq openai/gpt-oss-20b, not yet measured for commands"
+        );
+        keys.set(config.key_account("anthropic"), "test-key")
+            .unwrap();
+        let haiku = view(&config);
+        assert_eq!(
+            haiku.line,
+            "Automatic: Anthropic claude-haiku-5-5, the most accurate of your providers on \
+             HyperMe's command test (December 2026)"
+        );
+        assert_eq!(
+            (haiku.provider.as_str(), haiku.model.as_str()),
+            ("anthropic", "claude-haiku-5-5")
+        );
+        let picked = Config::parse(
+            &format!(
+                "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n"
+            ),
+            std::path::Path::new("c.toml"),
+        )
+        .unwrap();
+        let picked = view(&picked);
+        assert!(!picked.automatic);
+        assert_eq!(picked.line, "");
+    }
+
+    /// Spec 1037 R-10, R-10a: the Advanced menu offers every model that calls tools, of each
+    /// provider with a key, with the level beside it: a scored model at the level it was measured
+    /// at, any other at its provider's default.
+    #[test]
+    fn the_advanced_menu_offers_tool_models_of_providers_with_a_key() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG};
+        use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+        let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("c.toml")).unwrap();
+        let keys = MemorySecretStore::default();
+        keys.set(config.key_account("anthropic"), "test-key")
+            .unwrap();
+        let choice = crate::runtime::choose_commands(&config, &keys);
+        let menu = super::commands_view(&config, &choice, &keys).options;
+        assert!(!menu.is_empty());
+        assert!(menu.iter().all(|o| o.provider == "anthropic"), "{menu:?}");
+        let haiku = menu
+            .iter()
+            .find(|o| o.model == "claude-haiku-5-5")
+            .expect("Haiku offered");
+        assert_eq!(haiku.level.as_deref(), Some("low"));
+        assert_eq!(haiku.provider_name, "Anthropic");
+        let sonnet = menu
+            .iter()
+            .find(|o| o.model == "claude-sonnet-5-5")
+            .expect("Sonnet offered");
+        assert_eq!(sonnet.level, None);
+        let anthropic = config.provider("anthropic").unwrap();
+        assert!(
+            menu.iter()
+                .all(|o| anthropic.models.iter().any(|m| m.id == o.model && m.tools))
         );
     }
 

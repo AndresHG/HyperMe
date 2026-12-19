@@ -265,6 +265,12 @@
           { id: 'local', name: 'Local server', recommended: false, key_required: false, has_key: false, has_key_page: false, key_note: null, models: [] } ] },
       ],
       setup: { accessibility: true, input_monitoring: true, microphone_blocked: false, host_app: null }, version: '0.1.0', bubble: false,
+      // Spec 1037, R-10, R-14: Advanced's "Voice commands model" row, under Automatic.
+      commands: { automatic: true, line: "Automatic: Anthropic claude-haiku-5-5, the most accurate of your providers on HyperMe's command test (December 2026)",
+        provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-haiku-5-5', reasoning: 'low', levels: ['off', 'low', 'medium', 'high'], options: [
+          { provider: 'groq', provider_name: 'Groq', model: 'openai/gpt-oss-120b', level: null },
+          { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-haiku-5-5', level: 'low' },
+          { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5', level: null } ] },
     },
     connectors_view: { rows: [], setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }], privacy: null, pages: [], sheets: {} },
     diagnostics_view: { stages: [], warnings: '' },

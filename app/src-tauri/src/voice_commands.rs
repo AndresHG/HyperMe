@@ -833,15 +833,15 @@ pub const NO_PROVIDERS: &str = "Commands need the speech and cleanup keys; add t
 /// problem, then where to fix it; #748), each short enough for a card's one unwrapped line.
 const NO_KEY: (&str, &str) = (
     "Commands have no key",
-    "Add one in Settings → AI models → Voice commands",
+    "Add a key or pick a model in Settings → Advanced",
 );
 const NOT_SET_UP: (&str, &str) = (
     "Commands could not start",
-    "Check Settings → AI models → Voice commands",
+    "Check Settings → Advanced → Voice commands model",
 );
 
-/// A reason as one line, for the pill of a dictated command: "Commands have no key: add one in
-/// Settings → AI models → Voice commands".
+/// A reason as one line, for the pill of a dictated command: "Commands have no key: add a key
+/// or pick a model in Settings → Advanced" (spec 1037, R-10; #1086's default).
 fn one_line((title, line): (&str, &str)) -> String {
     let mut chars = line.chars();
     let first = chars.next().map(|c| c.to_lowercase().collect::<String>());
@@ -2521,7 +2521,7 @@ mod tests {
         assert!(matches!(
             &typed,
             Typed::Card(_, Some(view)) if view.title == "Commands have no key"
-                && view.lines == ["Add one in Settings → AI models → Voice commands"]
+                && view.lines == ["Add a key or pick a model in Settings → Advanced"]
         ));
         assert_eq!(
             (end, outcome, kind),
@@ -2588,20 +2588,20 @@ mod tests {
         let no_key = no_commands_model(ErrorKind::Auth);
         assert_eq!(
             no_key,
-            "Commands have no key: add one in Settings → AI models → Voice commands"
+            "Commands have no key: add a key or pick a model in Settings → Advanced"
         );
         assert_eq!(
             card(&no_key),
             (
                 "Commands have no key".to_owned(),
-                vec!["Add one in Settings → AI models → Voice commands".to_owned()]
+                vec!["Add a key or pick a model in Settings → Advanced".to_owned()]
             )
         );
         assert_eq!(
             card(&no_commands_model(ErrorKind::Other)),
             (
                 "Commands could not start".to_owned(),
-                vec!["Check Settings → AI models → Voice commands".to_owned()]
+                vec!["Check Settings → Advanced → Voice commands model".to_owned()]
             )
         );
         assert_eq!(
@@ -2645,7 +2645,7 @@ mod tests {
         assert_eq!(
             ran,
             Ran::Failed(
-                "Commands have no key: add one in Settings → AI models → Voice commands".to_owned()
+                "Commands have no key: add a key or pick a model in Settings → Advanced".to_owned()
             )
         );
         let ended: Vec<End> = host.ended.lock().unwrap().iter().map(|e| e.0).collect();

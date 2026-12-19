@@ -6,6 +6,12 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Voice commands now pick their model automatically; if you had set them to your default model,
+  check Settings → Advanced. The model is chosen under Advanced → Voice commands model, which says
+  which model Automatic chose and why (#1037).
+
 ## [0.3.2] - 2026-12-17
 
 Three fixes to mail drafts, found in the 0.3.1 sitting: a Draft you switch off closes, Gmail's

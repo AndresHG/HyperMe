@@ -323,6 +323,73 @@ test('settings-no-preview-row', async ({ page }) => {
   await expect(page.locator('#advanced')).not.toContainText(/preview/i);
 });
 
+// Spec 1037 AC-13 (R-10, R-10a, R-11, R-14): Advanced shows "Voice commands model" with the line
+// that says what Automatic chose; its menu has Automatic first, then each provider's models with
+// the level each is picked at; no level control under Automatic. A pick sends its provider, model
+// and level; Automatic sends no provider.
+test('settings-advanced-commands', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await page.locator('#general .row[data-words="advanced"] input').check();
+  await page.evaluate(() => window.openSettings('advanced'));
+  const row = page.locator('#commands-model');
+  await expect(row).toContainText('Voice commands model');
+  await expect(row.locator('#commands-model-line')).toHaveText(
+    "Automatic: Anthropic claude-haiku-5-5, the most accurate of your providers on HyperMe's command test (December 2026)",
+  );
+  const menu = row.getByRole('combobox', { name: 'Voice commands model' });
+  await expect(menu.locator('option')).toHaveText(['Automatic', 'openai/gpt-oss-120b · default', 'claude-haiku-5-5 · low', 'claude-sonnet-5-5 · default']);
+  await expect(menu.locator('optgroup')).toHaveCount(2);
+  await expect(menu).toHaveValue('');
+  await expect(row.getByRole('combobox', { name: 'Voice commands reasoning' })).toHaveCount(0);
+  await expect(page).toHaveScreenshot('settings-advanced-commands.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await menu.selectOption({ label: 'claude-haiku-5-5 · low' });
+  await menu.selectOption({ label: 'Automatic' });
+  const set = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'commands_model_set').map((c) => c.args));
+  expect(set).toEqual([
+    { provider: 'anthropic', model: 'claude-haiku-5-5', level: 'low' },
+    { provider: null, model: '', level: null },
+  ]);
+});
+
+// Spec 1037 R-10, R-10a (#1086's default): a pick shows its model and its level control.
+test('settings-advanced-commands-picked', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Read when Settings asks, after the fixture is set.
+    Object.defineProperty(window, '__mockSettingsPatch', {
+      get: () => ({ commands: { ...window.__fixtureSettings.commands, automatic: false, line: '', provider: 'groq', provider_name: 'Groq', model: 'openai/gpt-oss-120b', reasoning: null, levels: ['low', 'high'] } }),
+    });
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('advanced'));
+  const row = page.locator('#commands-model');
+  await expect(row.locator('#commands-model-line')).toHaveText('Groq openai/gpt-oss-120b');
+  await expect(row.getByRole('combobox', { name: 'Voice commands model' })).toHaveValue('groq\topenai/gpt-oss-120b');
+  await expect(row.getByRole('combobox', { name: 'Voice commands reasoning' }).locator('option')).toHaveText(['Provider default', 'low', 'high']);
+});
+
+// Spec 1037 R-10 (#1086's default): the Voice commands page keeps the key and the tools; its model
+// menu is one line that opens Advanced.
+test('settings-commands-points-to-advanced', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__mockSettingsPatch', {
+      get: () => {
+        const roles = window.__fixtureSettings.roles;
+        return { roles: [...roles, { ...roles[1], role: 'commands', label: 'Voice commands', fallback: null }] };
+      },
+    });
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('commands'));
+  const here = page.locator('#commands-model-here');
+  await expect(here).toHaveText('Model: Automatic (Anthropic claude-haiku-5-5) · Change in Advanced');
+  await expect(page.locator('#commands [role="radiogroup"]')).toHaveCount(0);
+  await here.getByRole('link', { name: 'Change in Advanced' }).click();
+  await expect(page.locator('#commands-model')).toBeVisible();
+  await expect(page.locator('.settings nav a[href="#advanced"]')).toBeVisible();
+});
+
 // Spec 391, R-6, AC-1, AC-17 (QS-4, owner, 4 December 2026): Settings → Shortcuts has the
 // quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check refuses (it
 // clashes with the dictation key) says why; a default that clashes says so on the row.

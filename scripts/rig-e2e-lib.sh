@@ -54,6 +54,9 @@ tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_chec
 # Spec 1037 AC-10: in `auto` too, a spoken command that stage 1 cannot decide reaches the scored
 # Commands host alone, on a port of its own.
 tests="$tests a_spoken_command_reaches_only_the_commands_host"
+# Spec 1037 AC-13: in `auto`, the Commands model is set under Advanced; it ends on Automatic, as
+# the tests above found it.
+tests="$tests the_commands_model_is_set_under_advanced"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
 # awaits slice 3 (rig/awaiting-checks.txt).
@@ -429,6 +432,79 @@ a_commands_test_checks_the_model_picked() {
     ok a_commands_test_checks_the_model_picked
   else
     not_ok a_commands_test_checks_the_model_picked "$why"
+  fi
+}
+
+# The Advanced row's state, as the page shows it: "<its line>|<the menu's value>", read only once
+# its line names <model> (a pick shows "<provider> <model>").
+advanced_row() {
+  js home "const r = document.querySelector('#commands-model');
+    return r ? r.querySelector('#commands-model-line').textContent + '|' + r.querySelector('select').value : null" \
+    | jq -r '. // empty' 2> /dev/null
+}
+advanced_row_names() { case "$(advanced_row)" in *"$1"*) return 0 ;; esac; return 1; }
+# advanced_pick <value>: picks a menu entry as a person does ("" is Automatic).
+advanced_pick() {
+  js home "const s = document.querySelector('#commands-model select'); s.value = $(jq -n --arg v "$1" '$v');
+    s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
+}
+commands_section_in_config() { grep -q '^\[models.commands\]$' "$work/data/config.toml" 2> /dev/null; }
+picked_in_config() {
+  sed -n '/^\[models.commands\]$/,/^\[/p' "$work/data/config.toml" 2> /dev/null | grep -q "^model = \"$scored_pick\"$"
+}
+no_commands_section() { ! commands_section_in_config; }
+# Spec 1037 AC-13 (R-10, R-11, R-14, R-16): with the scored stand-in's key saved, Advanced shows
+# "Voice commands model" with "Automatic: <its provider> <its model>, the most accurate …";
+# picking the other model writes [models.commands] with it, and Test then reaches that model, the
+# one shown; picking Automatic removes the section. The Voice commands page has no model menu,
+# only the line that sends to Advanced.
+the_commands_model_is_set_under_advanced() {
+  local saved before after why=""
+  invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
+  saved=$(answer key)
+  open_home home
+  if [ "$(echo "$saved" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    why="saving its key answered $saved"
+  elif ! until_n 10 settings_place advanced "!!document.querySelector('#commands-model')"; then
+    why="Advanced has no Voice commands model row"
+  elif ! until_n 10 advanced_row_names "Automatic: $scored_name $scored_model, the most accurate"; then
+    why="the row read '$(advanced_row)', not Automatic on $scored_name $scored_model"
+  fi
+  if [ -z "$why" ]; then
+    shot home advanced-commands-automatic
+    advanced_pick "$scored	$scored_pick"
+    if ! until_n 10 picked_in_config; then
+      why="picking $scored_pick left [models.commands] as: $(sed -n '/^\[models.commands\]$/,/^\[/p' "$work/data/config.toml" 2> /dev/null | tr '\n' ' ')"
+    elif ! until_n 10 advanced_row_names "$scored_name $scored_pick|$scored	$scored_pick"; then
+      why="after the pick the row read '$(advanced_row)'"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    before=$(rig_count /rig/requests "$scored_pick")
+    js home "document.querySelector('#commands-model button').click(); return true" > /dev/null
+    until_n 15 page_has home "Works · answered in"
+    after=$(rig_count /rig/requests "$scored_pick")
+    if ! is_number "$before" || ! is_number "$after" || [ "$after" -le "$before" ]; then
+      why="Test reached the shown $scored_pick ${before:-?} to ${after:-?} times; state '$(js home "return document.querySelector('#commands-model-state')?.textContent")'"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    if ! until_n 10 settings_place commands "!!document.querySelector('#commands-model-here')"; then
+      why="the Voice commands page has no line pointing to Advanced"
+    elif [ "$(js home "return !!document.querySelector('#commands .models')")" != false ]; then
+      why="the Voice commands page still shows a model menu"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    until_n 10 settings_place advanced "!!document.querySelector('#commands-model select')" > /dev/null
+    advanced_pick ""
+    until_n 10 no_commands_section || why="picking Automatic left [models.commands] in the config"
+  fi
+  gone_home
+  if [ -z "$why" ]; then
+    ok the_commands_model_is_set_under_advanced
+  else
+    not_ok the_commands_model_is_set_under_advanced "$why"
   fi
 }
 
@@ -1503,7 +1579,7 @@ start_of() {
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
-    a_spoken_command_reaches_only_the_commands_host) echo auto ;;
+    a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     panel_tabs_show_the_seed) echo panel ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
