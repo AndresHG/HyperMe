@@ -686,6 +686,23 @@ impl Panel {
         model(self.tab, todo, now_ms, self.held)
     }
 
+    /// The model `hm_panel_open` draws in a new opening's first frame (interface.md): nothing
+    /// selected, no offer, menu or undo, and To do as this opening's `read` found it, never the
+    /// last opening's rows (`None`: no read could be made before the open, so the last rows show
+    /// until the read after it).
+    pub fn opening_model(
+        &self,
+        todo: &mut Todo,
+        read: Option<panel_todo::List>,
+        now_ms: u64,
+    ) -> Model {
+        todo.opened();
+        if let Some(list) = read {
+            todo.read(list, now_ms);
+        }
+        self.model(todo, now_ms)
+    }
+
     /// Shows tab `n` (a click or ⌘1 to ⌘3): nothing selected and no offer, as the web sheet's
     /// tab switch (`QuickSheet.svelte:154`).
     fn show_tab(&mut self, n: u8, todo: &mut Todo, now_ms: u64, renderer: &dyn Renderer) -> Then {
@@ -1117,18 +1134,21 @@ pub mod mac {
                 today,
             )
         });
+        // Interface.md `hm_panel_open`: the first frame draws this opening's read of To do (its
+        // count shows on every tab), so it never flashes the last opening's rows. The read is
+        // local and synchronous (R-9; about 4 ms); one that would wait reads again after the open.
+        let read = now_or_never(read(app));
+        let read_after = read.is_none();
         let bytes = {
             let mut guard = panel();
             if let Some(q) = guard.as_mut().filter(|q| q.opening == opening) {
                 q.tab = tab;
             }
             p.tab = tab;
-            // A new opening: nothing selected, no offer, no undo; the last read's rows draw the
-            // first frame until this opening's read replaces them.
             let mut t = todo();
-            t.todo.opened();
+            let list = read.map(|r| r.keep(&mut t));
             MENU_LET_GO.store(false, Ordering::SeqCst);
-            super::model_bytes(&p.model(&t.todo, now_ms()))
+            super::model_bytes(&p.opening_model(&mut t.todo, list, now_ms()))
         };
         let flip = screens.main_height;
         FLIP.store(flip.to_bits(), Ordering::Relaxed);
@@ -1140,9 +1160,12 @@ pub mod mac {
             p.side.byte(),
             p.parented,
         );
-        tab_shown(app, tab);
-        if tab != 0 {
-            // To do's count on its tab head.
+        if tab == 0 {
+            // To do shown clears both parts of the ring (5.7).
+            crate::sheet::shown(app, SheetTab::Today);
+            crate::sheet::shown(app, SheetTab::Waiting);
+        }
+        if read_after {
             refresh(app);
         }
         super::Opened::Open(p)
@@ -1409,9 +1432,54 @@ pub mod mac {
             .collect()
     }
 
+    /// One read of To do from the stores (R-9: local only): its rows, each waiting row's place
+    /// and each Reply task's thread.
+    struct Read {
+        list: panel_todo::List,
+        places: HashMap<String, PlaceView>,
+        threads: HashMap<TaskId, (String, String)>,
+    }
+
+    impl Read {
+        /// Into To do's state (TODO held, under PANEL); the rows are the caller's.
+        fn keep(self, t: &mut ToDo) -> panel_todo::List {
+            t.places = self.places;
+            t.threads = self.threads;
+            self.list
+        }
+    }
+
+    /// A future that never waits polled to its end on this thread, or `None` if it would wait.
+    /// To do's reads are SQLite behind `async` signatures (`sheet_tasks_now`), so they end on the
+    /// first poll (about 4 ms, `docs/results/2026-12-02-quick-sheet-reads.md`).
+    fn now_or_never<F: std::future::Future>(f: F) -> Option<F::Output> {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match f.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(out) => Some(out),
+            std::task::Poll::Pending => None,
+        }
+    }
+
     /// One read of To do from the stores (R-9: local only), drawn if the panel still shows at
     /// `opening`.
     async fn read_todo(app: &AppHandle, opening: u64) {
+        let read = read(app).await;
+        {
+            let guard = panel();
+            if !guard.is_some_and(|p| p.open && p.opening == opening) {
+                return;
+            }
+            let mut t = todo();
+            let list = read.keep(&mut t);
+            t.todo.read(list, now_ms());
+        }
+        draw(app);
+    }
+
+    /// To do as the stores have it now (R-9: local only); threads a newer message showed again
+    /// are forgotten by the store.
+    async fn read(app: &AppHandle) -> Read {
         let tasks = crate::tasks::sheet_tasks_now(app, usize::MAX)
             .await
             .inspect_err(|e| tracing::warn!("quick panel: tasks: {e}"))
@@ -1437,21 +1505,14 @@ pub mod mac {
             }
             None => HashSet::new(),
         };
-        let list = panel_todo::build(&source, &hidden);
-        {
-            let guard = panel();
-            if !guard.is_some_and(|p| p.open && p.opening == opening) {
-                return;
-            }
-            let mut t = todo();
-            t.todo.read(list, now_ms());
-            t.places = places;
-            t.threads = threads
+        Read {
+            list: panel_todo::build(&source, &hidden),
+            places,
+            threads: threads
                 .into_iter()
                 .map(|(id, account, thread)| (id, (account, thread)))
-                .collect();
+                .collect(),
         }
-        draw(app);
     }
 
     /// Reads To do again and draws it, while the panel shows (R-9; a task added elsewhere, a
@@ -2358,6 +2419,46 @@ mod tests {
         for (card, want) in cases {
             assert_eq!(panel_key(card), want, "{card:?}");
         }
+    }
+
+    /// Spec 1049 interface.md `hm_panel_open`, R-9: a new opening's first frame draws this
+    /// opening's read of To do, not the last opening's rows, with nothing selected and no menu;
+    /// only with no read before the open do the last rows show until the read after it.
+    #[test]
+    fn the_opening_model_is_this_openings_read() {
+        let task = |id: i64, title: &str| panel_todo::Line {
+            id,
+            title: title.to_owned(),
+            marks: Vec::new(),
+            reply: false,
+            source: "you".to_owned(),
+            sender: None,
+        };
+        let list = |lines| {
+            panel_todo::build(
+                &panel_todo::Source {
+                    lines,
+                    ..panel_todo::Source::default()
+                },
+                &std::collections::HashSet::new(),
+            )
+        };
+        let panel = open_panel();
+        let mut todo = Todo::default();
+        todo.read(list(vec![task(1, "Old row")]), 0);
+        todo.key(panel_todo::Key::Down, 0);
+        assert!(todo.selected_id(0).is_some());
+
+        let opened = panel.opening_model(&mut todo, Some(list(vec![task(2, "New row")])), 10);
+        let titles: Vec<&str> = opened.rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["New row"]);
+        assert_eq!(opened.tabs[0].count, Some(1));
+        assert_eq!((opened.selected, opened.menu), (None, None));
+
+        // No read before the open: the last rows, nothing selected.
+        let kept = panel.opening_model(&mut todo, None, 20);
+        assert_eq!(kept.rows[0].title, "New row");
+        assert_eq!(kept.selected, None);
     }
 
     /// Spec 1049 5.4, 5.6 (AC-8): while the ⋯ menu shows (⇧↵, or Swift's `menu_opened` on a
