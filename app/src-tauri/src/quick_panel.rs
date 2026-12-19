@@ -763,6 +763,18 @@ impl Panel {
     }
 }
 
+/// The cursor's position in physical pixels as points, on a screen of `scale` pixels a point
+/// (`mac::holds_idle`, R-8).
+fn points(x: f64, y: f64, scale: f64) -> (f64, f64) {
+    (x / scale, y / scale)
+}
+
+/// Whether a place after Hyper moved without a drag goes to Swift (`mac::bubble_moved`, AC-6a):
+/// only when the frame or the side changed, or the panel hopped.
+fn sent_again(before: (Rect, PanelSide), f: &Follow) -> bool {
+    (f.frame, f.side) != before || f.hopped
+}
+
 /// The native panel in the running app (macOS): the panel's state, its `hm_panel_*` commands
 /// queued to the main thread, and its events queued by the Swift callback and handled on the async
 /// runtime. Used only when [`mac::enabled`] (R-17a); otherwise the web sheet is as before.
@@ -1003,7 +1015,7 @@ pub mod mac {
                 .ok()
                 .flatten()
                 .map_or(1.0, |m| m.scale_factor());
-            (at.x / scale, at.y / scale)
+            super::points(at.x, at.y, scale)
         });
         panel().as_mut().is_some_and(|p| p.holds_idle_at(at))
     }
@@ -1036,7 +1048,7 @@ pub mod mac {
                 let before = (p.frame, p.side);
                 // Closed and opened again during the glide: that opening placed itself.
                 p.replace_for(opening, cell, &screens.areas, SHEET_DEFAULT)
-                    .filter(|f| (f.frame, f.side) != before || f.hopped)
+                    .filter(|f| super::sent_again(before, f))
             };
             let main = Main(app.clone());
             main.geometry_context(&super::context(&screens.areas, flip, SHEET_DEFAULT));
@@ -1804,6 +1816,31 @@ mod tests {
         let empty = std::sync::Mutex::new(None::<Panel>);
         assert_eq!(open_in(&empty, None, 6, || true), Opened::NoScreen);
         assert!(empty.lock().unwrap().is_none());
+    }
+
+    /// Spec 1049 R-8: the cursor's pixels become points by the screen's scale, so the pointer
+    /// over the panel holds the idle close on a Retina screen.
+    #[test]
+    fn the_cursor_becomes_points_by_the_scale() {
+        assert_eq!(points(300.0, 120.0, 2.0), (150.0, 60.0));
+    }
+
+    /// Spec 1049 AC-6a: after a move without a drag, a place goes to Swift only when the frame
+    /// or the side changed, or the panel hopped.
+    #[test]
+    fn only_a_changed_place_is_sent_again() {
+        let frame = LAPTOP;
+        let moved = Rect { x: 10.0, ..LAPTOP };
+        let f = |frame, side, hopped| Follow {
+            frame,
+            side,
+            hopped,
+        };
+        let before = (frame, PanelSide::Above);
+        assert!(!sent_again(before, &f(frame, PanelSide::Above, false)));
+        assert!(sent_again(before, &f(moved, PanelSide::Above, false)));
+        assert!(sent_again(before, &f(frame, PanelSide::Below, false)));
+        assert!(sent_again(before, &f(frame, PanelSide::Above, true)));
     }
 
     /// Spec 1049 AC-6a (review of slice 2, item 7): a place computed for one opening of the panel
