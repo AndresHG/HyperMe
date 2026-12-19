@@ -1,6 +1,6 @@
 // The native quick panel's window and its drawing (spec 1049, R-1, R-3, 7.3; slice 2: the tabs,
-// To do's count, the empty line and the ask box). It draws the model Rust sends and reports what
-// the pointer does; it decides nothing (R-2).
+// To do's count, the empty line and the ask box; slice 3: To do's rows, QuickPanelRows.swift). It
+// draws the model Rust sends and reports what the pointer does; it decides nothing (R-2).
 //
 // The spec places the panel in a new target `QuickPanel`; it lives in the `HyperMeBubble` target
 // instead, in files prefixed `QuickPanel`, so it reaches `BubbleController` (Hyper's panel, its
@@ -97,6 +97,8 @@ final class QuickPanelView: NSView {
     /// A count beside each tab whose model has one (`count:<tab>`); To do's in v1.
     private(set) var countLabels: [NSTextField] = []
     let emptyLabel = NSTextField(labelWithString: "")
+    /// The rows, between the tabs and the ask box (slice 3).
+    let rowList = QuickPanelRowList()
     let askField: QuickPanelAskField = {
         let field = QuickPanelAskField()
         field.delegate = field
@@ -134,9 +136,14 @@ final class QuickPanelView: NSView {
         askField.wantsLayer = true
         askField.layer?.cornerRadius = Tokens.Radius.control
 
-        let column = NSStackView(views: [tabBar, emptyLabel, askField])
+        rowList.setContentHuggingPriority(.defaultLow, for: .vertical)
+        rowList.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+
+        let column = NSStackView(views: [tabBar, emptyLabel, rowList, askField])
         column.orientation = .vertical
         column.alignment = .leading
+        // The empty line or the rows (hugging low) take the height between the tabs and the box.
+        column.distribution = .fill
         column.spacing = Tokens.Space.n3
         column.edgeInsets = NSEdgeInsets(
             top: Tokens.Space.n3, left: Tokens.Space.n3, bottom: Tokens.Space.n3,
@@ -151,8 +158,10 @@ final class QuickPanelView: NSView {
             column.topAnchor.constraint(equalTo: topAnchor),
             column.bottomAnchor.constraint(equalTo: bottomAnchor),
             emptyLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
+            rowList.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
             askField.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
             askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge),
+            tabBar.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight),
         ] { constraint.isActive = true }
 
         // `.activeAlways`: hover is reported while another app is active (7.3).
@@ -181,6 +190,9 @@ final class QuickPanelView: NSView {
             if let count = tab.count { labels.next()?.stringValue = String(count) }
         }
         emptyLabel.stringValue = model.empty
+        emptyLabel.isHidden = !model.rows.isEmpty
+        rowList.isHidden = model.rows.isEmpty && model.more == nil && model.doneLine == nil
+        rowList.draw(model)
         askField.placeholderAttributedString = NSAttributedString(
             string: model.ask.placeholder,
             attributes: [
