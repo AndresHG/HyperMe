@@ -2393,4 +2393,164 @@ mod tests {
             None
         );
     }
+
+    /// Interface.md, "Coordinates and sides": a side crosses as the byte of
+    /// `hm_bubble_set_sheet_open`, 1 UpLeft to 6 DownRight, and comes back as the same side; 0
+    /// (none) and a byte no side has are no side.
+    #[test]
+    fn panel_side_bytes_are_the_interfaces() {
+        let sides = [
+            (1, PanelSide::UpLeft),
+            (2, PanelSide::Above),
+            (3, PanelSide::UpRight),
+            (4, PanelSide::DownLeft),
+            (5, PanelSide::Below),
+            (6, PanelSide::DownRight),
+        ];
+        for (byte, side) in sides {
+            assert_eq!(side.byte(), byte, "{side:?}");
+            assert_eq!(PanelSide::from_byte(byte), Some(side), "{byte}");
+        }
+        assert_eq!(PanelSide::from_byte(0), None);
+        assert_eq!(PanelSide::from_byte(7), None);
+    }
+
+    /// AC-5 (R-7): room of exactly the panel's size is room. A panel whose far edge lies exactly
+    /// on the 12 pt margin keeps its side and does not hop; a shrunk panel whose side has exactly
+    /// the remembered size again grows back there instead of hopping; and a forced hop takes the
+    /// other side when that side has exactly the remembered size.
+    #[test]
+    fn panel_exact_room_fits() {
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 900.0,
+        };
+        let up_left = |c: Rect, width: f64| Rect {
+            x: c.x - GAP - width,
+            y: c.bottom() - 520.0,
+            width,
+            height: 520.0,
+        };
+        // Hyper at x = 440: the left has 440 - 8 - 12 = 420 pt, the right 444 pt.
+        let c = cell_at(440.0, 700.0);
+        let f = follow(
+            c,
+            up_left(c, 420.0),
+            PanelSide::UpLeft,
+            SHEET_DEFAULT,
+            &[area],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (f.side, f.frame.x, f.hopped),
+            (PanelSide::UpLeft, MARGIN, false)
+        );
+        // Shrunk to 380 pt with the 420 pt back on its side: it grows there.
+        let f = follow(
+            c,
+            up_left(c, 380.0),
+            PanelSide::UpLeft,
+            SHEET_DEFAULT,
+            &[area],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (f.side, f.frame.width, f.hopped),
+            (PanelSide::UpLeft, 420.0, false)
+        );
+        // On a 900 pt wide screen, Hyper at x = 364: the left has 344 pt, the right exactly 420.
+        let narrow = Rect {
+            width: 900.0,
+            ..area
+        };
+        let c = cell_at(364.0, 700.0);
+        let f = follow(
+            c,
+            up_left(c, 420.0),
+            PanelSide::UpLeft,
+            SHEET_DEFAULT,
+            &[narrow],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (f.side, f.frame.x, f.frame.width, f.hopped),
+            (PanelSide::UpRight, c.right() + GAP, 420.0, true)
+        );
+    }
+
+    /// AC-5 (R-7, R-39): straight above Hyper, a panel narrower than the remembered size grows
+    /// back to it evenly both ways, centred where it was.
+    #[test]
+    fn panel_above_grows_back_centred() {
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1500.0,
+            height: 900.0,
+        };
+        let c = cell_at(702.0, 790.0);
+        let narrow = Rect {
+            x: 560.0,
+            y: c.y - GAP - 520.0,
+            width: 380.0,
+            height: 520.0,
+        };
+        let f = follow(c, narrow, PanelSide::Above, SHEET_DEFAULT, &[area], None).unwrap();
+        assert_eq!(
+            (f.side, f.frame.x, f.frame.width),
+            (PanelSide::Above, 540.0, 420.0)
+        );
+    }
+
+    /// R-7: during a drag Hyper's cell may lie partly off the usable area (here past its bottom
+    /// right corner, its middle off the screen); the panel still ends fully inside, 12 pt in.
+    #[test]
+    fn panel_stays_inside_with_hyper_past_the_corner() {
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 900.0,
+        };
+        let c = cell_at(998.0, 810.0);
+        let frame = Rect {
+            x: c.x - GAP - 420.0,
+            y: c.bottom() - 520.0,
+            width: 420.0,
+            height: 520.0,
+        };
+        let f = follow(c, frame, PanelSide::UpLeft, SHEET_DEFAULT, &[area], None).unwrap();
+        assert!(area.holds(&f.frame, MARGIN), "{f:?}");
+        assert_eq!(
+            (f.frame, f.side),
+            (
+                Rect {
+                    x: 568.0,
+                    y: 368.0,
+                    width: 420.0,
+                    height: 520.0
+                },
+                PanelSide::UpLeft
+            )
+        );
+    }
+
+    /// R-7: a remembered size that is not a number counts as the default size, so the panel never
+    /// takes its minimum on that axis instead.
+    #[test]
+    fn panel_with_a_saved_size_not_a_number_takes_the_default() {
+        let place = Place::bottom_centre(LAPTOP);
+        let s = sheet(place, LAPTOP, SHEET_DEFAULT);
+        let saved = Size {
+            width: 420.0,
+            height: f64::NAN,
+        };
+        let f = follow(place.cell(), s.frame, s.side, saved, &AREAS, None).unwrap();
+        assert_eq!(f.frame.size(), SHEET_DEFAULT);
+    }
 }
