@@ -415,6 +415,14 @@ The owner's cap for paid calls in this study is USD 10, with a stop at 8 (18 Dec
 The owner allowed up to USD 6 of Ultra credits for the judges (19 December 2026). The second
 fields pass took the total past it, to USD 6.49, and judging stopped there.
 
+**Lesson: the overspend.** The second pass was estimated at about USD 0.8 and cost USD 2.19.
+- The estimate scaled the six-setup pass by the number of answers.
+- The judge's prompt carries a fixed part for each case (the rules, the case, the expected
+  fields) whatever the number of setups. Six setups shared it; two setups paid almost the same
+  fixed part for a third of the answers.
+- Before a judge pass, estimate from a `--limit 20` run of that same set of setups, not from
+  another pass. Run passes in pieces small enough that the last piece cannot cross the limit.
+
 | Item | Paid by | USD |
 | --- | --- | --- |
 | Smoke tests, a stalled first run (the Mac slept), part 1, part 2 | OpenRouter key (read from OpenRouter's key endpoint) | 3.65 |
