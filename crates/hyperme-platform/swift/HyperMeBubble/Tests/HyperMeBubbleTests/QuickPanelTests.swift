@@ -514,23 +514,27 @@ final class QuickPanelTests: XCTestCase {
         let view = try XCTUnwrap(c.panel?.panelView)
         let words = [
             "Standup", "Gmail asks to send a message", "Call the bank", "Fix the login page",
+            "Send the invoice", "Plan the sprint", "Write the quarterly summary of every team's numbers for the board meeting",
             "Sam Rivera · Lunch on Thursday?",
         ]
         XCTAssertEqual(list.rows.map { $0.accessibilityIdentifier() }, [
             "row:event:evt-standup", "row:waiting:connector:gmail", "row:task:12", "row:task:13",
-            "row:mail:14",
+            "row:task:15", "row:task:16", "row:task:17", "row:mail:14",
         ])
         XCTAssertEqual(list.rows.map { $0.accessibilityLabel() }, words)
-        XCTAssertEqual(list.rows.map { $0.isAccessibilityElement() }, Array(repeating: true, count: 5))
+        XCTAssertEqual(list.rows.map { $0.isAccessibilityElement() }, Array(repeating: true, count: 8))
         XCTAssertEqual(list.rows.map(\.titleLabel.stringValue), words)
-        XCTAssertEqual(list.rows.map(\.iconName), ["calendar", "approval", "you", "github", "mail"])
-        XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:30", "Needs your OK", "overdue", "due 16:00", ""])
-        // task:13's note gives its place to the offer (5.6); the mail row has none.
-        XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, false, false, true, true])
-        XCTAssertEqual(list.rows.map { $0.doneCircle?.filled }, [nil, nil, false, true, nil])
+        XCTAssertEqual(list.rows.map(\.iconName),
+                       ["calendar", "approval", "you", "github", "you", "linear", "you", "mail"])
+        XCTAssertEqual(list.rows.map(\.noteLabel.stringValue),
+                       ["09:30", "", "overdue", "due 16:00", "due 17:00", "new", "", ""])
+        // task:13's note gives its place to the offer (5.6); the waiting row (Review alone, frames
+        // A and C), the plain task and the mail row have none.
+        XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, true, false, true, false, false, true, true])
+        XCTAssertEqual(list.rows.map { $0.doneCircle?.filled }, [nil, nil, false, true, false, false, false, nil])
         XCTAssertEqual(list.row("task:12")?.doneCircle?.accessibilityLabel(), "Done: Call the bank")
         XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [
-            ["join"], ["review"], [], [], ["draft", "more", "reply"],
+            ["join"], ["review"], [], [], [], [], [], ["draft", "more", "reply"],
         ])
         XCTAssertEqual(list.row("event:evt-standup")?.buttons["join"]?.title, "Join")
         XCTAssertEqual(list.row("waiting:connector:gmail")?.buttons["review"]?.title, "Review")
@@ -543,14 +547,14 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(view.clickToChoose.isHidden)
         XCTAssertTrue(view.noteLabel.isHidden)
         // The event is a two-line card (frames A and C); every other row one line.
-        let heights = [2 * Tokens.Size.rowHeight] + Array(repeating: Tokens.Size.rowHeight, count: 4)
+        let heights = [2 * Tokens.Size.rowHeight] + Array(repeating: Tokens.Size.rowHeight, count: 7)
         XCTAssertEqual(list.rows.map(\.rowHeight), heights)
         XCTAssertEqual(list.rows.map(\.frame.height), heights)
         // The offer is in its row's note place, not a line of its own (5.6); "n more" and "n done"
         // share one line under the rows (frame C).
         XCTAssertEqual(list.stack.arrangedSubviews.map { $0.accessibilityIdentifier() }, [
             "row:event:evt-standup", "row:waiting:connector:gmail", "row:task:12", "row:task:13",
-            "row:mail:14", "",
+            "row:task:15", "row:task:16", "row:task:17", "row:mail:14", "",
         ])
         XCTAssertTrue(list.stack.arrangedSubviews.last === list.footer)
         XCTAssertTrue(list.moreButton.isDescendant(of: list.footer))
@@ -563,7 +567,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertFalse(list.isHidden)
         // The selected row is highlighted; the others are not.
         XCTAssertEqual(list.rows.map { $0.layer?.backgroundColor == Tokens.Color.accentSelected.cgColor },
-                       [false, false, true, false, false])
+                       [false, false, true, false, false, false, false, false])
 
         // An empty To do says its line, with no rows.
         c.apply(.update(todo {

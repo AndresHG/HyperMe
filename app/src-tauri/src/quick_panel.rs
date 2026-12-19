@@ -295,7 +295,7 @@ pub struct Row {
     pub title: String,
     /// A mail row's sender, shown before its subject.
     pub sender: Option<String>,
-    /// The short text on the right: `09:30`, `due 16:00`, `new`, `overdue`, `Needs your OK`.
+    /// The short text on the right: `09:30`, `due 16:00`, `new`, `overdue`; none on a waiting row.
     /// The event card shows it as its time, large on the left (frames A and C).
     pub note: Option<String>,
     /// The event card's line under its title: `in 1 h 30 min`, `now · until 10:00`; null on
@@ -2569,16 +2569,13 @@ mod tests {
                         &["join"],
                     )
                 },
-                Row {
-                    note: some("Needs your OK"),
-                    ..row(
-                        "waiting:connector:gmail",
-                        "waiting",
-                        "approval",
-                        "Gmail asks to send a message",
-                        &["review"],
-                    )
-                },
+                row(
+                    "waiting:connector:gmail",
+                    "waiting",
+                    "approval",
+                    "Gmail asks to send a message",
+                    &["review"],
+                ),
                 Row {
                     note: some("overdue"),
                     warn: true,
@@ -2590,6 +2587,22 @@ mod tests {
                     done: true,
                     ..row("task:13", "task", "github", "Fix the login page", &["done"])
                 },
+                Row {
+                    note: some("due 17:00"),
+                    warn: true,
+                    ..row("task:15", "task", "you", "Send the invoice", &["done"])
+                },
+                Row {
+                    note: some("new"),
+                    ..row("task:16", "task", "linear", "Plan the sprint", &["done"])
+                },
+                row(
+                    "task:17",
+                    "task",
+                    "you",
+                    "Write the quarterly summary of every team's numbers for the board meeting",
+                    &["done"],
+                ),
                 Row {
                     sender: some("Sam Rivera"),
                     ..row(

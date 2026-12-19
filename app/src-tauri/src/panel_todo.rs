@@ -226,10 +226,8 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
             WaitFrom::Dictionary => "dictionary",
             WaitFrom::Proposals => "proposals",
         };
-        let mut r = row(w.id.clone(), "waiting", icon, &w.summary, &["review"]);
-        if w.from == WaitFrom::Connector {
-            r.note = Some("Needs your OK".to_owned());
-        }
+        // No note: a waiting row shows Review alone on its right (frames A and C).
+        let r = row(w.id.clone(), "waiting", icon, &w.summary, &["review"]);
         (r, Target::Waiting(w.id.clone()))
     });
     let task = |l: &Line| {
@@ -997,8 +995,8 @@ mod tests {
         assert_eq!(warn, [false, false, true, true, false, false]);
     }
 
-    /// Spec 1049 5.6, 5.7: each kind of row carries its icon, note and buttons: Join only with a
-    /// link, Review on a waiting item, the circle on a task, Reply, Draft and ⋯ (5.6's order) on a mail row
+    /// Spec 1049 5.6, 5.7, AC-7: each kind of row carries its icon, note and buttons: Join only
+    /// with a link, Review alone on a waiting item (no note, frames A and C), the circle on a task, Reply, Draft and ⋯ (5.6's order) on a mail row
     /// with its sender.
     #[test]
     fn each_row_carries_its_icon_note_and_actions() {
@@ -1039,7 +1037,8 @@ mod tests {
             r,
             [
                 ("event", "calendar", Some("09:30"), String::new(), None),
-                ("waiting", "approval", Some("Needs your OK"), review(), None),
+                // Frames A and C: a waiting row has Review alone, no note.
+                ("waiting", "approval", None, review(), None),
                 ("waiting", "rolled", None, review(), None),
                 ("waiting", "dictionary", None, review(), None),
                 ("waiting", "proposals", None, review(), None),
