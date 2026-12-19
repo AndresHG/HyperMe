@@ -128,3 +128,9 @@ hyper-reduce-panel-upleft-72-light.png
 hyper-reduce-panel-upleft-72-dark.png
 hyper-reduce-panel-upleft-96-light.png
 hyper-reduce-panel-upleft-96-dark.png
+panel-todo-420x520.png
+panel-todo-360x400.png
+panel-todo-empty-420x520.png
+panel-todo-empty-360x400.png
+panel-todo-mail-grown-420x520.png
+panel-todo-mail-grown-360x400.png
