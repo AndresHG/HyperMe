@@ -12,7 +12,9 @@ failures=0
 # needs <plan> <code> <mac> <swift> <lint> <scripts> <pages> <rust-linux> <rust-macos> <swift-macos>
 # The plan's rust_mac answer is $RUST_MAC, `true` unless a case sets it (issue 721); its app answer
 # is $APP, `true` unless a case sets it, and the Mac runner picker's result is $PICKER, `success`
-# unless a case sets it (issue 1058).
+# unless a case sets it (issue 1058). The Swift job's handoff output is $HANDOFF (empty unless a
+# case sets it) and its hosted twin's result $SWIFT_HOSTED, `skipped` unless a case sets it
+# (issue 1111).
 needs() {
   printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s","app":"%s","rust_mac":"%s"}},' "$1" "$2" "$3" "$4" "${APP-true}" "${RUST_MAC-true}"
   printf '"mac-runner":{"result":"%s"},' "${PICKER-success}"
@@ -22,7 +24,8 @@ needs() {
   # The app start (issue 848): $APP_START, or what a good run gives (code, the Mac and the app: success).
   app_start=skipped
   [ "$2 $3 ${APP-true}" = "true true true" ] && app_start=success
-  printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s"},' "$8" "$9" "${10}"
+  printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s","outputs":{"handoff":"%s"}},' "$8" "$9" "${10}" "${HANDOFF-}"
+  printf '"swift-macos-hosted":{"result":"%s"},' "${SWIFT_HOSTED-skipped}"
   printf '"app-start":{"result":"%s"}}' "${APP_START-$app_start}"
 }
 
@@ -169,6 +172,23 @@ if TOKENS=failure NEEDS=$(TOKENS=failure needs success false true true success s
   failures=$((failures + 1))
 fi
 
+# Issue 1111: a Swift job on the owner's Mac with no display awake hands its tests to the hosted
+# twin and passes without running them. Its pass alone must never pass the gate.
+expect_handoff() {
+  want=$1 name=$2 handoff=$3 hosted=$4
+  shift 4
+  if NEEDS=$(HANDOFF=$handoff SWIFT_HOSTED=$hosted needs "$@") sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$want" ] || { echo "FAIL: $name: expected $want, got $got" >&2; failures=$((failures + 1)); }
+}
+expect_handoff pass "1111 handed over, the hosted twin passed" true success success true true true success success success success success success
+expect_handoff fail "1111 handed over, the hosted twin failed" true failure success true true true success success success success success success
+expect_handoff fail "1111 handed over, the hosted twin cancelled" true cancelled success true true true success success success success success success
+expect_handoff fail "1111 handed over, the hosted twin skipped" true skipped success true true true success success success success success success
+expect_handoff pass "1111 tests ran on the Mac, the twin skipped" false skipped success true true true success success success success success success
+expect_handoff pass "1111 tests ran hosted (no display step), the twin skipped" "" skipped success true true true success success success success success success
+expect_handoff fail "1111 no handoff, yet the twin ran" false success success true true true success success success success success success
+expect_handoff fail "1111 the Swift job failed, the twin passed" true success success true true true success success success success success failure
+
 # A job missing from the list the gate waits for.
 if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true","rust_mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
   sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
@@ -192,6 +212,7 @@ rust-linux
 rust-macos
 scripts
 swift-macos
+swift-macos-hosted
 swift-tokens"
 if [ "$waited" != "$read_by_script" ]; then
   echo "FAIL: the gate job waits for:" >&2

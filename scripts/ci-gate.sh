@@ -10,6 +10,8 @@
 #     merged pull request's run; issue 721) or was skipped (otherwise),
 #   - the Swift job passed (code, the Mac, and a change that can affect the Swift package) or
 #     was skipped (otherwise; issue 708),
+#   - the Swift job's hosted twin passed when the Swift job handed its tests over (the owner's
+#     Mac had no display awake, `handoff` true) and was skipped otherwise (issue 1111),
 #   - the app start passed (code, the Mac, and a change that can affect the built app) or was
 #     skipped (otherwise; issues 848 and 1058). A cancelled run, as when no Mac runner was
 #     acquired, is red: the app was never started.
@@ -79,6 +81,13 @@ done
   || fail "code=$code, mac=$mac and rust_mac=$rust_mac, so rust-macos must be '$want_rust_mac'; it is '$(result rust-macos)'."
 [ "$(result swift-macos)" = "$want_swift" ] \
   || fail "code=$code, mac=$mac and swift=$swift, so swift-macos must be '$want_swift'; it is '$(result swift-macos)'."
+# Issue 1111: a Swift job that handed its tests over passed without running them; only its
+# hosted twin's pass counts then.
+want_swift_hosted=skipped
+handoff=$(echo "$NEEDS" | jq -r '.["swift-macos"].outputs.handoff // ""')
+[ "$(result swift-macos) $handoff" = "success true" ] && want_swift_hosted=success
+[ "$(result swift-macos-hosted)" = "$want_swift_hosted" ] \
+  || fail "swift-macos is '$(result swift-macos)' with handoff '$handoff', so swift-macos-hosted must be '$want_swift_hosted'; it is '$(result swift-macos-hosted)'."
 [ "$(result app-start)" = "$want_app" ] \
   || fail "code=$code, mac=$mac and app=$app, so app-start must be '$want_app'; it is '$(result app-start)'."
 echo "Good to merge on: code=$code, mac=$mac, swift=$swift, app=$app, rust_mac=$rust_mac."

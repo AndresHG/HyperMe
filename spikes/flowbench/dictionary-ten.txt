@@ -1,0 +1,12 @@
+# Ten made-up terms for AC-14's second thread run (spec 1037): the app's dictionary format,
+# one term a line, `written: heard, …`. Made-up names, besides common tech words.
+Kubernetes: cubernetes
+OAuth: oh auth
+PostgreSQL: postgres q l
+Tolvane: toll vane
+Zentrix: sentrix
+Orvanta Labs: orvanta lab
+nginx: engine x
+Grafana
+Terraform
+Kestrava: kes trava

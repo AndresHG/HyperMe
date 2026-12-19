@@ -202,6 +202,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   carry GitHub's annotation "The job was not acquired by Runner of type hosted even after
   multiple attempts" and are cancelled at exactly 15 minutes of queue time, whatever the job's
   `timeout-minutes`; `macos-latest` is the same `macos-26` arm64 pool, so no label change helps.
+- The self-hosted runner on the owner's Mac takes only `rust-macos` and `swift-macos`
+  (`docs/RUNNER.md`, #1058). A test that needs a window animation cannot pass there while every
+  display sleeps (#1111). The Swift job checks for an awake display first and otherwise hands its
+  tests to `swift-macos-hosted`, whose pass the gate then requires. A test is never skipped for
+  it, and the owner's power settings are never changed for it.
   From 10 to 16 December 2026 nine such jobs (App start, Live rig, Look) were cancelled. R-3
   names such a night ("no hosted runner") and judges the night before, whose age still counts:
   late past 36 hours since a night that ran, red past 60; a real failure is red as before.
