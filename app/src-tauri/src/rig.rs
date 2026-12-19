@@ -284,6 +284,16 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             )
         });
     }
+    // #1086: one account's key unreadable from now on, as a locked keychain would leave it
+    // (`keychain::fail_reads_of`), so a test reaches "Commands could not start". 202 once set.
+    if let Some(account) = line
+        .strip_prefix("POST /rig/keychain-fault/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|a| !a.is_empty())
+    {
+        hyperme_platform::keychain::fail_reads_of(account);
+        return Some(("202 Accepted", json!({"failing": account}).to_string()));
+    }
     if line.starts_with("POST /rig/bubble-click ") {
         let Some(app) = app else {
             return Some((

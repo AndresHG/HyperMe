@@ -124,6 +124,22 @@ impl Items for MemoryItems {
     }
 }
 
+/// Accounts whose key the in-memory keychain fails to read, as a locked or damaged keychain
+/// would (a rig build only): set by the rig's `POST /rig/keychain-fault/<account>`, so an end to
+/// end test reaches what the app says when one key cannot be read (#1086).
+#[cfg(feature = "rig")]
+static FAILING: Mutex<std::collections::BTreeSet<String>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// Makes every later read of `account`'s key from an in-memory store fail (a rig build only).
+#[cfg(feature = "rig")]
+pub fn fail_reads_of(account: &str) {
+    FAILING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(account.to_owned());
+}
+
 /// The keychain, as a [`SecretStore`].
 #[derive(Clone)]
 pub struct KeychainStore {
@@ -269,6 +285,15 @@ impl KeychainStore {
 
 impl SecretStore for KeychainStore {
     fn get(&self, provider: &str) -> Result<Option<String>, SecretError> {
+        #[cfg(feature = "rig")]
+        if self.in_memory
+            && FAILING
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(provider)
+        {
+            return Err(SecretError(format!("the {provider} key could not be read")));
+        }
         let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut keys = self.read_keys()?;
         if let Some(key) = keys.get(provider) {
@@ -321,6 +346,22 @@ impl SecretStore for KeychainStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1086: a fault set for one account fails reads of that account's key from an in-memory
+    /// store, as a locked keychain would; every other key still reads.
+    #[cfg(feature = "rig")]
+    #[test]
+    fn a_faulted_account_fails_to_read_and_the_others_still_do() {
+        let store = KeychainStore::in_memory("HyperMe");
+        store.set("rig-fault-kept", "kept-key").unwrap();
+        store.set("rig-fault-failed", "lost-key").unwrap();
+        fail_reads_of("rig-fault-failed");
+        assert!(store.get("rig-fault-failed").is_err());
+        assert_eq!(
+            store.get("rig-fault-kept").unwrap().as_deref(),
+            Some("kept-key")
+        );
+    }
 
     /// Spec 671 AC-26: a rig scenario's stores share one set of items in memory, start empty,
     /// and call the real Keychain not once, whatever they read, save or remove.

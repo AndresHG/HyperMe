@@ -739,10 +739,13 @@ fn for_box(typed: Typed, not_done: bool, said: &Said) -> Typed {
     match typed {
         Typed::Failed(message) if not_done => {
             let (title, line) = reason_card(&message);
-            let (step, card) = if (title, line) == NO_KEY {
-                fix_for(Some(said), title, line, "commands")
-            } else {
-                notice_for(Some(said), title, line)
+            // #1086 (the owner, "Sí, con botón", twice): the reasons that name a place in
+            // Settings open it: the key box, or Advanced at the Voice commands model, which
+            // shows even with "Show advanced" off.
+            let (step, card) = match (title, line) {
+                NO_KEY => fix_for(Some(said), title, line, "commands"),
+                NOT_SET_UP => fix_for(Some(said), title, line, "advanced"),
+                _ => notice_for(Some(said), title, line),
             };
             Typed::Card(Box::new(step), Some(card))
         }
@@ -2567,7 +2570,7 @@ mod tests {
                 && view.lines == ["Add one in Settings → AI models → Voice commands"]
         ));
         // #1086 (the owner, "Sí, con botón"): its button opens Settings at the Voice commands
-        // key box; the other reasons stay notices with no button.
+        // key box; "could not start"'s opens Advanced at the Voice commands model.
         assert!(matches!(
             &typed,
             Typed::Card(step, Some(view)) if view.main.as_deref() == Some("Open Settings")
@@ -2581,8 +2584,9 @@ mod tests {
         );
         assert!(matches!(
             &other,
-            Typed::Card(step, Some(view)) if view.main.is_none()
-                && matches!(**step, Step::Notice(_))
+            Typed::Card(step, Some(view)) if view.title == "Commands could not start"
+                && view.main.as_deref() == Some("Open Settings")
+                && matches!(**step, Step::Fix { place: "advanced", .. })
         ));
         assert_eq!(
             (end, outcome, kind),
@@ -2640,7 +2644,7 @@ mod tests {
         let card =
             |message: &str| match for_box(Typed::Failed(message.to_owned()), true, &typed_said) {
                 Typed::Card(step, Some(view)) => {
-                    // The "no key" card opens Settings (#1086); each keeps Paste as text.
+                    // The cards that name a place open Settings (#1086); each keeps Paste as text.
                     assert!(matches!(
                         *step,
                         Step::Notice(Some(_)) | Step::Fix { words: Some(_), .. }
@@ -2673,6 +2677,11 @@ mod tests {
             card(TOO_LONG),
             ("Not done".to_owned(), vec![TOO_LONG.to_owned()])
         );
+        // #1086: a reason that names no place in Settings stays a notice with no button.
+        assert!(matches!(
+            for_box(Typed::Failed(TOO_LONG.to_owned()), true, &typed_said),
+            Typed::Card(step, Some(view)) if view.main.is_none() && matches!(*step, Step::Notice(_))
+        ));
         // A provider's own words, which may be long raw text, never reach the card's one line:
         // they stay in the steps (review B of PR 872).
         let raw = "groq: HTTP 429 Too Many Requests: {\"error\":{\"message\":\"Rate limit\"}}";

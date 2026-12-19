@@ -60,6 +60,9 @@ tests="$tests the_commands_model_is_set_under_advanced"
 # #1086 (the owner: "Sí, con botón"): the "no key" card's button opens the Voice commands key
 # box, in a start of its own (`nokey`) whose Commands provider has no key.
 tests="$tests the_no_key_card_opens_the_key_box"
+# #1086 (the owner, again "Sí, con botón"): "Commands could not start" opens Advanced at the
+# Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
+tests="$tests the_could_not_start_card_opens_advanced"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
 # awaits slice 3 (rig/awaiting-checks.txt).
@@ -562,6 +565,54 @@ the_no_key_card_opens_the_key_box() {
     ok the_no_key_card_opens_the_key_box
   else
     not_ok the_no_key_card_opens_the_key_box "$why"
+  fi
+}
+
+# #1086 (the owner, "Sí, con botón"): with the Commands model's key unreadable (the rig's
+# keychain fault on the scored stand-in's account, as a locked keychain), a typed command shows
+# "Commands could not start" with Open Settings, which opens Home at Settings → Advanced on the
+# Voice commands model row, though "Show advanced" is off (no Advanced link in the sidebar).
+advanced_row_shown() {
+  [ "$(js home "const p = document.querySelector('#advanced');
+    return !!p && p.classList.contains('on') && !!p.querySelector('#commands-model')
+      && !document.querySelector('nav a[href=\"#advanced\"]')")" = true ]
+}
+the_could_not_start_card_opens_advanced() {
+  local asked why="" deadline
+  if [ "$(rig_post "/rig/keychain-fault/$scored" | jq -r '.failing // empty' 2> /dev/null)" != "$scored" ]; then
+    not_ok the_could_not_start_card_opens_advanced "the rig did not fail reads of the $scored key"
+    return
+  fi
+  # The providers built again, as at a start, with that key unreadable. The keyless pick of the
+  # no-key test is still in the config; made again if that test did not run first.
+  grep -q '^\[models.commands\]' "$(commands_config)" || keyless_pick || true
+  deadline=$(awk '/^\[/ { on = ($0 == "[cleanup]") } on && /^deadline_ms = / { print $3; exit }' "$(commands_config)")
+  invoke rebuild settings_set "{\"section\":\"cleanup\",\"key\":\"deadline_ms\",\"value\":${deadline:-800}}"
+  answer rebuild > /dev/null
+  invoke unready sheet_ask "{\"thread\":null,\"text\":\"Hyper, add buy oat milk to my list\"}"
+  asked=$(answer unready)
+  if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
+    why="the box answered $asked, not a card"
+  elif ! until_n 10 page_has pill "Commands could not start"; then
+    why="the card read: $(pill_text)"
+  elif ! until_n 5 pill_button "Open Settings"; then
+    why="the card has no Open Settings button: $(pill_text)"
+  else
+    shot pill could-not-start-card
+    press_pill "Open Settings"
+    if ! until_n 15 home_is_open; then
+      why="Open Settings opened no Home window"
+    elif ! until_n 15 advanced_row_shown; then
+      why="Home is not at Settings → Advanced on the Voice commands model with Show advanced off (at $(js home 'return location.hash'))"
+    else
+      shot home could-not-start-settings
+    fi
+  fi
+  home_is_open && gone_home
+  if [ -z "$why" ]; then
+    ok the_could_not_start_card_opens_advanced
+  else
+    not_ok the_could_not_start_card_opens_advanced "$why"
   fi
 }
 
@@ -1637,7 +1688,7 @@ start_of() {
     a_limit_without_fallback_says_so) echo limitraw ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
-    the_no_key_card_opens_the_key_box) echo nokey ;;
+    the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
     panel_tabs_show_the_seed) echo panel ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

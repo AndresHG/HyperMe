@@ -2897,8 +2897,8 @@ test('pill-ticket-not-connected', async ({ page }) => {
 // Issue 868 AC-2: a typed "Hyper, …" whose router could not run on words that name an action
 // says why on a notice card, the problem as the title and where to fix it as the line (as the
 // ticket refusals, #748), each whole (a card's lines are never wrapped), with Paste as text.
-// Only "Commands have no key" has a main button, Open Settings (#1086, the owner: "Sí, con
-// botón"), which sends the card's serial.
+// Only "Commands have no key" and "Commands could not start" have a main button, Open Settings
+// (#1086, the owner: "Sí, con botón", twice), which sends the card's serial.
 test('pill-command-not-done', async ({ page }) => {
   // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
   await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
@@ -2906,7 +2906,7 @@ test('pill-command-not-done', async ({ page }) => {
     .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
   const cards = [
     ['Commands have no key', 'Add one in Settings → AI models → Voice commands', 'pill-command-not-done.png'],
-    ['Commands could not start', 'Check Settings → Advanced', null],
+    ['Commands could not start', 'Check Settings → Advanced', 'pill-command-could-not-start.png'],
     ['Not done', 'Took too long', null],
     // A provider's own words stay in the steps (review B of PR 872); before the providers
     // are built.
@@ -2914,7 +2914,7 @@ test('pill-command-not-done', async ({ page }) => {
     ['No AI model has a key', 'Add one in Settings → AI models', null],
   ];
   for (const [title, line, shot] of cards) {
-    const fix = title === 'Commands have no key';
+    const fix = title === 'Commands have no key' || title === 'Commands could not start';
     await page.evaluate((c) => window.__mockEmit('card', {
       kind: 'command', serial: 9, step: c[2] ? 'confirm' : 'notice', title: c[0], lines: [c[1]], options: [],
       main: c[2] ? 'Open Settings' : null, second: 'Paste as text', attention: null, similar: [], note: null,
@@ -2928,7 +2928,7 @@ test('pill-command-not-done', async ({ page }) => {
     if (fix) {
       await page.locator('#card .keys button.main').click();
       const sent = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args));
-      expect(sent).toEqual([{ serial: 9 }]);
+      expect(sent.at(-1)).toEqual({ serial: 9 });
     }
   }
 });
