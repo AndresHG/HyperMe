@@ -7,6 +7,11 @@
     {"id": "tab:dictations", "title": "Dictations", "count": null}
   ],
   "rows": [],
+  "more": null,
+  "done_line": null,
+  "selected": null,
+  "offer": null,
+  "menu": null,
   "empty": "Nothing to do right now",
   "note": null,
   "ask": {"placeholder": "Ask Hyper", "text": ""}

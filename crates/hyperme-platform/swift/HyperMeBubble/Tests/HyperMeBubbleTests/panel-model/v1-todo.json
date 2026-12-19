@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "tab": 0,
+  "tabs": [
+    {"id": "tab:todo", "title": "To do", "count": 4},
+    {"id": "tab:chat", "title": "Chat", "count": null},
+    {"id": "tab:dictations", "title": "Dictations", "count": null}
+  ],
+  "rows": [
+    {"id": "event:evt-standup", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "actions": ["join"], "done": false},
+    {"id": "waiting:connector:gmail", "kind": "waiting", "icon": "approval", "title": "Gmail asks to send a message", "sender": null, "note": "Needs your OK", "actions": ["review"], "done": false},
+    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "actions": ["done"], "done": false},
+    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "due today", "actions": ["done"], "done": true},
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "actions": ["draft", "reply", "more"], "done": false}
+  ],
+  "more": "2 more in HyperMe",
+  "done_line": "3 done",
+  "selected": "task:12",
+  "offer": {"row_id": "task:13", "question": "Close it in GitHub too?", "keys": true},
+  "menu": null,
+  "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
+  "note": null,
+  "ask": {"placeholder": "Ask Hyper", "text": ""}
+}
