@@ -270,30 +270,24 @@ final class QuickPanelRowView: NSView {
         if let new, let line = firstLine, let at = line.arrangedSubviews.firstIndex(of: noteLabel) {
             line.insertArrangedSubview(new, at: at + 1)
         }
+        if frame.width > 0 { packOffer() }
         drawNote()
     }
 
-    /// A new width is a new check of the offer's packing ([`layout`]).
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize.width != frame.width, offer != nil { needsLayout = true }
         super.setFrameSize(newSize)
+        packOffer()
     }
 
-    /// The offer packs tighter, without its ⏎ hint, when the row would run past the list's width
-    /// (360 pt), and opens again when the title has that room to spare.
-    override func layout() {
-        super.layout()
-        guard let offer, offer.superview != nil else { return }
-        let width = enclosingScrollView?.contentView.bounds.width ?? bounds.width
-        if !offer.squeezed, bounds.width > width + 0.5 {
-            offer.squeezed = true
-        } else if offer.squeezed {
-            // What the line needs opened, with the title at its four characters; the title's
-            // start does not move with the width.
-            let need = titleLabel.frame.minX + Self.titleFour + Tokens.Space.n2
-                + offer.fittingSize.width + offer.roomWhenOpen + Tokens.Space.n2
-            if need <= width { offer.squeezed = false }
-        }
+    /// Each new width or offer decides the offer's packing: it packs tighter, without its ⏎
+    /// hint, when the line could not hold the open offer and four characters of the title
+    /// (360 pt).
+    private func packOffer() {
+        guard let offer else { return }
+        // The title starts after the inset, the circle's slot and the icon, each with its gap.
+        let start = 3 * Tokens.Space.n2 + QuickPanelDoneCircle.size + Self.iconSize
+        let open = offer.fittingSize.width + (offer.squeezed ? offer.roomWhenOpen : 0)
+        offer.squeezed = start + Self.titleFour + Tokens.Space.n2 + open + Tokens.Space.n2 > frame.width + 0.5
     }
 
     /// A title's width in the body font with the label's own inset.
@@ -364,11 +358,12 @@ final class QuickPanelRowView: NSView {
 
         titleLabel.font = .systemFont(ofSize: Tokens.Text.body)
         first.addArrangedSubview(titleLabel)
-        // The title keeps about four characters ("Fix…") when the row has room, and always one
-        // and its "…", so a row is never a bare "…" (design pass, round 2). The offer's question
-        // (`defaultHigh`) stays whole before the four characters do, and the four never widen
-        // the panel's window (under its stay-put 500).
-        titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.titleWidth("F…")).isActive = true
+        // The title keeps about four characters ("Fix…") when the row has room, and one and its
+        // "…" after the ⏎ hint has gone, so a row is never a bare "…" (design pass, round 2).
+        // Both sit under the window's stay-put 500, so neither ever widens the panel.
+        let one = titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.titleWidth("F…"))
+        one.priority = .init(495)
+        one.isActive = true
         let four = titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.titleFour)
         four.priority = .init(490)
         four.isActive = true
@@ -591,7 +586,9 @@ final class QuickPanelOfferView: NSStackView {
     }
     /// What opening again takes on the line: the ⏎ hint and its gap, and the wider gaps.
     var roomWhenOpen: CGFloat {
-        keysHint.intrinsicContentSize.width + 3 * Tokens.Space.n2 - 2 * Tokens.Space.n1
+        keys
+            ? keysHint.intrinsicContentSize.width + 3 * Tokens.Space.n2 - 2 * Tokens.Space.n1
+            : 2 * (Tokens.Space.n2 - Tokens.Space.n1)
     }
 }
 
@@ -975,15 +972,21 @@ final class QuickPanelRowList: NSView {
 
     /// The list scrolled to its first row, at once.
     func toTop() {
-        scroll.documentView?.layoutSubtreeIfNeeded()
+        layOutForScroll()
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// Keeps a grown or newly selected row in view (5.6, 5.8), at once.
     private func reveal(_ view: QuickPanelRowView) {
-        scroll.documentView?.layoutSubtreeIfNeeded()
+        layOutForScroll()
         view.scrollToVisible(view.bounds)
+    }
+
+    /// Lays out the panel, not only the rows: the list's own height may have just changed (it
+    /// was hidden while empty), and a scroll against a stale height lands too far down.
+    private func layOutForScroll() {
+        (window?.contentView ?? scroll).layoutSubtreeIfNeeded()
     }
 
     /// Runs `end` after `delay`, on the list's clock.
