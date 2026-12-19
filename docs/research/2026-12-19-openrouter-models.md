@@ -45,6 +45,13 @@ The owner decided on 18 December 2026 that commands run as one joined call on Ha
     before the run.
   - "Right" is the bench's own check: the right tool, and for tasks the right count and day.
     A blind Opus 5.5 judge scores the other fields (next sections).
+  - **The general set ran under the app's night rule.** Its clock was Saturday 19 December,
+    00:54, before the 04:00 day start. The prompt therefore said "today" is 18 December and
+    "tomorrow" is 19 December (spec 92, Day start), and the bench scored days that way.
+    - The mail-thread set ran at 04:49, in the daytime rule. #1071's baseline ran at 10:04.
+    - The night rule is real app behaviour, but rare, and models handle it unevenly: 11 wrong days
+      for Mistral against 76 for Gemini Flash-Lite. A second table therefore gives "Right, day not
+      counted".
 - **Cleanup (part 2).**
   - `hyperme-quality run` replayed A2's 42 real dictations through the app's own cleanup path. The
     dictionary is A2's, and each config copies A2's Groq config with only the provider, model and
@@ -86,7 +93,30 @@ The owner decided on 18 December 2026 that commands run as one joined call on Ha
   - "Pasted as dictation" (a command the app would show as "didn't understand") is in the bench
     reports. It is under 30 for every setup except gpt-oss-20b (96), gpt-oss-120b (162) and
     Gemma (23).
-- **Baseline.** Haiku direct reads 92.9 % here, against 93.8 % in #1071 on the same cases.
+- **Baseline.** Haiku direct reads 92.9 % here, against 93.8 % in #1071 on the same cases. With
+  the day not counted it reads 94.9 %. The night rule (below) likely explains most of the gap.
+
+### The same answers with the day not counted (the night rule)
+
+A "wrong day" answer had the right tool and count but a day off by the night rule. The paired test
+is run 1 (480 cases) against Haiku direct, with wrong days counted as right on both sides.
+
+| Setup | Right | Wrong day | Right, day not counted | Run 1, day not counted: only setup / only Haiku, p |
+| --- | --- | --- | --- | --- |
+| Mistral 5 Flash | 1,250 (94.5 %) | 11 | 1,261 (95.3 %) | 14 / 8, 0.29 |
+| Haiku direct | 1,229 (92.9 %) | 26 | 1,255 (94.9 %) | baseline |
+| GLM 5.3 Flash | 1,159 (87.6 %) | 50 | 1,209 (91.4 %) | 11 / 27, 0.014 |
+| Haiku via OpenRouter | 1,159 (87.6 %) | 25 | 1,184 (89.5 %) | 6 / 33, 1e-5 |
+| DeepSeek v4.1 Flash | 1,131 (85.5 %) | 26 | 1,157 (87.5 %) | 8 / 40, 3e-6 |
+| Qwen4 35b | 1,060 (80.1 %) | 60 | 1,120 (84.7 %) | 8 / 58, 2e-10 |
+| Gemma 4 26b | 1,035 (78.2 %) | 64 | 1,099 (83.1 %) | 9 / 80, 2e-15 |
+| Gemini 3.5 Flash-Lite | 959 (72.5 %) | 76 | 1,035 (78.2 %) | 8 / 90, 1e-18 |
+| gpt-oss-120b | 920 (69.5 %) | 20 | 940 (71.1 %) | 10 / 119, 8e-25 |
+| gpt-oss-20b | 812 (61.4 %) | 13 | 825 (62.4 %) | 7 / 159, 1e-38 |
+
+Without the day, the order stays the same, but two gaps change:
+- Mistral is a tie with Haiku direct instead of slightly ahead.
+- GLM's gap to Haiku narrows from 5.3 to 3.5 points.
 - **Failed for gpt-oss-20b.** Groq's server checks the model's tool arguments, and it returned
   HTTP 400 on 201 answers (`tool call validation failed`). These count as failed, because the
   app would get the same error. Other hosts let a bad call through, and the bench marks it
@@ -161,8 +191,9 @@ charged cost is the sum of `usage.cost` on the general set.
 | Qwen4 35b | Alibaba | 1,366 | 0 | 1,111 / 1,610 | 0.042 | 0.004 |
 | Mistral 5 Flash | Mistral | 1,378 | 0 | 1,275 / 3,068 | 0.191 | 0.025 |
 
-- **Call counts.** They differ because a command that fails a schema check is asked again by the
-  app's own stage 3 retry.
+- **Call counts.** They differ because the app's stage 3 asks the model a second time when its
+  call fails the tool's schema ("refused twice" in the bench's misses). The bench's "Retries"
+  column, 0 for every setup, counts only network retries.
 - **Overhead.** The bench's p50 is within about 40 ms of the host round trip for every model, so
   the time is the host's: the relay and the client add little. OpenRouter's own share cannot be
   told apart from the host's, because no host was timed directly.
@@ -171,8 +202,10 @@ charged cost is the sum of `usage.cost` on the general set.
     Gemma 0.14 (0.14);
   - far lower: Mistral 0.14 (0.27), DeepSeek 0.06 (0.34), GLM 0.05 (0.33), Qwen4 0.03 (0.15);
   - gpt-oss-20b 0.18 (0.33): its 210 refused calls were not charged.
-  Prompt caching on the host may explain the far lower costs. That was not checked, because the
-  relay does not log cached tokens. The tables use list price, an upper bound.
+  Prompt caching on the host explains the far lower costs. DeepSeek's first call was charged
+  exactly at list price, and the repeats with the same prompt prefix at about a fifth of it
+  (median 0.16 of list). The app's fixed prompt prefix would be charged the same way. The tables
+  keep list price, an upper bound.
 
 ### The judge's scores of the fields (run 1, 480 cases)
 
@@ -213,6 +246,10 @@ charged cost is the sum of `usage.cost` on the general set.
 - **Ranking.** The rankings agree in part (Spearman's rho 0.71 over six setups).
   - Both put Haiku direct first and Mistral and Haiku via OpenRouter next.
   - Sol puts DeepSeek last; Opus puts Qwen last.
+- **Mistral against Haiku, all 480 cases, Sol.** Because the Mistral tie rested on Opus alone,
+  Sol also judged every case of those two setups. It accepts 356 for Mistral and 366 for Haiku
+  direct (fields 4.22 against 4.31): 30 only Mistral, 40 only Haiku, p = 0.28. Both judges call
+  it a tie.
 - **Own-family bias.** Opus scores the two Haiku rows highest, but Sol, from another family,
   does too: 4.25 and 4.18 against its average of 4.15. No own-family bias shows beyond the
   noise.
@@ -253,10 +290,21 @@ With AssemblyAI (208 / 329 ms), the totals are:
 | Qwen4 35b | 1,475 / 1,779 | 42 |
 | Mistral 5 Flash | 1,707 / 1,829 | 42 |
 
-- **Two timing runs.** The totals and the 1.5 s columns come from the run with the app's deadline.
-  A missed deadline counts at its 1.5 s, the raw transcript being pasted. The judge scored the
-  cleaned text of the 10 s run for the five models that missed, so at the app's deadline the user
-  would see worse text than their score says.
+- **Two timing runs.**
+  - The totals and the 1.5 s columns come from the run with the app's deadline. A missed deadline
+    counts at its 1.5 s, the raw transcript being pasted.
+  - For the five models that missed, the judge scored the output of the 10 s run, so at the app's
+    deadline the user would see worse text than their score says.
+  - That 10 s output still holds raw transcripts where a model missed even 10 s: 10 for Mistral,
+    4 for Gemma. Over only the dictations each model cleaned, Mistral scores 3.19 (32 dictations)
+    and Gemma 3.21 (38), against 2.66 for today's 20b on the same dictations.
+- **USD per 1,000 (charged)** is the mean charged cost of the calls the relay logged, over both
+  runs:
+  - Mistral 34, 20b 40, Gemini 41, Gemma 63, Qwen4 67, GLM 77 and DeepSeek 80 calls;
+  - 42 for gpt-oss-120b.
+  Until this PR, the relay lost the log line of a streamed call when the app hung up at its
+  deadline. Those calls were likely still billed, so a slow model's figure leans toward its
+  shorter dictations. The relay now keeps reading and logs such calls, marked `client_closed`.
 - **Failures in the 10 s run.**
   - Gemma: 3 refusals by DeepInfra for its upstream rate limit (HTTP 429), and 1 stream that
     stalled.
@@ -275,12 +323,18 @@ What the numbers say, for the owner to weigh. No default changes here.
 **Commands.**
 
 - **Mistral 5 Flash is the only model that matches Haiku direct on the commands.**
-  - On the bench's own check it is slightly ahead: 94.5 % against 92.9 %, run 1 p = 0.02.
-  - On end-to-end accepted commands it is a tie: 84.6 % against 86.9 %, p = 0.2.
+  - On the bench's own check it is slightly ahead: 94.5 % against 92.9 %, run 1 p = 0.02. That
+    lead comes from the night rule: with the day not counted it is a tie, 95.3 % against 94.9 %
+    (p = 0.29).
+  - On end-to-end accepted commands it is a tie: 84.6 % against 86.9 %, p = 0.2 (Opus), and
+    74.2 % against 76.3 %, p = 0.28 (Sol, all 480 cases).
   - It costs about two thirds as much at list price.
   - Its tail is slow: p90 3.2 s, and 101 of 1,323 answers past the 4 s deadline (Haiku: 9). In
     the mail thread it gets 174 right against Haiku's 179, with 7 past the deadline.
-- **Every other model is clearly below Haiku direct** on both checks, paired p < 0.001.
+- **Every other model is below Haiku direct** on the bench's check, with the day counted or not.
+  - All are at p < 0.001 except GLM, whose p is 0.014 with the day not counted.
+  - Of these, the fields judge has only GLM, DeepSeek, Qwen4 and Haiku via OpenRouter so far.
+    All four are below Haiku there too, at p < 0.001.
   - GLM 5.3 Flash and DeepSeek v4.1 Flash come closest: 73 to 76 % accepted against 87 %, at
     p50 0.7 to 0.85 s.
   - The open gpt-oss models are the fastest (p50 0.28 to 0.39 s) and the least right: 61 % and
@@ -296,8 +350,10 @@ What the numbers say, for the owner to weigh. No default changes here.
   - Its total with Speechmatics is 533 / 719 ms p50 / p90, with 2 of 42 dictations over 800 ms
     (20b today: 4).
   - It costs about 2.5 times 20b's charged cost: USD 0.33 against 0.13 per 1,000 dictations.
-  - Its score ties A2's Groq 120b and Qwen 3.8 rows (3.07 and 3.10). It is faster than Groq's 120b
-    (623 / 982 cleanup) and about as fast as Groq's Qwen (344 / 675).
+  - Its score ties A2's Groq 120b and Qwen 3.8 rows (3.07 and 3.10).
+  - The times can't be compared yet. Groq's rows (120b 623 / 982, Qwen 344 / 675) were timed in
+    A2's daytime sittings on 17 and 18 December; these rows at 05:16 to 05:38 on 19 December.
+    The Groq re-time in the same sitting is still to come.
 - **GLM, DeepSeek and Gemma score highest (3.12 to 3.21) but are too slow for 800 ms.** Their
   totals are 0.95 to 1.4 s at p50, and at the app's 1.5 s deadline they fall back to the raw
   transcript on 3 to 16 of 42 dictations.
@@ -305,8 +361,9 @@ What the numbers say, for the owner to weigh. No default changes here.
   711 / 981 ms and 9 of 42 over 800 ms.
 - **Mistral 5 Flash cannot be a cleanup model at these settings.** It does not answer in time:
   41 of 42 missed 1.5 s.
-- **The OpenRouter 20b matches Groq direct's 20b on score** (a tie). Its cleanup is about 40 ms
-  slower at p50.
+- **The OpenRouter 20b matches Groq direct's 20b on score** (a tie). Its times, about 40 ms
+  slower at p50, come from another sitting and hour, so they are not a measure of OpenRouter's
+  overhead.
 
 ## Caveats
 
@@ -314,6 +371,11 @@ What the numbers say, for the owner to weigh. No default changes here.
   runs repeat the same cases, so they are not independent samples.
 - **The cleanup set is small:** 42 dictations, 33 Spanish and 9 English, all from one speaker.
 - **Connections were warm.** The app warms its hosts at key-down. A cold first call is slower.
+- **Time of day.** Everything ran between 00:57 and 05:38 CET, a quiet time for most hosts.
+  Absolute latency in the working day may be higher, Mistral's tail most of all. Comparisons
+  within this study share the hour; comparisons with A2's Groq rows do not.
+- **The night rule.** The general set's "today" and "tomorrow" followed the app's night rule
+  (method, above). "Right, day not counted" shows how much that moves each setup.
 - **One host per model**, pinned. Another host of the same model may be faster or slower, and
   OpenRouter's default routing would pick among them.
 - **Haiku via OpenRouter ran without thinking** (above). It is not a measure of what OpenRouter
@@ -354,8 +416,8 @@ Ultra credits for the judge were kept under USD 5 (coordinator, 19 December 2026
 | --- | --- | --- |
 | Smoke tests, a stalled first run (the Mac slept), part 1, part 2 | OpenRouter key (read from OpenRouter's key endpoint) | 3.65 |
 | Haiku direct, part 1 (list price, an upper bound) | Anthropic key | about 0.65 |
-| Sol second judge, 150 cases | OpenAI key | 0.27 |
-| **Total on API keys** (cap USD 10) | | **about 4.6** |
+| Sol second judge: 150-case sample (0.27), and all 480 cases for Mistral and Haiku (0.60) | OpenAI key | 0.87 |
+| **Total on API keys** (cap USD 10) | | **about 5.2** |
 | Fields judge: 20-case cost check and the 6 setups (Opus 5.5) | Ultra credits | 0.17 + 3.13 |
 | Cleanup judge, 11 runs (Opus 5.5) | Ultra credits | 1.00 |
 | **Total on Ultra credits** | | **4.30** |

@@ -199,6 +199,8 @@ Not here: the tools a command calls on a connector
     OpenRouter, each pinned to one host, against Haiku direct. Nothing has been decided from it.
     - Mistral 5 Flash alone matches Haiku on commands. It accepts 84.6 % against 86.9 %, a tie,
       at about two thirds of the cost. Its tail is slower: 101 of 1,323 answers are past 4 s.
+    - The general set ran under the app's night rule for "today", which some models handle worse.
+      The note gives each row with the day not counted.
     - Every other model is clearly below Haiku.
     - Haiku through OpenRouter ran without thinking, so it does not measure what OpenRouter adds.
 

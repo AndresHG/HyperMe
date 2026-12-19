@@ -258,19 +258,28 @@ async fn relay_one(
         let head = format!(
             "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ntransfer-encoding: chunked\r\n\r\n"
         );
-        stream.write_all(head.as_bytes()).await?;
+        // A client that hangs up (the app's cleanup deadline) must not lose the call's cost and
+        // log line: keep reading the upstream to its end, and mark the line instead.
+        let mut client_closed = stream.write_all(head.as_bytes()).await.is_err();
         let mut body = resp.bytes_stream();
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
             first_ms.get_or_insert(started.elapsed().as_millis());
             whole.extend_from_slice(&chunk);
-            stream
-                .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
-                .await?;
-            stream.write_all(&chunk).await?;
-            stream.write_all(b"\r\n").await?;
+            if !client_closed {
+                let framed = [
+                    format!("{:x}\r\n", chunk.len()).as_bytes(),
+                    &chunk[..],
+                    b"\r\n",
+                ]
+                .concat();
+                client_closed = stream.write_all(&framed).await.is_err();
+            }
         }
-        stream.write_all(b"0\r\n\r\n").await?;
+        if !client_closed {
+            client_closed = stream.write_all(b"0\r\n\r\n").await.is_err();
+        }
+        line["client_closed"] = json!(client_closed);
     } else {
         whole = resp.bytes().await?.to_vec();
         write(stream, status, &content_type, &whole).await?;
@@ -393,5 +402,74 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(second.status(), 402);
+    }
+
+    /// A client that hangs up mid-stream (the app's cleanup deadline) still leaves the call's
+    /// cost in the log and the cap, marked `client_closed` (#1074 critic, item 4).
+    #[tokio::test]
+    async fn logs_the_cost_when_the_client_hangs_up_mid_stream() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::{TcpListener, TcpStream};
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_url = format!("http://{}/v1", upstream.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = upstream.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await.unwrap();
+            s.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            for part in [
+                "data: {\"provider\":\"Groq\",\"choices\":[]}\n\n",
+                "data: {\"choices\":[]}\n\n",
+                "data: {\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"cost\":0.25}}\n\ndata: [DONE]\n\n",
+            ] {
+                s.write_all(part.as_bytes()).await.unwrap();
+                s.flush().await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("orproxy-hangup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("log.jsonl");
+        let _ = std::fs::remove_file(&log);
+        let relay = Relay {
+            routes: HashMap::from([("m".to_owned(), "groq".to_owned())]),
+            cap_usd: 1.0,
+            log: log.clone(),
+        };
+        let base = start(relay, reqwest::Client::new(), upstream_url)
+            .await
+            .unwrap();
+        let addr = base.trim_start_matches("http://").trim_end_matches("/v1");
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let body = r#"{"model":"m","stream":true}"#;
+        client
+            .write_all(
+                format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut first = [0u8; 64];
+        assert!(client.read(&mut first).await.unwrap() > 0);
+        drop(client);
+        let mut line = String::new();
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            line = std::fs::read_to_string(&log).unwrap_or_default();
+            if !line.is_empty() {
+                break;
+            }
+        }
+        let v: Value = serde_json::from_str(line.trim()).expect("one log line");
+        assert_eq!(v["cost_usd"], 0.25);
+        assert_eq!(v["client_closed"], true);
+        assert_eq!(v["spent_usd"], 0.25);
     }
 }
