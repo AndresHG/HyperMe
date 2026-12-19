@@ -392,6 +392,7 @@ asked to measure three splits before choosing:
   commands_model::automatic_breaks_a_tie_on_cost,
   commands_model::automatic_drops_a_model_over_the_deadline,
   commands_model::automatic_skips_providers_without_a_key,
+  commands_model::automatic_skips_a_model_without_tools_or_the_tasks_role,
   commands_model::automatic_falls_back_unmeasured]
 - AC-12. Adding a key that brings a more accurate scored model changes Automatic's pick. It
   leaves a picked model alone. Picking the default model, with an Anthropic key present, keeps
@@ -400,7 +401,9 @@ asked to measure three splits before choosing:
   commands_model::picking_the_default_model_stays_a_pick,
   commands_model::a_level_change_onto_the_default_keeps_the_section,
   commands_model::reset_to_recommended_makes_commands_automatic,
-  commands_model::chat_and_email_still_drop_a_pick_equal_to_the_default]
+  commands_model::a_level_under_automatic_picks_the_shown_model,
+  commands_model::email_still_drops_a_pick_equal_to_the_default,
+  commands_settings::ac23_the_row_set_to_the_default_removes_the_task_section]
 - AC-13. Settings → Advanced shows "Voice commands model" with "Automatic: <model>, …". Picking
   a model writes `[models.commands]`; picking Automatic removes it. The AI models page no longer
   shows the row. Test tests the model shown. (R-10, R-11, R-14, R-16) [check:

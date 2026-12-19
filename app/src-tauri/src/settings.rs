@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use hyperme_core::config::{
-    self, Config, ConfigError, Hotkey, Protocol, ResolvedTask, Retention, Role, Task,
+    self, Config, ConfigError, Hotkey, Protocol, ResolvedTask, Retention, Role,
 };
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::SpeechProvider;
@@ -475,12 +475,14 @@ fn moved_text(text: &str) -> String {
 }
 
 /// The Commands row's level (spec 560, R-51): a shared word, or empty for "Provider default",
-/// which writes no `reasoning` in `[models.commands]` (R-11c).
-fn commands_level(text: &str, level: &str) -> Result<String, ConfigError> {
-    if !level.is_empty() {
-        return config::set_task_reasoning(text, Task::Commands, level);
-    }
-    config::clear_task_reasoning(text, Task::Commands)
+/// which writes no `reasoning` in `[models.commands]` (R-11c), on the model the row shows, the
+/// held choice (spec 1037, R-11).
+fn commands_level(
+    text: &str,
+    shown: &config::CommandsChoice,
+    level: &str,
+) -> Result<String, ConfigError> {
+    config::set_commands_level(text, shown, Some(level).filter(|l| !l.is_empty()))
 }
 
 /// Saves one setting. A provider or model change reaches the next dictation at once (specs/96-
@@ -504,7 +506,8 @@ pub fn settings_set(
     // Spec 560, R-51: the Commands row's level is the commands task's, in `[models.commands]`.
     if section == "commands" && key == "reasoning_effort" {
         let level = value.as_str().ok_or("the level must be a word")?.to_owned();
-        rewrite_config(&app, |text| commands_level(text, &level))?;
+        let shown = crate::runtime::commands_choice(&app);
+        rewrite_config(&app, |text| commands_level(text, &shown, &level))?;
         use_new_providers(&app);
         return Ok(());
     }
@@ -1043,6 +1046,18 @@ fn save_key<R: tauri::Runtime>(
     Ok(())
 }
 
+/// Whether Test runs on a candidate config for `provider` and `model` rather than the saved
+/// one: another provider, or for commands another model than `shown`, the one the row shows
+/// (spec 1037, R-16), even on the same provider.
+fn tests_a_candidate(
+    provider: &str,
+    current: &str,
+    model: Option<&str>,
+    shown: Option<&str>,
+) -> bool {
+    provider != current || shown.is_some_and(|shown| model.is_some_and(|m| m != shown))
+}
+
 /// Tests a key and model against their provider (R-13): opens a speech session with the model
 /// (no audio is sent), or has the cleanup model clean one word. Returns the time it took in ms. With `provider` and `model`, tests the
 /// pair being picked in the providers table without saving it (R-12).
@@ -1056,7 +1071,10 @@ pub async fn key_test(
 ) -> Result<u64, String> {
     // The same path the runtime builds its providers with, so Test and dictation agree.
     let (mut config, current) = provider_for(&app, &role)?;
-    if let Some(provider) = provider.filter(|p| *p != current) {
+    let shown = (role == "commands").then(|| crate::runtime::commands_choice(&app).task.model);
+    if let Some(provider) =
+        provider.filter(|p| tests_a_candidate(p, &current, model.as_deref(), shown.as_deref()))
+    {
         let (text, _) = crate::runtime::config_file(&app)
             .load_with_text()
             .map_err(|e| e.to_string())?;
@@ -1327,6 +1345,62 @@ mod tests {
         assert_eq!(config.task(Task::Commands).provider, "anthropic");
     }
 
+    /// Spec 1037, R-16 (review of slice 2, S2): with Automatic on Anthropic Haiku, testing
+    /// another Anthropic model tests that model, on a candidate config; testing the shown model,
+    /// or a role that shows no model, keeps the saved config.
+    #[test]
+    fn the_commands_test_checks_the_model_being_tested() {
+        let haiku = Some("claude-haiku-5-5");
+        assert!(super::tests_a_candidate(
+            "anthropic",
+            "anthropic",
+            Some("claude-sonnet-5-5"),
+            haiku
+        ));
+        assert!(!super::tests_a_candidate(
+            "anthropic",
+            "anthropic",
+            haiku,
+            haiku
+        ));
+        assert!(!super::tests_a_candidate(
+            "anthropic",
+            "anthropic",
+            None,
+            haiku
+        ));
+        assert!(!super::tests_a_candidate(
+            "groq",
+            "groq",
+            Some("other"),
+            None
+        ));
+        assert!(super::tests_a_candidate("openai", "groq", None, None));
+    }
+
+    /// AC-6c (spec 1037, R-12a): with the default Groq setup and an Anthropic key, the Commands
+    /// row names Automatic's provider and model, worked out as the runtime does from the keys.
+    #[test]
+    fn the_commands_row_names_automatics_provider() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG};
+        use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+        let config = Config::parse(DEFAULT_CONFIG, std::path::Path::new("c.toml")).unwrap();
+        let keys = MemorySecretStore::default();
+        for provider in ["groq", "anthropic"] {
+            keys.set(config.key_account(provider), "test-key").unwrap();
+        }
+        let commands = crate::runtime::choose_commands(&config, &keys).task;
+        let rows = super::roles_view(&config, &keys, &commands);
+        let row = rows
+            .iter()
+            .find(|r| r.role == "commands")
+            .expect("a Commands row");
+        assert_eq!(
+            (row.provider.as_str(), row.model.as_str()),
+            ("anthropic", "claude-haiku-5-5")
+        );
+    }
+
     #[test]
     fn the_commands_level_is_set_and_cleared() {
         use hyperme_core::config::{Config, DEFAULT_CONFIG, Task};
@@ -1334,12 +1408,13 @@ mod tests {
         let on_haiku = format!(
             "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n"
         );
-        let high = super::commands_level(&on_haiku, "high").unwrap();
+        let shown = hyperme_core::config::automatic_commands(&parse(&on_haiku), &|_| false);
+        let high = super::commands_level(&on_haiku, &shown, "high").unwrap();
         assert_eq!(
             parse(&high).task(Task::Commands).reasoning.as_deref(),
             Some("high")
         );
-        let cleared = super::commands_level(&high, "").unwrap();
+        let cleared = super::commands_level(&high, &shown, "").unwrap();
         let task = parse(&cleared).task(Task::Commands);
         assert_eq!(
             (task.model.as_str(), task.reasoning),

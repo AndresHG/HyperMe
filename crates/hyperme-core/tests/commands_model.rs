@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{
     Config, DEFAULT_CONFIG, How, Role, SPEECH_ALLOWANCE_MS, Task, automatic_commands,
-    choose_provider, choose_task_model, reset_to_recommended, set_task_reasoning,
+    choose_provider, choose_task_model, reset_to_recommended, set_commands_level,
+    set_task_reasoning,
 };
 
 fn parse(text: &str) -> Config {
@@ -124,6 +125,19 @@ fn automatic_skips_providers_without_a_key() {
     assert_eq!(choice.task.provider, "keyed");
 }
 
+/// AC-11 (R-12, step 1): a scored model that does not call tools, or one on a provider that
+/// does not take tasks, is not a candidate.
+#[test]
+fn automatic_skips_a_model_without_tools_or_the_tasks_role() {
+    let no_tools =
+        scored("wordy", 99, 100, 900, 1500, 0.0001).replace("tools = true", "tools = false");
+    let no_role = scored("cleanonly", 99, 100, 900, 1500, 0.0001)
+        .replace("roles = [\"cleanup\", \"tasks\"]", "roles = [\"cleanup\"]");
+    let config = with(&[no_tools, no_role, scored("able", 90, 100, 900, 1500, 0.002)]);
+    let choice = automatic_commands(&config, &keys(&["wordy", "cleanonly", "able"]));
+    assert_eq!(choice.task.provider, "able");
+}
+
 /// AC-11 (R-12, step 5; R-1a): with no reachable scored model, the default model as today, with
 /// no score.
 #[test]
@@ -195,9 +209,43 @@ fn a_level_change_onto_the_default_keeps_the_section() {
         config.task(Task::Commands).reasoning.as_deref(),
         Some("low")
     );
-    // A level set on a file with no section adds one, which stays too.
-    let added = set_task_reasoning(DEFAULT_CONFIG, Task::Commands, "low").unwrap();
-    assert!(parse(&added).models.contains_key("commands"), "{added}");
+    // Unmeasured (no key brings a scored model), the row shows the default model: a level set
+    // onto the default's adds a section, which stays too.
+    let config = Config::default();
+    let unmeasured = automatic_commands(&config, &keys(&["groq"]));
+    assert_eq!(unmeasured.how, How::Unmeasured);
+    let added = set_commands_level(DEFAULT_CONFIG, &unmeasured, Some("low")).unwrap();
+    let after = parse(&added);
+    assert!(after.models.contains_key("commands"), "{added}");
+    assert_eq!(
+        automatic_commands(&after, &keys(&["groq", "anthropic"])).how,
+        How::Picked
+    );
+}
+
+/// AC-12 (R-11, R-10a): a level chosen while Automatic shows a model picks that model, the one
+/// Settings showed, at that level; "Provider default" picks it with no level.
+#[test]
+fn a_level_under_automatic_picks_the_shown_model() {
+    let config = Config::default();
+    let shown = automatic_commands(&config, &keys(&["groq", "anthropic"]));
+    assert_eq!(shown.how, How::Automatic);
+    let out = set_commands_level(DEFAULT_CONFIG, &shown, Some("medium")).unwrap();
+    let task = parse(&out).task(Task::Commands);
+    assert_eq!(
+        (
+            task.provider.as_str(),
+            task.model.as_str(),
+            task.reasoning.as_deref()
+        ),
+        ("anthropic", "claude-haiku-5-5", Some("medium"))
+    );
+    let out = set_commands_level(DEFAULT_CONFIG, &shown, None).unwrap();
+    let task = parse(&out).task(Task::Commands);
+    assert_eq!(
+        (task.provider.as_str(), task.model.as_str(), task.reasoning),
+        ("anthropic", "claude-haiku-5-5", None)
+    );
 }
 
 /// AC-12 (R-11): "Reset to recommended" sets the row to Automatic: no `[models.commands]`.
@@ -214,11 +262,12 @@ fn reset_to_recommended_makes_commands_automatic() {
     assert_eq!(choice.how, How::Automatic);
 }
 
-/// AC-12 (spec 560, R-51 kept for Chat and Email): a pick equal to the default removes the
-/// task's section.
+/// AC-12 (spec 560, R-51 kept for Email; Chat is `commands_settings::ac23_…`): a pick equal to
+/// the default removes the task's section.
 #[test]
-fn chat_and_email_still_drop_a_pick_equal_to_the_default() {
-    for task in [Task::Chat, Task::Email] {
+fn email_still_drops_a_pick_equal_to_the_default() {
+    {
+        let task = Task::Email;
         let own = format!(
             "{DEFAULT_CONFIG}\n[{}]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n",
             task.section()
@@ -309,12 +358,17 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `text` without its top-level `#[cfg(test)] mod … { … }` blocks: tests may read the row.
+/// `text` without its top-level `#[cfg(test)] mod … { … }` blocks: tests may read the row. A
+/// `#[cfg(test)] mod x;` line declares a file of its own and hides nothing after it.
 fn without_test_modules(text: &str) -> String {
     let mut out = String::new();
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
-        if line == "#[cfg(test)]" && lines.peek().is_some_and(|l| l.starts_with("mod ")) {
+        if line == "#[cfg(test)]"
+            && lines
+                .peek()
+                .is_some_and(|l| l.starts_with("mod ") && l.trim_end().ends_with('{'))
+        {
             for inner in lines.by_ref() {
                 if inner == "}" {
                     break;
@@ -371,8 +425,11 @@ fn only_the_allowed_files_read_the_commands_row() {
         files.len()
     );
     assert!(offenders.is_empty(), "{offenders:?}");
-    // The scan sees a reader in any spelling.
+    // The scan sees a reader in any spelling, and after a `#[cfg(test)] mod x;` line.
     assert!(reads_the_commands_row(
         "config\n    .task(hyperme_core::config::Task::Commands)"
     ));
+    assert!(reads_the_commands_row(&without_test_modules(
+        "#[cfg(test)]\nmod tests;\nfn f() { c.task(Task::Commands); }\n"
+    )));
 }

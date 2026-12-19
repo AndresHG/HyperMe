@@ -429,6 +429,29 @@ pub fn clear_task_reasoning(text: &str, task: Task) -> Result<String, ConfigErro
     choose_task_model(text, task, &current.provider, &current.model, None)
 }
 
+/// Sets the Commands row's level, or clears it for "Provider default" (`None`), on the model
+/// Settings shows: `shown` is the held choice (spec 1037, R-11, R-12a). Under Automatic there is
+/// no section, so the shown model is written as a pick at that level; otherwise the row's own
+/// model keeps it, as [`set_task_reasoning`] and [`clear_task_reasoning`] do.
+pub fn set_commands_level(
+    text: &str,
+    shown: &CommandsChoice,
+    level: Option<&str>,
+) -> Result<String, ConfigError> {
+    let task = Task::Commands;
+    if shown.how == How::Automatic
+        && !Config::parse(text, Path::new("config.toml"))?
+            .models
+            .contains_key(task.key())
+    {
+        return choose_task_model(text, task, &shown.task.provider, &shown.task.model, level);
+    }
+    match level {
+        Some(level) => set_task_reasoning(text, task, level),
+        None => clear_task_reasoning(text, task),
+    }
+}
+
 /// Sets or clears a role's fallback (R-24a: Settings calls this only after the fallback's Test
 /// passed). Keeps every other line; the result is validated, so a provider that cannot fill
 /// the role is refused and nothing changes.
