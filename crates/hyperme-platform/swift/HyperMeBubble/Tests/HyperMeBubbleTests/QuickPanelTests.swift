@@ -190,6 +190,7 @@ final class QuickPanelTests: XCTestCase {
             let offer = raw["offer"] as? NSDictionary
             XCTAssertEqual(model.offer?.rowId, offer?["row_id"] as? String)
             XCTAssertEqual(model.offer?.question, offer?["question"] as? String)
+            XCTAssertEqual(model.offer?.full, offer?["full"] as? String)
             XCTAssertEqual(model.offer?.keys, offer?["keys"] as? Bool)
         }
         XCTAssertTrue(files.contains { $0.lastPathComponent == "v1-todo.json" })
@@ -212,6 +213,7 @@ final class QuickPanelTests: XCTestCase {
             ("\"offer\": {", "\"offers\": {"), ("\"row_id\"", "\"row\""),
             ("\"keys\": true", "\"keys\": \"true\""), ("\"question\"", "\"ask\""),
             ("\"keys\": true}", "\"keys\": true, \"extra\": 0}"),
+            ("\"full\": \"Close AndresHG/HyperMe#350 in GitHub too?\", ", ""), ("\"full\"", "\"long\""),
             ("\"kind\": \"event\"", "\"type\": \"event\""), ("\"icon\": \"calendar\", ", ""),
             ("\"sender\": \"Sam Rivera\"", "\"from\": \"Sam Rivera\""), ("\"note\": \"09:30\", ", ""),
             ("\"actions\": [\"join\"]", "\"actions\": \"join\""), ("\"done\": true", "\"done\": \"yes\""),
@@ -756,7 +758,11 @@ final class QuickPanelTests: XCTestCase {
         let (c, list) = try todoPanel()
         let offer = try XCTUnwrap(list.offerView)
         XCTAssertEqual(offer.accessibilityIdentifier(), "offer:task:13")
-        XCTAssertEqual(offer.question.stringValue, "Close in GitHub?")
+        XCTAssertEqual(offer.question.stringValue, "Close #350 in GitHub?")
+        // AC-7: the full question for VoiceOver and the tooltip.
+        XCTAssertEqual(offer.question.accessibilityLabel(), "Close AndresHG/HyperMe#350 in GitHub too?")
+        XCTAssertEqual(offer.question.toolTip, "Close AndresHG/HyperMe#350 in GitHub too?")
+        XCTAssertEqual(offer.accessibilityLabel(), "Close AndresHG/HyperMe#350 in GitHub too?")
         XCTAssertEqual(offer.yes.title, "Yes")
         XCTAssertEqual(offer.notNow.title, "Not now")
         XCTAssertFalse(offer.keysHint.isHidden)
@@ -1159,9 +1165,9 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// 5.6 (design gate): at both sizes the offer fits on its row, one line: the question's whole
-    /// text shows (the title gives way, not the question), and Yes and Not now stay whole inside
-    /// the row.
+    /// AC-7, AC-11 (5.6, design gate, review): at both sizes the offer fits on its row, one line:
+    /// the question's whole text shows with the issue's number ("Close #350 in GitHub?"; the title
+    /// gives way, not the question), and Yes and Not now stay whole inside the row.
     func testTheOfferFitsAtTheSmallestSize() throws {
         for width in [360.0, 420.0] {
             let c = makeController()
@@ -1172,6 +1178,7 @@ final class QuickPanelTests: XCTestCase {
             let list = try XCTUnwrap(c.panel?.panelView.rowList)
             let row = try XCTUnwrap(list.row("task:13"))
             let offer = try XCTUnwrap(row.offer)
+            XCTAssertEqual(offer.question.stringValue, "Close #350 in GitHub?")
             XCTAssertEqual(offer.question.maximumNumberOfLines, 1)
             XCTAssertEqual(row.frame.height, Tokens.Size.rowHeight)
             XCTAssertGreaterThanOrEqual(

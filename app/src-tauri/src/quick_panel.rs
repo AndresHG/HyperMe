@@ -316,7 +316,11 @@ pub struct Row {
 #[serde(deny_unknown_fields)]
 pub struct Offer {
     pub row_id: String,
+    /// The short form that fits at 360 pt: "Close #350 in GitHub?" ([`panel_todo::short_question`]).
     pub question: String,
+    /// The full question, "Close AndresHG/HyperMe#350 in GitHub too?": the offer's accessibility
+    /// label and tooltip.
+    pub full: String,
     pub keys: bool,
 }
 
@@ -2569,7 +2573,8 @@ mod tests {
             selected: some("task:12"),
             offer: Some(Offer {
                 row_id: "task:13".into(),
-                question: "Close in GitHub?".into(),
+                question: "Close #350 in GitHub?".into(),
+                full: "Close AndresHG/HyperMe#350 in GitHub too?".into(),
                 keys: true,
             }),
             menu: None,

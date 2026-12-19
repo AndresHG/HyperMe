@@ -121,7 +121,7 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   "more": "2 more in HyperMe",
   "done_line": "3 done",
   "selected": "task:12",
-  "offer": {"row_id": "task:13", "question": "Close in GitHub?", "keys": true},
+  "offer": {"row_id": "task:13", "question": "Close #350 in GitHub?", "full": "Close AndresHG/HyperMe#350 in GitHub too?", "keys": true},
   "menu": null,
   "held": true,
   "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
@@ -160,8 +160,11 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   show on one quiet line under the rows, "+ n more in HyperMe · n done" (frame C).
 - `selected`: the selected row's id; Rust owns it (5.4), hover is Swift's. A selected mail row
   is drawn grown at once.
-- `offer`: the GitHub offer, drawn in the note's place on `row_id`'s own line (no line under it):
-  the question, shortened to what fits, then Yes and Not now; `keys` is true only once it has
+- `offer`: the GitHub or Linear offer, drawn in the note's place on `row_id`'s own line (no line
+  under it): `question`, Rust's short form that fits at 360 pt and still names the issue ("Close
+  #350 in GitHub?", "Close ENG-42 in Linear?"; "Close in Linear?" only when the question has no
+  number), then Yes and Not now; `full` is the whole question ("Close AndresHG/HyperMe#350 in
+  GitHub too?"), the offer's accessibility label and tooltip; `keys` is true only once it has
   shown 400 ms and no key was pressed while the tick ran, so Swift shows ⏎ on Yes only then.
 - `menu`: the mail row whose ⋯ Swift shows now (⇧↵), or `null`.
 - `held`: the panel keys are held (5.4); false once a key typed into the app in front let them

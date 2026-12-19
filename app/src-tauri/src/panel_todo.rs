@@ -122,17 +122,28 @@ pub fn long_day(iso: &str) -> Option<String> {
 }
 
 /// The offer's question in the short form the panel's note place holds beside Yes and Not now at
-/// the panel's smallest width (360 pt): "Close AndresHG/HyperMe#350 in GitHub too?" is "Close in
-/// GitHub?". A question of another shape is kept as it is.
+/// the panel's smallest width (360 pt), still naming the issue: "Close AndresHG/HyperMe#350 in
+/// GitHub too?" is "Close #350 in GitHub?", "Close ENG-42 in Linear too?" is "Close ENG-42 in
+/// Linear?"; with no number ("Close this issue in Linear too?") it is "Close in Linear?". A
+/// question of another shape is kept as it is. The full question stays the offer's `full`.
 pub fn short_question(question: &str) -> String {
-    question
+    let Some((named, service)) = question
         .strip_suffix(" too?")
+        .and_then(|q| q.strip_prefix("Close "))
         .and_then(|q| q.rsplit_once(" in "))
-        .filter(|(start, service)| start.starts_with("Close") && !service.is_empty())
-        .map_or_else(
-            || question.to_owned(),
-            |(_, service)| format!("Close in {service}?"),
-        )
+        .filter(|(_, service)| !service.is_empty())
+    else {
+        return question.to_owned();
+    };
+    let reference = match named.rsplit_once('#') {
+        Some((_, number)) if !number.is_empty() => Some(format!("#{number}")),
+        _ => Some(named.to_owned())
+            .filter(|n| !n.contains(' ') && n.chars().any(|c| c.is_ascii_digit())),
+    };
+    match reference {
+        Some(reference) => format!("Close {reference} in {service}?"),
+        None => format!("Close in {service}?"),
+    }
 }
 
 /// Minutes until an event as Home's Schedule says them (`format.ts`, `duration`): `45 min`,
@@ -542,6 +553,7 @@ impl Todo {
         self.offer_shown(now_ms).map(|o| OfferView {
             row_id: o.row_id.clone(),
             question: short_question(&o.question),
+            full: o.question.clone(),
             keys: o.keys(now_ms),
         })
     }
@@ -1612,16 +1624,21 @@ mod tests {
         assert_eq!(list.rows[0].0.soon.as_deref(), Some("in 1 h 30 min"));
     }
 
-    /// Spec 1049 5.6 (design gate): the offer's question keeps its words at 360 pt: Rust sends
-    /// the short form, "Close in GitHub?", "Close in Linear?".
+    /// Spec 1049 5.6 (design gate, review), AC-7: the offer's question fits at 360 pt and still
+    /// names the issue: Rust sends "Close #350 in GitHub?", "Close ENG-42 in Linear?", "Close in
+    /// Linear?" with no number, and the full question beside it for VoiceOver and the tooltip.
     #[test]
     fn the_offer_question_is_short() {
         assert_eq!(
             short_question("Close AndresHG/HyperMe#350 in GitHub too?"),
-            "Close in GitHub?"
+            "Close #350 in GitHub?"
         );
         assert_eq!(
-            short_question("Close it in Linear too?"),
+            short_question("Close ENG-42 in Linear too?"),
+            "Close ENG-42 in Linear?"
+        );
+        assert_eq!(
+            short_question("Close this issue in Linear too?"),
             "Close in Linear?"
         );
         assert_eq!(short_question("Close it?"), "Close it?");
@@ -1633,9 +1650,8 @@ mod tests {
             at_ms: 0,
             keyed: false,
         });
-        assert_eq!(
-            todo.offer_view(0).map(|o| o.question).as_deref(),
-            Some("Close in GitHub?")
-        );
+        let view = todo.offer_view(0).unwrap();
+        assert_eq!(view.question, "Close #350 in GitHub?");
+        assert_eq!(view.full, "Close AndresHG/HyperMe#350 in GitHub too?");
     }
 }

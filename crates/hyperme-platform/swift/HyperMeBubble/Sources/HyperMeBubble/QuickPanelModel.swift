@@ -169,20 +169,24 @@ struct PanelRow: Decodable, Equatable {
     }
 }
 
-/// The GitHub offer ("Close in GitHub?", Rust's short form) shown in its row's note place.
+/// The GitHub or Linear offer shown in its row's note place: Rust's short form ("Close #350 in
+/// GitHub?") and the full question for VoiceOver and the tooltip.
 struct PanelOffer: Decodable, Equatable {
     var rowId: String
     var question: String
+    /// "Close AndresHG/HyperMe#350 in GitHub too?"
+    var full: String
     /// ↵ may answer it now: Yes shows the "⏎" hint only then.
     var keys: Bool
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case rowId = "row_id", question, keys }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case rowId = "row_id", question, full, keys }
 
     init(from decoder: Decoder) throws {
         try refuseUnknown(decoder, CodingKeys.self)
         let c = try decoder.container(keyedBy: CodingKeys.self)
         rowId = try c.decode(String.self, forKey: .rowId)
         question = try c.decode(String.self, forKey: .question)
+        full = try c.decode(String.self, forKey: .full)
         keys = try c.decode(Bool.self, forKey: .keys)
     }
 }

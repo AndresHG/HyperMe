@@ -81,9 +81,13 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   - The next event is a two-line card in the accent tint: the time large on the left, the title
     with "in 1 h 30 min" under it in the accent text colour, and Join on the right.
   - The GitHub offer sits in its row's note place, on the row's own line, never on a line under
-    it. The row's title gives way before the question does; Rust sends the short question
-    ("Close in GitHub?") so it fits at 360 pt.
-  - "due today" and "overdue" are in `orangeText`; other notes stay secondary grey.
+    it. The row's title gives way before the question does; Rust sends the short question,
+    still with the issue's number ("Close #350 in GitHub?", "Close ENG-42 in Linear?"), so it
+    fits at 360 pt; the full question is its VoiceOver label and tooltip.
+  - A task overdue or due today ("overdue", "due 16:00") has its note in `orangeText`; other
+    notes stay secondary grey. Rust says which (`warn`); Swift never matches the words.
+  - Retry shows on the red line only when To do could not be read; a failed action's line has
+    none.
   - The main buttons (Join, Draft, Yes, Retry) fill with `accentStrong` under `onAccent`: white on
     `accent` is 4.35:1, below WCAG AA's 4.5:1 at 12 pt, and `accentStrong` gives 5.44:1. The
     web's main button still fills with `accent` at rest and `accentStrong` only when pressed, so

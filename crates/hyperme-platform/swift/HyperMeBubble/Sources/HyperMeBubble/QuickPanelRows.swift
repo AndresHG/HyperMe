@@ -530,6 +530,11 @@ final class QuickPanelOfferView: NSStackView {
 
     func update(_ offer: PanelOffer) {
         question.stringValue = offer.question
+        // The short form fits at 360 pt; the full question is what VoiceOver reads and the
+        // tooltip shows.
+        question.setAccessibilityLabel(offer.full)
+        question.toolTip = offer.full
+        setAccessibilityLabel(offer.full)
         keysHint.isHidden = !offer.keys
     }
 }
