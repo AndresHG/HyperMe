@@ -109,6 +109,27 @@ func walk(_ element: AXUIElement, _ depth: Int) {
     }
 }
 
+/// The menu `pid` shows now (spec 1049 slice 3): where AppKit puts a popped-up menu differs, so
+/// the app's own children come first, then its focused element and the trees under its windows.
+/// The menu bar is skipped, since its menus are not the one popped up.
+func openMenu(_ pid: pid_t) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    var queue = (attribute(app, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    if let focused = attribute(app, kAXFocusedUIElementAttribute) {
+        queue.insert(focused as! AXUIElement, at: 0)
+    }
+    var seen = 0
+    while !queue.isEmpty, seen < 3000 {
+        let element = queue.removeFirst()
+        seen += 1
+        let role = string(element, kAXRoleAttribute)
+        if role == kAXMenuRole { return element }
+        if role == kAXMenuBarRole { continue }
+        queue += (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    }
+    return nil
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 
 switch args.first {
@@ -131,9 +152,10 @@ case "tree":
 case "menu":
     guard args.count == 2 || (args.count == 4 && args[2] == "--choose"), let pid = pid_t(args[1]) else { usage() }
     guard AXIsProcessTrusted() else { fail("this process may not use accessibility", ["ax_trusted": false]) }
-    let children = (attribute(AXUIElementCreateApplication(pid), kAXChildrenAttribute) as? [AXUIElement]) ?? []
-    guard let menu = children.first(where: { string($0, kAXRoleAttribute) == kAXMenuRole }) else {
-        fail("no menu is open", ["pid": Int(pid)])
+    guard let menu = openMenu(pid) else {
+        let app = AXUIElementCreateApplication(pid)
+        let roles = ((attribute(app, kAXChildrenAttribute) as? [AXUIElement]) ?? []).map { string($0, kAXRoleAttribute) ?? "" }
+        fail("no menu is open", ["pid": Int(pid), "app_children": roles])
     }
     if args.count == 2 {
         walk(menu, 0)
@@ -205,7 +227,16 @@ case "fixture":
                     menu.addItem(NSMenuItem(title: title, action: #selector(chose(_:)), keyEquivalent: ""))
                     menu.items.last?.target = self
                 }
-                menu.popUp(positioning: nil, at: NSPoint(x: 20, y: 60), in: content)
+                note("menu up")
+                let chosen = menu.popUp(positioning: nil, at: NSPoint(x: 20, y: 60), in: content)
+                note("menu returned chosen=\(chosen)")
+            }
+        }
+
+        func note(_ text: String) {
+            if let handle = FileHandle(forWritingAtPath: log) {
+                handle.seekToEndOfFile()
+                handle.write("\(text)\n".data(using: .utf8)!)
             }
         }
 
