@@ -136,3 +136,9 @@ panel-todo-mail-grown-420x520.png
 panel-todo-mail-grown-360x400.png
 panel-todo-released-note-420x520.png
 panel-todo-released-note-360x400.png
+panel-todo-offer-420x520.png
+panel-todo-offer-360x400.png
+panel-todo-note-retry-420x520.png
+panel-todo-note-retry-360x400.png
+panel-todo-reduce-motion-420x520.png
+panel-todo-reduce-motion-360x400.png
