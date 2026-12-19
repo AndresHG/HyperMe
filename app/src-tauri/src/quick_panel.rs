@@ -1431,6 +1431,19 @@ mod tests {
         );
         assert_eq!(code, moved::MOVED);
         assert_eq!(wrote.unwrap().1, PanelSide::UpLeft.byte());
+        // 500 ms after the last hop it may hop again: the time since is now less the last hop.
+        let (code, wrote) = call(
+            &ctx,
+            to_appkit(hyper, FLIP),
+            to_appkit(panel, FLIP),
+            PanelSide::UpLeft.byte(),
+            1000.0,
+            500.0,
+        );
+        assert_eq!(
+            (code, wrote.unwrap().1),
+            (moved::HOPPED, PanelSide::UpRight.byte())
+        );
     }
 
     /// Spec 1049 AC-5: a short context, another version, no screen, a side byte no side has, or a
@@ -1820,5 +1833,189 @@ mod tests {
         let on_desk = cell(1600.0, 900.0);
         let f = panel.replace(on_desk, &[DESK], SHEET_DEFAULT).unwrap();
         assert!(DESK.holds(&f.frame, geometry::MARGIN), "{f:?}");
+    }
+
+    /// Interface.md, "The model, version 1": slice 2 has no rows, so each tab says it is empty in
+    /// its own words; Chat and Dictations never show To do's line.
+    #[test]
+    fn each_tab_says_it_is_empty() {
+        assert_eq!(model(0, 0).empty, "Nothing to do right now");
+        assert_eq!(model(1, 0).empty, "No chat yet");
+        assert_eq!(model(2, 0).empty, "No dictations yet");
+    }
+
+    /// Interface.md, "The model, version 1": the model never names a tab it does not list, so
+    /// Swift never reads past `tabs`; a tab beyond the last is the last.
+    #[test]
+    fn the_model_names_only_a_tab_it_lists() {
+        for tab in [TABS, TABS + 1, u8::MAX] {
+            let m = model(tab, 0);
+            assert_eq!(usize::from(m.tab), m.tabs.len() - 1, "{tab}");
+        }
+    }
+
+    /// Interface.md, "The geometry function": Swift's pointers are optional. A null context or a
+    /// null out pointer answers 0, and nothing is read or written through it, on a call that
+    /// moves the panel when every pointer is there.
+    #[test]
+    fn geometry_fn_null_pointers_return_0() {
+        let ctx = context(&[LAPTOP], FLIP, SHEET_DEFAULT);
+        let place = Place {
+            edge: Edge::Bottom,
+            origin: Point {
+                x: 1300.0,
+                y: 800.0,
+            },
+        };
+        let s = geometry::sheet(place, LAPTOP, SHEET_DEFAULT);
+        let hyper = to_appkit(cell(1290.0, 790.0), FLIP);
+        let panel = to_appkit(s.frame, FLIP);
+        let geometry = |context: *const f64, out: *mut f64, out_side: *mut u8| {
+            panel_geometry(
+                context,
+                ctx.len(),
+                hyper.x,
+                hyper.y,
+                hyper.w,
+                hyper.h,
+                panel.x,
+                panel.y,
+                panel.w,
+                panel.h,
+                s.side.byte(),
+                100.0,
+                -1.0,
+                out,
+                out_side,
+            )
+        };
+        let mut out = [f64::NAN; 4];
+        let mut side = 0xffu8;
+        assert_eq!(
+            geometry(ctx.as_ptr(), out.as_mut_ptr(), &mut side),
+            moved::MOVED
+        );
+        let mut out = [f64::NAN; 4];
+        let mut side = 0xffu8;
+        assert_eq!(
+            geometry(std::ptr::null(), out.as_mut_ptr(), &mut side),
+            moved::NO_CHANGE
+        );
+        assert_eq!(
+            geometry(ctx.as_ptr(), std::ptr::null_mut(), &mut side),
+            moved::NO_CHANGE
+        );
+        assert_eq!(
+            geometry(ctx.as_ptr(), out.as_mut_ptr(), std::ptr::null_mut()),
+            moved::NO_CHANGE
+        );
+        assert!(
+            out.iter().all(|n| n.is_nan()) && side == 0xff,
+            "nothing written"
+        );
+    }
+
+    /// Spec 1049 AC-5: a context the function cannot read (short, a screen count that is not a
+    /// whole number or is over [`MAX_SCREENS`], fewer areas than it says) is refused by reading
+    /// it, not by a panic the guard turns into 0: in the app a panic writes a crash file and a
+    /// backtrace (spec 200), which no sample of a drag may do.
+    #[test]
+    fn geometry_refuses_a_bad_context_without_a_panic() {
+        let ctx = context(&[LAPTOP], FLIP, SHEET_DEFAULT);
+        let hyper = to_appkit(cell(438.0, 700.0), FLIP);
+        let panel = to_appkit(
+            Rect {
+                x: 10.0,
+                y: 314.0,
+                width: 420.0,
+                height: 520.0,
+            },
+            FLIP,
+        );
+        let side = PanelSide::UpLeft.byte();
+        let mut half = ctx.clone();
+        half[4] = 1.5;
+        let mut over = ctx[..5].to_vec();
+        over[4] = MAX_SCREENS as f64 + 1.0;
+        for _ in 0..=MAX_SCREENS {
+            over.extend_from_slice(&ctx[5..9]);
+        }
+        for bad in [&ctx[..4], &[][..], &ctx[..8], &half[..], &over[..]] {
+            assert_eq!(
+                place_in(bad, hyper, panel, side, (0.0, -1.0)),
+                None,
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// Spec 1049 AC-5: the function reads every usable area of the context, up to
+    /// [`MAX_SCREENS`]: with Hyper on the second of two screens, and on the last of sixteen, a
+    /// panel lagging behind a move of Hyper is put where `follow` puts it on that screen.
+    #[test]
+    fn geometry_fn_reads_every_screen() {
+        let sixteen: Vec<Rect> = (0..MAX_SCREENS)
+            .map(|i| Rect {
+                x: 1920.0 * i as f64,
+                y: 0.0,
+                width: 1920.0,
+                height: 1050.0,
+            })
+            .collect();
+        for areas in [&[LAPTOP, DESK][..], &sixteen[..]] {
+            let last = *areas.last().unwrap();
+            let home = Place::bottom_centre(last);
+            let s = geometry::sheet(home, last, SHEET_DEFAULT);
+            let moved_cell = cell(home.cell().x - 10.0, home.cell().y - 10.0);
+            let want =
+                geometry::follow(moved_cell, s.frame, s.side, SHEET_DEFAULT, areas, None).unwrap();
+            assert!(last.holds(&want.frame, geometry::MARGIN), "{want:?}");
+            assert_ne!(want.frame, s.frame);
+            let (code, wrote) = call(
+                &context(areas, FLIP, SHEET_DEFAULT),
+                to_appkit(moved_cell, FLIP),
+                to_appkit(s.frame, FLIP),
+                s.side.byte(),
+                100.0,
+                -1.0,
+            );
+            assert_eq!(
+                (code, wrote),
+                (
+                    moved::MOVED,
+                    Some((to_appkit(want.frame, FLIP), want.side.byte()))
+                ),
+                "{} screens",
+                areas.len()
+            );
+        }
+    }
+
+    /// Spec 1049 R-14c, R-19: a panel opened with Hyper hidden has no parent, so the window server
+    /// does not carry it with a drag of Hyper, and the drop leaves its frame where it is.
+    #[test]
+    fn a_drop_moves_only_a_child_panel() {
+        let mut panel = Panel::opened(None, LAPTOP, SHEET_DEFAULT, 0, 0);
+        let before = panel;
+        panel.drag_started();
+        panel.drag_ended(cell(before.cell.x - 50.0, before.cell.y - 40.0));
+        assert_eq!(panel.frame, before.frame);
+    }
+
+    /// Interface.md, "Coordinates and sides": the primary screen's height is unknown (0) until it
+    /// is first read (`mac::FLIP` starts at 0), so a change from or to an unknown height moves
+    /// nothing; only a change between two known heights rebases.
+    #[test]
+    fn an_unknown_primary_height_rebases_nothing() {
+        for (old, new) in [(0.0, FLIP), (FLIP, 0.0)] {
+            let mut panel = open_panel();
+            let before = panel;
+            panel.rebase(old, new);
+            assert_eq!(
+                (panel.frame, panel.cell),
+                (before.frame, before.cell),
+                "{old} to {new}"
+            );
+        }
     }
 }
