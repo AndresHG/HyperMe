@@ -136,7 +136,8 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   day; `""` when the read had none. Swift never formats a date.
 - `tabs[0].count`: To do's rows that need doing, the event left out, before the ten-row limit
   (5.7); `null` when there are none ("counts show only when there is a number"). Swift draws it
-  inside its tab's segment (#1127).
+  inside its tab's segment (#1127); every segment is as wide as its name and a two-digit count,
+  so no tab moves when a count comes or goes (5.8).
 - A row's `id` carries its kind: `event:next` (the one event line), `waiting:connector:<account>`,
   `waiting:stale_task:<task>`, `waiting:dictionary`, `waiting:proposals` (a repeat gets `#2`, `#3`),
   `task:<task id>`, `mail:<task id>` (the Reply task of the thread). Its accessibility id is
@@ -174,16 +175,19 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   changes.
 - `empty`: To do's line is "Nothing to do yet. Ask "Hyper, add a task …"" (5.7). Chat and
   Dictations keep "No chat yet" and "No dictations yet" until slices 4 and 5.
-- `note`: the red line (up to two lines), or `null`: why the last action failed (a tick, Not
+- `note`: the red line, one line cut with "…" and its whole text in the tooltip, or `null`: why the last action failed (a tick, Not
   now, ⌘Z, the offer's close, Join, Draft), or "Couldn't read your to-do list." when the read of
   To do failed.
 - `retry`: true only while `note` says To do could not be read; Swift then shows Retry at the
-  note's end (`QuickSheet.svelte:504`) and no empty line. A failed action's note has no Retry. The
-  next read that works takes that note away.
+  note's end (`QuickSheet.svelte:504`) and no empty line's words; the list's place keeps its
+  height, so the panel's frame, header and bottom bar stay as they are with rows. A failed
+  action's note has no Retry. The next read that works takes that note away.
 - `info`: a quiet line under the rows, in the secondary label colour (up to two lines), or `null`:
   "The GitHub issue is still closed." after ⌘Z took back a tick whose issue the offer's Yes closed
   (owner, 19 December 2026: the task comes back, nothing is written outside).
 - `selected` changing (↑ ↓) scrolls that row into view at once, with no animation (5.8).
+  With no row drawn selected (`null`, or the panel keys let go) and on each opening, the list sits
+  at its top.
 - To do's rows, `more`, `done_line`, `selected`, `offer` and `menu` are only sent while To do is
   the tab shown; its count always is.
 

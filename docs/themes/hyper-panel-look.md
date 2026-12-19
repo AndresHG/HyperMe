@@ -74,7 +74,8 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   - The header holds today's date in bold, written by Rust, and "Open in HyperMe ⌘↑" in the
     accent text colour, which does what ⌘↑ does. The tabs sit in a segmented track, with a tab's
     count inside its segment ([#1127](https://github.com/AndresHG/hyperme/issues/1127)), shown
-    only when there is a number. A separator runs under the tabs and one above the ask box.
+    only when there is a number. Each segment is as wide as its name and a two-digit count, so
+    no tab moves when a count comes or goes (section 5.8). A separator runs under the tabs and one above the ask box.
   - One title edge for every row: a task row has its done circle, then the source icon; the
     other rows leave the circle's slot empty and put their icon in the same column. A mail row's
     buttons start on the same edge.
@@ -83,11 +84,19 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   - The GitHub offer sits in its row's note place, on the row's own line, never on a line under
     it. The row's title gives way before the question does; Rust sends the short question,
     still with the issue's number ("Close #350 in GitHub?", "Close ENG-42 in Linear?"), so it
-    fits at 360 pt; the full question is its VoiceOver label and tooltip.
+    fits at 360 pt; the full question is its VoiceOver label and tooltip. The title always keeps
+    one character and its "…", and about four ("Fix…") when there is room; on a narrow row the
+    ⏎ hint goes first.
   - A task overdue or due today ("overdue", "due 16:00") has its note in `orangeText`; other
     notes stay secondary grey. Rust says which (`warn`); Swift never matches the words.
   - Retry shows on the red line only when To do could not be read; a failed action's line has
-    none.
+    none, and never says "try again". The red line is one line cut with "…", its whole text in
+    the tooltip.
+  - Every state keeps the panel's frame, header and bottom bar: with rows, with nothing to do,
+    and after a read that failed, the list's place keeps its height.
+  - With no row drawn selected, the list sits at its top, so the event card is never cut under
+    the separator.
+  - A waiting row shows Review alone on its right, with no note.
   - The main buttons (Join, Draft, Yes, Retry) fill with `accentStrong` under `onAccent`: white on
     `accent` is 4.35:1, below WCAG AA's 4.5:1 at 12 pt, and `accentStrong` gives 5.44:1. The
     web's main button still fills with `accent` at rest and `accentStrong` only when pressed, so
