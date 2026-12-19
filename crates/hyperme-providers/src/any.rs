@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use hyperme_core::commands::stages::{Joined, ReadBy, Rescue};
 use hyperme_core::config::{
     self, CommandScore, CommandsChoice, Config, Protocol, ReasoningWire, ResolvedTask, Role,
 };
@@ -242,6 +243,42 @@ pub struct CommandModels {
     /// The Commands model's joined score at the level it runs at, when one was measured
     /// (specs/1037-commands-model, R-12a).
     pub score: Option<CommandScore>,
+    /// The catalogue lists the cleanup model as calling tools, so it can take stage 3 when a
+    /// joined call fails and no fallback is set (spec 1037, R-5, R-24).
+    pub cleanup_calls_tools: bool,
+}
+
+impl CommandModels {
+    /// The joined call (spec 1037, R-1, R-24): only for a Commands model with a measured score
+    /// that is not a stand-in. Its rescue (R-5) is the cleanup fallback when one is built, else
+    /// the cleanup model when the catalogue lists it with tools, else none.
+    pub fn joined(&self) -> Option<Joined<'_, StageModel>> {
+        if self.score.is_none() || self.fields_by_fallback {
+            return None;
+        }
+        let rescue = match &self.fallback {
+            Some(fallback) => Some(Rescue {
+                model: fallback,
+                by: ReadBy::Fallback,
+            }),
+            None => self.cleanup_calls_tools.then_some(Rescue {
+                model: &self.classifier,
+                by: ReadBy::Cleanup,
+            }),
+        };
+        Some(Joined { rescue })
+    }
+
+    /// Whether the command key's key-down opens the Commands host ahead of time (spec 1037,
+    /// R-9): only for the joined call, and only when that host is not cleanup's, which the
+    /// engine's key-down warm-up already opens.
+    pub fn warms_on_command_key(&self) -> bool {
+        self.joined().is_some()
+            && !self
+                .fields
+                .host()
+                .shares_connections_with(self.classifier.host())
+    }
 }
 
 /// `choice` is the held [`CommandsChoice`] ([`config::automatic_commands`]; spec 1037, R-12a):
@@ -298,12 +335,21 @@ pub fn command_models(
         cleanup.inner().with_model(cleanup.model()),
         cleanup.reasoning().clone(),
     );
+    let cleanup_calls_tools = config
+        .provider(cleanup.host().provider())
+        .is_some_and(|entry| {
+            entry
+                .models
+                .iter()
+                .any(|m| m.id == cleanup.model() && m.tools)
+        });
     Ok(CommandModels {
         classifier,
         fields,
         fallback,
         fields_by_fallback,
         score: choice.score.clone(),
+        cleanup_calls_tools,
     })
 }
 

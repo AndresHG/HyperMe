@@ -757,6 +757,7 @@ async fn one(
         classifier: &classifier,
         fields: &fields,
         fallback: None,
+        joined: None,
         // Long enough to score a slow model; the app's own deadline is counted in the report.
         deadline: Duration::from_secs(60),
     };

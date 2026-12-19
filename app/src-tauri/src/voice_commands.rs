@@ -24,11 +24,11 @@ use hyperme_core::commands::event::CREATE_EVENT;
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
 use hyperme_core::commands::keywords::{KeywordTable, Stage1};
 use hyperme_core::commands::similar::{self, SimilarIssue, SimilarSearch};
-use hyperme_core::commands::stages::{Context, Stages, Understood};
+use hyperme_core::commands::stages::{Context, Joined, Noted, ReadBy, Stages, Understood};
 use hyperme_core::commands::task_actions::{
     self, Applied, Change, Pick, Plan, PlanError, Question, Undo, UndoError,
 };
-use hyperme_core::commands::ticket::{self, CREATE_TICKET, TicketPlan};
+use hyperme_core::commands::ticket::{self, CREATE_TICKET, TICKET_ROW, TicketPlan};
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::tasks::{Due, Task, TaskStore};
 use hyperme_core::traits::ErrorKind;
@@ -888,13 +888,15 @@ const ELSEWHERE: &str = "See why on the Commands page in Home";
 const NOT_DONE: &str = "Not done";
 
 /// How a command's fields were read, for its steps: by the fallback when it answered, after a
-/// failure (`by_fallback`) or standing in for a Commands model that could not be built
-/// (`stand_in`, issue 868); otherwise by the Commands model, after the keywords when `keyed`.
-fn read_by(keyed: bool, by_fallback: bool, stand_in: bool) -> &'static str {
-    match (keyed, by_fallback || stand_in) {
-        (_, true) => "Read by the fallback model",
-        (true, false) => "Read by its keywords and the Commands model",
-        (false, false) => "Read by the Commands model",
+/// failure or standing in for a Commands model that could not be built (`stand_in`, issue 868);
+/// by the cleanup model after a joined call failed with no fallback set (spec 1037, R-5);
+/// otherwise by the Commands model, after the keywords when `keyed`.
+fn read_by(keyed: bool, by: ReadBy, stand_in: bool) -> &'static str {
+    match (by, stand_in, keyed) {
+        (ReadBy::Fallback, _, _) | (_, true, _) => "Read by the fallback model",
+        (ReadBy::Cleanup, false, _) => "Read by the cleanup model",
+        (ReadBy::Commands, false, true) => "Read by its keywords and the Commands model",
+        (ReadBy::Commands, false, false) => "Read by the Commands model",
     }
 }
 
@@ -952,6 +954,8 @@ pub(crate) trait StageModels<M> {
     fn fallback(&self) -> Option<&M>;
     /// `fields` stands in for a Commands model that could not be built (issue 868).
     fn fields_by_fallback(&self) -> bool;
+    /// The joined call, for a measured Commands model (spec 1037, R-24).
+    fn joined(&self) -> Option<Joined<'_, M>>;
 }
 
 impl StageModels<hyperme_providers::commands::StageModel>
@@ -968,6 +972,9 @@ impl StageModels<hyperme_providers::commands::StageModel>
     }
     fn fields_by_fallback(&self) -> bool {
         self.fields_by_fallback
+    }
+    fn joined(&self) -> Option<Joined<'_, hyperme_providers::commands::StageModel>> {
+        hyperme_providers::any::CommandModels::joined(self)
     }
 }
 
@@ -1100,6 +1107,7 @@ async fn work_out_in<H: CommandHost>(
         classifier: models.classifier(),
         fields: models.fields(),
         fallback: models.fallback(),
+        joined: models.joined(),
         deadline: Duration::from_millis(config.commands.deadline_ms),
     };
     let row = match table.stage1(&registry, &command.text) {
@@ -1113,8 +1121,8 @@ async fn work_out_in<H: CommandHost>(
     // similar-search session of the one account it most likely goes to opens while stage 3
     // fills it in, so the search beside its card costs one request. No words are sent. The
     // router calls `noted` once.
-    let noted = |tools: &[String], sure: bool| {
-        if warms_search(tools, sure) {
+    let noted = |noted: Noted<'_>| {
+        if warms_search(noted) {
             host.warm_search(command.text.clone());
         }
     };
@@ -1153,10 +1161,10 @@ async fn work_out_in<H: CommandHost>(
             call,
             dates,
             sure,
-            by_fallback,
+            read_by: by,
         } => {
             // Issue 868: the fallback may stand in for a Commands model with no key.
-            let how = read_by(tasks_row || sure, by_fallback, models.fields_by_fallback());
+            let how = read_by(tasks_row || sure, by, models.fields_by_fallback());
             *said = said.clone().called(&call, how);
             if matches!(call.tool.name.as_str(), "answer" | "today") {
                 return Err(Handed::Question);
@@ -1889,11 +1897,17 @@ static SIMILAR_LINKS: std::sync::Mutex<Option<(u64, Vec<Option<String>>)>> =
 
 /// Whether the router's choice opens a ticket's similar-search session early (#476): only when
 /// it is sure the words are a ticket, a ticket keyword at their start or the classifier's ticket
-/// row, never a ticket keyword further on ("is the bug in the release fixed"). The owner allowed
-/// that early connection, with no words sent, even when the ticket is then dropped (owner,
-/// 4 December 2026; spec 382 R-32a).
-fn warms_search(tools: &[String], sure: bool) -> bool {
-    sure && tools.iter().any(|t| t == CREATE_TICKET)
+/// row, never a ticket keyword further on ("is the bug in the release fixed"). A joined call,
+/// offered every row, warms it only when a ticket word was said (spec 1037, R-7, R-28): with a
+/// tracker ready `create_ticket` is always offered. The owner allowed that early connection,
+/// with no words sent, even when the ticket is then dropped (owner, 4 December 2026; spec 382
+/// R-32a).
+fn warms_search(noted: Noted<'_>) -> bool {
+    let ticket = |tools: &[String]| tools.iter().any(|t| t == CREATE_TICKET);
+    match noted {
+        Noted::Chosen { tools, sure } => sure && ticket(tools),
+        Noted::Offered { tools, said } => ticket(tools) && said.iter().any(|r| r == TICKET_ROW),
+    }
 }
 
 /// The account a ticket said in `words` most likely searches, whose session opens early
@@ -2713,13 +2727,36 @@ mod tests {
     /// model that could not be built, says so in its steps, as one read after a failure does.
     #[test]
     fn issue868_fields_read_by_the_stand_in_say_so() {
-        assert_eq!(read_by(true, false, true), "Read by the fallback model");
-        assert_eq!(read_by(false, true, false), "Read by the fallback model");
         assert_eq!(
-            read_by(true, false, false),
+            read_by(true, ReadBy::Commands, true),
+            "Read by the fallback model"
+        );
+        assert_eq!(
+            read_by(false, ReadBy::Fallback, false),
+            "Read by the fallback model"
+        );
+        assert_eq!(
+            read_by(true, ReadBy::Commands, false),
             "Read by its keywords and the Commands model"
         );
-        assert_eq!(read_by(false, false, false), "Read by the Commands model");
+        assert_eq!(
+            read_by(false, ReadBy::Commands, false),
+            "Read by the Commands model"
+        );
+    }
+
+    /// Spec 1037, AC-6 and AC-6a (R-5): after a failed joined call, the card's step names the
+    /// model that answered: the fallback, or the cleanup model when no fallback is set.
+    #[test]
+    fn a_rescued_command_names_who_read_it() {
+        assert_eq!(
+            read_by(true, ReadBy::Fallback, false),
+            "Read by the fallback model"
+        );
+        assert_eq!(
+            read_by(true, ReadBy::Cleanup, false),
+            "Read by the cleanup model"
+        );
     }
 
     /// R-23: typed text is a command said after the name with no dictation behind it: no
@@ -3580,9 +3617,43 @@ mod tests {
     #[test]
     fn the_warm_up_fires_only_on_a_sure_ticket() {
         let ticket = vec![CREATE_TICKET.to_owned(), "just_dictation".to_owned()];
-        assert!(warms_search(&ticket, true));
-        assert!(!warms_search(&ticket, false), "a keyword further on");
-        assert!(!warms_search(&["add_tasks".to_owned()], true));
+        let chosen = |tools: &[String], sure| warms_search(Noted::Chosen { tools, sure });
+        assert!(chosen(&ticket, true));
+        assert!(!chosen(&ticket, false), "a keyword further on");
+        assert!(!chosen(&["add_tasks".to_owned()], true));
+    }
+
+    /// Spec 1037, AC-8 (R-7, R-28): a joined call offered `create_ticket` warms the search when
+    /// a ticket word was said.
+    #[test]
+    fn the_joined_call_still_warms_the_ticket_search() {
+        let tools = vec![
+            "add_tasks".to_owned(),
+            CREATE_TICKET.to_owned(),
+            "just_dictation".to_owned(),
+        ];
+        let said = vec!["tasks".to_owned(), TICKET_ROW.to_owned()];
+        assert!(warms_search(Noted::Offered {
+            tools: &tools,
+            said: &said
+        }));
+    }
+
+    /// Spec 1037, AC-8 (R-7): with a tracker ready `create_ticket` is in every joined call; a
+    /// miss with no ticket word warms nothing.
+    #[test]
+    fn a_miss_without_a_ticket_word_warms_nothing() {
+        let tools = vec![
+            "add_tasks".to_owned(),
+            CREATE_TICKET.to_owned(),
+            "just_dictation".to_owned(),
+        ];
+        for said in [vec![], vec!["tasks".to_owned(), "event".to_owned()]] {
+            assert!(!warms_search(Noted::Offered {
+                tools: &tools,
+                said: &said
+            }));
+        }
     }
 
     /// #476 (owner, 4 December 2026): with both trackers connected, the warm-up targets one
@@ -3955,6 +4026,9 @@ pub(crate) mod stand_in {
         }
         fn fields_by_fallback(&self) -> bool {
             self.fields_by_fallback
+        }
+        fn joined(&self) -> Option<hyperme_core::commands::stages::Joined<'_, Model>> {
+            None
         }
     }
 

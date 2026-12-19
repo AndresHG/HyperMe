@@ -452,7 +452,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let keys = global_keys::listeners(|permit| {
         let hotkey = global_keys::listen(permit, &config.dictation.hotkey, hotkey_events.clone())
             .map_err(|e| e.message)?;
-        let command_hotkey = command_key_listener(permit, &config, &hotkey_events);
+        let command_hotkey = command_key_listener(permit, app, &config, &hotkey_events);
         let sheet_hotkey = sheet_shortcut_listener(permit, app, &config);
         Ok((hotkey, command_hotkey, sheet_hotkey))
     })?;
@@ -570,8 +570,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
 
 /// The optional command key (spec 27, R-26): only with a key set. Its key-down starts a dictation routed as a command without the name; its key-up ends it like the
 /// dictation key's. A key that cannot be listened to leaves dictation working without it.
+/// After its key-down is sent, a measured Commands model on a host of its own is opened ahead of
+/// time (spec 1037, R-9).
 fn command_key_listener(
     permit: &global_keys::Permit,
+    app: &AppHandle,
     config: &Config,
     events: &mpsc::Sender<Event>,
 ) -> Option<global_keys::Listener> {
@@ -585,18 +588,40 @@ fn command_key_listener(
         }
     };
     let events = events.clone();
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             let event = match event {
                 Event::KeyDown => Event::CommandKeyDown,
                 other => other,
             };
+            let down = event == Event::CommandKeyDown;
             if events.send(event).await.is_err() {
                 return;
+            }
+            if down {
+                warm_commands(&app);
             }
         }
     });
     Some(listener)
+}
+
+/// Opens the Commands model's host ahead of time, on the command key only (spec 1037, R-9; the
+/// owner, Q-8, #1087): spawned and never awaited, so key-down to recording is unchanged. A
+/// failure is logged by its kind alone and the command opens its own connection.
+fn warm_commands(app: &AppHandle) {
+    let Ok(models) = command_models(app) else {
+        return;
+    };
+    if !models.warms_on_command_key() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = models.fields.warm().await {
+            tracing::debug!(kind = ?error.kind, "the Commands host was not warmed");
+        }
+    });
 }
 
 /// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with

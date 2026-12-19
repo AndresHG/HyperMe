@@ -104,6 +104,7 @@ fn stages<'a>(
         classifier,
         fields,
         fallback: None,
+        joined: None,
         deadline: Duration::from_secs(4),
     }
 }
@@ -209,4 +210,41 @@ async fn an_unmeasured_commands_model_keeps_the_classifier() {
     );
     golden("miss_classifier.txt", &cleanup_seen.lock().unwrap());
     golden("miss_fields.txt", &fields_seen.lock().unwrap());
+}
+
+/// Spec 1037, AC-1 and R-3 on the wire: with a measured Commands model on Anthropic, a stage 1
+/// miss sends one Messages request, with the words and the selection, to the Commands host, and
+/// the cleanup host receives nothing.
+#[tokio::test]
+async fn a_joined_miss_reaches_only_the_commands_host() {
+    use hyperme_core::commands::stages::Joined;
+    let w = world();
+    let (cleanup_base, cleanup_seen) = serve(models(), chat_text("tasks")).await;
+    let (fields_base, fields_seen) = serve(
+        models(),
+        messages_call(
+            "update_task",
+            json!({"task": "the car insurance", "day": "Monday"}),
+        ),
+    )
+    .await;
+    let classifier = groq(&cleanup_base);
+    let fields = haiku(&fields_base);
+    let understood = Stages {
+        joined: Some(Joined { rescue: None }),
+        ..stages(&w, &classifier, &fields)
+    }
+    .understand("pasa lo del seguro del coche al lunes", &context())
+    .await;
+    assert!(
+        matches!(understood, Understood::Call { .. }),
+        "{understood:?}"
+    );
+    assert!(cleanup_seen.lock().unwrap().is_empty());
+    let seen = fields_seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].starts_with("POST /v1/messages"), "{}", seen[0]);
+    assert!(seen[0].contains("pasa lo del seguro del coche al lunes"));
+    assert!(seen[0].contains("Quarterly report draft"));
+    assert!(seen[0].contains("\"name\":\"answer\""), "every row's tools");
 }
