@@ -920,6 +920,42 @@ pub fn panel_key(key: CardKey) -> Option<PanelKey> {
     })
 }
 
+/// The `pill_drawn` kind the pill's page reports on a Draft's first frame (R-11).
+pub const DRAFT_DRAWN: &str = "draft";
+
+/// R-11: how long the native panel may stay on screen after a Draft took its frame when the page
+/// never reports the Draft drawn (a page that is reloading, a card that replaced the Draft at
+/// once). A Draft's first frame comes two animation frames and one event after it is sent, about
+/// 35 to 50 ms at 60 Hz, so 250 ms is five times that and still short enough that two panels never
+/// show for longer than a blink.
+pub const DRAFT_DRAWN_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// What may order out the native panel a Draft is taking the place of (R-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leave<'a> {
+    /// The pill's page drew a first frame of this kind (`pill_drawn`).
+    Drawn(&'a str),
+    /// [`DRAFT_DRAWN_WAIT`] passed since the panel of this opening closed for a Draft.
+    Timeout(u64),
+}
+
+/// R-11: whether the native panel of opening `leaving`, closed for a Draft but still on screen
+/// until the Draft shows, is ordered out now, with the panel's opening and open state `now`. Only
+/// once the page drew the Draft, or on the timeout of that same close; never while nothing waits
+/// to leave, nor once a later opening owns the window (it opened again).
+pub fn orders_out(leaving: Option<u64>, now: Option<(u64, bool)>, why: Leave) -> bool {
+    let Some(leaving) = leaving else {
+        return false;
+    };
+    if now != Some((leaving, false)) {
+        return false;
+    }
+    match why {
+        Leave::Drawn(kind) => kind == DRAFT_DRAWN,
+        Leave::Timeout(of) => of == leaving,
+    }
+}
+
 /// What the sheet's key holder does about the ⋯ menu (5.4, 5.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuKeys {
@@ -1174,21 +1210,69 @@ pub mod mac {
     /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
     /// first. Nothing when it is not open.
     pub fn close(app: &AppHandle) {
-        {
-            let mut guard = panel();
-            let Some(p) = guard.as_mut().filter(|p| p.open) else {
-                return;
-            };
-            p.open = false;
-            p.dragging = false;
-            p.pointer_over = false;
-            // Spec 391 R-14: it opens on this tab again today.
-            let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
+        if closed(app).is_none() {
+            return;
         }
         let main = Main(app.clone());
         main.focus_box(false);
         // Interface.md gives the cause no values yet; 0 until a slice needs them.
         main.close(0);
+    }
+
+    /// The open panel as Rust knows it is closed (the window is not touched); the panel as it
+    /// was, or `None` when it was not open.
+    fn closed(app: &AppHandle) -> Option<Panel> {
+        let mut guard = panel();
+        let p = guard.as_mut().filter(|p| p.open)?;
+        p.open = false;
+        p.dragging = false;
+        p.pointer_over = false;
+        // Spec 391 R-14: it opens on this tab again today.
+        let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
+        Some(*p)
+    }
+
+    /// The opening whose panel closed for a Draft and is still on screen (R-11).
+    static LEAVING: Mutex<Option<u64>> = Mutex::new(None);
+
+    /// R-11: a Draft takes the sheet's place. The panel closes now as Rust knows it (its events
+    /// and keys go nowhere, its box lets go), but stays on screen until the page reports the
+    /// Draft's first frame ([`drawn`]) or [`super::DRAFT_DRAWN_WAIT`] passed, so neither shows
+    /// alone or both for longer than a frame. Returns the frame Rust computed for the panel (top
+    /// left), where the Draft opens; `None` when the panel was not open.
+    pub fn close_for_draft(app: &AppHandle) -> Option<Rect> {
+        let p = closed(app)?;
+        *LEAVING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(p.opening);
+        Main(app.clone()).focus_box(false);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(super::DRAFT_DRAWN_WAIT).await;
+            leave(&app, super::Leave::Timeout(p.opening));
+        });
+        Some(p.frame)
+    }
+
+    /// The pill's page drew the first frame of `kind` (`runtime::pill_drawn`): a Draft's orders
+    /// out the panel it took the place of (R-11).
+    pub fn drawn(app: &AppHandle, kind: &str) {
+        leave(app, super::Leave::Drawn(kind));
+    }
+
+    /// Orders out the panel waiting to leave when [`super::orders_out`] says so; once.
+    fn leave(app: &AppHandle, why: super::Leave) {
+        let out = {
+            let guard = panel();
+            let now = guard.map(|p| (p.opening, p.open));
+            let mut leaving = LEAVING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            super::orders_out(*leaving, now, why) && leaving.take().is_some()
+        };
+        if out {
+            Main(app.clone()).close(0);
+        }
     }
 
     /// The ask box takes or lets go of the keyboard (`hm_panel_focus_box`). Nothing while closed.
@@ -2419,6 +2503,38 @@ mod tests {
         for (card, want) in cases {
             assert_eq!(panel_key(card), want, "{card:?}");
         }
+    }
+
+    /// Spec 1049 R-11, AC-8: the native panel a Draft took the place of is ordered out only once
+    /// the page reports the Draft's first frame (`pill_drawn("draft")`) or on the timeout of that
+    /// same close; not on another kind's frame, not with nothing leaving, and never once the
+    /// panel opened again.
+    #[test]
+    fn the_panel_leaves_only_once_the_draft_is_drawn() {
+        let closed = Some((7, false));
+        assert!(orders_out(Some(7), closed, Leave::Drawn(DRAFT_DRAWN)));
+        assert!(orders_out(Some(7), closed, Leave::Timeout(7)));
+        // Another first frame (a dictation's, the web sheet's) is not the Draft's.
+        assert!(!orders_out(Some(7), closed, Leave::Drawn("recording")));
+        assert!(!orders_out(Some(7), closed, Leave::Drawn("sheet")));
+        // The timeout of an earlier close.
+        assert!(!orders_out(Some(7), closed, Leave::Timeout(6)));
+        // Nothing waits to leave (a normal close ordered it out at once).
+        assert!(!orders_out(None, closed, Leave::Drawn(DRAFT_DRAWN)));
+        // Opened again, by this or a later opening: the window is the new panel's.
+        assert!(!orders_out(
+            Some(7),
+            Some((7, true)),
+            Leave::Drawn(DRAFT_DRAWN)
+        ));
+        assert!(!orders_out(Some(7), Some((8, true)), Leave::Timeout(7)));
+        assert!(!orders_out(
+            Some(7),
+            Some((8, false)),
+            Leave::Drawn(DRAFT_DRAWN)
+        ));
+        assert!(!orders_out(Some(7), None, Leave::Drawn(DRAFT_DRAWN)));
+        assert!(DRAFT_DRAWN_WAIT <= std::time::Duration::from_millis(250));
     }
 
     /// Spec 1049 interface.md `hm_panel_open`, R-9: a new opening's first frame draws this
