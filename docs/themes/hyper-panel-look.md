@@ -69,6 +69,28 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   batch, on real screenshots, after the design gate
   ([how we build](../research/2026-12-08-how-we-build.md), sections 3.1 and 3.3; the batch is
   the style coordinator's lesson from spec 577, where ten defaults were judged in one look).
+- **The native panel's To do** (spec 1049 slice 3, to the approved mockups, frames A and C, and
+  the design gate of 19 December 2026; `QuickPanel.swift`, `QuickPanelRows.swift`):
+  - The header holds today's date in bold, written by Rust, and "Open in HyperMe ⌘↑" in the
+    accent text colour, which does what ⌘↑ does. The tabs sit in a segmented track, with a tab's
+    count inside its segment ([#1127](https://github.com/AndresHG/hyperme/issues/1127)), shown
+    only when there is a number. A separator runs under the tabs and one above the ask box.
+  - One title edge for every row: a task row has its done circle, then the source icon; the
+    other rows leave the circle's slot empty and put their icon in the same column. A mail row's
+    buttons start on the same edge.
+  - The next event is a two-line card in the accent tint: the time large on the left, the title
+    with "in 1 h 30 min" under it in the accent text colour, and Join on the right.
+  - The GitHub offer sits in its row's note place, on the row's own line, never on a line under
+    it. The row's title gives way before the question does; Rust sends the short question
+    ("Close in GitHub?") so it fits at 360 pt.
+  - "due today" and "overdue" are in `orangeText`; other notes stay secondary grey.
+  - The main buttons (Join, Draft, Yes, Retry) fill with `accentStrong` under `onAccent`: white on
+    `accent` is 4.35:1, below WCAG AA's 4.5:1 at 12 pt, and `accentStrong` gives 5.44:1. The
+    web's main button still fills with `accent` at rest and `accentStrong` only when pressed, so
+    the two differ until [#683](https://github.com/AndresHG/hyperme/issues/683) settles it.
+  - Review is quiet text, not a raised button; Reply, ⋯ and Not now stay raised.
+  - "+ n more in HyperMe · n done" is one quiet line on the rows' leading inset (the "·" only
+    when both show), and "Click to choose" sits directly under the last row.
 
 ## Open questions
 

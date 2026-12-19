@@ -159,6 +159,7 @@ final class QuickPanelTests: XCTestCase {
             let raw = try XCTUnwrap(object(String(decoding: data, as: UTF8.self)))
             XCTAssertEqual(model.v, raw["v"] as? Int, file.lastPathComponent)
             XCTAssertEqual(model.tab, raw["tab"] as? Int)
+            XCTAssertEqual(model.date, raw["date"] as? String)
             XCTAssertEqual(model.empty, raw["empty"] as? String)
             XCTAssertEqual(model.note, raw["note"] as? String)
             XCTAssertEqual(model.info, raw["info"] as? String)
@@ -176,6 +177,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.rows.map(\.title), rows.map { $0["title"] as? String })
             XCTAssertEqual(model.rows.map(\.sender), rows.map { $0["sender"] as? String })
             XCTAssertEqual(model.rows.map(\.note), rows.map { $0["note"] as? String })
+            XCTAssertEqual(model.rows.map(\.soon), rows.map { $0["soon"] as? String })
             XCTAssertEqual(model.rows.map(\.actions), rows.map { $0["actions"] as? [String] ?? ["?"] })
             XCTAssertEqual(model.rows.map(\.done), rows.map { $0["done"] as? Bool })
             XCTAssertEqual(model.more, raw["more"] as? String)
@@ -217,6 +219,11 @@ final class QuickPanelTests: XCTestCase {
             ("\"held\": true,", ""), ("\"held\": true", "\"held\": null"),
             ("\"held\"", "\"keys_held\""),
             ("\"info\": null,", ""), ("\"info\"", "\"notice\""), ("\"info\": null", "\"info\": 1"),
+            // The header's date and the event card's line (frames A and C).
+            ("\"date\": \"Thursday 17 December\",", ""), ("\"date\"", "\"day\""),
+            ("\"date\": \"Thursday 17 December\"", "\"date\": null"),
+            ("\"soon\": \"in 1 h 30 min\", ", ""), ("\"soon\": \"in", "\"starts\": \"in"),
+            ("\"soon\": \"in 1 h 30 min\"", "\"soon\": 90"),
         ] {
             let changed = todoText.replacingOccurrences(of: from, with: to)
             XCTAssertNotEqual(changed, todoText, from)
@@ -235,18 +242,21 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.tabButtons.map { $0.accessibilityTitle() }, ["To do", "Chat", "Dictations"])
         XCTAssertEqual(view.tabButtons.map { $0.isAccessibilitySelected() }, [true, false, false])
         XCTAssertEqual(view.tabButtons.map(\.state), [.on, .off, .off])
-        let count = try XCTUnwrap(view.countLabels.first)
-        XCTAssertEqual(view.countLabels.count, 1)
-        XCTAssertEqual(count.accessibilityIdentifier(), "count:todo")
-        XCTAssertEqual(count.stringValue, "0")
+        // 5.7: counts show only when there is a number; Rust sends none for an empty To do.
+        XCTAssertTrue(view.countLabels.isEmpty)
         XCTAssertEqual(view.emptyLabel.stringValue, "Nothing to do yet. Ask \"Hyper, add a task …\"")
         XCTAssertEqual(view.askField.placeholderAttributedString?.string, "Ask Hyper")
         let chat = String(decoding: emptyModel, as: UTF8.self)
             .replacingOccurrences(of: "\"tab\": 0", with: "\"tab\": 1")
-            .replacingOccurrences(of: "\"count\": 0", with: "\"count\": 3")
+            .replacingOccurrences(of: "\"title\": \"To do\", \"count\": null", with: "\"title\": \"To do\", \"count\": 3")
         c.apply(.update(Array(chat.utf8)))
         XCTAssertEqual(view.tabButtons.map { $0.isAccessibilitySelected() }, [false, true, false])
+        let count = try XCTUnwrap(view.countLabels.first)
+        XCTAssertEqual(view.countLabels.count, 1)
+        XCTAssertEqual(count.accessibilityIdentifier(), "count:todo")
         XCTAssertEqual(count.stringValue, "3")
+        c.apply(.update(emptyModel))
+        XCTAssertTrue(view.countLabels.isEmpty, "the count goes when the number does")
         c.apply(.close(cause: 0))
     }
 
@@ -506,7 +516,8 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(list.rows.map(\.titleLabel.stringValue), words)
         XCTAssertEqual(list.rows.map(\.iconName), ["calendar", "approval", "you", "github", "mail"])
         XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:30", "Needs your OK", "overdue", "due today", ""])
-        XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, false, false, false, true])
+        // task:13's note gives its place to the offer (5.6); the mail row has none.
+        XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, false, false, true, true])
         XCTAssertEqual(list.rows.map { $0.doneCircle?.filled }, [nil, nil, false, true, nil])
         XCTAssertEqual(list.row("task:12")?.doneCircle?.accessibilityLabel(), "Done: Call the bank")
         XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [
@@ -522,12 +533,19 @@ final class QuickPanelTests: XCTestCase {
         // Keys held and no error: neither "Click to choose" nor the note line shows.
         XCTAssertTrue(view.clickToChoose.isHidden)
         XCTAssertTrue(view.noteLabel.isHidden)
-        XCTAssertEqual(list.rows.map(\.rowHeight), Array(repeating: Tokens.Size.rowHeight, count: 5))
-        XCTAssertEqual(list.rows.map(\.frame.height), Array(repeating: Tokens.Size.rowHeight, count: 5))
+        // The event is a two-line card (frames A and C); every other row one line.
+        let heights = [2 * Tokens.Size.rowHeight] + Array(repeating: Tokens.Size.rowHeight, count: 4)
+        XCTAssertEqual(list.rows.map(\.rowHeight), heights)
+        XCTAssertEqual(list.rows.map(\.frame.height), heights)
+        // The offer is in its row's note place, not a line of its own (5.6); "n more" and "n done"
+        // share one line under the rows (frame C).
         XCTAssertEqual(list.stack.arrangedSubviews.map { $0.accessibilityIdentifier() }, [
             "row:event:evt-standup", "row:waiting:connector:gmail", "row:task:12", "row:task:13",
-            "offer:task:13", "row:mail:14", "more", "done-line",
+            "row:mail:14", "",
         ])
+        XCTAssertTrue(list.stack.arrangedSubviews.last === list.footer)
+        XCTAssertTrue(list.moreButton.isDescendant(of: list.footer))
+        XCTAssertTrue(list.doneLabel.isDescendant(of: list.footer))
         XCTAssertEqual(list.moreButton.title, "2 more in HyperMe")
         XCTAssertEqual(list.moreButton.accessibilityTitle(), "2 more in HyperMe")
         XCTAssertEqual(list.doneLabel.stringValue, "3 done")
@@ -641,7 +659,7 @@ final class QuickPanelTests: XCTestCase {
         let mail = try XCTUnwrap(list.row("mail:14"))
         let above = try XCTUnwrap(list.row("task:13"))
         let aboveFrame = above.frame
-        let moreY = list.moreButton.frame.minY
+        let moreY = list.footer.frame.minY
         c.apply(.update(todo { $0["selected"] = "mail:14" }))
         XCTAssertTrue(mail.grown)
         XCTAssertEqual(mail.rowHeight, 2 * Tokens.Size.rowHeight)
@@ -649,7 +667,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertFalse(clock.delays.contains(QuickPanelMotion.mailHoverDelay))
         layout(c)
         XCTAssertEqual(above.frame, aboveFrame)
-        XCTAssertEqual(list.moreButton.frame.minY, moreY + Tokens.Size.rowHeight)
+        XCTAssertEqual(list.footer.frame.minY, moreY + Tokens.Size.rowHeight)
         XCTAssertEqual(mail.layer?.backgroundColor, Tokens.Color.accentSelected.cgColor)
         XCTAssertEqual(list.row("task:12")?.layer?.backgroundColor, NSColor.clear.cgColor)
         XCTAssertNil(motion(list.row("task:12")), "the highlight snaps")
@@ -724,19 +742,25 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// AC-8 (5.6, spec 391 R-18): the offer shows in the note line under its row, with Yes and
-    /// Not now; "⏎" shows on Yes only when ↵ may answer it (`keys`).
+    /// AC-8 (5.6, spec 391 R-18): the offer shows in its row's note place ("in the note line"),
+    /// with Yes (the main button) and Not now, and no line under the row; "⏎" shows only when ↵
+    /// may answer it (`keys`). The row's note comes back when the offer goes.
     func testTheOfferAndItsKeysHint() throws {
         let (c, list) = try todoPanel()
         let offer = try XCTUnwrap(list.offerView)
         XCTAssertEqual(offer.accessibilityIdentifier(), "offer:task:13")
-        XCTAssertEqual(offer.question.stringValue, "Close it in GitHub too?")
+        XCTAssertEqual(offer.question.stringValue, "Close in GitHub?")
         XCTAssertEqual(offer.yes.title, "Yes")
         XCTAssertEqual(offer.notNow.title, "Not now")
         XCTAssertFalse(offer.keysHint.isHidden)
         XCTAssertEqual(offer.keysHint.stringValue, "⏎")
-        let arranged = list.stack.arrangedSubviews
-        XCTAssertEqual(arranged.firstIndex { $0 === offer }, arranged.firstIndex { $0 === list.row("task:13") }.map { $0 + 1 })
+        let row = try XCTUnwrap(list.row("task:13"))
+        XCTAssertTrue(row.offer === offer)
+        XCTAssertTrue(offer.isDescendant(of: row))
+        XCTAssertTrue(row.noteLabel.isHidden, "the offer takes the note's place")
+        XCTAssertFalse(list.stack.arrangedSubviews.contains { $0 === offer })
+        XCTAssertEqual(offer.yes.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
 
         c.apply(.update(todo { ($0["offer"] as? NSMutableDictionary)?["keys"] = false }))
         XCTAssertTrue(list.offerView === offer)
@@ -744,7 +768,9 @@ final class QuickPanelTests: XCTestCase {
 
         c.apply(.update(todo { $0["offer"] = NSNull() }))
         XCTAssertNil(list.offerView)
-        XCTAssertFalse(list.stack.arrangedSubviews.contains { $0 === offer })
+        XCTAssertNil(row.offer)
+        XCTAssertNil(offer.superview)
+        XCTAssertFalse(row.noteLabel.isHidden)
         c.apply(.close(cause: 0))
     }
 
@@ -787,8 +813,9 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// R-14a (7.6): the model's note is the red error line under the rows, wrapping to at most two
-    /// lines; null hides it.
+    /// R-14a (7.6, frame C): the model's note is the red error line under the rows, wrapping to at
+    /// most two lines, with Retry as the main button at its end sending `note` / `retry`; null
+    /// hides it.
     func testTheNoteIsTheRedErrorLine() throws {
         let (c, _) = try todoPanel()
         let view = try XCTUnwrap(c.panel?.panelView)
@@ -801,13 +828,23 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.noteLabel.stringValue, error)
         XCTAssertEqual(view.noteLabel.accessibilityIdentifier(), "note")
         XCTAssertEqual(view.noteLabel.textColor, Tokens.Color.redText)
+        XCTAssertFalse(view.noteLine.isHidden)
         XCTAssertEqual(view.noteLabel.maximumNumberOfLines, 2)
+        // Retry, the main button, at the end of the line (frame C, 7.6).
+        XCTAssertFalse(view.retryButton.isHidden)
+        XCTAssertEqual(view.retryButton.title, "Retry")
+        XCTAssertEqual(view.retryButton.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        let retry = view.retryButton.convert(view.retryButton.bounds, to: view)
+        XCTAssertGreaterThan(retry.minX, view.noteLabel.convert(view.noteLabel.bounds, to: view).maxX - 1)
+        view.retryButton.performClick(nil)
+        XCTAssertEqual(intents, [intent("note", "retry")])
         let line = try XCTUnwrap(view.noteLabel.font).boundingRectForFont.height
         XCTAssertGreaterThan(view.noteLabel.frame.height, line * 1.2, "it wraps")
         XCTAssertLessThan(view.noteLabel.frame.height, line * 2.6, "at most two lines")
         // Under the rows, above the ask box.
-        XCTAssertLessThan(view.noteLabel.frame.maxY, view.rowList.frame.minY + 1)
-        XCTAssertGreaterThan(view.noteLabel.frame.minY, view.askField.frame.maxY - 1)
+        let note = view.noteLabel.convert(view.noteLabel.bounds, to: view)
+        XCTAssertLessThan(note.maxY, view.rowList.frame.minY + 1)
+        XCTAssertGreaterThan(note.minY, view.askField.frame.maxY - 1)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.noteLabel.isHidden)
         c.apply(.close(cause: 0))
@@ -842,7 +879,7 @@ final class QuickPanelTests: XCTestCase {
         let rows: [[String: Any]] = (1...30).map { n in
             [
                 "id": "task:\(n)", "kind": "task", "icon": "you", "title": "Task \(n)",
-                "sender": NSNull(), "note": NSNull(), "actions": ["done"], "done": false,
+                "sender": NSNull(), "note": NSNull(), "soon": NSNull(), "actions": ["done"], "done": false,
             ]
         }
         let many = todo {
@@ -887,7 +924,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(fade.keyPath, "opacity")
         XCTAssertEqual(fade.duration, QuickPanelMotion.reducedFade)
         XCTAssertNil(motion(mail))
-        XCTAssertNil(motion(list.moreButton))
+        XCTAssertNil(motion(list.footer))
 
         c.apply(.update(todoModel))
         clock.advance(QuickPanelMotion.mailCollapseDelay)
@@ -924,7 +961,7 @@ final class QuickPanelTests: XCTestCase {
         let grow = try XCTUnwrap(motion(mail))
         XCTAssertEqual(grow.duration, 0.16)
         XCTAssertEqual(controlPoints(grow.timingFunction), Tokens.Motion.easing)
-        XCTAssertEqual(motion(list.moreButton)?.duration, 0.16, "the lines below move with it")
+        XCTAssertEqual(motion(list.footer)?.duration, 0.16, "the lines below move with it")
         XCTAssertNil(motion(list.row("task:13")), "the rows above never move")
         mail.mouseExited(with: NSEvent())
         clock.advance(0.16)
@@ -996,6 +1033,124 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(running(c), [])
         XCTAssertEqual(clock.pending, 0)
         c.apply(.close(cause: 0))
+    }
+
+    // MARK: The look of frames A and C (design gate, slice 3)
+
+    /// The title edge: every row's title, the mail row's buttons and the offer start on one edge
+    /// (`textEdge`), task rows with their circle and the others with an empty slot, the icons in
+    /// one column; "n more · n done" and "Click to choose" on the rows' leading inset.
+    func testTextEdgesLineUp() throws {
+        let (c, list) = try todoPanel(todo {
+            $0["selected"] = "mail:14"
+            $0["held"] = false
+        })
+        layout(c)
+        let rows = list.rows.filter { !$0.isEvent }
+        // Where each view's content starts (its alignment rect: a label's frame reaches past its
+        // text by the cell's inset).
+        let x = { (v: NSView, r: NSView) in
+            v.superview!.convert(v.alignmentRect(forFrame: v.frame), to: r).minX
+        }
+        XCTAssertEqual(rows.map { x($0.titleLabel, $0) }, Array(repeating: QuickPanelRowView.textEdge, count: rows.count))
+        XCTAssertEqual(QuickPanelRowView.textEdge, 3 * Tokens.Space.n2 + 2 * QuickPanelRowView.iconSize)
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        XCTAssertEqual(x(try XCTUnwrap(mail.buttons["reply"]), mail), QuickPanelRowView.textEdge)
+        XCTAssertEqual(x(list.footer.arrangedSubviews[0], list.stack), Tokens.Space.n2)
+        XCTAssertEqual(x(list.clickToChoose, list.stack), Tokens.Space.n2)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.4 (design gate): "Click to choose" sits directly under the last row, above the "n more ·
+    /// n done" line, not at the panel's bottom.
+    func testClickToChooseSitsUnderTheLastRow() throws {
+        let (c, list) = try todoPanel(todo { $0["held"] = false })
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertFalse(view.clickToChoose.isHidden)
+        let last = try XCTUnwrap(list.rows.last)
+        let line = list.clickToChoose.convert(list.clickToChoose.bounds, to: list.stack)
+        let lastFrame = last.frame
+        // The stack is flipped: y runs down.
+        XCTAssertLessThan(abs(line.midY - (lastFrame.maxY + Tokens.Size.rowHeight / 2)), 1)
+        XCTAssertGreaterThan(list.footer.frame.minY, line.maxY - 1)
+        c.apply(.close(cause: 0))
+    }
+
+    /// Frames A and C: the header shows Rust's date and "Open in HyperMe ⌘↑", whose click is
+    /// `home` / `open` (what ⌘↑ does); the tab count sits inside its segment (#1127).
+    func testTheHeaderAndTheSegmentedTabs() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertEqual(view.dateLabel.stringValue, "Thursday 17 December")
+        XCTAssertEqual(view.openButton.title, "Open in HyperMe ⌘↑")
+        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.pillAccentText)
+        view.openButton.performClick(nil)
+        XCTAssertEqual(intents, [intent("home", "open")])
+        let count = try XCTUnwrap(view.countLabels.first)
+        XCTAssertTrue(count.isDescendant(of: view.segments[0]))
+        XCTAssertTrue(view.tabButtons[0].isDescendant(of: view.segments[0]))
+        XCTAssertEqual(view.segments.map { $0.layer?.backgroundColor == Tokens.Color.pillHover.cgColor },
+                       [true, false, false])
+        c.apply(.close(cause: 0))
+    }
+
+    /// Frames A and C: the event is a card in the accent tint with its time, its title and when
+    /// it starts in the accent text colour, and Join as the main button; "due today" and
+    /// "overdue" are in the warning colour, other notes grey; Review is a quiet text button; Draft
+    /// and Yes are the main button.
+    func testTheRowsLook() throws {
+        let (c, list) = try todoPanel(todo { $0["selected"] = NSNull() })
+        let event = try XCTUnwrap(list.row("event:evt-standup"))
+        XCTAssertEqual(event.layer?.backgroundColor, Tokens.Color.accentSoft.cgColor)
+        XCTAssertEqual(event.noteLabel.stringValue, "09:30")
+        XCTAssertEqual(event.soonLabel.stringValue, "in 1 h 30 min")
+        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(event.buttons["join"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        XCTAssertEqual(event.buttons["join"]?.contentTintColor, Tokens.Color.onAccent)
+        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.orangeText)
+        XCTAssertEqual(list.row("task:13")?.noteLabel.textColor, Tokens.Color.orangeText)
+        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        let review = try XCTUnwrap(list.row("waiting:connector:gmail")?.buttons["review"])
+        XCTAssertEqual(review.layer?.backgroundColor, NSColor.clear.cgColor)
+        XCTAssertEqual(review.contentTintColor, Tokens.Color.pillLabelSecondary)
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        XCTAssertEqual(mail.buttons["draft"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        // "n more · n done" on one line, the dot only when both show.
+        XCTAssertFalse(list.footer.arrangedSubviews[2].isHidden)
+        c.apply(.update(todo { $0["done_line"] = NSNull() }))
+        XCTAssertTrue(list.footer.arrangedSubviews[2].isHidden)
+        XCTAssertTrue(list.doneLabel.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.6 (design gate): at both sizes the offer fits on its row, one line: the question's whole
+    /// text shows (the title gives way, not the question), and Yes and Not now stay whole inside
+    /// the row.
+    func testTheOfferFitsAtTheSmallestSize() throws {
+        for width in [360.0, 420.0] {
+            let c = makeController()
+            let height = width == 360 ? 400.0 : 520.0
+            c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: width, height: height), side: 1, parented: false))
+            c.apply(.update(todoModel))
+            layout(c)
+            let list = try XCTUnwrap(c.panel?.panelView.rowList)
+            let row = try XCTUnwrap(list.row("task:13"))
+            let offer = try XCTUnwrap(row.offer)
+            XCTAssertEqual(offer.question.maximumNumberOfLines, 1)
+            XCTAssertEqual(row.frame.height, Tokens.Size.rowHeight)
+            XCTAssertGreaterThanOrEqual(
+                offer.question.frame.width, offer.question.intrinsicContentSize.width - 0.5,
+                "at \(width) pt the question is not truncated")
+            for v in [offer.question, offer.yes, offer.notNow] as [NSView] {
+                let f = v.convert(v.bounds, to: row)
+                XCTAssertLessThanOrEqual(f.maxX, row.bounds.maxX + 0.5)
+                XCTAssertGreaterThanOrEqual(f.width, v.intrinsicContentSize.width - 0.5)
+            }
+            c.apply(.close(cause: 0))
+        }
     }
 }
 

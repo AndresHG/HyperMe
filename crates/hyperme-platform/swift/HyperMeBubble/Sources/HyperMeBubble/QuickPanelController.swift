@@ -136,9 +136,11 @@ final class QuickPanelController {
         let panel = QuickPanel(frame: frame)
         panel.onResignKey = { [weak self] in self?.resigned() }
         panel.panelView.onTab = { [weak self] n in self?.emit(.tab, TabEvent(n: n)) }
-        panel.panelView.rowList.onIntent = { [weak self] row, action in
+        let intent: (String, String) -> Void = { [weak self] row, action in
             self?.emit(.intent, IntentEvent(rowId: row, action: action))
         }
+        panel.panelView.rowList.onIntent = intent
+        panel.panelView.onIntent = intent
         panel.panelView.onPointer = { [weak self] over in
             self?.emit(.pointerOver, PointerOverEvent(over: over))
         }

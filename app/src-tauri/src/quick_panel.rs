@@ -243,6 +243,8 @@ pub fn switch_on(value: Option<&str>) -> bool {
 pub struct Model {
     pub v: u8,
     pub tab: u8,
+    /// The header's date, `Thursday 17 December` (frames A and C); Swift never formats it.
+    pub date: String,
     pub tabs: Vec<TabHead>,
     pub rows: Vec<Row>,
     /// "n more in HyperMe" under To do's rows; a click sends `{"row_id":"more","action":"open"}`.
@@ -291,7 +293,11 @@ pub struct Row {
     /// A mail row's sender, shown before its subject.
     pub sender: Option<String>,
     /// The short text on the right: `09:30`, `due 16:00`, `new`, `overdue`, `Needs your OK`.
+    /// The event card shows it as its time, large on the left (frames A and C).
     pub note: Option<String>,
+    /// The event card's line under its title: `in 1 h 30 min`, `now · until 10:00`; null on
+    /// every other row.
+    pub soon: Option<String>,
     /// The row's buttons, in order: `join`, `review`, `done`, or `reply`, `draft`, `more`.
     pub actions: Vec<String>,
     /// The done circle drawn filled.
@@ -320,7 +326,8 @@ pub const MODEL_V: u8 = 1;
 
 /// The model for tab `tab` with To do as `todo` shows it at `now_ms` and the keys `held` or not:
 /// To do's rows, lines, selection, offer and menu only on To do; its count on its tab head
-/// always (5.7). Chat and Dictations have no rows until slices 4 and 5.
+/// always, and only when there is a number: a count of 0 is not sent (5.7). Chat and Dictations
+/// have no rows until slices 4 and 5.
 pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
     let head = |id: &str, title: &str, count: Option<u32>| TabHead {
         id: id.to_owned(),
@@ -337,8 +344,13 @@ pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
     Model {
         v: MODEL_V,
         tab,
+        date: todo.list.date.clone(),
         tabs: vec![
-            head("tab:todo", "To do", Some(todo.list.count)),
+            head(
+                "tab:todo",
+                "To do",
+                Some(todo.list.count).filter(|&n| n > 0),
+            ),
             head("tab:chat", "Chat", None),
             head("tab:dictations", "Dictations", None),
         ],
@@ -1487,6 +1499,11 @@ pub mod mac {
                 .map(|m| panel_todo::Event {
                     title: m.title.clone(),
                     start: m.start.clone(),
+                    soon: if m.now {
+                        Some(format!("now · until {}", m.end))
+                    } else {
+                        m.starts_in_min.map(panel_todo::in_minutes)
+                    },
                     link: m.link.clone(),
                 }),
             waiting: waits,
@@ -1631,8 +1648,13 @@ pub mod mac {
             }
             None => HashSet::new(),
         };
+        let mut list = panel_todo::build(&source, &hidden);
+        list.date = tasks
+            .as_ref()
+            .and_then(|t| panel_todo::long_day(&t.today.page.today))
+            .unwrap_or_default();
         Read {
-            list: panel_todo::build(&source, &hidden),
+            list,
             places,
             threads: threads
                 .into_iter()
@@ -1742,7 +1764,8 @@ pub mod mac {
     async fn run(app: AppHandle, done: Do) {
         let app = &app;
         let result = match done {
-            Do::Nothing | Do::Draw | Do::PopOut => Ok(()),
+            // Retry: the note is cleared; the read below is the retry (7.6).
+            Do::Nothing | Do::Draw | Do::PopOut | Do::Retry => Ok(()),
             Do::Tick { task, n } => {
                 match crate::tasks::tasks_act(app.clone(), task, "done".to_owned(), None).await {
                     Ok(offer) => {
@@ -2111,7 +2134,13 @@ pub mod mac {
                 page: crate::tasks::TodayPage {
                     today: "2026-12-19".to_owned(),
                     tomorrow: "2026-12-20".to_owned(),
-                    meetings: vec![meeting("Earlier", true), meeting("Standup", false)],
+                    meetings: vec![
+                        meeting("Earlier", true),
+                        crate::tasks::MeetingRow {
+                            starts_in_min: Some(90),
+                            ..meeting("Standup", false)
+                        },
+                    ],
                     lines: vec![line(12, false), line(14, true)],
                     waiting: Vec::new(),
                     done_today: 3,
@@ -2127,6 +2156,7 @@ pub mod mac {
                 Some(panel_todo::Event {
                     title: "Standup".to_owned(),
                     start: "09:30".to_owned(),
+                    soon: Some("in 1 h 30 min".to_owned()),
                     link: Some("https://meet.example/abc".to_owned()),
                 })
             );
@@ -2402,6 +2432,19 @@ mod tests {
         holds_golden(&model(0, &Todo::default(), 0, true), "v1-empty.json");
     }
 
+    /// Spec 1049 5.7 ("counts show only when there is a number"): To do with nothing to do sends
+    /// no count, on every tab; with something to do it sends the number.
+    #[test]
+    fn a_zero_count_is_not_sent() {
+        let mut todo = Todo::default();
+        assert_eq!(todo.list.count, 0);
+        for tab in 0..TABS {
+            assert_eq!(model(tab, &todo, 0, true).tabs[0].count, None, "tab {tab}");
+        }
+        todo.list.count = 2;
+        assert_eq!(model(1, &todo, 0, true).tabs[0].count, Some(2));
+    }
+
     fn row(id: &str, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row {
         Row {
             id: id.to_owned(),
@@ -2410,6 +2453,7 @@ mod tests {
             title: title.to_owned(),
             sender: None,
             note: None,
+            soon: None,
             actions: actions.iter().map(|a| (*a).to_owned()).collect(),
             done: false,
         }
@@ -2424,6 +2468,7 @@ mod tests {
         let model = Model {
             v: MODEL_V,
             tab: 0,
+            date: "Thursday 17 December".into(),
             tabs: vec![
                 TabHead {
                     id: "tab:todo".into(),
@@ -2444,6 +2489,7 @@ mod tests {
             rows: vec![
                 Row {
                     note: some("09:30"),
+                    soon: some("in 1 h 30 min"),
                     ..row(
                         "event:evt-standup",
                         "event",
@@ -2487,7 +2533,7 @@ mod tests {
             selected: some("task:12"),
             offer: Some(Offer {
                 row_id: "task:13".into(),
-                question: "Close it in GitHub too?".into(),
+                question: "Close in GitHub?".into(),
                 keys: true,
             }),
             menu: None,

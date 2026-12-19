@@ -1,5 +1,6 @@
 // Spec 1049, AC-11 (To do's part): the quick panel rendered offscreen on To do with content, empty,
-// and with a grown mail row, at the default size (420 by 520) and the smallest (360 by 400),
+// with a grown mail row, the offer in its row's note place, the error line with Retry, and with a
+// mail row selected under Reduce motion, at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
 // `cacheDisplay`, the panel being a tree of views). The panel's material is drawn as a flat colour
 // (the pill's background), since an `NSVisualEffectView` does not render offscreen faithfully; the
@@ -34,16 +35,28 @@ final class QuickPanelRenderTests: XCTestCase {
         ("420x520", CGSize(width: 420, height: 520)), ("360x400", CGSize(width: 360, height: 400)),
     ]
 
+    /// The cases drawn with Reduce motion off: each looks different from the others.
     private static func cases() throws -> [(name: String, model: [UInt8])] {
         [
             ("todo", try todo()),
+            // Nothing to do: Rust sends no count (5.7, "only when there is a number").
             ("todo-empty", try todo {
                 $0["rows"] = NSArray()
                 for key in ["more", "done_line", "selected", "offer"] { $0[key] = NSNull() }
-                ($0["tabs"] as? NSArray)?.firstObject.map { ($0 as? NSMutableDictionary)?["count"] = 0 }
+                ($0["tabs"] as? NSArray)?.firstObject.map { ($0 as? NSMutableDictionary)?["count"] = NSNull() }
             }),
             // The mail row grown, as when the keys select it (5.6).
             ("todo-mail-grown", try todo { $0["selected"] = "mail:14" }),
+            // The GitHub offer in its row's note place (5.6), on its own: nothing selected and ↵
+            // not yet able to answer it.
+            ("todo-offer", try todo {
+                $0["selected"] = NSNull()
+                ($0["offer"] as? NSMutableDictionary)?["keys"] = false
+            }),
+            // The red error line with Retry at its end, the keys held (7.6, frame C).
+            ("todo-note-retry", try todo {
+                $0["note"] = "Couldn't reach Gmail. Check the connection and try again."
+            }),
             // The panel keys let go ("Click to choose") and the red error line (5.4, 7.6).
             ("todo-released-note", try todo {
                 $0["held"] = false
@@ -53,17 +66,35 @@ final class QuickPanelRenderTests: XCTestCase {
         ]
     }
 
-    /// The panel opened off every screen at `size` with `model` drawn, every row's motion ended.
-    private func render(_ model: [UInt8], size: CGSize) throws -> CGImage {
+    /// AC-11 with Reduce motion (R-14, 5.6, 5.8): To do drawn, then the mail row selected, and the
+    /// frame taken at once, before any timer or animation runs: the row is already fully grown.
+    private static let reduceMotion = "todo-reduce-motion"
+
+    /// Every render, `before` drawn first when there is one.
+    private static func renders() throws -> [(name: String, model: [UInt8], before: [UInt8]?, reduced: Bool)] {
+        try cases().map { ($0.name, $0.model, nil, false) }
+            + [(reduceMotion, try todo { $0["selected"] = "mail:14" }, try todo(), true)]
+    }
+
+    /// The panel opened off every screen at `size` with `model` drawn (after `before`, when given),
+    /// with Reduce motion `reduced`; no timer runs, so the image is the state the change leaves at
+    /// once.
+    private func render(
+        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false
+    ) throws -> CGImage {
         _ = NSApplication.shared
         let c = QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil })
         let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size)
         c.apply(.open(model: try Self.golden("v1-empty.json"), frame: frame, side: 1, parented: false))
         let panel = try XCTUnwrap(c.panel)
         let view = panel.panelView
-        view.rowList.reduceMotion = { false }
+        view.rowList.reduceMotion = { reduced }
         // No timer: the render is the state each change settles in.
         view.rowList.schedule = { _, _ in {} }
+        if let before {
+            c.apply(.update(before))
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
         c.apply(.update(model))
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
@@ -84,10 +115,10 @@ final class QuickPanelRenderTests: XCTestCase {
     func testEachTodoStateMatchesItsReference() throws {
         var worst = (0.0, "")
         defer { print("Quick panel renders: largest difference \(worst.0 * 100)% of pixels (\(worst.1))") }
-        for c in try Self.cases() {
+        for c in try Self.renders() {
             for s in Self.sizes {
                 let name = "panel-\(c.name)-\(s.name).png"
-                let image = try render(c.model, size: s.size)
+                let image = try render(c.model, size: s.size, before: c.before, reduced: c.reduced)
                 try OffscreenRender.writeOut(image, name)
                 if OffscreenRender.record {
                     try OffscreenRender.write(image, reference: name)
@@ -114,6 +145,23 @@ final class QuickPanelRenderTests: XCTestCase {
                         "\(cases[i].name) and \(cases[j].name) at \(s.name)")
                 }
             }
+        }
+    }
+
+    /// AC-11 with Reduce motion (R-14): the frame taken right after the mail row is selected shows
+    /// it as fully grown as the settled grown row, and not as the list before the selection.
+    func testUnderReduceMotionTheSelectedMailRowIsGrownAtOnce() throws {
+        let grown = try Self.todo { $0["selected"] = "mail:14" }
+        for s in Self.sizes {
+            let reduced = try render(grown, size: s.size, before: try Self.todo(), reduced: true)
+            let settled = try render(grown, size: s.size)
+            let plain = try render(try Self.todo(), size: s.size)
+            XCTAssertLessThanOrEqual(
+                OffscreenRender.difference(reduced, settled), OffscreenRender.pixelTolerance,
+                "at \(s.name) the row is fully grown at once")
+            XCTAssertGreaterThan(
+                OffscreenRender.difference(reduced, plain), OffscreenRender.pixelTolerance,
+                "at \(s.name) the selection grew the row")
         }
     }
 }

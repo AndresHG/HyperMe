@@ -1977,15 +1977,16 @@ panel_todo_ten_rows() {
 
 # The line To do says with nothing (5.7, panel_todo::EMPTY).
 PANEL_EMPTY_LINE='Nothing to do yet. Ask "Hyper, add a task …"'
-# panel_empty_verdict <tree>: AC-7: To do with nothing says its one line, its count is 0, and it
-# has no row, no "n more" and no "n done" line. Says each fault.
+# panel_empty_verdict <tree>: AC-7: To do with nothing says its one line, shows no count (5.7:
+# "only when there is a number": no `count:todo`, or one with no value), and has no row, no "n
+# more" and no "n done" line. Says each fault.
 panel_empty_verdict() {
   local rows count said bad=0
   rows=$(panel_rows "$1" | grep -c .)
   count=$(panel_text "$1" count:todo)
   said=$(jq -r --arg w "$PANEL_EMPTY_LINE" 'select([.value, .title, .label] | index($w)) | "yes"' "$1" 2> /dev/null | head -1)
   if [ "$said" != yes ]; then echo "To do does not say '$PANEL_EMPTY_LINE'"; bad=1; fi
-  if [ "$count" != 0 ]; then echo "To do's count is '${count}', not 0"; bad=1; fi
+  if [ -n "$count" ]; then echo "To do shows the count '${count}', not none"; bad=1; fi
   if [ "$rows" != 0 ]; then echo "To do has $rows rows: $(panel_rows "$1" | tr '\n' ' ')"; bad=1; fi
   if [ -n "$(panel_text "$1" more)" ] || [ -n "$(panel_text "$1" done-line)" ]; then
     echo "To do shows a more or done line"; bad=1
@@ -1993,7 +1994,7 @@ panel_empty_verdict() {
   return "$bad"
 }
 # AC-7 (in its own start `empty`): a click on Hyper opens the panel on To do, which has nothing:
-# it says "Nothing to do yet. Ask "Hyper, add a task …"", its count is 0, and it has no row.
+# it says "Nothing to do yet. Ask "Hyper, add a task …"", it shows no count, and it has no row.
 panel_todo_empty() {
   local t=panel_todo_empty why
   if why=$(panel_open); then
