@@ -54,6 +54,15 @@ tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_chec
 # Spec 1037 AC-10: in `auto` too, a spoken command that stage 1 cannot decide reaches the scored
 # Commands host alone, on a port of its own.
 tests="$tests a_spoken_command_reaches_only_the_commands_host"
+# Spec 1037 AC-13: in `auto`, the Commands model is set under Advanced; it ends on Automatic, as
+# the tests above found it.
+tests="$tests the_commands_model_is_set_under_advanced"
+# #1086 (the owner: "Sí, con botón"): the "no key" card's button opens the Voice commands key
+# box, in a start of its own (`nokey`) whose Commands provider has no key.
+tests="$tests the_no_key_card_opens_the_key_box"
+# #1086 (the owner, again "Sí, con botón"): "Commands could not start" opens Advanced at the
+# Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
+tests="$tests the_could_not_start_card_opens_advanced"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
 # awaits slice 3 (rig/awaiting-checks.txt).
@@ -433,6 +442,184 @@ a_commands_test_checks_the_model_picked() {
     ok a_commands_test_checks_the_model_picked
   else
     not_ok a_commands_test_checks_the_model_picked "$why"
+  fi
+}
+
+# The Advanced row's state, as the page shows it: "<its line>|<the menu's value>", read only once
+# its line names <model> (a pick shows "<provider> <model>").
+advanced_row() {
+  js home "const r = document.querySelector('#commands-model');
+    return r ? r.querySelector('#commands-model-line').textContent + '|' + r.querySelector('select').value : null" \
+    | jq -r '. // empty' 2> /dev/null
+}
+advanced_row_names() { case "$(advanced_row)" in *"$1"*) return 0 ;; esac; return 1; }
+# advanced_pick <value>: picks a menu entry as a person does ("" is Automatic).
+advanced_pick() {
+  js home "const s = document.querySelector('#commands-model select'); s.value = $(jq -n --arg v "$1" '$v');
+    s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
+}
+# The start's own config: `auto` writes to its data folder (data_dir), not main's (review).
+commands_config() { echo "${data_dir:-$work/data}/config.toml"; }
+commands_section_in_config() { grep -q '^\[models.commands\]$' "$(commands_config)" 2> /dev/null; }
+picked_in_config() {
+  sed -n '/^\[models.commands\]$/,/^\[/p' "$(commands_config)" 2> /dev/null | grep -q "^model = \"$scored_pick\"$"
+}
+no_commands_section() { ! commands_section_in_config; }
+# Spec 1037 AC-13 (R-10, R-11, R-14, R-16): with the scored stand-in's key saved, Advanced shows
+# "Voice commands model" with "Automatic: <its provider> <its model>, the most accurate …";
+# picking the other model writes [models.commands] with it, and Test then reaches that model, the
+# one shown; picking Automatic removes the section. The Voice commands page has no model menu,
+# only the line that sends to Advanced.
+the_commands_model_is_set_under_advanced() {
+  local saved before after why=""
+  invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
+  saved=$(answer key)
+  open_home home
+  if [ "$(echo "$saved" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    why="saving its key answered $saved"
+  elif ! until_n 10 settings_place advanced "!!document.querySelector('#commands-model')"; then
+    why="Advanced has no Voice commands model row"
+  elif ! until_n 10 advanced_row_names "Automatic: $scored_name $scored_model, the most accurate"; then
+    why="the row read '$(advanced_row)', not Automatic on $scored_name $scored_model"
+  fi
+  if [ -z "$why" ]; then
+    shot home advanced-commands-automatic
+    advanced_pick "$scored	$scored_pick"
+    if ! until_n 10 picked_in_config; then
+      why="picking $scored_pick left [models.commands] as: $(sed -n '/^\[models.commands\]$/,/^\[/p' "$(commands_config)" 2> /dev/null | tr '\n' ' ')"
+    elif ! until_n 10 advanced_row_names "$scored_name $scored_pick|$scored	$scored_pick"; then
+      why="after the pick the row read '$(advanced_row)'"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    before=$(rig_count /rig/requests "$scored_pick")
+    js home "document.querySelector('#commands-model button').click(); return true" > /dev/null
+    until_n 15 page_has home "Works · answered in"
+    after=$(rig_count /rig/requests "$scored_pick")
+    if ! is_number "$before" || ! is_number "$after" || [ "$after" -le "$before" ]; then
+      why="Test reached the shown $scored_pick ${before:-?} to ${after:-?} times; state '$(js home "return document.querySelector('#commands-model-state')?.textContent")'"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    if ! until_n 10 settings_place commands "!!document.querySelector('#commands-model-here')"; then
+      why="the Voice commands page has no line pointing to Advanced"
+    elif [ "$(js home "return !!document.querySelector('#commands .models')")" != false ]; then
+      why="the Voice commands page still shows a model menu"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    until_n 10 settings_place advanced "!!document.querySelector('#commands-model select')" > /dev/null
+    advanced_pick ""
+    until_n 10 no_commands_section || why="picking Automatic left [models.commands] in the config"
+  fi
+  gone_home
+  if [ -z "$why" ]; then
+    ok the_commands_model_is_set_under_advanced
+  else
+    not_ok the_commands_model_is_set_under_advanced "$why"
+  fi
+}
+
+# #1086 (the owner, "Sí, con botón"): a command typed after the name in the quick sheet, with
+# the Commands model's provider keyless, shows "Commands have no key" with Open Settings; the
+# button opens Home at Settings → Voice commands, on the key box of that provider. The pick is
+# made while the app runs, as a hand-edited config would make it: `[models.commands]` on the
+# scored stand-in, whose key is never saved, then the providers built again through Settings'
+# own write (the cleanup deadline saved at its value), as at a start (`hold_command_models`).
+keyless_pick() {
+  local file deadline
+  file=$(commands_config)
+  [ -f "$file" ] || return 1
+  printf '\n[models.commands]\nprovider = "%s"\nmodel = "%s"\n' "$scored" "$scored_model" >> "$file"
+  deadline=$(awk '/^\[/ { on = ($0 == "[cleanup]") } on && /^deadline_ms = / { print $3; exit }' "$file")
+  invoke pick settings_set "{\"section\":\"cleanup\",\"key\":\"deadline_ms\",\"value\":${deadline:-800}}"
+  [ "$(answer pick | jq -r 'has("ok")' 2> /dev/null)" = true ]
+}
+key_box_shown() {
+  [ "$(js home "const p = document.querySelector('#commands');
+    return !!p && p.classList.contains('on') && !!p.querySelector('input[aria-label=' + JSON.stringify($(jq -n --arg n "$scored_name key" '$n')) + ']')")" = true ]
+}
+the_no_key_card_opens_the_key_box() {
+  local asked why=""
+  if ! keyless_pick; then
+    not_ok the_no_key_card_opens_the_key_box "the keyless pick was not saved: $(answer pick)"
+    return
+  fi
+  invoke nokey sheet_ask "{\"thread\":null,\"text\":\"Hyper, add buy oat milk to my list\"}"
+  asked=$(answer nokey)
+  if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
+    why="the box answered $asked, not a card"
+  elif ! until_n 10 page_has pill "Commands have no key"; then
+    why="the card read: $(pill_text)"
+  elif ! until_n 5 pill_button "Open Settings"; then
+    why="the card has no Open Settings button: $(pill_text)"
+  else
+    shot pill no-key-card
+    press_pill "Open Settings"
+    if ! until_n 15 home_is_open; then
+      why="Open Settings opened no Home window"
+    elif ! until_n 15 key_box_shown; then
+      why="Home is not at Settings → Voice commands with the $scored_name key box (at $(js home 'return location.hash'))"
+    else
+      shot home no-key-settings
+    fi
+  fi
+  home_is_open && gone_home
+  if [ -z "$why" ]; then
+    ok the_no_key_card_opens_the_key_box
+  else
+    not_ok the_no_key_card_opens_the_key_box "$why"
+  fi
+}
+
+# #1086 (the owner, "Sí, con botón"): with the Commands model's key unreadable (the rig's
+# keychain fault on the scored stand-in's account, as a locked keychain), a typed command shows
+# "Commands could not start" with Open Settings, which opens Home at Settings → Advanced on the
+# Voice commands model row, though "Show advanced" is off (no Advanced link in the sidebar).
+advanced_row_shown() {
+  [ "$(js home "const p = document.querySelector('#advanced');
+    return !!p && p.classList.contains('on') && !!p.querySelector('#commands-model')
+      && !document.querySelector('nav a[href=\"#advanced\"]')")" = true ]
+}
+the_could_not_start_card_opens_advanced() {
+  local asked why="" deadline
+  if [ "$(rig_post "/rig/keychain-fault/$scored" | jq -r '.failing // empty' 2> /dev/null)" != "$scored" ]; then
+    not_ok the_could_not_start_card_opens_advanced "the rig did not fail reads of the $scored key"
+    return
+  fi
+  # The providers built again, as at a start, with that key unreadable. The keyless pick of the
+  # no-key test is still in the config; made again if that test did not run first.
+  grep -q '^\[models.commands\]' "$(commands_config)" || keyless_pick || true
+  deadline=$(awk '/^\[/ { on = ($0 == "[cleanup]") } on && /^deadline_ms = / { print $3; exit }' "$(commands_config)")
+  invoke rebuild settings_set "{\"section\":\"cleanup\",\"key\":\"deadline_ms\",\"value\":${deadline:-800}}"
+  if [ "$(answer rebuild | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+    not_ok the_could_not_start_card_opens_advanced "the providers were not built again: $(answer rebuild)"
+    return
+  fi
+  invoke unready sheet_ask "{\"thread\":null,\"text\":\"Hyper, add buy oat milk to my list\"}"
+  asked=$(answer unready)
+  if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
+    why="the box answered $asked, not a card"
+  elif ! until_n 10 page_has pill "Commands could not start"; then
+    why="the card read: $(pill_text)"
+  elif ! until_n 5 pill_button "Open Settings"; then
+    why="the card has no Open Settings button: $(pill_text)"
+  else
+    shot pill could-not-start-card
+    press_pill "Open Settings"
+    if ! until_n 15 home_is_open; then
+      why="Open Settings opened no Home window"
+    elif ! until_n 15 advanced_row_shown; then
+      why="Home is not at Settings → Advanced on the Voice commands model with Show advanced off (at $(js home 'return location.hash'))"
+    else
+      shot home could-not-start-settings
+    fi
+  fi
+  home_is_open && gone_home
+  if [ -z "$why" ]; then
+    ok the_could_not_start_card_opens_advanced
+  else
+    not_ok the_could_not_start_card_opens_advanced "$why"
   fi
 }
 
@@ -1550,7 +1737,8 @@ start_of() {
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
-    a_spoken_command_reaches_only_the_commands_host) echo auto ;;
+    a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
+    the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
     panel_tabs_show_the_seed) echo panel ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;

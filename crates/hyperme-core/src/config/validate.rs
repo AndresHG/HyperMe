@@ -421,7 +421,7 @@ impl Config {
                 invalid(
                     key("model"),
                     format!(
-                        "is {:?}, which does not call tools: pick one that does in Settings → AI models → Voice commands",
+                        "is {:?}, which does not call tools: pick one that does in Settings → Advanced",
                         t.model
                     ),
                 )?;

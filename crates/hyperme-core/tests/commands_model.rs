@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use hyperme_core::config::{
     Config, DEFAULT_CONFIG, How, Role, SPEECH_ALLOWANCE_MS, Task, automatic_commands,
     choose_provider, choose_task_model, clear_task_reasoning, reset_to_recommended,
-    set_commands_level, set_task_reasoning,
+    set_commands_automatic, set_commands_level, set_task_reasoning,
 };
 
 fn parse(text: &str) -> Config {
@@ -319,6 +319,23 @@ fn reset_to_recommended_makes_commands_automatic() {
     assert!(!config.models.contains_key("commands"), "{out}");
     let choice = automatic_commands(&config, &keys(&["groq", "anthropic"]));
     assert_eq!(choice.how, How::Automatic);
+}
+
+/// AC-13 (R-11): Advanced's menu set to Automatic removes `[models.commands]`, and its other
+/// settings with it; a file with none is left as it was.
+#[test]
+fn picking_automatic_removes_the_section() {
+    let own = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n\
+         reasoning = \"low\"\n"
+    );
+    let out = set_commands_automatic(&own).unwrap();
+    assert!(!parse(&out).models.contains_key("commands"), "{out}");
+    assert!(!out.contains("claude-haiku-5-5\"\nreasoning"), "{out}");
+    assert_eq!(
+        set_commands_automatic(DEFAULT_CONFIG).unwrap(),
+        DEFAULT_CONFIG
+    );
 }
 
 /// AC-12 (spec 560, R-51 kept for Email; Chat is `commands_settings::ac23_…`): a pick equal to

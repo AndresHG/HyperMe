@@ -291,6 +291,16 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             )
         });
     }
+    // #1086: one account's key unreadable from now on, as a locked keychain would leave it
+    // (`keychain::fail_reads_of`), so a test reaches "Commands could not start". 202 once set.
+    if let Some(account) = line
+        .strip_prefix("POST /rig/keychain-fault/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|a| !a.is_empty())
+    {
+        hyperme_platform::keychain::fail_reads_of(account);
+        return Some(("202 Accepted", json!({"failing": account}).to_string()));
+    }
     let sent = if line.starts_with("POST /rig/bubble-click ") {
         Some("click")
     } else if line.starts_with("POST /rig/shortcut ") {
@@ -2103,6 +2113,25 @@ reasoning = ["off"]
         )
         .unwrap();
         assert!(scenario.hide_hyper);
+    }
+
+    /// #1086: `POST /rig/keychain-fault/<account>` makes that account's key unreadable from the
+    /// in-memory keychain, and the others still read; a request naming no account is not the
+    /// fault's.
+    #[test]
+    fn the_rig_fails_reads_of_the_account_it_is_given() {
+        use hyperme_core::secrets::SecretStore;
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+        keys.set("rig-unit-faulted", "a-key").unwrap();
+        keys.set("rig-unit-kept", "b-key").unwrap();
+        let (status, body) =
+            panel_request(&post("/rig/keychain-fault/rig-unit-faulted"), None).unwrap();
+        assert_eq!(status, "202 Accepted");
+        assert_eq!(body, r#"{"failing":"rig-unit-faulted"}"#);
+        assert!(keys.get("rig-unit-faulted").is_err());
+        assert_eq!(keys.get("rig-unit-kept").unwrap().as_deref(), Some("b-key"));
+        assert!(panel_request(&post("/rig/keychain-fault/"), None).is_none());
     }
 
     /// Spec 1049 AC-2 (slice 1's part, section 9 "Driving the panel"): an end to end test's event

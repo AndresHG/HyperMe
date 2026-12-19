@@ -657,6 +657,28 @@ else
   fail "the joined-call check needs the words on the scored port once, on no other port, and a joined trace ($verdicts, not ok no no no no no no no)"
 fi
 
+# Spec 1037 AC-13 (review of PR 1105): the Advanced test reads the config of the start it runs in
+# (data_dir), not main's: a pick in `auto` with main's config holding another pick is found, and
+# Automatic there is not hidden by main's section.
+advanced_config() { # main's model, auto's model or none -> picked,no-section
+  (
+    setup advanced > /dev/null
+    mkdir -p "$work/auto/data"
+    printf '[models.commands]\nprovider = "rig-cleanup"\nmodel = "%s"\n' "$1" > "$work/data/config.toml"
+    if [ "$2" = none ]; then : > "$work/auto/data/config.toml"; else
+      printf '[models.commands]\nprovider = "rig-scored"\nmodel = "%s"\n' "$2" > "$work/auto/data/config.toml"; fi
+    data_dir="$work/auto/data"
+    picked_in_config && printf yes || printf no
+    printf ,
+    no_commands_section && printf yes || printf no
+  )
+}
+got="$(advanced_config rig-commands rig-scored-pick) $(advanced_config rig-scored-pick none) $(advanced_config rig-commands rig-scored)"
+if [ "$got" = "yes,no no,yes no,no" ]; then
+  pass "the Advanced test reads its own start's config"
+else
+  fail "the Advanced test reads its own start's config (got $got)"
+fi
 # #1028: no test leaves a `why` behind. Under the Mac's bash 3.2 a later test's bare `local why`
 # is unbound once a global `why` exists, and `set -u` ended run 50110493258 there, eight tests short.
 leaked=$(

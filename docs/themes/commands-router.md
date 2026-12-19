@@ -57,7 +57,8 @@ Not here: the tools a command calls on a connector
   decision card [#871](https://github.com/AndresHG/hyperme/issues/871), default and veto): a
   router that failed or ran past its limit on typed words that name an action by the keywords
   ("add …", "remind …", a ticket, an event) shows a card that says why and where to fix it
-  ("Commands have no key" / "Add one in Settings → AI models → Voice commands"; "Not done" /
+  ("Commands have no key" / "Add one in Settings → AI models → Voice commands"; since spec 1037
+  slice 4 "Commands could not start" says "Check Settings → Advanced → Voice commands model" (the owner, #1086: "Nombrar el sitio"); "Not done" /
   "Took too long"; a provider's own error words stay on the Commands page, never on the card's
   one line), and Chat never gets them. Chat cannot act and said it had ("Added "buy oat milk" to
   your list."). Words that read as a question still go to Chat, never as an error: a question
@@ -202,6 +203,13 @@ Not here: the tools a command calls on a connector
     selection stays a voice edit, as before (spec 27, R-5), so the end-to-end check of AC-10
     dictates with nothing selected; the rig gained a scenario selection, `POST /rig/press` and
     `GET /rig/said` for it.
+  - Slice 4 of spec 1037 moves the Commands model to Settings → Advanced → "Voice commands
+    model": Automatic first, with a line that names the model it chose and why, then the models
+    that call tools of each provider with a key, each at the level it would run at; the level
+    control shows only for a pick. Picking Automatic removes `[models.commands]`. The Voice commands
+    page keeps the key box and the tool switches and shows "Model: … · Change in Advanced"
+    (the default of [#1086](https://github.com/AndresHG/hyperme/issues/1086), Q-7). The line names
+    the model by its catalogue id, since the catalogue has no display names.
   - **#1074, measured on 19 December 2026**
     ([research note](../research/2026-12-19-openrouter-models.md)): eight cheap models through
     OpenRouter, each pinned to one host, against Haiku direct. Nothing has been decided from it.

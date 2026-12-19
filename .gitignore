@@ -30,3 +30,6 @@ app/src-tauri/gen/
 crates/hyperme-quality/sets/*/edit-texts-*.md
 crates/hyperme-quality/sets/*/mail-texts-*.md
 __pycache__/
+
+# cargo-mutants output (local runs; never committed)
+mutants.out*/
