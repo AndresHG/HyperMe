@@ -1610,9 +1610,9 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             }
         },
         // Opens Settings where the card says to fix it; the card goes, as Esc would close it.
-        Step::Fix { place, words } => {
+        step @ Step::Fix { place, .. } => {
             crate::settings::open(app, place);
-            dropped(app, Step::Notice(words));
+            dropped(app, step);
             None
         }
         // These have no main action: the step stays as it was.
