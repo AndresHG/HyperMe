@@ -317,6 +317,23 @@ pub const KEYS: [CardKey; 11] = [
     CardKey::Escape,
 ];
 
+/// The native quick panel's keys (spec 1049, 5.4, 5.6): the sheet's, and ⇧↵ for a mail row's
+/// ⋯ menu. ⌘4 stays held so it reaches no app, and does nothing until a fourth tab exists (5.7).
+pub const PANEL_KEYS: [CardKey; 12] = [
+    CardKey::Up,
+    CardKey::Down,
+    CardKey::Return,
+    CardKey::CmdReturn,
+    CardKey::ShiftReturn,
+    CardKey::CmdZ,
+    CardKey::CmdUp,
+    CardKey::CmdDigit(1),
+    CardKey::CmdDigit(2),
+    CardKey::CmdDigit(3),
+    CardKey::CmdDigit(4),
+    CardKey::Escape,
+];
+
 /// What a key the sheet took does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyDoes {
