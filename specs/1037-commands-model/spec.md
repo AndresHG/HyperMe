@@ -356,6 +356,7 @@ asked to measure three splits before choosing:
   Privacy section lists Anthropic as the commands destination. Settings' provider for commands
   is Anthropic too. (R-12a, R-20) [check:
   commands_model::destinations_name_the_automatic_commands_provider,
+  settings::the_commands_row_names_automatics_provider,
   e2e::privacy_names_the_automatic_commands_provider]
 - AC-6d. With the joined call failing and the fallback failing too, the command fails as today,
   with no third request. (R-5) [check:
