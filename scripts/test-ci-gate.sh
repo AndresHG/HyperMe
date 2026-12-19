@@ -18,6 +18,8 @@ failures=0
 needs() {
   printf '{"plan":{"result":"%s","outputs":{"code":"%s","mac":"%s","swift":"%s","app":"%s","rust_mac":"%s"}},' "$1" "$2" "$3" "$4" "${APP-true}" "${RUST_MAC-true}"
   printf '"mac-runner":{"result":"%s"},' "${PICKER-success}"
+  # The Swift tokens check (spec 1049, AC-4): $TOKENS, `success` unless a case sets it. It always runs.
+  printf '"swift-tokens":{"result":"%s"},' "${TOKENS-success}"
   printf '"lint-workflows":{"result":"%s"},"scripts":{"result":"%s"},"pages":{"result":"%s"},' "$5" "$6" "$7"
   # The app start (issue 848): $APP_START, or what a good run gives (code, the Mac and the app: success).
   app_start=skipped
@@ -158,6 +160,18 @@ expect_picker fail "picker cancelled" cancelled success true true true success s
 expect_picker fail "picker skipped" skipped success false true true success skipped skipped skipped skipped skipped
 expect_picker fail "picker missing" missing success true true true success success success success success success
 
+# The Swift tokens check (spec 1049, AC-4): it always runs, so only its success passes.
+for r in failure cancelled skipped missing; do
+  if TOKENS=$r NEEDS=$(TOKENS=$r needs success true true true success success success success success success) sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
+    echo "FAIL: Swift tokens $r: expected fail, got pass" >&2
+    failures=$((failures + 1))
+  fi
+done
+if TOKENS=failure NEEDS=$(TOKENS=failure needs success false true true success skipped skipped skipped skipped skipped) sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
+  echo "FAIL: Swift tokens failed on documentation only: expected fail, got pass" >&2
+  failures=$((failures + 1))
+fi
+
 # Issue 1111: a Swift job on the owner's Mac with no display awake hands its tests to the hosted
 # twin and passes without running them. Its pass alone must never pass the gate.
 expect_handoff() {
@@ -198,7 +212,8 @@ rust-linux
 rust-macos
 scripts
 swift-macos
-swift-macos-hosted"
+swift-macos-hosted
+swift-tokens"
 if [ "$waited" != "$read_by_script" ]; then
   echo "FAIL: the gate job waits for:" >&2
   echo "$waited" >&2

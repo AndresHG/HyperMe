@@ -17,7 +17,13 @@ name: Mutants
 # does not match or cannot be read, 70 an internal error. 0, 2 and 3 are results, uploaded
 # and summed up; the rest fail this job, since then it measured nothing.
 #
-# Linux only; about 20 to 90 minutes a run (estimate in the plan; the first run measures it).
+# Linux by default; about 20 to 90 minutes a run. `runner: macos` runs it on GitHub's hosted
+# macos-26 instead, never the owner's Mac, for code under `cfg(target_os = "macos")` that Linux
+# never compiles (spec 1049 slice 2: a tool limit is never a reason). `files` narrows the run to
+# some files of the diff (cargo-mutants `--file`, globs separated by spaces), as a Mac run of a
+# whole large diff may not fit the job's time. `shard` (k/n, cargo-mutants `--shard`) splits one
+# run into n runs started side by side, each testing every n-th mutant, for when even one file's
+# mutants take longer than the job's time on the Mac (about 100 s each there).
 
 on:
   workflow_dispatch:
@@ -25,6 +31,22 @@ on:
       pr:
         description: "Pull request number"
         required: true
+        type: string
+      runner:
+        description: "linux, or macos for GitHub's hosted macos-26"
+        required: false
+        default: linux
+        type: choice
+        options: [linux, macos]
+      files:
+        description: "Only these files of the diff (globs separated by spaces); empty for all"
+        required: false
+        default: ""
+        type: string
+      shard:
+        description: "Only this part of the mutants, k/n (k from 0); empty for all"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -39,15 +61,19 @@ env:
 
 jobs:
   mutants:
-    name: Mutants of a pull request's diff (Linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 240
+    name: Mutants of a pull request's diff (${{ inputs.runner }})
+    # Hosted runners only: the Mac is GitHub's macos-26, never the self-hosted one.
+    runs-on: ${{ inputs.runner == 'macos' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 340
     env:
       PR: ${{ inputs.pr }}
+      FILES: ${{ inputs.files }}
+      SHARD: ${{ inputs.shard }}
     steps:
       - name: Check the input
         run: |
           case "$PR" in ''|*[!0-9]*) echo "pr must be a pull request number, got '$PR'" >&2; exit 1 ;; esac
+          case "$SHARD" in ''|[0-9]*/[0-9]*) ;; *) echo "shard must be k/n, got '$SHARD'" >&2; exit 1 ;; esac
 
       - uses: actions/checkout@v4
         with:
@@ -71,12 +97,17 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install system headers (cpal, Tauri)
+        if: runner.os == 'Linux'
         run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev
           libayatana-appindicator3-dev librsvg2-dev
 
+      # llvm-tools: on the Mac, swift-rs promotes the native bubble's C functions with its
+      # llvm-objcopy (as ci.yml's Rust (macOS) job).
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
 
       # The app's build script builds its pages with Vite (specs/257-ui-framework, R-2).
       - uses: actions/setup-node@v4
@@ -96,8 +127,11 @@ jobs:
 
       - name: Mutants of the diff
         run: |
+          set --
+          for f in $FILES; do set -- "$@" --file "$f"; done
+          if [ -n "$SHARD" ]; then set -- "$@" --shard "$SHARD"; fi
           set +e
-          cargo mutants --no-shuffle -vV --test-tool nextest --in-diff "$RUNNER_TEMP/pr.diff"
+          cargo mutants --no-shuffle -vV --test-tool nextest --in-diff "$RUNNER_TEMP/pr.diff" "$@"
           code=$?
           set -e
           echo "cargo mutants exited $code"

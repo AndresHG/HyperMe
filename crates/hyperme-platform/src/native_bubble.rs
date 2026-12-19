@@ -60,15 +60,7 @@ impl Event {
 /// The sheet's side as one byte across the C interface: 0 for none, then 1 to 6 in the order of
 /// the bubble's `HyperPanel` (upLeft, above, upRight, downLeft, below, downRight).
 pub fn panel_raw(side: Option<PanelSide>) -> u8 {
-    match side {
-        None => 0,
-        Some(PanelSide::UpLeft) => 1,
-        Some(PanelSide::Above) => 2,
-        Some(PanelSide::UpRight) => 3,
-        Some(PanelSide::DownLeft) => 4,
-        Some(PanelSide::Below) => 5,
-        Some(PanelSide::DownRight) => 6,
-    }
+    side.map_or(0, PanelSide::byte)
 }
 
 /// Idle, listening or working (R-51); done briefly after a finished dictation, error after a
@@ -460,6 +452,12 @@ mod tests {
         ];
         let bytes: Vec<u8> = sides.iter().map(|s| panel_raw(Some(*s))).collect();
         assert_eq!(bytes, [1, 2, 3, 4, 5, 6]);
+        // Spec 1049, interface.md: the quick panel reads the same byte back.
+        for (side, byte) in sides.iter().zip(bytes) {
+            assert_eq!(PanelSide::from_byte(byte), Some(*side));
+        }
+        assert_eq!(PanelSide::from_byte(0), None);
+        assert_eq!(PanelSide::from_byte(7), None);
     }
 
     /// AC-21: a sink that panics never unwinds into Swift; an unknown kind reaches no sink.

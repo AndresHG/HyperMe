@@ -37,6 +37,14 @@ mod mac {
         "hm_bubble_set_level",
         "hm_bubble_set_drag_probe",
         "hm_bubble_focus",
+        // Spec 1049: the native quick panel (QuickPanelCInterface.swift, interface.md).
+        "hm_panel_create",
+        "hm_panel_geometry_context",
+        "hm_panel_open",
+        "hm_panel_update",
+        "hm_panel_place",
+        "hm_panel_close",
+        "hm_panel_focus_box",
     ];
 
     pub fn link() {

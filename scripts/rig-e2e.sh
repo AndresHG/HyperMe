@@ -94,12 +94,13 @@ finish() {
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
-# tests. Spec 1037's `auto`, no timed press: its config is made Automatic after its first launch
-# (start_app), and its command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no
-# press: Automatic's config as `auto`'s, whose scored stand-in's key is never saved; its test picks
-# that stand-in while the app runs (the rig refuses to start on a task sent elsewhere than the
-# cleanup stand-in), so a typed command shows "Commands have no key" (#1086). Every start scripts the
-# two add_tasks calls of #1027.
+# tests; its `hidden`, no press, with Hyper hidden ("Show while idle" off, AC-10b). Spec 1037's
+# `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
+# command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
+# config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
+# the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
+# typed command shows "Commands have no key" (#1086). Every start scripts the two add_tasks calls of
+# #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
   if [ "$1" != main ]; then
@@ -123,6 +124,7 @@ scenario() {
   {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
+    if [ "$1" = hidden ]; then echo "hide_hyper = true"; fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
     echo "[speech]"
@@ -213,7 +215,8 @@ start_app() {
 # launch <scenario>: starts the app under it and opens the driver's session.
 launch() {
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
-  HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
+  HYPERME_NATIVE_PANEL=1 HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
@@ -221,6 +224,13 @@ launch() {
   baseline=$(windows)
   say "#   windows before Home: $baseline"
 }
+
+# Spec 1049 AC-10b: the window server's list of windows (whether Hyper's is on screen), as the
+# live job reads it.
+swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
+  || say "#   scripts/rig-windows.swift did not compile; Hyper's window is not looked for"
+# shellcheck disable=SC2329 # called by the lib's tests
+rw() { "$work/rig-windows" "$@"; }
 
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start

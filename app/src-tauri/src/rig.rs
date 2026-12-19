@@ -74,6 +74,9 @@ pub struct Scenario {
     /// or spoken command reaches its action through the app's own router and provider client.
     #[serde(default)]
     pub commands: Vec<ScriptedCall>,
+    /// Spec 1049 AC-10b: the first config has "Show while idle" off, so Hyper starts hidden.
+    #[serde(default)]
+    pub hide_hyper: bool,
     /// Spec 1037 AC-10: what the selection reader reports at key-down instead of asking
     /// Accessibility, whose answer depends on the runner's screen: these words selected, or
     /// nothing selected when empty. Unset, the app's own reader.
@@ -263,11 +266,15 @@ const PRESS_HOLD: Duration = Duration::from_millis(1600);
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
+/// - `POST /rig/shortcut`: the quick-panel shortcut (⌥Space), through its own handler
+///   (`runtime::rig_shortcut`), as the key listener reports a press (AC-10b). 202 once handed
+///   over; 503 until `setup` kept the app's handle.
 /// - `POST /rig/panel/<kind>` with the event's JSON as the body (none for an event without
 ///   fields): the bytes Swift's callback sends (section 7.2), decoded by `quick_panel::decode`.
-///   400 with the reason when they are not an event. A decoded event goes to the panel's handler;
-///   slice 1 has no panel, so the answer is 409, `{"event": …, "delivered": false, "why": "no
-///   panel"}`, with the event as Rust read it. Slice 2 hands it to the panel here.
+///   400 with the reason when they are not an event. A decoded event goes to the open native
+///   panel's handler (`quick_panel::mac::deliver`, slice 2): 202, `{"event": …, "delivered":
+///   true}`. With no native panel open the answer is 409, `{"event": …, "delivered": false,
+///   "why": "no panel"}`, with the event as Rust read it.
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
@@ -294,7 +301,14 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         hyperme_platform::keychain::fail_reads_of(account);
         return Some(("202 Accepted", json!({"failing": account}).to_string()));
     }
-    if line.starts_with("POST /rig/bubble-click ") {
+    let sent = if line.starts_with("POST /rig/bubble-click ") {
+        Some("click")
+    } else if line.starts_with("POST /rig/shortcut ") {
+        Some("shortcut")
+    } else {
+        None
+    };
+    if let Some(sent) = sent {
         let Some(app) = app else {
             return Some((
                 "503 Service Unavailable",
@@ -302,8 +316,14 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             ));
         };
         let app = app.clone();
-        tauri::async_runtime::spawn(async move { crate::native_bubble::mac::rig_click(&app) });
-        return Some(("202 Accepted", json!({"sent": "click"}).to_string()));
+        tauri::async_runtime::spawn(async move {
+            if sent == "click" {
+                crate::native_bubble::mac::rig_click(&app)
+            } else {
+                crate::runtime::rig_shortcut(&app)
+            }
+        });
+        return Some(("202 Accepted", json!({"sent": sent}).to_string()));
     }
     let kind = line
         .strip_prefix("POST /rig/panel/")?
@@ -321,10 +341,20 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
                 "400 Bad Request",
                 json!({"error": why.to_string()}).to_string(),
             ),
-            Ok(event) => (
-                "409 Conflict",
-                json!({"event": event, "delivered": false, "why": "no panel"}).to_string(),
-            ),
+            Ok(event) => match app.filter(|_| crate::quick_panel::mac::is_open()) {
+                Some(app) => {
+                    let answer = json!({"event": event, "delivered": true}).to_string();
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::quick_panel::mac::deliver(&app, event);
+                    });
+                    ("202 Accepted", answer)
+                }
+                None => (
+                    "409 Conflict",
+                    json!({"event": event, "delivered": false, "why": "no panel"}).to_string(),
+                ),
+            },
         },
     })
 }
@@ -513,11 +543,22 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
         if let Some(g) = &scenario.google {
             text = google::with_accounts(&text, g)?;
         }
+        text = hyper_hidden(&text, scenario.hide_hyper)?;
         std::fs::write(&config, text)
             .map_err(|e| format!("cannot write {}: {e}", config.display()))?;
     }
     stand_ins::start(speech, cleanup, others, scenario.clone());
     Ok(())
+}
+
+/// Spec 1049 AC-10b: the first config with "Show while idle" off when the scenario hides Hyper;
+/// otherwise as it is.
+fn hyper_hidden(text: &str, hide: bool) -> Result<String, String> {
+    if !hide {
+        return Ok(text.to_owned());
+    }
+    hyperme_core::config::set_value(text, "dictation", "show_while_idle", "false")
+        .map_err(|e| e.to_string())
 }
 
 /// The loopback ports a config's rig providers (named `rig-…`, as a test names the ones it adds)
@@ -1220,6 +1261,7 @@ mod tests {
             }],
             google: None,
             commands: vec![],
+            hide_hyper: false,
             selection: None,
         }
     }
@@ -2053,6 +2095,26 @@ reasoning = ["off"]
         );
     }
 
+    /// Spec 1049 AC-10b: a scenario that hides Hyper starts with "Show while idle" off; any
+    /// other keeps the default, on.
+    #[test]
+    fn a_scenario_may_start_with_hyper_hidden() {
+        let text = config_text(1, 2).unwrap();
+        let read = |t: &str| {
+            hyperme_core::config::Config::parse(t, Path::new("config.toml"))
+                .unwrap()
+                .dictation
+                .show_while_idle
+        };
+        assert!(read(&hyper_hidden(&text, false).unwrap()));
+        assert!(!read(&hyper_hidden(&text, true).unwrap()));
+        let scenario: Scenario = toml::from_str(
+            "data_dir = \"/a\"\nlogs_dir = \"/b\"\nhide_hyper = true\n[speech]\ntranscript = \"x\"\n[cleanup]\ntext = \"y\"\n",
+        )
+        .unwrap();
+        assert!(scenario.hide_hyper);
+    }
+
     /// #1086: `POST /rig/keychain-fault/<account>` makes that account's key unreadable from the
     /// in-memory keychain, and the others still read; a request naming no account is not the
     /// fault's.
@@ -2104,6 +2166,9 @@ reasoning = ["off"]
             assert!(answer.contains("error"), "{answer}");
         }
         let (status, _) = panel_request(&post("/rig/bubble-click", ""), None).unwrap();
+        assert_eq!(status, "503 Service Unavailable");
+        // Spec 1049 AC-10b: the shortcut's press, too, waits for the app's handle.
+        let (status, _) = panel_request(&post("/rig/shortcut", ""), None).unwrap();
         assert_eq!(status, "503 Service Unavailable");
         assert_eq!(panel_request("GET /rig/marks HTTP/1.1\r\n\r\n", None), None);
         assert_eq!(

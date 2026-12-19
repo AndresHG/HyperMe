@@ -2,7 +2,8 @@
 # The decision of the `CI gate` job in .github/workflows/ci.yml: is this run good to merge on?
 # Reads the job's `needs` context as JSON from $NEEDS and exits 0 only when
 #
-#   - the plan, the Mac runner picker (issue 1058) and the workflow lint passed,
+#   - the plan, the Mac runner picker (issue 1058), the workflow lint and the Swift tokens check
+#     (spec 1049, AC-4) passed,
 #   - the plan answered `code`, `mac`, `swift`, `app` and `rust_mac` with true or false,
 #   - the script, page and Linux Rust jobs passed (code) or were skipped (documentation only),
 #   - the Mac Rust job passed (code, the Mac, and not already passed on this content by the
@@ -37,6 +38,7 @@ fail() {
 [ "$(result plan)" = success ] || fail "the plan did not pass."
 [ "$(result mac-runner)" = success ] || fail "the Mac runner picker did not pass."
 [ "$(result lint-workflows)" = success ] || fail "the workflow lint did not pass."
+[ "$(result swift-tokens)" = success ] || fail "the Swift tokens check did not pass (Tokens.swift is not current)."
 
 code=$(echo "$NEEDS" | jq -r '.plan.outputs.code // ""')
 mac=$(echo "$NEEDS" | jq -r '.plan.outputs.mac // ""')
