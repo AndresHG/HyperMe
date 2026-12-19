@@ -352,12 +352,14 @@ asked to measure three splits before choosing:
   fallback host. Neither host gets a joined request. The answer is read by `ReadBy::Fallback`
   and its step reads "Read by the fallback model". (R-5, R-25)
   [check:
-  stages::a_limited_commands_model_falls_back_for_the_joined_call]
+  stages::a_limited_commands_model_falls_back_for_the_joined_call,
+  voice_commands::a_rescued_command_names_who_read_it]
 - AC-6a. With a scored Commands model chosen by Automatic, the Commands host answering 500, and
   no fallback set, a stage 1 miss is answered with today's split on the cleanup host: a
   classifier request, then a stage 3 request. Its step reads "Read by the cleanup model".
   (R-5, R-12) [check:
-  stages::a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup]
+  stages::a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup,
+  voice_commands::a_rescued_command_names_who_read_it]
 - AC-6b. A configured, scored Commands model whose provider has no key is replaced by the cleanup
   fallback (issue 868). A stage 1 miss then runs today's split, and no joined request is sent to
   the fallback. (R-1, R-5) [check:
@@ -388,7 +390,8 @@ asked to measure three splits before choosing:
 - AC-8. A ticket word on a stage 1 miss starts the early search before the joined call returns.
   A stage 1 miss with no ticket word and a tracker ready starts no search. (R-7) [check:
   voice_commands::the_joined_call_still_warms_the_ticket_search,
-  voice_commands::a_miss_without_a_ticket_word_warms_nothing]
+  voice_commands::a_miss_without_a_ticket_word_warms_nothing,
+  stages::the_joined_call_notes_what_was_offered_and_said]
 - AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
   On an R-5 path it records the joined `fields` span, a `classifier` span and a second `fields`
   span. (R-8, R-29) [check: commands_trace::the_stages_are_spans_in_the_trace, one test for
