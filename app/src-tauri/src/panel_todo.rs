@@ -7,6 +7,10 @@
 //! offer's arm and held key at `:75`, `:78`, `:177` and `:247`, the undo stack at `:56` and
 //! `:194`.
 
+// Pure, and tested on every platform (R-16); outside macOS nothing but the tests calls it, since
+// its callers are the `mac` glue.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use std::collections::HashSet;
 
 use crate::quick_panel::{Offer as OfferView, Row};

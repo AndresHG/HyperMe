@@ -12,7 +12,12 @@
 //! Swift through [`Renderer`] so it is tested with a fake. [`mac`] is the glue to the running app
 //! and the `hm_panel_*` functions, used only with `HYPERME_NATIVE_PANEL=1` (R-17a).
 
+// Pure, and tested on every platform (R-16); outside macOS nothing but the tests calls it, since
+// its callers are the `mac` glue.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use hyperme_core::geometry::{self, Follow, PanelSide, Place, Rect, Size};
+#[cfg(target_os = "macos")]
 use hyperme_platform::card_keys::CardKey;
 use serde::{Deserialize, Serialize};
 
@@ -918,7 +923,9 @@ pub enum PanelKey {
 }
 
 /// What a key the sheet's holder took is on the native panel; `None` for Esc (Rust closes the
-/// panel itself) and for ⌘4, which does nothing until a fourth tab exists (5.7).
+/// panel itself) and for ⌘4, which does nothing until a fourth tab exists (5.7). macOS only: the
+/// holder and its keys are `hyperme-platform`'s, which the app links on the Mac alone.
+#[cfg(target_os = "macos")]
 pub fn panel_key(key: CardKey) -> Option<PanelKey> {
     use panel_todo::Key;
     Some(match key {
@@ -2590,6 +2597,7 @@ mod tests {
     /// Spec 1049 5.4, 5.7: the keys the sheet's holder takes are the native panel's: ↑ ↓ ↵ ⌘↵ ⇧↵
     /// and ⌘Z for To do's rows, ⌘1 to ⌘3 for the tabs, ⌘↑ for Home; Esc is the runtime's own and
     /// ⌘4 does nothing.
+    #[cfg(target_os = "macos")]
     #[test]
     fn panel_keys_map_to_the_panel() {
         use panel_todo::Key;
