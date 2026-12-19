@@ -135,6 +135,18 @@ pub(crate) fn needs_ok_now(app: &tauri::AppHandle) -> Vec<ConnectorWait> {
     })
 }
 
+/// When today ends as [`today_now`] counts it: the next day's start (local midnight with the
+/// default day start), as Unix milliseconds. The quick panel's header reads again then.
+pub(crate) fn next_day_starts_ms(app: &tauri::AppHandle) -> Result<i64, String> {
+    use hyperme_platform::presence::MacClock;
+    let (_, rules) = state(app)?;
+    let now = UtcDateTime::now();
+    let (today, _) = today_of(&MacClock, &rules, now);
+    let next = today.next_day().ok_or("today is the last day")?;
+    let offset = MacClock.offset_at(now + time::Duration::DAY);
+    Ok(ms(rules.starts_at(next).assume_offset(offset).to_utc()))
+}
+
 /// Today's local day, with the day start of the task rules (`01:00` is still yesterday).
 pub(crate) fn today_now(app: &tauri::AppHandle) -> Result<Date, String> {
     use hyperme_platform::presence::MacClock;

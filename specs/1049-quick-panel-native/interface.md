@@ -150,7 +150,9 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   `due 16:00`), false on every other row. Swift draws the note in the warning orange when it is
   true and grey otherwise; it never reads the note's words to decide.
 - `soon`: the event card's line under its title, as Home's Schedule says it: `in 1 h 30 min`, or
-  `now · until 10:00`; `null` on every other row. It is as of the last read.
+  `now · until 10:00`; `null` on every other row. It is as of the last read; while the panel shows, Rust reads To do
+  again at the next minute when a row has `soon`, and at the day's end (local midnight with the
+  default day start) for `date`.
 - `actions`: the row's buttons in order. Event: `join` (only with a meeting address). Waiting:
   `review`. Task: `done`. Mail: `reply`, `draft`, `more` (5.6's order; ↵ is Draft).
 - `done`: the circle drawn filled; a ticked row stays 600 ms at its place (longer while its offer

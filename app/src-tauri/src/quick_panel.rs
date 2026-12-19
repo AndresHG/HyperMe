@@ -1227,9 +1227,10 @@ pub mod mac {
             }
             p.tab = tab;
             let mut t = todo();
-            let list = read
-                .filter(|_| t.todo.newer_read(n))
-                .map(|r| r.keep(&mut t));
+            let list = read.filter(|_| t.todo.newer_read(n)).map(|r| {
+                read_again(app, opening, r.again);
+                r.keep(&mut t)
+            });
             MENU_LET_GO.store(false, Ordering::SeqCst);
             let now = now_ms();
             let model = p.opening_model(&mut t.todo, list, now);
@@ -1585,6 +1586,8 @@ pub mod mac {
     /// and each Reply task's thread.
     struct Read {
         list: panel_todo::List,
+        /// When to read again by itself ([`panel_todo::read_again_at`]).
+        again: Option<u64>,
         places: HashMap<String, PlaceView>,
         threads: HashMap<TaskId, (String, String)>,
     }
@@ -1625,6 +1628,7 @@ pub mod mac {
             if !t.todo.newer_read(n) {
                 return;
             }
+            read_again(app, opening, read.again);
             let list = read.keep(&mut t);
             t.todo.read(list, now_ms());
         }
@@ -1671,7 +1675,12 @@ pub mod mac {
             .and_then(|t| panel_todo::long_day(&t.today.page.today))
             .unwrap_or_default();
         list.unread = tasks.is_none();
+        let next_day = crate::tasks::next_day_starts_ms(app)
+            .inspect_err(|e| tracing::warn!("quick panel: the day's end: {e}"))
+            .ok()
+            .and_then(|at| u64::try_from(at).ok());
         Read {
+            again: panel_todo::read_again_at(&list, now_ms(), next_day),
             list,
             places,
             threads: threads
@@ -1692,6 +1701,30 @@ pub mod mac {
                 return;
             };
             read_todo(&app, opening).await;
+        });
+    }
+
+    /// Reads To do again at `at` if the panel still shows at `opening` then (frames A and C: the
+    /// event's "in 45 min" and the header's date). One timer for each opening and time: a later
+    /// read that asks for the same time adds none, and one that asks for another replaces it.
+    fn read_again(app: &AppHandle, opening: u64, at: Option<u64>) {
+        static NEXT: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+        let Some(at) = at else {
+            return;
+        };
+        let next = Some((opening, at));
+        if std::mem::replace(&mut *NEXT.lock().unwrap_or_else(|p| p.into_inner()), next) == next {
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                at.saturating_sub(now_ms()) + 5,
+            ))
+            .await;
+            if *NEXT.lock().unwrap_or_else(|p| p.into_inner()) == next {
+                read_todo(&app, opening).await;
+            }
         });
     }
 

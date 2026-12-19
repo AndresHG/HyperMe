@@ -146,6 +146,22 @@ pub fn short_question(question: &str) -> String {
     }
 }
 
+/// When To do should be read again by itself while the panel shows, after a read at `now_ms`
+/// (frames A and C): at the next minute when a row has a `soon` line ("in 45 min" is "in 44 min"
+/// a minute on), and when the day ends (`next_day_ms`), so the header's date is today's. `None`
+/// when neither applies.
+pub fn read_again_at(list: &List, now_ms: u64, next_day_ms: Option<u64>) -> Option<u64> {
+    let minute = list
+        .rows
+        .iter()
+        .any(|(r, _)| r.soon.is_some())
+        .then(|| (now_ms / 60_000 + 1) * 60_000);
+    [minute, next_day_ms.filter(|&at| at > now_ms)]
+        .into_iter()
+        .flatten()
+        .min()
+}
+
 /// Minutes until an event as Home's Schedule says them (`format.ts`, `duration`): `45 min`,
 /// `1 h 30 min`.
 pub fn in_minutes(minutes: i64) -> String {
@@ -1622,6 +1638,46 @@ mod tests {
             &HashSet::new(),
         );
         assert_eq!(list.rows[0].0.soon.as_deref(), Some("in 1 h 30 min"));
+    }
+
+    /// Spec 1049 frames A and C, AC-7: an event's "in 45 min" and the header's date never go
+    /// stale: with an event To do reads again at the next minute, and at the day's end either
+    /// way, whichever comes first; with neither, never by itself.
+    #[test]
+    fn to_do_reads_again_at_the_next_minute_and_at_the_day_s_end() {
+        let at = 1_766_000_000_000; // 13:33:20 UTC; the next minute starts 40 s on.
+        let next_minute = 1_766_000_040_000;
+        let with_event = build(
+            &Source {
+                event: Some(event(None)),
+                ..lines(vec![])
+            },
+            &HashSet::new(),
+        );
+        assert!(with_event.rows[0].0.soon.is_some());
+        let tasks_only = build(&lines(vec![line(1, &[])]), &HashSet::new());
+        let midnight = at + 10 * 3_600_000;
+        assert_eq!(
+            read_again_at(&with_event, at, Some(midnight)),
+            Some(next_minute)
+        );
+        assert_eq!(read_again_at(&with_event, at, None), Some(next_minute));
+        assert_eq!(
+            read_again_at(&tasks_only, at, Some(midnight)),
+            Some(midnight)
+        );
+        // A day ending sooner than the minute wins; one already past is not a time to read.
+        assert_eq!(
+            read_again_at(&with_event, at, Some(at + 5_000)),
+            Some(at + 5_000)
+        );
+        assert_eq!(read_again_at(&tasks_only, at, Some(at)), None);
+        assert_eq!(read_again_at(&tasks_only, at, None), None);
+        // Read on a minute's first millisecond: the next one, never now.
+        assert_eq!(
+            read_again_at(&with_event, next_minute, None),
+            Some(next_minute + 60_000)
+        );
     }
 
     /// Spec 1049 5.6 (design gate, review), AC-7: the offer's question fits at 360 pt and still
