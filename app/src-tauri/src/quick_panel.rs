@@ -1392,7 +1392,11 @@ pub mod mac {
     // ---- Slice 3: To do (spec 1049, 5.6, 5.7, R-9 to R-13) ----
 
     /// To do's state while the panel shows, with what its rows act on that stays here: each
-    /// waiting row's place, and each mail row's thread. Lock order: PANEL, then TODO.
+    /// waiting row's place, and each mail row's thread. Lock order: PANEL, then TODO, then the
+    /// runtime's lock (`deliver` asks `claim_ask_cursor` holding both). The main thread takes
+    /// PANEL (`Renderer::open`'s `is_open`, `native_bubble`'s `side`), so neither PANEL nor TODO
+    /// is ever held across a wait on the main thread (`sheet_review`, Home or Settings opening:
+    /// bind what is needed, let the guard go, then call; review of slice 3).
     #[derive(Default)]
     struct ToDo {
         todo: Todo,
@@ -1632,12 +1636,16 @@ pub mod mac {
 
     /// Reads To do again and draws it, while the panel shows (R-9; a task added elsewhere, a
     /// tick, a reply arriving: #1107).
+    /// PANEL is taken on the async runtime, not the caller's thread, so a caller holding another
+    /// lock (the runtime's, say) never takes PANEL after it.
     pub fn refresh(app: &AppHandle) {
-        let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
-            return;
-        };
         let app = app.clone();
-        tauri::async_runtime::spawn(async move { read_todo(&app, opening).await });
+        tauri::async_runtime::spawn(async move {
+            let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
+                return;
+            };
+            read_todo(&app, opening).await;
+        });
     }
 
     /// Today's tasks changed outside the panel (`tasks::today_changed`): To do follows.
