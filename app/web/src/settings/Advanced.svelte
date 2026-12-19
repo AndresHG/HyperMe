@@ -65,7 +65,7 @@
       <div class="controls">
         <select aria-label="Voice commands model" value={picked} onchange={(e) => pick(e.currentTarget.value)}>
           <option value="">Automatic</option>
-          {#if c && unlisted}<option value={picked}>{c.provider_name} {c.model} (no key)</option>{/if}
+          {#if c && unlisted}<option value={picked}>{c.provider_name} {c.model} (not in the list)</option>{/if}
           {#each groups as g (g.id)}
             <optgroup label={g.name}>
               {#each g.options as o (o.model)}

@@ -380,7 +380,7 @@ test('settings-advanced-commands-unlisted', async ({ page }) => {
   await page.evaluate(() => window.openSettings('advanced'));
   const menu = page.getByRole('combobox', { name: 'Voice commands model' });
   await expect(menu).toHaveValue('openai\tgpt-5-mini');
-  await expect(menu.locator('option:checked')).toHaveText('OpenAI gpt-5-mini (no key)');
+  await expect(menu.locator('option:checked')).toHaveText('OpenAI gpt-5-mini (not in the list)');
 });
 
 // Spec 1037 R-10 (#1086's default): the Voice commands page keeps the key and the tools; its model
