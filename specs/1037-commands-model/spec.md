@@ -223,8 +223,9 @@ asked to measure three splits before choosing:
   - `has_key` means `any::key_ready`: a key, or a provider that needs none.
   - The app computes it once, where it builds the command models: at start-up and in
     `reload_providers` (`runtime.rs`). It holds the result in the runtime state beside
-    `command_models`, even when those fail to build. Adding or removing a key, a new provider
-    file and an edit of `config.toml` all reach `reload_providers`.
+    `command_models`, even when those fail to build. Adding a key and taking a new provider
+    file from Settings reach `reload_providers`. A hand edit of `config.toml` is read at the
+    next provider change or restart, as the command models are today.
   - Every reader of which model runs commands uses the held choice, never
     `config.task(Task::Commands)`:
     - `any::command_models(config, choice, keys, cleanup)`, which keeps `score` and the R-5
