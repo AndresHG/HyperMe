@@ -346,10 +346,17 @@ final class QuickPanelView: NSView {
             button.setAccessibilityIdentifier(tab.id)
             button.setAccessibilityTitle(tab.title)
             tabButtons.append(button)
-            // The segment: the name and, when the tab has one, its count inside it.
-            let segment = NSStackView(views: [button])
+            // The segment: the name and, when the tab has one, its count inside it, centred. Every
+            // segment is wide enough for its name and a two-digit count, so no tab moves when a
+            // count comes or goes (5.8; design pass, round 2).
+            let segment = NSStackView()
             segment.orientation = .horizontal
             segment.alignment = .centerY
+            segment.distribution = .gravityAreas
+            segment.addView(button, in: .center)
+            segment.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: Self.segmentWidth(tab.title, font: button.font)
+            ).isActive = true
             segment.spacing = Tokens.Space.n1
             segment.edgeInsets = NSEdgeInsets(top: 0, left: Tokens.Space.n3, bottom: 0, right: Tokens.Space.n3)
             segment.wantsLayer = true
@@ -362,11 +369,22 @@ final class QuickPanelView: NSView {
                 label.setAccessibilityIdentifier(
                     "count:" + (tab.id.hasPrefix("tab:") ? String(tab.id.dropFirst(4)) : tab.id))
                 countLabels.append(label)
-                segment.addArrangedSubview(label)
+                segment.addView(label, in: .center)
             }
             segments.append(segment)
             tabBar.addArrangedSubview(segment)
         }
+    }
+
+    /// A segment's width: its name, a gap and two digits of count, inside its insets.
+    static func segmentWidth(_ title: String, font: NSFont?) -> CGFloat {
+        func width(_ text: String, _ font: NSFont) -> CGFloat {
+            ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width)
+        }
+        let name = width(title, font ?? .systemFont(ofSize: Tokens.Text.body, weight: .medium))
+        let count = width("88", .systemFont(ofSize: Tokens.Text.subheadline))
+        // The button and the label each draw a little wider than their text.
+        return name + 4 + Tokens.Space.n1 + count + 4 + 2 * Tokens.Space.n3
     }
 
     @objc private func tabPressed(_ sender: QuickPanelTab) {

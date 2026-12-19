@@ -269,6 +269,34 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// 5.8 (design pass, round 2): a segment keeps its width when a count comes or goes, so the
+    /// tabs after it never move: "Chat" is where it was with To do's count null and with 4, and
+    /// with two digits.
+    func testTheTabsStayPutWhenACountComesAndGoes() throws {
+        let c = makeController()
+        open(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        func chatX() -> CGFloat {
+            c.panel?.contentView?.layoutSubtreeIfNeeded()
+            let chat = view.tabButtons[1]
+            return chat.convert(chat.bounds, to: view).minX
+        }
+        let none = chatX()
+        for n in [4, 12] {
+            let text = String(decoding: emptyModel, as: UTF8.self)
+                .replacingOccurrences(of: "\"title\": \"To do\", \"count\": null",
+                                      with: "\"title\": \"To do\", \"count\": \(n)")
+            c.apply(.update(Array(text.utf8)))
+            XCTAssertEqual(view.countLabels.first?.stringValue, String(n))
+            XCTAssertEqual(chatX(), none, "with a count of \(n)")
+            let count = try XCTUnwrap(view.countLabels.first)
+            XCTAssertGreaterThanOrEqual(count.frame.width, count.intrinsicContentSize.width - 0.5, "whole")
+        }
+        c.apply(.update(emptyModel))
+        XCTAssertEqual(chatX(), none, "the count gone")
+        c.apply(.close(cause: 0))
+    }
+
     // MARK: AC-6a
 
     /// AC-6a (5.2): while Hyper is dragged every command but a place waits and runs, in order,
