@@ -70,6 +70,8 @@ If a thread is not sure which class a question is, it is blocking.
 
 - Default and veto: [#1118](https://github.com/AndresHG/hyperme/issues/1118), the quick panel's list jumps, not glides, to keep
   a grown mail row in view (spec 1049, sections 5.6 and 5.8).
+- Default and veto: [#1119](https://github.com/AndresHG/hyperme/issues/1119), Shift-Return reaches the app in front unless a
+  mail row in the quick panel is selected (spec 1049, section 5.6).
 
 ## What is not a card
 
