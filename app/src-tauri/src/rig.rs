@@ -2053,6 +2053,25 @@ reasoning = ["off"]
         );
     }
 
+    /// #1086: `POST /rig/keychain-fault/<account>` makes that account's key unreadable from the
+    /// in-memory keychain, and the others still read; a request naming no account is not the
+    /// fault's.
+    #[test]
+    fn the_rig_fails_reads_of_the_account_it_is_given() {
+        use hyperme_core::secrets::SecretStore;
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+        keys.set("rig-unit-faulted", "a-key").unwrap();
+        keys.set("rig-unit-kept", "b-key").unwrap();
+        let (status, body) =
+            panel_request(&post("/rig/keychain-fault/rig-unit-faulted"), None).unwrap();
+        assert_eq!(status, "202 Accepted");
+        assert_eq!(body, r#"{"failing":"rig-unit-faulted"}"#);
+        assert!(keys.get("rig-unit-faulted").is_err());
+        assert_eq!(keys.get("rig-unit-kept").unwrap().as_deref(), Some("b-key"));
+        assert!(panel_request(&post("/rig/keychain-fault/"), None).is_none());
+    }
+
     /// Spec 1049 AC-2 (slice 1's part, section 9 "Driving the panel"): an end to end test's event
     /// reaches Rust as Swift's would, through `quick_panel::decode`; what is not an event is
     /// refused with the reason; with no panel yet the answer says so and echoes what Rust read;
