@@ -12,6 +12,7 @@
   "selected": null,
   "offer": null,
   "menu": null,
+  "held": true,
   "empty": "Nothing to do right now",
   "note": null,
   "ask": {"placeholder": "Ask Hyper", "text": ""}

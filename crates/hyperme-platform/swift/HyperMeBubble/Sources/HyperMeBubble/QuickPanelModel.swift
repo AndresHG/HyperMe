@@ -43,13 +43,16 @@ struct PanelModel: Decodable, Equatable {
     var offer: PanelOffer?
     /// A row whose ⋯ menu shows now (⇧↵ on a selected mail row), or null.
     var menu: String?
+    /// True while the panel keys are held (5.4); false once a key typed elsewhere released them.
+    var held: Bool
     /// The line shown when the tab has no rows.
     var empty: String
+    /// The red error line under the rows (up to two lines), or null.
     var note: String?
     var ask: PanelAsk
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case v, tab, tabs, rows, more, doneLine = "done_line", selected, offer, menu, empty, note, ask
+        case v, tab, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, ask
     }
 
     init(from decoder: Decoder) throws {
@@ -66,6 +69,7 @@ struct PanelModel: Decodable, Equatable {
         selected = try c.decode(String?.self, forKey: .selected)
         offer = try c.decode(PanelOffer?.self, forKey: .offer)
         menu = try c.decode(String?.self, forKey: .menu)
+        held = try c.decode(Bool.self, forKey: .held)
         empty = try c.decode(String.self, forKey: .empty)
         note = try c.decode(String?.self, forKey: .note)
         ask = try c.decode(PanelAsk.self, forKey: .ask)
