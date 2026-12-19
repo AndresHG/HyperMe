@@ -517,6 +517,31 @@ target/release/flowbench --runs 3 --in-mail --joined-context --commands-file thr
   --split sep:same+anthropic-messages:claude-haiku-5-5:low
 ```
 
+### OpenRouter, one host per model (issue #1074)
+
+- **Why a relay.** The app's chat client cannot send OpenRouter's routing fields. With
+  `--openrouter-route MODEL=HOST` (repeatable), the bench starts a loopback relay
+  (`src/orproxy.rs`) that adds `provider: {order: [HOST], allow_fallbacks: false,
+  data_collection: "deny"}` to each request and refuses any model it has no route for.
+- **The `openrouter` preset.** `--split joined:openrouter:MODEL:EFFORT` goes through the relay.
+  The key is `OPENROUTER_API_KEY`.
+- **The log.** The relay appends one line per call to `--openrouter-log`: host, status, its own
+  round trip, the charged `usage.cost`, token counts and a wall-clock stamp. It never logs the
+  key or the text.
+- **The cap.** It answers 402 once the charged costs reach `--openrouter-cap-usd`.
+- **Relay-only.** `--relay-only` starts only the relay and prints its URL, for
+  `hyperme-quality run` with `endpoint` set to that URL. The research note
+  `docs/research/2026-12-19-openrouter-models.md` used it this way.
+- **Hosts and efforts.** Take exact host tags from
+  `openrouter.ai/api/v1/models/<id>/endpoints`. A model with mandatory reasoning rejects effort
+  `none`.
+
+```sh
+target/release/flowbench --runs 3 --commands-file commands.json --commands-file routing.json \
+  --commands-file wide.json --openrouter-route z-ai/glm-5.3-flash=fireworks \
+  --openrouter-cap-usd 2 --split joined:openrouter:z-ai/glm-5.3-flash:low
+```
+
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
 `--mail` sends each invented thread in `crates/hyperme-quality/sets/mail/threads.json` (32
@@ -594,6 +619,10 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--groq-gap-ms N` | `20000` | `--mail`: least time between two Groq requests, so the app's own cleanup keeps its quota |
 | `--groq-token-cap N` | `60000` | `--mail`: tokens a Groq model may spend before the run drops it (Groq sends no daily-token header) |
 | `--groq-min-requests-left N` | `300` | `--mail`: drop a Groq model when `x-ratelimit-remaining-requests` (per day) falls below this |
+| `--openrouter-route MODEL=HOST` | none | Start the OpenRouter relay and pin MODEL to HOST; repeatable (section 9c) |
+| `--openrouter-cap-usd N` | `7.5` | The relay answers 402 once charged costs reach this |
+| `--openrouter-log PATH` | `target/openrouter-calls.jsonl` | One line per relayed call: host, status, time, cost, tokens |
+| `--relay-only` | | Start only the relay, print its URL and wait (for `hyperme-quality`) |
 
 To try the cleanup on another host, change `--llm-base-url`, `--llm-key-env` and
 `--llm-model`. Check that host's current documentation first, and use `--reasoning-effort off`
@@ -641,6 +670,7 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/commands.rs` | `--commands`: the cases through the app's stages, their scores and times |
 | `src/stage2.rs` | `--stage2`: stage 2 alone, today's classifier against Decisions and structured output |
 | `src/split.rs` | `--split`: ways to split command stages 2 and 3, each through the app's `Stages` (issue #1037) |
+| `src/orproxy.rs` | The loopback relay that pins each OpenRouter model to one host and logs its cost (issue #1074) |
 | `judge/fields_judge.py` | Blind judge of the fields a command filled, on `--split`'s calls |
 | `routing.json` | `--stage2`'s extra cases, all of which stage 1 leaves to stage 2 |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
