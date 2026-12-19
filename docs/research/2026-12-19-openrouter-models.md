@@ -216,11 +216,13 @@ charged cost is the sum of `usage.cost` on the general set.
   accepted fields.
 - **Which setups.** To stay under the USD 5 of Ultra credits, only the six setups with 80 % or
   more right on the bench's checks were judged (coordinator, 19 December 2026).
-  - The other four wait for the owner's answer: Gemma, Gemini Flash-Lite, gpt-oss-120b and
-    gpt-oss-20b, about USD 1.6 more.
+  - The owner then allowed up to USD 6 of Ultra in all. Gemma and Gemini Flash-Lite were judged
+    in a second pass, which cost USD 2.19, more than the estimate: with two setups per case, each
+    prompt's fixed part is shared by fewer answers. That passed the USD 6, so gpt-oss-120b and
+    gpt-oss-20b were not judged. Their bench scores (61 to 70 % right) already put them lowest.
   - Their rows can be added by judging their calls alone with the same command (`--calls` on
     their lines of `split-3.jsonl`). Judging them alone keeps the six rows below as they are, but
-    those four rows come from a separate pass, so compare them as such.
+    the rows marked "second pass" come from a separate pass, so compare them as such.
 
 | Setup | Judged (right route) | Fields, mean of 1 to 5 | Accepted / judged | Accepted of 480 | Accepted, English / Spanish (of 241 / 239) | vs Haiku: only setup / only Haiku accepted, p |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -230,10 +232,10 @@ charged cost is the sum of `usage.cost` on the general set.
 | GLM 5.3 Flash | 442 | 4.33 | 363 / 442 | 363 (75.6 %) | 188 / 175 | 26 / 80, 1e-7 |
 | DeepSeek v4.1 Flash | 426 | 4.39 | 352 / 426 | 352 (73.3 %) | 177 / 175 | 18 / 83, 4e-11 |
 | Qwen4 35b | 408 | 4.22 | 317 / 408 | 317 (66.0 %) | 160 / 157 | 32 / 132, 1e-15 |
-| Gemma 4 26b | not judged yet | | | | | |
-| Gemini 3.5 Flash-Lite | not judged yet | | | | | |
-| gpt-oss-120b | not judged yet | | | | | |
-| gpt-oss-20b | not judged yet | | | | | |
+| Gemma 4 26b (second pass) | 387 | 4.45 | 326 / 387 | 326 (67.9 %) | 164 / 162 | 23 / 114, 1e-15 |
+| Gemini 3.5 Flash-Lite (second pass) | 376 | 4.54 | 325 / 376 | 325 (67.7 %) | 160 / 165 | 25 / 117, 2e-15 |
+| gpt-oss-120b | not judged | | | | | |
+| gpt-oss-20b | not judged | | | | | |
 
 ### Second judge: GPT-6.2 Sol on a sample
 
@@ -333,8 +335,8 @@ What the numbers say, for the owner to weigh. No default changes here.
     the mail thread it gets 174 right against Haiku's 179, with 7 past the deadline.
 - **Every other model is below Haiku direct** on the bench's check, with the day counted or not.
   - All are at p < 0.001 except GLM, whose p is 0.014 with the day not counted.
-  - Of these, the fields judge has only GLM, DeepSeek, Qwen4 and Haiku via OpenRouter so far.
-    All four are below Haiku there too, at p < 0.001.
+  - The fields judge has every one of these but gpt-oss-120b and 20b. All are below Haiku there
+    too, at p < 0.001.
   - GLM 5.3 Flash and DeepSeek v4.1 Flash come closest: 73 to 76 % accepted against 87 %, at
     p50 0.7 to 0.85 s.
   - The open gpt-oss models are the fastest (p50 0.28 to 0.39 s) and the least right: 61 % and
@@ -410,7 +412,16 @@ about 120) against the 933 answers after 02:09 (load about 5).
 ## Spend
 
 The owner's cap for paid calls in this study is USD 10, with a stop at 8 (18 December 2026). The
-Ultra credits for the judge were kept under USD 5 (coordinator, 19 December 2026).
+The owner allowed up to USD 6 of Ultra credits for the judges (19 December 2026). The second
+fields pass took the total past it, to USD 6.49, and judging stopped there.
+
+**Lesson: the overspend.** The second pass was estimated at about USD 0.8 and cost USD 2.19.
+- The estimate scaled the six-setup pass by the number of answers.
+- The judge's prompt carries a fixed part for each case (the rules, the case, the expected
+  fields) whatever the number of setups. Six setups shared it; two setups paid almost the same
+  fixed part for a third of the answers.
+- Before a judge pass, estimate from a `--limit 20` run of that same set of setups, not from
+  another pass. Run passes in pieces small enough that the last piece cannot cross the limit.
 
 | Item | Paid by | USD |
 | --- | --- | --- |
@@ -420,7 +431,8 @@ Ultra credits for the judge were kept under USD 5 (coordinator, 19 December 2026
 | **Total on API keys** (cap USD 10) | | **about 5.2** |
 | Fields judge: 20-case cost check and the 6 setups (Opus 5.5) | Ultra credits | 0.17 + 3.13 |
 | Cleanup judge, 11 runs (Opus 5.5) | Ultra credits | 1.00 |
-| **Total on Ultra credits** | | **4.30** |
+| Fields judge, second pass: Gemma and Gemini Flash-Lite (Opus 5.5) | Ultra credits | 2.19 |
+| **Total on Ultra credits** (owner's limit USD 6) | | **6.49** |
 
 - The stalled first run cost about USD 0.17 on OpenRouter, and none of its answers are used. It
   stopped when the Mac went to sleep on battery; the rerun kept the Mac awake.
