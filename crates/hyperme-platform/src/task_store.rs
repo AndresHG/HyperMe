@@ -206,12 +206,14 @@ const MIGRATIONS: &[&str] = &[
     // as 0: never reopened.
     "ALTER TABLE task ADD COLUMN closed_by_source INTEGER NOT NULL DEFAULT 0;",
     // 15: mail threads the quick panel's Not now hid (spec 1049, 5.6): each with the time of its
-    // last message then (Unix seconds, UTC), so a newer message shows it again. `IF NOT EXISTS`:
-    // the tests that rebuild an older schema leave this table in place.
+    // last message then (Unix seconds, UTC) and its mark (its last sender and text), so a newer
+    // message shows it again. `IF NOT EXISTS`: the tests that rebuild an older schema leave this
+    // table in place.
     "CREATE TABLE IF NOT EXISTS mail_not_now (
         account     TEXT    NOT NULL,
         thread      TEXT    NOT NULL,
         received_at INTEGER NOT NULL,
+        mark        TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account, thread)
     ) WITHOUT ROWID;",
 ];
@@ -1741,13 +1743,20 @@ impl MailStore for SqliteTaskStore {
 /// Mail threads hidden by the quick panel's Not now (spec 1049, 5.6): kept on disk, so a hidden
 /// thread stays hidden across a restart until a newer message arrives.
 impl SqliteTaskStore {
-    /// Hides `thread` of `account`, whose last message is at `received_at` (Unix seconds).
-    pub fn hide_mail(&self, account: &str, thread: &str, received_at: i64) -> Result<(), String> {
+    /// Hides `thread` of `account`, whose last message is at `received_at` (Unix seconds) with
+    /// `mark` (its sender and text, `panel_todo::mark`).
+    pub fn hide_mail(
+        &self,
+        account: &str,
+        thread: &str,
+        received_at: i64,
+        mark: &str,
+    ) -> Result<(), String> {
         self.db()
             .execute(
-                "INSERT OR REPLACE INTO mail_not_now (account, thread, received_at)
-                 VALUES (?1, ?2, ?3)",
-                params![account, thread, received_at],
+                "INSERT OR REPLACE INTO mail_not_now (account, thread, received_at, mark)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![account, thread, received_at, mark],
             )
             .map(drop)
             .map_err(mail_error)
@@ -1764,14 +1773,15 @@ impl SqliteTaskStore {
             .map_err(mail_error)
     }
 
-    /// Every hidden thread: account, thread and the time of its last message when hidden.
-    pub fn hidden_mail(&self) -> Result<Vec<(String, String, i64)>, String> {
+    /// Every hidden thread: account, thread, and the time and mark of its last message when
+    /// hidden.
+    pub fn hidden_mail(&self) -> Result<Vec<(String, String, i64, String)>, String> {
         let db = self.db();
         let mut statement = db
-            .prepare("SELECT account, thread, received_at FROM mail_not_now")
+            .prepare("SELECT account, thread, received_at, mark FROM mail_not_now")
             .map_err(mail_error)?;
         let rows = statement
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .map_err(mail_error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(mail_error)

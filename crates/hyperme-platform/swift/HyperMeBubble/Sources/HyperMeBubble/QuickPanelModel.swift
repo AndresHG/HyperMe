@@ -49,10 +49,13 @@ struct PanelModel: Decodable, Equatable {
     var empty: String
     /// The red error line under the rows (up to two lines), or null.
     var note: String?
+    /// The quiet line under the rows, in the secondary label colour ("The GitHub issue is still
+    /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed), or null.
+    var info: String?
     var ask: PanelAsk
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case v, tab, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, ask
+        case v, tab, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, info, ask
     }
 
     init(from decoder: Decoder) throws {
@@ -72,6 +75,7 @@ struct PanelModel: Decodable, Equatable {
         held = try c.decode(Bool.self, forKey: .held)
         empty = try c.decode(String.self, forKey: .empty)
         note = try c.decode(String?.self, forKey: .note)
+        info = try c.decode(String?.self, forKey: .info)
         ask = try c.decode(PanelAsk.self, forKey: .ask)
     }
 

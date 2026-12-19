@@ -570,6 +570,7 @@ final class QuickPanelRowList: NSView {
         // The selection is the model's: its highlight snaps, and fades out only when it goes or
         // the panel keys let go (5.4).
         let was = highlighted
+        let moved = selected != model.selected
         selected = model.selected
         held = model.held
         if was != highlighted, highlighted == nil, animated, let gone = was.flatMap(row(_:)), let layer = gone.layer {
@@ -585,6 +586,8 @@ final class QuickPanelRowList: NSView {
         }
         paintHighlights()
         settle()
+        // ↑ ↓ moved the selection: its row comes into view at once, with no animation (5.8).
+        if moved, let id = model.selected, let view = row(id) { reveal(view) }
 
         if model.menu != shownMenu {
             shownMenu = model.menu
@@ -746,7 +749,7 @@ final class QuickPanelRowList: NSView {
         }
     }
 
-    /// Keeps a grown row in view (5.6).
+    /// Keeps a grown or newly selected row in view (5.6, 5.8), at once.
     private func reveal(_ view: QuickPanelRowView) {
         scroll.documentView?.layoutSubtreeIfNeeded()
         view.scrollToVisible(view.bounds)

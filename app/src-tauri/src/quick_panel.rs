@@ -256,6 +256,9 @@ pub struct Model {
     pub empty: String,
     /// The red line: why an action failed (up to two lines).
     pub note: Option<String>,
+    /// The quiet line under the rows, in the secondary label colour: "The GitHub issue is still
+    /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed (5.6).
+    pub info: Option<String>,
     pub ask: Ask,
 }
 
@@ -347,12 +350,23 @@ pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
         held,
         empty: empty.to_owned(),
         note: todo.note.clone(),
+        info: todo.info.clone(),
         ask: Ask {
             placeholder: "Ask Hyper".to_owned(),
             text: String::new(),
         },
     }
 }
+
+/// Whether ⇧↵ is the panel's now (5.6): only on To do with a mail row selected (its ⋯ menu).
+/// Otherwise the card-key holder lets it through to the app in front, as typed.
+pub fn wants_shift_return(tab: u8, todo: &Todo, now_ms: u64) -> bool {
+    tab == 0 && todo.mail_selected(now_ms)
+}
+
+/// [`wants_shift_return`] as the panel last drew it, read by the card-key holder at each key
+/// (`card_keys::KeyGate`); false while the panel is closed.
+pub static SHIFT_RETURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The model as the bytes `hm_panel_open` and `hm_panel_update` take.
 pub fn model_bytes(model: &Model) -> Vec<u8> {
@@ -1173,6 +1187,7 @@ pub mod mac {
         // Interface.md `hm_panel_open`: the first frame draws this opening's read of To do (its
         // count shows on every tab), so it never flashes the last opening's rows. The read is
         // local and synchronous (R-9; about 4 ms); one that would wait reads again after the open.
+        let n = todo().todo.next_read();
         let read = now_or_never(read(app));
         let read_after = read.is_none();
         let bytes = {
@@ -1182,9 +1197,14 @@ pub mod mac {
             }
             p.tab = tab;
             let mut t = todo();
-            let list = read.map(|r| r.keep(&mut t));
+            let list = read
+                .filter(|_| t.todo.newer_read(n))
+                .map(|r| r.keep(&mut t));
             MENU_LET_GO.store(false, Ordering::SeqCst);
-            super::model_bytes(&p.opening_model(&mut t.todo, list, now_ms()))
+            let now = now_ms();
+            let model = p.opening_model(&mut t.todo, list, now);
+            note_shift_return(&p, &t.todo, now);
+            super::model_bytes(&model)
         };
         let flip = screens.main_height;
         FLIP.store(flip.to_bits(), Ordering::Relaxed);
@@ -1225,6 +1245,7 @@ pub mod mac {
         let mut guard = panel();
         let p = guard.as_mut().filter(|p| p.open)?;
         p.open = false;
+        super::SHIFT_RETURN.store(false, Ordering::SeqCst);
         p.dragging = false;
         p.pointer_over = false;
         // Spec 391 R-14: it opens on this tab again today.
@@ -1371,7 +1392,11 @@ pub mod mac {
     // ---- Slice 3: To do (spec 1049, 5.6, 5.7, R-9 to R-13) ----
 
     /// To do's state while the panel shows, with what its rows act on that stays here: each
-    /// waiting row's place, and each mail row's thread. Lock order: PANEL, then TODO.
+    /// waiting row's place, and each mail row's thread. Lock order: PANEL, then TODO, then the
+    /// runtime's lock (`deliver` asks `claim_ask_cursor` holding both). The main thread takes
+    /// PANEL (`Renderer::open`'s `is_open`, `native_bubble`'s `side`), so neither PANEL nor TODO
+    /// is ever held across a wait on the main thread (`sheet_review`, Home or Settings opening:
+    /// bind what is needed, let the guard go, then call; review of slice 3).
     #[derive(Default)]
     struct ToDo {
         todo: Todo,
@@ -1481,17 +1506,19 @@ pub mod mac {
 
     /// The Reply tasks whose thread Not now hid and that stays hidden (no newer message since,
     /// [`panel_todo::still_hidden`]), and the hidden threads a newer message showed again, which
-    /// the store forgets. `received` is each cached thread's last message, Unix seconds.
+    /// the store forgets. `received` is each cached thread's last message: Unix seconds and its
+    /// mark ([`panel_todo::mark`]).
     fn hidden_now(
         threads: &[(TaskId, String, String)],
-        hidden: &[(String, String, i64)],
-        received: &HashMap<(String, String), i64>,
+        hidden: &[(String, String, i64, String)],
+        received: &HashMap<(String, String), (i64, String)>,
     ) -> (HashSet<TaskId>, Vec<(String, String)>) {
         let mut tasks = HashSet::new();
         let mut shown = Vec::new();
-        for (account, thread, at) in hidden {
+        for (account, thread, at, mark) in hidden {
             let key = (account.clone(), thread.clone());
-            if panel_todo::still_hidden(*at, received.get(&key).copied()) {
+            let now = received.get(&key).map(|(at, mark)| (*at, mark.as_str()));
+            if panel_todo::still_hidden((*at, mark), now) {
                 tasks.extend(
                     threads
                         .iter()
@@ -1505,14 +1532,17 @@ pub mod mac {
         (tasks, shown)
     }
 
-    /// Each cached mail thread's last message, Unix seconds.
-    fn received(store: &SqliteTaskStore) -> HashMap<(String, String), i64> {
+    /// Each cached mail thread's last message: Unix seconds and its mark.
+    fn received(store: &SqliteTaskStore) -> HashMap<(String, String), (i64, String)> {
         use hyperme_core::sync::MailStore;
         store
             .all(None)
             .unwrap_or_default()
             .into_iter()
-            .map(|t| ((t.account, t.id), t.received_at.unix_timestamp()))
+            .map(|t| {
+                let mark = panel_todo::mark(t.sender.address.as_deref().unwrap_or(""), &t.snippet);
+                ((t.account, t.id), (t.received_at.unix_timestamp(), mark))
+            })
             .collect()
     }
 
@@ -1546,8 +1576,10 @@ pub mod mac {
     }
 
     /// One read of To do from the stores (R-9: local only), drawn if the panel still shows at
-    /// `opening`.
+    /// `opening`, and only if no read that started after it was taken in already (review of
+    /// slice 3: a late, older read never replaces a newer one).
     async fn read_todo(app: &AppHandle, opening: u64) {
+        let n = todo().todo.next_read();
         let read = read(app).await;
         {
             let guard = panel();
@@ -1555,6 +1587,9 @@ pub mod mac {
                 return;
             }
             let mut t = todo();
+            if !t.todo.newer_read(n) {
+                return;
+            }
             let list = read.keep(&mut t);
             t.todo.read(list, now_ms());
         }
@@ -1601,12 +1636,16 @@ pub mod mac {
 
     /// Reads To do again and draws it, while the panel shows (R-9; a task added elsewhere, a
     /// tick, a reply arriving: #1107).
+    /// PANEL is taken on the async runtime, not the caller's thread, so a caller holding another
+    /// lock (the runtime's, say) never takes PANEL after it.
     pub fn refresh(app: &AppHandle) {
-        let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
-            return;
-        };
         let app = app.clone();
-        tauri::async_runtime::spawn(async move { read_todo(&app, opening).await });
+        tauri::async_runtime::spawn(async move {
+            let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
+                return;
+            };
+            read_todo(&app, opening).await;
+        });
     }
 
     /// Today's tasks changed outside the panel (`tasks::today_changed`): To do follows.
@@ -1625,6 +1664,7 @@ pub mod mac {
                 return;
             };
             let t = todo();
+            note_shift_return(&p, &t.todo, now);
             let later = [t.todo.folds_at(now), t.todo.arms_at(now)]
                 .into_iter()
                 .flatten()
@@ -1640,6 +1680,15 @@ pub mod mac {
                 draw(&app);
             });
         }
+    }
+
+    /// ⇧↵ follows the selection ([`super::wants_shift_return`]): the holder reads the flag at
+    /// each key, so it is set wherever a model is made.
+    fn note_shift_return(p: &Panel, todo: &Todo, now_ms: u64) {
+        super::SHIFT_RETURN.store(
+            p.open && super::wants_shift_return(p.tab, todo, now_ms),
+            Ordering::SeqCst,
+        );
     }
 
     /// The native tab as the sheet's: To do is Today's place.
@@ -1687,33 +1736,66 @@ pub mod mac {
         let app = &app;
         let result = match done {
             Do::Nothing | Do::Draw | Do::PopOut => Ok(()),
-            Do::Tick(id) => {
-                match crate::tasks::tasks_act(app.clone(), id, "done".to_owned(), None).await {
+            Do::Tick { task, n } => {
+                match crate::tasks::tasks_act(app.clone(), task, "done".to_owned(), None).await {
                     Ok(offer) => {
-                        todo().todo.ticked(id, offer.map(|o| o.question), now_ms());
+                        todo().todo.ticked(n, offer.map(|o| o.question), now_ms());
                         Ok(())
                     }
-                    Err(e) => Err(e),
+                    Err(why) => {
+                        todo().todo.tick_failed(n, why);
+                        draw(app);
+                        return;
+                    }
                 }
             }
-            Do::Untick(id) => crate::tasks::tasks_act(app.clone(), id, "undone".to_owned(), None)
-                .await
-                .map(|_| todo().todo.undone()),
+            Do::Untick(id) => {
+                let entry = panel_todo::Undo::Tick(id);
+                match crate::tasks::tasks_act(app.clone(), id, "undone".to_owned(), None).await {
+                    Ok(_) => {
+                        todo().todo.undone(entry);
+                        Ok(())
+                    }
+                    Err(why) => {
+                        // A task no longer done can never be undone: its entry leaves the stack.
+                        let gone = why == crate::tasks::NOT_DONE;
+                        todo().todo.undo_failed(entry, why, gone);
+                        draw(app);
+                        return;
+                    }
+                }
+            }
             Do::Answer { task, close } => {
                 crate::tasks::tasks_close_at_source(app.clone(), task, close)
                     .await
-                    .map(drop)
+                    .map(|_| {
+                        if close {
+                            todo().todo.closed_at_source(task);
+                        }
+                    })
             }
             Do::Join(url) => crate::tasks::tasks_open_meeting(url),
-            Do::Review(row) => match todo().places.get(&row).cloned() {
-                Some(place) => crate::sheet::sheet_review(app.clone(), place),
-                None => Ok(()),
-            },
-            Do::Reply(id) => crate::tasks::tasks_reply(app.clone(), id)
-                .await
+            Do::Review(row) => {
+                // Lock order (review of slice 3): TODO is let go before `sheet_review`, which
+                // waits on the main thread (Home or Settings opening); the main thread may wait
+                // for PANEL, held by `draw`, `key` or `deliver` while they wait for TODO.
+                let place = todo().places.get(&row).cloned();
+                match place {
+                    Some(place) => crate::sheet::sheet_review(app.clone(), place),
+                    None => Ok(()),
+                }
+            }
+            Do::Reply(id) => {
+                let done = crate::tasks::tasks_reply(app.clone(), id).await;
+                todo().todo.settled(id);
                 // As the web sheet: Reply opens Gmail, then the panel closes.
-                .map(|()| crate::runtime::close_sheet(app, Close::Page)),
-            Do::Draft(id) => crate::tasks::tasks_draft(app.clone(), id).await,
+                done.map(|()| crate::runtime::close_sheet(app, Close::Page))
+            }
+            Do::Draft(id) => {
+                let done = crate::tasks::tasks_draft(app.clone(), id).await;
+                todo().todo.settled(id);
+                done
+            }
             Do::Summarise(id) => match thread_of(id).and_then(|(account, thread)| {
                 use hyperme_core::sync::MailStore;
                 crate::tasks::shared_store(app)?
@@ -1731,7 +1813,20 @@ pub mod mac {
             Do::Open(id) => crate::sheet::sheet_review(app.clone(), PlaceView::Today { task: id })
                 .map(|()| crate::runtime::close_sheet(app, Close::Page)),
             Do::NotNow(id) => not_now(app, id, true).map(|()| todo().todo.hid(id)),
-            Do::Unhide(id) => not_now(app, id, false).map(|()| todo().todo.undone()),
+            Do::Unhide(id) => {
+                let entry = panel_todo::Undo::NotNow(id);
+                match not_now(app, id, false) {
+                    Ok(()) => {
+                        todo().todo.undone(entry);
+                        Ok(())
+                    }
+                    Err(why) => {
+                        todo().todo.undo_failed(entry, why, false);
+                        draw(app);
+                        return;
+                    }
+                }
+            }
         };
         match result {
             Ok(()) => {
@@ -1750,11 +1845,10 @@ pub mod mac {
         if !hide {
             return store.unhide_mail(&account, &thread);
         }
-        let at = received(&store)
-            .get(&(account.clone(), thread.clone()))
-            .copied()
+        let (at, mark) = received(&store)
+            .remove(&(account.clone(), thread.clone()))
             .unwrap_or_default();
-        store.hide_mail(&account, &thread, at)
+        store.hide_mail(&account, &thread, at, &mark)
     }
 
     /// What the runtime does after the panel handled an event or a key.
@@ -1812,7 +1906,9 @@ pub mod mac {
                 return false;
             };
             let mut t = todo();
-            let done = p.on_key(k, &mut t.todo, now_ms(), &Main(app.clone()));
+            let now = now_ms();
+            let done = p.on_key(k, &mut t.todo, now, &Main(app.clone()));
+            note_shift_return(p, &t.todo, now);
             (done, t.todo.menu.is_some())
         };
         menu_keys(app, menu);
@@ -1848,13 +1944,15 @@ pub mod mac {
                 return false;
             };
             let mut t = todo();
+            let now = now_ms();
             let done = p.on_event(
                 &event,
                 flip(),
                 || crate::runtime::claim_ask_cursor(app).is_ok(),
-                (&mut t.todo, now_ms()),
+                (&mut t.todo, now),
                 &Main(app.clone()),
             );
+            note_shift_return(p, &t.todo, now);
             (done, t.todo.menu.is_some())
         };
         // Only an intent opens or closes the menu (`menu_opened`, `menu_closed`, an item).
@@ -2046,17 +2144,24 @@ pub mod mac {
             let threads = [
                 (14, "g".to_owned(), "t1".to_owned()),
                 (15, "g".to_owned(), "t2".to_owned()),
+                (16, "g".to_owned(), "t3".to_owned()),
             ];
+            let was = panel_todo::mark("sam@example.com", "Lunch on Thursday?");
             let hidden = [
-                ("g".to_owned(), "t1".to_owned(), 100),
-                ("g".to_owned(), "t2".to_owned(), 100),
+                ("g".to_owned(), "t1".to_owned(), 100, was.clone()),
+                ("g".to_owned(), "t2".to_owned(), 100, was.clone()),
+                ("g".to_owned(), "t3".to_owned(), 100, was.clone()),
             ];
+            let new = panel_todo::mark("sam@example.com", "Thursday works");
             let received = HashMap::from([
-                (("g".to_owned(), "t1".to_owned()), 100),
-                (("g".to_owned(), "t2".to_owned()), 160),
+                (("g".to_owned(), "t1".to_owned()), (100, was.clone())),
+                (("g".to_owned(), "t2".to_owned()), (160, new)),
+                // Review of slice 3 (critic 2): a date HyperMe cannot read stands at each pull's
+                // time; with no new message the thread stays hidden.
+                (("g".to_owned(), "t3".to_owned()), (220, was)),
             ]);
             let (tasks, shown) = hidden_now(&threads, &hidden, &received);
-            assert_eq!(tasks, HashSet::from([14]));
+            assert_eq!(tasks, HashSet::from([14, 16]));
             assert_eq!(shown, [("g".to_owned(), "t2".to_owned())]);
         }
 
@@ -2382,6 +2487,7 @@ mod tests {
             held: true,
             empty: panel_todo::EMPTY.to_owned(),
             note: None,
+            info: None,
             ask: Ask {
                 placeholder: "Ask Hyper".into(),
                 text: String::new(),
@@ -2429,8 +2535,8 @@ mod tests {
 
         // Armed after 400 ms: an early ↵ does nothing and keeps the offer, a later one says yes.
         let mut todo = fresh();
-        assert_eq!(todo.key(Key::Enter, 0), Do::Tick(13));
-        todo.ticked(13, ask(), 1000);
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 13, n: 1 });
+        todo.ticked(1, ask(), 1000);
         let offer = model(0, &todo, 1000, true).offer.unwrap();
         assert_eq!((offer.row_id.as_str(), offer.keys), ("task:13", false));
         assert_eq!(todo.key(Key::Enter, 1399), Do::Nothing);
@@ -2448,9 +2554,9 @@ mod tests {
 
         // A key while the tick ran (a double ↵): ↵ never answers, however long it shows.
         let mut todo = fresh();
-        assert_eq!(todo.key(Key::Enter, 0), Do::Tick(13));
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 13, n: 1 });
         assert_eq!(todo.key(Key::Enter, 10), Do::Nothing);
-        todo.ticked(13, ask(), 1000);
+        todo.ticked(1, ask(), 1000);
         assert!(!model(0, &todo, 9000, true).offer.unwrap().keys);
         assert_eq!(todo.arms_at(9000), None);
         assert_eq!(todo.key(Key::Enter, 9000), Do::Nothing);
@@ -2465,7 +2571,7 @@ mod tests {
         // Not now is a click too; another key leaves the offer unanswered and does its own job.
         let mut todo = fresh();
         todo.key(Key::Enter, 0);
-        todo.ticked(13, ask(), 0);
+        todo.ticked(1, ask(), 0);
         assert_eq!(
             todo.intent("task:13", "offer_no", 10),
             Do::Answer {
@@ -2475,7 +2581,7 @@ mod tests {
         );
         let mut todo = fresh();
         todo.key(Key::Enter, 0);
-        todo.ticked(13, ask(), 0);
+        todo.ticked(1, ask(), 0);
         assert_eq!(todo.key(Key::Down, 5000), Do::Draw);
         assert_eq!(todo.offer, None);
         assert_eq!(todo.selected_id(5000).as_deref(), Some("task:14"));
@@ -3192,6 +3298,34 @@ mod tests {
         assert!(DESK.holds(&f.frame, geometry::MARGIN), "{f:?}");
     }
 
+    /// Spec 1049 5.6 (coordinator, 19 December 2026): the holder takes ⇧↵ only while To do
+    /// shows with a mail row selected; with a task, nothing selected or another tab it reaches
+    /// the app in front.
+    #[test]
+    fn shift_return_is_the_panels_only_on_a_selected_mail_row() {
+        use panel_todo::{Line, Source, build};
+        let line = |id, reply| Line {
+            id,
+            title: "Lunch on Thursday?".into(),
+            marks: Vec::new(),
+            reply,
+            source: if reply { "mail" } else { "you" }.into(),
+            sender: None,
+        };
+        let mut todo = Todo::default();
+        let src = Source {
+            lines: vec![line(12, false), line(14, true)],
+            ..Source::default()
+        };
+        todo.read(build(&src, &std::collections::HashSet::new()), 0);
+        assert!(!wants_shift_return(0, &todo, 0));
+        todo.selected = Some(0);
+        assert!(!wants_shift_return(0, &todo, 0));
+        todo.selected = Some(1);
+        assert!(wants_shift_return(0, &todo, 0));
+        assert!(!wants_shift_return(1, &todo, 0));
+    }
+
     /// Interface.md, "The model, version 1": slice 2 has no rows, so each tab says it is empty in
     /// its own words; Chat and Dictations never show To do's line.
     #[test]
@@ -3249,7 +3383,7 @@ mod tests {
         let tick = decode(kind::INTENT, br#"{"row_id":"task:12","action":"done"}"#).unwrap();
         assert_eq!(
             panel.on_event(&tick, FLIP, || true, (&mut todo, 0), &fake),
-            Then::Todo(Do::Tick(12))
+            Then::Todo(Do::Tick { task: 12, n: 1 })
         );
         let down = PanelKey::Todo(Key::Down);
         assert_eq!(panel.on_key(down, &mut todo, 0, &fake), Then::Touch);

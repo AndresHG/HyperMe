@@ -214,10 +214,19 @@ pub fn build(src: &Source, hidden: &HashSet<TaskId>) -> List {
 }
 
 /// Whether a mail thread hidden by Not now stays hidden (5.6, AC-8): until a message newer than
-/// the one it was hidden at (`hidden_at`, the thread's last message then, Unix seconds) arrives.
-/// A thread no longer in the mail cache stays hidden.
-pub fn still_hidden(hidden_at: i64, received_now: Option<i64>) -> bool {
-    received_now.is_none_or(|now| now <= hidden_at)
+/// the one it was hidden at arrives. `hidden` is the thread then and `now` as cached now, each
+/// its last message's time (Unix seconds) and its [`mark`]. A newer message has a later time and
+/// a new mark: the cache keeps no message id, and a date HyperMe cannot read is stamped with the
+/// time of each pull (`hyperme_core::sync`), so a later time alone is no new message. A hide kept
+/// with no mark (`""`) compares times only. A thread no longer in the mail cache stays hidden.
+pub fn still_hidden(hidden: (i64, &str), now: Option<(i64, &str)>) -> bool {
+    now.is_none_or(|(at, mark)| at <= hidden.0 || (!hidden.1.is_empty() && mark == hidden.1))
+}
+
+/// A cached thread's mark for [`still_hidden`]: its last message's sender and text, which a new
+/// message changes.
+pub fn mark(sender: &str, snippet: &str) -> String {
+    format!("{sender}\n{snippet}")
 }
 
 /// The GitHub offer under a ticked row (5.6, spec 391 R-18).
@@ -249,6 +258,10 @@ pub enum Undo {
     NotNow(TaskId),
 }
 
+/// The line under the rows after ⌘Z took back a tick whose GitHub issue the offer's Yes closed:
+/// the task is open again here, and nothing is written outside (owner, 19 December 2026).
+pub const STILL_CLOSED: &str = "The GitHub issue is still closed.";
+
 /// A row ticked done that stays on screen for [`TICK_STAYS_MS`], or while its offer shows.
 #[derive(Debug, Clone, PartialEq)]
 struct Ticked {
@@ -256,6 +269,16 @@ struct Ticked {
     target: Target,
     index: usize,
     at_ms: u64,
+}
+
+/// The action running now: a tick (with its row as it was when ticked, its target and its place,
+/// so it stays on screen even if a read removed it before the tick's answer), a Draft or a Reply.
+#[derive(Debug, Clone, PartialEq)]
+struct Acting {
+    /// Its number ([`Do::Tick`]'s `n`): an answer for another number is not this action's.
+    n: u64,
+    task: TaskId,
+    tick: Option<(Row, Target, usize)>,
 }
 
 /// The panel's keys on To do (5.4, 5.6), after the card-key holder took them.
@@ -280,17 +303,21 @@ pub enum Do {
     Nothing,
     /// The model changed: draw it.
     Draw,
-    /// `tasks_act done`; the caller answers with [`Todo::ticked`] or [`Todo::failed`].
-    Tick(TaskId),
-    /// `tasks_act undone`; the caller answers with [`Todo::undone`] on success.
+    /// `tasks_act done` on `task`, as action `n`; the caller answers with [`Todo::ticked`] or
+    /// [`Todo::tick_failed`] with that `n`.
+    Tick {
+        task: TaskId,
+        n: u64,
+    },
+    /// `tasks_act undone`; the caller answers with [`Todo::undone`] or [`Todo::undo_failed`].
     Untick(TaskId),
     /// `tasks_open_meeting` with the event's address.
     Join(String),
     /// `sheet_review` on the waiting item with this row id.
     Review(String),
-    /// `tasks_draft` (R-11).
+    /// `tasks_draft` (R-11); the caller answers with [`Todo::settled`].
     Draft(TaskId),
-    /// `tasks_reply`.
+    /// `tasks_reply`; the caller answers with [`Todo::settled`].
     Reply(TaskId),
     /// Summarise in Chat (⋯).
     Summarise(TaskId),
@@ -301,9 +328,10 @@ pub enum Do {
     /// Not now (⋯): the thread is hidden until a new message; the caller answers with
     /// [`Todo::hid`] on success.
     NotNow(TaskId),
-    /// ⌘Z on a Not now: the row shows again; [`Todo::undone`] on success.
+    /// ⌘Z on a Not now: the row shows again; [`Todo::undone`] or [`Todo::undo_failed`].
     Unhide(TaskId),
-    /// The offer's answer: `tasks_close_at_source(task, close)`.
+    /// The offer's answer: `tasks_close_at_source(task, close)`; on a Yes that went through the
+    /// caller answers with [`Todo::closed_at_source`].
     Answer {
         task: TaskId,
         close: bool,
@@ -322,11 +350,21 @@ pub struct Todo {
     pub menu: Option<String>,
     pub undo: Vec<Undo>,
     ticked: Vec<Ticked>,
-    /// A tick runs: ↵ waits, and a key now makes its offer click-only.
-    acting: bool,
+    /// A tick, a Draft or a Reply runs: ↵ waits, and a key now makes a tick's offer click-only.
+    acting: Option<Acting>,
     keyed_while_acting: bool,
+    /// The ⌘Z running now: another ⌘Z waits for its answer.
+    undoing: Option<Undo>,
+    /// The ticks whose GitHub issue the offer's Yes closed at its source.
+    closed: HashSet<TaskId>,
+    /// Numbers each action and read, across openings.
+    serial: u64,
+    /// The number of the newest read taken in.
+    read_n: u64,
     /// The red line under the rows: why an action failed.
     pub note: Option<String>,
+    /// The quiet line under the rows: [`STILL_CLOSED`].
+    pub info: Option<String>,
 }
 
 impl Todo {
@@ -358,6 +396,22 @@ impl Todo {
             .map(|t| t.at_ms + TICK_STAYS_MS)
             .filter(|at| *at > now_ms)
             .min()
+    }
+
+    /// A number for the read about to start ([`Todo::newer_read`]).
+    pub fn next_read(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+
+    /// Whether read `n` is newer than every read taken in so far; if so it is the newest now.
+    /// A read that started earlier but ended later is dropped, never drawn over a newer one.
+    pub fn newer_read(&mut self, n: u64) -> bool {
+        if n <= self.read_n {
+            return false;
+        }
+        self.read_n = n;
+        true
     }
 
     /// A new read: the selection stays at the same place in the list, clamped to its last row
@@ -394,9 +448,26 @@ impl Todo {
             .map(|(r, _)| r.id.clone())
     }
 
+    /// A mail row is selected at `now_ms`: only then is ⇧↵ the panel's (its ⋯ menu); otherwise
+    /// it reaches the app in front.
+    pub fn mail_selected(&self, now_ms: u64) -> bool {
+        let rows = self.rows(now_ms);
+        self.selected
+            .and_then(|i| rows.get(i))
+            .is_some_and(|(_, t)| matches!(t, Target::Mail(_)))
+    }
+
+    /// The offer, while its row is among the rows shown: an offer is never answered, by ↵ or
+    /// drawn, under a row that is not on screen.
+    fn offer_shown(&self, now_ms: u64) -> Option<&Offer> {
+        self.offer
+            .as_ref()
+            .filter(|o| self.rows(now_ms).iter().any(|(r, _)| r.id == o.row_id))
+    }
+
     /// The offer as the model carries it, with whether ↵ answers it now.
     pub fn offer_view(&self, now_ms: u64) -> Option<OfferView> {
-        self.offer.as_ref().map(|o| OfferView {
+        self.offer_shown(now_ms).map(|o| OfferView {
             row_id: o.row_id.clone(),
             question: o.question.clone(),
             keys: o.keys(now_ms),
@@ -412,11 +483,14 @@ impl Todo {
             .map(|o| o.at_ms + OFFER_ARM_MS)
     }
 
-    /// A new opening of the panel: nothing selected, no offer, menu, undo or ticked row; the last
-    /// read's rows stay until this opening's read replaces them.
+    /// A new opening of the panel: nothing selected, no offer, menu, undo, ticked row or action
+    /// running (an answer for an earlier opening's action changes nothing); the last read's rows
+    /// stay until this opening's read replaces them.
     pub fn opened(&mut self) {
         *self = Todo {
             list: std::mem::take(&mut self.list),
+            serial: self.serial,
+            read_n: self.read_n,
             ..Todo::default()
         };
     }
@@ -445,31 +519,59 @@ impl Todo {
         });
     }
 
-    fn main_action(&mut self, row: &Row, target: &Target) -> Do {
+    /// Row `index` (`row`, `target`)'s main action.
+    fn main_action(&mut self, index: usize, row: &Row, target: &Target) -> Do {
         match target {
             Target::Event(Some(link)) => Do::Join(link.clone()),
             Target::Event(None) => Do::Nothing,
             Target::Waiting(id) => Do::Review(id.clone()),
-            Target::Task(id) if !row.done => self.tick(*id),
+            Target::Task(id) if !row.done => {
+                match self.start(*id, Some((row.clone(), target.clone(), index))) {
+                    Some(n) => Do::Tick { task: *id, n },
+                    None => Do::Nothing,
+                }
+            }
             Target::Task(_) => Do::Nothing,
-            Target::Mail(id) => Do::Draft(*id),
+            Target::Mail(id) => self.mail_action(Do::Draft(*id), *id),
         }
     }
 
-    fn tick(&mut self, id: TaskId) -> Do {
-        if self.acting {
-            return Do::Nothing;
+    /// Starts an action on `task` unless one runs (a double ↵ starts it once); its number.
+    fn start(&mut self, task: TaskId, tick: Option<(Row, Target, usize)>) -> Option<u64> {
+        if self.acting.is_some() {
+            return None;
         }
-        self.acting = true;
+        self.serial += 1;
+        self.acting = Some(Acting {
+            n: self.serial,
+            task,
+            tick,
+        });
         self.keyed_while_acting = false;
-        Do::Tick(id)
+        Some(self.serial)
+    }
+
+    /// A mail row's Draft or Reply, once while it runs.
+    fn mail_action(&mut self, done: Do, task: TaskId) -> Do {
+        match self.start(task, None) {
+            Some(_) => done,
+            None => Do::Nothing,
+        }
     }
 
     /// A key on To do at `now_ms` (5.4, 5.6, 7.6). While the offer shows, ↵ answers it only when
     /// armed and an early ↵ is swallowed; any other key leaves it unanswered and does its own job.
+    /// While the ⋯ menu is set (from ⇧↵ or a click on ⋯ until it closes) the row keys are
+    /// swallowed: a key the holder took before it let go neither moves the selection nor acts.
     pub fn key(&mut self, key: Key, now_ms: u64) -> Do {
-        if self.acting {
+        if self.acting.is_some() {
             self.keyed_while_acting = true;
+        }
+        if self.menu.is_some() && key != Key::Undo {
+            return Do::Nothing;
+        }
+        if self.offer.is_some() && self.offer_shown(now_ms).is_none() {
+            self.offer = None;
         }
         if let Some(offer) = &self.offer {
             if key == Key::Enter {
@@ -483,17 +585,21 @@ impl Todo {
             self.offer = None;
         }
         let rows = self.rows(now_ms);
-        let selected = self.selected.and_then(|i| rows.get(i)).cloned();
+        let selected = self
+            .selected
+            .and_then(|i| rows.get(i).map(|r| (i, r.clone())));
         match (key, selected) {
             (Key::Up | Key::Down, _) => {
                 self.step(key == Key::Down, now_ms);
                 Do::Draw
             }
             (Key::Undo, _) => self.undo_last(),
-            (Key::Enter, Some(_)) if self.acting => Do::Nothing,
-            (Key::Enter, Some((row, target))) => self.main_action(&row, &target),
-            (Key::CmdEnter, Some((_, Target::Mail(id)))) => Do::Reply(id),
-            (Key::ShiftEnter, Some((row, Target::Mail(_)))) => {
+            (Key::Enter, Some(_)) if self.acting.is_some() => Do::Nothing,
+            (Key::Enter, Some((i, (row, target)))) => self.main_action(i, &row, &target),
+            (Key::CmdEnter, Some((_, (_, Target::Mail(id))))) => {
+                self.mail_action(Do::Reply(id), id)
+            }
+            (Key::ShiftEnter, Some((_, (row, Target::Mail(_))))) => {
                 self.menu = Some(row.id);
                 Do::Draw
             }
@@ -501,11 +607,18 @@ impl Todo {
         }
     }
 
-    fn undo_last(&self) -> Do {
-        match self.undo.last() {
-            Some(Undo::Tick(id)) => Do::Untick(*id),
-            Some(Undo::NotNow(id)) => Do::Unhide(*id),
-            None => Do::Draw,
+    /// ⌘Z: the newest entry, unless an undo runs (two fast ⌘Z take back one entry).
+    fn undo_last(&mut self) -> Do {
+        if self.undoing.is_some() {
+            return Do::Nothing;
+        }
+        let Some(&last) = self.undo.last() else {
+            return Do::Draw;
+        };
+        self.undoing = Some(last);
+        match last {
+            Undo::Tick(id) => Do::Untick(id),
+            Undo::NotNow(id) => Do::Unhide(id),
         }
     }
 
@@ -537,7 +650,11 @@ impl Todo {
             };
         }
         let rows = self.rows(now_ms);
-        let Some((row, target)) = rows.into_iter().find(|(r, _)| r.id == row_id) else {
+        let Some((index, (row, target))) = rows
+            .into_iter()
+            .enumerate()
+            .find(|(_, (r, _))| r.id == row_id)
+        else {
             return Do::Nothing;
         };
         self.offer = None;
@@ -545,9 +662,9 @@ impl Todo {
         match (action, &target) {
             ("done", Target::Task(_))
             | ("join", Target::Event(_))
-            | ("review", Target::Waiting(_)) => self.main_action(&row, &target),
-            ("draft", Target::Mail(id)) => Do::Draft(*id),
-            ("reply", Target::Mail(id)) => Do::Reply(*id),
+            | ("review", Target::Waiting(_)) => self.main_action(index, &row, &target),
+            ("draft", Target::Mail(id)) => self.mail_action(Do::Draft(*id), *id),
+            ("reply", Target::Mail(id)) => self.mail_action(Do::Reply(*id), *id),
             ("summarise", Target::Mail(id)) => Do::Summarise(*id),
             ("open", Target::Mail(id)) => Do::Open(*id),
             ("not_now", Target::Mail(id)) => Do::NotNow(*id),
@@ -561,23 +678,28 @@ impl Todo {
         }
     }
 
-    /// The tick of `task` went through at `now_ms`, with the offer to close it at its source if
-    /// it has one: the row stays drawn done (5.6), ⌘Z can take it back, and the offer is
-    /// click-only when a key came while the tick ran.
-    pub fn ticked(&mut self, task: TaskId, question: Option<String>, now_ms: u64) {
-        let rows = self.rows(now_ms);
-        let id = format!("task:{task}");
-        if let Some(index) = rows.iter().position(|(r, _)| r.id == id) {
-            let (mut row, target) = rows[index].clone();
-            row.done = true;
-            self.ticked.retain(|t| t.row.id != id);
-            self.ticked.push(Ticked {
-                row,
-                target,
-                index,
-                at_ms: now_ms,
-            });
-        }
+    /// Tick `n` went through at `now_ms`, with the offer to close it at its source if it has one:
+    /// the row stays drawn done at the place it was ticked (5.6), even if a read removed it
+    /// meanwhile, ⌘Z can take it back, and the offer is click-only when a key came while the tick
+    /// ran. An answer for any other action (an earlier opening's) changes nothing.
+    pub fn ticked(&mut self, n: u64, question: Option<String>, now_ms: u64) {
+        let Some(Acting {
+            task,
+            tick: Some((mut row, target, index)),
+            ..
+        }) = self.acting.take_if(|a| a.n == n && a.tick.is_some())
+        else {
+            return;
+        };
+        row.done = true;
+        let id = row.id.clone();
+        self.ticked.retain(|t| t.row.id != id);
+        self.ticked.push(Ticked {
+            row,
+            target,
+            index,
+            at_ms: now_ms,
+        });
         self.undo.push(Undo::Tick(task));
         self.offer = question.map(|question| Offer {
             task,
@@ -586,35 +708,77 @@ impl Todo {
             at_ms: now_ms,
             keyed: self.keyed_while_acting,
         });
-        self.acting = false;
         self.keyed_while_acting = false;
         self.note = None;
+        self.info = None;
     }
 
-    /// An action failed: its reason is the red line, and ↵ works again.
+    /// Tick `n` failed: its reason is the red line, and ↵ works again. Nothing for another
+    /// action's number.
+    pub fn tick_failed(&mut self, n: u64, why: String) {
+        if self.acting.take_if(|a| a.n == n).is_some() {
+            self.keyed_while_acting = false;
+            self.note = Some(why);
+        }
+    }
+
+    /// The Draft or Reply of `task` ended, done or not: ↵ works again.
+    pub fn settled(&mut self, task: TaskId) {
+        self.acting.take_if(|a| a.task == task && a.tick.is_none());
+    }
+
+    /// An action failed: its reason is the red line.
     pub fn failed(&mut self, why: String) {
-        self.acting = false;
-        self.keyed_while_acting = false;
         self.note = Some(why);
     }
 
-    /// The newest undo went through: it leaves the stack; an untick also drops its row's stay
-    /// and offer (the task is open again, so a late yes cannot close it).
-    pub fn undone(&mut self) {
-        if let Some(Undo::Tick(task)) = self.undo.pop() {
+    /// The offer's Yes on `task` went through: its issue is closed at its source, which ⌘Z on
+    /// the tick does not undo ([`STILL_CLOSED`]).
+    pub fn closed_at_source(&mut self, task: TaskId) {
+        self.closed.insert(task);
+    }
+
+    /// Undo `entry` went through: that entry leaves the stack (whatever came since); an untick
+    /// also drops its row's stay and offer (the task is open again, so a late yes cannot close
+    /// it), and says the GitHub issue is still closed when the offer's Yes closed it.
+    pub fn undone(&mut self, entry: Undo) {
+        if self.undoing == Some(entry) {
+            self.undoing = None;
+        }
+        if let Some(i) = self.undo.iter().rposition(|u| *u == entry) {
+            self.undo.remove(i);
+        }
+        self.info = None;
+        if let Undo::Tick(task) = entry {
             let id = format!("task:{task}");
             self.ticked.retain(|t| t.row.id != id);
             if self.offer.as_ref().is_some_and(|o| o.task == task) {
                 self.offer = None;
             }
+            if self.closed.remove(&task) {
+                self.info = Some(STILL_CLOSED.to_owned());
+            }
         }
         self.note = None;
+    }
+
+    /// Undo `entry` failed with `why`: ⌘Z works again; when the entry can never be undone (the
+    /// task is no longer done: `gone`), it leaves the stack, so the entries under it can be.
+    pub fn undo_failed(&mut self, entry: Undo, why: String, gone: bool) {
+        if self.undoing == Some(entry) {
+            self.undoing = None;
+        }
+        if gone && let Some(i) = self.undo.iter().rposition(|u| *u == entry) {
+            self.undo.remove(i);
+        }
+        self.note = Some(why);
     }
 
     /// Not now on `task` went through: ⌘Z can bring the row back.
     pub fn hid(&mut self, task: TaskId) {
         self.undo.push(Undo::NotNow(task));
         self.note = None;
+        self.info = None;
     }
 }
 
@@ -817,10 +981,14 @@ mod tests {
         let list = build(&lines(vec![mail(14), mail(15)]), &HashSet::from([14]));
         assert_eq!(ids(&list), ["mail:15"]);
         assert_eq!(list.count, 1);
-        assert!(still_hidden(100, Some(100)));
-        assert!(still_hidden(100, Some(99)));
-        assert!(still_hidden(100, None));
-        assert!(!still_hidden(100, Some(101)));
+        let was = mark("sam@example.com", "Lunch on Thursday?");
+        let new = mark("sam@example.com", "Thursday works, see you");
+        assert!(still_hidden((100, &was), Some((100, &new))));
+        assert!(still_hidden((100, &was), Some((99, &new))));
+        assert!(still_hidden((100, &was), None));
+        assert!(!still_hidden((100, &was), Some((101, &new))));
+        // A hide kept before marks were kept compares times only.
+        assert!(!still_hidden((100, ""), Some((101, &was))));
     }
 
     fn todo_with(rows: Vec<Line>) -> Todo {
@@ -895,13 +1063,16 @@ mod tests {
         );
         todo.selected = Some(3);
         assert_eq!(todo.key(Key::Enter, 0), Do::Draft(14));
+        todo.settled(14);
         assert_eq!(todo.key(Key::CmdEnter, 0), Do::Reply(14));
+        todo.settled(14);
         assert_eq!(todo.key(Key::ShiftEnter, 0), Do::Draw);
         assert_eq!(todo.menu.as_deref(), Some("mail:14"));
+        todo.intent("mail:14", "menu_closed", 0);
         todo.selected = Some(2);
         assert_eq!(todo.key(Key::CmdEnter, 0), Do::Draw);
         assert_eq!(todo.key(Key::ShiftEnter, 0), Do::Draw);
-        assert_eq!(todo.key(Key::Enter, 0), Do::Tick(12));
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 12, n: 3 });
         // ↵ again while the tick runs does nothing.
         assert_eq!(todo.key(Key::Enter, 0), Do::Nothing);
         // An event with no address has nothing to join.
@@ -927,7 +1098,7 @@ mod tests {
     fn a_tick_stays_600_ms_and_undoes() {
         let mut todo = todo_with(vec![line(1, &[]), line(2, &[])]);
         todo.selected = Some(0);
-        assert_eq!(todo.key(Key::Enter, 0), Do::Tick(1));
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 1, n: 1 });
         todo.ticked(1, None, 1000);
         // The read after the tick no longer has the task: it stays at its place, done.
         todo.read(build(&lines(vec![line(2, &[])]), &HashSet::new()), 1100);
@@ -944,7 +1115,7 @@ mod tests {
         assert_eq!(todo.folds_at(1600), None);
         assert_eq!(todo.key(Key::Undo, 1700), Do::Untick(1));
         assert_eq!(todo.undo, [Undo::Tick(1)]);
-        todo.undone();
+        todo.undone(Undo::Tick(1));
         assert!(todo.undo.is_empty());
         assert_eq!(todo.key(Key::Undo, 1700), Do::Draw);
     }
@@ -954,14 +1125,14 @@ mod tests {
     fn a_failed_tick_says_why() {
         let mut todo = todo_with(vec![line(1, &[])]);
         todo.selected = Some(0);
-        assert_eq!(todo.key(Key::Enter, 0), Do::Tick(1));
-        todo.failed("This task is already done or dropped".to_owned());
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 1, n: 1 });
+        todo.tick_failed(1, "This task is already done or dropped".to_owned());
         assert_eq!(
             todo.note.as_deref(),
             Some("This task is already done or dropped")
         );
         assert!(todo.undo.is_empty());
-        assert_eq!(todo.key(Key::Enter, 0), Do::Tick(1));
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 1, n: 2 });
     }
 
     /// Spec 1049 5.6, AC-8: the ⋯ menu's items act on the mail row (Summarise in Chat, Open in
@@ -977,7 +1148,7 @@ mod tests {
         assert_eq!(todo.intent("mail:14", "not_now", 0), Do::NotNow(14));
         todo.hid(14);
         assert_eq!(todo.key(Key::Undo, 0), Do::Unhide(14));
-        todo.undone();
+        todo.undone(Undo::NotNow(14));
         assert!(todo.undo.is_empty());
         todo.menu = Some("mail:14".to_owned());
         assert_eq!(todo.intent("mail:14", "menu_closed", 0), Do::Draw);
@@ -1028,9 +1199,14 @@ mod tests {
             Do::Review("waiting:dictionary".to_owned())
         );
         assert_eq!(todo.intent("mail:14", "draft", 0), Do::Draft(14));
+        todo.settled(14);
         assert_eq!(todo.intent("mail:14", "reply", 0), Do::Reply(14));
+        todo.settled(14);
         assert_eq!(todo.intent("task:12", "draft", 0), Do::Draw);
-        assert_eq!(todo.intent("task:12", "done", 0), Do::Tick(12));
+        assert_eq!(
+            todo.intent("task:12", "done", 0),
+            Do::Tick { task: 12, n: 3 }
+        );
     }
 
     /// Spec 1049 5.7 (spec 391 R-14): the panel opens on To do while the ring is on and the first
@@ -1041,5 +1217,237 @@ mod tests {
         assert_eq!(opening_tab(true, Some((2, 5)), 5), 0);
         assert_eq!(opening_tab(false, Some((2, 4)), 5), 0);
         assert_eq!(opening_tab(false, None, 5), 0);
+    }
+
+    fn github(id: TaskId) -> Line {
+        Line {
+            source: "github".to_owned(),
+            ..line(id, &[])
+        }
+    }
+
+    /// Spec 1049 5.6, AC-8 (review of slice 3, critic 1): a To do read without the task can land
+    /// between the tick's store write and its answer. The ticked row still stays drawn done, with
+    /// its offer under it, so the offer is never on a row the model does not show, and ↵ answers
+    /// only an offer that is on screen.
+    #[test]
+    fn a_read_before_the_ticks_answer_keeps_the_row_and_its_offer() {
+        let mut todo = todo_with(vec![github(1), line(2, &[])]);
+        todo.selected = Some(0);
+        let Do::Tick { task: 1, n } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.read(build(&lines(vec![line(2, &[])]), &HashSet::new()), 50);
+        todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 100);
+        let rows = todo.rows(100);
+        assert_eq!(rows[0].0.id, "task:1");
+        assert!(rows[0].0.done);
+        let offer = todo.offer_view(100).expect("the offer shows");
+        assert!(rows.iter().any(|(r, _)| r.id == offer.row_id));
+        assert_eq!(
+            todo.key(Key::Enter, 600),
+            Do::Answer {
+                task: 1,
+                close: true
+            }
+        );
+        // An offer whose row is not on screen is never answered by ↵, nor drawn.
+        let mut todo = todo_with(vec![line(2, &[])]);
+        todo.offer = Some(Offer {
+            task: 1,
+            row_id: "task:1".to_owned(),
+            question: "Close it in GitHub too?".to_owned(),
+            at_ms: 0,
+            keyed: false,
+        });
+        assert_eq!(todo.offer_view(600), None);
+        assert_ne!(
+            todo.key(Key::Enter, 600),
+            Do::Answer {
+                task: 1,
+                close: true
+            }
+        );
+        assert_eq!(todo.offer, None);
+    }
+
+    /// Spec 1049 5.6, AC-8 (review of slice 3, critic 1): a tick's answer that comes after the
+    /// panel closed and opened again belongs to the earlier opening: it changes nothing, so no
+    /// offer ↵ could answer shows in the new opening.
+    #[test]
+    fn a_ticks_answer_for_an_earlier_opening_changes_nothing() {
+        let mut todo = todo_with(vec![github(1)]);
+        todo.selected = Some(0);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.opened();
+        todo.read(build(&lines(Vec::new()), &HashSet::new()), 10);
+        let before = todo.clone();
+        todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 100);
+        assert_eq!(todo, before);
+        assert_eq!(todo.key(Key::Enter, 600), Do::Draw);
+        // Nor does an earlier action's failure.
+        todo.tick_failed(n, "late".to_owned());
+        assert_eq!(todo.note, None);
+        // The same task ticked again in the new opening is its own action.
+        let mut todo = todo_with(vec![github(1)]);
+        todo.selected = Some(0);
+        let Do::Tick { n: old, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.opened();
+        todo.read(build(&lines(vec![github(1)]), &HashSet::new()), 10);
+        todo.selected = Some(0);
+        let Do::Tick { n: new, .. } = todo.key(Key::Enter, 20) else {
+            panic!("a tick");
+        };
+        todo.ticked(old, Some("Close it in GitHub too?".to_owned()), 30);
+        assert_eq!(todo.offer, None);
+        todo.ticked(new, Some("Close it in GitHub too?".to_owned()), 40);
+        assert!(todo.offer.is_some());
+    }
+
+    /// Spec 1049 5.6, AC-8 (review of slice 3, both critics): two fast ⌘Z take back one entry;
+    /// the answer removes the entry it was for even if a Not now landed on the stack meanwhile;
+    /// an untick refused because the task is no longer done drops its entry, so the ones under it
+    /// can still be undone, and any other failure keeps it.
+    #[test]
+    fn undo_takes_back_one_entry_at_a_time() {
+        let mut todo = todo_with(vec![line(1, &[]), mail(14)]);
+        todo.undo = vec![Undo::Tick(1)];
+        assert_eq!(todo.key(Key::Undo, 0), Do::Untick(1));
+        assert_eq!(todo.key(Key::Undo, 10), Do::Nothing);
+        // A Not now ends while the untick runs.
+        todo.hid(14);
+        todo.undone(Undo::Tick(1));
+        assert_eq!(todo.undo, [Undo::NotNow(14)]);
+        assert_eq!(todo.key(Key::Undo, 20), Do::Unhide(14));
+        todo.undone(Undo::NotNow(14));
+        assert!(todo.undo.is_empty());
+
+        todo.undo = vec![Undo::NotNow(14), Undo::Tick(1)];
+        assert_eq!(todo.key(Key::Undo, 30), Do::Untick(1));
+        todo.undo_failed(Undo::Tick(1), "offline".to_owned(), false);
+        assert_eq!(todo.undo, [Undo::NotNow(14), Undo::Tick(1)]);
+        assert_eq!(todo.note.as_deref(), Some("offline"));
+        assert_eq!(todo.key(Key::Undo, 40), Do::Untick(1));
+        todo.undo_failed(
+            Undo::Tick(1),
+            "Only a done task can be undone".to_owned(),
+            true,
+        );
+        assert_eq!(todo.undo, [Undo::NotNow(14)]);
+        assert_eq!(todo.key(Key::Undo, 50), Do::Unhide(14));
+    }
+
+    /// Spec 1049 5.6 (owner, 19 December 2026): ⌘Z after the offer's Yes brings the task back
+    /// and says the GitHub issue is still closed; after a No, or with no offer, it says nothing.
+    #[test]
+    fn undo_after_yes_says_the_issue_is_still_closed() {
+        let mut todo = todo_with(vec![github(1), github(2)]);
+        todo.selected = Some(0);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 100);
+        assert_eq!(
+            todo.intent("task:1", "offer_yes", 200),
+            Do::Answer {
+                task: 1,
+                close: true
+            }
+        );
+        todo.closed_at_source(1);
+        assert_eq!(todo.key(Key::Undo, 300), Do::Untick(1));
+        todo.undone(Undo::Tick(1));
+        assert_eq!(todo.info.as_deref(), Some(STILL_CLOSED));
+        assert_eq!(todo.note, None);
+
+        todo.selected = Some(1);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 400) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 500);
+        assert_eq!(todo.info, None);
+        todo.intent("task:2", "offer_no", 600);
+        assert_eq!(todo.key(Key::Undo, 700), Do::Untick(2));
+        todo.undone(Undo::Tick(2));
+        assert_eq!(todo.info, None);
+    }
+
+    /// Spec 1049 R-9 (review of slice 3, critic 2): reads are numbered when they start; one that
+    /// started before the newest taken in is dropped, so a late, older read never replaces it.
+    #[test]
+    fn only_the_newest_read_is_taken() {
+        let mut todo = Todo::default();
+        let older = todo.next_read();
+        let newer = todo.next_read();
+        assert!(todo.newer_read(newer));
+        assert!(!todo.newer_read(older));
+        assert!(!todo.newer_read(newer));
+        todo.opened();
+        let after = todo.next_read();
+        assert!(after > newer);
+        assert!(todo.newer_read(after));
+    }
+
+    /// Spec 1049 5.6, R-11 (review of slice 3, critic 1): a double ↵ (or ↵ then a click) on a
+    /// mail row starts one Draft, and ⌘↵ one Reply, until it ends.
+    #[test]
+    fn a_double_enter_on_mail_drafts_once() {
+        let mut todo = todo_with(vec![mail(14)]);
+        todo.selected = Some(0);
+        assert_eq!(todo.key(Key::Enter, 0), Do::Draft(14));
+        assert_eq!(todo.key(Key::Enter, 5), Do::Nothing);
+        assert_eq!(todo.intent("mail:14", "draft", 6), Do::Nothing);
+        assert_eq!(todo.key(Key::CmdEnter, 7), Do::Nothing);
+        todo.settled(14);
+        assert_eq!(todo.key(Key::CmdEnter, 8), Do::Reply(14));
+        assert_eq!(todo.key(Key::CmdEnter, 9), Do::Nothing);
+        todo.settled(14);
+        assert_eq!(todo.key(Key::Enter, 10), Do::Draft(14));
+    }
+
+    /// Spec 1049 5.4, 5.6 (coordinator, 19 December 2026): ⇧↵ is the panel's only while a mail
+    /// row is selected.
+    #[test]
+    fn shift_return_is_wanted_only_on_a_mail_row() {
+        let mut todo = todo_with(vec![line(1, &[]), mail(14)]);
+        assert!(!todo.mail_selected(0));
+        todo.selected = Some(0);
+        assert!(!todo.mail_selected(0));
+        todo.selected = Some(1);
+        assert!(todo.mail_selected(0));
+    }
+
+    /// Spec 1049 5.4, 5.6 (coordinator, 19 December 2026): from ⇧↵ (or a click's `menu_opened`)
+    /// until the menu closes, a ↑ ↓ ↵ ⌘↵ ⇧↵ the holder took before it let go neither moves the
+    /// selection nor acts on a row.
+    #[test]
+    fn the_selection_holds_while_the_menu_opens() {
+        // Tasks come before mail: the mail row is the second.
+        let mut todo = todo_with(vec![mail(14), line(1, &[])]);
+        todo.selected = Some(1);
+        assert_eq!(todo.key(Key::ShiftEnter, 0), Do::Draw);
+        for key in [
+            Key::Down,
+            Key::Up,
+            Key::Enter,
+            Key::CmdEnter,
+            Key::ShiftEnter,
+        ] {
+            assert_eq!(todo.key(key, 1), Do::Nothing);
+            assert_eq!(todo.selected_id(1).as_deref(), Some("mail:14"));
+        }
+        assert_eq!(todo.menu.as_deref(), Some("mail:14"));
+        todo.intent("mail:14", "menu_closed", 2);
+        assert_eq!(todo.key(Key::Up, 3), Do::Draw);
+        assert_eq!(todo.selected_id(3).as_deref(), Some("task:1"));
+        // The same after a click on ⋯.
+        todo.selected = Some(1);
+        todo.intent("mail:14", "menu_opened", 4);
+        assert_eq!(todo.key(Key::Enter, 5), Do::Nothing);
+        assert_eq!(todo.selected_id(5).as_deref(), Some("mail:14"));
     }
 }

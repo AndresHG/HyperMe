@@ -13,7 +13,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "macos")]
@@ -184,6 +184,9 @@ fn card_key(code: u16, modifiers: Modifiers) -> Option<CardKey> {
 #[derive(Debug, Clone)]
 pub struct KeyGate {
     keys: Vec<CardKey>,
+    /// A declared key taken only while its flag is set, read at each key-down (the native
+    /// panel's ⇧↵, only with a mail row selected). Unset, it is typing like any other key.
+    only_while: Option<(CardKey, &'static AtomicBool)>,
     /// Keys pressed since the card appeared: a key already down before (an Enter still
     /// repeating) never counts.
     down: HashSet<u16>,
@@ -196,9 +199,25 @@ impl KeyGate {
     pub fn new(keys: &[CardKey], typing: bool) -> KeyGate {
         KeyGate {
             keys: keys.to_vec(),
+            only_while: None,
             down: HashSet::new(),
             released: typing || keys.is_empty(),
         }
+    }
+
+    /// Takes `key` only while `flag` is set, read when the key goes down; with the flag unset
+    /// the key reaches the app in front as typed and, as any key the card does not take, lets
+    /// go of the keys (the typing rule).
+    pub fn only_while(mut self, key: CardKey, flag: &'static AtomicBool) -> KeyGate {
+        self.only_while = Some((key, flag));
+        self
+    }
+
+    fn wanted(&self, key: CardKey) -> bool {
+        self.keys.contains(&key)
+            && self
+                .only_while
+                .is_none_or(|(k, flag)| k != key || flag.load(Ordering::SeqCst))
     }
 
     pub fn released(&self) -> bool {
@@ -243,7 +262,7 @@ impl KeyGate {
                 modifiers,
                 repeat,
             } => {
-                let declared = card_key(code, modifiers).filter(|k| self.keys.contains(k));
+                let declared = card_key(code, modifiers).filter(|k| self.wanted(*k));
                 match (declared, repeat) {
                     // The repeat of an arrow the sheet took moves on (spec 391, R-25).
                     (Some(key), true) if self.down.contains(&code) && key.repeats() => {
@@ -368,6 +387,19 @@ impl<T: CardKeyTap> CardKeys<T> {
         secure: bool,
         sink: Sink,
     ) -> KeysState {
+        self.card_shown_when(keys, None, typing, secure, sink)
+    }
+
+    /// [`CardKeys::card_shown`], with one of `keys` taken only while its flag is set
+    /// ([`KeyGate::only_while`]).
+    pub fn card_shown_when(
+        &mut self,
+        keys: &[CardKey],
+        only_while: Option<(CardKey, &'static AtomicBool)>,
+        typing: bool,
+        secure: bool,
+        sink: Sink,
+    ) -> KeysState {
         self.held = None;
         self.serial += 1;
         if keys.is_empty() {
@@ -376,7 +408,10 @@ impl<T: CardKeyTap> CardKeys<T> {
         if secure {
             return KeysState::Unavailable;
         }
-        let gate = KeyGate::new(keys, typing);
+        let mut gate = KeyGate::new(keys, typing);
+        if let Some((key, flag)) = only_while {
+            gate = gate.only_while(key, flag);
+        }
         if gate.released() {
             return KeysState::Click;
         }
@@ -620,6 +655,37 @@ mod tests {
         assert_eq!(gate.on(down(code::RETURN, both)), Verdict::Release);
         let mut gate = KeyGate::new(&panel, false);
         assert_eq!(gate.on(down(code::ESCAPE, SHIFT)), Verdict::Release);
+    }
+
+    /// Spec 1049 5.6 (coordinator, 19 December 2026): the native panel's ⇧↵ is taken only while
+    /// its flag says a mail row is selected, read at each key-down. Otherwise it reaches the app
+    /// in front as typed and, as any key the panel does not take, lets go of the keys: the
+    /// typing rule, so a ⇧↵ typed into a chat app never leaves a later ↵ to the panel.
+    #[test]
+    fn shift_return_only_while_its_flag_is_set() {
+        static MAIL: AtomicBool = AtomicBool::new(false);
+        let panel = [CardKey::Return, CardKey::ShiftReturn, CardKey::Escape];
+        let gate = || KeyGate::new(&panel, false).only_while(CardKey::ShiftReturn, &MAIL);
+        let mut off = gate();
+        assert_eq!(off.on(down(code::RETURN, SHIFT)), Verdict::Release);
+        assert!(off.released());
+        assert!(!off.pending_ups(), "its release is the app's too");
+        let mut on = gate();
+        MAIL.store(true, Ordering::SeqCst);
+        assert_eq!(
+            on.on(down(code::RETURN, SHIFT)),
+            Verdict::Take(CardKey::ShiftReturn)
+        );
+        // Read at each key: the flag turning off lets the next ⇧↵ through.
+        MAIL.store(false, Ordering::SeqCst);
+        assert_eq!(on.on(KeyIn::Up { code: code::RETURN }), Verdict::Swallow);
+        assert_eq!(on.on(down(code::RETURN, SHIFT)), Verdict::Release);
+        // Other keys are untouched by the flag.
+        let mut other = gate();
+        assert_eq!(
+            other.on(down(code::RETURN, NONE)),
+            Verdict::Take(CardKey::Return)
+        );
     }
 
     /// A key held down before the card appeared, such as an Enter still repeating, does not

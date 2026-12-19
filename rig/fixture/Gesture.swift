@@ -5,7 +5,9 @@
 //
 //   gesture move <x> <y>       the pointer to a point (global, top-left origin)
 //   gesture click <x> <y>      the pointer there, then one left click
-//   gesture key escape hid|session   one press of Escape, at that level
+//   gesture key escape|down|return|shift_return|cmd_z hid|session
+//                              one press of that key, with its modifier when it has one, at that
+//                              level (spec 1049 slice 3: the panel's keys as a hand types them)
 //   gesture dock <pid>         one left click on that app's tile in the Dock (#1028), found
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
@@ -39,7 +41,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|return|shift_return|cmd_z hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -239,15 +241,26 @@ case "click":
 case "key":
     // `hid` posts where a keyboard's keys enter; `session` where the login session's do (after
     // the HID level's taps).
-    guard args.count == 3, args[1] == "escape", ["hid", "session"].contains(args[2]) else { usage() }
+    // Virtual key codes as a US keyboard sends them; the flags are written out on the line before
+    // each post (issue 960), Shift or Command on the press of ⇧↵ and ⌘Z only.
+    let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "return": 36, "shift_return": 36, "cmd_z": 6]
+    guard args.count == 3, let code = codes[args[1]], ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down) else {
-            FileHandle.standardError.write("gesture: the Escape event could not be made\n".data(using: .utf8)!)
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+            FileHandle.standardError.write("gesture: the \(args[1]) event could not be made\n".data(using: .utf8)!)
             exit(1)
         }
-        event.flags = []
-        event.post(tap: at)
+        if down && args[1] == "shift_return" {
+            event.flags = .maskShift
+            event.post(tap: at)
+        } else if down && args[1] == "cmd_z" {
+            event.flags = .maskCommand
+            event.post(tap: at)
+        } else {
+            event.flags = []
+            event.post(tap: at)
+        }
         usleep(60_000)
     }
 case "hold":

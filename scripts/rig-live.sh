@@ -625,7 +625,7 @@ data_dir=""
 report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed" "$dock_switched" "$dock_clicked"
 report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 
-# --- Run 2d: a hovered mail row (spec 1049 slice 3, AC-8, R-10) --------------------------------
+# --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -
 
 # A start of its own with the panel's Google seed (rig/google/panel.toml: thread-t1 waits for a
 # reply), pulled through Gmail's Review, so To do has a mail row. A real click on Hyper opens the
@@ -671,6 +671,84 @@ features = [\"gmail\", \"calendar\"]"; then
     fi
     "$gesture" key escape hid
     until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after Escape"
+    # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): the panel's keys as a hand types
+    # them, with the fixture in front. A real click on Hyper; real ↓ to the mail row; ⇧↵ opens ⋯;
+    # ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
+    # item); ⌘Z brings the row back. Closed and opened again: ↓ to the row, ⇧↵, and Esc closes
+    # only the menu. None of these keys reach the fixture. Closed and opened a third time, with
+    # nothing selected: a real ⇧↵ reaches the fixture's field (the coordinator's item 11). The
+    # trees, menus and the fixture's keys are kept as evidence (menu-keys/).
+    menu_keys="$work/menu-keys"
+    mkdir -p "$menu_keys"
+    # keys_since <line>: the keys the fixture received after that line of its log.
+    keys_since() { tail -n +$(($1 + 1)) "$flog" | grep '^keydown ' || true; }
+    # to_mail <tree>: real ↓ from no selection to the mail row of that tree.
+    to_mail() {
+      local downs k
+      downs=$(panel_downs "$1" "$(panel_row "$1" mail)") || return 1
+      for k in ${downs//,/ }; do
+        "$gesture" key "$k" hid
+        sleep 0.2
+      done
+      sleep 0.5
+    }
+    front
+    from=$(wc -l < "$flog")
+    # shellcheck disable=SC2086 # the bubble's "x y"
+    "$gesture" click $hover_bubble
+    if until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$menu_keys/opened.jsonl"
+      if to_mail "$menu_keys/opened.jsonl"; then
+        panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/selected.jsonl"
+        "$gesture" key shift_return hid
+        until_n 5 menu_read
+        cp "$work/panel/menu.jsonl" "$menu_keys/menu.jsonl" 2> /dev/null
+        for k in down down down return; do
+          "$gesture" key "$k" hid
+          sleep 0.3
+        done
+        sleep 1
+        panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/chose.jsonl"
+        "$gesture" key cmd_z hid
+        sleep 1
+        panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/undone.jsonl"
+      fi
+      # shellcheck disable=SC2086 # the bubble's "x y"
+      "$gesture" click $hover_bubble
+      until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
+      # shellcheck disable=SC2086 # the bubble's "x y"
+      "$gesture" click $hover_bubble
+      if until_n 10 panel_read && to_mail "$work/panel/tree.jsonl"; then
+        "$gesture" key shift_return hid
+        until_n 5 menu_read
+        cp "$work/panel/menu.jsonl" "$menu_keys/menu2.jsonl" 2> /dev/null
+        "$gesture" key escape hid
+        sleep 1
+        menu_read
+        cp "$work/panel/menu.jsonl" "$menu_keys/menu-after-escape.jsonl" 2> /dev/null
+        panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/after-escape.jsonl"
+      fi
+      keys_since "$from" > "$menu_keys/swallowed.txt"
+      # shellcheck disable=SC2086 # the bubble's "x y"
+      "$gesture" click $hover_bubble
+      until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
+      # shellcheck disable=SC2086 # the bubble's "x y"
+      "$gesture" click $hover_bubble
+      if until_n 10 panel_read; then
+        cp "$work/panel/tree.jsonl" "$menu_keys/third.jsonl"
+        from=$(wc -l < "$flog")
+        "$gesture" key shift_return hid
+        sleep 1
+        keys_since "$from" > "$menu_keys/passed.txt"
+        menu_read
+        cp "$work/panel/menu.jsonl" "$menu_keys/menu-passed.jsonl" 2> /dev/null
+        # shellcheck disable=SC2086 # the bubble's "x y"
+        "$gesture" click $hover_bubble
+        until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
+      fi
+    else
+      say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper, for the panel's keys"
+    fi
   fi
   stop
 elif [ -n "${RIG_READER:-}" ]; then
@@ -679,6 +757,7 @@ elif [ -n "${RIG_READER:-}" ]; then
 fi
 data_dir=""
 report_check panel_mail_row_hover hover_verdict "$hover"
+report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 

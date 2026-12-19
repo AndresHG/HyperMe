@@ -73,7 +73,7 @@ tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_tick_and_undo panel_github_close_needs_yes"
-tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame"
+tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
 # Spec 1049 AC-7 (the empty line): a start with nothing to do (`empty`).
@@ -1616,13 +1616,33 @@ offer_is() { panel_read && [ "$(panel_offer_state "$work/panel/tree.jsonl" "$2")
 # closes_of_the_issue: how many times the stand-in GitHub server closed the seeded issue.
 closes_of_the_issue() { github_closed | grep -cxF "$PANEL_GITHUB_CLOSED"; }
 
+# The line To do shows after ⌘Z took back a tick whose GitHub issue the offer's Yes closed
+# (panel_todo::STILL_CLOSED; owner, 19 December 2026).
+PANEL_STILL_CLOSED="The GitHub issue is still closed."
+# panel_still_closed_verdict <tree> <task status> <closed before ⌘Z> <closed after ⌘Z>: ⌘Z after the
+# Yes opened the task again in the store and To do says the GitHub issue is still closed, while the
+# stand-in GitHub server's closes are the same before and after (the issue closed once, nothing
+# new sent). Says each fault.
+panel_still_closed_verdict() {
+  local info bad=0
+  info=$(panel_text "$1" info)
+  if [ "$2" != open ]; then echo "⌘Z after the Yes left the task ${2:-(unread)}, not open"; bad=1; fi
+  if [ "$info" != "$PANEL_STILL_CLOSED" ]; then echo "the info line says '${info}', not $PANEL_STILL_CLOSED"; bad=1; fi
+  if [ "$3" != "$4" ]; then echo "the GitHub stand-in's closes changed with ⌘Z ('$3' then '$4')"; bad=1; fi
+  if [ "$(printf '%s\n' "$4" | grep -cxF "$PANEL_GITHUB_CLOSED")" != 1 ]; then
+    echo "$PANEL_GITHUB_CLOSED was closed $(printf '%s\n' "$4" | grep -cxF "$PANEL_GITHUB_CLOSED") times, not once"; bad=1
+  fi
+  return "$bad"
+}
+
 # AC-8 (5.6, R-14a, spec 391 R-18): the GitHub task's offer. A double ↵ on the selected row (the
 # second ↵ while the tick runs) leaves an offer only a click answers: no ⏎ on it, and a later ↵
 # closes nothing; its Not now (a click) answers it without closing. ⌘Z opens the task again.
 # Ticked again by a click, a ↵ well within 400 ms of the offer closes nothing; a ↵ after it closes
-# rig-example/demo#7, exactly once.
+# rig-example/demo#7, exactly once. Then ⌘Z opens the task again and To do says the issue is still
+# closed, and nothing more reaches the GitHub stand-in (owner, 19 December 2026).
 panel_github_close_needs_yes() {
-  local t=panel_github_close_needs_yes why id row downs seen sent
+  local t=panel_github_close_needs_yes why id row downs seen sent closed
   id=$(github_task)
   row="task:$id"
   if why=$(panel_open); then
@@ -1660,13 +1680,26 @@ panel_github_close_needs_yes() {
       else
         panel_intent "$row" offer_yes
         sleep 1
-        [ "$(closes_of_the_issue)" = 1 ] || why="$PANEL_GITHUB_CLOSED was closed $(closes_of_the_issue) times, not once"
+        if [ "$(closes_of_the_issue)" != 1 ]; then
+          why="$PANEL_GITHUB_CLOSED was closed $(closes_of_the_issue) times, not once"
+        else
+          closed=$(github_closed)
+          if ! panel_keys cmd-z || ! until_n 5 task_is "$id" open; then
+            why="⌘Z after the Yes left $row $(task_status "$id")"
+          else
+            until_n 5 info_shown
+            panel_keep "$t-undone"
+            sleep 1
+            why=$(panel_still_closed_verdict "$work/panel/tree.jsonl" "$(task_status "$id")" "$closed" "$(github_closed)")
+          fi
+        fi
       fi
     fi
   fi
   panel_close
   report "$t" "$why"
 }
+info_shown() { panel_read && [ "$(panel_text "$work/panel/tree.jsonl" info)" = "$PANEL_STILL_CLOSED" ]; }
 # until_fast <tenths of a second> <command...>: as until_n, every 0.05 s for the 400 ms rule.
 until_fast() {
   local limit=$(($1 * 2))
@@ -1798,6 +1831,52 @@ panel_mail_more_menu() {
     until_n 5 home_is_open
   fi
   if home_is_open; then gone_home; fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_summarise_verdict <said before> <said after> <writes> <card before> <card after>: AC-8
+# (5.6; review of slice 3, critic 2): Summarise in Chat from ⋯. The stand-in model got the
+# thread's words more times after than before (it runs after panel_draft_takes_the_frame, in the
+# same start, which proves they reach the model only on the user's own action, so "before" is the
+# Draft's); the answer card for "Lunch on Thursday?" was not on the pill's page before and is
+# after; the stand-in Google connector got nothing but reads. Says each fault.
+panel_summarise_verdict() {
+  local bad=0
+  if ! [ "$1" -ge 0 ] 2> /dev/null; then echo "the model's requests could not be read before Summarise ('$1')"; bad=1
+  elif ! [ "${2:-0}" -gt "$1" ] 2> /dev/null; then echo "the stand-in model got no request with the thread's words for the summary (${1} then ${2:-unread})"; bad=1; fi
+  if [ "$3" != 0 ]; then echo "the stand-in Google connector got ${3:-an unread count of} calls that are not reads"; bad=1; fi
+  if [ "$4" != false ]; then echo "the pill's page showed Lunch on Thursday? before Summarise"; bad=1; fi
+  if [ "$5" != true ]; then echo "no summary card for Lunch on Thursday? 20 s after Summarise"; bad=1; fi
+  return "$bad"
+}
+summary_shown() { page_has pill "Lunch on Thursday?"; }
+
+# AC-8 (5.6; review of slice 3, critic 2): Summarise in Chat chosen from ⋯ on the mail row (⇧↵,
+# then the reader's menu choice): the summary command for that thread runs, its card shows the
+# thread's title on the pill's page, the model gets the thread's words only now, and the stand-in
+# Google connector gets nothing but reads.
+panel_mail_summarise() {
+  local t=panel_mail_summarise why before after writes card_before card_after=false
+  before=$(thread_said)
+  if summary_shown; then card_before=true; else card_before=false; fi
+  if why=$(panel_menu_on_mail); then
+    if ! menu_choose "Summarise in Chat"; then
+      why="Summarise in Chat could not be chosen: $(cat "$work/panel/chose.json" 2> /dev/null)"
+    else
+      if until_n 20 summary_shown; then card_after=true; fi
+      pill_text > "$work/panel/$t-pill.txt"
+      after=$(thread_said)
+      writes=$(google_writes)
+      why=$(panel_summarise_verdict "$before" "$after" "$writes" "$card_before" "$card_after")
+    fi
+  fi
+  if menu_read; then
+    menu_choose "Open in HyperMe"
+    until_n 5 home_is_open
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
   panel_close
   report "$t" "$why"
 }
@@ -2447,7 +2526,8 @@ start_of() {
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
     panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
-    panel_mail_row_actions | panel_mail_more_menu | panel_draft_takes_the_frame) echo panel ;;
+    panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
+    panel_draft_takes_the_frame) echo panel ;;
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_todo_empty) echo empty ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
