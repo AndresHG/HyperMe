@@ -593,11 +593,7 @@ fn command_key_listener(
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
-            let event = match event {
-                Event::KeyDown => Event::CommandKeyDown,
-                other => other,
-            };
-            let down = event == Event::CommandKeyDown;
+            let (event, down) = command_key_event(event);
             if events.send(event).await.is_err() {
                 return;
             }
@@ -607,6 +603,15 @@ fn command_key_listener(
         }
     });
     Some(listener)
+}
+
+/// The event a press of the command key sends, and whether the Commands host is warmed after
+/// it: on its key-down only (spec 1037, R-9).
+fn command_key_event(event: Event) -> (Event, bool) {
+    match event {
+        Event::KeyDown => (Event::CommandKeyDown, true),
+        other => (other, false),
+    }
 }
 
 /// Opens the Commands model's host ahead of time, on the command key only (spec 1037, R-9; the
@@ -4558,6 +4563,17 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then
+    /// warms the Commands host; its key-up warms nothing (the mutants run of PR 1097).
+    #[test]
+    fn only_the_command_keys_key_down_warms_the_commands_host() {
+        assert_eq!(
+            command_key_event(Event::KeyDown),
+            (Event::CommandKeyDown, true)
+        );
+        assert_eq!(command_key_event(Event::KeyUp), (Event::KeyUp, false));
+    }
 
     /// T-11 AC-3 (#836 item 3, spec 577 R-15c, W2): as a command's card is armed, the result of
     /// the Draft write in flight goes on once with its write's id; the same result again, or the
