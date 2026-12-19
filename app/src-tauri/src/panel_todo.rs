@@ -1791,4 +1791,162 @@ mod tests {
         assert_eq!(view.question, "Close #350 in GitHub?");
         assert_eq!(view.full, "Close AndresHG/HyperMe#350 in GitHub too?");
     }
+
+    /// Spec 1049 5.6, AC-8: a later pull that stamps the same last message with a new time (a
+    /// date HyperMe cannot read) is no new message: the thread hidden by Not now stays hidden.
+    #[test]
+    fn a_restamped_message_keeps_the_thread_hidden() {
+        let was = mark("sam@example.com", "Lunch on Thursday?");
+        let again = mark("sam@example.com", "Lunch on Thursday?");
+        assert!(still_hidden((100, &was), Some((160, &again))));
+    }
+
+    /// Spec 1049 5.6, AC-8: a ticked GitHub row stays drawn done past its 600 ms while its offer
+    /// shows, even when a read no longer has the task, so the offer is never under a folded row.
+    #[test]
+    fn a_ticked_row_stays_while_its_offer_shows() {
+        let mut todo = todo_with(vec![github(1), line(2, &[])]);
+        todo.selected = Some(0);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 100);
+        let later = 100 + TICK_STAYS_MS + 1000;
+        todo.read(build(&lines(vec![line(2, &[])]), &HashSet::new()), later);
+        let rows = todo.rows(later);
+        assert_eq!((rows[0].0.id.as_str(), rows[0].0.done), ("task:1", true));
+        assert!(todo.offer_view(later).is_some());
+    }
+
+    /// Spec 1049 5.6, AC-8: a ⋯ menu whose mail row left with a read closes, though other rows
+    /// stay.
+    #[test]
+    fn a_menu_closes_when_its_row_leaves_among_others() {
+        let mut todo = todo_with(vec![mail(14), mail(15)]);
+        assert_eq!(todo.intent("mail:14", "more", 0), Do::Draw);
+        todo.read(build(&lines(vec![mail(15)]), &HashSet::new()), 10);
+        assert_eq!(todo.menu, None);
+    }
+
+    /// Spec 1049 R-9 (review of slice 3, critic 2): a read that started before the newest read
+    /// taken in, and ends after the panel opened again, is still dropped.
+    #[test]
+    fn an_older_read_ending_after_a_reopen_is_dropped() {
+        let mut todo = Todo::default();
+        let older = todo.next_read();
+        let newer = todo.next_read();
+        assert!(todo.newer_read(newer));
+        todo.opened();
+        assert!(!todo.newer_read(older));
+    }
+
+    /// Spec 1049 5.6, AC-8: while a Draft runs, ↵ waits on every row, Join included.
+    #[test]
+    fn enter_waits_on_any_row_while_a_draft_runs() {
+        let mut todo = Todo::default();
+        todo.read(
+            build(
+                &Source {
+                    event: Some(event(Some("https://meet.example/abc"))),
+                    lines: vec![mail(14)],
+                    ..Source::default()
+                },
+                &HashSet::new(),
+            ),
+            0,
+        );
+        assert_eq!(todo.intent("mail:14", "draft", 0), Do::Draft(14));
+        todo.selected = Some(0);
+        assert_eq!(todo.key(Key::Enter, 10), Do::Nothing);
+    }
+
+    /// Spec 1049 5.6, AC-8: two rows ticked a moment apart both stay drawn done at their places,
+    /// though the read after them has neither.
+    #[test]
+    fn two_ticks_both_stay_drawn_done() {
+        let mut todo = todo_with(vec![line(1, &[]), line(2, &[]), line(3, &[])]);
+        todo.selected = Some(0);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, None, 0);
+        todo.selected = Some(1);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 50) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, None, 100);
+        todo.read(build(&lines(vec![line(3, &[])]), &HashSet::new()), 150);
+        let rows: Vec<_> = todo
+            .rows(150)
+            .into_iter()
+            .map(|(r, _)| (r.id, r.done))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("task:1".to_owned(), true),
+                ("task:2".to_owned(), true),
+                ("task:3".to_owned(), false)
+            ]
+        );
+    }
+
+    /// Spec 1049 5.6, R-11: the end of another task's Draft or Reply does not end the one that
+    /// runs: ↵ and a click still wait.
+    #[test]
+    fn another_tasks_end_leaves_the_running_draft() {
+        let mut todo = todo_with(vec![mail(14), mail(15)]);
+        assert_eq!(todo.intent("mail:14", "draft", 0), Do::Draft(14));
+        todo.settled(15);
+        assert_eq!(todo.intent("mail:14", "draft", 10), Do::Nothing);
+    }
+
+    /// Spec 1049 5.6, AC-8: ⌘Z on one of two ticks takes back only that one; the other stays
+    /// drawn done.
+    #[test]
+    fn undoing_one_tick_leaves_the_other_done() {
+        let mut todo = todo_with(vec![line(1, &[]), line(2, &[])]);
+        todo.selected = Some(0);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, None, 0);
+        todo.selected = Some(1);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 50) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, None, 100);
+        todo.undone(Undo::Tick(1));
+        let done: Vec<_> = todo.rows(150).into_iter().map(|(r, _)| r.done).collect();
+        assert_eq!(done, [false, true]);
+    }
+
+    /// Spec 1049 5.6, AC-8: ⌘Z on a tick takes its offer away with it, so a late Yes cannot close
+    /// the issue of a task that is open again.
+    #[test]
+    fn an_untick_takes_its_offer_away() {
+        let mut todo = todo_with(vec![github(1)]);
+        todo.selected = Some(0);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 100);
+        todo.undone(Undo::Tick(1));
+        assert_eq!(todo.offer_view(200), None);
+    }
+
+    /// Spec 1049 5.6, AC-8: a tick's offer that came while the ⋯ menu showed is still there once
+    /// the menu closes with no choice: closing the menu is no answer to the offer.
+    #[test]
+    fn closing_the_menu_keeps_an_offer_that_came_meanwhile() {
+        let mut todo = todo_with(vec![github(1), mail(14)]);
+        todo.selected = Some(0);
+        let Do::Tick { n, .. } = todo.key(Key::Enter, 0) else {
+            panic!("a tick");
+        };
+        assert_eq!(todo.intent("mail:14", "more", 10), Do::Draw);
+        todo.ticked(n, Some("Close it in GitHub too?".to_owned()), 100);
+        assert_eq!(todo.intent("mail:14", "menu_closed", 200), Do::Draw);
+        assert!(todo.offer_view(200).is_some());
+    }
 }
