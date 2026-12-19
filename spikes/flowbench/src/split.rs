@@ -381,22 +381,46 @@ pub struct Options<'a> {
     pub now: PrimitiveDateTime,
     pub time_zone: String,
     pub app: String,
-    /// The app's dictionary line for every case ([`dictionary_line`]); empty for none.
+    /// The app's dictionary line for every case ([`dictionary_line`]).
     pub dictionary: String,
+    /// How many terms the `--dictionary` file gave, for the report; 0 without one.
+    pub dictionary_terms: usize,
+    /// Stop asking once the calls' price passes this many USD (AC-14's paid run); None: no cap.
+    pub cap_usd: Option<f64>,
 }
 
-/// #1037, AC-14: the dictionary line the app puts in a command's context, from a file in the
-/// app's dictionary format (`Dictionary::parse`), at the default config's cap. Refused when the
-/// file holds no term, so a run that meant ten terms never runs with none.
-pub fn dictionary_line(text: &str) -> Result<String> {
+/// #1037, AC-14: the dictionary line the app puts in a command's context. As the app does
+/// (`dictionary::current`), the stored dictionary, here the file in the app's format or none,
+/// goes through `dictionary::live`, which always adds the built-in name "Hyper", at the default
+/// config's cap. A file that holds no term is refused, so a run that meant ten terms never runs
+/// with none. Returns the line and the file's term count.
+pub fn dictionary_line(text: Option<&str>) -> Result<(String, usize)> {
+    use hyperme_core::dictionary::{Dictionary, live};
     let cap = hyperme_core::config::Config::default()
         .dictation
         .dictionary_prompt_cap as usize;
-    let line = hyperme_core::dictionary::Dictionary::parse(text).prompt_line(cap);
-    if line.is_empty() {
-        bail!("the dictionary file holds no term, or more than the cap of {cap}");
+    let stored = text.map(Dictionary::parse).unwrap_or_default();
+    if text.is_some() && stored.terms().is_empty() {
+        bail!("the dictionary file holds no term");
     }
-    Ok(line)
+    let line = live(&stored).prompt_line(cap);
+    if line.is_empty() {
+        bail!("the dictionary has more than the cap of {cap} terms");
+    }
+    Ok((line, stored.terms().len()))
+}
+
+/// What the cases so far have cost, in USD, at each setup's stage 2 and stage 3 prices.
+fn spent(outcomes: &[Vec<Outcome>], prices: &[(Price, Price)]) -> f64 {
+    outcomes
+        .iter()
+        .zip(prices)
+        .flat_map(|(cases, (p2, p3))| {
+            cases
+                .iter()
+                .map(move |o| p2.of(o.stage2_tokens) + p3.of(o.stage3_tokens))
+        })
+        .sum()
 }
 
 /// Runs one case through `setup`.
@@ -498,6 +522,22 @@ async fn one(
 /// Runs the bench. Returns the report and the calls for the judge (one JSON line per case,
 /// setup and run).
 pub async fn run(opts: Options<'_>) -> Result<(String, String)> {
+    // A cap needs every price, or it cannot count; checked before any call.
+    let mut prices = Vec::new();
+    if opts.cap_usd.is_some() {
+        for setup in opts.setups {
+            let p2 = router_price(&setup.router, opts.prices);
+            let p3 = price(
+                &setup.fields.provider,
+                setup.fields.model.model(),
+                opts.prices,
+            );
+            match (p2, p3) {
+                (Some(p2), Some(p3)) => prices.push((p2, p3)),
+                _ => bail!("{} has no price, so --cap-usd cannot count it", setup.label),
+            }
+        }
+    }
     for setup in opts.setups {
         setup
             .fields
@@ -516,8 +556,16 @@ pub async fn run(opts: Options<'_>) -> Result<(String, String)> {
     let choices = stage2::choices(opts.world);
     let mut outcomes: Vec<Vec<Outcome>> = opts.setups.iter().map(|_| Vec::new()).collect();
     let mut calls = String::new();
-    for run in 1..=opts.runs {
+    let mut stopped = None;
+    'runs: for run in 1..=opts.runs {
         for fixture in opts.fixtures {
+            if let Some(cap) = opts.cap_usd {
+                let so_far = spent(&outcomes, &prices);
+                if so_far > cap {
+                    stopped = Some((so_far, cap));
+                    break 'runs;
+                }
+            }
             if run > 1 && !stage2::routed(opts.world, fixture) {
                 continue;
             }
@@ -558,7 +606,20 @@ pub async fn run(opts: Options<'_>) -> Result<(String, String)> {
             tokio::time::sleep(opts.pace).await;
         }
     }
-    Ok((markdown(&opts, &outcomes), calls))
+    let mut report = markdown(&opts, &outcomes);
+    if opts.cap_usd.is_some() {
+        report.push_str(&format!(
+            "\nSpent: {:.4} USD at the catalogue's prices.\n",
+            spent(&outcomes, &prices)
+        ));
+    }
+    if let Some((so_far, cap)) = stopped {
+        report.push_str(&format!(
+            "\nStopped at the cap: {so_far:.4} USD spent, over the cap of {cap:.4} USD; the \
+rows above count only the cases asked.\n"
+        ));
+    }
+    Ok((report, calls))
 }
 
 pub fn verdict_name(v: Verdict) -> &'static str {
@@ -638,10 +699,12 @@ connections opened before the run. The app's deadline from key release to the ca
         opts.stt_ms,
     ));
     // #1037, AC-14: the two thread runs differ only by the dictionary; the report says which.
-    out.push_str(if opts.dictionary.is_empty() {
-        "Dictionary: none.\n\n"
-    } else {
-        "Dictionary: the app's line from --dictionary, in every case's context.\n\n"
+    out.push_str(&match opts.dictionary_terms {
+        0 => "Dictionary: the built-in name only, the app's line for an empty dictionary.\n\n"
+            .to_owned(),
+        n => format!(
+            "Dictionary: the built-in name and {n} terms from --dictionary, the app's line.\n\n"
+        ),
     });
     for line in opts.skipped {
         out.push_str(&format!("Not run: {line}.\n\n"));
@@ -868,7 +931,55 @@ mod tests {
             time_zone: "UTC".to_owned(),
             app: "Notes".to_owned(),
             dictionary: String::new(),
+            dictionary_terms: 0,
+            cap_usd: None,
         }
+    }
+
+    // #1037, AC-14 is a paid run with a hard stop (owner, 19 December 2026: "tope 2 USD"): once
+    // the calls' price passes the cap, no further case is asked, and the report says so.
+    #[tokio::test]
+    async fn a_run_stops_once_its_spend_passes_the_cap() {
+        let world = world();
+        let call = r#"{"tasks": [{"title": "call the plumber"}]}"#;
+        // The warm-up, then one answer: a second request would find the server gone.
+        let (base, handle) = testserver::serve(vec![
+            testserver::ok("application/json", r#"{"data": []}"#),
+            tool_answer("add_tasks", call),
+        ])
+        .await;
+        let setups = [Setup {
+            label: "joined".to_owned(),
+            option: "a, joined".to_owned(),
+            router: Router::Joined,
+            fields: chat(&base),
+        }];
+        let fixtures = [routed_case(), routed_case()];
+        let mut opts = options(&world, &setups);
+        opts.fixtures = &fixtures;
+        opts.cap_usd = Some(0.0);
+        let (report, calls) = run(opts).await.unwrap();
+        assert_eq!(handle.await.unwrap().len(), 2);
+        assert_eq!(calls.lines().count(), 1, "{calls}");
+        assert!(report.contains("Stopped at the cap"), "{report}");
+    }
+
+    // A cap the bench cannot count is refused before any call.
+    #[tokio::test]
+    async fn a_cap_needs_every_setup_priced() {
+        let world = world();
+        let mut fields = chat("http://127.0.0.1:9/v1");
+        fields.provider = "nobody".to_owned();
+        let setups = [Setup {
+            label: "joined".to_owned(),
+            option: "a, joined".to_owned(),
+            router: Router::Joined,
+            fields,
+        }];
+        let mut opts = options(&world, &setups);
+        opts.cap_usd = Some(2.0);
+        let err = run(opts).await.unwrap_err().to_string();
+        assert!(err.contains("no price"), "{err}");
     }
 
     // #1037, AC-14: the thread run is done again with ten dictionary terms; the bench hands the
@@ -887,11 +998,15 @@ mod tests {
             router: Router::Joined,
             fields: chat(&base),
         }];
-        let line = dictionary_line("# terms\nKubernetes\nQuarkly: quarkley\n").unwrap();
-        assert!(
-            line.contains("Kubernetes") && line.contains("Quarkly"),
-            "{line}"
-        );
+        let (line, n) = dictionary_line(Some("# terms\nKubernetes\nZentrix: sentrix\n")).unwrap();
+        assert_eq!(n, 2);
+        // The app's own line: the stored terms through `live`, which adds the name "Hyper".
+        let app = hyperme_core::dictionary::live(&hyperme_core::dictionary::Dictionary::parse(
+            "Kubernetes\nZentrix: sentrix\n",
+        ))
+        .prompt_line(150);
+        assert_eq!(line, app);
+        assert!(line.contains("Hyper"), "{line}");
         let mut opts = options(&world, &setups);
         opts.dictionary = line.clone();
         let shared = Mutex::new(HashMap::new());
@@ -903,17 +1018,15 @@ mod tests {
             requests[0].contains(&escaped[1..escaped.len() - 1]),
             "the request lacks the dictionary line"
         );
-        assert!(dictionary_line("# only a comment\n").is_err());
+        assert!(dictionary_line(Some("# only a comment\n")).is_err());
+        // No file is the app's empty dictionary: the name alone, never an empty line.
+        let (empty, n) = dictionary_line(None).unwrap();
+        assert_eq!(n, 0);
+        assert!(empty.contains("Hyper"), "{empty}");
         // The file AC-14's second thread run reads: ten terms, all in the line.
-        let ten = include_str!("../dictionary-ten.txt");
-        assert_eq!(
-            hyperme_core::dictionary::Dictionary::parse(ten)
-                .terms()
-                .len(),
-            10
-        );
-        let line = dictionary_line(ten).unwrap();
-        for term in ["Kubernetes", "Brightwave", "Vellum Labs", "nginx"] {
+        let (line, n) = dictionary_line(Some(include_str!("../dictionary-ten.txt"))).unwrap();
+        assert_eq!(n, 10);
+        for term in ["Kubernetes", "Zentrix", "Hyper", "nginx"] {
             assert!(line.contains(term), "{term} not in {line}");
         }
     }
