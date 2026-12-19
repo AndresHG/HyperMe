@@ -2,8 +2,11 @@
 
 **Status:** draft, 18 December 2026. The architect and critic passes were run on the first draft
 (both: changes first). Their findings are answered here and listed in Decisions. The
-measurement is in, without Groq. The owner answered Q-1 to Q-5 (Q-5 on 18 December 2026, #1083). Q-1 to Q-4 (Q-1 on 18 December 2026: one
-joined call on Haiku for now, revisited with OpenRouter later, #1074).
+measurement is in, without Groq. The owner answered Q-1 to Q-5. Q-1, on 18 December 2026, is one
+joined call on Haiku for now, revisited with OpenRouter later (#1074). Q-5, the same day, is
+#1083. The coordinator relays the owner's approval by button, "Aprobada, constrúyela" (coordinator
+session, 18 December 2026). It is marked approved here once he confirms it on the first build
+pull request.
 **Issue:** [#1037](https://github.com/AndresHG/hyperme/issues/1037) (the owner's answers of
 17 December 2026; feedback item 48, theme B).
 **Size:** L. It changes which provider receives a command's words, an interface of
@@ -142,12 +145,15 @@ asked to measure three splits before choosing:
   The whole command keeps the deadline (spec 27, R-20). A failure that comes late shows
   "too long", as today.
 
+  When stage 3 fails there too, the command fails as it does today: there is no second
+  fallback.
+
   How the answer is shown:
-  - It is marked `by_fallback`.
+  - It is marked read by the fallback or by the cleanup model (`ReadBy`, R-25).
   - The card's step reads "Read by the fallback model" when the fallback answered, and "Read by
     the cleanup model" when the cleanup model did (`read_by`, `voice_commands.rs`).
-  - The joined call's failure counts toward the Commands model's failure streak and its alert
-    (`pill.rs`), as a stage 3 failure does today.
+  - No alert counts commands today: `FallbackStreak` (`fallback.rs`) counts speech and cleanup
+    only. This change adds none (Q-6, [#1085](https://github.com/AndresHG/hyperme/issues/1085)).
 
   *The joined call is measured only on the scored model, and neither the cleanup model nor its
   fallback is measured joined. So on a failure they get the path they run today. Stage 3 on the
@@ -167,8 +173,11 @@ asked to measure three splits before choosing:
 - R-8. The joined call shall record one `fields` span with `tools_offered` and no `classifier`
   span. Its "too long" label shall read "fields (stage 1 miss, joined)". Traces hold numbers and
   names only (spec 27, R-29).
-- R-9. When the Commands model's host differs from cleanup's, HyperMe shall open its connection
-  at key-down, as it does for cleanup (`StageModel::warm`).
+- R-9. When the Commands model is scored and its host differs from cleanup's, the app shall
+  open its connection on the command key's key-down (`Event::CommandKeyDown`). It is spawned
+  after the key event is sent and never awaited, so key-down to recording stays under 50 ms.
+  The engine's cleanup warm-up is unchanged. *Whether the plain dictation key warms it too is
+  the owner's (Q-8, [#1087](https://github.com/AndresHG/hyperme/issues/1087)); until he answers, only the command key does.*
 
 ### The Commands model setting
 
@@ -196,21 +205,40 @@ asked to measure three splits before choosing:
   5. With no candidate, use `[models.default]` with today's split (R-1a), as today.
 
   The chosen model runs at the reasoning level its scores were measured at.
-- R-12a. One pure function in `hyperme-core` shall implement R-12:
-  `automatic_commands(config, has_key)`. Every reader of the Commands model shall call it, so
-  they agree:
-  - `any::command_models`;
-  - the Settings view and Settings' Test;
-  - the Privacy section's destinations (`Config::destinations`, `config/mod.rs`);
-  - the failure alert (`pill.rs`);
-  - the other-key notes (`cost.rs`, `other_key_notes`);
-  - Settings' key entry and provider lookups (`settings.rs`, `provider_for`), the Test
-    (`any::check_commands`), the cost hint (`hints.rs`) and the rig (`rig.rs`).
+- R-12a. One pure function in `hyperme-core` shall implement R-12 and the setting, in
+  `config/commands_model.rs`:
 
-  `Config::destinations` takes no keys today, so R-12a changes its signature. That is for the
-  build slice's architect pass.
+  ```rust
+  pub fn automatic_commands(config: &Config, has_key: &dyn Fn(&str) -> bool) -> CommandsChoice;
+  pub struct CommandsChoice { pub task: ResolvedTask, pub how: How, pub score: Option<CommandScore> }
+  pub enum How { Picked, Automatic, Unmeasured }
+  ```
 
-  No code shall read `config.task(Task::Commands)` for the Commands provider directly.
+  - It covers a pick too, so every reader calls it alone. A `[models.commands]` section that
+    sets only `reasoning` is a pick of the default model at that level, as `Config::task` reads
+    it today.
+  - `score` is `Some` only for a `joined` score whose level equals `task.reasoning` exactly.
+    `Config::command_score(provider, model, level)` reads it, for this function and the tests.
+  - `has_key` means `any::key_ready`: a key, or a provider that needs none.
+  - The app computes it once, where it builds the command models: at start-up and in
+    `reload_providers` (`runtime.rs`). It holds the result in the runtime state beside
+    `command_models`, even when those fail to build. Adding or removing a key, a new provider
+    file and an edit of `config.toml` all reach `reload_providers`.
+  - Every reader of which model runs commands uses the held choice, never
+    `config.task(Task::Commands)`:
+    - `any::command_models(config, choice, keys, cleanup)`, which keeps `score` and the R-5
+      rescue model in `CommandModels`;
+    - `any::check_commands(config, task, keys)`, the Settings Test;
+    - `Config::destinations(&self, commands: &ResolvedTask)`, the Privacy section; core reads
+      no key;
+    - `settings::provider_for` and `roles_view`;
+    - `pill::fallback_notice`.
+
+    `cost::other_key_notes` is called for cleanup only, and `hints::hint` takes its model from
+    the page: neither changes. Code that reads the configured row itself keeps doing so: the
+    checks in `validate.rs`, the migrations in `models.rs`, `edit.rs` and `config_file.rs`. A
+    test scans the sources and allows `config.task(Task::Commands)` in those files only.
+
 - R-13. A model's command scores shall be a nested table under its catalogue entry
   (`default-providers.toml`, `ModelEntry`), read with `serde(default)` so that entries without
   scores stay valid. A score holds:
@@ -221,7 +249,10 @@ asked to measure three splits before choosing:
   - the cost per command in USD;
   - the date it was measured and the results file it comes from.
 
-  Code shall name no model (CLAUDE.md: model names live in config).
+  Code shall name no model (CLAUDE.md: model names live in config). Scores are read from the
+  user's own provider file too, as prices are: a user's `[providers.x]` entry replaces the
+  built-in one whole, scores included. The `split` is a string, so an unknown value never fails
+  the strict parse of the built-in catalogue.
 - R-14. Settings shall show which model Automatic chose and why, in one line. For example:
   "Automatic: Claude Haiku 5.5, the most accurate of your providers on HyperMe's command test
   (December 2026)". With no candidate, it reads "Automatic: <default model>, not yet measured
@@ -252,6 +283,40 @@ asked to measure three splits before choosing:
     are a command. Today the classifier sees the words only. This stays inside the privacy
     boundary (`handler.rs:33-35`). The owner agreed (Q-4).
 
+### How it fits the code (architect pass, 18 December 2026)
+
+- R-24. `Stages` (`stages.rs`) shall gain `joined: Option<Joined<'a, F>>`, with
+  `Joined { rescue: Option<&'a F> }`.
+  - `Some` means a scored model that is not a stand-in. The app sets it from
+    `CommandModels.score.is_some() && !fields_by_fallback`.
+  - `rescue` is R-5's stage 3 model: the cleanup fallback if built, else cleanup's model when
+    the catalogue lists it with tools, else `None`. `command_models` builds it, because `Stages`
+    cannot tell which models call tools.
+  - Every caller that builds `Stages` changes: `voice_commands.rs`, flowbench's `split.rs`, and
+    the tests.
+- R-25. One `call` shall serve every path, generic over the model:
+  `call(model, fallback: Option<&M>, …)`. Today's path is `call(fields, self.fallback)`. The
+  joined call is `call(fields, None)`, which keeps the one re-ask for an invalid answer and
+  skips the fallback branch. R-5 is `classify`, then `call(rescue, None)`.
+  `Understood::Call { by_fallback: bool }` becomes `read_by: ReadBy { Commands, Fallback,
+  Cleanup }`, with every caller and test.
+- R-26. `fields_prompt(context, thread: Option<&str>)` shall add R-1b's line before the
+  dictionary line. Every other path passes `None`, so AC-3's request is unchanged byte for byte.
+  The line is built in `stages.rs` from the offered row whose command is
+  `mail::summary::DRAFT_REPLY`, when the union holds that tool. The bench uses the same
+  function, so AC-14 measures the app's text.
+- R-27. `KeywordTable::offered_union(registry)` shall give the joined call's tools:
+  deduplicated, `just_dictation` last. `Stages` and the bench both use it, and the bench's
+  `joined_world` goes.
+- R-28. The `noted` callback shall tell what was offered from what was chosen:
+  `Noted::Chosen { tools, sure }` or `Noted::Offered { tools, said }`. `said` is
+  `Stage1::Miss { rows }`: the rows whose words were said. The app warms the ticket search on
+  `Offered` only when the ticket row is in `said` (R-7). R-5's later classifier does not call
+  `noted` again.
+- R-29. On an R-5 path the trace holds the failed joined `fields` span, then a `classifier`
+  span and a second `fields` span. A Commands host that hangs uses up the deadline, and the
+  command shows "too long" (R-5).
+
 ## Acceptance criteria
 
 - AC-1. With a scored Commands model, a stage 1 miss sends exactly one request, to the Commands
@@ -261,7 +326,7 @@ asked to measure three splits before choosing:
 - AC-2. With an unscored Commands model, a stage 1 miss asks the classifier on cleanup and then
   stage 3, exactly as before this change. (R-1a) [check:
   stages::an_unmeasured_commands_model_keeps_the_classifier, and with a scored model at a level
-  it was not measured at, config::a_score_applies_only_at_its_level]
+  it was not measured at, command_scores::a_score_applies_only_at_its_level]
 - AC-3. A stage 1 hit sends the same request as before this change, byte for byte. (R-2) [check:
   stages::a_stage_1_hit_sends_the_request_it_sent_before]
 - AC-4. The joined call never offers a turned-off command. With no tracker ready, it offers
@@ -273,8 +338,8 @@ asked to measure three splits before choosing:
   stages::an_invalid_joined_answer_is_asked_again_once]
 - AC-6. With the Commands model answering 429 and a fallback set, a stage 1 miss is answered
   with today's split: a classifier request to the cleanup host, then a stage 3 request to the
-  fallback host. Neither host gets a joined request. The answer is marked `by_fallback`, its
-  step reads "Read by the fallback model", and the failure counts toward the streak. (R-5)
+  fallback host. Neither host gets a joined request. The answer is read by `ReadBy::Fallback`
+  and its step reads "Read by the fallback model". (R-5, R-25)
   [check:
   stages::a_limited_commands_model_falls_back_for_the_joined_call]
 - AC-6a. With a scored Commands model chosen by Automatic, the Commands host answering 500, and
@@ -287,9 +352,15 @@ asked to measure three splits before choosing:
   the fallback. (R-1, R-5) [check:
   stages::a_stand_in_for_an_unbuilt_commands_model_runs_todays_split]
 - AC-6c. With the default Groq setup and an Anthropic key, Automatic picks Haiku, and the
-  Privacy section lists Anthropic as the commands destination. The failure alert and the
-  other-key notes name Anthropic too. (R-12a, R-20) [check:
+  Privacy section lists Anthropic as the commands destination. Settings' provider for commands
+  is Anthropic too. (R-12a, R-20) [check:
   config::destinations_name_the_automatic_commands_provider]
+- AC-6d. With the joined call failing and the fallback failing too, the command fails as today,
+  with no third request. (R-5) [check:
+  stages::a_failed_rescue_fails_the_command]
+- AC-6e. No code outside the allowed files reads `config.task(Task::Commands)`. A
+  `[models.commands]` section with only `reasoning` is a pick. (R-12a) [check:
+  config::only_the_allowed_files_read_the_commands_row, config::a_level_only_section_is_a_pick]
 - AC-7. In a mail thread with only `draft_reply` offered, no model is asked. With other rows
   offered too, the joined call includes `draft_reply`. (R-6) [check:
   stages::a_lone_draft_reply_still_skips_the_model,
@@ -303,7 +374,9 @@ asked to measure three splits before choosing:
   voice_commands::the_joined_call_still_warms_the_ticket_search,
   voice_commands::a_miss_without_a_ticket_word_warms_nothing]
 - AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
-  (R-8) [check: stages::a_joined_call_records_one_fields_span]
+  On an R-5 path it records the joined `fields` span, a `classifier` span and a second `fields`
+  span. (R-8, R-29) [check: stages::a_joined_call_records_one_fields_span,
+  stages::a_rescued_call_records_three_spans]
 - AC-10. A spoken command, on a stand-in Commands host that is not cleanup's, sends its words and
   selection to the Commands host once. No request to the cleanup host carries the words or the
   selection; the key-down warm-up may still reach it. (R-3, R-20) [check:
@@ -381,6 +454,10 @@ asked to measure three splits before choosing:
   keep today's split.
 - **A user with many connectors offers a long tool list.** This is a non-goal for scores. R-8
   records the size of the list.
+- **A Commands host that hangs instead of failing.** The joined call waits until the deadline,
+  and the command shows "too long", with no rescue (R-29). A fast 429 or 500 leaves time for
+  R-5: the joined call's p90 of 2,028 ms plus the 250 ms speech allowance is 2,278 ms of the
+  4 s deadline.
 
 ## Open questions
 
@@ -400,6 +477,13 @@ asked to measure three splits before choosing:
   [#1083](https://github.com/AndresHG/hyperme/issues/1083), relayed by the coordinator):
   "Automático y aviso".** People whose earlier pick of the default model was removed by spec
   560 R-51 get Automatic, covered by Q-3. The release notes say so (R-15a).
+- **Q-6 (owner, default and veto): an alert when the commands model keeps failing?** Card
+  [#1085](https://github.com/AndresHG/hyperme/issues/1085). Default: none, as today; each card says which model read it.
+- **Q-7 (owner, default and veto): the Voice commands page once the model moves to Advanced.**
+  Card [#1086](https://github.com/AndresHG/hyperme/issues/1086). Default: the page stays with the tool switches and the key box, and
+  one line points to Advanced; the "no key" card opens the Advanced row.
+- **Q-8 (owner, blocking for R-9 only): open the commands connection on every key press?**
+  Card [#1087](https://github.com/AndresHG/hyperme/issues/1087). Default until he answers: only on the command key.
 - **Q-2 (answered by the owner, 18 December 2026): no paid Groq for now.** With no
   measured model reachable, which includes the default Groq-only setup, commands keep today's
   split (R-1a). The free-quota sample may give 20b scores later.
@@ -447,6 +531,15 @@ asked to measure three splits before choosing:
   - R-13 ignores an unknown split.
   - R-10a shows the level.
   - A line reference was corrected.
+- **Architect pass on the build (clean context, 18 December 2026): change first.** Answered:
+  1. No commands streak exists: R-5 drops it, and Q-6 asks the owner.
+  2. `automatic_commands` and what it returns: R-12a.
+  3. Compute once and hold, `Config::destinations` takes the resolved task: R-12a.
+  4. The `Stages` interfaces: R-24 to R-29.
+  5. The slices: R-11's `edit.rs` changes go in slice 2, the release note goes in slice 4
+     (tasks).
+  6. Budgets: R-9 and the pre-mortem.
+  7. A failing fallback: R-5.
 - **Fourth critic pass on PR 1071 (clean context, 18 December 2026): fix first.** Answered:
   1. The Privacy section, the alert and the key notes read the Commands model directly:
      R-12a names every reader, and AC-6c checks it.
