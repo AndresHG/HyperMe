@@ -1805,6 +1805,41 @@ async fn a_failed_rescue_fails_the_command() {
     assert!(classifier.asked().is_empty());
 }
 
+/// AC-6d (R-5), as the reviews of PR 1097 asked: a joined call whose invalid answer is asked
+/// again and then fails has failed, so the rescue runs once: the classifier, then one stage 3
+/// request to the rescue model, and no further request to the Commands model.
+#[tokio::test]
+async fn a_joined_call_failing_on_its_second_ask_is_rescued_once() {
+    let world = world();
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![
+        Ok(ModelAnswer::Invalid),
+        failed(ErrorKind::Limited, "anthropic: HTTP 429"),
+    ]);
+    let fallback = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let understood = joined(
+        &world,
+        &classifier,
+        &fields,
+        Some(Rescue {
+            model: &fallback,
+            by: ReadBy::Fallback,
+        }),
+    )
+    .understand(MISS, &context())
+    .await;
+    let Understood::Call { read_by, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(read_by, ReadBy::Fallback);
+    assert_eq!(fields.asked().len(), 2);
+    assert_eq!(classifier.asked().len(), 1);
+    assert_eq!(fallback.asked().len(), 1);
+}
+
 /// A mail thread's tools (spec 381): everything, plus the mail tools and `draft_reply`.
 fn mail_world(only_draft: bool) -> World {
     let config = Config::default();

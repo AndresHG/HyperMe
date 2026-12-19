@@ -432,51 +432,73 @@ a_commands_test_checks_the_model_picked() {
   fi
 }
 
-# Spec 1037 AC-10 (R-3, R-20): a spoken command stage 1 cannot decide, under Automatic with the
-# scored stand-in's key saved, is one request to the Commands host (the scored stand-in, on a port
-# of its own, automatic_config) that carries its words, and no request to any other model carries
-# them. The words are `auto`'s transcript (scripts/rig-e2e.sh), said with nothing selected (its
-# scenario's selection; a stage 1 miss over a selection is a voice edit, spec 27 R-5), pressed when
-# this test asks (/rig/press). The scored stand-in answers them with a scripted add_tasks call, so
-# no second request or rescue follows a right answer. The selection's part of AC-10 is checked
-# below the app (commands_golden::a_joined_miss_reaches_only_the_commands_host).
+# Spec 1037 AC-10 (R-1, R-3, R-20): a spoken command stage 1 cannot decide, under Automatic with
+# the scored stand-in's key saved, is one request to the Commands host (the scored stand-in, on a
+# port of its own, automatic_config) that carries its words, and no request to any other port
+# carries them; its trace shows the joined call (a router miss, no classifier, one `fields` span
+# offered more than one row's tools). The words are `auto`'s transcript (scripts/rig-e2e.sh),
+# said with nothing selected (its scenario's selection; a stage 1 miss over a selection is a voice
+# edit, spec 27 R-5), pressed when this test asks (/rig/press). The scored stand-in answers them
+# with a scripted add_tasks call, so no second request or rescue follows a right answer. The
+# selection's part of AC-10 is checked below the app
+# (commands_golden::a_joined_miss_reaches_only_the_commands_host).
 joined_words="pasa lo del seguro del coche al lunes"
-# said_count <model|others>: requests whose last user message holds the words, sent to that model,
-# or to any model but the scored one; empty when the rig gave no JSON answer.
+# scored_port: the scored stand-in's port, from the config automatic_config wrote.
+scored_port() {
+  sed -n '/^\[providers.rig-scored\]$/,/^\[/s|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' \
+    "${data_dir:-$work/data}/config.toml" 2> /dev/null | head -1
+}
+# said_count <port> [others]: requests whose body holds the words, received on that port, or with
+# `others` on any other port; empty when the rig gave no JSON answer.
 said_count() {
   local body
   body=$(rig_get /rig/said)
-  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg m "$1" --arg w "$joined_words" '
+  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg p "$1" --arg o "${2:-}" --arg w "$joined_words" '
     to_entries
-    | map(select(if $m == "others" then .key != "'"$scored_model"'" else .key == $m end))
-    | map(.value[] | select(contains($w))) | length' 2> /dev/null
+    | map(select(if $o == "others" then .key != $p else .key == $p end))
+    | map(.value | to_entries[] | .value[] | select(contains($w))) | length' 2> /dev/null
 }
-commands_told() { [ "$(said_count "$scored_model")" -gt "$1" ] 2> /dev/null; }
-told_again() { # <scored before> <others before>: one more request with the words, to any model
-  [ "$(said_count "$scored_model")" -gt $(($1 + 1)) ] 2> /dev/null \
-    || [ "$(said_count others)" -gt "$2" ] 2> /dev/null
+commands_told() { [ "$(said_count "$1")" -gt "$2" ] 2> /dev/null; }
+told_again() { # <port> <its count before> <others before>: one more request with the words
+  [ "$(said_count "$1")" -gt $(($2 + 1)) ] 2> /dev/null \
+    || [ "$(said_count "$1" others)" -gt "$3" ] 2> /dev/null
 }
+# joined_traces: dictations whose trace shows a joined call (R-8).
+joined_traces() {
+  sql "SELECT count(*) FROM span r WHERE r.name = 'router' AND json_extract(r.fields, '$.stage1') = 'miss'
+    AND NOT EXISTS (SELECT 1 FROM span c WHERE c.trace_id = r.trace_id AND c.name = 'classifier')
+    AND (SELECT count(*) FROM span f WHERE f.trace_id = r.trace_id AND f.name = 'fields') = 1
+    AND EXISTS (SELECT 1 FROM span f WHERE f.trace_id = r.trace_id AND f.name = 'fields'
+      AND json_extract(f.fields, '$.tools_offered') > 4)"
+}
+joined_traced() { [ "$(joined_traces)" -gt "$1" ] 2> /dev/null; }
 a_spoken_command_reaches_only_the_commands_host() {
-  local saved pressed scored_before others_before scored_after others_after why=""
+  local saved pressed port scored_before others_before traced_before scored_after others_after why=""
   invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
   saved=$(answer key)
-  scored_before=$(said_count "$scored_model")
-  others_before=$(said_count others)
+  port=$(scored_port)
+  scored_before=$(said_count "$port")
+  others_before=$(said_count "$port" others)
+  traced_before=$(joined_traces)
   if [ "$(echo "$saved" | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
     why="saving its key answered $saved"
-  elif ! is_number "$scored_before" || ! is_number "$others_before"; then
-    why="the stand-in's record was not read (${scored_before:-?}, ${others_before:-?})"
+  elif ! is_number "$port"; then
+    why="no port of its own for $scored in the config"
+  elif ! is_number "$scored_before" || ! is_number "$others_before" || ! is_number "$traced_before"; then
+    why="the stand-in's record or the trace store was not read (${scored_before:-?}, ${others_before:-?}, ${traced_before:-?})"
   else
     pressed=$(rig_post /rig/press)
     if [ "$(echo "$pressed" | jq -r '.sent // empty' 2> /dev/null)" != press ]; then
       why="the press was not sent: ${pressed:-no answer}"
-    elif ! until_n 60 commands_told "$scored_before"; then
-      why="$scored_model never received the words in 60 s; to other models: $(said_count others)"
+    elif ! until_n 60 commands_told "$port" "$scored_before"; then
+      why="port $port never received the words in 60 s; other ports: $(said_count "$port" others)"
     # The command's deadline: a request that follows (asked again, a rescue) comes within it.
-    elif until_n 10 told_again "$scored_before" "$others_before"; then
-      scored_after=$(said_count "$scored_model")
-      others_after=$(said_count others)
-      why="the words reached $scored_model $((scored_after - scored_before)) time(s) and other models $((others_after - others_before)) time(s); want 1 and 0"
+    elif until_n 10 told_again "$port" "$scored_before" "$others_before"; then
+      scored_after=$(said_count "$port")
+      others_after=$(said_count "$port" others)
+      why="the words reached port $port $((scored_after - scored_before)) time(s) and other ports $((others_after - others_before)) time(s); want 1 and 0"
+    elif ! until_n 10 joined_traced "$traced_before"; then
+      why="no trace of a joined call (router miss, no classifier, one fields span offered every row): $(sql "SELECT name || ' ' || fields FROM span WHERE name IN ('router', 'classifier', 'fields')" | tail -3 | paste -sd'|' -)"
     fi
   fi
   report a_spoken_command_reaches_only_the_commands_host "$why"

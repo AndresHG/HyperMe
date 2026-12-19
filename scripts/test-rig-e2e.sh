@@ -602,21 +602,25 @@ else
 fi
 
 # Spec 1037 AC-10: the joined-call check is ok only when the key is saved, the press is sent, the
-# scored model is told the words once and no other model at all. The stand-in's record: what the
-# scored model and the others were told, before the press and after it.
-joined_with() { # key answer, press answer, scored after, others after -> the test's line
+# scored stand-in's own port is sent the words once and no other port at all (reviews of PR 1097:
+# the scored model's name on cleanup's port is a failure), and the trace shows a joined call. The
+# stand-in's record and the trace store, before the press and after it.
+joined_with() { # key, press, scored port after, cleanup port after, joined traces after -> line
   (
     setup "joined-$RANDOM" > /dev/null
-    key_answer=$1 press_answer=$2 told_scored=$3 told_others=$4
+    key_answer=$1 press_answer=$2 told_scored=$3 told_cleanup=$4 traced=$5
+    printf '%s\n' '[providers.rig-cleanup]' 'endpoint = "http://127.0.0.1:4321/v1"' \
+      '[providers.rig-scored]' 'endpoint = "http://127.0.0.1:4399/v1"' > "$work/data/config.toml"
     invoke() { :; }
     answer() { echo "$key_answer"; }
     rig_post() { touch "$work/pressed"; echo "$press_answer"; }
+    sql() { if [ -f "$work/pressed" ]; then echo "$traced"; else echo 0; fi; }
     rig_get() {
       if [ ! -f "$work/pressed" ]; then
-        echo '{"rig-scored":["<command>other</command>"],"rig":["x"]}'
+        echo '{"4399":{"rig-scored":["<command>other</command>"]},"4321":{"rig":["x"]}}'
       else
-        jq -nc --argjson s "$told_scored" --argjson o "$told_others" --arg w "<command>$joined_words</command>" \
-          '{"rig-scored": ([range($s)] | map($w)), "rig": ([range($o)] | map($w))}'
+        jq -nc --argjson s "$told_scored" --argjson c "$told_cleanup" --arg w "{\"content\":\"<command>$joined_words</command>\"}" \
+          '{"4399": {"rig-scored": ([range($s)] | map($w))}, "4321": {"rig-scored": ([range($c)] | map($w))}}'
       fi
     }
     a_spoken_command_reaches_only_the_commands_host > /dev/null 2>&1
@@ -624,13 +628,14 @@ joined_with() { # key answer, press answer, scored after, others after -> the te
   )
 }
 sent='{"sent":"press"}'
-verdicts="$(joined_with '{"ok":null}' "$sent" 1 0 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 0 0 | cut -c1-2)"
-verdicts="$verdicts $(joined_with '{"ok":null}' "$sent" 2 0 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 1 1 | cut -c1-2)"
-verdicts="$verdicts $(joined_with '{"err":"no"}' "$sent" 1 0 | cut -c1-2) $(joined_with '{"ok":null}' '{"why":"no app yet"}' 1 0 | cut -c1-2)"
-if [ "$verdicts" = "ok no no no no no" ]; then
-  pass "the joined-call check needs the words told to the scored model once and to no other"
+verdicts="$(joined_with '{"ok":null}' "$sent" 1 0 1 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 0 0 1 | cut -c1-2)"
+verdicts="$verdicts $(joined_with '{"ok":null}' "$sent" 2 0 1 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 1 1 1 | cut -c1-2)"
+verdicts="$verdicts $(joined_with '{"ok":null}' "$sent" 0 1 1 | cut -c1-2) $(joined_with '{"ok":null}' "$sent" 1 0 0 | cut -c1-2)"
+verdicts="$verdicts $(joined_with '{"err":"no"}' "$sent" 1 0 1 | cut -c1-2) $(joined_with '{"ok":null}' '{"why":"no app yet"}' 1 0 1 | cut -c1-2)"
+if [ "$verdicts" = "ok no no no no no no no" ]; then
+  pass "the joined-call check needs the words on the scored port once, on no other port, and a joined trace"
 else
-  fail "the joined-call check needs the words told to the scored model once and to no other ($verdicts, not ok no no no no no)"
+  fail "the joined-call check needs the words on the scored port once, on no other port, and a joined trace ($verdicts, not ok no no no no no no no)"
 fi
 
 # #1028: no test leaves a `why` behind. Under the Mac's bash 3.2 a later test's bare `local why`

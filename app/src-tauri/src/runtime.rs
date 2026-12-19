@@ -711,10 +711,6 @@ async fn perf_taps(events: mpsc::Sender<Event>, taps: u32) {
     press_keys(events, presses, true).await;
 }
 
-/// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
-/// a key-down `at` after the call and its key-up `hold` later, in order. With `mark`, each
-/// key-down is stamped `press` in the `HYPERME_PERF_LOG` file. `perf_taps` and a rig scenario's
-/// keys (spec 671, R-27) both send theirs here.
 /// Spec 1037 AC-10: a press of the dictation key that an end-to-end test asks for
 /// (`POST /rig/press`), sent as a scenario's timed presses are. False before the app listens.
 #[cfg(feature = "rig")]
@@ -726,6 +722,10 @@ pub fn rig_press(app: &AppHandle, hold: Duration) -> bool {
     true
 }
 
+/// Presses of the dictation key, sent where the hotkey listener sends them: each `(at, hold)` is
+/// a key-down `at` after the call and its key-up `hold` later, in order. With `mark`, each
+/// key-down is stamped `press` in the `HYPERME_PERF_LOG` file. `perf_taps` and a rig scenario's
+/// keys (spec 671, R-27) both send theirs here.
 async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duration)>, mark: bool) {
     let started = tokio::time::Instant::now();
     for (at, hold) in presses {

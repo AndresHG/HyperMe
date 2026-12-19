@@ -148,6 +148,10 @@ asked to measure three splits before choosing:
   When stage 3 fails there too, the command fails as it does today: there is no second
   fallback.
 
+  A joined call whose invalid answer is asked again (R-4) and then fails has failed too: the
+  rescue runs once, so the most requests a command sends is five (two joined, the classifier,
+  and a rescue asked again once). *Stated after the reviews of PR 1097.*
+
   How the answer is shown:
   - It is marked read by the fallback or by the cleanup model (`ReadBy`, R-25).
   - The card's step reads "Read by the fallback model" when the fallback answered, and "Read by
@@ -367,7 +371,8 @@ asked to measure three splits before choosing:
   e2e::privacy_names_the_automatic_commands_provider]
 - AC-6d. With the joined call failing and the fallback failing too, the command fails as today,
   with no third request. (R-5) [check:
-  stages::a_failed_rescue_fails_the_command]
+  stages::a_failed_rescue_fails_the_command,
+  stages::a_joined_call_failing_on_its_second_ask_is_rescued_once]
 - AC-6e. No code outside the allowed files reads `config.task(Task::Commands)`. A
   `[models.commands]` section with only `reasoning` is a pick. (R-12a) [check:
   commands_model::only_the_allowed_files_read_the_commands_row,

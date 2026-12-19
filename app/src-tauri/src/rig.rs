@@ -851,9 +851,12 @@ mod stand_ins {
     static REQUESTS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-    /// The last user message of every request, by the model each named (spec 1037 AC-10).
-    static SAID: std::sync::Mutex<std::collections::BTreeMap<String, Vec<String>>> =
-        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    /// The body of every completion request, by the port that received it and then the model
+    /// it named (spec 1037 AC-10: which host a command's words reached, and as which model).
+    #[allow(clippy::type_complexity)]
+    static SAID: std::sync::Mutex<
+        std::collections::BTreeMap<u16, std::collections::BTreeMap<String, Vec<String>>>,
+    > = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
     /// The last system message each model was sent (#971).
     static SYSTEMS: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
@@ -868,15 +871,20 @@ mod stand_ins {
     /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
     /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5).
     pub async fn serve_cleanup(listener: TcpListener, cleanup: super::Cleanup) {
+        let port = listener.local_addr().map_or(0, |a| a.port());
         while let Ok((tcp, _)) = listener.accept().await {
             let cleanup = cleanup.clone();
             tokio::spawn(async move {
-                let _ = answer(tcp, &cleanup).await;
+                let _ = answer(tcp, &cleanup, port).await;
             });
         }
     }
 
-    async fn answer(mut tcp: TcpStream, cleanup: &super::Cleanup) -> std::io::Result<()> {
+    async fn answer(
+        mut tcp: TcpStream,
+        cleanup: &super::Cleanup,
+        port: u16,
+    ) -> std::io::Result<()> {
         let request = read_request(&mut tcp).await?;
         if request.starts_with("GET /rig/marks ") {
             let response = match super::marks(super::APP.get()) {
@@ -941,7 +949,7 @@ mod stand_ins {
                 json!({"object": "list", "data": models}).to_string(),
             )
         } else if let Some(call) = scripted(&request) {
-            count(&request);
+            count(&request, port);
             let (name, arguments) = (&call.tool, &call.arguments);
             if streamed(&request) {
                 let calls = json!([{"index": 0, "id": "rig-call", "type": "function",
@@ -963,7 +971,7 @@ mod stand_ins {
                 )
             }
         } else {
-            let (model, system) = count(&request);
+            let (model, system) = count(&request, port);
             // Issue #1036: Groq's answer at its limit (console.groq.com/docs/rate-limits).
             if cleanup.limited && model == "rig" {
                 let body = r#"{"error":{"message":"Rate limit reached","type":"requests","code":"rate_limit_exceeded"}}"#;
@@ -1002,8 +1010,9 @@ mod stand_ins {
     }
 
     /// Counts a completion request under the model its body names (R-8a), keeps its system
-    /// message under that model (#971) and returns both (the system empty when it has none).
-    fn count(request: &str) -> (String, String) {
+    /// message under that model (#971) and its body under the port that received it (spec 1037
+    /// AC-10), and returns the model and the system (empty when it has none).
+    fn count(request: &str, port: u16) -> (String, String) {
         let body = body(request);
         let model = body
             .as_ref()
@@ -1025,15 +1034,14 @@ mod stand_ins {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(model.clone(), system.clone());
-        let said = body
-            .as_ref()
-            .and_then(|b| b["messages"].as_array())
-            .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
-            .and_then(|m| m["content"].as_str())
-            .unwrap_or_default()
+        let said = request
+            .split_once("\r\n\r\n")
+            .map_or("", |(_, b)| b)
             .to_owned();
         SAID.lock()
             .unwrap_or_else(|p| p.into_inner())
+            .entry(port)
+            .or_default()
             .entry(model.clone())
             .or_default()
             .push(said);
@@ -1646,10 +1654,10 @@ reasoning = ["off"]
         assert_eq!(ports_in(&config), Some((41001, 41002)));
     }
 
-    /// Spec 1037 AC-10: `GET /rig/said` gives the last user message of every request, by the
-    /// model it named, so a test can tell which host received the words.
+    /// Spec 1037 AC-10: `GET /rig/said` gives every request's body by the port that received it
+    /// and the model it named, so a test can tell which host received the words.
     #[test]
-    fn the_cleanup_stand_in_keeps_what_each_model_was_told() {
+    fn the_cleanup_stand_in_keeps_each_request_by_port() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1685,10 +1693,10 @@ reasoning = ["off"]
             .await;
             let said: serde_json::Value =
                 serde_json::from_str(&send("GET /rig/said HTTP/1.1\r\n\r\n".into()).await).unwrap();
-            assert_eq!(
-                said["rig-said-test"],
-                serde_json::json!(["<command>move it</command>"])
-            );
+            let got = &said[port.to_string()]["rig-said-test"];
+            assert_eq!(got.as_array().map(Vec::len), Some(1), "{said}");
+            let got = got[0].as_str().unwrap();
+            assert!(got.contains("<command>move it</command>") && got.contains("rules"));
         });
     }
 
