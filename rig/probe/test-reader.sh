@@ -76,5 +76,32 @@ if [ -n "$pid" ]; then
   fi
 fi
 
+# 4. Spec 1049 slice 3: the menu the app shows now (the panel's ⋯), read and chosen from. With no
+# menu open it is an error and exit 1; once the fixture pops one up, its items are read in order,
+# and --choose presses one, which the fixture hears as a click on it.
+if [ -n "$pid" ]; then
+  "$reader" menu "$pid" > "$out/no-menu.jsonl" 2>&1
+  status=$?
+  if [ "$status" = 1 ] && jq -e '.error == "no menu is open"' "$out/no-menu.jsonl" > /dev/null 2>&1; then
+    ok "no menu open is an error, exit 1"
+  else
+    not_ok "no menu open is an error, exit 1" "exit $status: $(cat "$out/no-menu.jsonl")"
+  fi
+  touch "$out/fixture.log.menu"
+  for _ in $(seq 1 20); do "$reader" menu "$pid" > "$out/menu.jsonl" 2> /dev/null && break; sleep 0.25; done
+  if jq -se -e '.[0].role == "AXMenu" and ([.[] | select(.role == "AXMenuItem") | .title] == ["Alpha", "Beta"])' "$out/menu.jsonl" > /dev/null 2>&1; then
+    ok "an open menu and its items, in order"
+  else
+    not_ok "an open menu and its items, in order" "$(head -c 600 "$out/menu.jsonl")"
+  fi
+  "$reader" menu "$pid" --choose Beta > "$out/chose.json" 2>&1
+  for _ in $(seq 1 20); do grep -qx 'chose Beta' "$out/fixture.log" 2> /dev/null && break; sleep 0.25; done
+  if jq -e '.chose == "Beta"' "$out/chose.json" > /dev/null 2>&1 && grep -qx 'chose Beta' "$out/fixture.log"; then
+    ok "--choose presses the item, as a click on it does"
+  else
+    not_ok "--choose presses the item, as a click on it does" "$(cat "$out/chose.json"); log: $(tr '\n' ' ' < "$out/fixture.log")"
+  fi
+fi
+
 echo "# exit $failures"
 [ "$failures" = 0 ]
