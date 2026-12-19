@@ -390,6 +390,17 @@ verdict_is 1 "AC-7: eleven rows besides the event line are red" ten 11 event "2 
 verdict_is 1 "AC-7: no event line first is red" ten 10 task "2 more in HyperMe"
 verdict_is 1 "AC-7: another more line is red" ten 10 event "3 more in HyperMe"
 
+# AC-7: To do with nothing. The empty label is an NSTextField, so its words are its value.
+empty_line='{"depth":1,"role":"AXStaticText","value":"Nothing to do yet. Ask \\"Hyper, add a task …\\""}\n'
+zero='{"depth":1,"id":"count:todo","role":"AXStaticText","value":"0"}\n'
+verdict_is 0 "AC-7: an empty To do says its line, count 0, no rows" on_tree "$empty_line$zero" panel_empty_verdict
+verdict_is 1 "AC-7: an empty To do without its line is red" on_tree "$zero" panel_empty_verdict
+verdict_is 1 "AC-7: another line is red" on_tree '{"value":"Nothing to do yet."}\n'"$zero" panel_empty_verdict
+verdict_is 1 "AC-7: a count that is not 0 is red" on_tree "$empty_line"'{"id":"count:todo","value":"1"}\n' panel_empty_verdict
+verdict_is 1 "AC-7: no count is red" on_tree "$empty_line" panel_empty_verdict
+verdict_is 1 "AC-7: a row with the line is red" on_tree "$empty_line$zero"'{"id":"row:task:1"}\n' panel_empty_verdict
+verdict_is 1 "AC-7: a done line with the empty line is red" on_tree "$empty_line$zero"'{"id":"done-line","value":"1 done"}\n' panel_empty_verdict
+
 # AC-8: the thread's words in the stand-in model's requests, on any port, and the Google
 # connector's calls that are not reads; an unanswered rig or no record is never 0.
 said_of() { (setup s3 > /dev/null && said_body=$1 && rig_get() { printf '%s' "$said_body"; } && thread_said) || echo none; }

@@ -76,6 +76,8 @@ tests="$tests panel_join_and_review panel_tick_and_undo panel_github_close_needs
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
+# Spec 1049 AC-7 (the empty line): a start with nothing to do (`empty`).
+tests="$tests panel_todo_empty"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -1887,6 +1889,35 @@ panel_todo_ten_rows() {
   report "$t" "$why"
 }
 
+# The line To do says with nothing (5.7, panel_todo::EMPTY).
+PANEL_EMPTY_LINE='Nothing to do yet. Ask "Hyper, add a task …"'
+# panel_empty_verdict <tree>: AC-7: To do with nothing says its one line, its count is 0, and it
+# has no row, no "n more" and no "n done" line. Says each fault.
+panel_empty_verdict() {
+  local rows count said bad=0
+  rows=$(panel_rows "$1" | grep -c .)
+  count=$(panel_text "$1" count:todo)
+  said=$(jq -r --arg w "$PANEL_EMPTY_LINE" 'select([.value, .title, .label] | index($w)) | "yes"' "$1" 2> /dev/null | head -1)
+  if [ "$said" != yes ]; then echo "To do does not say '$PANEL_EMPTY_LINE'"; bad=1; fi
+  if [ "$count" != 0 ]; then echo "To do's count is '${count}', not 0"; bad=1; fi
+  if [ "$rows" != 0 ]; then echo "To do has $rows rows: $(panel_rows "$1" | tr '\n' ' ')"; bad=1; fi
+  if [ -n "$(panel_text "$1" more)" ] || [ -n "$(panel_text "$1" done-line)" ]; then
+    echo "To do shows a more or done line"; bad=1
+  fi
+  return "$bad"
+}
+# AC-7 (in its own start `empty`): a click on Hyper opens the panel on To do, which has nothing:
+# it says "Nothing to do yet. Ask "Hyper, add a task …"", its count is 0, and it has no row.
+panel_todo_empty() {
+  local t=panel_todo_empty why
+  if why=$(panel_open); then
+    panel_keep "$t"
+    why=$(panel_empty_verdict "$work/panel/tree.jsonl")
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
 # seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
@@ -2418,6 +2449,7 @@ start_of() {
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_draft_takes_the_frame) echo panel ;;
     panel_todo_ten_rows) echo panel-twelve ;;
+    panel_todo_empty) echo empty ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

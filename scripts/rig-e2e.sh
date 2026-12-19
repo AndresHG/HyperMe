@@ -98,7 +98,8 @@ finish() {
 # thread waiting, an event later today with a meeting link), a second Google account `work` whose
 # calendar asks for an OK the app never gives ("Needs your OK"), the stand-in GitHub issues server
 # with one open issue (rig/github/panel.toml) and one overdue task. `panel-twelve` is the same
-# with eight more tasks for today: twelve rows. `hidden`, no press, with Hyper hidden ("Show while
+# with eight more tasks for today: twelve rows. `empty`, no press and no Google account: To do has
+# nothing (AC-7's empty line). `hidden`, no press, with Hyper hidden ("Show while
 # idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
@@ -179,6 +180,9 @@ scenario() {
         printf '[[tasks]]\ntitle = "%s"\n' "$title"
       done
     fi
+    # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
+    # waiting; no task either.
+    if [ "$1" != empty ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -206,6 +210,7 @@ scenario() {
         https://www.googleapis.com/auth/calendar.calendarlist.readonly \
         https://www.googleapis.com/auth/calendar.events.readonly \
         https://www.googleapis.com/auth/calendar.events
+    fi
     fi
   } > "$dir/scenario.toml"
   echo "$dir/scenario.toml"
