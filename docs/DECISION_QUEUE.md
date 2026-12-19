@@ -66,6 +66,11 @@ If a thread is not sure which class a question is, it is blocking.
   app draws the selected radio in the accent colour, as the coordinator saw on 11 December 2026
   in the test copy's Settings → Language model; the approved images hold system blue.
 
+## Cards opened on 19 December 2026
+
+- Default and veto: [#1118](https://github.com/AndresHG/hyperme/issues/1118), the quick panel's list jumps, not glides, to keep
+  a grown mail row in view (spec 1049, sections 5.6 and 5.8).
+
 ## What is not a card
 
 - Routine steps: pushing, opening a pull request, rebasing, removing a worktree.

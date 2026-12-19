@@ -290,8 +290,8 @@ envelope icon and "Sender · Subject", and no done circle (#1048).
   the rows above never move. It collapses 120 ms after the pointer leaves, in 120 ms, so crossing to
   the buttons never collapses it. While a row is growing or collapsing, hover changes wait.
 - **Mail row, keyboard:** a selected mail row grows at once, with no delay. The selection
-  highlight snaps and never slides. The list scrolls to keep a grown row visible, in the same
-  160 ms.
+  highlight snaps and never slides. The list jumps at once to keep a grown row visible, with no
+  scrolling motion (section 5.8; default and veto, #1118).
 - **Mail row keys** *(new, Q-5)*: ↵ is Draft, ⌘↵ is Reply, ⇧↵ opens ⋯. ⋯ holds **Summarise in
   Chat**, **Open in HyperMe** and **Not now** (hides the row until a new reply arrives; ⌘Z undoes).
   Nothing in ⋯ sends, saves or creates anything outside the Mac. Summarise in Chat, like Draft,
