@@ -244,7 +244,7 @@ want_hosted="    name: Native bubble (Swift, hosted Mac)
 # Issue 1111: the display check hands over when no display is awake and when it cannot tell, and
 # keeps the tests on the Mac only when a display is awake. A stand-in answers for the probe.
 probe=$(mktemp)
-for case in "0 false awake" "1 true asleep" "2 true cannot-tell" "127 true missing-probe"; do
+for case in "0 false awake" "10 true asleep" "1 true compile-error" "11 true cannot-tell" "127 true missing-probe"; do
   # shellcheck disable=SC2086  # the case is split into its three words on purpose
   set -- $case
   printf '#!/bin/sh\nexit %s\n' "$1" > "$probe"

@@ -8,25 +8,34 @@
 #
 # Reads:
 #   PROBE  the command that answers (default `swift scripts/ci-display.swift`): exit 0 when a
-#          display is awake, 1 when none is, anything else when it cannot tell. Tests give a
+#          display is awake, 10 when none is, anything else when it cannot tell. Tests give a
 #          stand-in.
 #
 #   sh scripts/ci-display.sh >> "$GITHUB_OUTPUT"
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd -P)
-said=$(${PROBE:-swift "$here/ci-display.swift"} 2>&1)
-case $? in
+if [ -n "${PROBE:-}" ]; then
+  # shellcheck disable=SC2086  # a stand-in command with its arguments
+  said=$($PROBE 2>&1)
+else
+  said=$(swift "$here/ci-display.swift" 2>&1)
+fi
+status=$?
+# Shown on the run's page: after a handoff the Swift job is green without having run a test.
+handoff() {
+  echo "::notice title=Swift tests handed over::$1; Native bubble (Swift, hosted Mac) runs them (issue 1111)." >&2
+  echo "handoff=true"
+}
+case $status in
   0)
     echo "Display: awake ($said); the tests run here" >&2
     echo "handoff=false"
     ;;
-  1)
-    echo "Display: asleep ($said); the tests go to a hosted Mac" >&2
-    echo "handoff=true"
+  10)
+    handoff "no display awake on the owner's Mac ($said)"
     ;;
   *)
-    echo "Display: cannot tell ($said); the tests go to a hosted Mac" >&2
-    echo "handoff=true"
+    handoff "cannot tell whether a display is awake on the owner's Mac ($said)"
     ;;
 esac
