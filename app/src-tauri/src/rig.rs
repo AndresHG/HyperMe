@@ -362,6 +362,13 @@ const PRESS_HOLD: Duration = Duration::from_millis(1600);
 ///   panel's handler (`quick_panel::mac::deliver`, slice 2): 202, `{"event": …, "delivered":
 ///   true}`. With no native panel open the answer is 409, `{"event": …, "delivered": false,
 ///   "why": "no panel"}`, with the event as Rust read it.
+/// - `POST /rig/key/<key>[,<key>…]` (spec 1049 slice 3, AC-8): the panel keys of 5.4, as the
+///   sheet's card-key holder hands them to the open native panel (`quick_panel::mac::key`, the
+///   call `runtime::sheet_key_event` makes), one after the other with nothing between them, so
+///   `return,return` is a double ↵ whose second ↵ comes while the first one's action runs. Keys:
+///   [`rig_keys`]. 202, `{"keys": […], "delivered": true}`; 409 with `"delivered": false` when no
+///   native panel is open; 400 when a name is no panel key. It goes around the holder itself
+///   (whether the keys are held is the live job's, with real key events).
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
@@ -430,6 +437,34 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         });
         return Some(("202 Accepted", json!({"sent": sent}).to_string()));
     }
+    if let Some(names) = line
+        .strip_prefix("POST /rig/key/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match rig_keys(names) {
+            Err(why) => ("400 Bad Request", json!({"error": why}).to_string()),
+            Ok(keys) => match app.filter(|_| crate::quick_panel::mac::is_open()) {
+                Some(app) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        for key in keys {
+                            crate::quick_panel::mac::key(&app, key);
+                        }
+                    });
+                    (
+                        "202 Accepted",
+                        json!({"keys": names.split(',').collect::<Vec<_>>(), "delivered": true})
+                            .to_string(),
+                    )
+                }
+                None => (
+                    "409 Conflict",
+                    json!({"keys": names.split(',').collect::<Vec<_>>(), "delivered": false, "why": "no panel"})
+                        .to_string(),
+                ),
+            },
+        });
+    }
     let kind = line
         .strip_prefix("POST /rig/panel/")?
         .split(' ')
@@ -462,6 +497,31 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             },
         },
     })
+}
+
+/// The keys of `POST /rig/key/<names>`, in order: `up`, `down`, `return`, `cmd-return`,
+/// `shift-return`, `cmd-z`, `cmd-up` and `cmd-1` to `cmd-3`, the panel keys of spec 1049 5.4 (Esc
+/// is the runtime's, not the panel's). The reason when a name is none of them, or none is given.
+fn rig_keys(names: &str) -> Result<Vec<hyperme_platform::card_keys::CardKey>, String> {
+    use hyperme_platform::card_keys::CardKey;
+    names
+        .split(',')
+        .map(|name| {
+            Ok(match name {
+                "up" => CardKey::Up,
+                "down" => CardKey::Down,
+                "return" => CardKey::Return,
+                "cmd-return" => CardKey::CmdReturn,
+                "shift-return" => CardKey::ShiftReturn,
+                "cmd-z" => CardKey::CmdZ,
+                "cmd-up" => CardKey::CmdUp,
+                "cmd-1" => CardKey::CmdDigit(1),
+                "cmd-2" => CardKey::CmdDigit(2),
+                "cmd-3" => CardKey::CmdDigit(3),
+                _ => return Err(format!("{name:?} is no panel key")),
+            })
+        })
+        .collect()
 }
 
 /// Whether the end-to-end driver's plugins are registered (slice 7): only under a scenario
@@ -2297,6 +2357,42 @@ reasoning = ["off"]
             panel_request(&post("/v1/chat/completions", "{}"), None),
             None
         );
+    }
+
+    /// Spec 1049 slice 3 (AC-8): `POST /rig/key/<keys>` names the panel keys of 5.4, in order,
+    /// each the key the card-key holder would hand the panel; a name that is no panel key (Esc
+    /// included, which the runtime handles) or none at all is refused with the reason, and with
+    /// no panel open the answer says the keys reached none.
+    #[test]
+    fn the_rig_sends_the_panel_keys_in_order() {
+        use hyperme_platform::card_keys::CardKey;
+        assert_eq!(
+            rig_keys("down,return,return,cmd-z,shift-return,cmd-return,cmd-up,cmd-3,up").unwrap(),
+            [
+                CardKey::Down,
+                CardKey::Return,
+                CardKey::Return,
+                CardKey::CmdZ,
+                CardKey::ShiftReturn,
+                CardKey::CmdReturn,
+                CardKey::CmdUp,
+                CardKey::CmdDigit(3),
+                CardKey::Up,
+            ]
+        );
+        for names in ["escape", "", "return,", "cmd-4", "Return"] {
+            assert!(rig_keys(names).is_err(), "{names:?}");
+        }
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/key/down,return"), None).unwrap();
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"keys": ["down", "return"], "delivered": false, "why": "no panel"})
+        );
+        let (status, body) = panel_request(&post("/rig/key/return,escape"), None).unwrap();
+        assert_eq!(status, "400 Bad Request");
+        assert!(body.contains("escape"), "{body}");
     }
 
     /// Spec 1049 AC-8 (Reply and Join, "the rig records the URL opened"): under a scenario the
