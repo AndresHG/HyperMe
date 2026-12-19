@@ -320,7 +320,8 @@ pub const MODEL_V: u8 = 1;
 
 /// The model for tab `tab` with To do as `todo` shows it at `now_ms` and the keys `held` or not:
 /// To do's rows, lines, selection, offer and menu only on To do; its count on its tab head
-/// always (5.7). Chat and Dictations have no rows until slices 4 and 5.
+/// always, and only when there is a number: a count of 0 is not sent (5.7). Chat and Dictations
+/// have no rows until slices 4 and 5.
 pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
     let head = |id: &str, title: &str, count: Option<u32>| TabHead {
         id: id.to_owned(),
@@ -338,7 +339,11 @@ pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
         v: MODEL_V,
         tab,
         tabs: vec![
-            head("tab:todo", "To do", Some(todo.list.count)),
+            head(
+                "tab:todo",
+                "To do",
+                Some(todo.list.count).filter(|&n| n > 0),
+            ),
             head("tab:chat", "Chat", None),
             head("tab:dictations", "Dictations", None),
         ],
@@ -2400,6 +2405,19 @@ mod tests {
     #[test]
     fn golden_model() {
         holds_golden(&model(0, &Todo::default(), 0, true), "v1-empty.json");
+    }
+
+    /// Spec 1049 5.7 ("counts show only when there is a number"): To do with nothing to do sends
+    /// no count, on every tab; with something to do it sends the number.
+    #[test]
+    fn a_zero_count_is_not_sent() {
+        let mut todo = Todo::default();
+        assert_eq!(todo.list.count, 0);
+        for tab in 0..TABS {
+            assert_eq!(model(tab, &todo, 0, true).tabs[0].count, None, "tab {tab}");
+        }
+        todo.list.count = 2;
+        assert_eq!(model(1, &todo, 0, true).tabs[0].count, Some(2));
     }
 
     fn row(id: &str, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row {
