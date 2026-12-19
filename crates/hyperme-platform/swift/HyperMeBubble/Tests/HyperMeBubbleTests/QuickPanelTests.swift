@@ -830,8 +830,8 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// R-14a (7.6, frame C), AC-7: the model's note is the red error line under the rows,
-    /// wrapping to at most two lines; when To do could not be read (`retry`) Retry, the main
+    /// R-14a (7.6, frame C), AC-7: the model's note is the red error line under the rows, one
+    /// line cut with "…" and its whole text in the tooltip; when To do could not be read (`retry`) Retry, the main
     /// button, sits at its end sending `note` / `retry`; a failed action's note has no Retry; null
     /// hides it.
     func testTheNoteIsTheRedErrorLine() throws {
@@ -855,7 +855,10 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.noteLabel.accessibilityIdentifier(), "note")
         XCTAssertEqual(view.noteLabel.textColor, Tokens.Color.redText)
         XCTAssertFalse(view.noteLine.isHidden)
-        XCTAssertEqual(view.noteLabel.maximumNumberOfLines, 2)
+        // One line, cut with "…", the whole text in its tooltip (design pass, round 2).
+        XCTAssertEqual(view.noteLabel.maximumNumberOfLines, 1)
+        XCTAssertEqual(view.noteLabel.lineBreakMode, .byTruncatingTail)
+        XCTAssertEqual(view.noteLabel.toolTip, error)
         // Retry, the main button, at the end of the line (frame C, 7.6).
         XCTAssertFalse(view.retryButton.isHidden)
         XCTAssertEqual(view.retryButton.title, "Retry")
@@ -865,8 +868,8 @@ final class QuickPanelTests: XCTestCase {
         view.retryButton.performClick(nil)
         XCTAssertEqual(intents, [intent("note", "retry")])
         let line = try XCTUnwrap(view.noteLabel.font).boundingRectForFont.height
-        XCTAssertGreaterThan(view.noteLabel.frame.height, line * 1.2, "it wraps")
-        XCTAssertLessThan(view.noteLabel.frame.height, line * 2.6, "at most two lines")
+        XCTAssertLessThan(view.noteLabel.frame.height, line * 1.6, "one line")
+        XCTAssertLessThan(view.noteLabel.frame.width, view.noteLabel.intrinsicContentSize.width, "cut")
         // Under the rows, above the ask box.
         let note = view.noteLabel.convert(view.noteLabel.bounds, to: view)
         XCTAssertLessThan(note.maxY, view.rowList.frame.minY + 1)
@@ -879,11 +882,85 @@ final class QuickPanelTests: XCTestCase {
             $0["note"] = "Couldn't read your to-do list."
             $0["retry"] = true
         }))
-        XCTAssertTrue(view.emptyLabel.isHidden)
+        XCTAssertEqual(view.emptyLabel.stringValue, "", "never the empty line's words")
         XCTAssertFalse(view.retryButton.isHidden)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.noteLabel.isHidden)
         c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (5.4, design pass, round 2): with no row drawn selected (none, or the panel keys let
+    /// go) the list sits at its top at 360 pt, so the event card is whole under the separator; a
+    /// row selected with the keys held comes into view.
+    func testWithNothingSelectedTheListIsAtItsTop() throws {
+        let c = makeController()
+        c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: 360, height: 400),
+                      side: 1, parented: false))
+        let list = try XCTUnwrap(c.panel?.panelView.rowList)
+        let note = "Couldn't reach Gmail. This is the list from the last read."
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            $0["note"] = note
+        }))
+        layout(c)
+        XCTAssertEqual(list.scroll.contentView.bounds.origin.y, 0)
+        // The last row selected scrolls it into view; the keys let go, the list goes back up.
+        c.apply(.update(todo {
+            $0["selected"] = "mail:14"
+            $0["note"] = note
+        }))
+        layout(c)
+        XCTAssertGreaterThan(list.scroll.contentView.bounds.origin.y, 0)
+        c.apply(.update(todo {
+            $0["selected"] = "mail:14"
+            $0["held"] = false
+            $0["note"] = note
+        }))
+        layout(c)
+        XCTAssertEqual(list.scroll.contentView.bounds.origin.y, 0)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (design pass, round 2): with rows, with nothing to do, and after a read that failed,
+    /// the panel keeps its frame, its header and its bottom bar where they were; the list's place
+    /// keeps its height.
+    func testEveryStateKeepsTheFrame() throws {
+        for (width, height) in [(420.0, 520.0), (360.0, 400.0)] {
+            let c = makeController()
+            let frame = NSRect(x: offscreen, y: offscreen, width: width, height: height)
+            c.apply(.open(model: emptyModel, frame: frame, side: 1, parented: false))
+            let view = try XCTUnwrap(c.panel?.panelView)
+            var seen: [[NSRect]] = []
+            for model in [
+                todoModel,
+                todo {
+                    $0["rows"] = NSMutableArray()
+                    $0["selected"] = NSNull()
+                    $0["offer"] = NSNull()
+                    $0["more"] = NSNull()
+                    $0["done_line"] = NSNull()
+                },
+                todo {
+                    $0["rows"] = NSMutableArray()
+                    $0["selected"] = NSNull()
+                    $0["offer"] = NSNull()
+                    $0["more"] = NSNull()
+                    $0["done_line"] = NSNull()
+                    $0["note"] = "Couldn't read your to-do list."
+                    $0["retry"] = true
+                },
+            ] {
+                c.apply(.update(model))
+                layout(c)
+                let panel = try XCTUnwrap(c.panel)
+                seen.append([panel.frame, view.frame, view.dateLabel.convert(view.dateLabel.bounds, to: view),
+                             view.askField.frame])
+            }
+            XCTAssertEqual(seen[0][0], frame, "at \(width) pt")
+            XCTAssertEqual(seen[1], seen[0], "empty, at \(width) pt")
+            XCTAssertEqual(seen[2], seen[0], "failed, at \(width) pt")
+            c.apply(.close(cause: 0))
+        }
     }
 
     /// 5.6 (owner, 19 December 2026): the model's info is a quiet line under the rows, in the

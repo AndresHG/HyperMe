@@ -657,6 +657,8 @@ final class QuickPanelRowList: NSView {
         let animated = window != nil
         let reduced = reduceMotion()
         let previous = stack.arrangedSubviews
+        let wasEmpty = rows.isEmpty
+        let wasHeld = held
         var old = Dictionary(uniqueKeysWithValues: rows.map { ($0.row.id, $0) })
         var views: [QuickPanelRowView] = []
         for row in model.rows {
@@ -747,7 +749,13 @@ final class QuickPanelRowList: NSView {
         paintHighlights()
         settle()
         // ↑ ↓ moved the selection: its row comes into view at once, with no animation (5.8).
-        if moved, let id = model.selected, let view = row(id) { reveal(view) }
+        // With no row drawn selected (none, or the keys let go) the list sits at its top, so the
+        // event card is never cut under the separator (design pass, round 2).
+        if let id = highlighted, moved || wasHeld != held, let view = row(id) {
+            reveal(view)
+        } else if highlighted == nil, moved || wasEmpty || wasHeld != held {
+            toTop()
+        }
 
         if model.menu != shownMenu {
             shownMenu = model.menu
@@ -907,6 +915,13 @@ final class QuickPanelRowList: NSView {
             layer.add(group, forKey: Self.motionKey)
             finish(after: duration) { [weak layer] in layer?.removeAnimation(forKey: Self.motionKey) }
         }
+    }
+
+    /// The list scrolled to its first row, at once.
+    func toTop() {
+        scroll.documentView?.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// Keeps a grown or newly selected row in view (5.6, 5.8), at once.

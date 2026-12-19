@@ -120,8 +120,9 @@ final class QuickPanelView: NSView {
     let rowList = QuickPanelRowList()
     /// Shown once the panel keys let go while there are rows (5.4), directly under the last row.
     var clickToChoose: NSTextField { rowList.clickToChoose }
-    /// The model's red error line, at most two lines (7.6), with Retry at its end.
-    let noteLabel = NSTextField(wrappingLabelWithString: "")
+    /// The model's red error line, one line cut with "…", its whole text in the tooltip (7.6),
+    /// with Retry at its end when the read failed.
+    let noteLabel = NSTextField(labelWithString: "")
     let retryButton = quickPanelButton("Retry", style: .primary)
     let noteLine = NSStackView()
     /// The model's quiet line, in the secondary label colour, at most two lines (5.6).
@@ -201,9 +202,9 @@ final class QuickPanelView: NSView {
 
         noteLabel.font = .systemFont(ofSize: Tokens.Text.callout)
         noteLabel.textColor = Tokens.Color.redText
-        noteLabel.maximumNumberOfLines = 2
-        noteLabel.cell?.truncatesLastVisibleLine = true
-        noteLabel.lineBreakMode = .byWordWrapping
+        // One line, so the rows keep their room (design pass, round 2).
+        noteLabel.maximumNumberOfLines = 1
+        noteLabel.lineBreakMode = .byTruncatingTail
         noteLabel.isSelectable = false
         noteLabel.setAccessibilityIdentifier("note")
         noteLabel.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -307,12 +308,15 @@ final class QuickPanelView: NSView {
             if let count = tab.count { labels.next()?.stringValue = String(count) }
         }
         dateLabel.stringValue = model.date
-        emptyLabel.stringValue = model.empty
-        // A read that failed says so on the red line, never "nothing to do" (7.6).
-        emptyLabel.isHidden = !model.rows.isEmpty || model.retry
+        // A read that failed says so on the red line, never "nothing to do" (7.6); the empty
+        // line's place still takes the list's height, so the panel keeps its frame, header and
+        // bottom bar in every state (design pass, round 2).
+        emptyLabel.stringValue = model.retry ? "" : model.empty
+        emptyLabel.isHidden = !model.rows.isEmpty
         rowList.isHidden = model.rows.isEmpty && model.more == nil && model.doneLine == nil
         rowList.draw(model)
         noteLabel.stringValue = model.note ?? ""
+        noteLabel.toolTip = model.note
         noteLine.isHidden = model.note == nil
         noteLabel.isHidden = model.note == nil
         retryButton.isHidden = !model.retry

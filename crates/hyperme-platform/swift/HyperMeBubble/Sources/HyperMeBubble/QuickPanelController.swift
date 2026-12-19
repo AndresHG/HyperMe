@@ -120,6 +120,8 @@ final class QuickPanelController {
         // The content is in the first frame (R-32): drawn before the panel is ordered in.
         panel.panelView.draw(model)
         panel.setFrame(frame, display: true)
+        // Each opening starts with nothing selected (5.4), at the list's top.
+        if model.selected == nil { panel.panelView.rowList.toTop() }
         panel.orderFrontRegardless()
         // A child of Hyper's panel, so the window server moves both together (5.2); none when
         // Hyper is hidden (R-14c).
