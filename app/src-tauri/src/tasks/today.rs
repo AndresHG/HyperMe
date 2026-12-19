@@ -480,6 +480,10 @@ pub fn done_day(finished_at: Option<i64>, today: Date, day_of: impl Fn(i64) -> D
     finished_at.map_or(today, day_of)
 }
 
+/// Why ⌘Z on a tick was refused when the task is no longer done (spec 391 R-18): nothing to
+/// take back, ever (the quick panel drops that undo entry).
+pub const NOT_DONE: &str = "Only a done task can be undone";
+
 /// Undoes Done (⌘Z in the quick sheet, spec 391 R-18): the task is open again, and the done
 /// count goes back on the day it was marked done ([`done_day`]; a ⌘Z after the day turned
 /// leaves the new day's count alone).
@@ -497,7 +501,7 @@ pub async fn undo_done(
         .map_err(e)?
         .filter(|t| t.status == hyperme_core::tasks::Status::Done)
     else {
-        return Err("Only a done task can be undone".to_owned());
+        return Err(NOT_DONE.to_owned());
     };
     store.reopen(id).await.map_err(e)?;
     store
