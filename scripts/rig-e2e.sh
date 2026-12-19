@@ -94,7 +94,12 @@ finish() {
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
-# tests; its `hidden`, no press, with Hyper hidden ("Show while idle" off, AC-10b). Spec 1037's
+# tests. Its seed is To do's of AC-7 (panel_seed_ready waits for it): rig/google/panel.toml (one
+# thread waiting, an event later today with a meeting link), a second Google account `work` whose
+# calendar asks for an OK the app never gives ("Needs your OK"), the stand-in GitHub issues server
+# with one open issue (rig/github/panel.toml) and one overdue task. `panel-twelve` is the same
+# with eight more tasks for today: twelve rows. `hidden`, no press, with Hyper hidden ("Show while
+# idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
@@ -162,8 +167,23 @@ scenario() {
       printf "[[commands]]\nwhen = \"seguro del coche\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
         '{"tasks":[{"title":"seguro del coche"}]}'
     fi
+    # Spec 1049 AC-7: To do's tasks, put in the store at the first start (rig.rs, [[tasks]]).
+    case "$1" in panel | panel-twelve)
+      printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'
+      printf '[github]\nseed = "%s"\nlabel = "rig"\n' "$root/rig/github/panel.toml"
+      ;;
+    esac
+    if [ "$1" = panel-twelve ]; then
+      for title in "Water the plants" "Book the dentist" "Pay the electricity bill" "Buy oat milk" \
+        "Send the slides" "Plan the sprint" "Fix the bike" "Call the plumber"; do
+        printf '[[tasks]]\ntitle = "%s"\n' "$title"
+      done
+    fi
     echo "[google]"
-    echo "seed = \"$root/rig/google/two-threads.toml\""
+    case "$1" in
+      panel | panel-twelve) echo "seed = \"$root/rig/google/panel.toml\"" ;;
+      *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
+    esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
@@ -171,6 +191,12 @@ scenario() {
     if [ "$1" != main ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
+    # Spec 1049 AC-7: `work`'s calendar waits for an OK; `rig`'s is read as usual.
+    case "$1" in panel | panel-twelve)
+      printf '[[google.accounts]]\nlabel = "work"\nfeatures = ["calendar"]\n'
+      printf '[[google.scripts]]\ntool = "list_events"\napproval = 1\naccount = "work"\n'
+      ;;
+    esac
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
     fi

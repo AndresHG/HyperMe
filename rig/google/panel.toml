@@ -1,0 +1,36 @@
+# Spec 1049 AC-7, AC-8: the stand-in Google connector's seed for the quick panel's starts
+# (scripts/rig-e2e.sh, `panel` and `panel-twelve`), invented. One thread waits in the inbox, so To
+# do shows one mail row; one event comes later on the run's own day, with a meeting link for Join;
+# one ended long ago. Only example.com, example.org and example.net addresses. Times are
+# milliseconds since 1970.
+# The run moves every date here by whole days so the newest inbox message falls in the day before
+# it starts (rig/google.rs, `dated_to`; issue #1072), and places the event marked `later_today` an
+# hour after it starts, or halfway to midnight when that is sooner (`later_today`).
+
+[[threads]]
+id = "thread-t1"
+[[threads.messages]]
+id = "message-t1"
+subject = "Lunch on Thursday?"
+sender = "Sam Rivera <sam.rivera@example.com>"
+to = ["rig@example.org"]
+snippet = "Are you free for lunch on Thursday at one?"
+body = "Hi, are you free for lunch on Thursday at one? Sam"
+internal_date = 1796900000000
+labels = ["INBOX", "UNREAD"]
+
+[[events]]
+id = "event-standup"
+summary = "Stand-up"
+start = "2026-12-11T09:30:00Z"
+end = "2026-12-11T09:45:00Z"
+status = "confirmed"
+html_link = "https://meet.example.net/rig-standup"
+later_today = true
+
+[[events]]
+id = "event-review"
+summary = "Review"
+start = "2026-12-10T15:00:00Z"
+end = "2026-12-10T16:00:00Z"
+status = "confirmed"

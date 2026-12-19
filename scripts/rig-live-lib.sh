@@ -168,6 +168,28 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
 # Status 0 green; 1 red; 3 not measured (no usable area, no sample, Hyper on screen in no frame,
 # or moved in fewer than DRAG_MIN_MOVED frames: the drag did not happen), never green. Says the
 # frames, hops and largest offset change, and the sampler's own cost line when there is one.
+# #1107 (spec 1049 slice 3): a real click on a tab of the native panel. <folder> holds the
+# accessibility reader's trees of the panel (rig/probe/Reader.swift, through panel_read) after a
+# real click on Hyper (opened.jsonl), then after a real click at the centre of the Chat tab's frame
+# (chat.jsonl), then at To do's (todo.jsonl). Each click must switch the tab shown, through Swift's
+# own event path. Not measured (3) without the first tree (no reader, or no Hyper to click); red
+# when the panel had no Chat tab with a frame, or a click left the tab shown where it was.
+tab_click_verdict() { # <folder>
+  local chat todo
+  [ -r "$1/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$1' (no reader, or no Hyper to click)"; return 3; }
+  if ! panel_point "$1/opened.jsonl" tab:chat > /dev/null; then
+    echo "no Chat tab with a frame in the panel after a click on Hyper: $(head -c 200 "$1/opened.jsonl")"
+    return 1
+  fi
+  chat=$(panel_shown_tab "$1/chat.jsonl")
+  todo=$(panel_shown_tab "$1/todo.jsonl")
+  if [ "$chat" != tab:chat ] || [ "$todo" != tab:todo ]; then
+    echo "after a click on Chat the tab shown was '${chat}', after one on To do '${todo}'"
+    return 1
+  fi
+  echo "Chat, then To do, each shown after a click on it"
+}
+
 DRAG_HOLD_PT=1
 DRAG_HOP_MS=250
 DRAG_HOP_BACK_MS=400

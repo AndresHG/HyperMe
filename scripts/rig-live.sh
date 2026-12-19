@@ -83,6 +83,13 @@ mkdir -p "$work/look" "$work/run3"
 swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
   || say "#   scripts/rig-windows.swift did not compile; the window list and captures are not taken"
 rw() { "$work/rig-windows" "$@"; }
+# #1107: the accessibility reader, compiled once, reads the native panel's tabs and their frames
+# (panel_read, panel_point in scripts/rig-e2e-lib.sh), as the end to end job does.
+if swiftc -O "$root/rig/probe/Reader.swift" -o "$work/reader" 2> "$work/reader-build.txt"; then
+  export RIG_READER="$work/reader"
+else
+  say "#   rig/probe/Reader.swift did not compile; the panel's tabs are not read"
+fi
 # The responsible-process tool, compiled once likewise (scripts/sample-lib.sh reads it).
 swiftc -O "$root/scripts/responsible-pid.swift" -o "$work/responsible-pid" 2> "$work/responsible-pid-build.txt" \
   || say "#   scripts/responsible-pid.swift did not compile; the app's helpers are not found"
@@ -399,6 +406,31 @@ sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/outcomes.txt
 traced=$(sql "SELECT count(DISTINCT d.id) FROM trace t JOIN dictations d ON d.id = t.history_id WHERE d.state = 'done' AND d.text = '$cleaned'")
 report_check dictations_traced traced_verdict "$traced"
 fx "mark unwatch"
+
+# #1107 (spec 1049 slice 3): a real click on Hyper opens the panel; a real click at the centre of
+# the Chat tab's frame, then of To do's, as the accessibility reader finds them, each switches the
+# tab shown, through Swift's own event path (the rig's /rig/panel/<kind> goes around it); Escape
+# closes the panel. The trees are kept as evidence (tab-click/).
+tabs="$work/tab-click"
+if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
+  mkdir -p "$tabs" "$work/panel"
+  # shellcheck disable=SC2086 # the bubble's "x y"
+  "$gesture" click $bubble
+  until_n 10 panel_read || say "#   no window titled $PANEL_TITLE 10 s after a click on Hyper"
+  cp "$work/panel/tree.jsonl" "$tabs/opened.jsonl" 2> /dev/null
+  for tab in chat todo; do
+    if at=$(panel_point "$work/panel/tree.jsonl" "tab:$tab"); then
+      # shellcheck disable=SC2086 # the tab's "x y"
+      "$gesture" click $at
+      sleep 1
+    fi
+    panel_read
+    cp "$work/panel/tree.jsonl" "$tabs/$tab.jsonl" 2> /dev/null
+  done
+  "$gesture" key escape hid
+  until_n 5 panel_gone || say "#   the panel still on screen 5 s after Escape"
+fi
+report_check panel_tab_click tab_click_verdict "$tabs"
 
 # Spec 1049 AC-6: a click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of
 # the screen, through the hop to the panel's other side; the sampler (rig-windows frames) records

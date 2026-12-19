@@ -64,6 +64,8 @@ pub(crate) fn app_registry(
     let mut registry = cs::registry(presets_dir, connectors).map_err(|e| e.to_string())?;
     #[cfg(feature = "rig")]
     crate::rig::google::rehome_for_scenario(&mut registry)?;
+    #[cfg(feature = "rig")]
+    crate::rig::github::rehome_for_scenario(&mut registry)?;
     Ok(registry)
 }
 

@@ -38,6 +38,8 @@ on:
       - "rig/awaiting-checks.txt"
       # The Google stand-in's seed and scenario (spec 975): its tests read them (issue 999).
       - "rig/google/**"
+      # Spec 1049 slice 3: the stand-in GitHub server's seed for the panel's starts.
+      - "rig/github/**"
       - ".github/workflows/e2e.yml"
   push:
     branches: [master]

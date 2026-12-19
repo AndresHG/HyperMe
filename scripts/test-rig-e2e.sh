@@ -215,6 +215,59 @@ tabs_case 1 "AC-7: To do not the tab shown is red" 0 4 "event waiting task task 
 empty_tree() { (setup tabs > /dev/null && : > "$work/tree.jsonl" && panel_tabs_verdict "$work/tree.jsonl") > /dev/null 2>&1; }
 if empty_tree; then fail "AC-7: a tree with nothing in it is red"; else pass "AC-7: a tree with nothing in it is red"; fi
 
+# Spec 1049 slice 3 (#1107, live::panel_tab_click): a real click goes to the centre of an
+# element's frame in the reader's lines; an element with no frame, or none of that id, gives no
+# point; the tab shown is read as the verdict reads it.
+point_of() { (setup point > /dev/null && printf '%s\n' "$1" > "$work/tree.jsonl" && panel_point "$work/tree.jsonl" "$2") 2> /dev/null; }
+got="$(point_of '{"id":"tab:chat","frame":[100,40,80,28.5]}' tab:chat)|$(point_of '{"id":"tab:chat"}' tab:chat)|$(point_of '{"id":"tab:todo","frame":[1,2,3,4]}' tab:chat)"
+shown=$(setup point > /dev/null && panel_tree 0 4 "" > "$work/tree.jsonl" && printf '{"id":"tab:chat","selected":true}\n' >> "$work/tree.jsonl" && panel_shown_tab "$work/tree.jsonl")
+if [ "$got" = "140 54||" ] && [ "$shown" = "tab:chat" ]; then
+  pass "#1107: a click lands at the centre of the element's frame, and the tab shown is read"
+else
+  fail "#1107: a click lands at the centre of the element's frame, and the tab shown is read (got '$got', shown '$shown')"
+fi
+
+# Spec 1049 AC-8: what the rig recorded, read as the checks read it: the addresses opened (Join's
+# meeting link, Reply's Gmail thread with or without the account), the issues the stand-in GitHub
+# server closed, and the approvals one account sent back in the stand-in Google connector's record.
+recorded() { # <opened JSON> <github JSON> -> joined,reply,closed
+  local opened_json=$1 github_json=$2
+  (
+    setup recorded > /dev/null
+    rig_get() { case $1 in /rig/opened) echo "$opened_json" ;; /rig/github) echo "$github_json" ;; esac; }
+    joined && printf yes || printf no
+    printf ,
+    reply_opened thread-t1 && printf yes || printf no
+    printf ,
+    issue_closed && printf yes || printf no
+  )
+}
+got="$(recorded '["https://meet.example.net/rig-standup","https://mail.google.com/mail/?authuser=rig%40example.org#all/thread-t1"]' '{"closed":["rig-example/demo#7"]}')"
+got="$got $(recorded '["https://meet.example.net/rig-standup/x","https://mail.google.com/mail/#all/thread-t10"]' '{"closed":["rig-example/demo#70"]}')"
+got="$got $(recorded '' '')"
+if [ "$got" = "yes,yes,yes no,no,no no,no,no" ]; then
+  pass "AC-8: Join's and Reply's addresses and the GitHub close are read from the rig exactly"
+else
+  fail "AC-8: Join's and Reply's addresses and the GitHub close are read from the rig exactly (got $got)"
+fi
+approvals() { # <record lines> -> the count for work, or "none"
+  (
+    setup approvals > /dev/null
+    printf '%b' "$1" > "$work/data/google-calls.jsonl"
+    [ -n "$1" ] || rm "$work/data/google-calls.jsonl"
+    approvals_sent work || printf none
+  )
+}
+asked='{"rpc":"tools/call","tool":"list_events","account":"work","request_state":null,"choice":null}\n'
+answered='{"rpc":"tools/call","tool":"list_events","account":"work","request_state":"standin-state-1","choice":"ALLOW_ONCE"}\n'
+other='{"rpc":"tools/call","tool":"create_draft","account":"rig","request_state":"standin-state-2","choice":"ALLOW_ONCE"}\n'
+got="$(approvals "$asked$asked$other") $(approvals "$asked$answered") $(approvals '')"
+if [ "$got" = "0 1 none" ]; then
+  pass "AC-8: an approval sent back by one account is counted from the record, and no record is not 0"
+else
+  fail "AC-8: an approval sent back by one account is counted from the record, and no record is not 0 (got $got)"
+fi
+
 # Spec 1049 AC-10b: what the reader's lines and the window list say about the panel opened by
 # the shortcut with Hyper hidden.
 hidden_case() { # <want 0|1> <case> <field focused: true|false> <hyper on screen: 1|0>

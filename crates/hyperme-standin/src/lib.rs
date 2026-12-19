@@ -8,6 +8,7 @@
 //! one or more accounts, each answering from its own [`google::Seed`] (R-1 to R-4, R-10). Both
 //! keep a record of every request ([`StandIn::record`], R-5, R-6).
 
+pub mod github;
 pub mod google;
 pub mod oauth;
 mod record;
@@ -79,6 +80,9 @@ struct Seen {
     forget_sessions: bool,
     /// Set when the stand-in plays Google ([`StandIn::google`]).
     google: Option<Google>,
+    /// Set when the stand-in plays GitHub's issues server ([`StandIn::try_github`]): its seed,
+    /// and the issues the run closed, by name.
+    github: Option<(github::Seed, Vec<String>)>,
     /// Scripts on single tools (R-8).
     scripts: Scripts,
 }
@@ -143,8 +147,11 @@ impl ServerHandler for Tools {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + MaybeSendFuture + '_ {
-        let names: Vec<&'static str> = if self.seen.lock().unwrap().google.is_some() {
+        let seen = self.seen.lock().unwrap();
+        let names: Vec<&'static str> = if seen.google.is_some() {
             google::tools_at(path(&context))
+        } else if seen.github.is_some() {
+            github::TOOLS.to_vec()
         } else {
             vec![READ_TOOL, WRITE_TOOL]
         };
@@ -191,9 +198,13 @@ impl ServerHandler for Tools {
                     .as_str()
                     .map(str::to_owned)
             });
-        let turn = seen
-            .scripts
-            .turn(&name, request.request_state.as_deref(), choice.as_deref());
+        let account = marks.account();
+        let turn = seen.scripts.turn(
+            &name,
+            account.as_deref(),
+            request.request_state.as_deref(),
+            choice.as_deref(),
+        );
         if turn.is_some() {
             marks.set_scripted();
         }
@@ -214,6 +225,13 @@ impl ServerHandler for Tools {
                 )));
             }
             Some(Turn::Allowed) | None => {}
+        }
+        if let Some((seed, closed)) = seen.github.as_mut() {
+            let result = match github::call(seed, closed, &name, &arguments) {
+                Ok(answer) => CallToolResult::success(vec![ContentBlock::text(answer.to_string())]),
+                Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
+            };
+            return std::future::ready(Ok(CallToolResponse::Complete(result)));
         }
         if let Some(google) = seen.google.as_mut() {
             let result = match marks.account() {
@@ -397,6 +415,45 @@ impl StandIn {
         })
     }
 
+    /// Plays GitHub's issues server for one account (spec 1049 AC-8): the bearer `token` only,
+    /// `search_issues`, `issue_read` and `issue_write`'s close answered from `seed`
+    /// ([`github::call`]), every request in the record, appended to `record_file` as it grows
+    /// when one is given (a `start` line first on a restart, as Google's). A port that cannot be
+    /// bound is an error, so a rig scenario is refused rather than run with GitHub's address.
+    pub async fn try_github(
+        token: String,
+        seed: github::Seed,
+        record_file: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
+        match &record_file {
+            Some(file) if file.exists() => record::start_line(file)?,
+            Some(file) => drop(std::fs::File::create(file)?),
+            None => {}
+        }
+        let accept: Accept = Arc::new(move |given| given == token);
+        let seen = Seen {
+            github: Some((seed, Vec::new())),
+            ..Seen::default()
+        };
+        Self::try_serve(accept, Mode::Both, seen, Record::new(record_file)).await
+    }
+
+    /// GitHub mode: the issues server's address.
+    pub fn github_url(&self) -> String {
+        format!("{}{}", self.base, github::PATH)
+    }
+
+    /// GitHub mode: the issues this run closed, `owner/repo#number`, in order.
+    pub fn github_closed(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .github
+            .as_ref()
+            .map(|(_, closed)| closed.clone())
+            .unwrap_or_default()
+    }
+
     /// Google mode: the refresh token of the account `label`, which a rig scenario puts in the
     /// in-memory keychain for an account it starts signed in (R-13). Invented, and the same for
     /// every run.
@@ -511,6 +568,21 @@ impl StandIn {
             .as_mut()?
             .account(label)
             .map(|account| account.seed.clone())
+    }
+
+    /// Google mode: a new reply on `thread` in every account's seed that holds it, dated
+    /// `at_ms` ([`Seed::add_reply`]); returns how many seeds took it.
+    pub fn add_reply(&self, thread: &str, at_ms: i64) -> usize {
+        let mut seen = self.seen.lock().unwrap();
+        let Some(google) = seen.google.as_mut() else {
+            return 0;
+        };
+        google
+            .accounts
+            .iter_mut()
+            .map(|account| account.seed.add_reply(thread, at_ms))
+            .filter(|took| *took)
+            .count()
     }
 
     pub fn auth_headers(&self) -> Vec<String> {

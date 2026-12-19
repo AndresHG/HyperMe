@@ -676,6 +676,38 @@ expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict
 expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
 expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
 
+# --- #1107: a real click on a tab (tab_click_verdict, on made-up reader trees) -----------------
+# tab_trees <folder> <tab shown after the Chat click> <after the To do click> [noframe]: the
+# reader's lines as rig-live.sh keeps them; `none` leaves that tree out.
+tab_trees() {
+  local frame='"frame":[600,300,80,28],'
+  [ "${4:-}" = noframe ] && frame=""
+  mkdir -p "$1"
+  tab_tree() { # <shown>
+    printf '{"depth":0,"role":"AXWindow","title":"Quick panel"}\n'
+    for t in todo chat dictations; do
+      printf '{"depth":1,%s"id":"tab:%s","role":"AXButton","value":%s}\n' "$frame" "$t" "$([ "$1" = "$t" ] && echo 1 || echo 0)"
+    done
+  }
+  tab_tree todo > "$1/opened.jsonl"
+  [ "$2" = none ] || tab_tree "$2" > "$1/chat.jsonl"
+  [ "$3" = none ] || tab_tree "$3" > "$1/todo.jsonl"
+}
+tab_status() { # <want status> <chat> <todo> [noframe]
+  local got=0
+  rm -rf "$scratch/tabs"
+  tab_trees "$scratch/tabs" "$2" "$3" "${4:-}"
+  tab_click_verdict "$scratch/tabs" > "$scratch/tabs.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "#1107: Chat then To do shown after a click on each is ok" tab_status 0 chat todo
+expect 0 "#1107: a click on Chat that leaves To do shown is red" tab_status 1 todo todo
+expect 0 "#1107: a click on To do that leaves Chat shown is red" tab_status 1 chat chat
+expect 0 "#1107: a tree not read after a click is red" tab_status 1 chat none
+expect 0 "#1107: tabs with no frame to click are red" tab_status 1 chat todo noframe
+tab_click_status_none() { local got=0; tab_click_verdict "$scratch/no-tabs" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
+expect 0 "#1107: no tree after a click on Hyper is not measured" tab_click_status_none
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -691,6 +723,7 @@ verdict_for() {
     budgets) echo budgets_verdict ;;
     dock_click_keeps_home) echo dock_verdict ;;
     panel_follows_drag) echo drag_verdict ;;
+    panel_tab_click) echo tab_click_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     *) return 1 ;;

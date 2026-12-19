@@ -269,6 +269,10 @@ pub fn tasks_open_meeting(url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("Only web links open from Home".to_owned());
     }
+    #[cfg(feature = "rig")]
+    if crate::rig::record_opened(&url) {
+        return Ok(());
+    }
     std::process::Command::new("open")
         .arg(url)
         .status()
