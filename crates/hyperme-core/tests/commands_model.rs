@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{
     Config, DEFAULT_CONFIG, How, Role, SPEECH_ALLOWANCE_MS, Task, automatic_commands,
-    choose_provider, choose_task_model, reset_to_recommended, set_commands_level,
-    set_task_reasoning,
+    choose_provider, choose_task_model, clear_task_reasoning, reset_to_recommended,
+    set_commands_level, set_task_reasoning,
 };
 
 fn parse(text: &str) -> Config {
@@ -112,6 +112,24 @@ fn automatic_drops_a_model_over_the_deadline() {
     ]);
     let choice = automatic_commands(&config, &keys(&["late", "ontime"]));
     assert_eq!(choice.task.provider, "ontime");
+}
+
+/// AC-11 (R-12, step 2): p90 plus the speech allowance exactly at the deadline does not pass
+/// it, so the model is kept.
+#[test]
+fn automatic_keeps_a_model_exactly_at_the_deadline() {
+    let deadline = Config::default().commands.deadline_ms;
+    let config = with(&[scored(
+        "edge",
+        95,
+        100,
+        900,
+        deadline - SPEECH_ALLOWANCE_MS,
+        0.001,
+    )]);
+    let choice = automatic_commands(&config, &keys(&["edge"]));
+    assert_eq!(choice.how, How::Automatic);
+    assert_eq!(choice.task.provider, "edge");
 }
 
 /// AC-11 (R-12, step 1; R-20): a scored model on a provider without a key is never chosen.
@@ -245,6 +263,47 @@ fn a_level_under_automatic_picks_the_shown_model() {
     assert_eq!(
         (task.provider.as_str(), task.model.as_str(), task.reasoning),
         ("anthropic", "claude-haiku-5-5", None)
+    );
+}
+
+/// R-11 ("Provider default"): clearing the level of a picked row keeps the section, its
+/// provider and model, with no level, and leaves the rest of the file as it was.
+#[test]
+fn clearing_the_level_keeps_the_pick() {
+    let own = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n\
+         reasoning = \"low\"\n"
+    );
+    let out = clear_task_reasoning(&own, Task::Commands).unwrap();
+    assert!(out.starts_with(DEFAULT_CONFIG.trim_end()), "{out}");
+    let config = parse(&out);
+    assert!(config.models.contains_key("commands"), "{out}");
+    let task = config.task(Task::Commands);
+    assert_eq!(
+        (task.provider.as_str(), task.model.as_str(), task.reasoning),
+        ("anthropic", "claude-haiku-5-5", None)
+    );
+}
+
+/// AC-12 (R-11): with a pick in the file, a level applies to the pick, even when the held choice
+/// is an Automatic one (a choice held from before the pick was written).
+#[test]
+fn a_level_applies_to_the_pick_whatever_the_held_choice() {
+    let picked = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n\
+         reasoning = \"low\"\n"
+    );
+    let held = automatic_commands(&Config::default(), &keys(&["groq", "anthropic"]));
+    assert_eq!(held.how, How::Automatic);
+    let out = set_commands_level(&picked, &held, Some("high")).unwrap();
+    let task = parse(&out).task(Task::Commands);
+    assert_eq!(
+        (
+            task.provider.as_str(),
+            task.model.as_str(),
+            task.reasoning.as_deref()
+        ),
+        ("groq", "openai/gpt-oss-20b", Some("high"))
     );
 }
 
