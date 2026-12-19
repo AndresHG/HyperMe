@@ -110,11 +110,9 @@ impl Drop for MacHeld {
 fn modifiers(flags: CGEventFlags) -> Modifiers {
     Modifiers {
         command: flags.contains(CGEventFlags::CGEventFlagCommand),
-        other: flags.intersects(
-            CGEventFlags::CGEventFlagShift
-                | CGEventFlags::CGEventFlagAlternate
-                | CGEventFlags::CGEventFlagControl,
-        ),
+        shift: flags.contains(CGEventFlags::CGEventFlagShift),
+        other: flags
+            .intersects(CGEventFlags::CGEventFlagAlternate | CGEventFlags::CGEventFlagControl),
     }
 }
 
