@@ -280,3 +280,7 @@ Idle memory and CPU are in [platform-build-tests.md](platform-build-tests.md).
   engine threads [#485](https://github.com/AndresHG/hyperme/issues/485) and [#481](https://github.com/AndresHG/hyperme/issues/481).
 - Results: `docs/results/`, the files on speed tests, mic start, dictionary and cleanup;
   the headset start: [2026-12-08-headset-start.md](../results/2026-12-08-headset-start.md).
+- Research: cleanup on eight OpenRouter models, on the 42 real dictations of the A2 benchmark
+  ([#1074 note](../research/2026-12-19-openrouter-models.md), 19 December 2026). gpt-oss-120b
+  on Cerebras scored 3.10 against 2.62 for today's 20b, at 533 / 719 ms total p50 / p90. The
+  slower models with higher scores pass 800 ms.
