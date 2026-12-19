@@ -64,9 +64,18 @@ tests="$tests the_no_key_card_opens_the_key_box"
 # Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
 tests="$tests the_could_not_start_card_opens_advanced"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
-# its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; it
-# awaits slice 3 (rig/awaiting-checks.txt).
+# its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; slice
+# 3 makes it pass.
 tests="$tests panel_tabs_show_the_seed"
+# Spec 1049 slice 3, #1107's rows: To do follows a task added while it is open, and the pill's page
+# draws no web sheet while the native panel shows (`panel`).
+tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
+# Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
+# closed as they go, and Draft, last, leaves a card that clear_pill ends.
+tests="$tests panel_join_and_review panel_tick_and_undo panel_github_close_needs_yes"
+tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame"
+# Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
+tests="$tests panel_todo_ten_rows"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -1144,10 +1153,26 @@ panel_tabs_verdict() {
   return "$bad"
 }
 
-# AC-7 (its tab part): a click on Hyper opens the panel; the tab event for To do reaches it; the
-# reader finds three tabs and To do's seeded rows in order. A second click closes it, as on Hyper.
+# panel_ring_verdict <lit before> <lit after>: AC-7's "showing To do clears both parts of the
+# ring", from /rig/marks' `lit` (the whole mark: Today's new items and the waiting items) read
+# before the click on Hyper and after To do showed. On before, off after; says the fault.
+panel_ring_verdict() {
+  if [ "$1" != true ]; then
+    echo "the ring was not on before the panel opened (lit: '${1}'), so its clearing is not shown"
+    return 1
+  fi
+  if [ "$2" != false ]; then
+    echo "the ring is still on after To do showed (lit: '${2}')"
+    return 1
+  fi
+}
+
+# AC-7 (its tab part): a click on Hyper opens the panel (through the bubble's own handler,
+# `native_bubble::mac::handle`); the tab event for To do reaches it (`delivered: true`, through
+# `quick_panel::mac::deliver`; #1107); the reader finds three tabs and To do's seeded rows in order
+# with its count, To do shown; and the ring that was on before is off. A second click closes it.
 panel_tabs_show_the_seed() {
-  local t=panel_tabs_show_the_seed sent why
+  local t=panel_tabs_show_the_seed sent why before ring
   mkdir -p "$work/panel"
   if [ -z "${RIG_READER:-}" ]; then
     not_ok "$t" "no accessibility reader (RIG_READER is not set)"
@@ -1157,6 +1182,7 @@ panel_tabs_show_the_seed() {
     not_ok "$t" "$why"
     return
   fi
+  before=$(ring_lit)
   rig_post /rig/bubble-click > "$work/panel/click.json"
   if ! until_n 10 panel_read; then
     not_ok "$t" "no window titled $PANEL_TITLE 10 s after a click on Hyper: $(head -c 300 "$work/panel/tree.jsonl" 2> /dev/null)"
@@ -1167,10 +1193,15 @@ panel_tabs_show_the_seed() {
     else
       sleep 1
       panel_read
-      if why=$(panel_tabs_verdict "$work/panel/tree.jsonl"); then ok "$t"; else not_ok "$t" "$why"; fi
+      panel_keep seed
+      until_n 5 ring_off
+      why=$(panel_tabs_verdict "$work/panel/tree.jsonl")
+      ring=$(panel_ring_verdict "$before" "$(ring_lit)") || why="${why:+$why; }$ring"
+      if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
     fi
   fi
   rig_post /rig/bubble-click > /dev/null
+  until_n 5 panel_gone
 }
 
 # panel_hidden_verdict <tree> <windows>: AC-10b, from the reader's lines of the panel and the
@@ -1319,6 +1350,541 @@ panel_point() {
 # panel_shown_tab <tree>: the id of the tab shown (value 1 or selected), as panel_tabs_verdict reads it.
 panel_shown_tab() {
   jq -rs '[.[] | select((.id // "") | startswith("tab:")) | select(.value == 1 or .selected == true) | .id] | join(" ")' "$1" 2> /dev/null
+}
+
+# --- Spec 1049 slice 3: To do's end to end checks (AC-7, AC-8, #1107) ---------------------------
+#
+# Each test opens the panel itself with a click on Hyper (panel_open, To do shown, nothing selected,
+# as every opening starts) and closes it the same way (panel_close), so the next starts the same.
+# It drives the panel as section 9 says: a click on a control is the intent Swift sends for it
+# (`POST /rig/panel/1`, panel_intent), a panel key is the key the card-key holder hands the panel
+# (`POST /rig/key/<keys>`, panel_keys), and the ⋯ menu, which is AppKit's own, is read and chosen
+# from through accessibility (`reader menu`). Each tree read is kept in <work>/panel/<test>-<step>.jsonl.
+
+# The seeded thread's words (rig/google/panel.toml): the stand-in model must not see them before
+# Draft (AC-8).
+PANEL_THREAD_WORDS="free for lunch on Thursday"
+# The ⋯ menu's items, in order (5.6).
+PANEL_MENU_ITEMS="Summarise in Chat|Open in HyperMe|Not now"
+# AC-7's twelve rows: ten shown, then this line.
+PANEL_MORE_LINE="2 more in HyperMe"
+
+# panel_open: the panel open on To do, read into <work>/panel/tree.jsonl; when it is not open, a
+# click on Hyper opens it. Prints why and fails when there is no reader, no panel 10 s after the
+# click, or the tab event reached none.
+panel_open() {
+  local sent
+  [ -n "${RIG_READER:-}" ] || { echo "no accessibility reader (RIG_READER is not set)"; return 1; }
+  mkdir -p "$work/panel"
+  if ! panel_read; then
+    rig_post /rig/bubble-click > "$work/panel/click.json"
+    if ! until_n 10 panel_read; then
+      echo "no window titled $PANEL_TITLE 10 s after a click on Hyper: $(head -c 300 "$work/panel/tree.jsonl" 2> /dev/null)"
+      return 1
+    fi
+  fi
+  sent=$(rig_post /rig/panel/2 '{"n":0}')
+  if [ "$(echo "$sent" | jq -r '.delivered // false' 2> /dev/null)" != true ]; then
+    echo "the To do tab's event reached no panel: ${sent:-no answer}"
+    return 1
+  fi
+  sleep 0.5
+  panel_read
+}
+# panel_close: a click on Hyper when the panel is open; it is gone 5 s later.
+panel_close() {
+  panel_read || return 0
+  rig_post /rig/bubble-click > /dev/null
+  until_n 5 panel_gone
+}
+# panel_keep <name>: the last tree read, kept as evidence.
+panel_keep() { cp "$work/panel/tree.jsonl" "$work/panel/$1.jsonl" 2> /dev/null || true; }
+# panel_row <tree> <kind>: the model id (`<kind>:<id>`) of the first row of that kind; fails when none.
+panel_row() {
+  jq -r --arg k "row:$2:" 'select((.id // "") | startswith($k)) | .id[4:]' "$1" 2> /dev/null | head -1 | grep .
+}
+# panel_rows <tree>: the rows' model ids in order, one a line.
+panel_rows() { jq -r 'select((.id // "") | startswith("row:")) | .id[4:]' "$1" 2> /dev/null; }
+# panel_has <tree> <accessibility id>: the tree holds that element.
+panel_has() { jq -e --arg id "$2" 'select(.id == $id)' "$1" > /dev/null 2>&1; }
+# panel_text <tree> <accessibility id>: what that element says (value, else title, else label).
+panel_text() {
+  jq -r --arg id "$2" 'select(.id == $id) | (.value // .title // .label // "") | tostring' "$1" 2> /dev/null | head -1
+}
+# panel_downs <tree> <row id>: the ↓ presses that select that row from no selection (the first ↓
+# selects the first row), as "down,down,…"; fails when the row is not in the tree.
+panel_downs() {
+  local n
+  n=$(panel_rows "$1" | grep -nxF "$2" | cut -d: -f1 | head -1)
+  [ -n "$n" ] || return 1
+  printf 'down%.0s,' $(seq 1 "$n") | sed 's/,$//'
+}
+# panel_intent <row id> <action>: the intent Swift sends for a click (interface.md, "Intents");
+# fails when no panel took it.
+panel_intent() {
+  rig_post /rig/panel/1 "$(jq -cn --arg r "$1" --arg a "$2" '{row_id: $r, action: $a}')" \
+    | jq -e '.delivered == true' > /dev/null 2>&1
+}
+# panel_keys <keys>: those panel keys, one after the other (`POST /rig/key/<keys>`, rig.rs);
+# fails when no panel took them.
+panel_keys() { rig_post "/rig/key/$1" | jq -e '.delivered == true' > /dev/null 2>&1; }
+# ring_lit: /rig/marks' `lit`, true or false; empty when the rig did not answer.
+ring_lit() { rig_get /rig/marks | jq -r '.lit | select(type == "boolean")' 2> /dev/null; }
+ring_off() { [ "$(ring_lit)" = false ]; }
+# thread_said: how many model requests, on any of the stand-in's ports, carried the seeded
+# thread's words; empty when the rig gave no JSON answer.
+thread_said() {
+  local body
+  body=$(rig_get /rig/said)
+  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg w "$PANEL_THREAD_WORDS" \
+    '[.[] | .[] | .[] | select(contains($w))] | length' 2> /dev/null
+}
+# google_writes: the stand-in Google connector's calls in this start's record that are not reads
+# (any tool that creates, changes, sends or deletes); empty when there is no record.
+google_writes() {
+  local record="${data_dir:-$work/data}/google-calls.jsonl"
+  [ -r "$record" ] || return 1
+  jq -c 'select(.rpc == "tools/call" and ((.tool // "") | test("^(create|update|delete|send|modify|trash|move|patch|insert|respond|batch)")))' \
+    "$record" 2> /dev/null | grep -c .
+  return 0
+}
+task_status() { task_db "SELECT status FROM task WHERE id = $1"; }
+task_is() { [ "$(task_status "$1")" = "$2" ]; }
+# now_ms: the clock in milliseconds, for the GitHub offer's 400 ms.
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
+
+# panel_follows_verdict <tree> <task id>: #1107 (`Main::update`): To do shows the task added while
+# it was open, as row:task:<id> saying "Call the bank". Says the fault.
+panel_follows_verdict() {
+  if [ -z "$2" ]; then echo "no task id"; return 1; fi
+  if ! panel_has "$1" "row:task:$2"; then
+    echo "To do has no row:task:$2 (rows: $(panel_rows "$1" | tr '\n' ' '))"
+    return 1
+  fi
+  case "$(jq -r --arg id "row:task:$2" 'select(.id == $id) | "\(.label // "")|\(.title // "")"' "$1" 2> /dev/null)" in
+    *"Call the bank"*) ;;
+    *) echo "row:task:$2 does not say Call the bank"; return 1 ;;
+  esac
+}
+
+# #1107 (`Renderer for Main::update`): with the panel open, a task added through the app's own
+# typed ask shows in To do, with no new opening of the panel.
+panel_todo_follows_a_change() {
+  local t=panel_todo_follows_a_change why id=""
+  if why=$(panel_open); then
+    if ! panel_add_task; then
+      why="no task titled Call the bank in the store 15 s after the ask"
+    else
+      id=$(task_id "Call the bank")
+      until_n 10 panel_follows "$id"
+      panel_keep "$t"
+      why=$(panel_follows_verdict "$work/panel/tree.jsonl" "$id")
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+panel_follows() { panel_read && panel_follows_verdict "$work/panel/tree.jsonl" "$1" > /dev/null; }
+
+# no_web_sheet_verdict <views JSON> <sheet drawn, opened by a click> <sheet drawn, opened by the
+# shortcut> <pill_view's answer>: #1107 (R-14b, `pill_view`, `sheet_shortcut`): while the native
+# panel shows, no `sheet` view and no `ask` label reached the pill's page, the page drew no sheet
+# either way, and `pill_view` answered no sheet. Says each fault.
+no_web_sheet_verdict() {
+  local bad=0 sheets asks
+  sheets=$(echo "$1" | jq '[.[]? | select(.kind == "sheet")] | length' 2> /dev/null)
+  asks=$(echo "$1" | jq '[.[]? | select(.label == "ask")] | length' 2> /dev/null)
+  if ! echo "$1" | jq -e 'type == "array"' > /dev/null 2>&1; then echo "the pill's page recorded no views: '$1'"; bad=1; fi
+  if [ "${sheets:-0}" != 0 ]; then echo "$sheets sheet views reached the pill's page"; bad=1; fi
+  if [ "${asks:-0}" != 0 ]; then echo "$asks views with the ask label reached the pill's page"; bad=1; fi
+  if [ "$2" != false ]; then echo "the pill's page drew a sheet with the panel opened by a click (${2})"; bad=1; fi
+  if [ "$3" != false ]; then echo "the pill's page drew a sheet with the panel opened by the shortcut (${3})"; bad=1; fi
+  if ! echo "$4" | jq -e 'has("ok") and ((.ok // {}) | .kind? // "") != "sheet"' > /dev/null 2>&1; then
+    echo "pill_view answered a sheet, or nothing: ${4}"; bad=1
+  fi
+  return "$bad"
+}
+sheet_drawn() { js pill "return !!document.querySelector('#sheet')"; }
+
+# #1107 (R-14b): the pill's page hears every `pill` view from before the panel opens; with the
+# panel opened by a click on Hyper, then by ⌥Space (`/rig/shortcut`), no sheet view and no `ask`
+# label reach it, it draws no sheet, and `pill_view` gives none.
+no_web_sheet_with_the_native_panel() {
+  local t=no_web_sheet_with_the_native_panel why by_click=none by_key=none view=none views
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  mkdir -p "$work/panel"
+  panel_close
+  js pill "window.__rigViews = []; window.__TAURI__.event.listen('pill', (e) => window.__rigViews.push(e.payload)); return true" > /dev/null
+  sleep 0.5
+  rig_post /rig/bubble-click > /dev/null
+  if until_n 10 panel_read; then
+    sleep 0.5
+    by_click=$(sheet_drawn)
+    invoke view pill_view '{}'
+    view=$(answer view)
+  fi
+  panel_close
+  rig_post /rig/shortcut > /dev/null
+  if until_n 10 panel_read; then
+    sleep 0.5
+    by_key=$(sheet_drawn)
+  fi
+  rig_post /rig/shortcut > /dev/null
+  until_n 5 panel_gone
+  views=$(js pill "return window.__rigViews || null")
+  echo "$views" > "$work/panel/$t-views.json"
+  why=$(no_web_sheet_verdict "$views" "$by_click" "$by_key" "$view")
+  report "$t" "$why"
+}
+
+# AC-8: Join on the event line opens its meeting address (the rig records it); Review on the
+# `work` account's "Needs your OK" opens its place in Settings, and the stand-in connector got no
+# approval from `work` (approvals_sent, 0).
+panel_join_and_review() {
+  local t=panel_join_and_review why event waiting sent
+  if why=$(panel_open); then
+    panel_keep "$t"
+    event=$(panel_row "$work/panel/tree.jsonl" event)
+    waiting=$(panel_row "$work/panel/tree.jsonl" waiting)
+    if [ -z "$event" ] || [ -z "$waiting" ]; then
+      why="no event or waiting row (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+    elif ! panel_intent "$event" join; then
+      why="Join on $event reached no panel"
+    elif ! until_n 10 joined; then
+      why="Join on $event opened no $PANEL_EVENT_LINK (opened: $(rig_opened | tr '\n' ' '))"
+    elif ! panel_intent "$waiting" review; then
+      why="Review on $waiting reached no panel"
+    elif ! until_n 10 home_is_open || ! until_n 10 review_shows_connectors; then
+      why="Review on $waiting did not open its place: $(js home 'return location.hash' 2> /dev/null)"
+    else
+      sent=$(approvals_sent work)
+      [ "$sent" = 0 ] || why="the stand-in connector got ${sent:-an unread count of} approvals from work"
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  report "$t" "$why"
+}
+review_shows_connectors() { [ "$(js home "return location.hash.includes('connectors')")" = true ]; }
+
+# AC-8 (5.6): a click on the overdue task's circle marks it done in the store, ⌘Z opens it again;
+# ticked again, its row folds after 600 ms into "1 done".
+panel_tick_and_undo() {
+  local t=panel_tick_and_undo why id
+  id=$(task_db "SELECT id FROM task WHERE title = 'Renew the passport' ORDER BY id LIMIT 1")
+  if why=$(panel_open); then
+    if [ -z "$id" ] || ! panel_has "$work/panel/tree.jsonl" "done:task:$id"; then
+      why="no done circle for the overdue task ${id:-(none in the store)}"
+    elif ! panel_intent "task:$id" "done" || ! until_n 5 task_is "$id" "done"; then
+      why="the tick on task:$id left it $(task_status "$id")"
+    elif ! panel_keys cmd-z || ! until_n 5 task_is "$id" open; then
+      why="⌘Z after the tick left task:$id $(task_status "$id")"
+    elif ! panel_intent "task:$id" "done" || ! until_n 5 task_is "$id" "done"; then
+      why="the second tick on task:$id left it $(task_status "$id")"
+    else
+      sleep 1.5
+      panel_read
+      panel_keep "$t"
+      why=$(panel_folded_verdict "$work/panel/tree.jsonl" "task:$id")
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+# panel_folded_verdict <tree> <row id>: the ticked row has left To do and the done line says
+# "1 done". Says the fault.
+panel_folded_verdict() {
+  local line
+  line=$(panel_text "$1" done-line)
+  if panel_has "$1" "row:$2"; then echo "row:$2 is still in To do after 600 ms"; return 1; fi
+  if [ "$line" != "1 done" ]; then echo "the done line says '${line}', not 1 done"; return 1; fi
+}
+
+# panel_offer_state <tree> <row id>: the GitHub offer under that row: `keys` when ↵ may answer it
+# (its ⏎ shows), `click` when only a click may, `none` when it is not shown.
+panel_offer_state() {
+  if ! panel_has "$1" "offer:$2"; then echo none
+  elif panel_has "$1" "offer-keys:$2"; then echo keys
+  else echo click; fi
+}
+offer_is() { panel_read && [ "$(panel_offer_state "$work/panel/tree.jsonl" "$2")" = "$1" ]; }
+# closes_of_the_issue: how many times the stand-in GitHub server closed the seeded issue.
+closes_of_the_issue() { github_closed | grep -cxF "$PANEL_GITHUB_CLOSED"; }
+
+# AC-8 (5.6, R-14a, spec 391 R-18): the GitHub task's offer. A double ↵ on the selected row (the
+# second ↵ while the tick runs) leaves an offer only a click answers: no ⏎ on it, and a later ↵
+# closes nothing; its Not now (a click) answers it without closing. ⌘Z opens the task again.
+# Ticked again by a click, a ↵ well within 400 ms of the offer closes nothing; a ↵ after it closes
+# rig-example/demo#7, exactly once.
+panel_github_close_needs_yes() {
+  local t=panel_github_close_needs_yes why id row downs seen sent
+  id=$(github_task)
+  row="task:$id"
+  if why=$(panel_open); then
+    panel_keep "$t-open"
+    if [ -z "$id" ] || ! downs=$(panel_downs "$work/panel/tree.jsonl" "$row"); then
+      why="no row for the GitHub task ${id:-(none open in the store)}"
+    elif ! panel_keys "$downs,return,return" || ! until_n 5 task_is "$id" "done"; then
+      why="↵ on the selected $row left it $(task_status "$id")"
+    elif ! until_n 5 offer_is click "$row"; then
+      panel_keep "$t-held"
+      why="after a double ↵ the offer is $(panel_offer_state "$work/panel/tree.jsonl" "$row"), not click only"
+    elif ! panel_keys return; then
+      why="the later ↵ reached no panel"
+    elif sleep 1 && issue_closed; then
+      why="a ↵ answered the offer that came while a key was held: the issue was closed"
+    elif ! panel_intent "$row" offer_no || ! until_n 5 offer_is none "$row" || issue_closed; then
+      why="Not now did not answer the offer, or closed the issue (closed: $(github_closed | tr '\n' ' '))"
+    elif ! panel_keys cmd-z || ! until_n 5 task_is "$id" open; then
+      why="⌘Z left $row $(task_status "$id")"
+    elif ! panel_intent "$row" "done"; then
+      why="the second tick reached no panel"
+    else
+      until_fast 50 task_is "$id" "done"
+      seen=$(now_ms)
+      sleep 0.1
+      panel_keys return
+      sent=$(($(now_ms) - seen))
+      sleep 1
+      if [ "$sent" -gt 300 ]; then
+        why="the early ↵ came $sent ms after the tick, too late to show the 400 ms rule"
+      elif issue_closed; then
+        why="a ↵ $sent ms after the tick closed the issue"
+      elif ! panel_keys return || ! until_n 10 issue_closed; then
+        why="a ↵ after 400 ms did not close $PANEL_GITHUB_CLOSED (closed: $(github_closed | tr '\n' ' '))"
+      else
+        panel_intent "$row" offer_yes
+        sleep 1
+        [ "$(closes_of_the_issue)" = 1 ] || why="$PANEL_GITHUB_CLOSED was closed $(closes_of_the_issue) times, not once"
+      fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+# until_fast <tenths of a second> <command...>: as until_n, every 0.05 s for the 400 ms rule.
+until_fast() {
+  local limit=$(($1 * 2))
+  shift
+  for _ in $(seq 1 "$limit"); do
+    "$@" && return 0
+    sleep 0.05
+  done
+  return 1
+}
+
+# panel_mail_buttons_verdict <tree> <mail row id>: AC-8 (R-10): the selected mail row is grown and
+# shows Reply, Draft and ⋯. Says the fault.
+panel_mail_buttons_verdict() {
+  local a missing=""
+  for a in reply draft more; do panel_has "$1" "$a:$2" || missing="$missing $a"; done
+  if [ -n "$missing" ]; then echo "the selected $2 does not show:$missing"; return 1; fi
+}
+# panel_select <row id>: the panel's rows read and that row selected with ↓ from no selection, read
+# again; prints why and fails when it cannot be.
+panel_select() {
+  local downs
+  if ! downs=$(panel_downs "$work/panel/tree.jsonl" "$1"); then
+    echo "no row $1 (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+    return 1
+  fi
+  panel_keys "$downs" || { echo "the ↓ keys reached no panel"; return 1; }
+  sleep 0.5
+  panel_read
+}
+
+# AC-8 (R-10, R-11): a mail row selected with ↓ grows and shows Reply, Draft and ⋯; Reply opens the
+# thread's Gmail address (the rig records it); and through all this the stand-in model got none of
+# the thread's words, and the stand-in Google connector nothing but reads.
+panel_mail_row_actions() {
+  local t=panel_mail_row_actions why mail said writes
+  if why=$(panel_open); then
+    mail=$(panel_row "$work/panel/tree.jsonl" mail)
+    if [ -z "$mail" ]; then
+      why="no mail row (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+    elif why=$(panel_select "$mail"); then
+      panel_keep "$t"
+      if why=$(panel_mail_buttons_verdict "$work/panel/tree.jsonl" "$mail"); then
+        if ! panel_intent "$mail" reply || ! until_n 10 reply_opened thread-t1; then
+          why="Reply on $mail opened no Gmail address of thread-t1 (opened: $(rig_opened | tr '\n' ' '))"
+        else
+          said=$(thread_said)
+          writes=$(google_writes)
+          if [ "$said" != 0 ]; then
+            why="the stand-in model got the thread's words ${said:-(unread)} times before any Draft"
+          elif [ "$writes" != 0 ]; then
+            why="the stand-in Google connector got ${writes:-an unread count of} calls that are not reads"
+          fi
+        fi
+      fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_menu_verdict <menu lines>: AC-8 (5.6): the open ⋯ menu, as `reader menu` prints it, holds
+# Summarise in Chat, Open in HyperMe and Not now, in that order. Says the fault.
+panel_menu_verdict() {
+  local items
+  items=$(jq -rs '[.[] | select(.role == "AXMenuItem") | .title // ""] | join("|")' "$1" 2> /dev/null)
+  if [ "$items" != "$PANEL_MENU_ITEMS" ]; then
+    echo "the ⋯ menu holds '${items}', not '$PANEL_MENU_ITEMS'"
+    return 1
+  fi
+}
+# menu_read: the ⋯ menu the app shows now, into <work>/panel/menu.jsonl.
+menu_read() { [ -n "${RIG_READER:-}" ] && [ -n "$pid" ] && "$RIG_READER" menu "$pid" > "$work/panel/menu.jsonl" 2>&1; }
+# menu_choose <title>: that item of the open ⋯ menu pressed, as a click on it.
+menu_choose() { [ -n "${RIG_READER:-}" ] && "$RIG_READER" menu "$pid" --choose "$1" > "$work/panel/chose.json" 2>&1; }
+# mail_row_shown / mail_row_hidden: To do shows a mail row of thread-t1's task, or none.
+mail_row_shown() { panel_read && [ -n "$(panel_row "$work/panel/tree.jsonl" mail)" ]; }
+mail_row_hidden() { panel_read && [ -z "$(panel_row "$work/panel/tree.jsonl" mail)" ]; }
+today_shows_the_thread() {
+  [ "$(js home "return location.hash.startsWith('#today') || location.hash.startsWith('#home')")" = true ] \
+    && page_has home "Lunch on Thursday?"
+}
+# panel_menu_on_mail: the panel opened afresh, its mail row selected, ⇧↵, and the ⋯ menu read
+# through accessibility. Prints why and fails when any step does not happen.
+panel_menu_on_mail() {
+  local mail
+  panel_close
+  panel_open || return 1
+  mail=$(panel_row "$work/panel/tree.jsonl" mail) || { echo "no mail row"; return 1; }
+  panel_select "$mail" || return 1
+  panel_keys shift-return || { echo "⇧↵ reached no panel"; return 1; }
+  if ! until_n 5 menu_read; then
+    echo "no ⋯ menu 5 s after ⇧↵ on $mail: $(head -c 300 "$work/panel/menu.jsonl" 2> /dev/null)"
+    return 1
+  fi
+  panel_menu_verdict "$work/panel/menu.jsonl"
+}
+
+# AC-8 (5.6): ⇧↵ on the selected mail row opens ⋯ with its three items; Not now chosen from it
+# hides the row and ⌘Z brings it back; hidden again (Not now's intent), a new reply on the thread,
+# once pulled, shows it again; and Open in HyperMe chosen from ⋯ opens Home's Today with the thread.
+panel_mail_more_menu() {
+  local t=panel_mail_more_menu why mail
+  if why=$(panel_menu_on_mail); then
+    cp "$work/panel/menu.jsonl" "$work/panel/$t-menu.jsonl"
+    if ! menu_choose "Not now" || ! until_n 5 mail_row_hidden; then
+      why="Not now from ⋯ did not hide the mail row: $(cat "$work/panel/chose.json" 2> /dev/null)"
+    elif ! panel_keys cmd-z || ! until_n 5 mail_row_shown; then
+      why="⌘Z did not bring the mail row back"
+    elif ! mail=$(panel_row "$work/panel/tree.jsonl" mail) || ! panel_intent "$mail" not_now \
+      || ! until_n 5 mail_row_hidden; then
+      why="Not now on $mail did not hide it again"
+    elif ! google_reply thread-t1; then
+      why="the stand-in took no new reply on thread-t1"
+    else
+      review gmail > /dev/null
+      if ! until_n 15 mail_row_shown; then
+        why="a new reply on thread-t1, pulled, did not show its row again"
+      elif ! why=$(panel_menu_on_mail); then
+        why="the second ⋯: $why"
+      elif ! menu_choose "Open in HyperMe" || ! until_n 10 home_is_open || ! until_n 10 today_shows_the_thread; then
+        why="Open in HyperMe did not open Home on the thread: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 200)' 2> /dev/null)"
+      fi
+    fi
+  fi
+  # A ⋯ menu a failed step left open tracks until a choice: the harmless one ends it.
+  if menu_read; then
+    menu_choose "Open in HyperMe"
+    until_n 5 home_is_open
+  fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_frame_verdict <panel tree> <window list>: AC-8 (R-11): the Draft panel is at the native
+# panel's frame. The panel's frame is its window's in the reader's lines (global, top-left
+# points); the window list is the window server's (`rig-windows list`, the app's pid in $pid): a
+# window of the app on screen, not the panel, at that frame within 2 points, and no window titled
+# "Quick panel" on screen. Says each fault.
+panel_frame_verdict() {
+  local frame bad=0 at panels
+  frame=$(jq -r 'select(.depth == 0 and .role == "AXWindow") | .frame | select(type == "array" and length == 4) | map(round) | join(" ")' "$1" 2> /dev/null | head -1)
+  if [ -z "$frame" ]; then echo "no frame of $PANEL_TITLE was read before Draft"; return 1; fi
+  # shellcheck disable=SC2086 # four numbers
+  set -- "$2" $frame
+  at=$(awk -F'\t' -v pid="$pid" -v x="$2" -v y="$3" -v w="$4" -v h="$5" -v t="$PANEL_TITLE" '
+    function d(a, b) { return a > b ? a - b : b - a }
+    $2 == pid && $5 == 1 && $10 != t && d($6, x) <= 2 && d($7, y) <= 2 && d($8, w) <= 2 && d($9, h) <= 2' "$1" 2> /dev/null | grep -c .)
+  panels=$(awk -F'\t' -v pid="$pid" -v t="$PANEL_TITLE" '$2 == pid && $5 == 1 && $10 == t' "$1" 2> /dev/null | grep -c .)
+  if [ ! -s "$1" ]; then echo "no window list to look for the Draft panel in"; bad=1
+  elif [ "${at:-0}" -lt 1 ]; then echo "no window of the app on screen at the panel's frame ($2 $3 $4 $5)"; bad=1; fi
+  if [ "${panels:-0}" -ne 0 ]; then echo "the panel's window is still on screen"; bad=1; fi
+  return "$bad"
+}
+
+# AC-8 (R-11): Draft on the mail row closes the panel and opens the Draft panel, with the stand-in
+# model's draft, at the frame the reader read for the panel; the model got the thread's words only
+# after Draft; the stand-in Google connector got nothing but reads (Draft saves nothing).
+panel_draft_takes_the_frame() {
+  local t=panel_draft_takes_the_frame why mail before after writes
+  if why=$(panel_open); then
+    panel_keep "$t-panel"
+    mail=$(panel_row "$work/panel/tree.jsonl" mail)
+    before=$(thread_said)
+    if [ -z "$mail" ]; then
+      why="no mail row (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+    elif [ "$before" != 0 ]; then
+      why="the stand-in model got the thread's words ${before:-(unread)} times before Draft"
+    elif ! panel_intent "$mail" draft; then
+      why="Draft on $mail reached no panel"
+    elif ! until_n 20 draft_shown; then
+      why="no Draft panel 20 s after Draft: $(pill_text)"
+    elif ! until_n 5 panel_gone; then
+      why="the panel is still open with the Draft panel shown"
+    else
+      rw list > "$work/panel/$t-windows.tsv" 2> /dev/null
+      why=$(panel_frame_verdict "$work/panel/$t-panel.jsonl" "$work/panel/$t-windows.tsv")
+      after=$(thread_said)
+      writes=$(google_writes)
+      if ! [ "${after:-0}" -gt 0 ] 2> /dev/null; then
+        why="${why:+$why; }the stand-in model never got the thread's words for the Draft"
+      fi
+      if [ "$writes" != 0 ]; then
+        why="${why:+$why; }the stand-in Google connector got ${writes:-an unread count of} calls that are not reads"
+      fi
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_ten_rows_verdict <tree>: AC-7 with twelve rows that need doing: ten of them and the event
+# line (eleven rows, the event first), and the line "2 more in HyperMe". Says each fault.
+panel_ten_rows_verdict() {
+  local rows first more bad=0
+  rows=$(panel_rows "$1" | grep -c .)
+  first=$(panel_rows "$1" | head -1)
+  more=$(jq -r 'select(.id == "more") | (.title // .label // .value // "") | tostring' "$1" 2> /dev/null | head -1)
+  if [ "$rows" != 11 ]; then echo "To do shows $rows rows, not ten and the event line"; bad=1; fi
+  case "$first" in event:*) ;; *) echo "the first row is '${first}', not the event line"; bad=1 ;; esac
+  if [ "$more" != "$PANEL_MORE_LINE" ]; then echo "the more line says '${more}', not $PANEL_MORE_LINE"; bad=1; fi
+  return "$bad"
+}
+
+# AC-7 (twelve rows, in its own start `panel-twelve`): the seed and eight more tasks for today;
+# To do shows ten rows, the event line and "2 more in HyperMe".
+panel_todo_ten_rows() {
+  local t=panel_todo_ten_rows why
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  if why=$(panel_seed_ready) && why=$(panel_open); then
+    panel_keep "$t"
+    why=$(panel_ten_rows_verdict "$work/panel/tree.jsonl")
+  fi
+  panel_close
+  report "$t" "$why"
 }
 
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
@@ -1848,7 +2414,10 @@ start_of() {
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
-    panel_tabs_show_the_seed) echo panel ;;
+    panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
+    panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
+    panel_mail_row_actions | panel_mail_more_menu | panel_draft_takes_the_frame) echo panel ;;
+    panel_todo_ten_rows) echo panel-twelve ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

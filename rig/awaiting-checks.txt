@@ -12,9 +12,6 @@
 # (live_verdict) read this file; scripts/test-rig-e2e.sh, scripts/test-e2e-workflow.sh and
 # scripts/test-rig-live.sh hold the rule. A name here that is no check is red.
 
-# Spec 1049 AC-7 (its tab part): the native panel's three tabs and To do's seeded rows, read through
-# accessibility. The panel's To do comes in slice 3.
-e2e::panel_tabs_show_the_seed 1049/3
 # Spec 1049 AC-6: the panel follows a 10 s drag of Hyper through a hop, sampled at 60 Hz. The hop
 # comes in slice 6, which also adds to drag_verdict, before taking this line off: AC-6's one
 # `placed` per hop with the new side and Hyper's set_sheet_open side following it, and R-19's
