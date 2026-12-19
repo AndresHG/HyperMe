@@ -984,9 +984,10 @@ rig_get() {
   curl -s --max-time 5 "$(rig_url "$1")"
 }
 # rig_url <path>: that path on the cleanup stand-in's port, read from the start's config.toml.
+# The first such endpoint: `auto`'s scored stand-in names the same port again (automatic_config).
 rig_url() {
   local port
-  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
+  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "${data_dir:-$work/data}/config.toml" 2> /dev/null | head -1)
   echo "http://127.0.0.1:${port:-1}$1"
 }
 # marks_are <parked> <lit>: /rig/marks says both (R-16), each true or false.

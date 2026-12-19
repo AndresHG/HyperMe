@@ -526,6 +526,20 @@ if [ "$(grep -c '^\[models.commands\]' <<< "$auto_config")" = 0 ] && grep -q '^#
 else
   fail "automatic_config makes the rig's config Automatic, with the scored stand-in: $(tr '\n' ' ' <<< "$auto_config")"
 fi
+# PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
+# twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
+auto_url=$(
+  setup autourl > /dev/null
+  data_dir="$work/data"
+  printf '%s\n' '[models.default]' 'provider = "groq"' '[providers.rig-cleanup]' \
+    'endpoint = "http://127.0.0.1:4321/v1"' > "$data_dir/config.toml"
+  automatic_config "$data_dir/config.toml" && rig_url /rig/keychain-calls
+)
+if [ "$auto_url" = "http://127.0.0.1:4321/rig/keychain-calls" ]; then
+  pass "an Automatic config's rig reads reach the cleanup stand-in"
+else
+  fail "an Automatic config's rig reads reach the cleanup stand-in (read: $(tr '\n' ' ' <<< "$auto_url"))"
+fi
 if (setup autonone > /dev/null && printf '[models.default]\n' > "$work/config.toml" && ! automatic_config "$work/config.toml"); then
   pass "automatic_config fails on a config with no cleanup stand-in"
 else
