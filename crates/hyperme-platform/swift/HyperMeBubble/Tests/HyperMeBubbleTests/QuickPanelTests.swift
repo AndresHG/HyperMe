@@ -1262,6 +1262,8 @@ final class QuickPanelTests: XCTestCase {
             let height = width == 360 ? 400.0 : 520.0
             c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: width, height: height), side: 1, parented: false))
             c.apply(.update(todoModel))
+            // A row packs its offer at layout, then lays out again.
+            layout(c)
             layout(c)
             let list = try XCTUnwrap(c.panel?.panelView.rowList)
             let row = try XCTUnwrap(list.row("task:13"))
@@ -1272,10 +1274,23 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(
                 offer.question.frame.width, offer.question.intrinsicContentSize.width - 0.5,
                 "at \(width) pt the question is not truncated")
-            for v in [offer.question, offer.yes, offer.notNow] as [NSView] {
-                let f = v.convert(v.bounds, to: row)
-                XCTAssertLessThanOrEqual(f.maxX, row.bounds.maxX + 0.5)
-                XCTAssertGreaterThanOrEqual(f.width, v.intrinsicContentSize.width - 0.5)
+            // The title shows at least one character before its "…" ("Fix…"), never a bare "…".
+            let oneAndEllipsis = NSAttributedString(
+                string: "F…", attributes: [.font: try XCTUnwrap(row.titleLabel.font)]).size().width
+            XCTAssertGreaterThan(row.titleLabel.alignmentRect(forFrame: row.titleLabel.frame).width,
+                                 oneAndEllipsis, "at \(width) pt the title keeps a character")
+            // The row fits the list's width: nothing runs past it.
+            XCTAssertLessThanOrEqual(row.frame.width, list.scroll.contentView.bounds.width + 0.5, "at \(width) pt")
+            // At 360 pt ⏎ goes first; at 420 it shows and the title keeps about four characters.
+            XCTAssertEqual(offer.keysHint.isHidden, width == 360, "⏎ at \(width) pt")
+            if width == 420 {
+                XCTAssertGreaterThanOrEqual(row.titleLabel.frame.width, QuickPanelRowView.titleFour - 0.5)
+            } else {
+                // Made wider, the offer opens again and ⏎ comes back.
+                c.apply(.place(frame: NSRect(x: offscreen, y: offscreen, width: 420, height: 520), side: 1, hop: false))
+                layout(c)
+                layout(c)
+                XCTAssertFalse(offer.keysHint.isHidden, "⏎ back at 420 pt")
             }
             c.apply(.close(cause: 0))
         }

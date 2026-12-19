@@ -273,6 +273,37 @@ final class QuickPanelRowView: NSView {
         drawNote()
     }
 
+    /// A new width is a new check of the offer's packing ([`layout`]).
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize.width != frame.width, offer != nil { needsLayout = true }
+        super.setFrameSize(newSize)
+    }
+
+    /// The offer packs tighter, without its ⏎ hint, when the row would run past the list's width
+    /// (360 pt), and opens again when the title has that room to spare.
+    override func layout() {
+        super.layout()
+        guard let offer, offer.superview != nil else { return }
+        let width = enclosingScrollView?.contentView.bounds.width ?? bounds.width
+        if !offer.squeezed, bounds.width > width + 0.5 {
+            offer.squeezed = true
+        } else if offer.squeezed {
+            // What the line needs opened, with the title at its four characters; the title's
+            // start does not move with the width.
+            let need = titleLabel.frame.minX + Self.titleFour + Tokens.Space.n2
+                + offer.fittingSize.width + offer.roomWhenOpen + Tokens.Space.n2
+            if need <= width { offer.squeezed = false }
+        }
+    }
+
+    /// A title's width in the body font with the label's own inset.
+    static func titleWidth(_ text: String) -> CGFloat {
+        ceil(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: Tokens.Text.body)])
+            .size().width) + 4
+    }
+    /// About four characters of a title.
+    static let titleFour = titleWidth("Fix…")
+
     private func drawNote() {
         noteLabel.stringValue = row.note ?? ""
         noteLabel.isHidden = row.note == nil || offer != nil
@@ -333,6 +364,14 @@ final class QuickPanelRowView: NSView {
 
         titleLabel.font = .systemFont(ofSize: Tokens.Text.body)
         first.addArrangedSubview(titleLabel)
+        // The title keeps about four characters ("Fix…") when the row has room, and always one
+        // and its "…", so a row is never a bare "…" (design pass, round 2). The offer's question
+        // (`defaultHigh`) stays whole before the four characters do, and the four never widen
+        // the panel's window (under its stay-put 500).
+        titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.titleWidth("F…")).isActive = true
+        let four = titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.titleFour)
+        four.priority = .init(490)
+        four.isActive = true
         noteLabel.font = .systemFont(ofSize: Tokens.Text.subheadline)
         first.addArrangedSubview(noteLabel)
         drawNote()
@@ -535,7 +574,24 @@ final class QuickPanelOfferView: NSStackView {
         question.setAccessibilityLabel(offer.full)
         question.toolTip = offer.full
         setAccessibilityLabel(offer.full)
-        keysHint.isHidden = !offer.keys
+        keys = offer.keys
+        keysHint.isHidden = !keys || squeezed
+    }
+
+    private var keys = false
+    /// The row is too narrow (360 pt): the ⏎ hint goes first and the offer's gaps close to
+    /// `n1`, so the question stays whole and the title keeps a character (design pass, round 2).
+    /// Set by its row at layout.
+    var squeezed = false {
+        didSet {
+            guard squeezed != oldValue else { return }
+            keysHint.isHidden = !keys || squeezed
+            spacing = squeezed ? Tokens.Space.n1 : Tokens.Space.n2
+        }
+    }
+    /// What opening again takes on the line: the ⏎ hint and its gap, and the wider gaps.
+    var roomWhenOpen: CGFloat {
+        keysHint.intrinsicContentSize.width + 3 * Tokens.Space.n2 - 2 * Tokens.Space.n1
     }
 }
 
