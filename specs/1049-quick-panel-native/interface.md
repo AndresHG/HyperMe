@@ -217,8 +217,10 @@ Kind 1, `{"row_id": "…", "action": "…"}`. Each maps to the command Home uses
 | `menu_opened` | mail | a click on ⋯ opened the menu in Swift: `menu` becomes the row, and the panel keys let go while it shows |
 | `menu_closed` | the menu's row | `menu` becomes `null`, and the panel keys are held again |
 
-Any intent but the offer's own leaves the offer unanswered (the issue stays open). An unknown
-row or action changes nothing.
+Any intent but the offer's own leaves the offer unanswered (the issue stays open), except
+`menu_closed`: closing the ⋯ menu answers nothing, so an offer that showed while the menu was open
+stays (`panel_todo::tests::closing_the_menu_keeps_an_offer_that_came_meanwhile`). An unknown row or
+action changes nothing.
 
 ## Keys (slice 3)
 
