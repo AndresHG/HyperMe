@@ -1883,13 +1883,33 @@ fn a_mail_row_reads_sender_then_subject() {
 
     let (snapshot, now) =
         block_on(load_snapshot(&store, &clock, &DayRules::default(), at)).unwrap();
-    let sheet = sheet_tasks(&snapshot, &now, &[], at, &clock, 20, &labels).today;
+    let read = sheet_tasks(&snapshot, &now, &[], at, &clock, 20, &labels);
+    let sheet = &read.today;
     let t1 = sheet.page.lines.iter().find(|l| l.title == "t1").unwrap();
     assert_eq!(
         t1.sender.as_deref(),
         Some("Sender 1"),
         "the quick sheet's row too"
     );
+    // Spec 1049 5.6 (Not now): each Reply task names its mail thread, and only those do.
+    let bare = sheet
+        .page
+        .lines
+        .iter()
+        .find(|l| l.title == "Bare thread")
+        .unwrap();
+    assert!(
+        read.threads
+            .contains(&(bare.id, "google:personal".to_owned(), "t-bare".to_owned()))
+    );
+    let replies: Vec<_> = sheet
+        .page
+        .lines
+        .iter()
+        .filter(|l| l.reply)
+        .map(|l| l.id)
+        .collect();
+    assert!(read.threads.iter().all(|(id, _, _)| replies.contains(id)));
 }
 
 /// #1029 AC-4: each row carries its source: You for a task added in HyperMe, Mail, the

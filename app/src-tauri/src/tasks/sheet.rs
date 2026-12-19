@@ -19,11 +19,14 @@ pub struct SheetToday {
     pub count: usize,
 }
 
-/// What one snapshot of the task store gives the sheet: the Today tab and the stale tasks.
+/// What one snapshot of the task store gives the sheet: the Today tab, the stale tasks, and the
+/// mail thread each Reply task mirrors (account, thread id), for the native panel's Not now
+/// (spec 1049, 5.6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetTasks {
     pub today: SheetToday,
     pub stale: Vec<StaleWait>,
+    pub threads: Vec<(TaskId, String, String)>,
 }
 
 /// Cuts Home's Today block to the sheet's: the next meeting that has not ended (Home lists
@@ -52,6 +55,19 @@ pub fn stale_waits(view: &TodayView, snapshot: &[Task]) -> Vec<StaleWait> {
         .collect()
 }
 
+/// The mail thread of each Reply task in `replies`, from the lines that mirror it with their
+/// account: (task, account, thread id).
+pub fn mail_threads(view: &TodayView, replies: &[TaskId]) -> Vec<(TaskId, String, String)> {
+    view.lines
+        .iter()
+        .filter(|l| replies.contains(&l.id))
+        .filter_map(|l| {
+            let m = l.mirror.as_ref()?;
+            Some((l.id, m.account.clone()?, m.reference.clone()))
+        })
+        .collect()
+}
+
 /// The sheet's Today tab and the stale tasks from one snapshot and today's meetings: Today is
 /// built once, the way Home builds it ([`today_page`]).
 pub fn sheet_tasks(
@@ -64,9 +80,17 @@ pub fn sheet_tasks(
     labels: &RowLabels,
 ) -> SheetTasks {
     let view = brief::today(snapshot, at);
+    let page = today_page(&view, meetings, now, zone, labels);
+    let replies: Vec<TaskId> = page
+        .lines
+        .iter()
+        .filter(|l| l.reply)
+        .map(|l| l.id)
+        .collect();
     SheetTasks {
         stale: stale_waits(&view, snapshot),
-        today: limit_today(today_page(&view, meetings, now, zone, labels), limit),
+        threads: mail_threads(&view, &replies),
+        today: limit_today(page, limit),
     }
 }
 

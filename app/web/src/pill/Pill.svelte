@@ -86,11 +86,17 @@
     // Spec 382 R-29 (review of PR 437): the similar issues filling in update the same command
     // card, whose keys Rust still holds and sends no new event for, so they stay shown.
     const same = card?.kind === 'command' && view.kind === 'command' && card.serial === view.serial;
+    const wasDraft = card?.kind === 'command' && card.sheet_frame;
     const held = keys;
     hide();
     kind = 'card';
     card = view;
     keys = same ? held : null;
+    // Spec 1049 R-11: a Draft's first frame, the second animation frame after it came, is
+    // reported so Rust orders the native quick panel out only once the Draft is on screen.
+    if (view.kind === 'command' && view.sheet_frame && !wasDraft) {
+      requestAnimationFrame(() => requestAnimationFrame(() => commands.pillDrawn('draft')));
+    }
   }
 
   function handsFree(event: MouseEvent, stop: boolean) {

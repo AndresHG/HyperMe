@@ -49,7 +49,7 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 
 | Kind | Name | JSON | Slice 2 sends it |
 | --- | --- | --- | --- |
-| 1 | `intent` | `{"row_id":"<row id>","action":"<action>"}` | no (slice 3) |
+| 1 | `intent` | `{"row_id":"<row id>","action":"<action>"}` | no (slice 3: see "Intents") |
 | 2 | `tab` | `{"n":0}` 0 To do, 1 Chat, 2 Dictations | yes, on a tab click |
 | 3 | `ask_edited` | `{"text":"…"}` | no (slice 5) |
 | 4 | `ask_submit` | `{"text":"…"}` | no (slice 5) |
@@ -87,34 +87,120 @@ screen's usable area as Rust computes it (Dock and menu-bar rules), in AppKit po
 
 Serde JSON; Swift decodes it with `Codable`, every field read. Golden files:
 `crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperMeBubbleTests/panel-model/*.json`, inside
-the Swift package, written by `quick_panel::tests::golden_model` (with `HYPERME_UPDATE_GOLDEN=1` it
-rewrites them) and decoded by `QuickPanelTests::testDecodesGoldenModel`. They live in the package
+the Swift package: `v1-empty.json` (To do with nothing) and `v1-todo.json` (each kind of row,
+the lines, a selection and the offer). `quick_panel::tests::golden_model` and `golden_model_todo`
+compare Rust's model with them key by key (with `HYPERME_UPDATE_GOLDEN=1` they rewrite them), and
+`QuickPanelTests::testDecodesGoldenModel` decodes them. They live in the package
 because the Swift job copies only the package out of the checkout (#708) and runs only when a file
 under `crates/hyperme-platform/swift/` changes (`scripts/ci-swift.sh`): a renamed field that changes
 a golden file then always runs the Swift test.
 
-Decoding is strict on both sides (unknown fields refused), with one exception: Rust's `note` is an
-`Option`, which serde also accepts when the key is missing. Rust only writes the model, always
-with the key (`"note": null`), so no model without it ever crosses; Swift requires the key.
+Decoding is strict on both sides (unknown fields refused, in the model and in a row). Rust writes
+every key, `null` when it has nothing; serde would also accept a missing `Option` key, but no
+model without one ever crosses, and Swift requires every key. Slice 3 (To do) added `more`,
+`done_line`, `selected`, `offer`, `menu`, `held` and `info` and defined a row, still as version 1
+(not shipped yet).
 
 ```json
 {
   "v": 1,
   "tab": 0,
   "tabs": [
-    {"id": "tab:todo", "title": "To do", "count": 0},
+    {"id": "tab:todo", "title": "To do", "count": 4},
     {"id": "tab:chat", "title": "Chat", "count": null},
     {"id": "tab:dictations", "title": "Dictations", "count": null}
   ],
-  "rows": [],
-  "empty": "Nothing to do right now",
+  "rows": [
+    {"id": "event:next", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "actions": ["join"], "done": false},
+    {"id": "waiting:connector:google:personal", "kind": "waiting", "icon": "approval", "title": "Allow HyperMe to create a draft?", "sender": null, "note": "Needs your OK", "actions": ["review"], "done": false},
+    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "actions": ["done"], "done": false},
+    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "new", "actions": ["done"], "done": true},
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": null, "actions": ["reply", "draft", "more"], "done": false}
+  ],
+  "more": "2 more in HyperMe",
+  "done_line": "3 done",
+  "selected": "task:12",
+  "offer": {"row_id": "task:13", "question": "Close it in GitHub too?", "keys": true},
+  "menu": null,
+  "held": true,
+  "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
   "note": null,
+  "info": null,
   "ask": {"placeholder": "Ask Hyper", "text": ""}
 }
 ```
 
-`rows` stays empty in slice 2; slice 3 defines a row. Unknown fields are refused on both sides, so
-a renamed field fails the other side's test (AC-3).
+- `tabs[0].count`: To do's rows that need doing, the event left out, before the ten-row limit (5.7).
+- A row's `id` carries its kind: `event:next` (the one event line), `waiting:connector:<account>`,
+  `waiting:stale_task:<task>`, `waiting:dictionary`, `waiting:proposals` (a repeat gets `#2`, `#3`),
+  `task:<task id>`, `mail:<task id>` (the Reply task of the thread). Its accessibility id is
+  `row:` + `id`.
+- `kind`: `event`, `waiting`, `task`, `mail`. `icon`: `calendar`, `approval`, `draft`, `rolled`,
+  `dictionary`, `proposals`, `you`, `github`, `linear`, `mail`, `other`.
+- `note`: the row's short text on the right: the event's start; `Needs your OK` on a connector's
+  item; on a task `overdue`, else `due HH:MM`, else `new`; or `null`.
+- `actions`: the row's buttons in order. Event: `join` (only with a meeting address). Waiting:
+  `review`. Task: `done`. Mail: `reply`, `draft`, `more` (5.6's order; ↵ is Draft).
+- `done`: the circle drawn filled; a ticked row stays 600 ms at its place (longer while its offer
+  shows), then folds into `done_line`.
+- `more`: "n more in HyperMe" past ten rows (waiting, task and mail rows count; the event does
+  not); a click sends `{"row_id":"more","action":"open"}`. `done_line`: "n done" or `null`.
+- `selected`: the selected row's id; Rust owns it (5.4), hover is Swift's. A selected mail row
+  is drawn grown at once.
+- `offer`: the GitHub offer in the note line under `row_id`; `keys` is true only once it has
+  shown 400 ms and no key was pressed while the tick ran, so Swift shows ⏎ on Yes only then.
+- `menu`: the mail row whose ⋯ Swift shows now (⇧↵), or `null`.
+- `held`: the panel keys are held (5.4); false once a key typed into the app in front let them
+  go (Swift fades the selection and shows "Click to choose"). Rust sends an update when it
+  changes.
+- `empty`: To do's line is "Nothing to do yet. Ask "Hyper, add a task …"" (5.7). Chat and
+  Dictations keep "No chat yet" and "No dictations yet" until slices 4 and 5.
+- `note`: the red line, why the last action failed (up to two lines), or `null`.
+- `info`: a quiet line under the rows, in the secondary label colour (up to two lines), or `null`:
+  "The GitHub issue is still closed." after ⌘Z took back a tick whose issue the offer's Yes closed
+  (owner, 19 December 2026: the task comes back, nothing is written outside).
+- `selected` changing (↑ ↓) scrolls that row into view at once, with no animation (5.8).
+- To do's rows, `more`, `done_line`, `selected`, `offer` and `menu` are only sent while To do is
+  the tab shown; its count always is.
+
+## Intents (slice 3)
+
+Kind 1, `{"row_id": "…", "action": "…"}`. Each maps to the command Home uses (R-13):
+
+| Action | On | Does |
+| --- | --- | --- |
+| `done` | task | `tasks_act done`; a mirrored issue's answer becomes `offer`; the row stays at its place even if a read removed it before the answer, and an answer after the panel opened again changes nothing |
+| `join` | event | `tasks_open_meeting` with its address |
+| `review` | waiting | `sheet_review` at its place |
+| `reply` | mail | `tasks_reply` (Gmail), then the panel closes |
+| `draft` | mail | once while it runs (a double ↵ or a click drafts once); `tasks_draft`: the Draft card takes the panel's place at its frame; the panel is ordered out when the page reports the Draft drawn (`pill_drawn("draft")`), or after 250 ms if it never does (R-11) |
+| `more` | mail | `menu` becomes the row (Swift may also show ⋯ on a click by itself) |
+| `summarise` | mail | Summarise in Chat: the summary command for that thread, its card in the panel's place |
+| `open` | mail | Open in HyperMe: Home at that task (`sheet_review` at Today), then the panel closes |
+| `open` | `more` | `sheet_pop_out` on To do, then the panel closes |
+| `not_now` | mail | hides the thread until a newer message arrives (on disk, `mail_not_now`); ⌘Z shows it |
+| `offer_yes`, `offer_no` | the offer's row | `tasks_close_at_source(task, true/false)` |
+| `menu_opened` | mail | a click on ⋯ opened the menu in Swift: `menu` becomes the row, and the panel keys let go while it shows |
+| `menu_closed` | the menu's row | `menu` becomes `null`, and the panel keys are held again |
+
+Any intent but the offer's own leaves the offer unanswered (the issue stays open). An unknown
+row or action changes nothing.
+
+## Keys (slice 3)
+
+The sheet's key holder takes ↑ ↓ ↵ ⌘↵ ⇧↵ ⌘Z ⌘↑ ⌘1 to ⌘4 and Esc while the native panel shows
+(`sheet_panel::PANEL_KEYS`); Rust acts on them (`quick_panel::panel_key`, `panel_todo::Todo::key`)
+and sends an update. ↑ ↓: with nothing selected ↓ selects the first row and ↑ the last, then they
+stop at the ends; when a row leaves, the selection keeps its place, clamped. ↵: event Join,
+waiting Review, task tick, mail Draft; with the offer shown, ↵ answers Yes only when `keys` is
+true, and is swallowed otherwise. ⌘↵: mail Reply. ⇧↵: mail ⋯. While the ⋯ menu shows (`menu` set by
+⇧↵ or `menu_opened`) the holder lets go of the keys, so the menu gets ↑ ↓ ↵ and Esc (Esc closes the
+menu, not the panel); `menu_closed` or an item holds them again. While `menu` is set, a ↑ ↓ ↵ ⌘↵ ⇧↵ the
+panel took before the holder let go is swallowed: the selection holds and no row acts. ⇧↵ is taken
+only while a mail row is selected (`quick_panel::SHIFT_RETURN`, read by the holder at each key);
+otherwise it reaches the app in front as typed and, as any key the panel does not take, lets go of
+the keys (the typing rule). ⌘Z: the newest tick or Not now taken back, one at a time (a ⌘Z while
+one runs does nothing); an untick refused because the task is no longer done leaves the stack. ⌘1 to ⌘3: tabs. ⌘4: nothing. ⌘↑: Home at the tab's place. Esc closes.
 
 ## What Swift draws in slice 2
 

@@ -12,8 +12,16 @@
 //! Swift through [`Renderer`] so it is tested with a fake. [`mac`] is the glue to the running app
 //! and the `hm_panel_*` functions, used only with `HYPERME_NATIVE_PANEL=1` (R-17a).
 
+// Pure, and tested on every platform (R-16); outside macOS nothing but the tests calls it, since
+// its callers are the `mac` glue.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use hyperme_core::geometry::{self, Follow, PanelSide, Place, Rect, Size};
+#[cfg(target_os = "macos")]
+use hyperme_platform::card_keys::CardKey;
 use serde::{Deserialize, Serialize};
+
+use crate::panel_todo::{self, Do, Todo};
 
 /// The panel's tabs, To do, Chat and Dictations (section 5.7); `tab{n}` counts from 0.
 pub const TABS: u8 = 3;
@@ -228,7 +236,8 @@ pub fn switch_on(value: Option<&str>) -> bool {
 }
 
 /// The panel model, version 1 (interface.md, "The model, version 1"). Swift decodes it with
-/// `Codable` and reads every field; unknown fields are refused on both sides (AC-3).
+/// `Codable` and reads every field; unknown fields are refused on both sides (AC-3). Every key
+/// is always written, `null` when it has nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
@@ -236,8 +245,25 @@ pub struct Model {
     pub tab: u8,
     pub tabs: Vec<TabHead>,
     pub rows: Vec<Row>,
+    /// "n more in HyperMe" under To do's rows; a click sends `{"row_id":"more","action":"open"}`.
+    pub more: Option<String>,
+    /// "n done": today's done tasks, folded (5.7).
+    pub done_line: Option<String>,
+    /// The selected row's id: the selection is Rust's, hover is Swift's (5.4).
+    pub selected: Option<String>,
+    /// The GitHub offer, shown in the note line under its row (5.6).
+    pub offer: Option<Offer>,
+    /// The mail row whose ⋯ menu Swift shows now (⇧↵, 5.6).
+    pub menu: Option<String>,
+    /// The panel keys are held (5.4); false once the first key typed into the app in front let
+    /// them go, when Swift fades the selection and shows "Click to choose".
+    pub held: bool,
     pub empty: String,
+    /// The red line: why an action failed (up to two lines).
     pub note: Option<String>,
+    /// The quiet line under the rows, in the secondary label colour: "The GitHub issue is still
+    /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed (5.6).
+    pub info: Option<String>,
     pub ask: Ask,
 }
 
@@ -250,10 +276,37 @@ pub struct TabHead {
     pub count: Option<u32>,
 }
 
-/// A row: slice 3 defines its fields; slice 2 sends none.
+/// A row (5.6; interface.md, "The model, version 1"). Its accessibility id is `row:` + `id`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Row {}
+pub struct Row {
+    /// `<kind>:<id>`: `event:next`, `waiting:connector:<account>`, `task:12`, `mail:14`.
+    pub id: String,
+    /// `event`, `waiting`, `task` or `mail`.
+    pub kind: String,
+    /// `calendar`, `approval`, `draft`, `rolled`, `dictionary`, `proposals`, `you`, `github`,
+    /// `linear`, `mail` or `other`.
+    pub icon: String,
+    pub title: String,
+    /// A mail row's sender, shown before its subject.
+    pub sender: Option<String>,
+    /// The short text on the right: `09:30`, `due 16:00`, `new`, `overdue`, `Needs your OK`.
+    pub note: Option<String>,
+    /// The row's buttons, in order: `join`, `review`, `done`, or `reply`, `draft`, `more`.
+    pub actions: Vec<String>,
+    /// The done circle drawn filled.
+    pub done: bool,
+}
+
+/// The GitHub offer under a ticked row (5.6): Yes and Not now send `offer_yes` and `offer_no`
+/// with `row_id`; `keys` is whether ↵ answers it now (armed, and no key held while the tick ran).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Offer {
+    pub row_id: String,
+    pub question: String,
+    pub keys: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -265,36 +318,60 @@ pub struct Ask {
 /// The model's version.
 pub const MODEL_V: u8 = 1;
 
-/// The model for tab `tab` with To do's count `todo`. Slice 2 has no rows: each tab says it is
-/// empty, To do in the words of interface.md.
-pub fn model(tab: u8, todo: u32) -> Model {
+/// The model for tab `tab` with To do as `todo` shows it at `now_ms` and the keys `held` or not:
+/// To do's rows, lines, selection, offer and menu only on To do; its count on its tab head
+/// always (5.7). Chat and Dictations have no rows until slices 4 and 5.
+pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
     let head = |id: &str, title: &str, count: Option<u32>| TabHead {
         id: id.to_owned(),
         title: title.to_owned(),
         count,
     };
+    let tab = tab.min(TABS - 1);
     let empty = match tab {
         1 => "No chat yet",
         2 => "No dictations yet",
-        _ => "Nothing to do right now",
+        _ => crate::panel_todo::EMPTY,
     };
+    let on = tab == 0;
     Model {
         v: MODEL_V,
-        tab: tab.min(TABS - 1),
+        tab,
         tabs: vec![
-            head("tab:todo", "To do", Some(todo)),
+            head("tab:todo", "To do", Some(todo.list.count)),
             head("tab:chat", "Chat", None),
             head("tab:dictations", "Dictations", None),
         ],
-        rows: Vec::new(),
+        rows: if on {
+            todo.rows(now_ms).into_iter().map(|(r, _)| r).collect()
+        } else {
+            Vec::new()
+        },
+        more: todo.list.more.clone().filter(|_| on),
+        done_line: todo.list.done_line.clone().filter(|_| on),
+        selected: todo.selected_id(now_ms).filter(|_| on),
+        offer: todo.offer_view(now_ms).filter(|_| on),
+        menu: todo.menu.clone().filter(|_| on),
+        held,
         empty: empty.to_owned(),
-        note: None,
+        note: todo.note.clone(),
+        info: todo.info.clone(),
         ask: Ask {
             placeholder: "Ask Hyper".to_owned(),
             text: String::new(),
         },
     }
 }
+
+/// Whether ⇧↵ is the panel's now (5.6): only on To do with a mail row selected (its ⋯ menu).
+/// Otherwise the card-key holder lets it through to the app in front, as typed.
+pub fn wants_shift_return(tab: u8, todo: &Todo, now_ms: u64) -> bool {
+    tab == 0 && todo.mail_selected(now_ms)
+}
+
+/// [`wants_shift_return`] as the panel last drew it, read by the card-key holder at each key
+/// (`card_keys::KeyGate`); false while the panel is closed.
+pub static SHIFT_RETURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The model as the bytes `hm_panel_open` and `hm_panel_update` take.
 pub fn model_bytes(model: &Model) -> Vec<u8> {
@@ -515,11 +592,17 @@ pub trait Renderer {
 
 /// What the runtime does after the panel handled an event (it holds the view slot and the
 /// keyboard's bookkeeping).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Then {
     Nothing,
     /// A touch on the panel: its two quiet minutes start again (R-26).
     Touch,
+    /// A touch that showed this tab: To do clears the ring and reads again (5.7).
+    Tab(u8),
+    /// A touch that runs a command Home uses (R-13).
+    Todo(Do),
+    /// ⌘↑: Home at the tab's place (spec 391 R-27).
+    PopOut,
     /// The ask box let go: the keyboard goes back as the web box's release does.
     Release,
     /// The panel lies on this side now: Hyper turns to it (spec 391 R-54).
@@ -537,8 +620,9 @@ pub struct Panel {
     pub parented: bool,
     pub dragging: bool,
     pub pointer_over: bool,
+    /// The panel keys are held (5.4): true on open, false once typing let them go.
+    pub held: bool,
     pub tab: u8,
-    pub todo: u32,
     /// Hyper's cell when the panel was last placed against it.
     pub cell: Rect,
     pub frame: Rect,
@@ -576,11 +660,11 @@ pub fn open_in(
     let Some((place, area)) = screen else {
         return Opened::NoScreen;
     };
-    // Slice 2 has no rows: To do's count is 0, so it agrees with "Nothing to do right now";
-    // slice 3 fills both from the reads Home uses.
+    // To do's rows come from the reads Home uses once it shows (`mac::open`); the tab it opens
+    // on is set there too.
     let p = Panel {
         opening,
-        ..Panel::opened(place, area, geometry::SHEET_DEFAULT, 0, 0)
+        ..Panel::opened(place, area, geometry::SHEET_DEFAULT, 0)
     };
     *guard(slot) = Some(p);
     if still() {
@@ -598,7 +682,7 @@ pub fn open_in(
 impl Panel {
     /// The panel as it opens on tab `tab` (R-10, R-14c): beside Hyper at `place`, or with Hyper
     /// hidden (`None`) where Hyper would rest, the bottom centre of `area`, with no parent.
-    pub fn opened(place: Option<Place>, area: Rect, saved: Size, tab: u8, todo: u32) -> Panel {
+    pub fn opened(place: Option<Place>, area: Rect, saved: Size, tab: u8) -> Panel {
         let parented = place.is_some();
         let place = place.unwrap_or_else(|| Place::bottom_centre(area));
         let sheet = geometry::sheet(place, area, saved);
@@ -607,8 +691,8 @@ impl Panel {
             parented,
             dragging: false,
             pointer_over: false,
+            held: true,
             tab: tab.min(TABS - 1),
-            todo,
             cell: place.cell(),
             frame: sheet.frame,
             side: sheet.side,
@@ -616,29 +700,94 @@ impl Panel {
         }
     }
 
-    /// The model as the panel draws it now.
-    pub fn model(&self) -> Model {
-        model(self.tab, self.todo)
+    /// The model as the panel draws it at `now_ms`, with To do as `todo` holds it.
+    pub fn model(&self, todo: &Todo, now_ms: u64) -> Model {
+        model(self.tab, todo, now_ms, self.held)
+    }
+
+    /// The model `hm_panel_open` draws in a new opening's first frame (interface.md): nothing
+    /// selected, no offer, menu or undo, and To do as this opening's `read` found it, never the
+    /// last opening's rows (`None`: no read could be made before the open, so the last rows show
+    /// until the read after it).
+    pub fn opening_model(
+        &self,
+        todo: &mut Todo,
+        read: Option<panel_todo::List>,
+        now_ms: u64,
+    ) -> Model {
+        todo.opened();
+        if let Some(list) = read {
+            todo.read(list, now_ms);
+        }
+        self.model(todo, now_ms)
+    }
+
+    /// Shows tab `n` (a click or ⌘1 to ⌘3): nothing selected and no offer, as the web sheet's
+    /// tab switch (`QuickSheet.svelte:154`).
+    fn show_tab(&mut self, n: u8, todo: &mut Todo, now_ms: u64, renderer: &dyn Renderer) -> Then {
+        self.tab = n.min(TABS - 1);
+        todo.shown();
+        renderer.update(&model_bytes(&self.model(todo, now_ms)));
+        Then::Tab(self.tab)
+    }
+
+    /// What To do's answer `done` means for the runtime: a model to draw now, or a command.
+    fn todo_then(&self, done: Do, todo: &Todo, now_ms: u64, renderer: &dyn Renderer) -> Then {
+        match done {
+            Do::Nothing => Then::Touch,
+            Do::Draw => {
+                renderer.update(&model_bytes(&self.model(todo, now_ms)));
+                Then::Touch
+            }
+            Do::PopOut => Then::PopOut,
+            other => Then::Todo(other),
+        }
+    }
+
+    /// A panel key the card-key holder took, at `now_ms` (5.4): ⌘1 to ⌘3 show a tab, ⌘↑ opens
+    /// Home, and the rest act on To do's rows (Chat and Dictations take theirs in slices 4 and
+    /// 5). Nothing while closed.
+    pub fn on_key(
+        &mut self,
+        key: PanelKey,
+        todo: &mut Todo,
+        now_ms: u64,
+        renderer: &dyn Renderer,
+    ) -> Then {
+        if !self.open {
+            return Then::Nothing;
+        }
+        match key {
+            PanelKey::Tab(n) => self.show_tab(n, todo, now_ms, renderer),
+            PanelKey::PopOut => Then::PopOut,
+            PanelKey::Todo(k) if self.tab == 0 => {
+                let done = todo.key(k, now_ms);
+                self.todo_then(done, todo, now_ms, renderer)
+            }
+            PanelKey::Todo(_) => Then::Touch,
+        }
     }
 
     /// Handles one event from the panel (AC-2). `take_cursor` is the runtime's own check and
     /// bookkeeping for the ask box (`sheet_panel::box_may_take_cursor`, `KeyHolder`); only when
-    /// it allows does the box get the keyboard. Events while closed are dropped.
+    /// it allows does the box get the keyboard. An intent acts on To do's `todo` at `now_ms`.
+    /// Events while closed are dropped.
     pub fn on_event(
         &mut self,
         event: &PanelEvent,
         flip: f64,
         take_cursor: impl FnOnce() -> bool,
+        (todo, now_ms): (&mut Todo, u64),
         renderer: &dyn Renderer,
     ) -> Then {
         if !self.open {
             return Then::Nothing;
         }
         match event {
-            PanelEvent::Tab(tab) => {
-                self.tab = tab.n;
-                renderer.update(&model_bytes(&self.model()));
-                Then::Touch
+            PanelEvent::Tab(tab) => self.show_tab(tab.n, todo, now_ms, renderer),
+            PanelEvent::Intent(intent) => {
+                let done = todo.intent(&intent.row_id, &intent.action, now_ms);
+                self.todo_then(done, todo, now_ms, renderer)
             }
             PanelEvent::AskFocus => {
                 if take_cursor() {
@@ -660,9 +809,8 @@ impl Panel {
                 None => Then::Nothing,
             },
             PanelEvent::Dismissed => Then::Dismissed,
-            // Rows, the ask box's text and the grip come in slices 3, 5 and 6.
-            PanelEvent::Intent(_)
-            | PanelEvent::AskEdited(_)
+            // The ask box's text and the grip come in slices 5 and 6.
+            PanelEvent::AskEdited(_)
             | PanelEvent::AskSubmit(_)
             | PanelEvent::Resized(_)
             | PanelEvent::GripReset => Then::Nothing,
@@ -763,6 +911,93 @@ impl Panel {
     }
 }
 
+/// A key the panel holds (5.4), as the native panel reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelKey {
+    /// ⌘1 to ⌘3: the tab, from 0.
+    Tab(u8),
+    /// ⌘↑: Home at the tab's place.
+    PopOut,
+    /// ↑, ↓, ↵, ⌘↵, ⇧↵ and ⌘Z: To do's rows.
+    Todo(panel_todo::Key),
+}
+
+/// What a key the sheet's holder took is on the native panel; `None` for Esc (Rust closes the
+/// panel itself) and for ⌘4, which does nothing until a fourth tab exists (5.7). macOS only: the
+/// holder and its keys are `hyperme-platform`'s, which the app links on the Mac alone.
+#[cfg(target_os = "macos")]
+pub fn panel_key(key: CardKey) -> Option<PanelKey> {
+    use panel_todo::Key;
+    Some(match key {
+        CardKey::Up => PanelKey::Todo(Key::Up),
+        CardKey::Down => PanelKey::Todo(Key::Down),
+        CardKey::Return => PanelKey::Todo(Key::Enter),
+        CardKey::CmdReturn => PanelKey::Todo(Key::CmdEnter),
+        CardKey::ShiftReturn => PanelKey::Todo(Key::ShiftEnter),
+        CardKey::CmdZ => PanelKey::Todo(Key::Undo),
+        CardKey::CmdUp => PanelKey::PopOut,
+        CardKey::CmdDigit(n @ 1..=TABS) => PanelKey::Tab(n - 1),
+        _ => return None,
+    })
+}
+
+/// The `pill_drawn` kind the pill's page reports on a Draft's first frame (R-11).
+pub const DRAFT_DRAWN: &str = "draft";
+
+/// R-11: how long the native panel may stay on screen after a Draft took its frame when the page
+/// never reports the Draft drawn (a page that is reloading, a card that replaced the Draft at
+/// once). A Draft's first frame comes two animation frames and one event after it is sent, about
+/// 35 to 50 ms at 60 Hz, so 250 ms is five times that and still short enough that two panels never
+/// show for longer than a blink.
+pub const DRAFT_DRAWN_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// What may order out the native panel a Draft is taking the place of (R-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leave<'a> {
+    /// The pill's page drew a first frame of this kind (`pill_drawn`).
+    Drawn(&'a str),
+    /// [`DRAFT_DRAWN_WAIT`] passed since the panel of this opening closed for a Draft.
+    Timeout(u64),
+}
+
+/// R-11: whether the native panel of opening `leaving`, closed for a Draft but still on screen
+/// until the Draft shows, is ordered out now, with the panel's opening and open state `now`. Only
+/// once the page drew the Draft, or on the timeout of that same close; never while nothing waits
+/// to leave, nor once a later opening owns the window (it opened again).
+pub fn orders_out(leaving: Option<u64>, now: Option<(u64, bool)>, why: Leave) -> bool {
+    let Some(leaving) = leaving else {
+        return false;
+    };
+    if now != Some((leaving, false)) {
+        return false;
+    }
+    match why {
+        Leave::Drawn(kind) => kind == DRAFT_DRAWN,
+        Leave::Timeout(of) => of == leaving,
+    }
+}
+
+/// What the sheet's key holder does about the ⋯ menu (5.4, 5.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKeys {
+    /// The menu shows: the panel keys let go, so the menu gets ↑ ↓ ↵ and Esc (Esc closes the
+    /// menu, not the panel), as they do for the ask box.
+    LetGo,
+    /// The menu closed (an item, or no choice): the panel keys are held again.
+    Hold,
+}
+
+/// The holder's move after a key or an intent, from whether it let go for the menu (`let_go`)
+/// and whether To do's `menu` names a row now; `None` when nothing changes. A menu that closed
+/// after its row left (the model's `menu` already empty) is held again on its `menu_closed`.
+pub fn menu_keys(let_go: bool, menu_shown: bool) -> Option<MenuKeys> {
+    match (let_go, menu_shown) {
+        (false, true) => Some(MenuKeys::LetGo),
+        (true, false) => Some(MenuKeys::Hold),
+        _ => None,
+    }
+}
+
 /// The cursor's position in physical pixels as points, on a screen of `scale` pixels a point
 /// (`mac::holds_idle`, R-8).
 fn points(x: f64, y: f64, scale: f64) -> (f64, f64) {
@@ -786,14 +1021,22 @@ fn sent_again(before: (Rect, PanelSide), f: &Follow) -> bool {
 #[cfg(target_os = "macos")]
 pub mod mac {
     use std::cell::Cell;
+    use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Mutex, MutexGuard, OnceLock};
+    use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
+    use std::time::Instant;
 
     use hyperme_core::geometry::{PanelSide, Rect, SHEET_DEFAULT};
+    use hyperme_core::sheet::Tab;
+    use hyperme_platform::card_keys::CardKey;
     use hyperme_platform::quick_panel::macos::NativePanel;
+    use hyperme_platform::task_store::SqliteTaskStore;
     use tauri::AppHandle;
 
     use super::{Frame, Panel, PanelEvent, Renderer, Then};
+    use crate::panel_todo::{self, Do, TaskId, Todo, WaitFrom};
+    use crate::sheet::{PlaceView, SheetTab, WaitingFrom, WaitingView};
+    use crate::sheet_panel::Close;
 
     thread_local! {
         /// The panel's C side, on the main thread only (it holds a `MainThreadMarker`).
@@ -937,38 +1180,127 @@ pub mod mac {
         let opened = super::open_in(&PANEL, screen, opening, || {
             crate::runtime::sheet_still_shown(app, generation)
         });
-        let (super::Opened::Open(p), Some(screens)) = (opened, screens) else {
+        let (super::Opened::Open(mut p), Some(screens)) = (opened, screens) else {
             return opened;
+        };
+        // 5.7: To do while the ring is on and the first time each day, else the last tab.
+        let tab = crate::tasks::today_now(app).map_or(0, |today| {
+            panel_todo::opening_tab(
+                crate::home::today_new(app),
+                crate::sheet::last_closed().map(|l| (native_tab(l.tab), l.day)),
+                today,
+            )
+        });
+        // Interface.md `hm_panel_open`: the first frame draws this opening's read of To do (its
+        // count shows on every tab), so it never flashes the last opening's rows. The read is
+        // local and synchronous (R-9; about 4 ms); one that would wait reads again after the open.
+        let n = todo().todo.next_read();
+        let read = now_or_never(read(app));
+        let read_after = read.is_none();
+        let bytes = {
+            let mut guard = panel();
+            if let Some(q) = guard.as_mut().filter(|q| q.opening == opening) {
+                q.tab = tab;
+            }
+            p.tab = tab;
+            let mut t = todo();
+            let list = read
+                .filter(|_| t.todo.newer_read(n))
+                .map(|r| r.keep(&mut t));
+            MENU_LET_GO.store(false, Ordering::SeqCst);
+            let now = now_ms();
+            let model = p.opening_model(&mut t.todo, list, now);
+            note_shift_return(&p, &t.todo, now);
+            super::model_bytes(&model)
         };
         let flip = screens.main_height;
         FLIP.store(flip.to_bits(), Ordering::Relaxed);
         let main = Main(app.clone());
         main.geometry_context(&super::context(&screens.areas, flip, SHEET_DEFAULT));
         main.open(
-            &super::model_bytes(&p.model()),
+            &bytes,
             super::to_appkit(p.frame, flip),
             p.side.byte(),
             p.parented,
         );
-        opened
+        if tab == 0 {
+            // To do shown clears both parts of the ring (5.7).
+            crate::sheet::shown(app, SheetTab::Today);
+            crate::sheet::shown(app, SheetTab::Waiting);
+        }
+        if read_after {
+            refresh(app);
+        }
+        super::Opened::Open(p)
     }
 
     /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
     /// first. Nothing when it is not open.
     pub fn close(app: &AppHandle) {
-        {
-            let mut guard = panel();
-            let Some(p) = guard.as_mut().filter(|p| p.open) else {
-                return;
-            };
-            p.open = false;
-            p.dragging = false;
-            p.pointer_over = false;
+        if closed(app).is_none() {
+            return;
         }
         let main = Main(app.clone());
         main.focus_box(false);
         // Interface.md gives the cause no values yet; 0 until a slice needs them.
         main.close(0);
+    }
+
+    /// The open panel as Rust knows it is closed (the window is not touched); the panel as it
+    /// was, or `None` when it was not open.
+    fn closed(app: &AppHandle) -> Option<Panel> {
+        let mut guard = panel();
+        let p = guard.as_mut().filter(|p| p.open)?;
+        p.open = false;
+        super::SHIFT_RETURN.store(false, Ordering::SeqCst);
+        p.dragging = false;
+        p.pointer_over = false;
+        // Spec 391 R-14: it opens on this tab again today.
+        let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
+        Some(*p)
+    }
+
+    /// The opening whose panel closed for a Draft and is still on screen (R-11).
+    static LEAVING: Mutex<Option<u64>> = Mutex::new(None);
+
+    /// R-11: a Draft takes the sheet's place. The panel closes now as Rust knows it (its events
+    /// and keys go nowhere, its box lets go), but stays on screen until the page reports the
+    /// Draft's first frame ([`drawn`]) or [`super::DRAFT_DRAWN_WAIT`] passed, so neither shows
+    /// alone or both for longer than a frame. Returns the frame Rust computed for the panel (top
+    /// left), where the Draft opens; `None` when the panel was not open.
+    pub fn close_for_draft(app: &AppHandle) -> Option<Rect> {
+        let p = closed(app)?;
+        *LEAVING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(p.opening);
+        Main(app.clone()).focus_box(false);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(super::DRAFT_DRAWN_WAIT).await;
+            leave(&app, super::Leave::Timeout(p.opening));
+        });
+        Some(p.frame)
+    }
+
+    /// The pill's page drew the first frame of `kind` (`runtime::pill_drawn`): a Draft's orders
+    /// out the panel it took the place of (R-11).
+    pub fn drawn(app: &AppHandle, kind: &str) {
+        leave(app, super::Leave::Drawn(kind));
+    }
+
+    /// Orders out the panel waiting to leave when [`super::orders_out`] says so; once.
+    fn leave(app: &AppHandle, why: super::Leave) {
+        let out = {
+            let guard = panel();
+            let now = guard.map(|p| (p.opening, p.open));
+            let mut leaving = LEAVING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            super::orders_out(*leaving, now, why) && leaving.take().is_some()
+        };
+        if out {
+            Main(app.clone()).close(0);
+        }
     }
 
     /// The ask box takes or lets go of the keyboard (`hm_panel_focus_box`). Nothing while closed.
@@ -1064,29 +1396,577 @@ pub mod mac {
         });
     }
 
-    /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
-    /// the runtime does with it. Returns whether an open panel took it.
-    pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
-        let then = {
+    // ---- Slice 3: To do (spec 1049, 5.6, 5.7, R-9 to R-13) ----
+
+    /// To do's state while the panel shows, with what its rows act on that stays here: each
+    /// waiting row's place, and each mail row's thread. Lock order: PANEL, then TODO, then the
+    /// runtime's lock (`deliver` asks `claim_ask_cursor` holding both). The main thread takes
+    /// PANEL (`Renderer::open`'s `is_open`, `native_bubble`'s `side`), so neither PANEL nor TODO
+    /// is ever held across a wait on the main thread (`sheet_review`, Home or Settings opening:
+    /// bind what is needed, let the guard go, then call; review of slice 3).
+    #[derive(Default)]
+    struct ToDo {
+        todo: Todo,
+        places: HashMap<String, PlaceView>,
+        threads: HashMap<TaskId, (String, String)>,
+    }
+
+    static TODO: LazyLock<Mutex<ToDo>> = LazyLock::new(Mutex::default);
+
+    fn todo() -> MutexGuard<'static, ToDo> {
+        TODO.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Milliseconds on a clock that only goes forward, for the offer's arm and a tick's stay.
+    fn now_ms() -> u64 {
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        u64::try_from(START.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// A waiting row's id: its source and what it is about, unique in the list (interface.md,
+    /// "The model": `waiting:connector:<account>`, `waiting:stale_task:<task>`,
+    /// `waiting:dictionary`, `waiting:proposals`).
+    fn wait_ids(waiting: &[WaitingView]) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for w in waiting {
+            let base = match (&w.from, &w.review) {
+                (WaitingFrom::Connector, PlaceView::Account { account }) => {
+                    format!("waiting:connector:{account}")
+                }
+                (WaitingFrom::StaleTask, PlaceView::Today { task }) => {
+                    format!("waiting:stale_task:{task}")
+                }
+                (WaitingFrom::Connector, _) => "waiting:connector".to_owned(),
+                (WaitingFrom::StaleTask, _) => "waiting:stale_task".to_owned(),
+                (WaitingFrom::Dictionary, _) => "waiting:dictionary".to_owned(),
+                (WaitingFrom::Proposals, _) => "waiting:proposals".to_owned(),
+            };
+            let n = ids
+                .iter()
+                .filter(|id| **id == base || id.starts_with(&format!("{base}#")))
+                .count();
+            ids.push(if n == 0 {
+                base
+            } else {
+                format!("{base}#{}", n + 1)
+            });
+        }
+        ids
+    }
+
+    /// To do's source from the reads Home uses (R-9, R-13): Today cut to the next event (all its
+    /// lines), and what waits; with the place each waiting row's Review opens.
+    fn source_of(
+        today: Option<&crate::tasks::SheetToday>,
+        waiting: &[WaitingView],
+    ) -> (panel_todo::Source, HashMap<String, PlaceView>) {
+        let ids = wait_ids(waiting);
+        let places = ids
+            .iter()
+            .cloned()
+            .zip(waiting.iter().map(|w| w.review.clone()))
+            .collect();
+        let waits = ids
+            .into_iter()
+            .zip(waiting)
+            .map(|(id, w)| panel_todo::Wait {
+                id,
+                from: match w.from {
+                    WaitingFrom::Connector => WaitFrom::Connector,
+                    WaitingFrom::StaleTask => WaitFrom::StaleTask,
+                    WaitingFrom::Dictionary => WaitFrom::Dictionary,
+                    WaitingFrom::Proposals => WaitFrom::Proposals,
+                },
+                summary: w.summary.clone(),
+            })
+            .collect();
+        let source = panel_todo::Source {
+            event: today
+                .and_then(|t| t.page.meetings.iter().find(|m| !m.past))
+                .map(|m| panel_todo::Event {
+                    title: m.title.clone(),
+                    start: m.start.clone(),
+                    link: m.link.clone(),
+                }),
+            waiting: waits,
+            lines: today
+                .map(|t| {
+                    t.page
+                        .lines
+                        .iter()
+                        .map(|l| panel_todo::Line {
+                            id: l.id,
+                            title: l.title.clone(),
+                            marks: l.marks.clone(),
+                            reply: l.reply,
+                            source: l.source.key.clone(),
+                            sender: l.sender.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            done_today: today.map_or(0, |t| t.page.done_today),
+        };
+        (source, places)
+    }
+
+    /// The Reply tasks whose thread Not now hid and that stays hidden (no newer message since,
+    /// [`panel_todo::still_hidden`]), and the hidden threads a newer message showed again, which
+    /// the store forgets. `received` is each cached thread's last message: Unix seconds and its
+    /// mark ([`panel_todo::mark`]).
+    fn hidden_now(
+        threads: &[(TaskId, String, String)],
+        hidden: &[(String, String, i64, String)],
+        received: &HashMap<(String, String), (i64, String)>,
+    ) -> (HashSet<TaskId>, Vec<(String, String)>) {
+        let mut tasks = HashSet::new();
+        let mut shown = Vec::new();
+        for (account, thread, at, mark) in hidden {
+            let key = (account.clone(), thread.clone());
+            let now = received.get(&key).map(|(at, mark)| (*at, mark.as_str()));
+            if panel_todo::still_hidden((*at, mark), now) {
+                tasks.extend(
+                    threads
+                        .iter()
+                        .filter(|(_, a, t)| a == account && t == thread)
+                        .map(|(id, _, _)| *id),
+                );
+            } else {
+                shown.push(key);
+            }
+        }
+        (tasks, shown)
+    }
+
+    /// Each cached mail thread's last message: Unix seconds and its mark.
+    fn received(store: &SqliteTaskStore) -> HashMap<(String, String), (i64, String)> {
+        use hyperme_core::sync::MailStore;
+        store
+            .all(None)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| {
+                let mark = panel_todo::mark(t.sender.address.as_deref().unwrap_or(""), &t.snippet);
+                ((t.account, t.id), (t.received_at.unix_timestamp(), mark))
+            })
+            .collect()
+    }
+
+    /// One read of To do from the stores (R-9: local only): its rows, each waiting row's place
+    /// and each Reply task's thread.
+    struct Read {
+        list: panel_todo::List,
+        places: HashMap<String, PlaceView>,
+        threads: HashMap<TaskId, (String, String)>,
+    }
+
+    impl Read {
+        /// Into To do's state (TODO held, under PANEL); the rows are the caller's.
+        fn keep(self, t: &mut ToDo) -> panel_todo::List {
+            t.places = self.places;
+            t.threads = self.threads;
+            self.list
+        }
+    }
+
+    /// A future that never waits polled to its end on this thread, or `None` if it would wait.
+    /// To do's reads are SQLite behind `async` signatures (`sheet_tasks_now`), so they end on the
+    /// first poll (about 4 ms, `docs/results/2026-12-02-quick-sheet-reads.md`).
+    fn now_or_never<F: std::future::Future>(f: F) -> Option<F::Output> {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match f.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(out) => Some(out),
+            std::task::Poll::Pending => None,
+        }
+    }
+
+    /// One read of To do from the stores (R-9: local only), drawn if the panel still shows at
+    /// `opening`, and only if no read that started after it was taken in already (review of
+    /// slice 3: a late, older read never replaces a newer one).
+    async fn read_todo(app: &AppHandle, opening: u64) {
+        let n = todo().todo.next_read();
+        let read = read(app).await;
+        {
+            let guard = panel();
+            if !guard.is_some_and(|p| p.open && p.opening == opening) {
+                return;
+            }
+            let mut t = todo();
+            if !t.todo.newer_read(n) {
+                return;
+            }
+            let list = read.keep(&mut t);
+            t.todo.read(list, now_ms());
+        }
+        draw(app);
+    }
+
+    /// To do as the stores have it now (R-9: local only); threads a newer message showed again
+    /// are forgotten by the store.
+    async fn read(app: &AppHandle) -> Read {
+        let tasks = crate::tasks::sheet_tasks_now(app, usize::MAX)
+            .await
+            .inspect_err(|e| tracing::warn!("quick panel: tasks: {e}"))
+            .ok();
+        let stale = tasks.as_ref().map(|t| t.stale.clone()).unwrap_or_default();
+        let waiting = crate::sheet::waiting_now(app, &stale);
+        let threads = tasks
+            .as_ref()
+            .map(|t| t.threads.clone())
+            .unwrap_or_default();
+        let (source, places) = source_of(tasks.as_ref().map(|t| &t.today), &waiting);
+        let hidden = match crate::tasks::shared_store(app) {
+            Some(store) => {
+                let stored = store.hidden_mail().unwrap_or_else(|e| {
+                    tracing::warn!("quick panel: hidden mail: {e}");
+                    Vec::new()
+                });
+                let (hidden, shown) = hidden_now(&threads, &stored, &received(&store));
+                for (account, thread) in shown {
+                    let _ = store.unhide_mail(&account, &thread);
+                }
+                hidden
+            }
+            None => HashSet::new(),
+        };
+        Read {
+            list: panel_todo::build(&source, &hidden),
+            places,
+            threads: threads
+                .into_iter()
+                .map(|(id, account, thread)| (id, (account, thread)))
+                .collect(),
+        }
+    }
+
+    /// Reads To do again and draws it, while the panel shows (R-9; a task added elsewhere, a
+    /// tick, a reply arriving: #1107).
+    /// PANEL is taken on the async runtime, not the caller's thread, so a caller holding another
+    /// lock (the runtime's, say) never takes PANEL after it.
+    pub fn refresh(app: &AppHandle) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
+                return;
+            };
+            read_todo(&app, opening).await;
+        });
+    }
+
+    /// Today's tasks changed outside the panel (`tasks::today_changed`): To do follows.
+    pub fn todo_changed(app: &AppHandle) {
+        if enabled() {
+            refresh(app);
+        }
+    }
+
+    /// Draws the panel's model now, and again when a ticked row folds or the offer arms.
+    fn draw(app: &AppHandle) {
+        let now = now_ms();
+        let (bytes, later) = {
+            let guard = panel();
+            let Some(p) = guard.filter(|p| p.open) else {
+                return;
+            };
+            let t = todo();
+            note_shift_return(&p, &t.todo, now);
+            let later = [t.todo.folds_at(now), t.todo.arms_at(now)]
+                .into_iter()
+                .flatten()
+                .min();
+            (super::model_bytes(&p.model(&t.todo, now)), later)
+        };
+        Main(app.clone()).update(&bytes);
+        if let Some(at) = later {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(at.saturating_sub(now) + 5))
+                    .await;
+                draw(&app);
+            });
+        }
+    }
+
+    /// ⇧↵ follows the selection ([`super::wants_shift_return`]): the holder reads the flag at
+    /// each key, so it is set wherever a model is made.
+    fn note_shift_return(p: &Panel, todo: &Todo, now_ms: u64) {
+        super::SHIFT_RETURN.store(
+            p.open && super::wants_shift_return(p.tab, todo, now_ms),
+            Ordering::SeqCst,
+        );
+    }
+
+    /// The native tab as the sheet's: To do is Today's place.
+    fn sheet_tab(tab: u8) -> SheetTab {
+        match tab {
+            1 => SheetTab::Chat,
+            2 => SheetTab::Dictations,
+            _ => SheetTab::Today,
+        }
+    }
+
+    /// The sheet's tab as the native one: Today and Waiting are To do.
+    fn native_tab(tab: Tab) -> u8 {
+        match tab {
+            Tab::Today | Tab::Waiting => 0,
+            Tab::Chat => 1,
+            Tab::Dictations => 2,
+        }
+    }
+
+    /// A tab shown (on open, a click, ⌘1 to ⌘3): To do clears both parts of the ring and reads
+    /// again (5.7, spec 391 R-13).
+    fn tab_shown(app: &AppHandle, tab: u8) {
+        if tab == 0 {
+            crate::sheet::shown(app, SheetTab::Today);
+            crate::sheet::shown(app, SheetTab::Waiting);
+            refresh(app);
+        }
+    }
+
+    fn failed(app: &AppHandle, why: String) {
+        todo().todo.failed(why);
+        draw(app);
+    }
+
+    /// The mail thread of Reply task `task`, as the last read found it.
+    fn thread_of(task: TaskId) -> Option<(String, String)> {
+        todo().threads.get(&task).cloned()
+    }
+
+    /// Runs what To do asked (R-13): the same commands Home's Today and the web sheet use, then
+    /// To do is read and drawn again. Nothing here sends, saves or creates outside the Mac
+    /// before the user's own yes on a card (R-11).
+    async fn run(app: AppHandle, done: Do) {
+        let app = &app;
+        let result = match done {
+            Do::Nothing | Do::Draw | Do::PopOut => Ok(()),
+            Do::Tick { task, n } => {
+                match crate::tasks::tasks_act(app.clone(), task, "done".to_owned(), None).await {
+                    Ok(offer) => {
+                        todo().todo.ticked(n, offer.map(|o| o.question), now_ms());
+                        Ok(())
+                    }
+                    Err(why) => {
+                        todo().todo.tick_failed(n, why);
+                        draw(app);
+                        return;
+                    }
+                }
+            }
+            Do::Untick(id) => {
+                let entry = panel_todo::Undo::Tick(id);
+                match crate::tasks::tasks_act(app.clone(), id, "undone".to_owned(), None).await {
+                    Ok(_) => {
+                        todo().todo.undone(entry);
+                        Ok(())
+                    }
+                    Err(why) => {
+                        // A task no longer done can never be undone: its entry leaves the stack.
+                        let gone = why == crate::tasks::NOT_DONE;
+                        todo().todo.undo_failed(entry, why, gone);
+                        draw(app);
+                        return;
+                    }
+                }
+            }
+            Do::Answer { task, close } => {
+                crate::tasks::tasks_close_at_source(app.clone(), task, close)
+                    .await
+                    .map(|_| {
+                        if close {
+                            todo().todo.closed_at_source(task);
+                        }
+                    })
+            }
+            Do::Join(url) => crate::tasks::tasks_open_meeting(url),
+            Do::Review(row) => {
+                // Lock order (review of slice 3): TODO is let go before `sheet_review`, which
+                // waits on the main thread (Home or Settings opening); the main thread may wait
+                // for PANEL, held by `draw`, `key` or `deliver` while they wait for TODO.
+                let place = todo().places.get(&row).cloned();
+                match place {
+                    Some(place) => crate::sheet::sheet_review(app.clone(), place),
+                    None => Ok(()),
+                }
+            }
+            Do::Reply(id) => {
+                let done = crate::tasks::tasks_reply(app.clone(), id).await;
+                todo().todo.settled(id);
+                // As the web sheet: Reply opens Gmail, then the panel closes.
+                done.map(|()| crate::runtime::close_sheet(app, Close::Page))
+            }
+            Do::Draft(id) => {
+                let done = crate::tasks::tasks_draft(app.clone(), id).await;
+                todo().todo.settled(id);
+                done
+            }
+            Do::Summarise(id) => match thread_of(id).and_then(|(account, thread)| {
+                use hyperme_core::sync::MailStore;
+                crate::tasks::shared_store(app)?
+                    .all(Some(&account))
+                    .ok()?
+                    .into_iter()
+                    .find(|t| t.id == thread)
+            }) {
+                Some(meta) => {
+                    crate::mail_summary::summarise_thread(app, &meta);
+                    Ok(())
+                }
+                None => Err("This task has no mail to summarise".to_owned()),
+            },
+            Do::Open(id) => crate::sheet::sheet_review(app.clone(), PlaceView::Today { task: id })
+                .map(|()| crate::runtime::close_sheet(app, Close::Page)),
+            Do::NotNow(id) => not_now(app, id, true).map(|()| todo().todo.hid(id)),
+            Do::Unhide(id) => {
+                let entry = panel_todo::Undo::NotNow(id);
+                match not_now(app, id, false) {
+                    Ok(()) => {
+                        todo().todo.undone(entry);
+                        Ok(())
+                    }
+                    Err(why) => {
+                        todo().todo.undo_failed(entry, why, false);
+                        draw(app);
+                        return;
+                    }
+                }
+            }
+        };
+        match result {
+            Ok(()) => {
+                draw(app);
+                refresh(app);
+            }
+            Err(why) => failed(app, why),
+        }
+    }
+
+    /// Hides (`hide`) or shows again the thread of Reply task `task` (5.6): kept on disk with
+    /// its last message's time, so a newer message shows it again.
+    fn not_now(app: &AppHandle, task: TaskId, hide: bool) -> Result<(), String> {
+        let (account, thread) = thread_of(task).ok_or("This task has no mail thread")?;
+        let store = crate::tasks::shared_store(app).ok_or("The task list is not open")?;
+        if !hide {
+            return store.unhide_mail(&account, &thread);
+        }
+        let (at, mark) = received(&store)
+            .remove(&(account.clone(), thread.clone()))
+            .unwrap_or_default();
+        store.hide_mail(&account, &thread, at, &mark)
+    }
+
+    /// What the runtime does after the panel handled an event or a key.
+    fn then(app: &AppHandle, then: Then) {
+        match then {
+            Then::Nothing => {}
+            Then::Touch => crate::runtime::touch_sheet(app),
+            Then::Tab(n) => {
+                crate::runtime::touch_sheet(app);
+                tab_shown(app, n);
+            }
+            Then::Todo(done) => {
+                crate::runtime::touch_sheet(app);
+                tauri::async_runtime::spawn(run(app.clone(), done));
+            }
+            Then::PopOut => {
+                let tab = panel().map_or(0, |p| p.tab);
+                let _ = crate::sheet::sheet_pop_out(app.clone(), sheet_tab(tab), None);
+                crate::runtime::close_sheet(app, Close::Page);
+            }
+            Then::Release => crate::runtime::ask_release(app, false),
+            // Spec 391 R-54: Hyper turns to the side Swift placed it on.
+            Then::Turn(_) => crate::native_bubble::mac::sync_sheet(app),
+            Then::Dismissed => crate::runtime::close_sheet(app, Close::Outside),
+        }
+    }
+
+    /// The panel keys were held or let go (5.4: the first key typed into the app in front lets
+    /// them go): the model says so, and Swift fades the selection and shows "Click to choose".
+    pub fn keys_held(app: &AppHandle, held: bool) {
+        let changed = {
+            let mut guard = panel();
+            match guard.as_mut().filter(|p| p.open && p.held != held) {
+                Some(p) => {
+                    p.held = held;
+                    true
+                }
+                None => false,
+            }
+        };
+        if changed {
+            draw(app);
+        }
+    }
+
+    /// A key the sheet's holder took while the native panel shows (5.4): Esc is the runtime's;
+    /// the rest go to the panel ([`super::panel_key`]). Returns whether the panel took it.
+    pub fn key(app: &AppHandle, key: CardKey) -> bool {
+        let Some(k) = super::panel_key(key) else {
+            return is_open();
+        };
+        let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
                 return false;
             };
-            p.on_event(
+            let mut t = todo();
+            let now = now_ms();
+            let done = p.on_key(k, &mut t.todo, now, &Main(app.clone()));
+            note_shift_return(p, &t.todo, now);
+            (done, t.todo.menu.is_some())
+        };
+        menu_keys(app, menu);
+        then(app, done);
+        true
+    }
+
+    /// The holder let go of the panel keys for the ⋯ menu (5.4, 5.6); false again on each open.
+    static MENU_LET_GO: AtomicBool = AtomicBool::new(false);
+
+    /// The panel keys follow the ⋯ menu ([`super::menu_keys`]): let go while it shows, held again
+    /// once it closed. `menu` is whether To do's `menu` names a row now.
+    fn menu_keys(app: &AppHandle, menu: bool) {
+        match super::menu_keys(MENU_LET_GO.load(Ordering::SeqCst), menu) {
+            Some(super::MenuKeys::LetGo) => {
+                MENU_LET_GO.store(true, Ordering::SeqCst);
+                crate::runtime::panel_menu_keys(app, true);
+            }
+            Some(super::MenuKeys::Hold) => {
+                MENU_LET_GO.store(false, Ordering::SeqCst);
+                crate::runtime::panel_menu_keys(app, false);
+            }
+            None => {}
+        }
+    }
+
+    /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
+    /// the runtime does with it. Returns whether an open panel took it.
+    pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
+        let (done, menu) = {
+            let mut guard = panel();
+            let Some(p) = guard.as_mut().filter(|p| p.open) else {
+                return false;
+            };
+            let mut t = todo();
+            let now = now_ms();
+            let done = p.on_event(
                 &event,
                 flip(),
                 || crate::runtime::claim_ask_cursor(app).is_ok(),
+                (&mut t.todo, now),
                 &Main(app.clone()),
-            )
+            );
+            note_shift_return(p, &t.todo, now);
+            (done, t.todo.menu.is_some())
         };
-        match then {
-            Then::Nothing => {}
-            Then::Touch => crate::runtime::touch_sheet(app),
-            Then::Release => crate::runtime::ask_release(app, false),
-            // Spec 391 R-54: Hyper turns to the side Swift placed it on.
-            Then::Turn(_) => crate::native_bubble::mac::sync_sheet(app),
-            Then::Dismissed => crate::runtime::close_sheet(app, crate::sheet_panel::Close::Outside),
+        // Only an intent opens or closes the menu (`menu_opened`, `menu_closed`, an item).
+        if matches!(event, PanelEvent::Intent(_)) {
+            menu_keys(app, menu);
         }
+        then(app, done);
         true
     }
 
@@ -1140,7 +2020,7 @@ pub mod mac {
                 width: 1440.0,
                 height: 900.0,
             };
-            let shown = Panel::opened(None, area, SHEET_DEFAULT, 0, 0);
+            let shown = Panel::opened(None, area, SHEET_DEFAULT, 0);
             *panel() = Some(shown);
             assert!(is_open());
             assert_eq!(side(), Some(shown.side));
@@ -1156,6 +2036,157 @@ pub mod mac {
             *panel() = None;
             FLIP.store(900.5_f64.to_bits(), Ordering::Relaxed);
             assert_eq!(flip(), 900.5);
+        }
+
+        fn view(from: WaitingFrom, review: PlaceView) -> WaitingView {
+            WaitingView {
+                from,
+                summary: "s".to_owned(),
+                review,
+            }
+        }
+
+        /// Spec 1049 interface.md ("The model": `id` carries the kind): each waiting row's id
+        /// names its source and what it is about, and stays unique when two items share both.
+        #[test]
+        fn waiting_rows_have_unique_ids() {
+            let account = |a: &str| PlaceView::Account {
+                account: a.to_owned(),
+            };
+            let ids = wait_ids(&[
+                view(WaitingFrom::Connector, account("google:personal")),
+                view(WaitingFrom::Connector, account("google:personal")),
+                view(WaitingFrom::Connector, account("github")),
+                view(WaitingFrom::StaleTask, PlaceView::Today { task: 9 }),
+                view(WaitingFrom::Dictionary, PlaceView::Dictionary),
+                view(WaitingFrom::Proposals, PlaceView::Home),
+            ]);
+            assert_eq!(
+                ids,
+                [
+                    "waiting:connector:google:personal",
+                    "waiting:connector:google:personal#2",
+                    "waiting:connector:github",
+                    "waiting:stale_task:9",
+                    "waiting:dictionary",
+                    "waiting:proposals",
+                ]
+            );
+        }
+
+        fn line(id: i64, reply: bool) -> crate::tasks::LineRow {
+            crate::tasks::LineRow {
+                id,
+                title: format!("t{id}"),
+                marks: vec!["due 16:00".to_owned()],
+                stale: false,
+                rolled: 0,
+                reply,
+                source: crate::tasks::SourceTag {
+                    key: if reply { "mail" } else { "github" }.to_owned(),
+                    label: String::new(),
+                },
+                sender: reply.then(|| "Sam".to_owned()),
+            }
+        }
+
+        fn meeting(title: &str, past: bool) -> crate::tasks::MeetingRow {
+            crate::tasks::MeetingRow {
+                title: title.to_owned(),
+                start: "09:30".to_owned(),
+                end: "10:00".to_owned(),
+                link: Some("https://meet.example/abc".to_owned()),
+                starts_in_min: None,
+                now: false,
+                past,
+            }
+        }
+
+        /// Spec 1049 R-9, R-13: To do reads the same Today and waiting items Home does: the next
+        /// event not ended, every line with its marks, source and sender, today's done count,
+        /// and each waiting row's Review place kept by its id.
+        #[test]
+        fn to_do_reads_what_home_reads() {
+            let today = crate::tasks::SheetToday {
+                page: crate::tasks::TodayPage {
+                    today: "2026-12-19".to_owned(),
+                    tomorrow: "2026-12-20".to_owned(),
+                    meetings: vec![meeting("Earlier", true), meeting("Standup", false)],
+                    lines: vec![line(12, false), line(14, true)],
+                    waiting: Vec::new(),
+                    done_today: 3,
+                    has_new: false,
+                    later: Vec::new(),
+                },
+                count: 2,
+            };
+            let waiting = [view(WaitingFrom::Dictionary, PlaceView::Dictionary)];
+            let (src, places) = source_of(Some(&today), &waiting);
+            assert_eq!(
+                src.event,
+                Some(panel_todo::Event {
+                    title: "Standup".to_owned(),
+                    start: "09:30".to_owned(),
+                    link: Some("https://meet.example/abc".to_owned()),
+                })
+            );
+            assert_eq!(src.waiting[0].id, "waiting:dictionary");
+            assert_eq!(src.waiting[0].from, WaitFrom::Dictionary);
+            assert_eq!(places["waiting:dictionary"], PlaceView::Dictionary);
+            assert_eq!(src.done_today, 3);
+            let l = &src.lines[1];
+            assert_eq!(
+                (l.id, l.reply, l.source.as_str(), l.sender.as_deref()),
+                (14, true, "mail", Some("Sam"))
+            );
+            assert_eq!(src.lines[0].marks, ["due 16:00"]);
+            let (none, _) = source_of(None, &[]);
+            assert_eq!(none, panel_todo::Source::default());
+        }
+
+        /// Spec 1049 5.6, AC-8: a thread hidden by Not now hides its Reply task until a newer
+        /// message than the one it was hidden at; then the store forgets it.
+        #[test]
+        fn hidden_threads_hide_their_tasks_until_a_new_message() {
+            let threads = [
+                (14, "g".to_owned(), "t1".to_owned()),
+                (15, "g".to_owned(), "t2".to_owned()),
+                (16, "g".to_owned(), "t3".to_owned()),
+            ];
+            let was = panel_todo::mark("sam@example.com", "Lunch on Thursday?");
+            let hidden = [
+                ("g".to_owned(), "t1".to_owned(), 100, was.clone()),
+                ("g".to_owned(), "t2".to_owned(), 100, was.clone()),
+                ("g".to_owned(), "t3".to_owned(), 100, was.clone()),
+            ];
+            let new = panel_todo::mark("sam@example.com", "Thursday works");
+            let received = HashMap::from([
+                (("g".to_owned(), "t1".to_owned()), (100, was.clone())),
+                (("g".to_owned(), "t2".to_owned()), (160, new)),
+                // Review of slice 3 (critic 2): a date HyperMe cannot read stands at each pull's
+                // time; with no new message the thread stays hidden.
+                (("g".to_owned(), "t3".to_owned()), (220, was)),
+            ]);
+            let (tasks, shown) = hidden_now(&threads, &hidden, &received);
+            assert_eq!(tasks, HashSet::from([14, 16]));
+            assert_eq!(shown, [("g".to_owned(), "t2".to_owned())]);
+        }
+
+        /// Spec 1049 5.7 (spec 391 R-14): the native tabs and the sheet's map both ways for the
+        /// last closed tab and ⌘↑: To do is Today's place, and the sheet's Waiting is To do.
+        #[test]
+        fn the_native_tabs_map_to_the_sheets() {
+            assert_eq!(sheet_tab(0), SheetTab::Today);
+            assert_eq!(sheet_tab(1), SheetTab::Chat);
+            assert_eq!(sheet_tab(2), SheetTab::Dictations);
+            for (tab, n) in [
+                (Tab::Today, 0),
+                (Tab::Waiting, 0),
+                (Tab::Chat, 1),
+                (Tab::Dictations, 2),
+            ] {
+                assert_eq!(native_tab(tab), n);
+            }
         }
 
         /// Spec 1049 R-17a: without the native bubble (none runs in a test) the web sheet stays,
@@ -1333,30 +2364,369 @@ mod tests {
         height: 1050.0,
     };
 
+    /// A golden model file in the Swift package, which `QuickPanelTests` decodes.
+    fn golden_path(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperMeBubbleTests/panel-model/{name}"
+        ))
+    }
+
+    /// `model` is the golden file `name` as JSON (key by key, every key written;
+    /// `HYPERME_UPDATE_GOLDEN=1` rewrites it), and the file reads back as `model`; an unknown key
+    /// at the top or in a row is refused, as Swift refuses it.
+    fn holds_golden(model: &Model, name: &str) {
+        let path = golden_path(name);
+        let ours = serde_json::to_value(model).unwrap();
+        if std::env::var("HYPERME_UPDATE_GOLDEN").as_deref() == Ok("1") {
+            std::fs::write(&path, serde_json::to_string_pretty(&ours).unwrap() + "\n").unwrap();
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(ours, value, "{name}");
+        let mut extra = value.clone();
+        extra["extra"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<Model>(extra).is_err());
+        let mut row_extra = value.clone();
+        if let Some(row) = row_extra["rows"].get_mut(0) {
+            row["extra"] = serde_json::json!(1);
+            assert!(serde_json::from_value::<Model>(row_extra).is_err());
+        }
+        assert_eq!(&serde_json::from_value::<Model>(value).unwrap(), model);
+    }
+
     /// Spec 1049 AC-3: the model of an empty panel on To do serialises as the golden file the
-    /// Swift test decodes (`QuickPanelTests::decodes_golden_model`); `HYPERME_UPDATE_GOLDEN=1`
-    /// rewrites it. A renamed field fails here and there.
+    /// Swift test decodes (`QuickPanelTests::testDecodesGoldenModel`), with every key written.
+    /// A renamed field fails here and there.
     #[test]
     fn golden_model() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../crates/hyperme-platform/swift/HyperMeBubble/Tests/HyperMeBubbleTests/panel-model/v1-empty.json",
-        );
-        let ours = serde_json::to_value(model(0, 0)).unwrap();
-        if std::env::var("HYPERME_UPDATE_GOLDEN").as_deref() == Ok("1") {
-            let text = serde_json::to_string_pretty(&ours).unwrap() + "\n";
-            std::fs::write(&path, text).unwrap();
+        holds_golden(&model(0, &Todo::default(), 0, true), "v1-empty.json");
+    }
+
+    fn row(id: &str, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row {
+        Row {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            icon: icon.to_owned(),
+            title: title.to_owned(),
+            sender: None,
+            note: None,
+            actions: actions.iter().map(|a| (*a).to_owned()).collect(),
+            done: false,
         }
-        let golden: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(ours, golden);
-        // Unknown fields are refused, as Swift refuses them.
-        let mut extra = golden.clone();
-        extra["more"] = serde_json::json!(1);
-        assert!(serde_json::from_value::<Model>(extra).is_err());
+    }
+
+    /// Spec 1049 AC-3, interface.md "The model, version 1": To do with each kind of row, the
+    /// "n more" and "n done" lines, a selection and the GitHub offer is the golden file
+    /// `v1-todo.json`, the file Swift's test decodes too (the plan's example, as written).
+    #[test]
+    fn golden_model_todo() {
+        let some = |s: &str| Some(s.to_owned());
+        let model = Model {
+            v: MODEL_V,
+            tab: 0,
+            tabs: vec![
+                TabHead {
+                    id: "tab:todo".into(),
+                    title: "To do".into(),
+                    count: Some(4),
+                },
+                TabHead {
+                    id: "tab:chat".into(),
+                    title: "Chat".into(),
+                    count: None,
+                },
+                TabHead {
+                    id: "tab:dictations".into(),
+                    title: "Dictations".into(),
+                    count: None,
+                },
+            ],
+            rows: vec![
+                Row {
+                    note: some("09:30"),
+                    ..row(
+                        "event:evt-standup",
+                        "event",
+                        "calendar",
+                        "Standup",
+                        &["join"],
+                    )
+                },
+                Row {
+                    note: some("Needs your OK"),
+                    ..row(
+                        "waiting:connector:gmail",
+                        "waiting",
+                        "approval",
+                        "Gmail asks to send a message",
+                        &["review"],
+                    )
+                },
+                Row {
+                    note: some("overdue"),
+                    ..row("task:12", "task", "you", "Call the bank", &["done"])
+                },
+                Row {
+                    note: some("due today"),
+                    done: true,
+                    ..row("task:13", "task", "github", "Fix the login page", &["done"])
+                },
+                Row {
+                    sender: some("Sam Rivera"),
+                    ..row(
+                        "mail:14",
+                        "mail",
+                        "mail",
+                        "Lunch on Thursday?",
+                        &["reply", "draft", "more"],
+                    )
+                },
+            ],
+            more: some("2 more in HyperMe"),
+            done_line: some("3 done"),
+            selected: some("task:12"),
+            offer: Some(Offer {
+                row_id: "task:13".into(),
+                question: "Close it in GitHub too?".into(),
+                keys: true,
+            }),
+            menu: None,
+            held: true,
+            empty: panel_todo::EMPTY.to_owned(),
+            note: None,
+            info: None,
+            ask: Ask {
+                placeholder: "Ask Hyper".into(),
+                text: String::new(),
+            },
+        };
+        holds_golden(&model, "v1-todo.json");
+    }
+
+    /// Spec 1049 AC-8, 5.6, R-14a (`OFFER_ARM_MS` and `keyedWhileActing`, `QuickSheet.svelte:75`,
+    /// `:177`, `:247`): ↵ answers the GitHub offer only once it has been on screen 400 ms, and an
+    /// early ↵ is swallowed, never taken as the next row's action; an offer that came while a key
+    /// was pressed during the tick (the second ↵ of a double ↵) is answered only by a click. The
+    /// model's `keys` says which, so Swift shows the ⏎ hint only when ↵ answers.
+    #[test]
+    fn offer_arm_and_held_key() {
+        use panel_todo::{Key, Line, Source, build};
+        let src = Source {
+            lines: vec![
+                Line {
+                    id: 13,
+                    title: "Fix the login page".into(),
+                    marks: Vec::new(),
+                    reply: false,
+                    source: "github".into(),
+                    sender: None,
+                },
+                Line {
+                    id: 14,
+                    title: "Call the bank".into(),
+                    marks: Vec::new(),
+                    reply: false,
+                    source: "you".into(),
+                    sender: None,
+                },
+            ],
+            ..Source::default()
+        };
+        let ask = || Some("Close it in GitHub too?".to_owned());
+        let fresh = || {
+            let mut todo = Todo::default();
+            todo.read(build(&src, &std::collections::HashSet::new()), 0);
+            todo.selected = Some(0);
+            todo
+        };
+
+        // Armed after 400 ms: an early ↵ does nothing and keeps the offer, a later one says yes.
+        let mut todo = fresh();
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 13, n: 1 });
+        todo.ticked(1, ask(), 1000);
+        let offer = model(0, &todo, 1000, true).offer.unwrap();
+        assert_eq!((offer.row_id.as_str(), offer.keys), ("task:13", false));
+        assert_eq!(todo.key(Key::Enter, 1399), Do::Nothing);
+        assert!(todo.offer.is_some(), "an early ↵ leaves the offer");
+        assert_eq!(todo.arms_at(1399), Some(1400));
+        assert!(model(0, &todo, 1400, true).offer.unwrap().keys);
         assert_eq!(
-            serde_json::from_value::<Model>(golden).unwrap(),
-            model(0, 0)
+            todo.key(Key::Enter, 1400),
+            Do::Answer {
+                task: 13,
+                close: true
+            }
         );
+        assert_eq!(model(0, &todo, 1400, true).offer, None);
+
+        // A key while the tick ran (a double ↵): ↵ never answers, however long it shows.
+        let mut todo = fresh();
+        assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 13, n: 1 });
+        assert_eq!(todo.key(Key::Enter, 10), Do::Nothing);
+        todo.ticked(1, ask(), 1000);
+        assert!(!model(0, &todo, 9000, true).offer.unwrap().keys);
+        assert_eq!(todo.arms_at(9000), None);
+        assert_eq!(todo.key(Key::Enter, 9000), Do::Nothing);
+        assert_eq!(
+            todo.intent("task:13", "offer_yes", 9000),
+            Do::Answer {
+                task: 13,
+                close: true
+            }
+        );
+
+        // Not now is a click too; another key leaves the offer unanswered and does its own job.
+        let mut todo = fresh();
+        todo.key(Key::Enter, 0);
+        todo.ticked(1, ask(), 0);
+        assert_eq!(
+            todo.intent("task:13", "offer_no", 10),
+            Do::Answer {
+                task: 13,
+                close: false
+            }
+        );
+        let mut todo = fresh();
+        todo.key(Key::Enter, 0);
+        todo.ticked(1, ask(), 0);
+        assert_eq!(todo.key(Key::Down, 5000), Do::Draw);
+        assert_eq!(todo.offer, None);
+        assert_eq!(todo.selected_id(5000).as_deref(), Some("task:14"));
+    }
+
+    /// Spec 1049 5.4, 5.7: the keys the sheet's holder takes are the native panel's: ↑ ↓ ↵ ⌘↵ ⇧↵
+    /// and ⌘Z for To do's rows, ⌘1 to ⌘3 for the tabs, ⌘↑ for Home; Esc is the runtime's own and
+    /// ⌘4 does nothing.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn panel_keys_map_to_the_panel() {
+        use panel_todo::Key;
+        let cases = [
+            (CardKey::Up, Some(PanelKey::Todo(Key::Up))),
+            (CardKey::Down, Some(PanelKey::Todo(Key::Down))),
+            (CardKey::Return, Some(PanelKey::Todo(Key::Enter))),
+            (CardKey::CmdReturn, Some(PanelKey::Todo(Key::CmdEnter))),
+            (CardKey::ShiftReturn, Some(PanelKey::Todo(Key::ShiftEnter))),
+            (CardKey::CmdZ, Some(PanelKey::Todo(Key::Undo))),
+            (CardKey::CmdUp, Some(PanelKey::PopOut)),
+            (CardKey::CmdDigit(1), Some(PanelKey::Tab(0))),
+            (CardKey::CmdDigit(3), Some(PanelKey::Tab(2))),
+            (CardKey::CmdDigit(4), None),
+            (CardKey::Escape, None),
+        ];
+        for (card, want) in cases {
+            assert_eq!(panel_key(card), want, "{card:?}");
+        }
+    }
+
+    /// Spec 1049 R-11, AC-8: the native panel a Draft took the place of is ordered out only once
+    /// the page reports the Draft's first frame (`pill_drawn("draft")`) or on the timeout of that
+    /// same close; not on another kind's frame, not with nothing leaving, and never once the
+    /// panel opened again.
+    #[test]
+    fn the_panel_leaves_only_once_the_draft_is_drawn() {
+        let closed = Some((7, false));
+        assert!(orders_out(Some(7), closed, Leave::Drawn(DRAFT_DRAWN)));
+        assert!(orders_out(Some(7), closed, Leave::Timeout(7)));
+        // Another first frame (a dictation's, the web sheet's) is not the Draft's.
+        assert!(!orders_out(Some(7), closed, Leave::Drawn("recording")));
+        assert!(!orders_out(Some(7), closed, Leave::Drawn("sheet")));
+        // The timeout of an earlier close.
+        assert!(!orders_out(Some(7), closed, Leave::Timeout(6)));
+        // Nothing waits to leave (a normal close ordered it out at once).
+        assert!(!orders_out(None, closed, Leave::Drawn(DRAFT_DRAWN)));
+        // Opened again, by this or a later opening: the window is the new panel's.
+        assert!(!orders_out(
+            Some(7),
+            Some((7, true)),
+            Leave::Drawn(DRAFT_DRAWN)
+        ));
+        assert!(!orders_out(Some(7), Some((8, true)), Leave::Timeout(7)));
+        assert!(!orders_out(
+            Some(7),
+            Some((8, false)),
+            Leave::Drawn(DRAFT_DRAWN)
+        ));
+        assert!(!orders_out(Some(7), None, Leave::Drawn(DRAFT_DRAWN)));
+        assert!(DRAFT_DRAWN_WAIT <= std::time::Duration::from_millis(250));
+    }
+
+    /// Spec 1049 interface.md `hm_panel_open`, R-9: a new opening's first frame draws this
+    /// opening's read of To do, not the last opening's rows, with nothing selected and no menu;
+    /// only with no read before the open do the last rows show until the read after it.
+    #[test]
+    fn the_opening_model_is_this_openings_read() {
+        let task = |id: i64, title: &str| panel_todo::Line {
+            id,
+            title: title.to_owned(),
+            marks: Vec::new(),
+            reply: false,
+            source: "you".to_owned(),
+            sender: None,
+        };
+        let list = |lines| {
+            panel_todo::build(
+                &panel_todo::Source {
+                    lines,
+                    ..panel_todo::Source::default()
+                },
+                &std::collections::HashSet::new(),
+            )
+        };
+        let panel = open_panel();
+        let mut todo = Todo::default();
+        todo.read(list(vec![task(1, "Old row")]), 0);
+        todo.key(panel_todo::Key::Down, 0);
+        assert!(todo.selected_id(0).is_some());
+
+        let opened = panel.opening_model(&mut todo, Some(list(vec![task(2, "New row")])), 10);
+        let titles: Vec<&str> = opened.rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["New row"]);
+        assert_eq!(opened.tabs[0].count, Some(1));
+        assert_eq!((opened.selected, opened.menu), (None, None));
+
+        // No read before the open: the last rows, nothing selected.
+        let kept = panel.opening_model(&mut todo, None, 20);
+        assert_eq!(kept.rows[0].title, "New row");
+        assert_eq!(kept.selected, None);
+    }
+
+    /// Spec 1049 5.4, 5.6 (AC-8): while the ⋯ menu shows (⇧↵, or Swift's `menu_opened` on a
+    /// click) the panel keys let go so the menu gets ↑ ↓ ↵ Esc; once it closed (`menu_closed` or
+    /// an item) they are held again, also when its row left first; otherwise nothing changes.
+    #[test]
+    fn the_keys_let_go_while_the_menu_shows() {
+        assert_eq!(menu_keys(false, true), Some(MenuKeys::LetGo));
+        assert_eq!(menu_keys(true, false), Some(MenuKeys::Hold));
+        assert_eq!(menu_keys(true, true), None);
+        assert_eq!(menu_keys(false, false), None);
+        // Through To do: ⇧↵ opens it, Esc in the menu (its `menu_closed`) closes only the menu.
+        let mut todo = Todo::default();
+        todo.read(
+            panel_todo::build(
+                &panel_todo::Source {
+                    lines: vec![panel_todo::Line {
+                        id: 14,
+                        title: "Lunch on Thursday?".to_owned(),
+                        marks: Vec::new(),
+                        reply: true,
+                        source: "mail".to_owned(),
+                        sender: Some("Sam Rivera".to_owned()),
+                    }],
+                    ..panel_todo::Source::default()
+                },
+                &std::collections::HashSet::new(),
+            ),
+            0,
+        );
+        todo.key(panel_todo::Key::Down, 0);
+        todo.key(panel_todo::Key::ShiftEnter, 0);
+        assert_eq!(menu_keys(false, todo.menu.is_some()), Some(MenuKeys::LetGo));
+        assert_eq!(
+            todo.intent("mail:14", "menu_closed", 0),
+            panel_todo::Do::Draw
+        );
+        assert_eq!(menu_keys(true, todo.menu.is_some()), Some(MenuKeys::Hold));
     }
 
     /// R-17a: the native panel only with `HYPERME_NATIVE_PANEL=1`.
@@ -1618,13 +2988,7 @@ mod tests {
     }
 
     fn open_panel() -> Panel {
-        Panel::opened(
-            Some(Place::bottom_centre(LAPTOP)),
-            LAPTOP,
-            SHEET_DEFAULT,
-            0,
-            0,
-        )
+        Panel::opened(Some(Place::bottom_centre(LAPTOP)), LAPTOP, SHEET_DEFAULT, 0)
     }
 
     /// Spec 1049 AC-2: an event from the panel reaches its handler: a tab click draws the model
@@ -1635,7 +2999,10 @@ mod tests {
         let fake = Fake::default();
         let mut panel = open_panel();
         let tab = decode(kind::TAB, br#"{"n":2}"#).unwrap();
-        assert_eq!(panel.on_event(&tab, FLIP, || true, &fake), Then::Touch);
+        assert_eq!(
+            panel.on_event(&tab, FLIP, || true, (&mut Todo::default(), 0), &fake),
+            Then::Tab(2)
+        );
         assert_eq!(*fake.calls.borrow(), ["update tab 2"]);
         assert_eq!(panel.tab, 2);
         let placed = decode(
@@ -1644,7 +3011,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            panel.on_event(&placed, FLIP, || true, &fake),
+            panel.on_event(&placed, FLIP, || true, (&mut Todo::default(), 0), &fake),
             Then::Turn(PanelSide::DownRight)
         );
         assert_eq!(
@@ -1658,16 +3025,19 @@ mod tests {
         );
         let release = decode(kind::ASK_RELEASE, b"").unwrap();
         assert_eq!(
-            panel.on_event(&release, FLIP, || true, &fake),
+            panel.on_event(&release, FLIP, || true, (&mut Todo::default(), 0), &fake),
             Then::Release
         );
         let outside = decode(kind::DISMISSED, b"").unwrap();
         assert_eq!(
-            panel.on_event(&outside, FLIP, || true, &fake),
+            panel.on_event(&outside, FLIP, || true, (&mut Todo::default(), 0), &fake),
             Then::Dismissed
         );
         panel.open = false;
-        assert_eq!(panel.on_event(&tab, FLIP, || true, &fake), Then::Nothing);
+        assert_eq!(
+            panel.on_event(&tab, FLIP, || true, (&mut Todo::default(), 0), &fake),
+            Then::Nothing
+        );
         assert_eq!(fake.calls.borrow().len(), 1);
     }
 
@@ -1678,7 +3048,7 @@ mod tests {
         let focus = decode(kind::ASK_FOCUS, b"").unwrap();
         let fake = Fake::default();
         let mut panel = open_panel();
-        panel.on_event(&focus, FLIP, || false, &fake);
+        panel.on_event(&focus, FLIP, || false, (&mut Todo::default(), 0), &fake);
         assert!(fake.calls.borrow().is_empty());
         let asked = std::cell::Cell::new(0);
         panel.on_event(
@@ -1688,6 +3058,7 @@ mod tests {
                 asked.set(asked.get() + 1);
                 true
             },
+            (&mut Todo::default(), 0),
             &fake,
         );
         assert_eq!(asked.get(), 1);
@@ -1698,7 +3069,7 @@ mod tests {
     /// where Hyper would rest, the bottom centre; with Hyper shown, beside Hyper, as its child.
     #[test]
     fn opened_with_hyper_hidden_has_no_parent() {
-        let hidden = Panel::opened(None, LAPTOP, SHEET_DEFAULT, 0, 0);
+        let hidden = Panel::opened(None, LAPTOP, SHEET_DEFAULT, 0);
         let home = Place::bottom_centre(LAPTOP);
         assert!(!hidden.parented);
         assert_eq!(
@@ -1712,7 +3083,7 @@ mod tests {
                 y: 300.0,
             },
         };
-        let shown = Panel::opened(Some(place), LAPTOP, SHEET_DEFAULT, 0, 0);
+        let shown = Panel::opened(Some(place), LAPTOP, SHEET_DEFAULT, 0);
         assert!(shown.parented);
         assert_eq!(
             shown.side,
@@ -1921,7 +3292,7 @@ mod tests {
             edge: Edge::Top,
             origin: Point { x: 1300.0, y: 40.0 },
         };
-        let mut panel = Panel::opened(Some(place), LAPTOP, SHEET_DEFAULT, 0, 0);
+        let mut panel = Panel::opened(Some(place), LAPTOP, SHEET_DEFAULT, 0);
         let home = Place::bottom_centre(LAPTOP).cell();
         let f = panel
             .replace(home, &[LAPTOP, DESK], SHEET_DEFAULT)
@@ -1935,13 +3306,109 @@ mod tests {
         assert!(DESK.holds(&f.frame, geometry::MARGIN), "{f:?}");
     }
 
+    /// Spec 1049 5.6 (coordinator, 19 December 2026): the holder takes ⇧↵ only while To do
+    /// shows with a mail row selected; with a task, nothing selected or another tab it reaches
+    /// the app in front.
+    #[test]
+    fn shift_return_is_the_panels_only_on_a_selected_mail_row() {
+        use panel_todo::{Line, Source, build};
+        let line = |id, reply| Line {
+            id,
+            title: "Lunch on Thursday?".into(),
+            marks: Vec::new(),
+            reply,
+            source: if reply { "mail" } else { "you" }.into(),
+            sender: None,
+        };
+        let mut todo = Todo::default();
+        let src = Source {
+            lines: vec![line(12, false), line(14, true)],
+            ..Source::default()
+        };
+        todo.read(build(&src, &std::collections::HashSet::new()), 0);
+        assert!(!wants_shift_return(0, &todo, 0));
+        todo.selected = Some(0);
+        assert!(!wants_shift_return(0, &todo, 0));
+        todo.selected = Some(1);
+        assert!(wants_shift_return(0, &todo, 0));
+        assert!(!wants_shift_return(1, &todo, 0));
+    }
+
     /// Interface.md, "The model, version 1": slice 2 has no rows, so each tab says it is empty in
     /// its own words; Chat and Dictations never show To do's line.
     #[test]
     fn each_tab_says_it_is_empty() {
-        assert_eq!(model(0, 0).empty, "Nothing to do right now");
-        assert_eq!(model(1, 0).empty, "No chat yet");
-        assert_eq!(model(2, 0).empty, "No dictations yet");
+        assert_eq!(model(0, &Todo::default(), 0, true).empty, panel_todo::EMPTY);
+        assert_eq!(model(1, &Todo::default(), 0, true).empty, "No chat yet");
+        assert_eq!(
+            model(2, &Todo::default(), 0, true).empty,
+            "No dictations yet"
+        );
+    }
+
+    /// Spec 1049 5.7, R-13: To do's rows, lines, selection and offer show only on To do, while
+    /// its count stays on its tab head; an intent reaches To do and asks for Home's command, ⌘2
+    /// shows Chat, To do's keys do nothing on Chat, and ⌘↑ opens Home.
+    #[test]
+    fn to_do_shows_on_its_tab_and_its_intents_and_keys_reach_it() {
+        use panel_todo::{Key, Line, Source, build};
+        let mut todo = Todo::default();
+        todo.read(
+            build(
+                &Source {
+                    lines: vec![Line {
+                        id: 12,
+                        title: "Call the bank".into(),
+                        marks: vec!["overdue".into()],
+                        reply: false,
+                        source: "you".into(),
+                        sender: None,
+                    }],
+                    done_today: 2,
+                    ..Source::default()
+                },
+                &std::collections::HashSet::new(),
+            ),
+            0,
+        );
+        todo.selected = Some(0);
+        let on = model(0, &todo, 0, true);
+        assert_eq!(on.rows.len(), 1);
+        assert_eq!(on.selected.as_deref(), Some("task:12"));
+        assert_eq!(on.done_line.as_deref(), Some("2 done"));
+        assert_eq!(on.tabs[0].count, Some(1));
+        let off = model(1, &todo, 0, true);
+        assert!(off.rows.is_empty());
+        assert_eq!((off.selected, off.done_line), (None, None));
+        assert_eq!(off.tabs[0].count, Some(1));
+
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        // 5.4: the model says whether the keys are held, as the panel knows it.
+        assert!(panel.model(&todo, 0).held);
+        panel.held = false;
+        assert!(!panel.model(&todo, 0).held);
+        let tick = decode(kind::INTENT, br#"{"row_id":"task:12","action":"done"}"#).unwrap();
+        assert_eq!(
+            panel.on_event(&tick, FLIP, || true, (&mut todo, 0), &fake),
+            Then::Todo(Do::Tick { task: 12, n: 1 })
+        );
+        let down = PanelKey::Todo(Key::Down);
+        assert_eq!(panel.on_key(down, &mut todo, 0, &fake), Then::Touch);
+        assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
+        assert_eq!(
+            panel.on_key(PanelKey::Tab(1), &mut todo, 0, &fake),
+            Then::Tab(1)
+        );
+        assert_eq!(todo.selected, None);
+        assert_eq!(panel.on_key(down, &mut todo, 0, &fake), Then::Touch);
+        assert_eq!(todo.selected, None, "To do's keys wait on Chat");
+        assert_eq!(
+            panel.on_key(PanelKey::PopOut, &mut todo, 0, &fake),
+            Then::PopOut
+        );
+        panel.open = false;
+        assert_eq!(panel.on_key(down, &mut todo, 0, &fake), Then::Nothing);
     }
 
     /// Interface.md, "The model, version 1": the model never names a tab it does not list, so
@@ -1949,7 +3416,7 @@ mod tests {
     #[test]
     fn the_model_names_only_a_tab_it_lists() {
         for tab in [TABS, TABS + 1, u8::MAX] {
-            let m = model(tab, 0);
+            let m = model(tab, &Todo::default(), 0, true);
             assert_eq!(usize::from(m.tab), m.tabs.len() - 1, "{tab}");
         }
     }
@@ -2105,7 +3572,7 @@ mod tests {
     /// does not carry it with a drag of Hyper, and the drop leaves its frame where it is.
     #[test]
     fn a_drop_moves_only_a_child_panel() {
-        let mut panel = Panel::opened(None, LAPTOP, SHEET_DEFAULT, 0, 0);
+        let mut panel = Panel::opened(None, LAPTOP, SHEET_DEFAULT, 0);
         let before = panel;
         panel.drag_started();
         panel.drag_ended(cell(before.cell.x - 50.0, before.cell.y - 40.0));
@@ -2134,8 +3601,8 @@ mod tests {
     #[test]
     fn opened_past_the_last_tab_shows_the_last() {
         let place = Some(Place::bottom_centre(LAPTOP));
-        let panel = Panel::opened(place, LAPTOP, SHEET_DEFAULT, TABS, 0);
-        assert_eq!(panel.model().empty, "No dictations yet");
+        let panel = Panel::opened(place, LAPTOP, SHEET_DEFAULT, TABS);
+        assert_eq!(panel.model(&Todo::default(), 0).empty, "No dictations yet");
     }
 
     /// Spec 1049 R-8: the frame holds the pointer on its left and top edges but not on its right

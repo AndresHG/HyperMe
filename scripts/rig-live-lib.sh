@@ -168,6 +168,106 @@ dock_verdict() { # <open> <minimised> <closed> <switched> <clicked>
 # Status 0 green; 1 red; 3 not measured (no usable area, no sample, Hyper on screen in no frame,
 # or moved in fewer than DRAG_MIN_MOVED frames: the drag did not happen), never green. Says the
 # frames, hops and largest offset change, and the sampler's own cost line when there is one.
+# #1107 (spec 1049 slice 3): a real click on a tab of the native panel. <folder> holds the
+# accessibility reader's trees of the panel (rig/probe/Reader.swift, through panel_read) after a
+# real click on Hyper (opened.jsonl), then after a real click at the centre of the Chat tab's frame
+# (chat.jsonl), then at To do's (todo.jsonl). Each click must switch the tab shown, through Swift's
+# own event path. Not measured (3) without the first tree (no reader, or no Hyper to click); red
+# when the panel had no Chat tab with a frame, or a click left the tab shown where it was.
+tab_click_verdict() { # <folder>
+  local chat todo
+  [ -r "$1/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$1' (no reader, or no Hyper to click)"; return 3; }
+  if ! panel_point "$1/opened.jsonl" tab:chat > /dev/null; then
+    echo "no Chat tab with a frame in the panel after a click on Hyper: $(head -c 200 "$1/opened.jsonl")"
+    return 1
+  fi
+  chat=$(panel_shown_tab "$1/chat.jsonl")
+  todo=$(panel_shown_tab "$1/todo.jsonl")
+  if [ "$chat" != tab:chat ] || [ "$todo" != tab:todo ]; then
+    echo "after a click on Chat the tab shown was '${chat}', after one on To do '${todo}'"
+    return 1
+  fi
+  echo "Chat, then To do, each shown after a click on it"
+}
+
+# Spec 1049 slice 3 (AC-8, R-10): a hovered mail row. <folder> holds the reader's trees of the
+# panel after a real click on Hyper (opened.jsonl), after the real pointer rested 700 ms on the mail
+# row (over.jsonl), and after it left for 700 ms (away.jsonl). Resting on the row grows it with
+# Reply, Draft and ⋯ (reply:, draft:, more: and the row's id); leaving collapses it, and they are
+# gone. Not measured (3) without the first tree (no reader, no seed, or no Hyper to click); red
+# when that tree has no mail row with a frame, or either later tree is missing or wrong.
+hover_verdict() { # <folder>
+  local mail a over="" away=""
+  [ -r "$1/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$1' (no reader, no seed, or no Hyper to click)"; return 3; }
+  if ! mail=$(panel_row "$1/opened.jsonl" mail) || ! panel_point "$1/opened.jsonl" "row:$mail" > /dev/null; then
+    echo "no mail row with a frame in the panel after a click on Hyper: $(head -c 200 "$1/opened.jsonl")"
+    return 1
+  fi
+  [ -r "$1/over.jsonl" ] || { echo "no tree read with the pointer on $mail"; return 1; }
+  [ -r "$1/away.jsonl" ] || { echo "no tree read with the pointer away from $mail"; return 1; }
+  for a in reply draft more; do
+    panel_has "$1/over.jsonl" "$a:$mail" || over="$over $a"
+    if panel_has "$1/away.jsonl" "$a:$mail"; then away="$away $a"; fi
+  done
+  if [ -n "$over" ] || [ -n "$away" ]; then
+    echo "with the pointer on $mail missing:${over:- none}; with it away still shown:${away:- none}"
+    return 1
+  fi
+  echo "$mail grew with Reply, Draft and ⋯ under the pointer, and collapsed when it left"
+}
+
+# Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): the panel's keys as a hand types them,
+# with the fixture in front. <folder> holds the reader's trees and menus that scripts/rig-live.sh
+# keeps (run 2d) and the keys the fixture received:
+#   opened.jsonl      after a real click on Hyper: a mail row with nothing selected;
+#   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯);
+#   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
+#   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
+#   undone.jsonl      after ⌘Z: the row is back;
+#   menu2.jsonl       on a second opening, after ↓ to the row and ⇧↵: the menu again;
+#   menu-after-escape.jsonl, after-escape.jsonl   after Esc: no menu, the panel still shown;
+#   swallowed.txt     the fixture's keys over all of that: none;
+#   third.jsonl, passed.txt, menu-passed.jsonl    on a third opening with nothing selected, a
+#                     real ⇧↵: the fixture got exactly that one Return, and no menu opened.
+# Not measured (3) without the first tree (no reader, no seed, or no Hyper to click); red for each
+# step that did not happen, said in order.
+menu_keys_verdict() { # <folder>
+  local d=$1 mail got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, no seed, or no Hyper to click)"; return 3; }
+  if ! mail=$(panel_row "$d/opened.jsonl" mail); then
+    echo "no mail row in the panel after a click on Hyper: $(head -c 200 "$d/opened.jsonl")"
+    return 1
+  fi
+  if panel_has "$d/opened.jsonl" "more:$mail"; then echo "$mail was selected before any ↓"; return 1; fi
+  panel_has "$d/selected.jsonl" "more:$mail" || { echo "real ↓ did not select $mail"; return 1; }
+  got=$(panel_menu_verdict "$d/menu.jsonl") || { echo "after a real ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
+  [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↵ in the menu"; return 1; }
+  if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
+  panel_has "$d/undone.jsonl" "row:$mail" || { echo "a real ⌘Z after Not now did not bring $mail back"; return 1; }
+  got=$(panel_menu_verdict "$d/menu2.jsonl") || { echo "on the second opening, after ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
+  if [ -n "$(jq -c 'select(.role == "AXMenu")' "$d/menu-after-escape.jsonl" 2> /dev/null)" ]; then
+    echo "the ⋯ menu still open after a real Esc"
+    return 1
+  fi
+  panel_has "$d/after-escape.jsonl" "row:$mail" || { echo "a real Esc on the menu did not leave the panel shown"; return 1; }
+  if [ -s "$d/swallowed.txt" ] || ! [ -r "$d/swallowed.txt" ]; then
+    echo "the fixture's field received the panel's keys: $(tr '\n' ' ' < "$d/swallowed.txt" 2> /dev/null)"
+    return 1
+  fi
+  [ -r "$d/third.jsonl" ] || { echo "no tree of the panel on the third opening"; return 1; }
+  if panel_has "$d/third.jsonl" "more:$mail"; then echo "$mail was selected on the third opening"; return 1; fi
+  got=$(tr '\n' ' ' < "$d/passed.txt" 2> /dev/null)
+  if [ "$got" != "keydown code=36 " ]; then
+    echo "a real ⇧↵ with nothing selected reached the fixture as '${got}', not one Return"
+    return 1
+  fi
+  if [ -n "$(jq -c 'select(.role == "AXMenu")' "$d/menu-passed.jsonl" 2> /dev/null)" ]; then
+    echo "a real ⇧↵ with nothing selected opened the ⋯ menu"
+    return 1
+  fi
+  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
+}
+
 DRAG_HOLD_PT=1
 DRAG_HOP_MS=250
 DRAG_HOP_BACK_MS=400

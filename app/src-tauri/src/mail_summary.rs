@@ -522,6 +522,31 @@ mod app {
         }
     }
 
+    /// Summarise in Chat from the native quick panel's ⋯ on a mail row (spec 1049, 5.6): the
+    /// thread is known, so the summary runs as a pick of it on the choice card does (R-21, R-22):
+    /// the user's switch for the read decides (R-14b), and its card takes the panel's place, as
+    /// a command typed in the ask box does (spec 391 R-53). Nothing is read before this.
+    pub fn summarise_thread(app: &AppHandle, thread: &hyperme_core::sync::MailMeta) {
+        let said = Said {
+            words: String::new(),
+            pid: None,
+            dictation: None,
+            tool: summary::SUMMARIZE_MAIL.to_owned(),
+            text: "Summarise in Chat".to_owned(),
+            label: "Mail summary",
+            class: "read",
+            fields: None,
+            field: None,
+            steps: vec!["From the quick panel".to_owned()],
+            link: None,
+            trace_key: None,
+            retry_of: None,
+            account: None,
+        };
+        let (step, card) = planned(app, choice(thread), said);
+        crate::runtime::command_from_box(app, step, card);
+    }
+
     /// A pick, 1 to 3, on the choice card (R-21). Out of range: the same card again.
     pub async fn pick(app: &AppHandle, step: Step, said: Option<Said>, n: u8) -> Option<Next> {
         let said = said?;
@@ -910,7 +935,7 @@ use app::{TypedNext, typed_next};
 #[cfg(target_os = "macos")]
 pub use app::{
     answer, ask_typed, ask_typed_new, draft_step, dropped, in_mail, note, open_in_mail, pick,
-    prune, route, saved, start, summarize,
+    prune, route, saved, start, summarise_thread, summarize,
 };
 
 #[cfg(test)]

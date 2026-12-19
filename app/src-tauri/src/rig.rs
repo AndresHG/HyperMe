@@ -43,6 +43,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 pub mod browser;
+pub mod github;
 pub mod google;
 
 /// The variable that names the scenario file.
@@ -82,6 +83,68 @@ pub struct Scenario {
     /// nothing selected when empty. Unset, the app's own reader.
     #[serde(default)]
     pub selection: Option<String>,
+    /// Spec 1049 AC-8: the stand-in GitHub issues server and its account (`rig/github.rs`).
+    #[serde(default)]
+    pub github: Option<github::GitHub>,
+    /// Spec 1049 AC-7: tasks put in the task store at the first start ([`SeedTask`]).
+    #[serde(default)]
+    pub tasks: Vec<SeedTask>,
+}
+
+/// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
+/// through the store's own `add`, as Home's "Add a task" adds one: planned for today, or, with
+/// `due_days`, due that many days from today (negative: overdue) and planned for no day.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeedTask {
+    pub title: String,
+    #[serde(default)]
+    pub due_days: Option<i64>,
+}
+
+/// Adds `tasks` to the task store in `data_dir`, today read as the app reads it (the local day
+/// with `config`'s day start).
+fn seed_tasks(data_dir: &Path, config: &str, tasks: &[SeedTask]) -> Result<(), String> {
+    use hyperme_core::tasks::{Due, NewTask, Source, TaskStore};
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let rules = hyperme_core::config::Config::parse(config, Path::new("config.toml"))
+        .map_err(|e| e.to_string())?
+        .tasks
+        .day_rules();
+    let now = time::UtcDateTime::now();
+    let (today, _) = crate::tasks::today_of(&hyperme_platform::presence::MacClock, &rules, now);
+    let now_ms = i64::try_from((now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds())
+        .map_err(|e| e.to_string())?;
+    let store =
+        hyperme_platform::task_store::SqliteTaskStore::open(&data_dir.join("hyperme.sqlite3"))
+            .map_err(|e| format!("the task store: {e}"))?;
+    for task in tasks {
+        let due = match task.due_days {
+            Some(days) => Some(Due {
+                date: today
+                    .checked_add(time::Duration::days(days))
+                    .ok_or_else(|| format!("{}: due_days {days} is out of range", task.title))?,
+                time: None,
+            }),
+            None => None,
+        };
+        let new = NewTask {
+            title: task.title.clone(),
+            notes: None,
+            day: due.is_none().then_some(today),
+            due,
+            source: Source::HyperMe,
+            blocked_by: Vec::new(),
+            created_at: now_ms,
+            arrived_day: today,
+            check_date: false,
+        };
+        tauri::async_runtime::block_on(store.add(new))
+            .map_err(|e| format!("the task store refused {}: {e}", task.title))?;
+    }
+    Ok(())
 }
 
 /// The selection reader of a scenario that names its selection (spec 1037 AC-10).
@@ -257,12 +320,36 @@ fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
     }))
 }
 
+/// Spec 1049 AC-8: the addresses the app asked the system to open under a scenario, in order
+/// (Reply's Gmail thread, Join's meeting), for `GET /rig/opened`.
+static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Under a scenario, records `url` in place of opening it, so a runner opens no browser and a
+/// test reads what would have opened (`GET /rig/opened`); `true` when recorded. Without a
+/// scenario it records nothing and the caller opens the address as usual.
+pub fn record_opened(url: &str) -> bool {
+    if scenario().is_none() {
+        return false;
+    }
+    OPENED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(url.to_owned());
+    true
+}
+
+/// `GET /rig/opened`: every address [`record_opened`] kept, oldest first, as a JSON array.
+fn opened() -> serde_json::Value {
+    serde_json::json!(*OPENED.lock().unwrap_or_else(|p| p.into_inner()))
+}
+
 /// How long `POST /rig/press` holds the key, as the scenarios' timed presses do.
 const PRESS_HOLD: Duration = Duration::from_millis(1600);
 
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
+/// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
@@ -275,6 +362,13 @@ const PRESS_HOLD: Duration = Duration::from_millis(1600);
 ///   panel's handler (`quick_panel::mac::deliver`, slice 2): 202, `{"event": …, "delivered":
 ///   true}`. With no native panel open the answer is 409, `{"event": …, "delivered": false,
 ///   "why": "no panel"}`, with the event as Rust read it.
+/// - `POST /rig/key/<key>[,<key>…]` (spec 1049 slice 3, AC-8): the panel keys of 5.4, as the
+///   sheet's card-key holder hands them to the open native panel (`quick_panel::mac::key`, the
+///   call `runtime::sheet_key_event` makes), one after the other with nothing between them, so
+///   `return,return` is a double ↵ whose second ↵ comes while the first one's action runs. Keys:
+///   [`rig_keys`]. 202, `{"keys": […], "delivered": true}`; 409 with `"delivered": false` when no
+///   native panel is open; 400 when a name is no panel key. It goes around the holder itself
+///   (whether the keys are held is the live job's, with real key events).
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
@@ -301,6 +395,24 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         hyperme_platform::keychain::fail_reads_of(account);
         return Some(("202 Accepted", json!({"failing": account}).to_string()));
     }
+    // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
+    // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
+    if let Some(thread) = line
+        .strip_prefix("POST /rig/google/reply/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|t| !t.is_empty())
+    {
+        let accounts = google::add_reply(thread);
+        let status = if accounts > 0 {
+            "202 Accepted"
+        } else {
+            "404 Not Found"
+        };
+        return Some((
+            status,
+            json!({"thread": thread, "accounts": accounts}).to_string(),
+        ));
+    }
     let sent = if line.starts_with("POST /rig/bubble-click ") {
         Some("click")
     } else if line.starts_with("POST /rig/shortcut ") {
@@ -324,6 +436,34 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             }
         });
         return Some(("202 Accepted", json!({"sent": sent}).to_string()));
+    }
+    if let Some(names) = line
+        .strip_prefix("POST /rig/key/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match rig_keys(names) {
+            Err(why) => ("400 Bad Request", json!({"error": why}).to_string()),
+            Ok(keys) => match app.filter(|_| crate::quick_panel::mac::is_open()) {
+                Some(app) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        for key in keys {
+                            crate::quick_panel::mac::key(&app, key);
+                        }
+                    });
+                    (
+                        "202 Accepted",
+                        json!({"keys": names.split(',').collect::<Vec<_>>(), "delivered": true})
+                            .to_string(),
+                    )
+                }
+                None => (
+                    "409 Conflict",
+                    json!({"keys": names.split(',').collect::<Vec<_>>(), "delivered": false, "why": "no panel"})
+                        .to_string(),
+                ),
+            },
+        });
     }
     let kind = line
         .strip_prefix("POST /rig/panel/")?
@@ -357,6 +497,31 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             },
         },
     })
+}
+
+/// The keys of `POST /rig/key/<names>`, in order: `up`, `down`, `return`, `cmd-return`,
+/// `shift-return`, `cmd-z`, `cmd-up` and `cmd-1` to `cmd-3`, the panel keys of spec 1049 5.4 (Esc
+/// is the runtime's, not the panel's). The reason when a name is none of them, or none is given.
+fn rig_keys(names: &str) -> Result<Vec<hyperme_platform::card_keys::CardKey>, String> {
+    use hyperme_platform::card_keys::CardKey;
+    names
+        .split(',')
+        .map(|name| {
+            Ok(match name {
+                "up" => CardKey::Up,
+                "down" => CardKey::Down,
+                "return" => CardKey::Return,
+                "cmd-return" => CardKey::CmdReturn,
+                "shift-return" => CardKey::ShiftReturn,
+                "cmd-z" => CardKey::CmdZ,
+                "cmd-up" => CardKey::CmdUp,
+                "cmd-1" => CardKey::CmdDigit(1),
+                "cmd-2" => CardKey::CmdDigit(2),
+                "cmd-3" => CardKey::CmdDigit(3),
+                _ => return Err(format!("{name:?} is no panel key")),
+            })
+        })
+        .collect()
 }
 
 /// Whether the end-to-end driver's plugins are registered (slice 7): only under a scenario
@@ -526,6 +691,10 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     if let Some(g) = &scenario.google {
         google::begin(g, &scenario.data_dir)?;
     }
+    // Spec 1049 AC-8: the stand-in GitHub issues server, likewise.
+    if let Some(g) = &scenario.github {
+        github::begin(g, &scenario.data_dir)?;
+    }
     if !config.exists() {
         let mut text = config_text_with(
             port_of(&speech)?,
@@ -543,7 +712,12 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
         if let Some(g) = &scenario.google {
             text = google::with_accounts(&text, g)?;
         }
+        if let Some(g) = &scenario.github {
+            text = github::with_account(&text, g)?;
+        }
         text = hyper_hidden(&text, scenario.hide_hyper)?;
+        // The first start only: a restart keeps the store as the run left it.
+        seed_tasks(&scenario.data_dir, &text, &scenario.tasks)?;
         std::fs::write(&config, text)
             .map_err(|e| format!("cannot write {}: {e}", config.display()))?;
     }
@@ -925,7 +1099,9 @@ mod stand_ins {
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/hits` every model request and
     /// warm-up in order, by port (spec 1037, R-9); `GET /rig/marks` the mark's state
     /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
-    /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5).
+    /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5); `GET /rig/opened` the
+    /// addresses the app would have opened, and `GET /rig/github` the issues the stand-in GitHub
+    /// server closed (spec 1049 AC-8).
     pub async fn serve_cleanup(listener: TcpListener, cleanup: super::Cleanup) {
         let port = listener.local_addr().map_or(0, |a| a.port());
         while let Ok((tcp, _)) = listener.accept().await {
@@ -979,6 +1155,10 @@ mod stand_ins {
                 "application/json",
                 super::google::drafts(&labels).to_string(),
             )
+        } else if request.starts_with("GET /rig/opened ") {
+            ("application/json", super::opened().to_string())
+        } else if request.starts_with("GET /rig/github ") {
+            ("application/json", super::github::closed().to_string())
         } else if request.starts_with("GET /rig/speech-starts ") {
             let starts = SPEECH_STARTS
                 .lock()
@@ -1263,6 +1443,8 @@ mod tests {
             commands: vec![],
             hide_hyper: false,
             selection: None,
+            github: None,
+            tasks: Vec::new(),
         }
     }
 
@@ -2175,6 +2357,147 @@ reasoning = ["off"]
             panel_request(&post("/v1/chat/completions", "{}"), None),
             None
         );
+    }
+
+    /// Spec 1049 slice 3 (AC-8): `POST /rig/key/<keys>` names the panel keys of 5.4, in order,
+    /// each the key the card-key holder would hand the panel; a name that is no panel key (Esc
+    /// included, which the runtime handles) or none at all is refused with the reason, and with
+    /// no panel open the answer says the keys reached none.
+    #[test]
+    fn the_rig_sends_the_panel_keys_in_order() {
+        use hyperme_platform::card_keys::CardKey;
+        assert_eq!(
+            rig_keys("down,return,return,cmd-z,shift-return,cmd-return,cmd-up,cmd-3,up").unwrap(),
+            [
+                CardKey::Down,
+                CardKey::Return,
+                CardKey::Return,
+                CardKey::CmdZ,
+                CardKey::ShiftReturn,
+                CardKey::CmdReturn,
+                CardKey::CmdUp,
+                CardKey::CmdDigit(3),
+                CardKey::Up,
+            ]
+        );
+        for names in ["escape", "", "return,", "cmd-4", "Return"] {
+            assert!(rig_keys(names).is_err(), "{names:?}");
+        }
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/key/down,return"), None).unwrap();
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"keys": ["down", "return"], "delivered": false, "why": "no panel"})
+        );
+        let (status, body) = panel_request(&post("/rig/key/return,escape"), None).unwrap();
+        assert_eq!(status, "400 Bad Request");
+        assert!(body.contains("escape"), "{body}");
+    }
+
+    /// Spec 1049 AC-8 (Reply and Join, "the rig records the URL opened"): under a scenario the
+    /// one place the app opens a web address (`tasks_open_meeting`, which Reply goes through too)
+    /// records it instead of opening a browser, and `GET /rig/opened` answers every recorded
+    /// address in order; without a scenario nothing is recorded, so the caller opens it.
+    #[test]
+    fn the_rig_records_each_address_the_app_opens() {
+        let url = "https://meet.example.com/rig-unit-recorded";
+        assert!(!record_opened(url), "no scenario: not recorded");
+        let home = Home::new("opened");
+        let _forced = forced::scenario(scenario_in(home.0.join("data"), home.0.join("logs")));
+        assert_eq!(crate::tasks::tasks_open_meeting(url.to_owned()), Ok(()));
+        assert!(record_opened(
+            "https://mail.google.com/mail/u/0/#all/rig-unit"
+        ));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let body = runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(stand_ins::serve_cleanup(
+                listener,
+                scenario_in(home.0.join("data"), home.0.join("logs")).cleanup,
+            ));
+            let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            tcp.write_all(b"GET /rig/opened HTTP/1.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            tcp.read_to_string(&mut answer).await.unwrap();
+            answer.split_once("\r\n\r\n").unwrap().1.to_owned()
+        });
+        let opened: Vec<String> = serde_json::from_str(&body).unwrap();
+        let at = opened
+            .iter()
+            .position(|u| u == url)
+            .expect("Join's address");
+        assert_eq!(
+            opened.get(at + 1).map(String::as_str),
+            Some("https://mail.google.com/mail/u/0/#all/rig-unit"),
+            "{opened:?}"
+        );
+    }
+
+    /// Spec 1049 AC-7 (an overdue task, and twelve rows): a scenario's `[[tasks]]` are in the
+    /// task store before the app opens it, through the store's own `add`: one with `due_days`
+    /// due that many days from the app's today and planned for no day, the others planned for
+    /// today. They read as documented in a scenario.
+    #[test]
+    fn a_scenario_seeds_its_tasks() {
+        use hyperme_core::tasks::TaskStore;
+        let scenario: Scenario = toml::from_str(
+            "data_dir = \"/a\"\nlogs_dir = \"/b\"\n[speech]\ntranscript = \"x\"\n[cleanup]\ntext = \"y\"\n\
+             [[tasks]]\ntitle = \"Call the bank\"\ndue_days = -2\n[[tasks]]\ntitle = \"Water the plants\"\n",
+        )
+        .unwrap();
+        let home = Home::new("seed-tasks");
+        let config = config_text(1, 2).unwrap();
+        seed_tasks(&home.0, &config, &scenario.tasks).unwrap();
+        let rules = hyperme_core::config::Config::parse(&config, Path::new("config.toml"))
+            .unwrap()
+            .tasks
+            .day_rules();
+        let (today, _) = crate::tasks::today_of(
+            &hyperme_platform::presence::MacClock,
+            &rules,
+            time::UtcDateTime::now(),
+        );
+        let store =
+            hyperme_platform::task_store::SqliteTaskStore::open(&home.0.join("hyperme.sqlite3"))
+                .unwrap();
+        let mut open = tauri::async_runtime::block_on(store.open()).unwrap();
+        open.sort_by_key(|t| t.id);
+        let seen: Vec<_> = open
+            .iter()
+            .map(|t| (t.title.as_str(), t.day, t.due.map(|d| d.date)))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Call the bank", None, Some(today - time::Duration::days(2))),
+                ("Water the plants", Some(today), None),
+            ]
+        );
+        seed_tasks(&home.0, &config, &[]).unwrap();
+    }
+
+    /// Spec 1049 AC-8 ("a new reply on that thread"): `POST /rig/google/reply/<thread>` adds the
+    /// reply through the running stand-in, and says 404 when no seed took it (a thread no seed
+    /// holds; another test's stand-in may be running); a request that names no thread is not the
+    /// reply's.
+    #[test]
+    fn a_reply_needs_a_seeded_thread() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) =
+            panel_request(&post("/rig/google/reply/thread-in-no-seed"), None).unwrap();
+        assert_eq!(status, "404 Not Found");
+        assert_eq!(body, r#"{"accounts":0,"thread":"thread-in-no-seed"}"#);
+        assert!(panel_request(&post("/rig/google/reply/"), None).is_none());
     }
 
     /// Spec 975 AC-16a (R-16, R-17): without a scenario the app's handle is not kept, so there is

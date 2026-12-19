@@ -33,12 +33,30 @@ struct PanelModel: Decodable, Equatable {
     var tab: Int
     var tabs: [PanelTab]
     var rows: [PanelRow]
+    /// "n more in HyperMe" under the rows, or null.
+    var more: String?
+    /// "n done", today's done tasks folded into one line, or null.
+    var doneLine: String?
+    /// The selected row's id (Rust owns the selection; hover is Swift's), or null.
+    var selected: String?
+    /// The GitHub offer shown under its row, or null.
+    var offer: PanelOffer?
+    /// A row whose ⋯ menu shows now (⇧↵ on a selected mail row), or null.
+    var menu: String?
+    /// True while the panel keys are held (5.4); false once a key typed elsewhere released them.
+    var held: Bool
     /// The line shown when the tab has no rows.
     var empty: String
+    /// The red error line under the rows (up to two lines), or null.
     var note: String?
+    /// The quiet line under the rows, in the secondary label colour ("The GitHub issue is still
+    /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed), or null.
+    var info: String?
     var ask: PanelAsk
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case v, tab, tabs, rows, empty, note, ask }
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case v, tab, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, info, ask
+    }
 
     init(from decoder: Decoder) throws {
         try refuseUnknown(decoder, CodingKeys.self)
@@ -48,9 +66,16 @@ struct PanelModel: Decodable, Equatable {
         tab = try c.decode(Int.self, forKey: .tab)
         tabs = try c.decode([PanelTab].self, forKey: .tabs)
         rows = try c.decode([PanelRow].self, forKey: .rows)
-        empty = try c.decode(String.self, forKey: .empty)
         // `decode` of an optional still needs the key: null is read, a missing key refused.
+        more = try c.decode(String?.self, forKey: .more)
+        doneLine = try c.decode(String?.self, forKey: .doneLine)
+        selected = try c.decode(String?.self, forKey: .selected)
+        offer = try c.decode(PanelOffer?.self, forKey: .offer)
+        menu = try c.decode(String?.self, forKey: .menu)
+        held = try c.decode(Bool.self, forKey: .held)
+        empty = try c.decode(String.self, forKey: .empty)
         note = try c.decode(String?.self, forKey: .note)
+        info = try c.decode(String?.self, forKey: .info)
         ask = try c.decode(PanelAsk.self, forKey: .ask)
     }
 
@@ -92,10 +117,58 @@ struct PanelAsk: Decodable, Equatable {
     }
 }
 
-/// A row. Slice 3 defines its fields; until then the model's rows stay empty and any row is
-/// refused, so a row Rust sends before Swift reads it fails loudly instead of being skipped.
+/// A row of To do (slice 3; slices 4 and 5 add the dictation and turn kinds). Every field is
+/// always written; null where the row has none.
 struct PanelRow: Decodable, Equatable {
+    /// `<kind>:<id>`; the row's accessibility id is `row:` + this.
+    var id: String
+    /// `event`, `waiting`, `task`, `mail`.
+    var kind: String
+    /// The source icon: `calendar`, `approval`, `draft`, `rolled`, `dictionary`, `proposals`,
+    /// `you`, `github`, `linear`, `mail`, `other`.
+    var icon: String
+    var title: String
+    /// A mail row's sender, drawn "Sender · Subject".
+    var sender: String?
+    /// The short text on the right ("09:30", "due today"), or null.
+    var note: String?
+    /// The row's buttons, in order: `join`, `review`, `done` (the circle), `draft`, `reply`, `more`.
+    var actions: [String]
+    /// The done circle drawn filled.
+    var done: Bool
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case id, kind, icon, title, sender, note, actions, done
+    }
+
     init(from decoder: Decoder) throws {
-        throw PanelModelRefused(description: "rows are defined in slice 3")
+        try refuseUnknown(decoder, CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(String.self, forKey: .kind)
+        icon = try c.decode(String.self, forKey: .icon)
+        title = try c.decode(String.self, forKey: .title)
+        sender = try c.decode(String?.self, forKey: .sender)
+        note = try c.decode(String?.self, forKey: .note)
+        actions = try c.decode([String].self, forKey: .actions)
+        done = try c.decode(Bool.self, forKey: .done)
+    }
+}
+
+/// The GitHub offer ("Close it in GitHub too?") shown in the note line under its row.
+struct PanelOffer: Decodable, Equatable {
+    var rowId: String
+    var question: String
+    /// ↵ may answer it now: Yes shows the "⏎" hint only then.
+    var keys: Bool
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case rowId = "row_id", question, keys }
+
+    init(from decoder: Decoder) throws {
+        try refuseUnknown(decoder, CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rowId = try c.decode(String.self, forKey: .rowId)
+        question = try c.decode(String.self, forKey: .question)
+        keys = try c.decode(Bool.self, forKey: .keys)
     }
 }
