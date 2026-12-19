@@ -126,9 +126,42 @@ pub struct Event {
     pub html_link: Option<String>,
     /// The organiser's address; the account's own when set.
     pub organizer: Option<String>,
+    /// A rig run places it later on the run's own day (`app/src-tauri/src/rig/google.rs`,
+    /// `later_today`), so a seed whose dates are moved to the past still has an event to come
+    /// today (spec 1049 AC-7); `start` and `end` then give only its length.
+    pub later_today: bool,
 }
 
 impl Seed {
+    /// A new message on `thread` from its first sender to its first message's addressees,
+    /// dated `at_ms`, in the inbox and unread, as a reply that came while the app runs (spec 1049
+    /// AC-8: "a new reply on that thread shows it again"); `false` when the seed has no such
+    /// thread or it is in the trash.
+    pub fn add_reply(&mut self, thread: &str, at_ms: i64) -> bool {
+        let Some(found) = self
+            .threads
+            .iter_mut()
+            .find(|t| t.id == thread && !t.trashed)
+        else {
+            return false;
+        };
+        let Some(first) = found.messages.first().cloned() else {
+            return false;
+        };
+        let n = found.messages.len();
+        found.messages.push(Message {
+            id: Some(format!("{thread}-reply-{n}")),
+            subject: first.subject.map(|s| format!("Re: {s}")),
+            sender: first.sender,
+            to: first.to,
+            snippet: Some("One more thing about this.".to_owned()),
+            body: Some("One more thing about this.".to_owned()),
+            internal_date: Some(at_ms),
+            labels: vec!["INBOX".to_owned(), "UNREAD".to_owned()],
+        });
+        true
+    }
+
     /// Three invented threads (T-1 and T-2 of the 0.3.1 steps waiting in the inbox, one in the
     /// trash), one draft and two events, all on 10 and 11 December 2026.
     pub fn sample() -> Seed {
@@ -196,6 +229,7 @@ impl Seed {
                     status: "confirmed".to_owned(),
                     html_link: Some("https://calendar.example/event-standup".to_owned()),
                     organizer: Some("rig@example.org".to_owned()),
+                    later_today: false,
                 },
                 Event {
                     id: "event-review".to_owned(),
@@ -205,6 +239,7 @@ impl Seed {
                     status: "confirmed".to_owned(),
                     html_link: None,
                     organizer: None,
+                    later_today: false,
                 },
             ],
         }
@@ -297,6 +332,7 @@ pub(crate) fn call(
                 status: "confirmed".to_owned(),
                 html_link: Some("https://calendar.example/event".to_owned()),
                 organizer: Some("fixtures-test@example.org".to_owned()),
+                later_today: false,
             };
             let answer = created_event(&event);
             seed.events.push(event);
@@ -506,6 +542,7 @@ pub fn list_events(more: &[(&str, &str)]) -> Value {
         status: "confirmed".to_owned(),
         html_link: Some("https://calendar.example/event-fake-0".to_owned()),
         organizer: Some("fixtures-test@example.org".to_owned()),
+        later_today: false,
     }];
     for (id, summary) in more {
         all.push(Event {
@@ -516,6 +553,7 @@ pub fn list_events(more: &[(&str, &str)]) -> Value {
             status: "confirmed".to_owned(),
             html_link: None,
             organizer: None,
+            later_today: false,
         });
     }
     events(&all)
@@ -541,5 +579,6 @@ pub fn create_event(id: &str, summary: &str) -> Value {
         status: "confirmed".to_owned(),
         html_link: None,
         organizer: None,
+        later_today: false,
     })
 }
