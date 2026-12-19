@@ -761,6 +761,9 @@ final class QuickPanelRowList: NSView {
 
     private func pressed(_ view: QuickPanelRowView, _ action: String, _ sender: NSView) {
         if action == "more" {
+            // Rust hears that the menu shows, so the panel keys let go and the menu gets ↑ ↓ ↵
+            // Esc (5.4); ⇧↵'s menu is Rust's own already.
+            onIntent?(view.row.id, "menu_opened")
             openMenu(view, at: sender)
         } else {
             onIntent?(view.row.id, action)
@@ -774,8 +777,8 @@ final class QuickPanelRowList: NSView {
         onIntent?(offer.rowId, sender === offer.yes ? "offer_yes" : "offer_no")
     }
 
-    /// The ⋯ menu: Summarise in Chat, Open in HyperMe, Not now. Closed with no choice, Rust hears
-    /// `menu_closed`.
+    /// The ⋯ menu: Summarise in Chat, Open in HyperMe, Not now. Opened by a click, Rust hears
+    /// `menu_opened` first; closed with no choice, it hears `menu_closed`.
     private func openMenu(_ view: QuickPanelRowView, at anchor: NSView) {
         let menu = NSMenu(title: "More")
         menu.autoenablesItems = false
@@ -788,6 +791,8 @@ final class QuickPanelRowList: NSView {
             menu.addItem(item)
         }
         let id = view.row.id
+        // The model naming this menu (Rust's answer to `menu_opened`) does not open it again.
+        shownMenu = id
         if !presentMenu(menu, anchor) { onIntent?(id, "menu_closed") }
     }
 

@@ -175,7 +175,8 @@ Kind 1, `{"row_id": "…", "action": "…"}`. Each maps to the command Home uses
 | `open` | `more` | `sheet_pop_out` on To do, then the panel closes |
 | `not_now` | mail | hides the thread until a newer message arrives (on disk, `mail_not_now`); ⌘Z shows it |
 | `offer_yes`, `offer_no` | the offer's row | `tasks_close_at_source(task, true/false)` |
-| `menu_closed` | the menu's row | `menu` becomes `null` |
+| `menu_opened` | mail | a click on ⋯ opened the menu in Swift: `menu` becomes the row, and the panel keys let go while it shows |
+| `menu_closed` | the menu's row | `menu` becomes `null`, and the panel keys are held again |
 
 Any intent but the offer's own leaves the offer unanswered (the issue stays open). An unknown
 row or action changes nothing.
@@ -187,7 +188,9 @@ The sheet's key holder takes ↑ ↓ ↵ ⌘↵ ⇧↵ ⌘Z ⌘↑ ⌘1 to ⌘4 
 and sends an update. ↑ ↓: with nothing selected ↓ selects the first row and ↑ the last, then they
 stop at the ends; when a row leaves, the selection keeps its place, clamped. ↵: event Join,
 waiting Review, task tick, mail Draft; with the offer shown, ↵ answers Yes only when `keys` is
-true, and is swallowed otherwise. ⌘↵: mail Reply. ⇧↵: mail ⋯. ⌘Z: the newest tick or Not now taken
+true, and is swallowed otherwise. ⌘↵: mail Reply. ⇧↵: mail ⋯. While the ⋯ menu shows (`menu` set by
+⇧↵ or `menu_opened`) the holder lets go of the keys, so the menu gets ↑ ↓ ↵ and Esc (Esc closes the
+menu, not the panel); `menu_closed` or an item holds them again. ⌘Z: the newest tick or Not now taken
 back. ⌘1 to ⌘3: tabs. ⌘4: nothing. ⌘↑: Home at the tab's place. Esc closes.
 
 ## What Swift draws in slice 2

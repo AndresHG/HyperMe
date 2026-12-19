@@ -903,6 +903,27 @@ pub fn panel_key(key: CardKey) -> Option<PanelKey> {
     })
 }
 
+/// What the sheet's key holder does about the ⋯ menu (5.4, 5.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKeys {
+    /// The menu shows: the panel keys let go, so the menu gets ↑ ↓ ↵ and Esc (Esc closes the
+    /// menu, not the panel), as they do for the ask box.
+    LetGo,
+    /// The menu closed (an item, or no choice): the panel keys are held again.
+    Hold,
+}
+
+/// The holder's move after a key or an intent, from whether it let go for the menu (`let_go`)
+/// and whether To do's `menu` names a row now; `None` when nothing changes. A menu that closed
+/// after its row left (the model's `menu` already empty) is held again on its `menu_closed`.
+pub fn menu_keys(let_go: bool, menu_shown: bool) -> Option<MenuKeys> {
+    match (let_go, menu_shown) {
+        (false, true) => Some(MenuKeys::LetGo),
+        (true, false) => Some(MenuKeys::Hold),
+        _ => None,
+    }
+}
+
 /// The cursor's position in physical pixels as points, on a screen of `scale` pixels a point
 /// (`mac::holds_idle`, R-8).
 fn points(x: f64, y: f64, scale: f64) -> (f64, f64) {
@@ -1106,6 +1127,7 @@ pub mod mac {
             // first frame until this opening's read replaces them.
             let mut t = todo();
             t.todo.opened();
+            MENU_LET_GO.store(false, Ordering::SeqCst);
             super::model_bytes(&p.model(&t.todo, now_ms()))
         };
         let flip = screens.main_height;
@@ -1639,35 +1661,61 @@ pub mod mac {
         let Some(k) = super::panel_key(key) else {
             return is_open();
         };
-        let done = {
+        let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
                 return false;
             };
             let mut t = todo();
-            p.on_key(k, &mut t.todo, now_ms(), &Main(app.clone()))
+            let done = p.on_key(k, &mut t.todo, now_ms(), &Main(app.clone()));
+            (done, t.todo.menu.is_some())
         };
+        menu_keys(app, menu);
         then(app, done);
         true
+    }
+
+    /// The holder let go of the panel keys for the ⋯ menu (5.4, 5.6); false again on each open.
+    static MENU_LET_GO: AtomicBool = AtomicBool::new(false);
+
+    /// The panel keys follow the ⋯ menu ([`super::menu_keys`]): let go while it shows, held again
+    /// once it closed. `menu` is whether To do's `menu` names a row now.
+    fn menu_keys(app: &AppHandle, menu: bool) {
+        match super::menu_keys(MENU_LET_GO.load(Ordering::SeqCst), menu) {
+            Some(super::MenuKeys::LetGo) => {
+                MENU_LET_GO.store(true, Ordering::SeqCst);
+                crate::runtime::panel_menu_keys(app, true);
+            }
+            Some(super::MenuKeys::Hold) => {
+                MENU_LET_GO.store(false, Ordering::SeqCst);
+                crate::runtime::panel_menu_keys(app, false);
+            }
+            None => {}
+        }
     }
 
     /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
     /// the runtime does with it. Returns whether an open panel took it.
     pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
-        let done = {
+        let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
                 return false;
             };
             let mut t = todo();
-            p.on_event(
+            let done = p.on_event(
                 &event,
                 flip(),
                 || crate::runtime::claim_ask_cursor(app).is_ok(),
                 (&mut t.todo, now_ms()),
                 &Main(app.clone()),
-            )
+            );
+            (done, t.todo.menu.is_some())
         };
+        // Only an intent opens or closes the menu (`menu_opened`, `menu_closed`, an item).
+        if matches!(event, PanelEvent::Intent(_)) {
+            menu_keys(app, menu);
+        }
         then(app, done);
         true
     }
@@ -2310,6 +2358,44 @@ mod tests {
         for (card, want) in cases {
             assert_eq!(panel_key(card), want, "{card:?}");
         }
+    }
+
+    /// Spec 1049 5.4, 5.6 (AC-8): while the ⋯ menu shows (⇧↵, or Swift's `menu_opened` on a
+    /// click) the panel keys let go so the menu gets ↑ ↓ ↵ Esc; once it closed (`menu_closed` or
+    /// an item) they are held again, also when its row left first; otherwise nothing changes.
+    #[test]
+    fn the_keys_let_go_while_the_menu_shows() {
+        assert_eq!(menu_keys(false, true), Some(MenuKeys::LetGo));
+        assert_eq!(menu_keys(true, false), Some(MenuKeys::Hold));
+        assert_eq!(menu_keys(true, true), None);
+        assert_eq!(menu_keys(false, false), None);
+        // Through To do: ⇧↵ opens it, Esc in the menu (its `menu_closed`) closes only the menu.
+        let mut todo = Todo::default();
+        todo.read(
+            panel_todo::build(
+                &panel_todo::Source {
+                    lines: vec![panel_todo::Line {
+                        id: 14,
+                        title: "Lunch on Thursday?".to_owned(),
+                        marks: Vec::new(),
+                        reply: true,
+                        source: "mail".to_owned(),
+                        sender: Some("Sam Rivera".to_owned()),
+                    }],
+                    ..panel_todo::Source::default()
+                },
+                &std::collections::HashSet::new(),
+            ),
+            0,
+        );
+        todo.key(panel_todo::Key::Down, 0);
+        todo.key(panel_todo::Key::ShiftEnter, 0);
+        assert_eq!(menu_keys(false, todo.menu.is_some()), Some(MenuKeys::LetGo));
+        assert_eq!(
+            todo.intent("mail:14", "menu_closed", 0),
+            panel_todo::Do::Draw
+        );
+        assert_eq!(menu_keys(true, todo.menu.is_some()), Some(MenuKeys::Hold));
     }
 
     /// R-17a: the native panel only with `HYPERME_NATIVE_PANEL=1`.

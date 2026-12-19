@@ -3771,6 +3771,26 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     hold_sheet_keys(app, generation);
 }
 
+/// Spec 1049 5.4, 5.6: the native panel's ⋯ menu shows (`shown`): the sheet's keys let go, so the
+/// menu gets ↑ ↓ ↵ and Esc (Esc closes the menu, not the panel), as they do for the ask box; it
+/// closed: they are held again, the keys pressed in HyperMe's own menu not counting as typing.
+/// Nothing once the sheet has gone, or while the ask box has the cursor.
+pub fn panel_menu_keys(app: &AppHandle, shown: bool) {
+    let generation = {
+        let mut shared = lock(app);
+        if !crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)) || shared.ask_cursor {
+            return;
+        }
+        if shown {
+            shared.sheet_keys.let_go();
+            return;
+        }
+        shared.generation
+    };
+    hyperme_platform::card_keys::forget_typing();
+    hold_sheet_keys(app, generation);
+}
+
 /// Gives the keyboard back to the app in front: the key window, now unable to become key again,
 /// is ordered out. The app was never activated, so the window server hands key status back to its
 /// window, with its selection and cursor as they were. While something shows, that window is an
