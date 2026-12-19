@@ -44,6 +44,12 @@ final class QuickPanelRenderTests: XCTestCase {
             }),
             // The mail row grown, as when the keys select it (5.6).
             ("todo-mail-grown", try todo { $0["selected"] = "mail:14" }),
+            // The panel keys let go ("Click to choose") and the red error line (5.4, 7.6).
+            ("todo-released-note", try todo {
+                $0["held"] = false
+                $0["note"] = "Couldn't reach Gmail. Check the connection and try again; the list "
+                    + "shows what it had the last time it was read."
+            }),
         ]
     }
 

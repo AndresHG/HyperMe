@@ -436,6 +436,8 @@ final class QuickPanelRowList: NSView {
     /// The row under the pointer (hover is Swift's) and the model's selection.
     private(set) var pointerRow: String?
     private var selected: String?
+    /// The panel keys are held (5.4): only then is the selection highlighted.
+    private var held = true
     private var shownMenu: String?
     /// A height change runs until its end; hover changes wait for it (5.6).
     private(set) var moving = false
@@ -565,10 +567,12 @@ final class QuickPanelRowList: NSView {
             }
         }
 
-        // The selection is the model's: its highlight snaps, and fades out only when it goes.
-        let was = selected
+        // The selection is the model's: its highlight snaps, and fades out only when it goes or
+        // the panel keys let go (5.4).
+        let was = highlighted
         selected = model.selected
-        if was != selected, selected == nil, animated, let gone = was.flatMap(row(_:)), let layer = gone.layer {
+        held = model.held
+        if was != highlighted, highlighted == nil, animated, let gone = was.flatMap(row(_:)), let layer = gone.layer {
             let fade = CABasicAnimation(keyPath: "backgroundColor")
             fade.fromValue = Tokens.Color.accentSelected.cgColor
             fade.toValue = NSColor.clear.cgColor
@@ -594,12 +598,15 @@ final class QuickPanelRowList: NSView {
         }
     }
 
+    /// The row drawn selected: the model's selection while the panel keys are held.
+    private var highlighted: String? { held ? selected : nil }
+
     private func paintHighlights() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for view in rows {
             let color: NSColor =
-                view.row.id == selected ? Tokens.Color.accentSelected
+                view.row.id == highlighted ? Tokens.Color.accentSelected
                 : view.row.id == pointerRow ? Tokens.Color.hover : .clear
             view.layer?.backgroundColor = color.cgColor
         }

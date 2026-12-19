@@ -181,6 +181,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.doneLine, raw["done_line"] as? String)
             XCTAssertEqual(model.selected, raw["selected"] as? String)
             XCTAssertEqual(model.menu, raw["menu"] as? String)
+            XCTAssertEqual(model.held, raw["held"] as? Bool)
             let offer = raw["offer"] as? NSDictionary
             XCTAssertEqual(model.offer?.rowId, offer?["row_id"] as? String)
             XCTAssertEqual(model.offer?.question, offer?["question"] as? String)
@@ -212,6 +213,8 @@ final class QuickPanelTests: XCTestCase {
             ("\"title\": \"Standup\"", "\"name\": \"Standup\""),
             ("\"id\": \"task:12\"", "\"key\": \"task:12\""),
             ("\"done\": false}", "\"done\": false, \"extra\": 0}"),
+            ("\"held\": true,", ""), ("\"held\": true", "\"held\": null"),
+            ("\"held\"", "\"keys_held\""),
         ] {
             let changed = todoText.replacingOccurrences(of: from, with: to)
             XCTAssertNotEqual(changed, todoText, from)
@@ -509,8 +512,14 @@ final class QuickPanelTests: XCTestCase {
         ])
         XCTAssertEqual(list.row("event:evt-standup")?.buttons["join"]?.title, "Join")
         XCTAssertEqual(list.row("waiting:connector:gmail")?.buttons["review"]?.title, "Review")
-        // The mail row's buttons are on its second line, hidden until it grows.
+        // The mail row's buttons are on its second line, in the model's order (Reply, Draft, ⋯,
+        // spec 5.6), hidden until it grows.
+        XCTAssertEqual(list.row("mail:14")?.secondLine?.arrangedSubviews.map { $0.accessibilityIdentifier() },
+                       ["reply:mail:14", "draft:mail:14", "more:mail:14"])
         XCTAssertEqual(list.row("mail:14")?.secondLine?.isHidden, true)
+        // Keys held and no error: neither "Click to choose" nor the note line shows.
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        XCTAssertTrue(view.noteLabel.isHidden)
         XCTAssertEqual(list.rows.map(\.rowHeight), Array(repeating: Tokens.Size.rowHeight, count: 5))
         XCTAssertEqual(list.rows.map(\.frame.height), Array(repeating: Tokens.Size.rowHeight, count: 5))
         XCTAssertEqual(list.stack.arrangedSubviews.map { $0.accessibilityIdentifier() }, [
@@ -720,6 +729,71 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.update(todo { $0["offer"] = NSNull() }))
         XCTAssertNil(list.offerView)
         XCTAssertFalse(list.stack.arrangedSubviews.contains { $0 === offer })
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-8 (5.4): when the panel keys let go (`held` false) the selection's highlight fades in
+    /// 120 ms and "Click to choose" shows; held again, the line hides and the highlight snaps back.
+    /// On an empty To do the line never shows.
+    func testReleasedKeysFadeTheHighlightAndSayClickToChoose() throws {
+        let (c, list) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let task = try XCTUnwrap(list.row("task:12"))
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        c.apply(.update(todo { $0["held"] = false }))
+        XCTAssertFalse(view.clickToChoose.isHidden)
+        XCTAssertEqual(view.clickToChoose.stringValue, "Click to choose")
+        XCTAssertEqual(view.clickToChoose.accessibilityIdentifier(), "click-to-choose")
+        XCTAssertEqual(task.layer?.backgroundColor, NSColor.clear.cgColor)
+        let fade = try XCTUnwrap(motion(task) as? CABasicAnimation)
+        XCTAssertEqual(fade.keyPath, "backgroundColor")
+        XCTAssertEqual(fade.duration, QuickPanelMotion.highlightFade)
+        XCTAssertEqual(fade.fromValue as! CGColor, Tokens.Color.accentSelected.cgColor)
+        clock.advance(QuickPanelMotion.highlightFade)
+        XCTAssertNil(motion(task))
+        // The same model again starts nothing.
+        c.apply(.update(todo { $0["held"] = false }))
+        XCTAssertNil(motion(task))
+        XCTAssertEqual(clock.pending, 0)
+
+        c.apply(.update(todoModel))
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        XCTAssertEqual(task.layer?.backgroundColor, Tokens.Color.accentSelected.cgColor)
+        XCTAssertNil(motion(task), "the highlight snaps back")
+
+        c.apply(.update(todo {
+            $0["held"] = false
+            $0["rows"] = NSArray()
+            for key in ["more", "done_line", "selected", "offer"] { $0[key] = NSNull() }
+        }))
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        XCTAssertTrue(intents.isEmpty)
+        c.apply(.close(cause: 0))
+    }
+
+    /// R-14a (7.6): the model's note is the red error line under the rows, wrapping to at most two
+    /// lines; null hides it.
+    func testTheNoteIsTheRedErrorLine() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertTrue(view.noteLabel.isHidden)
+        let error = "Couldn't reach Gmail. Check the connection and try again; the panel keeps "
+            + "what it had and will read the list again the next time it opens."
+        c.apply(.update(todo { $0["note"] = error }))
+        layout(c)
+        XCTAssertFalse(view.noteLabel.isHidden)
+        XCTAssertEqual(view.noteLabel.stringValue, error)
+        XCTAssertEqual(view.noteLabel.accessibilityIdentifier(), "note")
+        XCTAssertEqual(view.noteLabel.textColor, Tokens.Color.redText)
+        XCTAssertEqual(view.noteLabel.maximumNumberOfLines, 2)
+        let line = try XCTUnwrap(view.noteLabel.font).boundingRectForFont.height
+        XCTAssertGreaterThan(view.noteLabel.frame.height, line * 1.2, "it wraps")
+        XCTAssertLessThan(view.noteLabel.frame.height, line * 2.6, "at most two lines")
+        // Under the rows, above the ask box.
+        XCTAssertLessThan(view.noteLabel.frame.maxY, view.rowList.frame.minY + 1)
+        XCTAssertGreaterThan(view.noteLabel.frame.minY, view.askField.frame.maxY - 1)
+        c.apply(.update(todoModel))
+        XCTAssertTrue(view.noteLabel.isHidden)
         c.apply(.close(cause: 0))
     }
 
