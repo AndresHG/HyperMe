@@ -176,8 +176,9 @@ asked to measure three splits before choosing:
 - R-9. When the Commands model is scored and its host differs from cleanup's, the app shall
   open its connection on the command key's key-down (`Event::CommandKeyDown`). It is spawned
   after the key event is sent and never awaited, so key-down to recording stays under 50 ms.
-  The engine's cleanup warm-up is unchanged. *Whether the plain dictation key warms it too is
-  the owner's (Q-8, [#1087](https://github.com/AndresHG/hyperme/issues/1087)); until he answers, only the command key does.*
+  The engine's cleanup warm-up is unchanged. The plain dictation key does not warm it. *The
+  owner chose this, Q-8 ("Solo con la tecla de orden", 18 December 2026,
+  [#1087](https://github.com/AndresHG/hyperme/issues/1087)).*
 
 ### The Commands model setting
 
@@ -495,8 +496,10 @@ asked to measure three splits before choosing:
 - **Q-7 (owner, default and veto): the Voice commands page once the model moves to Advanced.**
   Card [#1086](https://github.com/AndresHG/hyperme/issues/1086). Default: the page stays with the tool switches and the key box, and
   one line points to Advanced; the "no key" card opens the Advanced row.
-- **Q-8 (owner, blocking for R-9 only): open the commands connection on every key press?**
-  Card [#1087](https://github.com/AndresHG/hyperme/issues/1087). Default until he answers: only on the command key.
+- **Q-8 (answered by the owner, 18 December 2026, by button on card
+  [#1087](https://github.com/AndresHG/hyperme/issues/1087), relayed by the coordinator):
+  "Solo con la tecla de orden".** The commands connection is warmed only on the command key
+  (R-9).
 - **Q-2 (answered by the owner, 18 December 2026): no paid Groq for now.** With no
   measured model reachable, which includes the default Groq-only setup, commands keep today's
   split (R-1a). The free-quota sample may give 20b scores later.
