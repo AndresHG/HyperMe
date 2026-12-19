@@ -209,6 +209,26 @@ test('home-today-rows', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
+// #1093: a row's "⋯" menu stays inside the window when the row sits at its bottom edge; it opened
+// past the edge, where no click reaches Drop.
+test('home-today-menu-in-window', async ({ page }) => {
+  await open(page, 'home.html#home', { width: 900, height: 2000 });
+  const last = () => page.locator('#today-root .tasks [data-piece="task-row"]').last();
+  // A window that ends just under the last row of Today, once the row has opened.
+  await hoverOpen(page, last());
+  const bottom = Math.ceil((await last().boundingBox()).y + (await last().boundingBox()).height);
+  await open(page, 'home.html#home', { width: 900, height: bottom + 8 });
+  await hoverOpen(page, last());
+  await last().getByRole('button', { name: /^More actions/ }).click();
+  const menu = page.getByRole('menu');
+  const box = await menu.boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize().height);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  await page.getByRole('menuitem', { name: 'Drop' }).click({ timeout: 5000 });
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)?.action).toBe('drop');
+});
+
 // #1029 AC-2, AC-6, AC-7: rows keep one height at rest on a wide and on the smallest window, a
 // hovered row moves none of its text, and nothing overlaps; the sender has more room in Home than
 // in the quick panel.
@@ -249,10 +269,11 @@ test('home-today-rows-wide-and-small', async ({ page }) => {
 test('home-today-later', async ({ page }) => {
   // Tall enough that Later needs no scroll: when a row folds under load, Playwright's retries
   // scroll the target into view at another alignment and the pointer ends off the row (seen on
-  // the macos-26 image run of #1033). Scrolling is not what this test checks.
-  await page.setViewportSize({ width: 900, height: 1000 });
+  // the macos-26 image run of #1033). Scrolling is not what this test checks. `open` sets the
+  // window's size, so the size goes to it (#1093: a size set before it was dropped for 900×600).
+  const tall = { width: 900, height: 1000 };
   const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
-  await open(page, 'home.html#home');
+  await open(page, 'home.html#home', tall);
   await expect(page.locator('#today-root .tasks-title')).toBeVisible();
   await expect(page.locator('#later')).toHaveCount(0);
   await page.addInitScript((later) => {
@@ -262,7 +283,7 @@ test('home-today-later', async ({ page }) => {
     { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
     { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
   ]);
-  await open(page, 'home.html#home');
+  await open(page, 'home.html#home', tall);
   const later = page.locator('#later');
   await expect(later.locator('h2')).toHaveText('Later · 5');
   await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
@@ -276,7 +297,7 @@ test('home-today-later', async ({ page }) => {
   await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
   expect(await layoutProblems(page)).toEqual([]);
   // The precondition of the steps below: all of Later in view, with room for a row to open.
-  expect((await later.boundingBox()).y + (await later.boundingBox()).height + 40).toBeLessThanOrEqual(1000);
+  expect((await later.boundingBox()).y + (await later.boundingBox()).height + 40).toBeLessThanOrEqual(page.viewportSize().height);
   // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
   await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
   const reads = (await invokes(page, 'home_today')).length;
@@ -4118,7 +4139,7 @@ test('insights-reset', async ({ page }) => {
 // `slowSave` makes each save take a while, to race two changes, and `learnAfterRead` stores a list
 // just after the page's next read, before its save (#373). A save whose base is no longer the
 // stored list is refused, as the store does; `refuseSaves` refuses every save.
-async function openDictionary(page, view = {}, overrides = {}) {
+async function openDictionary(page, view = {}, overrides = {}, size = undefined) {
   await page.addInitScript(({ view, overrides }) => {
     const base = {
       entries: [
@@ -4164,7 +4185,7 @@ async function openDictionary(page, view = {}, overrides = {}) {
       dictionary_export: '',
     };
   }, { view, overrides });
-  await open(page, 'home.html#dictionary');
+  await open(page, 'home.html#dictionary', size);
 }
 const saved = (page) =>
   page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'dictionary_save').map((c) => c.args.entries).at(-1));
@@ -4508,8 +4529,12 @@ test('dictionary-edit-during-save', async ({ page }) => {
 });
 
 // Second review of #371: a suggestion or an import waits for a save in flight.
+// #1092: tall enough that the page does not scroll. At 900×600 it scrolled by 32 px, so removing
+// Ruiz pulled the page down under the pointer: a save landing between the press and the release
+// of "Not now" lost its click.
 test('dictionary-changes-in-order', async ({ page }) => {
-  await openDictionary(page, { suggestions: [{ written: 'Quorbit', heard: 'cuore bit', seen: 2, app: 'Notes' }] }, { slowSave: true });
+  await openDictionary(page, { suggestions: [{ written: 'Quorbit', heard: 'cuore bit', seen: 2, app: 'Notes' }] }, { slowSave: true }, { width: 900, height: 800 });
+  expect(await page.locator('#main').evaluate((m) => m.scrollHeight <= m.clientHeight)).toBe(true);
   await dictRow(page, 'Ruiz').getByRole('button', { name: 'Remove Ruiz' }).click({ force: true });
   await page.locator('.dict-suggestion').getByRole('button', { name: 'Not now' }).click();
   await page.locator('.dict-foot input[type=file]').setInputFiles({ name: 'words.txt', mimeType: 'text/plain', buffer: Buffer.from('Vexor\n') });

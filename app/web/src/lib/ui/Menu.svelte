@@ -12,7 +12,9 @@
 <script lang="ts">
   // Menu: a popover list of actions at a point (⌘K on a row). While it is open it takes the
   // arrow keys, Enter and Esc before the page does; a click outside closes it. It never takes
-  // focus, so the field or row the user was on keeps it.
+  // focus, so the field or row the user was on keeps it. It stays inside the window: at a point
+  // too near the bottom or the right edge it moves up or left, as a Mac menu does (#1093: a row's
+  // "⋯" near the bottom opened its menu past the window's edge, out of reach).
   let {
     items,
     open = $bindable(false),
@@ -24,6 +26,20 @@
     $props();
 
   let at = $state(0);
+  let menu = $state<HTMLElement>();
+  let left = $state(0);
+  let top = $state(0);
+  // The window's inset the menu keeps (--space-2).
+  const INSET = 8;
+  const inside = (at: number, size: number, room: number) => Math.max(INSET, Math.min(at, room - size - INSET));
+
+  // Placed once drawn, so its own size is known; before the frame is painted.
+  $effect(() => {
+    if (!menu) return;
+    void items.length;
+    left = inside(x, menu.offsetWidth, innerWidth);
+    top = inside(y, menu.offsetHeight, innerHeight);
+  });
 
   $effect(() => {
     if (open) at = 0;
@@ -54,7 +70,7 @@
 <svelte:window onkeydowncapture={onkeydown} onmousedown={() => (open = false)} />
 
 {#if open}
-  <div class="menu" role="menu" aria-label={label} style:left="{x}px" style:top="{y}px">
+  <div class="menu" role="menu" aria-label={label} bind:this={menu} style:left="{left}px" style:top="{top}px">
     {#each items as item, i (item.id)}
       <div
         role="menuitem"
