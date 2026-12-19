@@ -92,7 +92,8 @@
 
 <style>
   .menu {
-    position: fixed; z-index: 10; min-width: 200px; padding: var(--space-1); border-radius: var(--radius-card);
+    /* max-content: its width never depends on where it last sat, so it is measured right. */
+    position: fixed; z-index: 10; width: max-content; min-width: 200px; padding: var(--space-1); border-radius: var(--radius-card);
     border: var(--border-width) solid var(--color-separator); background: var(--color-content-bg); box-shadow: var(--shadow-popover);
   }
   [role='menuitem'] {
