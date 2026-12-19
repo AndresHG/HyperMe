@@ -708,6 +708,42 @@ expect 0 "#1107: tabs with no frame to click are red" tab_status 1 chat todo nof
 tab_click_status_none() { local got=0; tab_click_verdict "$scratch/no-tabs" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
 expect 0 "#1107: no tree after a click on Hyper is not measured" tab_click_status_none
 
+# --- Spec 1049 slice 3 (AC-8): a hovered mail row (hover_verdict, on made-up reader trees) ------
+# hover_trees <folder> <over: buttons shown, space-separated or none> <away: same> [noframe|nomail]:
+# the reader's lines as rig-live.sh keeps them; `missing` leaves that tree out.
+hover_trees() {
+  local frame='"frame":[520,340,400,28],' kind=mail b
+  [ "${4:-}" = noframe ] && frame=""
+  [ "${4:-}" = nomail ] && kind=task
+  mkdir -p "$1"
+  hover_tree() { # <buttons shown>
+    printf '{"depth":0,"role":"AXWindow","title":"Quick panel"}\n'
+    printf '{"depth":2,"id":"row:task:3","frame":[520,312,400,28]}\n'
+    printf '{"depth":2,%s"id":"row:%s:14"}\n' "$frame" "$kind"
+    for b in $1; do [ "$b" = none ] || printf '{"depth":3,"id":"%s:%s:14"}\n' "$b" "$kind"; done
+  }
+  hover_tree none > "$1/opened.jsonl"
+  [ "$2" = missing ] || hover_tree "$2" > "$1/over.jsonl"
+  [ "$3" = missing ] || hover_tree "$3" > "$1/away.jsonl"
+}
+hover_status() { # <want status> <over> <away> [noframe|nomail]
+  local got=0
+  rm -rf "$scratch/hover"
+  hover_trees "$scratch/hover" "$2" "$3" "${4:-}"
+  hover_verdict "$scratch/hover" > "$scratch/hover.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "AC-8: Reply, Draft and ⋯ under the pointer, gone when it leaves, is ok" hover_status 0 "reply draft more" none
+expect 0 "AC-8: no ⋯ under the pointer is red" hover_status 1 "reply draft" none
+expect 0 "AC-8: no buttons under the pointer is red" hover_status 1 none none
+expect 0 "AC-8: buttons still shown after the pointer left is red" hover_status 1 "reply draft more" "draft"
+expect 0 "AC-8: no tree with the pointer on the row is red" hover_status 1 missing none
+expect 0 "AC-8: no tree with the pointer away is red" hover_status 1 "reply draft more" missing
+expect 0 "AC-8: a mail row with no frame to move to is red" hover_status 1 "reply draft more" none noframe
+expect 0 "AC-8: no mail row is red" hover_status 1 "reply draft more" none nomail
+hover_status_none() { local got=0; hover_verdict "$scratch/no-hover" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
+expect 0 "AC-8: no tree after a click on Hyper is not measured" hover_status_none
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -724,6 +760,7 @@ verdict_for() {
     dock_click_keeps_home) echo dock_verdict ;;
     panel_follows_drag) echo drag_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
+    panel_mail_row_hover) echo hover_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     *) return 1 ;;
