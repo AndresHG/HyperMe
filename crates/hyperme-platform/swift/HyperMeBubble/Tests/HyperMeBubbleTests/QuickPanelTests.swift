@@ -161,6 +161,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.tab, raw["tab"] as? Int)
             XCTAssertEqual(model.empty, raw["empty"] as? String)
             XCTAssertEqual(model.note, raw["note"] as? String)
+            XCTAssertEqual(model.info, raw["info"] as? String)
             let tabs = try XCTUnwrap(raw["tabs"] as? [NSDictionary])
             XCTAssertEqual(model.tabs.map(\.id), tabs.map { $0["id"] as? String })
             XCTAssertEqual(model.tabs.map(\.title), tabs.map { $0["title"] as? String })
@@ -215,6 +216,7 @@ final class QuickPanelTests: XCTestCase {
             ("\"done\": false}", "\"done\": false, \"extra\": 0}"),
             ("\"held\": true,", ""), ("\"held\": true", "\"held\": null"),
             ("\"held\"", "\"keys_held\""),
+            ("\"info\": null,", ""), ("\"info\"", "\"notice\""), ("\"info\": null", "\"info\": 1"),
         ] {
             let changed = todoText.replacingOccurrences(of: from, with: to)
             XCTAssertNotEqual(changed, todoText, from)
@@ -808,6 +810,67 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertGreaterThan(view.noteLabel.frame.minY, view.askField.frame.maxY - 1)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.noteLabel.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.6 (owner, 19 December 2026): the model's info is a quiet line under the rows, in the
+    /// secondary label colour, not the red line ("The GitHub issue is still closed." after ⌘Z took
+    /// back a tick whose issue the offer's Yes closed); null hides it.
+    func testTheInfoIsAQuietLine() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertTrue(view.infoLabel.isHidden)
+        c.apply(.update(todo { $0["info"] = "The GitHub issue is still closed." }))
+        layout(c)
+        XCTAssertFalse(view.infoLabel.isHidden)
+        XCTAssertTrue(view.noteLabel.isHidden)
+        XCTAssertEqual(view.infoLabel.stringValue, "The GitHub issue is still closed.")
+        XCTAssertEqual(view.infoLabel.accessibilityIdentifier(), "info")
+        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertLessThan(view.infoLabel.frame.maxY, view.rowList.frame.minY + 1)
+        XCTAssertGreaterThan(view.infoLabel.frame.minY, view.askField.frame.maxY - 1)
+        c.apply(.update(todoModel))
+        XCTAssertTrue(view.infoLabel.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.4, 5.8 (review of slice 3, critic 1; card #1118): ↑ ↓ moving the selection past the rows
+    /// in view scrolls its row into view at once, with no animation; a task row as a mail row.
+    func testTheSelectedRowScrollsIntoView() throws {
+        // More rows than the panel's height holds (Rust sends at most eleven; the panel may be
+        // resized smaller in slice 6).
+        let rows: [[String: Any]] = (1...30).map { n in
+            [
+                "id": "task:\(n)", "kind": "task", "icon": "you", "title": "Task \(n)",
+                "sender": NSNull(), "note": NSNull(), "actions": ["done"], "done": false,
+            ]
+        }
+        let many = todo {
+            $0["rows"] = rows
+            $0["offer"] = NSNull()
+            $0["selected"] = "task:1"
+        }
+        let (c, list) = try todoPanel(many)
+        let clip = list.scroll.contentView
+        let last = try XCTUnwrap(list.row("task:30"))
+        func shown(_ view: NSView) -> Bool {
+            clip.documentVisibleRect.contains(view.convert(view.bounds, to: clip.documentView))
+        }
+        XCTAssertFalse(shown(last), "the panel shows fewer rows")
+        c.apply(.update(todo {
+            $0["rows"] = rows
+            $0["offer"] = NSNull()
+            $0["selected"] = "task:30"
+        }))
+        XCTAssertTrue(shown(last))
+        XCTAssertTrue(running(c).isEmpty, "no animation")
+        let first = try XCTUnwrap(list.row("task:1"))
+        c.apply(.update(todo {
+            $0["rows"] = rows
+            $0["offer"] = NSNull()
+            $0["selected"] = "task:1"
+        }))
+        XCTAssertTrue(shown(first))
         c.apply(.close(cause: 0))
     }
 

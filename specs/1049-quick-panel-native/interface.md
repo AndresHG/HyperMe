@@ -98,8 +98,8 @@ a golden file then always runs the Swift test.
 Decoding is strict on both sides (unknown fields refused, in the model and in a row). Rust writes
 every key, `null` when it has nothing; serde would also accept a missing `Option` key, but no
 model without one ever crosses, and Swift requires every key. Slice 3 (To do) added `more`,
-`done_line`, `selected`, `offer`, `menu` and `held` and defined a row, still as version 1 (not
-shipped yet).
+`done_line`, `selected`, `offer`, `menu`, `held` and `info` and defined a row, still as version 1
+(not shipped yet).
 
 ```json
 {
@@ -125,6 +125,7 @@ shipped yet).
   "held": true,
   "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
   "note": null,
+  "info": null,
   "ask": {"placeholder": "Ask Hyper", "text": ""}
 }
 ```
@@ -155,6 +156,10 @@ shipped yet).
 - `empty`: To do's line is "Nothing to do yet. Ask "Hyper, add a task …"" (5.7). Chat and
   Dictations keep "No chat yet" and "No dictations yet" until slices 4 and 5.
 - `note`: the red line, why the last action failed (up to two lines), or `null`.
+- `info`: a quiet line under the rows, in the secondary label colour (up to two lines), or `null`:
+  "The GitHub issue is still closed." after ⌘Z took back a tick whose issue the offer's Yes closed
+  (owner, 19 December 2026: the task comes back, nothing is written outside).
+- `selected` changing (↑ ↓) scrolls that row into view at once, with no animation (5.8).
 - To do's rows, `more`, `done_line`, `selected`, `offer` and `menu` are only sent while To do is
   the tab shown; its count always is.
 
@@ -164,11 +169,11 @@ Kind 1, `{"row_id": "…", "action": "…"}`. Each maps to the command Home uses
 
 | Action | On | Does |
 | --- | --- | --- |
-| `done` | task | `tasks_act done`; a mirrored issue's answer becomes `offer` |
+| `done` | task | `tasks_act done`; a mirrored issue's answer becomes `offer`; the row stays at its place even if a read removed it before the answer, and an answer after the panel opened again changes nothing |
 | `join` | event | `tasks_open_meeting` with its address |
 | `review` | waiting | `sheet_review` at its place |
 | `reply` | mail | `tasks_reply` (Gmail), then the panel closes |
-| `draft` | mail | `tasks_draft`: the Draft card takes the panel's place at its frame; the panel is ordered out when the page reports the Draft drawn (`pill_drawn("draft")`), or after 250 ms if it never does (R-11) |
+| `draft` | mail | once while it runs (a double ↵ or a click drafts once); `tasks_draft`: the Draft card takes the panel's place at its frame; the panel is ordered out when the page reports the Draft drawn (`pill_drawn("draft")`), or after 250 ms if it never does (R-11) |
 | `more` | mail | `menu` becomes the row (Swift may also show ⋯ on a click by itself) |
 | `summarise` | mail | Summarise in Chat: the summary command for that thread, its card in the panel's place |
 | `open` | mail | Open in HyperMe: Home at that task (`sheet_review` at Today), then the panel closes |
@@ -190,8 +195,12 @@ stop at the ends; when a row leaves, the selection keeps its place, clamped. ↵
 waiting Review, task tick, mail Draft; with the offer shown, ↵ answers Yes only when `keys` is
 true, and is swallowed otherwise. ⌘↵: mail Reply. ⇧↵: mail ⋯. While the ⋯ menu shows (`menu` set by
 ⇧↵ or `menu_opened`) the holder lets go of the keys, so the menu gets ↑ ↓ ↵ and Esc (Esc closes the
-menu, not the panel); `menu_closed` or an item holds them again. ⌘Z: the newest tick or Not now taken
-back. ⌘1 to ⌘3: tabs. ⌘4: nothing. ⌘↑: Home at the tab's place. Esc closes.
+menu, not the panel); `menu_closed` or an item holds them again. While `menu` is set, a ↑ ↓ ↵ ⌘↵ ⇧↵ the
+panel took before the holder let go is swallowed: the selection holds and no row acts. ⇧↵ is taken
+only while a mail row is selected (`quick_panel::SHIFT_RETURN`, read by the holder at each key);
+otherwise it reaches the app in front as typed and, as any key the panel does not take, lets go of
+the keys (the typing rule). ⌘Z: the newest tick or Not now taken back, one at a time (a ⌘Z while
+one runs does nothing); an untick refused because the task is no longer done leaves the stack. ⌘1 to ⌘3: tabs. ⌘4: nothing. ⌘↑: Home at the tab's place. Esc closes.
 
 ## What Swift draws in slice 2
 

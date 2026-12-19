@@ -103,6 +103,8 @@ final class QuickPanelView: NSView {
     let clickToChoose = NSTextField(labelWithString: "Click to choose")
     /// The model's red error line, at most two lines (7.6).
     let noteLabel = NSTextField(wrappingLabelWithString: "")
+    /// The model's quiet line, in the secondary label colour, at most two lines (5.6).
+    let infoLabel = NSTextField(wrappingLabelWithString: "")
     let askField: QuickPanelAskField = {
         let field = QuickPanelAskField()
         field.delegate = field
@@ -155,8 +157,18 @@ final class QuickPanelView: NSView {
         noteLabel.isSelectable = false
         noteLabel.setAccessibilityIdentifier("note")
         noteLabel.isHidden = true
+        infoLabel.font = .systemFont(ofSize: Tokens.Text.callout)
+        infoLabel.textColor = Tokens.Color.pillLabelSecondary
+        infoLabel.maximumNumberOfLines = 2
+        infoLabel.cell?.truncatesLastVisibleLine = true
+        infoLabel.lineBreakMode = .byWordWrapping
+        infoLabel.isSelectable = false
+        infoLabel.setAccessibilityIdentifier("info")
+        infoLabel.isHidden = true
 
-        let column = NSStackView(views: [tabBar, emptyLabel, rowList, clickToChoose, noteLabel, askField])
+        let column = NSStackView(views: [
+            tabBar, emptyLabel, rowList, clickToChoose, noteLabel, infoLabel, askField,
+        ])
         column.orientation = .vertical
         column.alignment = .leading
         // The empty line or the rows (hugging low) take the height between the tabs and the box.
@@ -177,6 +189,7 @@ final class QuickPanelView: NSView {
             emptyLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
             rowList.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
             noteLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
+            infoLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
             askField.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Tokens.Space.n3),
             askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge),
             tabBar.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight),
@@ -214,6 +227,8 @@ final class QuickPanelView: NSView {
         clickToChoose.isHidden = model.held || model.rows.isEmpty
         noteLabel.stringValue = model.note ?? ""
         noteLabel.isHidden = model.note == nil
+        infoLabel.stringValue = model.info ?? ""
+        infoLabel.isHidden = model.info == nil
         askField.placeholderAttributedString = NSAttributedString(
             string: model.ask.placeholder,
             attributes: [
