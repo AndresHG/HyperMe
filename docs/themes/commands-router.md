@@ -82,6 +82,14 @@ Not here: the tools a command calls on a connector
   [#971](https://github.com/AndresHG/hyperme/issues/971)): the app names the question's language
   in the rules' last line, as mail drafts do (spec 271, R-14a), so a Spanish thread, dictionary or
   day never turns an English question's answer Spanish, nor the reverse.
+- A personal dictionary is a known limit of the joined call (owner, 19 December 2026, "Dejarlo
+  así", [#1115](https://github.com/AndresHG/hyperme/issues/1115)). In a mail thread, a dictionary
+  line tips a few Spanish asks that hold no ticket or task keyword: a ticket ask goes to
+  `answer`, and a task goes to dictation. Joined got 174 of 180 with ten terms, against 180 with
+  the name alone. Reply drafts are unaffected, and outside a thread ten terms are not worse.
+  Neither prompt change tried is a fix (`docs/results/2026-12-19-dictionary-in-commands.md`), so
+  the prompt stays as it is. If daily use shows these misses, the next step is keywords (a
+  tracker's name as a ticket word), which is a behaviour change.
 
 ## Rules
 
