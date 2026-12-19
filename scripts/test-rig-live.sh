@@ -744,6 +744,56 @@ expect 0 "AC-8: no mail row is red" hover_status 1 "reply draft more" none nomai
 hover_status_none() { local got=0; hover_verdict "$scratch/no-hover" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
 expect 0 "AC-8: no tree after a click on Hyper is not measured" hover_status_none
 
+# --- Spec 1049 slice 3 (AC-8, 5.4, 5.6): the panel's keys (menu_keys_verdict, on made-up files) --
+# menu_keys_files <folder> [fault]: what rig-live.sh keeps for a run where every step happened;
+# a fault changes one of them as that step failing would.
+menu_keys_files() {
+  local d=$1 row='{"depth":2,"id":"row:mail:14","frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
+  local task='{"depth":2,"id":"row:task:3","frame":[520,312,400,28]}'
+  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
+  mkdir -p "$d"
+  printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/selected.jsonl"
+  printf '%b' "$menu" > "$d/menu.jsonl"
+  printf '%s\n' "$task" > "$d/chose.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/undone.jsonl"
+  printf '%b' "$menu" > "$d/menu2.jsonl"
+  printf '{"error":"no menu is open"}\n' > "$d/menu-after-escape.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/after-escape.jsonl"
+  : > "$d/swallowed.txt"
+  printf '%s\n%s\n' "$task" "$row" > "$d/third.jsonl"
+  printf 'keydown code=36\n' > "$d/passed.txt"
+  printf '{"error":"no menu is open"}\n' > "$d/menu-passed.jsonl"
+  case "${2:-}" in
+    selected_at_open) printf '%s\n' "$more" >> "$d/opened.jsonl" ;;
+    no_select) printf '%s\n%s\n' "$task" "$row" > "$d/selected.jsonl" ;;
+    no_menu) printf '{"error":"no menu is open"}\n' > "$d/menu.jsonl" ;;
+    not_hidden) cp "$d/opened.jsonl" "$d/chose.jsonl" ;;
+    not_undone) printf '%s\n' "$task" > "$d/undone.jsonl" ;;
+    no_menu2) rm "$d/menu2.jsonl" ;;
+    menu_stays) printf '%b' "$menu" > "$d/menu-after-escape.jsonl" ;;
+    panel_closed) printf '{"error":"no window titled Quick panel"}\n' > "$d/after-escape.jsonl" ;;
+    leaked) printf 'keydown code=125\n' > "$d/swallowed.txt" ;;
+    not_passed) : > "$d/passed.txt" ;;
+    passed_twice) printf 'keydown code=36\nkeydown code=36\n' > "$d/passed.txt" ;;
+    menu_on_nothing) printf '%b' "$menu" > "$d/menu-passed.jsonl" ;;
+    nomail) sed -i.bak 's/row:mail:14/row:task:14/' "$d/opened.jsonl" ;;
+  esac
+}
+menu_keys_status() { # <want status> [fault]
+  local got=0
+  rm -rf "$scratch/menu-keys"
+  menu_keys_files "$scratch/menu-keys" "${2:-}"
+  menu_keys_verdict "$scratch/menu-keys" > "$scratch/menu-keys.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
+for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing nomail; do
+  expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
+done
+menu_keys_none() { local got=0; menu_keys_verdict "$scratch/no-menu-keys" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
+expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys)" menu_keys_none
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -761,6 +811,7 @@ verdict_for() {
     panel_follows_drag) echo drag_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
     panel_mail_row_hover) echo hover_verdict ;;
+    panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     *) return 1 ;;
