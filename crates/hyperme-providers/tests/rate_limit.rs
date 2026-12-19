@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use chat_server::*;
 use hyperme_core::commands::keywords::KeywordTable;
-use hyperme_core::commands::stages::{Context, Stages, Understood};
+use hyperme_core::commands::stages::{Context, ReadBy, Stages, Understood};
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::{self, Config, DEFAULT_CONFIG, Role};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
@@ -221,6 +221,7 @@ async fn ac4_stage_three_skips_the_limited_model() {
         classifier: &m.classifier,
         fields: &m.fields,
         fallback: m.fallback.as_ref(),
+        joined: None,
         deadline: Duration::from_secs(4),
     };
     for _ in 0..2 {
@@ -231,7 +232,7 @@ async fn ac4_stage_three_skips_the_limited_model() {
             matches!(
                 understood,
                 Understood::Call {
-                    by_fallback: true,
+                    read_by: ReadBy::Fallback,
                     ..
                 }
             ),
@@ -269,6 +270,7 @@ async fn ac4_a_limit_met_by_cleanup_holds_for_the_classifier() {
         classifier: &m.classifier,
         fields: &m.fields,
         fallback: m.fallback.as_ref(),
+        joined: None,
         deadline: Duration::from_secs(4),
     };
     let understood = stages

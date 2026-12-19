@@ -194,6 +194,14 @@ Not here: the tools a command calls on a connector
   - [Spec 1037](../../specs/1037-commands-model/spec.md) also keeps today's split for models
     with no scores, among them Groq gpt-oss-20b (the default) and, for now, GPT-6 Luna. It
     adds an Automatic Commands model under Advanced.
+  - Slice 3 of spec 1037 builds the joined call in `Stages` (`joined`, `offered_union`, the
+    thread line in `stages.rs`, which flowbench now shares). When the joined call fails, today's
+    split runs once on the rescue model: the cleanup fallback, else cleanup's model when it calls
+    tools, else the command fails. `ReadBy` replaces `by_fallback`. The command key opens a
+    measured Commands host of its own ahead of time (R-9, the owner's Q-8). A stage 1 miss over a
+    selection stays a voice edit, as before (spec 27, R-5), so the end-to-end check of AC-10
+    dictates with nothing selected; the rig gained a scenario selection, `POST /rig/press` and
+    `GET /rig/said` for it.
   - **#1074, measured on 19 December 2026**
     ([research note](../research/2026-12-19-openrouter-models.md)): eight cheap models through
     OpenRouter, each pinned to one host, against Haiku direct. Nothing has been decided from it.

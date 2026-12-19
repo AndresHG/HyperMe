@@ -434,6 +434,7 @@ async fn asked_by_app(world: &World, words: &str) -> Result<(String, String)> {
         classifier: &recorder,
         fields: &recorder,
         fallback: None,
+        joined: None,
         deadline: Duration::from_secs(5),
     };
     let context = Context {

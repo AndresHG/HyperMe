@@ -7,9 +7,11 @@
 //!   CLASSIFIER is a model in words (the app's prompt, any protocol), `openai-decisions:MODEL`
 //!   (OpenAI's Decisions API, the rows as choices), or `same` for FIELDS itself (option b).
 //!   Today's app is `sep:groq:openai/gpt-oss-20b:low+FIELDS` (the cleanup model, C-8).
-//! - `joined:FIELDS`: one call (option a). When stage 1 decides nothing, stage 3 is offered the
-//!   tools of every row at once, `just_dictation` included, and no classifier is asked. When
-//!   stage 1 decides, it is the same request as every other setup.
+//! - `joined:FIELDS`: one call (option a), the app's own joined path (spec 1037, R-1): when
+//!   stage 1 decides nothing, stage 3 is offered every row's tools
+//!   (`KeywordTable::offered_union`), `just_dictation` last, and no classifier is asked; in a mail
+//!   thread its prompt carries the app's thread line (R-1b). When stage 1 decides, it is the same
+//!   request as every other setup. A failed joined call fails the case: the bench has no rescue.
 //!
 //! The rows are those of the owner's setup (`stage2::owner_world`): GitHub connected and a
 //! calendar that may add events. Cases are `commands.json` and `routing.json`; run 1 asks all of
@@ -30,8 +32,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use hyperme_core::commands::keywords::{KeywordRow, KeywordTable};
-use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
+use hyperme_core::commands::stages::{
+    CommandModel, Context, Joined, ModelAnswer, Stages, Understood,
+};
 use hyperme_core::commands::tools::Tool;
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_providers::commands::{StageModel, TokenUsage};
@@ -47,8 +50,6 @@ use crate::http::key_from_env;
 use crate::stage2::{self, Decisions};
 use crate::stats::{median, percentile};
 
-/// The row a joined setup's stand-in classifier names: every tool at once.
-const JOINED_ROW: &str = "joined_all";
 const DECISIONS: &str = "openai-decisions";
 const OPENAI_BASE: &str = "https://api.openai.com/v1";
 
@@ -164,54 +165,6 @@ pub fn setup(spec: &str, http: &reqwest::Client) -> Result<Setup> {
     })
 }
 
-/// The joined call's line in a mail thread (#1037): what the draft_reply row tells a separate
-/// stage 2, which a joined call does not see.
-pub fn thread_line(world: &World) -> Result<String> {
-    let (row, _) = world
-        .table
-        .offered(&world.registry)
-        .into_iter()
-        .find(|(row, _)| row.command == "draft_reply")
-        .context("no draft_reply row: --joined-context needs --in-mail")?;
-    Ok(format!(
-        "This chat is about one email thread. draft_reply: {}.",
-        row.description
-    ))
-}
-
-/// The owner's world, and the same world with one more row whose tools are every row's: the
-/// joined setups' stand-in classifier names it, so `Stages` offers stage 3 everything at once.
-/// The row has no keywords, so stage 1 never matches it.
-pub fn joined_world(world: &World) -> World {
-    let mut tools: Vec<String> = Vec::new();
-    for (_, row_tools) in world.table.offered(&world.registry) {
-        for tool in row_tools {
-            if tool != "just_dictation" && !tools.contains(&tool) {
-                tools.push(tool);
-            }
-        }
-    }
-    let mut rows: Vec<KeywordRow> = world
-        .table
-        .offered(&world.registry)
-        .into_iter()
-        .map(|(row, _)| row.clone())
-        .collect();
-    rows.push(KeywordRow {
-        command: JOINED_ROW.to_owned(),
-        description: "any command".to_owned(),
-        words: Vec::new(),
-        tools,
-        opens: false,
-    });
-    World {
-        registry: world.registry.clone(),
-        table: KeywordTable::new(&rows),
-        rules: world.rules,
-        deadline_ms: world.deadline_ms,
-    }
-}
-
 /// A failure worth asking again: the provider's availability, not its answer.
 fn retryable(error: &Error) -> bool {
     if matches!(
@@ -252,7 +205,7 @@ struct Stage2<'a> {
 impl Stage2<'_> {
     async fn ask_once(&self, system: &str, user: &str) -> (Result<String, Error>, TokenUsage) {
         match self.router {
-            Router::Joined => (Ok(JOINED_ROW.to_owned()), TokenUsage::default()),
+            Router::Joined => unreachable!("a joined setup asks no classifier"),
             Router::Words { model, .. } => {
                 let before = model.model.usage();
                 let answer = model.model.classify(system, user).await;
@@ -418,7 +371,6 @@ pub struct Outcome {
 
 pub struct Options<'a> {
     pub world: &'a World,
-    pub joined: &'a World,
     pub fixtures: &'a [Fixture],
     pub setups: &'a [Setup],
     pub skipped: &'a [String],
@@ -429,9 +381,6 @@ pub struct Options<'a> {
     pub now: PrimitiveDateTime,
     pub time_zone: String,
     pub app: String,
-    /// `--joined-context`: a line for the joined call's prompt, from the rows it replaces
-    /// (#1037: in a mail thread, the draft_reply row's words).
-    pub joined_line: Option<String>,
 }
 
 /// Runs one case through `setup`.
@@ -443,10 +392,7 @@ async fn one(
     shared: &Shared,
     choices: &[(String, String)],
 ) -> Outcome {
-    let world = match setup.router {
-        Router::Joined => opts.joined,
-        _ => opts.world,
-    };
+    let world = opts.world;
     let stage2 = Stage2 {
         router: &setup.router,
         shared,
@@ -470,6 +416,8 @@ async fn one(
         classifier: &stage2,
         fields: &stage3,
         fallback: None,
+        // The app's joined path, without a rescue: a failed call fails the case.
+        joined: matches!(setup.router, Router::Joined).then_some(Joined { rescue: None }),
         deadline: Duration::from_secs(120),
     };
     let context = Context {
@@ -477,12 +425,7 @@ async fn one(
         rules: world.rules,
         time_zone: opts.time_zone.clone(),
         app: Some(opts.app.clone()),
-        // The bench puts the joined line where the app puts the dictionary line: the prompt's
-        // end, after a blank line.
-        dictionary: match (&setup.router, &opts.joined_line) {
-            (Router::Joined, Some(line)) => format!("\n\n{line}"),
-            _ => String::new(),
-        },
+        dictionary: String::new(),
         selection: fixture.selection.clone(),
     };
     let before = setup.fields.model.usage();
@@ -868,15 +811,6 @@ mod tests {
         }
     }
 
-    // #1037: the joined call's thread line is the draft_reply row's own words, and only a
-    // mail thread has it.
-    #[test]
-    fn the_thread_line_is_the_draft_reply_rows_words() {
-        let line = thread_line(&crate::stage2::owner_world_in(true).unwrap()).unwrap();
-        assert!(line.contains("write a reply draft to the email this chat is about"));
-        assert!(thread_line(&crate::stage2::owner_world().unwrap()).is_err());
-    }
-
     fn tool_answer(name: &str, arguments: &str) -> String {
         let body = json!({
             "choices": [{"message": {"tool_calls": [
@@ -898,10 +832,9 @@ mod tests {
         }
     }
 
-    fn options<'a>(world: &'a World, joined: &'a World, setups: &'a [Setup]) -> Options<'a> {
+    fn options<'a>(world: &'a World, setups: &'a [Setup]) -> Options<'a> {
         Options {
             world,
-            joined,
             fixtures: &[],
             setups,
             skipped: &[],
@@ -912,7 +845,6 @@ mod tests {
             now: parse_now("2026-12-18 10:00").unwrap(),
             time_zone: "UTC".to_owned(),
             app: "Notes".to_owned(),
-            joined_line: None,
         }
     }
 
@@ -920,7 +852,6 @@ mod tests {
     #[tokio::test]
     async fn a_joined_setup_asks_once_with_every_tool() {
         let world = world();
-        let joined = joined_world(&world);
         assert!(stage2::routed(&world, &routed_case()));
         let (base, handle) = testserver::serve(vec![tool_answer(
             "add_tasks",
@@ -933,7 +864,7 @@ mod tests {
             router: Router::Joined,
             fields: chat(&base),
         }];
-        let opts = options(&world, &joined, &setups);
+        let opts = options(&world, &setups);
         let shared = Mutex::new(HashMap::new());
         let o = one(&opts, &setups[0], &routed_case(), 1, &shared, &[]).await;
         let requests = handle.await.unwrap();
@@ -951,12 +882,11 @@ mod tests {
         assert_eq!(o.call.unwrap()["tool"], "add_tasks");
     }
 
-    // #1037, --joined-context: the joined request carries the line; a separate setup's requests
-    // do not.
+    // #1037, R-1b: in a mail thread the joined request carries the app's thread line, the
+    // draft_reply row's words; a separate setup's requests do not.
     #[tokio::test]
-    async fn the_joined_line_reaches_only_the_joined_request() {
-        let world = world();
-        let joined = joined_world(&world);
+    async fn in_a_thread_only_the_joined_request_carries_the_thread_line() {
+        let world = stage2::owner_world_in(true).unwrap();
         let call = r#"{"tasks": [{"title": "call the plumber"}]}"#;
         let routed = json!({"choices": [{"message": {"content": "tasks"}}],
             "usage": {"prompt_tokens": 300, "completion_tokens": 2}});
@@ -983,16 +913,13 @@ mod tests {
                 fields: chat(&base),
             },
         ];
-        let line = "This chat is about one email thread. draft_reply: test row.";
-        let opts = Options {
-            joined_line: Some(line.to_owned()),
-            ..options(&world, &joined, &setups)
-        };
+        let opts = options(&world, &setups);
         let shared = Mutex::new(HashMap::new());
         one(&opts, &setups[0], &routed_case(), 1, &shared, &[]).await;
         one(&opts, &setups[1], &routed_case(), 1, &shared, &[]).await;
         let requests = handle.await.unwrap();
         assert_eq!(requests.len(), 3);
+        let line = "This chat is about one email thread. draft_reply: write a reply draft";
         assert!(
             requests[0].contains(line),
             "the joined request lacks the line"
@@ -1004,7 +931,6 @@ mod tests {
     #[tokio::test]
     async fn a_shared_classifier_is_asked_once_and_counted_in_each_setup() {
         let world = world();
-        let joined = joined_world(&world);
         let routed = json!({"choices": [{"message": {"content": "tasks"}}],
             "usage": {"prompt_tokens": 300, "completion_tokens": 2}});
         let call = r#"{"tasks": [{"title": "call the plumber"}]}"#;
@@ -1024,7 +950,7 @@ mod tests {
             fields: chat(&base),
         };
         let setups = [setup("one"), setup("two")];
-        let opts = options(&world, &joined, &setups);
+        let opts = options(&world, &setups);
         let shared = Mutex::new(HashMap::new());
         let first = one(&opts, &setups[0], &routed_case(), 1, &shared, &[]).await;
         let second = one(&opts, &setups[1], &routed_case(), 1, &shared, &[]).await;
@@ -1048,7 +974,6 @@ mod tests {
     #[tokio::test]
     async fn a_rate_limit_is_asked_again() {
         let world = world();
-        let joined = joined_world(&world);
         let (base, handle) = testserver::serve(vec![
             testserver::response("429 Too Many Requests", "application/json", "{}"),
             tool_answer("add_tasks", r#"{"tasks": [{"title": "call the plumber"}]}"#),
@@ -1060,7 +985,7 @@ mod tests {
             router: Router::Joined,
             fields: chat(&base),
         }];
-        let opts = options(&world, &joined, &setups);
+        let opts = options(&world, &setups);
         let shared = Mutex::new(HashMap::new());
         let o = one(&opts, &setups[0], &routed_case(), 1, &shared, &[]).await;
         assert_eq!(handle.await.unwrap().len(), 2);
@@ -1070,34 +995,6 @@ mod tests {
 
     fn world() -> World {
         stage2::owner_world().unwrap()
-    }
-
-    #[test]
-    fn the_joined_row_offers_every_rows_tools_and_is_never_matched() {
-        let world = world();
-        let joined = joined_world(&world);
-        let offered = joined.table.offered(&joined.registry);
-        let (_, all) = offered
-            .iter()
-            .find(|(row, _)| row.command == JOINED_ROW)
-            .expect("the joined row is offered");
-        for (row, tools) in world.table.offered(&world.registry) {
-            for tool in tools {
-                assert!(all.contains(&tool), "{} misses {tool}", row.command);
-            }
-        }
-        assert_eq!(all.last().map(String::as_str), Some("just_dictation"));
-        // Stage 1 decides exactly as in the owner's world.
-        for words in [
-            "add milk to my list",
-            "qzxv",
-            "create a ticket for the crash",
-        ] {
-            assert_eq!(
-                format!("{:?}", joined.table.stage1(&joined.registry, words)),
-                format!("{:?}", world.table.stage1(&world.registry, words)),
-            );
-        }
     }
 
     #[test]

@@ -529,6 +529,7 @@ async fn ac15_draft_reply_routes_by_keywords_and_skips_stage_3() {
             classifier: &router,
             fields: &router,
             fallback: None,
+            joined: None,
             deadline: Duration::from_secs(4),
         };
         match stages.understand(said, &context()).await {
@@ -549,6 +550,7 @@ async fn ac15_draft_reply_routes_by_keywords_and_skips_stage_3() {
         classifier: &router,
         fields: &router,
         fallback: None,
+        joined: None,
         deadline: Duration::from_secs(4),
     };
     let said = "write back to her politely";
@@ -569,6 +571,7 @@ async fn ac15_draft_reply_routes_by_keywords_and_skips_stage_3() {
         classifier: &router,
         fields: &router,
         fallback: None,
+        joined: None,
         deadline: Duration::from_secs(4),
     };
     assert!(matches!(

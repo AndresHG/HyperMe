@@ -9,7 +9,9 @@
 use std::time::Duration;
 
 use hyperme_core::commands::keywords::KeywordTable;
-use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
+use hyperme_core::commands::stages::{
+    CommandModel, Context, ModelAnswer, ReadBy, Stages, Understood,
+};
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::{Config, ReasoningWire, Task, TaskModel};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
@@ -97,6 +99,7 @@ async fn understand<'a, F: CommandModel + Sync>(w: &'a World, fields: &'a F) -> 
         classifier: fields,
         fields,
         fallback: None,
+        joined: None,
         deadline: Duration::from_secs(4),
     }
     .understand("remind me to call the dentist", &context())
@@ -693,14 +696,15 @@ async fn ac23_the_commands_fallback_speaks_its_providers_protocol() {
             classifier: &models.classifier,
             fields: &models.fields,
             fallback: models.fallback.as_ref(),
+            joined: None,
             deadline: Duration::from_secs(4),
         }
         .understand("remind me to call the dentist", &context())
         .await;
-        let Understood::Call { by_fallback, .. } = understood else {
+        let Understood::Call { read_by, .. } = understood else {
             panic!("{provider}: {understood:?}");
         };
-        assert!(by_fallback, "{provider}");
+        assert_eq!(read_by, ReadBy::Fallback, "{provider}");
         let requests = spare_requests.lock().unwrap();
         let sent = body(&requests[0]);
         if provider == "anthropic" {
@@ -815,6 +819,7 @@ async fn i2_a_filtered_required_call_is_invalid_and_never_reaches_the_fallback()
         classifier: &fields,
         fields: &fields,
         fallback: Some(&fallback),
+        joined: None,
         deadline: Duration::from_secs(4),
     }
     .understand("remind me to call the dentist", &context())

@@ -148,6 +148,10 @@ asked to measure three splits before choosing:
   When stage 3 fails there too, the command fails as it does today: there is no second
   fallback.
 
+  A joined call whose invalid answer is asked again (R-4) and then fails has failed too: the
+  rescue runs once, so the most requests a command sends is five (two joined, the classifier,
+  and a rescue asked again once). *Stated after the reviews of PR 1097.*
+
   How the answer is shown:
   - It is marked read by the fallback or by the cleanup model (`ReadBy`, R-25).
   - The card's step reads "Read by the fallback model" when the fallback answered, and "Read by
@@ -289,7 +293,9 @@ asked to measure three splits before choosing:
 ### How it fits the code (architect pass, 18 December 2026)
 
 - R-24. `Stages` (`stages.rs`) shall gain `joined: Option<Joined<'a, F>>`, with
-  `Joined { rescue: Option<&'a F> }`.
+  `Joined { rescue: Option<Rescue<'a, F>> }` and `Rescue { model: &'a F, by: ReadBy }`. *As
+  built (slice 3): `by` says which model the rescue is, the fallback or cleanup's, since
+  `Stages` cannot tell them apart.*
   - `Some` means a scored model that is not a stand-in. The app sets it from
     `CommandModels.score.is_some() && !fields_by_fallback`.
   - `rescue` is R-5's stage 3 model: the cleanup fallback if built, else cleanup's model when
@@ -325,13 +331,15 @@ asked to measure three splits before choosing:
 - AC-1. With a scored Commands model, a stage 1 miss sends exactly one request, to the Commands
   host. That request offers every offered row's tools once, and `just_dictation`. The cleanup host
   receives nothing. (R-1, R-3) [check:
-  stages::a_stage_1_miss_on_a_measured_model_asks_it_once_with_every_row]
+  stages::a_stage_1_miss_on_a_measured_model_asks_it_once_with_every_row,
+  commands_golden::a_joined_miss_reaches_only_the_commands_host]
 - AC-2. With an unscored Commands model, a stage 1 miss asks the classifier on cleanup and then
   stage 3, exactly as before this change. (R-1a) [check:
-  stages::an_unmeasured_commands_model_keeps_the_classifier, and with a scored model at a level
+  commands_golden::an_unmeasured_commands_model_keeps_the_classifier, and with a scored model at a level
   it was not measured at, command_scores::a_score_applies_only_at_its_level]
 - AC-3. A stage 1 hit sends the same request as before this change, byte for byte. (R-2) [check:
-  stages::a_stage_1_hit_sends_the_request_it_sent_before]
+  commands_golden::a_stage_1_hit_sends_the_request_it_sent_before, against requests recorded on
+  master before slice 3]
 - AC-4. The joined call never offers a turned-off command. With no tracker ready, it offers
   `create_ticket` only when a ticket word was said. (R-1) [check:
   stages::the_joined_call_offers_only_the_rows_the_classifier_would]
@@ -344,16 +352,19 @@ asked to measure three splits before choosing:
   fallback host. Neither host gets a joined request. The answer is read by `ReadBy::Fallback`
   and its step reads "Read by the fallback model". (R-5, R-25)
   [check:
-  stages::a_limited_commands_model_falls_back_for_the_joined_call]
+  stages::a_limited_commands_model_falls_back_for_the_joined_call,
+  voice_commands::a_rescued_command_names_who_read_it]
 - AC-6a. With a scored Commands model chosen by Automatic, the Commands host answering 500, and
   no fallback set, a stage 1 miss is answered with today's split on the cleanup host: a
   classifier request, then a stage 3 request. Its step reads "Read by the cleanup model".
   (R-5, R-12) [check:
-  stages::a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup]
+  stages::a_failed_joined_call_without_a_fallback_runs_todays_split_on_cleanup,
+  voice_commands::a_rescued_command_names_who_read_it]
 - AC-6b. A configured, scored Commands model whose provider has no key is replaced by the cleanup
   fallback (issue 868). A stage 1 miss then runs today's split, and no joined request is sent to
   the fallback. (R-1, R-5) [check:
-  stages::a_stand_in_for_an_unbuilt_commands_model_runs_todays_split]
+  commands::a_stand_in_for_an_unbuilt_commands_model_runs_todays_split,
+  commands::the_joined_call_names_its_rescue]
 - AC-6c. With the default Groq setup and an Anthropic key, Automatic picks Haiku, and the
   Privacy section lists Anthropic as the commands destination. Settings' provider for commands
   is Anthropic too. (R-12a, R-20) [check:
@@ -362,7 +373,8 @@ asked to measure three splits before choosing:
   e2e::privacy_names_the_automatic_commands_provider]
 - AC-6d. With the joined call failing and the fallback failing too, the command fails as today,
   with no third request. (R-5) [check:
-  stages::a_failed_rescue_fails_the_command]
+  stages::a_failed_rescue_fails_the_command,
+  stages::a_joined_call_failing_on_its_second_ask_is_rescued_once]
 - AC-6e. No code outside the allowed files reads `config.task(Task::Commands)`. A
   `[models.commands]` section with only `reasoning` is a pick. (R-12a) [check:
   commands_model::only_the_allowed_files_read_the_commands_row,
@@ -378,15 +390,18 @@ asked to measure three splits before choosing:
 - AC-8. A ticket word on a stage 1 miss starts the early search before the joined call returns.
   A stage 1 miss with no ticket word and a tracker ready starts no search. (R-7) [check:
   voice_commands::the_joined_call_still_warms_the_ticket_search,
-  voice_commands::a_miss_without_a_ticket_word_warms_nothing]
+  voice_commands::a_miss_without_a_ticket_word_warms_nothing,
+  stages::the_joined_call_notes_what_was_offered_and_said]
 - AC-9. A joined call records a `fields` span with `tools_offered` and no `classifier` span.
   On an R-5 path it records the joined `fields` span, a `classifier` span and a second `fields`
-  span. (R-8, R-29) [check: stages::a_joined_call_records_one_fields_span,
-  stages::a_rescued_call_records_three_spans]
+  span. (R-8, R-29) [check: commands_trace::the_stages_are_spans_in_the_trace, one test for
+  both, since spans in other tests of one binary race their callsites' registration]
 - AC-10. A spoken command, on a stand-in Commands host that is not cleanup's, sends its words and
   selection to the Commands host once. No request to the cleanup host carries the words or the
   selection; the key-down warm-up may still reach it. (R-3, R-20) [check:
-  e2e::a_spoken_command_reaches_only_the_commands_host]
+  e2e::a_spoken_command_reaches_only_the_commands_host, said with nothing selected, since a stage
+  1 miss over a selection is a voice edit (spec 27, R-5);
+  commands_golden::a_joined_miss_reaches_only_the_commands_host for the selection]
 - AC-11. Automatic picks by R-12, from catalogue numbers: the most accurate reachable model; on
   a tie, the cheaper one; never one whose p90 plus the speech allowance passes the deadline;
   never one whose provider has no key; and `[models.default]` with today's split when none has

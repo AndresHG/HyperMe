@@ -6,7 +6,9 @@
 use std::time::Duration;
 
 use hyperme_core::commands::keywords::KeywordTable;
-use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
+use hyperme_core::commands::stages::{
+    CommandModel, Context, ModelAnswer, ReadBy, Stages, Understood,
+};
 use hyperme_core::commands::tools::{Refusal, ToolRegistry};
 use hyperme_core::config::{Config, ReasoningWire};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
@@ -90,6 +92,7 @@ fn stages<'a>(
         classifier,
         fields,
         fallback: None,
+        joined: None,
         deadline: Duration::from_secs(4),
     }
 }
@@ -261,6 +264,7 @@ async fn the_fallback_answers_a_500() {
     let w = world();
     let stages = Stages {
         fallback: Some(&fallback),
+        joined: None,
         ..stages(&w, &fields, &fields)
     };
     let started = std::time::Instant::now();
@@ -271,7 +275,7 @@ async fn the_fallback_answers_a_500() {
         matches!(
             understood,
             Understood::Call {
-                by_fallback: true,
+                read_by: ReadBy::Fallback,
                 ..
             }
         ),
@@ -453,6 +457,7 @@ async fn i2_a_filtered_chat_answer_is_invalid() {
     let w = world();
     let understood = Stages {
         fallback: Some(&fallback),
+        joined: None,
         ..stages(&w, &fields, &fields)
     }
     .understand("remind me to call the dentist", &context())
@@ -522,4 +527,109 @@ fn issue868_a_commands_model_without_a_key_leaves_stage_3_to_the_fallback() {
     assert_eq!(models.fields.model(), "claude-haiku-5-5");
     assert!(!models.fields_by_fallback);
     assert!(models.fallback.is_some());
+}
+
+/// The default config with `[models.commands]` on Haiku at `low`, its measured level (spec
+/// 1037), and the Groq and, when `anthropic`, the Anthropic keys.
+fn haiku_picked(anthropic: bool) -> (Config, MemorySecretStore) {
+    let mut config = Config::default();
+    config.models.insert(
+        "commands".to_owned(),
+        hyperme_core::config::TaskModel {
+            provider: Some("anthropic".to_owned()),
+            model: Some("claude-haiku-5-5".to_owned()),
+            endpoint: None,
+            reasoning: Some("low".to_owned()),
+        },
+    );
+    let keys = MemorySecretStore::default();
+    keys.set(config.key_account("groq"), KEY).unwrap();
+    if anthropic {
+        keys.set(config.key_account("anthropic"), KEY).unwrap();
+    }
+    (config, keys)
+}
+
+fn built(config: &Config, keys: &MemorySecretStore) -> any::CommandModels {
+    let cleanup = any::cleanup_with_fallback(config, keys).unwrap();
+    any::command_models(
+        config,
+        &hyperme_core::config::automatic_commands(config, &|_| false),
+        keys,
+        &cleanup,
+    )
+    .unwrap()
+}
+
+/// Spec 1037, AC-6b (R-1, R-24): a measured Commands model whose provider has no key is
+/// replaced by the cleanup fallback (issue 868), and that stand-in never gets the joined call:
+/// its commands run today's split.
+#[test]
+fn a_stand_in_for_an_unbuilt_commands_model_runs_todays_split() {
+    let (mut config, keys) = haiku_picked(false);
+    config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+        provider: "groq".to_owned(),
+        model: "openai/gpt-oss-120b".to_owned(),
+    });
+    let models = built(&config, &keys);
+    assert!(models.fields_by_fallback);
+    assert!(models.score.is_some(), "the configured model is measured");
+    assert!(models.joined().is_none(), "a stand-in is unscored");
+}
+
+/// Spec 1037, R-24, R-5: the joined call is set for a measured Commands model, with the cleanup
+/// fallback as its rescue when one is built, else the cleanup model when the catalogue lists it
+/// with tools; an unmeasured model has none.
+#[test]
+fn the_joined_call_names_its_rescue() {
+    let (config, keys) = haiku_picked(true);
+    let models = built(&config, &keys);
+    let joined = models.joined().expect("measured");
+    let rescue = joined.rescue.expect("Groq's gpt-oss-20b calls tools");
+    assert_eq!(rescue.by, ReadBy::Cleanup);
+    assert_eq!(rescue.model.model(), "openai/gpt-oss-20b");
+
+    let (mut config, keys) = haiku_picked(true);
+    config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+        provider: "groq".to_owned(),
+        model: "openai/gpt-oss-120b".to_owned(),
+    });
+    let models = built(&config, &keys);
+    let rescue = models.joined().unwrap().rescue.unwrap();
+    assert_eq!(rescue.by, ReadBy::Fallback);
+    assert_eq!(rescue.model.model(), "openai/gpt-oss-120b");
+
+    // A cleanup model the catalogue does not list with tools is no rescue, even when another
+    // model of its provider calls tools (R-5; the mutants run of PR 1097).
+    let (mut config, keys) = haiku_picked(true);
+    config.cleanup.model = "llama-3.1-8b-instant".to_owned();
+    let models = built(&config, &keys);
+    assert!(models.joined().expect("measured").rescue.is_none());
+
+    // At a level it was not measured at, Haiku is unscored: no joined call (R-1a).
+    let (mut config, keys) = haiku_picked(true);
+    config.models.get_mut("commands").unwrap().reasoning = Some("medium".to_owned());
+    assert!(built(&config, &keys).joined().is_none());
+}
+
+/// Spec 1037, R-9: the command key opens the Commands host ahead of time only for the joined
+/// call on a host that is not cleanup's; an unmeasured model, or one on cleanup's own host, is
+/// left to the engine's cleanup warm-up.
+#[test]
+fn the_command_key_warms_only_a_measured_model_on_its_own_host() {
+    let (config, keys) = haiku_picked(true);
+    assert!(built(&config, &keys).warms_on_command_key());
+
+    let (mut config, keys) = haiku_picked(true);
+    config.models.get_mut("commands").unwrap().reasoning = Some("medium".to_owned());
+    assert!(!built(&config, &keys).warms_on_command_key(), "unmeasured");
+
+    let (mut config, keys) = haiku_picked(true);
+    config.cleanup.provider = "anthropic".to_owned();
+    config.cleanup.model = "claude-haiku-5-5".to_owned();
+    config.cleanup.endpoint = config.provider("anthropic").unwrap().endpoint.clone();
+    config.cleanup.reasoning_effort = "off".to_owned();
+    let models = built(&config, &keys);
+    assert!(models.joined().is_some());
+    assert!(!models.warms_on_command_key(), "cleanup's own host");
 }
