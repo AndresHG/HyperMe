@@ -157,40 +157,63 @@ if printf '%s\n' "$plan$swift_job" | grep -q 'continue-on-error'; then
 fi
 
 # AC-6: every `swift test` runs in a copy of the package outside the checkout, and the checkout
-# is emptied first, so neither a relative nor an absolute path reaches the repository. The job's
-# steps must be exactly these, comments and blank lines aside: a `|| true`, a step-level `if:` or
-# a `continue-on-error` would let a red test look green. The tests' output is kept for the
-# ledger (issue 764) through `tee`, which the job's `shell: bash` (`-eo pipefail`) cannot hide a
-# failure behind; the folder it goes to is written before the checkout is emptied, outside it.
+# is emptied first, so neither a relative nor an absolute path reaches the repository. The steps
+# live once, in .github/actions/swift-bubble (issue 1111), and must be exactly these, comments and
+# blank lines aside: a `|| true`, a step-level `if:` or a `continue-on-error` would let a red
+# test look green. The tests' output is kept for the ledger (issue 764) through `tee`, which
+# `shell: bash` (`-eo pipefail`) cannot hide a failure behind; the folder it goes to is written
+# before the checkout is emptied, outside it.
+action="$root/.github/actions/swift-bubble/action.yml"
+steps=$(awk '/^  steps:/ { on = 1 } on' "$action" | grep -v '^ *#' | sed '/^ *$/d')
+# shellcheck disable=SC2016  # the action's own text, not shell
+want_steps='  steps:
+    - name: Report folder for the ledger
+      shell: bash
+      run: sh scripts/rig-ledger.sh --ci-folder swift-macos --reports "$RUNNER_TEMP/rig-reports"
+    - name: Copy the package out of the checkout, then empty the checkout
+      shell: bash
+      run: |
+        cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
+        find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+    - name: Native bubble (spec 391, AC-20)
+      shell: bash
+      working-directory: ${{ runner.temp }}/HyperMeBubble
+      run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
+    - name: Native bubble, measuring build (spec 391, AC-23)
+      shell: bash
+      working-directory: ${{ runner.temp }}/HyperMeBubble
+      env:
+        HYPERME_SWIFT_HYPER_SPIKE: "1"
+      run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
+    - name: Keep the reports for the ledger
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: rig-reports-swift-macos
+        path: ${{ runner.temp }}/rig-reports/swift-macos
+        retention-days: 14
+        if-no-files-found: error
+        overwrite: true'
+if [ "$steps" != "$want_steps" ]; then
+  fail "the Swift action's steps are not exactly the copy, the emptied checkout and two swift test runs in the copy:"
+  printf '%s\n' "$steps" >&2
+fi
+
+# Issue 1111: the Swift job checks out, asks whether a display is awake (on the owner's Mac only),
+# and runs the action unless it handed the tests over. Its only step-level `if:` is that one.
 steps=$(printf '%s\n' "$swift_job" | awk '/^    steps:/ { on = 1 } on' | grep -v '^ *#' | sed '/^ *$/d')
 # shellcheck disable=SC2016  # the workflow's own text, not shell
 want_steps='    steps:
       - uses: actions/checkout@v4
-      - name: Report folder for the ledger
-        run: sh scripts/rig-ledger.sh --ci-folder swift-macos --reports "$RUNNER_TEMP/rig-reports"
-      - name: Copy the package out of the checkout, then empty the checkout
-        run: |
-          cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
-          find "$GITHUB_WORKSPACE" -mindepth 1 -delete
-      - name: Native bubble (spec 391, AC-20)
-        working-directory: ${{ runner.temp }}/HyperMeBubble
-        run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
-      - name: Native bubble, measuring build (spec 391, AC-23)
-        working-directory: ${{ runner.temp }}/HyperMeBubble
-        env:
-          HYPERME_SWIFT_HYPER_SPIKE: "1"
-        run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
-      - name: Keep the reports for the ledger
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rig-reports-swift-macos
-          path: ${{ runner.temp }}/rig-reports/swift-macos
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true'
+      - name: Is a display awake (owner'"'"'s Mac)
+        id: display
+        if: runner.environment != '"'"'github-hosted'"'"'
+        run: sh scripts/ci-display.sh >> "$GITHUB_OUTPUT"
+      - name: Native bubble'"'"'s Swift tests
+        if: steps.display.outputs.handoff != '"'"'true'"'"'
+        uses: ./.github/actions/swift-bubble'
 if [ "$steps" != "$want_steps" ]; then
-  fail "the Swift job's steps are not exactly the copy, the emptied checkout and two swift test runs in the copy:"
+  fail "the Swift job's steps are not exactly the checkout, the display check and the action:"
   printf '%s\n' "$steps" >&2
 fi
 # Nothing at the job's level may change where or whether the steps run (the Mac it runs on is the
@@ -201,10 +224,34 @@ want_head="    name: Native bubble (Swift, macOS)
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.swift == 'true'
     runs-on: \${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.mac-runner.outputs.swift) || 'macos-26' }}
     timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash"
+    outputs:
+      handoff: \${{ steps.display.outputs.handoff }}"
 [ "$head" = "$want_head" ] || fail "the Swift job's settings are not exactly '$want_head': $head"
+
+# Issue 1111: the hosted twin runs on a hosted Mac only after a handoff, and runs the same action.
+hosted_job=$(awk '/^  swift-macos-hosted:/ { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$workflow" | grep -v '^ *#' | sed '/^ *$/d')
+want_hosted="    name: Native bubble (Swift, hosted Mac)
+    needs: [swift-macos]
+    if: needs.swift-macos.outputs.handoff == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native bubble's Swift tests
+        uses: ./.github/actions/swift-bubble"
+[ "$hosted_job" = "$want_hosted" ] || fail "the hosted Swift job is not exactly '$want_hosted': $hosted_job"
+
+# Issue 1111: the display check hands over when no display is awake and when it cannot tell, and
+# keeps the tests on the Mac only when a display is awake. A stand-in answers for the probe.
+probe=$(mktemp)
+for case in "0 false awake" "1 true asleep" "2 true cannot-tell" "127 true missing-probe"; do
+  # shellcheck disable=SC2086  # the case is split into its three words on purpose
+  set -- $case
+  printf '#!/bin/sh\nexit %s\n' "$1" > "$probe"
+  got=$(PROBE="sh $probe" sh "$root/scripts/ci-display.sh" 2> /dev/null)
+  [ "$got" = "handoff=$2" ] || fail "ci-display.sh with the probe exiting $1 ($3) printed '$got', not 'handoff=$2'"
+done
+rm -f "$probe"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed" >&2

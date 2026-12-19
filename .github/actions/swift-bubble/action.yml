@@ -1,0 +1,52 @@
+# The native bubble's Swift tests, as the `swift-macos` and `swift-macos-hosted` jobs of
+# .github/workflows/ci.yml run them (issue 1111: the same steps in both, written once). The job
+# checks the repository out first; this folder is read before the checkout is emptied.
+name: Native bubble's Swift tests
+description: Copies the Swift package out of the checkout, empties the checkout, and runs its tests twice.
+runs:
+  using: composite
+  steps:
+    # Outside the checkout, which is emptied below (issue 764).
+    - name: Report folder for the ledger
+      shell: bash
+      run: sh scripts/rig-ledger.sh --ci-folder swift-macos --reports "$RUNNER_TEMP/rig-reports"
+
+    # The plan skips this job for changes outside the package (scripts/ci-swift.sh), which is
+    # right only while the package reads nothing outside its folder. Testing a copy of the
+    # folder, away from the checkout, makes a read from elsewhere fail here, on the pull
+    # request that adds it (issue 708).
+    # The checkout is emptied after the copy, so an absolute path back into it fails too.
+    - name: Copy the package out of the checkout, then empty the checkout
+      shell: bash
+      run: |
+        cp -R crates/hyperme-platform/swift/HyperMeBubble "$RUNNER_TEMP/HyperMeBubble"
+        find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+
+    # `shell: bash` runs with `-eo pipefail`: `swift test | tee` keeps swift's exit code.
+    - name: Native bubble (spec 391, AC-20)
+      # The panel's flags, events, clicks, drags and commands.
+      shell: bash
+      working-directory: ${{ runner.temp }}/HyperMeBubble
+      run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
+
+    - name: Native bubble, measuring build (spec 391, AC-23)
+      # The same tests compiled as the gate's measuring build (`HYPER_SPIKE`, which
+      # `--features gate391` sets through build.rs), so the code and tests that exist only in
+      # that build (the Hyper spike) run too; the plain run above does not compile them.
+      shell: bash
+      working-directory: ${{ runner.temp }}/HyperMeBubble
+      env:
+        HYPERME_SWIFT_HYPER_SPIKE: "1"
+      run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
+
+    # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
+    # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
+    - name: Keep the reports for the ledger
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: rig-reports-swift-macos
+        path: ${{ runner.temp }}/rig-reports/swift-macos
+        retention-days: 14
+        if-no-files-found: error
+        overwrite: true

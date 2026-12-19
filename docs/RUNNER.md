@@ -207,6 +207,14 @@ queue is still a real problem.
   (up to a day). To unblock a pull request, cancel its CI run and use **Re-run all jobs**: the
   picker asks again and chooses a GitHub Mac. Such a job is never re-run on its own
   (`rerun-cancelled.yml` re-runs only GitHub's Macs).
+- **The display asleep (issue 1111).** AppKit runs no window animation while every display
+  sleeps, so the bubble's glide test (`testARealGlideEndsThroughItsCompletion`) cannot pass then.
+  This was confirmed in the power log and reproduced on this Mac on 19 December 2026. The Swift job first asks
+  whether a display is awake (`scripts/ci-display.sh`). If none is, or it cannot tell, the job runs
+  no tests here and `Native bubble (Swift, hosted Mac)` runs them on a GitHub Mac. The CI gate
+  then counts only that job's pass. Nothing changes your power or lock settings. A display that
+  falls asleep in the minutes the tests run still fails that one test; re-running the job asks
+  again.
 - **One job at a time.** One runner takes one job; the Rust and Swift jobs of a run, and those of
   several pull requests, wait their turn behind a slow one.
 - **Slow while you work.** At `Nice 10`, a build takes longer when the Mac is busy. The timed
