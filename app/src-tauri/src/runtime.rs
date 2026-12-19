@@ -4263,11 +4263,16 @@ fn place_sheet(app: &AppHandle) {
 /// secure input on, click-only without the tap; the page shows which.
 fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
-    // Spec 1049 5.6: the native panel adds ⇧↵ for a mail row's ⋯.
-    let keys: &[hyperme_platform::card_keys::CardKey] = if crate::quick_panel::mac::enabled() {
-        &crate::sheet_panel::PANEL_KEYS
+    use hyperme_platform::card_keys::CardKey;
+    // Spec 1049 5.6: the native panel adds ⇧↵ for a mail row's ⋯, taken only while a mail row
+    // is selected (`quick_panel::SHIFT_RETURN`, read at each key); otherwise it reaches the app.
+    let (keys, only_while): (&[CardKey], _) = if crate::quick_panel::mac::enabled() {
+        (
+            &crate::sheet_panel::PANEL_KEYS,
+            Some((CardKey::ShiftReturn, &crate::quick_panel::SHIFT_RETURN)),
+        )
     } else {
-        &crate::sheet_panel::KEYS
+        (&crate::sheet_panel::KEYS, None)
     };
     // Asked of the system before the lock is taken (review of PR 446).
     let typing = hyperme_platform::card_keys::typing_now() || !input_is_ascii();
@@ -4289,7 +4294,9 @@ fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     let handle = app.clone();
     // One consumer in the order the keys came: ↓ then ↵ is never ↵ then ↓ (review of PR 446).
     let sink = crate::sheet_panel::ordered(move |event| sheet_key_event(&handle, serial, event));
-    let state = shared.sheet_keys.card_shown(keys, typing, secure, sink);
+    let state = shared
+        .sheet_keys
+        .card_shown_when(keys, only_while, typing, secure, sink);
     drop(shared);
     // Spec 1049 5.4: the native panel's model says whether its keys are held.
     crate::quick_panel::mac::keys_held(app, state == hyperme_platform::card_keys::KeysState::Held);
