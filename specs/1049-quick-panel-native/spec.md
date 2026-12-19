@@ -826,6 +826,10 @@ checks are green.
 | 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
 | 7 | **The switch**: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
+Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
+Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its
+own pull request, and every row is closed before slice 7 turns the native panel on for the user.
+
 Until slice 7, the native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1`
 (R-17a), which the rig, the end to end job and the live job set; otherwise a click and ⌥Space open
 the web sheet as before, so no slice ships an unfinished panel to the owner. Slice 7 removes the
