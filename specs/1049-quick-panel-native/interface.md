@@ -233,9 +233,11 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
   tab, under a tab's own note, until the next dictation's status or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
-  and caret; it empties the box after a send and when the panel closes. Swift applies `text` and
-  `caret` only when they differ from the last model's (Rust changed them), so a model drawn while
-  an edit is on its way never undoes typing.
+  and caret; it empties the box after a send and when the panel closes. Swift keeps the texts it has
+  sent in `ask_edited` and not yet seen come back. A model whose `text` is one of them is late and
+  is not drawn, so a model drawn while an edit is on its way never undoes typing. Any other `text`
+  (dictated words, the box emptied) is drawn with the caret at `caret`. On `focus_box(true)` the
+  box takes the cursor at `caret` and reports nothing for that change.
 
 Intents on Chat (kind 1):
 
