@@ -287,9 +287,15 @@ menu_keys_verdict() { # <folder>
 #   dictations.jsonl  after a real click at the centre of the Dictations tab's frame
 #   value.txt         the fixture's field after a real ↓ and a real ⌘↵, the field emptied before
 #   keys.txt          every key the fixture received from the ↓ on
+#   after.jsonl       the tree after ⌘↵
+#   gone.txt          `yes` when the panel had closed within 5 s of a real Esc after ⌘↵
+#   esc-keys.txt      every key the fixture received from that Esc on
 # Dictations must show with that dictation as its first row; the field then holds exactly its
-# text, and neither ↓ nor ↵ reached the fixture (the panel held them). Not measured (3) without
-# the first tree (no reader, or no Hyper to click); red for the first step that did not happen.
+# text, and neither ↓ nor ↵ reached the fixture (the panel held them). The panel's keys are still
+# held after ⌘↵ (5.4: HyperMe's own ⌘V is no key typed into the app in front), so the panel
+# still shows Dictations without "Click to choose", and a real Esc closes it without reaching
+# the fixture. Not measured (3) without the first tree (no reader, or no Hyper to click); red
+# for the first step that did not happen.
 paste_again_verdict() { # <folder>
   local d=$1 id text first got
   [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
@@ -308,7 +314,19 @@ paste_again_verdict() { # <folder>
     echo "the panel's keys reached the fixture: $(grep -E '^keydown code=(36|125)$' "$d/keys.txt" | tr '\n' ' ')"
     return 1
   fi
-  echo "a real ↓ and ⌘↵ on Dictations pasted dictation:$id into the fixture, and neither key reached it"
+  [ -r "$d/after.jsonl" ] || { echo "no tree of the panel read after ⌘↵"; return 1; }
+  got=$(panel_shown_tab "$d/after.jsonl")
+  [ "$got" = tab:dictations ] || { echo "after ⌘↵ the panel showed '${got}', not Dictations"; return 1; }
+  if panel_has "$d/after.jsonl" click-to-choose; then
+    echo "after ⌘↵ the panel said Click to choose: HyperMe's own paste let go of its keys"
+    return 1
+  fi
+  [ "$(cat "$d/gone.txt" 2> /dev/null)" = yes ] || { echo "the panel still open 5 s after a real Esc that followed ⌘↵"; return 1; }
+  if grep -q '^keydown code=53$' "$d/esc-keys.txt" 2> /dev/null; then
+    echo "the Esc after ⌘↵ reached the fixture: the panel no longer held its keys"
+    return 1
+  fi
+  echo "a real ↓ and ⌘↵ on Dictations pasted dictation:$id into the fixture, neither key reached it, the keys stayed held, and a real Esc closed the panel"
 }
 
 # Spec 1049 AC-7 (slice 4): a real double-click on a dictation copies it and opens History at it.

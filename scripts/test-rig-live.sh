@@ -712,7 +712,7 @@ expect 0 "#1107: no tree after a click on Hyper is not measured" tab_click_statu
 # dictation_trees <folder> <fault>: the files rig-live.sh keeps, good unless <fault> names one
 # thing wrong; `none` leaves out the first tree.
 dictation_trees() {
-  local d=$1 shown=dictations first=41 value="Remind me to water the plants on Friday." keys=""
+  local d=$1 shown=dictations first=41 value="Remind me to water the plants on Friday." keys="" escaped=""
   rm -rf "$d"
   mkdir -p "$d"
   case "$2" in
@@ -720,6 +720,7 @@ dictation_trees() {
     older) first=40 ;;
     twice) value="Remind me to water the plants on Friday.Remind me to water the plants on Friday." ;;
     keys) keys='keydown code=36' ;;
+    esc) escaped='keydown code=53' ;;
   esac
   printf '41\tRemind me to water the plants on Friday.\n' > "$d/newest.tsv"
   tree() { # <shown tab>
@@ -737,6 +738,13 @@ dictation_trees() {
   [ "$2" = novalue ] || printf '%s' "$value" > "$d/value.txt"
   printf '%s' "${keys:+$keys
 }" > "$d/keys.txt"
+  if [ "$2" != noafter ]; then
+    tree dictations > "$d/after.jsonl"
+    [ "$2" != letgo ] || printf '{"depth":2,"id":"click-to-choose"}\n' >> "$d/after.jsonl"
+  fi
+  [ "$2" = stayed ] || echo yes > "$d/gone.txt"
+  printf '%s' "${escaped:+$escaped
+}" > "$d/esc-keys.txt"
 }
 paste_again_status() { # <want status> <fault>
   local got=0
@@ -750,7 +758,11 @@ expect 0 "AC-7: a field that holds the text twice (or the old text) is red" past
 expect 0 "AC-7: no field read after ⌘↵ is red" paste_again_status 1 novalue
 expect 0 "AC-7: a panel key that reached the fixture is red" paste_again_status 1 keys
 expect 0 "AC-7: no tree after a click on Hyper is not measured (paste again)" paste_again_status 3 none
-expect 0 "AC-7: ⌘↵ on the newest dictation pastes its text alone into the fixture" paste_again_status 0 good
+expect 0 "5.4, AC-7: no tree read after ⌘↵ is red" paste_again_status 1 noafter
+expect 0 "5.4, AC-7: Click to choose after ⌘↵ (HyperMe's own ⌘V let the keys go) is red" paste_again_status 1 letgo
+expect 0 "5.4, AC-7: the panel still open 5 s after a real Esc that followed ⌘↵ is red" paste_again_status 1 stayed
+expect 0 "5.4, AC-7: an Esc after ⌘↵ that reached the fixture is red" paste_again_status 1 esc
+expect 0 "AC-7: ⌘↵ on the newest dictation pastes its text alone into the fixture, keys still held" paste_again_status 0 good
 # double_click_files <folder> <fault>: as rig-live.sh keeps them, good unless <fault> names one.
 double_click_files() {
   local d=$1 clip="Remind me to water the plants on Friday." hash="#history/41" gone=yes

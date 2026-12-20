@@ -476,8 +476,18 @@ if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
     fx "value $paste_again/value.txt"
     sleep 1
     tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$paste_again/keys.txt" || true
+    # 5.4: HyperMe's own ⌘V let nothing go, so a real Esc still closes the panel and never
+    # reaches the fixture.
+    from=$(wc -l < "$flog")
     "$gesture" key escape hid
-    until_n 5 panel_gone || say "#   the panel still on screen 5 s after Escape"
+    if until_n 5 panel_gone; then echo yes > "$paste_again/gone.txt"; else say "#   the panel still on screen 5 s after Escape"; fi
+    sleep 0.5
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$paste_again/esc-keys.txt" || true
+    # Closed whatever happened, so the double-click below starts from a closed panel.
+    # shellcheck disable=SC2086 # the bubble's "x y"
+    panel_gone || { rig_post /rig/key/escape > /dev/null; until_n 5 panel_gone; } \
+      || { "$gesture" click $bubble; until_n 5 panel_gone; } \
+      || say "#   the panel still on screen after Esc, the rig's Esc and a click on Hyper"
   fi
   clip_was=$(pbpaste 2> /dev/null)
   if dictations_tab "$double_click"; then
