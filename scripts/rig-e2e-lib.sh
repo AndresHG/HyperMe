@@ -1172,12 +1172,40 @@ panel_ring_verdict() {
   fi
 }
 
+# panel_tab_read_verdict <tree> <task id> <lit>: 5.7 (spec 391 R-13): after Chat's tab event, a
+# task written into the store (no command, so nothing but a read shows it), then To do's tab
+# event: To do shows row:task:<id>, read again by the tab, and the ring is off. Says each fault.
+panel_tab_read_verdict() {
+  local bad=0
+  if [ -z "$2" ]; then echo "no task written into the store"; return 1; fi
+  if ! panel_has "$1" "row:task:$2"; then
+    echo "To do's tab event did not read To do again: no row:task:$2 (rows: $(panel_rows "$1" | tr '\n' ' '))"
+    bad=1
+  fi
+  if [ "$3" != false ]; then echo "the ring is on after To do's tab event (lit: '${3}')"; bad=1; fi
+  return "$bad"
+}
+# seed_today_task <title>: an open task for today written straight into the store, as no command
+# writes one, so no change notice reaches the panel.
+seed_today_task() {
+  local db="${data_dir:-$work/data}/hyperme.sqlite3"
+  sqlite3 "$db" ".timeout 5000" "INSERT INTO task (title, created_at, arrived_day)
+    VALUES ('$1', $(($(date +%s) * 1000)), '$(date +%F)')" 2>&1
+}
+unseed_task() {
+  sqlite3 "${data_dir:-$work/data}/hyperme.sqlite3" ".timeout 5000" "DELETE FROM task WHERE title = '$1'" > /dev/null 2>&1
+}
+PANEL_TAB_READ_TASK="Water the plants"
+
 # AC-7 (its tab part): a click on Hyper opens the panel (through the bubble's own handler,
-# `native_bubble::mac::handle`); the tab event for To do reaches it (`delivered: true`, through
+# `native_bubble::mac::handle`) on To do, and that opening alone turns the ring off (5.7, read
+# before any tab event); the tab event for To do reaches it (`delivered: true`, through
 # `quick_panel::mac::deliver`; #1107); the reader finds three tabs and To do's seeded rows in order
-# with its count, To do shown; and the ring that was on before is off. A second click closes it.
+# with its count, To do shown. Then Chat's tab event, a task written into the store, and To do's
+# tab event: To do reads again and shows it, the ring still off (panel_tab_read_verdict). A
+# second click closes it.
 panel_tabs_show_the_seed() {
-  local t=panel_tabs_show_the_seed sent why before ring
+  local t=panel_tabs_show_the_seed sent why before ring opened id
   mkdir -p "$work/panel"
   if [ -z "${RIG_READER:-}" ]; then
     not_ok "$t" "no accessibility reader (RIG_READER is not set)"
@@ -1192,6 +1220,9 @@ panel_tabs_show_the_seed() {
   if ! until_n 10 panel_read; then
     not_ok "$t" "no window titled $PANEL_TITLE 10 s after a click on Hyper: $(head -c 300 "$work/panel/tree.jsonl" 2> /dev/null)"
   else
+    # 5.7: the opening on To do clears the ring itself, before any tab event.
+    until_n 5 ring_off
+    opened=$(ring_lit)
     sent=$(rig_post /rig/panel/2 '{"n":0}')
     if [ "$(echo "$sent" | jq -r '.delivered // false' 2> /dev/null)" != true ]; then
       not_ok "$t" "the tab event reached no panel: ${sent:-no answer}"
@@ -1199,9 +1230,20 @@ panel_tabs_show_the_seed() {
       sleep 1
       panel_read
       panel_keep seed
-      until_n 5 ring_off
       why=$(panel_tabs_verdict "$work/panel/tree.jsonl")
-      ring=$(panel_ring_verdict "$before" "$(ring_lit)") || why="${why:+$why; }$ring"
+      ring=$(panel_ring_verdict "$before" "$opened") || why="${why:+$why; }on opening, $ring"
+      if [ -z "$why" ]; then
+        rig_post /rig/panel/2 '{"n":1}' > /dev/null
+        sleep 0.5
+        unseed_task "$PANEL_TAB_READ_TASK"
+        seed_today_task "$PANEL_TAB_READ_TASK" > /dev/null
+        id=$(task_id "$PANEL_TAB_READ_TASK")
+        rig_post /rig/panel/2 '{"n":0}' > /dev/null
+        until_n 5 panel_has_task_row "$id"
+        panel_keep "$t-tab-read"
+        why=$(panel_tab_read_verdict "$work/panel/tree.jsonl" "$id" "$(ring_lit)")
+        unseed_task "$PANEL_TAB_READ_TASK"
+      fi
       if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
     fi
   fi
@@ -1251,6 +1293,7 @@ panel_shortcut_hyper_hidden() {
 }
 # The reader finds no window titled $PANEL_TITLE (it exits 1 then; rig/probe/Reader.swift).
 panel_gone() { ! panel_read; }
+panel_has_task_row() { [ -n "$1" ] && panel_read && panel_has "$work/panel/tree.jsonl" "row:task:$1"; }
 
 # --- Spec 1049 slice 3: the rig's pieces for To do's checks (AC-7, AC-8, #1107) -----------------
 #

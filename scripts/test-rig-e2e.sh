@@ -314,6 +314,11 @@ verdict_is 0 "#1107: the task added while open shows as its row" on_tree "$row" 
 verdict_is 1 "#1107: no row of that task is red" on_tree '{"id":"row:task:8","label":"Call the bank"}\n' panel_follows_verdict 9
 verdict_is 1 "#1107: a row of that id with other words is red" on_tree '{"id":"row:task:9","label":"Water the plants"}\n' panel_follows_verdict 9
 
+verdict_is 0 "AC-7 (5.7): To do's tab event read the task written meanwhile, ring off" on_tree '{"id":"tab:todo","value":1}\n{"id":"row:task:7","label":"Water the plants"}\n' panel_tab_read_verdict 7 false
+verdict_is 1 "AC-7 (5.7): no row of that task after To do's tab event is red (tab_shown read nothing)" on_tree '{"id":"tab:todo","value":1}\n{"id":"row:task:6"}\n' panel_tab_read_verdict 7 false
+verdict_is 1 "AC-7 (5.7): the ring on after To do's tab event is red" on_tree '{"id":"row:task:7"}\n' panel_tab_read_verdict 7 true
+verdict_is 1 "AC-7 (5.7): no task written is red" on_tree '{"id":"row:task:7"}\n' panel_tab_read_verdict '' false
+
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
 verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'
