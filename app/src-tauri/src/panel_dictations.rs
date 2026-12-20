@@ -507,6 +507,7 @@ mod tests {
         let mut d = Dictations::default();
         let first = d.next_read();
         let second = d.next_read();
+        assert!(second > first, "each read gets a newer number");
         assert!(d.newer_read(second));
         assert!(!d.newer_read(first));
     }
