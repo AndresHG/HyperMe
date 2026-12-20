@@ -546,6 +546,38 @@ async fn an_issue_already_closed_at_github_is_known_before_the_offer() {
     );
 }
 
+/// Issue #1138 (mutation run of PR 1170): a mirror whose link names no issue cannot be read, so
+/// it is counted as unchecked and no read is made for it.
+#[tokio::test]
+async fn a_mirror_whose_link_names_no_issue_is_counted_unchecked() {
+    let fake = FakeIssues::default();
+    fake.set(vec![issue("a/b", 1, "Listed")]);
+    let store = MemoryTaskStore::default();
+    store
+        .add(NewTask {
+            title: "Linkless".to_owned(),
+            notes: None,
+            day: None,
+            due: None,
+            source: Source::Mirror {
+                name: pull().server,
+                account: Some("github:work".to_owned()),
+                reference: "r1".to_owned(),
+                url: None,
+                untrusted: false,
+            },
+            blocked_by: vec![],
+            created_at: 0,
+            arrived_day: now().date(),
+            check_date: false,
+        })
+        .await
+        .unwrap();
+    let report = sync_now(&fake, &store).await;
+    assert_eq!(report.unchecked, 1);
+    assert_eq!(fake.calls_of("issue_read"), 0);
+}
+
 /// Another account's mirrors are never closed by this account's sync.
 #[tokio::test]
 async fn another_accounts_mirrors_are_left_alone() {
