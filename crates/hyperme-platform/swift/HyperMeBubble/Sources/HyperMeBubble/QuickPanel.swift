@@ -72,23 +72,113 @@ final class QuickPanelAskCell: NSTextFieldCell {
 }
 
 /// The ask box. A click is a request to Rust (`ask_focus`); the box takes the cursor only once
-/// Rust answers with `focus_box(true)` (5.4). Its own delegate, for Esc.
+/// Rust answers with `focus_box(true)` (5.4). Its own delegate, for Esc, ↵ and every edit. It
+/// wraps, and grows to three lines, then scrolls (5.5, Q-7).
 final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     var mayTakeCursor: () -> Bool = { false }
     var onRequest: (() -> Void)?
-    /// Esc in the box with the cursor (R-24): Rust gives the keyboard back. A second Esc, with
-    /// the box let go, is the sheet keys' (slice 5).
+    /// Esc in the box with the cursor (R-24): `ask_escape`; Rust cancels a dictation or gives the
+    /// keyboard back, and a second Esc, with the box let go, is the panel keys' (5.4).
     var onEscape: (() -> Void)?
+    /// ↵ in the box: its text, and whether the key is held down (a repeat). Rust owns the ↵
+    /// phases (7.6); Swift sends every ↵.
+    var onSubmit: ((String, Bool) -> Void)?
+    /// Every edit and caret move: the text and the caret, a UTF-16 offset (`ask_edited`).
+    var onEdited: ((String, Int) -> Void)?
+    /// The text changed: the box may grow or shrink.
+    var onTextChange: (() -> Void)?
+    /// The key event being handled; tests replace it.
+    var currentEvent: () -> NSEvent? = { NSApp.currentEvent }
+    /// What was last reported, so a caret move that changed nothing is not sent twice.
+    private var reported: (text: String, caret: Int)?
+    /// Texts sent and not yet seen back in a model, oldest first: a model that brings one back is
+    /// late, and drawing it would undo what was typed since.
+    private(set) var unseen: [String] = []
+    /// Set while Rust's text is put in the box, so that is not reported back.
+    private var applying = false
 
-    /// Esc reaches the field editor's delegate as `cancelOperation:`; it lets the box go only
-    /// while the box may have the cursor. Any other command is the field editor's own.
+    /// Esc reaches the field editor's delegate as `cancelOperation:`, ↵ as `insertNewline:`;
+    /// ⇧↵ (and ⌃↵, `insertLineBreak:`) makes a new line and is never sent. Only while the box may
+    /// have the cursor; any other command is the field editor's own.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard commandSelector == #selector(NSResponder.cancelOperation(_:)), mayTakeCursor() else {
+        guard mayTakeCursor() else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.cancelOperation(_:)):
+            onEscape?()
+            return true
+        case #selector(NSResponder.insertNewline(_:)) where currentEvent()?.modifierFlags.contains(.shift) == true,
+             #selector(NSResponder.insertLineBreak(_:)):
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            let event = currentEvent()
+            unseen = []
+            onSubmit?(textView.string, event?.type == .keyDown && event?.isARepeat == true)
+            return true
+        default:
             return false
         }
-        onEscape?()
-        return true
     }
+
+    func controlTextDidChange(_ obj: Notification) {
+        onTextChange?()
+        report()
+    }
+
+    /// The field editor's caret moved.
+    @objc func textViewDidChangeSelection(_ notification: Notification) { report() }
+
+    /// Sends the text and the caret (the end of the selection, in UTF-16) when either changed.
+    func report() {
+        guard !applying, let editor = currentEditor() else { return }
+        let range = editor.selectedRange
+        let now = (text: editor.string, caret: range.location + range.length)
+        guard reported.map({ $0.text != now.text || $0.caret != now.caret }) ?? true else { return }
+        reported = now
+        if unseen.last != now.text {
+            unseen.append(now.text)
+            if unseen.count > 64 { unseen.removeFirst() }
+        }
+        onEdited?(now.text, now.caret)
+    }
+
+    /// Rust's text and caret (5.5): drawn unless the model is late (it brings back a text this box
+    /// sent, typed over since). With the cursor in the box the caret moves there; the cursor stays.
+    func apply(text: String, caret: Int) {
+        guard let editor = currentEditor() else {
+            unseen = []
+            reported = nil
+            if stringValue != text { stringValue = text }
+            return
+        }
+        if editor.string == text {
+            unseen = []
+            return
+        }
+        if let k = unseen.firstIndex(of: text) {
+            unseen.removeFirst(k + 1)
+            return
+        }
+        applying = true
+        editor.string = text
+        editor.selectedRange = NSRange(location: min(max(caret, 0), (text as NSString).length), length: 0)
+        applying = false
+        unseen = []
+        reported = (text, editor.selectedRange.location)
+        onTextChange?()
+    }
+
+    /// The caret Rust holds, once the box takes the cursor (AppKit would select the whole text).
+    func placeCaret(_ caret: Int) {
+        guard let editor = currentEditor() else { return }
+        applying = true
+        editor.selectedRange = NSRange(location: min(max(caret, 0), (editor.string as NSString).length), length: 0)
+        applying = false
+        reported = (editor.string, editor.selectedRange.location)
+    }
+
+    /// The text, while typed or not.
+    var shownText: String { currentEditor()?.string ?? stringValue }
 
     /// Not even AppKit's first key view when the panel is ordered in takes the cursor before Rust.
     override var acceptsFirstResponder: Bool { mayTakeCursor() && super.acceptsFirstResponder }
@@ -132,11 +222,22 @@ final class QuickPanelView: NSView {
         field.cell = QuickPanelAskCell(textCell: "")
         field.isEditable = true
         field.isSelectable = true
-        field.cell?.isScrollable = true
-        field.cell?.wraps = false
+        // It wraps and grows to three lines, then scrolls (5.5).
+        field.usesSingleLineMode = false
+        field.cell?.isScrollable = false
+        field.cell?.wraps = true
+        field.lineBreakMode = .byWordWrapping
         field.delegate = field
         return field
     }()
+    /// The box's height: one line in `controlHeightLarge`, up to three.
+    private var askHeight: NSLayoutConstraint!
+    /// "Listening…" or "Writing…" under the box (5.5), in the secondary label colour.
+    let askLine = NSTextField(labelWithString: "")
+    /// Chat's thread (slice 5), in the list's place on tab 1.
+    let chatView = QuickPanelChatView()
+    /// The tab last drawn: an ask failure's Retry is the ask's on Chat.
+    private var shownTab = -1
     private let tabBar = NSStackView()
     private var drawnTabs: [PanelTab] = []
 
@@ -199,6 +300,15 @@ final class QuickPanelView: NSView {
 
         rowList.setContentHuggingPriority(.defaultLow, for: .vertical)
         rowList.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        chatView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        chatView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        chatView.isHidden = true
+        askField.onTextChange = { [weak self] in self?.fitAsk() }
+        askLine.font = .systemFont(ofSize: Tokens.Text.callout)
+        askLine.textColor = Tokens.Color.pillLabelSecondary
+        askLine.isSelectable = false
+        askLine.setAccessibilityIdentifier("ask-line")
+        askLine.isHidden = true
 
         noteLabel.font = .systemFont(ofSize: Tokens.Text.callout)
         noteLabel.textColor = Tokens.Color.redText
@@ -229,8 +339,8 @@ final class QuickPanelView: NSView {
 
         let separators = [separator(), separator()]
         let column = NSStackView(views: [
-            header, tabRow, separators[0], emptyLabel, rowList, noteLine, infoLabel, separators[1],
-            askField,
+            header, tabRow, separators[0], emptyLabel, rowList, chatView, noteLine, infoLabel, separators[1],
+            askField, askLine,
         ])
         column.orientation = .vertical
         // Centred: the separators run edge to edge, the rest sits inside the panel's inset.
@@ -245,6 +355,7 @@ final class QuickPanelView: NSView {
         // to its tallest view (Open in HyperMe, `controlHeightSmall`), a conflict in every layout.
         for line in [tabRow, noteLine] { line.setHuggingPriority(.required, for: .vertical) }
         column.setCustomSpacing(Tokens.Space.n2, after: header)
+        column.setCustomSpacing(Tokens.Space.n1, after: askField)
         emptyLabel.setContentHuggingPriority(.defaultLow, for: .vertical)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
@@ -258,11 +369,14 @@ final class QuickPanelView: NSView {
             emptyLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner - 2 * Tokens.Space.n2),
             // So does the quiet line ("Copied", "The GitHub issue is still closed."): one text edge.
             infoLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner - 2 * Tokens.Space.n2),
-            askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge),
+            // The phase line's words start where the box's text does.
+            askLine.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner - 2 * Tokens.Space.n2),
             tabBar.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight + 2 * inset),
             header.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight),
         ]
-        for v in [header, tabRow, rowList, noteLine, askField] as [NSView] {
+        askHeight = askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge)
+        constraints.append(askHeight)
+        for v in [header, tabRow, rowList, chatView, noteLine, askField] as [NSView] {
             constraints.append(v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner))
         }
         for s in separators {
@@ -314,13 +428,24 @@ final class QuickPanelView: NSView {
         // line's place still takes the list's height, so the panel keeps its frame, header and
         // bottom bar in every state (design pass, round 2).
         emptyLabel.stringValue = model.retry ? "" : model.empty
-        emptyLabel.isHidden = !model.rows.isEmpty
-        rowList.isHidden = model.rows.isEmpty && model.more == nil && model.doneLine == nil
+        // Chat says its empty line only with no thread and no question being answered (5.7).
+        let chatEmpty = model.chat.map { !$0.thread && $0.turns.isEmpty } ?? false
+        emptyLabel.isHidden = model.chat == nil ? !model.rows.isEmpty : !chatEmpty
+        rowList.isHidden = model.chat != nil || (model.rows.isEmpty && model.more == nil && model.doneLine == nil)
         rowList.draw(model)
+        if let chat = model.chat, !chatEmpty {
+            // A switch to Chat, or its thread showing again, starts at the newest turn.
+            let toEnd = chatView.isHidden
+            chatView.isHidden = false
+            chatView.draw(chat, toEnd: toEnd)
+        } else {
+            chatView.isHidden = true
+        }
+        shownTab = model.tab
         noteLabel.stringValue = model.note ?? ""
         noteLabel.toolTip = model.note
         noteLine.isHidden = model.note == nil
-        placeNote(atTop: model.rows.isEmpty)
+        placeNote(atTop: chatView.isHidden && model.rows.isEmpty, under: chatView.isHidden ? rowList : chatView)
         noteLabel.isHidden = model.note == nil
         retryButton.isHidden = !model.retry
         infoLabel.stringValue = model.info ?? ""
@@ -331,8 +456,36 @@ final class QuickPanelView: NSView {
                 .foregroundColor: Tokens.Color.pillLabelTertiary,
                 .font: NSFont.systemFont(ofSize: Tokens.Text.body),
             ])
-        // Rust's text is the box's text unless the user is typing in it.
-        if askField.currentEditor() == nil { askField.stringValue = model.ask.text }
+        // Rust's text and caret, without taking the cursor (5.5).
+        askField.apply(text: model.ask.text, caret: model.ask.caret)
+        askLine.stringValue = model.ask.line
+        askLine.isHidden = model.ask.line.isEmpty
+        fitAsk()
+        if !chatView.isHidden { chatView.settle() }
+    }
+
+    /// The box's height for its text: one line, up to three, then it scrolls (5.5).
+    func fitAsk() {
+        guard let font = askField.font else { return }
+        let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        // The box's width inside the panel's inset, less the cell's inset and its text padding.
+        let width = max(bounds.width - 2 * Tokens.Space.n3 - 2 * Tokens.Space.n2 - 4, 1)
+        var text = askField.shownText
+        if text.isEmpty || text.hasSuffix("\n") { text += " " }
+        let height = NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
+            with: NSSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        ).height
+        let lines = min(3, max(1, Int((height / lineHeight).rounded())))
+        let grown = CGFloat(lines) * lineHeight + Tokens.Size.controlHeightLarge - lineHeight
+        let wanted = lines == 1 ? Tokens.Size.controlHeightLarge : grown
+        if askHeight.constant != wanted { askHeight.constant = wanted }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let wider = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if wider { fitAsk() }
     }
 
     private func buildTabs(_ tabs: [PanelTab]) {
@@ -381,8 +534,9 @@ final class QuickPanelView: NSView {
 
     /// With no rows, the red line and Retry sit where the empty line's words go: at the top of
     /// the list's place, on its text edge ("a state's words sit at the top of the middle"); with
-    /// rows, under them. The empty line, without words, still takes the height below.
-    private func placeNote(atTop: Bool) {
+    /// rows (or Chat's turns), under `under`. The empty line, without words, still takes the
+    /// height below.
+    private func placeNote(atTop: Bool, under: NSView) {
         guard let column = noteLine.superview as? NSStackView,
               let empty = column.arrangedSubviews.firstIndex(of: emptyLabel),
               let at = column.arrangedSubviews.firstIndex(of: noteLine)
@@ -391,8 +545,8 @@ final class QuickPanelView: NSView {
         noteLine.edgeInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
         if atTop, at != empty - 1 {
             column.insertArrangedSubview(noteLine, at: empty)
-        } else if !atTop, let rows = column.arrangedSubviews.firstIndex(of: rowList), at != rows + 1 {
-            column.insertArrangedSubview(noteLine, at: rows + (at < rows ? 0 : 1))
+        } else if !atTop, let list = column.arrangedSubviews.firstIndex(of: under), at != list + 1 {
+            column.insertArrangedSubview(noteLine, at: list + (at < list ? 0 : 1))
         }
     }
 
@@ -415,5 +569,7 @@ final class QuickPanelView: NSView {
 
     @objc private func openPressed() { onIntent?("home", "open") }
 
-    @objc private func retryPressed() { onIntent?("note", "retry") }
+    /// On Chat the red line is an ask's failure: Retry asks again (`ask` / `retry`); elsewhere it
+    /// reads To do again (7.6).
+    @objc private func retryPressed() { onIntent?(shownTab == 1 ? "ask" : "note", "retry") }
 }
