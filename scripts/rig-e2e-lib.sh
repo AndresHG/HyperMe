@@ -2252,7 +2252,7 @@ offer_shown() { panel_read && [ "$(panel_offer_state "$work/panel/tree.jsonl" "$
 panel_closed_offer_verdict() {
   local bad=0 state
   state=$(panel_offer_state "$1" "$2")
-  if [ "$3" != done ]; then echo "the tick left $2 ${3:-(unread)}, not done"; bad=1; fi
+  if [ "$3" != "done" ]; then echo "the tick left $2 ${3:-(unread)}, not done"; bad=1; fi
   if [ "$state" != none ]; then echo "an offer ($state) shows under $2 for an issue already closed"; bad=1; fi
   if [ "$4" != "$5" ]; then echo "the GitHub stand-in's closes changed with the tick ('$4' then '$5')"; bad=1; fi
   return "$bad"
