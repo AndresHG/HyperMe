@@ -479,7 +479,8 @@ report_measured() { # <check> <status> <why>
       # A passing check's numbers (the soak's growth, idle, key-down) stay in the report.
       if [ -n "$3" ]; then while read -r l; do say "#   $l"; done <<< "$3"; fi
       ;;
-    # live_close turns the run's exit non-zero for it, through live_verdict.
+    # live_close turns the run's exit non-zero for it, through live_verdict, except soak, idle and
+    # budgets on a run started with --no-soak (issue 1156).
     3) say "ok $1 # SKIP $(echo "$3" | tr '\n' ' ' | sed 's/ *$//')" ;;
     *) not_ok "$1" "$3" ;;
   esac
@@ -678,9 +679,13 @@ recorded_count() {
 # Issue 1156: <no soak> `true` for a run started with --no-soak, which was not asked for the soak,
 # idle or budgets: the verdict leaves those three out, as the workflow's does (judged_quarantine),
 # so their `# SKIP` lines (not run, never passed) do not turn the exit line red. They must still be
-# reported once. A run with the soak (the default, `false`) never leaves them out.
+# reported once, and a `not ok` of theirs is red still. A run with the soak (the default, `false`)
+# never leaves them out.
 live_close() { # <list> [no soak: true|false]
-  if ! live_verdict "$1" "$(judged_quarantine "${2:-false}" "")" > /dev/null; then
+  local t red=0
+  live_verdict "$1" "$(judged_quarantine "${2:-false}" "")" > /dev/null || red=1
+  for t in $RETRY_LEAVES_OUT; do grep -qx "not ok $t" "$tap" && red=1; done
+  if [ "$red" -ne 0 ]; then
     [ "$failures" -ne 0 ] || failures=1
   else
     failures=0

@@ -452,6 +452,18 @@ no_soak_green() { [ "$(no_soak_close true "ok one")" = "# exit 0" ] && grep -qx 
 expect 0 "issue 1156: a run without the soak, every check it ran ok, ends '# exit 0' and keeps the three skips" no_soak_green
 no_soak_red() { [ "$(no_soak_close true "not ok one")" = "# exit 1" ]; }
 expect 0 "issue 1156: a run without the soak with a red check still ends '# exit 1'" no_soak_red
+no_soak_red_soak() {
+  tap="$scratch/ns3.tap"
+  printf '# live\nok one\nnot ok soak\n' > "$tap"
+  failures=0
+  for c in idle budgets; do report_measured "$c" 3 "not measured: not run (--no-soak)" > /dev/null; done
+  live_close "$scratch/checks-ns.txt" true > /dev/null
+  [ "$(tail -1 "$tap")" != "# exit 0" ]
+}
+expect 0 "issue 1156: a run without the soak whose soak says not ok still ends non-zero" no_soak_red_soak
+# shellcheck disable=SC2016 # written as is
+close_wired() { grep -qx '  if \[ "\$soak" = 1 \]; then live_close "\$checks" false; else live_close "\$checks" true; fi' "$root/scripts/rig-live.sh"; }
+expect 0 "issue 1156: rig-live.sh leaves the three out of its exit line only when run with --no-soak" close_wired
 night_unmeasured() { [ "$(no_soak_close false "ok one")" = "# exit 1" ]; }
 expect 0 "issue 1156: a run with the soak whose soak was not measured still ends '# exit 1'" night_unmeasured
 no_soak_unreported() {
@@ -1167,6 +1179,8 @@ printf '# live\nok one\nok soak # SKIP not measured: not run on the retry (desig
 merged_no_soak() { [ "$(merge_reports "$scratch/checks-mn.txt" "$scratch/mn1.tap" "$scratch/mn2.tap" "$1" | tr '\n' '|')" = "$2" ]; }
 expect 0 "issue 1156: a run without the soak, ok after the retry, ends its merged report '# exit 0'" merged_no_soak true "# live|ok one|ok soak # SKIP not measured: not run (--no-soak)|# exit 0|"
 expect 0 "issue 1156: a night with the soak not measured ends its merged report '# exit 1'" merged_no_soak false "# live|ok one|ok soak # SKIP not measured: not run (--no-soak)|# exit 1|"
+printf '# live\nnot ok one\nnot ok soak\n# exit 1\n' > "$scratch/mn1.tap"
+expect 0 "issue 1156: a run without the soak whose soak says not ok ends its merged report '# exit 1'" merged_no_soak true "# live|ok one|not ok soak|# exit 1|"
 
 # --- The night's word for the tracking issue: red, green, or unreliable (green only on retry) ---
 printf 'live::one\nlive::two\n' > "$scratch/checks-n.txt"
