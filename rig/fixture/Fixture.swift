@@ -26,6 +26,7 @@
 //   select <location> <length>   sets the text field's selection
 //   state <tag>                  writes one state line, as above
 //   value <file>                 writes the text field's text to <file>
+//   clear                        empties the text field (spec 1049 AC-7: before a paste again)
 //   mark <word>                  writes `mark <word>`
 //   quit
 //
@@ -161,6 +162,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
             write("state \(rest) active=\(NSApp.isActive ? 1 : 0) key=\(window.isKeyWindow ? 1 : 0) front=\(front) responder=\(responder()) sel=\(selection()) text=\(field.stringValue.count) secure=\(secure.stringValue.count)")
         case "value":
             try? field.stringValue.write(toFile: rest, atomically: true, encoding: .utf8)
+        case "clear":
+            field.stringValue = ""
         case "mark":
             write("mark \(rest)")
         case "quit":

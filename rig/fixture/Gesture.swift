@@ -5,9 +5,13 @@
 //
 //   gesture move <x> <y>       the pointer to a point (global, top-left origin)
 //   gesture click <x> <y>      the pointer there, then one left click
-//   gesture key escape|down|return|shift_return|cmd_z hid|session
+//   gesture doubleclick <x> <y>
+//                              the pointer there, then two left clicks as a double-click: the
+//                              second press and release carry click state 2 (spec 1049 AC-7)
+//   gesture key escape|down|return|shift_return|cmd_z|cmd_return hid|session
 //                              one press of that key, with its modifier when it has one, at that
-//                              level (spec 1049 slice 3: the panel's keys as a hand types them)
+//                              level (spec 1049 slice 3: the panel's keys as a hand types them;
+//                              slice 4: ⌘↵, paste again)
 //   gesture dock <pid>         one left click on that app's tile in the Dock (#1028), found
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
@@ -41,7 +45,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|return|shift_return|cmd_z hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|return|shift_return|cmd_z|cmd_return hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -89,6 +93,21 @@ func leftClick(_ at: CGPoint) {
     usleep(300_000)
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left))
     post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left))
+}
+
+// A double-click as a hand makes one: the pointer there, then two presses and releases within the
+// double-click interval, the first pair with click state 1 and the second with 2, which is what
+// AppKit reads as `clickCount` (spec 1049 AC-7).
+func doubleClick(_ at: CGPoint) {
+    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
+    usleep(300_000)
+    for state in [1, 2] as [Int64] {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
+            event?.setIntegerValueField(.mouseEventClickState, value: state)
+            post(event)
+        }
+    }
 }
 
 // The centre of the app's Dock tile, by its name: the Dock's list holds one item per tile.
@@ -238,13 +257,15 @@ case "move":
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
 case "click":
     leftClick(point())
+case "doubleclick":
+    doubleClick(point())
 case "key":
     // `hid` posts where a keyboard's keys enter; `session` where the login session's do (after
     // the HID level's taps).
     // Virtual key codes as a US keyboard sends them; the flags are written out on the line before
-    // each post (issue 960), Shift or Command on the press of ⇧↵ and ⌘Z only.
+    // each post (issue 960), Shift or Command on the press of ⇧↵, ⌘Z and ⌘↵ only.
     // `a`: a plain letter, typing into the app in front (spec 1049 5.4: it lets the panel keys go).
-    let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "return": 36, "shift_return": 36, "cmd_z": 6, "a": 0]
+    let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "return": 36, "shift_return": 36, "cmd_z": 6, "cmd_return": 36, "a": 0]
     guard args.count == 3, let code = codes[args[1]], ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for down in [true, false] {
@@ -255,7 +276,7 @@ case "key":
         if down && args[1] == "shift_return" {
             event.flags = .maskShift
             event.post(tap: at)
-        } else if down && args[1] == "cmd_z" {
+        } else if down && (args[1] == "cmd_z" || args[1] == "cmd_return") {
             event.flags = .maskCommand
             event.post(tap: at)
         } else {

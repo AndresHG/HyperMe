@@ -708,6 +708,80 @@ expect 0 "#1107: tabs with no frame to click are red" tab_status 1 chat todo nof
 tab_click_status_none() { local got=0; tab_click_verdict "$scratch/no-tabs" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
 expect 0 "#1107: no tree after a click on Hyper is not measured" tab_click_status_none
 
+# --- Spec 1049 slice 4 (AC-7): paste again and double-click on Dictations (made-up trees) --------
+# dictation_trees <folder> <fault>: the files rig-live.sh keeps, good unless <fault> names one
+# thing wrong; `none` leaves out the first tree.
+dictation_trees() {
+  local d=$1 shown=dictations first=41 value="Remind me to water the plants on Friday." keys=""
+  rm -rf "$d"
+  mkdir -p "$d"
+  case "$2" in
+    todo) shown=todo ;;
+    older) first=40 ;;
+    twice) value="Remind me to water the plants on Friday.Remind me to water the plants on Friday." ;;
+    keys) keys='keydown code=36' ;;
+  esac
+  printf '41\tRemind me to water the plants on Friday.\n' > "$d/newest.tsv"
+  tree() { # <shown tab>
+    printf '{"depth":0,"role":"AXWindow","title":"Quick panel"}\n'
+    for t in todo chat dictations; do
+      printf '{"depth":1,"frame":[600,300,80,28],"id":"tab:%s","role":"AXButton","value":%s}\n' "$t" "$([ "$1" = "$t" ] && echo 1 || echo 0)"
+    done
+    if [ "$1" = dictations ]; then
+      printf '{"depth":2,"frame":[600,340,400,28],"id":"row:dictation:%s","title":"Remind me to water the plants on Friday."}\n' "$first"
+      printf '{"depth":2,"frame":[600,370,400,28],"id":"row:dictation:39","title":"Remind me to water the plants on Friday."}\n'
+    fi
+  }
+  [ "$2" = none ] || tree todo > "$d/opened.jsonl"
+  tree "$shown" > "$d/dictations.jsonl"
+  [ "$2" = novalue ] || printf '%s' "$value" > "$d/value.txt"
+  printf '%s' "${keys:+$keys
+}" > "$d/keys.txt"
+}
+paste_again_status() { # <want status> <fault>
+  local got=0
+  dictation_trees "$scratch/paste-again" "$2"
+  paste_again_verdict "$scratch/paste-again" > "$scratch/pa.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "AC-7: Dictations not shown after a click on its tab is red" paste_again_status 1 todo
+expect 0 "AC-7: a first row other than the newest dictation is red" paste_again_status 1 older
+expect 0 "AC-7: a field that holds the text twice (or the old text) is red" paste_again_status 1 twice
+expect 0 "AC-7: no field read after ⌘↵ is red" paste_again_status 1 novalue
+expect 0 "AC-7: a panel key that reached the fixture is red" paste_again_status 1 keys
+expect 0 "AC-7: no tree after a click on Hyper is not measured (paste again)" paste_again_status 3 none
+expect 0 "AC-7: ⌘↵ on the newest dictation pastes its text alone into the fixture" paste_again_status 0 good
+# double_click_files <folder> <fault>: as rig-live.sh keeps them, good unless <fault> names one.
+double_click_files() {
+  local d=$1 clip="Remind me to water the plants on Friday." hash="#history/41" gone=yes
+  rm -rf "$d"
+  mkdir -p "$d"
+  case "$2" in
+    clip) clip="rig-live clipboard 1234" ;;
+    hash) hash="#history" ;;
+    stayed) gone="" ;;
+  esac
+  printf '41\tRemind me to water the plants on Friday.\n' > "$d/newest.tsv"
+  if [ "$2" != none ]; then
+    printf '{"depth":2,"frame":[600,340,400,28],"id":"row:dictation:%s"}\n' "$([ "$2" = norow ] && echo 40 || echo 41)" > "$d/opened.jsonl"
+  fi
+  printf '%s' "$clip" > "$d/clip.txt"
+  printf '%s\n' "$hash" > "$d/hash.txt"
+  [ -z "$gone" ] || echo yes > "$d/gone.txt"
+}
+double_click_status() { # <want status> <fault>
+  local got=0
+  double_click_files "$scratch/double-click" "$2"
+  double_click_verdict "$scratch/double-click" > "$scratch/dc.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "AC-7: no row of the newest dictation to double-click is red" double_click_status 1 norow
+expect 0 "AC-7: a double-click that left the clipboard as it was is red" double_click_status 1 clip
+expect 0 "AC-7: a double-click that opened Home elsewhere than the item is red" double_click_status 1 hash
+expect 0 "AC-7: the panel still open after History opened is red" double_click_status 1 stayed
+expect 0 "AC-7: no tree after a click on Hyper is not measured (double-click)" double_click_status 3 none
+expect 0 "AC-7: a double-click copies the dictation, opens History at it and closes the panel" double_click_status 0 good
+
 # --- Spec 1049 slice 3 (AC-8): a hovered mail row (hover_verdict, on made-up reader trees) ------
 # hover_trees <folder> <over: buttons shown, space-separated or none> <away: same> [noframe|nomail]:
 # the reader's lines as rig-live.sh keeps them; `missing` leaves that tree out.
@@ -818,6 +892,8 @@ verdict_for() {
     dock_click_keeps_home) echo dock_verdict ;;
     panel_follows_drag) echo drag_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
+    panel_paste_again) echo paste_again_verdict ;;
+    panel_double_click_opens_history) echo double_click_verdict ;;
     panel_mail_row_hover) echo hover_verdict ;;
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;

@@ -281,6 +281,56 @@ menu_keys_verdict() { # <folder>
   echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
 }
 
+# Spec 1049 AC-7 (slice 4): ⌘↵ pastes a dictation again into the app in front. <folder> holds:
+#   newest.tsv        the newest done dictation in the store, `<id><tab><text>`
+#   opened.jsonl      the reader's tree after a real click on Hyper
+#   dictations.jsonl  after a real click at the centre of the Dictations tab's frame
+#   value.txt         the fixture's field after a real ↓ and a real ⌘↵, the field emptied before
+#   keys.txt          every key the fixture received from the ↓ on
+# Dictations must show with that dictation as its first row; the field then holds exactly its
+# text, and neither ↓ nor ↵ reached the fixture (the panel held them). Not measured (3) without
+# the first tree (no reader, or no Hyper to click); red for the first step that did not happen.
+paste_again_verdict() { # <folder>
+  local d=$1 id text first got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  IFS=$'\t' read -r id text < "$d/newest.tsv" 2> /dev/null
+  [ -n "${id:-}" ] && [ -n "${text:-}" ] || { echo "no done dictation in the store to paste again"; return 1; }
+  panel_point "$d/opened.jsonl" tab:dictations > /dev/null || { echo "no Dictations tab with a frame after a click on Hyper"; return 1; }
+  got=$(panel_shown_tab "$d/dictations.jsonl")
+  [ "$got" = tab:dictations ] || { echo "after a real click on Dictations the tab shown was '${got}'"; return 1; }
+  first=$(panel_rows "$d/dictations.jsonl" | head -1)
+  [ "$first" = "dictation:$id" ] || { echo "Dictations' first row is '${first}', not the newest dictation:$id"; return 1; }
+  [ -r "$d/value.txt" ] || { echo "the fixture's field could not be read after ⌘↵"; return 1; }
+  got=$(cat "$d/value.txt")
+  [ "$got" = "$text" ] || { echo "after a real ↓ and ⌘↵ the fixture's field holds '${got}', not '$text'"; return 1; }
+  [ -r "$d/keys.txt" ] || { echo "no log of the fixture's keys (keys.txt)"; return 1; }
+  if grep -qE '^keydown code=(36|125)$' "$d/keys.txt"; then
+    echo "the panel's keys reached the fixture: $(grep -E '^keydown code=(36|125)$' "$d/keys.txt" | tr '\n' ' ')"
+    return 1
+  fi
+  echo "a real ↓ and ⌘↵ on Dictations pasted dictation:$id into the fixture, and neither key reached it"
+}
+
+# Spec 1049 AC-7 (slice 4): a real double-click on a dictation copies it and opens History at it.
+# <folder> holds newest.tsv (as above), opened.jsonl (the reader's tree with Dictations shown),
+# clip.txt (the clipboard after the double-click), hash.txt (Home's location.hash) and gone.txt
+# (`yes` when the panel had closed). Not measured (3) without the tree; red when the newest
+# dictation had no row with a frame, the clipboard does not hold its text, Home is not at
+# #history/<id>, or the panel stayed.
+double_click_verdict() { # <folder>
+  local d=$1 id text got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  IFS=$'\t' read -r id text < "$d/newest.tsv" 2> /dev/null
+  [ -n "${id:-}" ] && [ -n "${text:-}" ] || { echo "no done dictation in the store to double-click"; return 1; }
+  panel_point "$d/opened.jsonl" "row:dictation:$id" > /dev/null || { echo "no row:dictation:$id with a frame on Dictations"; return 1; }
+  got=$(cat "$d/clip.txt" 2> /dev/null)
+  [ "$got" = "$text" ] || { echo "after a real double-click the clipboard holds '${got}', not '$text'"; return 1; }
+  got=$(cat "$d/hash.txt" 2> /dev/null)
+  [ "$got" = "#history/$id" ] || { echo "after a real double-click Home's address is '${got}', not #history/$id"; return 1; }
+  [ "$(cat "$d/gone.txt" 2> /dev/null)" = yes ] || { echo "the panel stayed open after History opened"; return 1; }
+  echo "a real double-click on dictation:$id copied it and opened History at it, and the panel closed"
+}
+
 DRAG_HOLD_PT=1
 DRAG_HOP_MS=250
 DRAG_HOP_BACK_MS=400
