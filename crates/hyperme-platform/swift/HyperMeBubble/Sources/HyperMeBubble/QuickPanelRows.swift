@@ -255,6 +255,13 @@ final class QuickPanelRowView: NSView {
         }
     }
 
+    /// VoiceOver's press on a dictation copies it, as a click on its body does (R-12).
+    override func accessibilityPerformPress() -> Bool {
+        guard isDictation else { return false }
+        onAction?(self, "copy", self)
+        return true
+    }
+
     /// Draws a new model of the same row; the circle fills in 120 ms when it becomes done.
     func update(_ new: PanelRow, animated: Bool) {
         guard new != row else { return }
@@ -343,6 +350,10 @@ final class QuickPanelRowView: NSView {
         setAccessibilityIdentifier("row:" + row.id)
         setAccessibilityLabel(words)
         setAccessibilityTitle(words)
+        // A dictation is copied by VoiceOver through its Copy action, or its press.
+        setAccessibilityCustomActions(isDictation ? [NSAccessibilityCustomAction(name: "Copy") { [weak self] in
+            self?.accessibilityPerformPress() ?? false
+        }] : [])
         layer?.cornerRadius = isEvent ? Tokens.Radius.card : Tokens.Radius.control
         titleLabel.textColor = titleColor
         titleLabel.lineBreakMode = .byTruncatingTail

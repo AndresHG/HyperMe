@@ -1437,6 +1437,28 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// R-12, AC-7 (Dictations part; review of PR 1143): VoiceOver can copy a dictation as a click
+    /// does: its row's press, or its Copy action, sends `copy`. A To do row's press does nothing.
+    func testADictationIsCopiedByItsAccessibilityPress() throws {
+        let (c, list) = try todoPanel(dictationsModel)
+        let row = try XCTUnwrap(list.row("dictation:41"))
+        XCTAssertTrue(row.accessibilityPerformPress())
+        XCTAssertEqual(intents, [intent("dictation:41", "copy")])
+        let copy = try XCTUnwrap(row.accessibilityCustomActions()?.first)
+        XCTAssertEqual(copy.name, "Copy")
+        XCTAssertTrue(copy.handler?() ?? false)
+        XCTAssertEqual(intents, [intent("dictation:41", "copy"), intent("dictation:41", "copy")])
+        c.apply(.close(cause: 0))
+        events = []
+
+        let (todoC, todoList) = try todoPanel()
+        let task = try XCTUnwrap(todoList.row("task:12"))
+        XCTAssertFalse(task.accessibilityPerformPress())
+        XCTAssertTrue(task.accessibilityCustomActions()?.isEmpty ?? true)
+        XCTAssertEqual(intents, [])
+        todoC.apply(.close(cause: 0))
+    }
+
     /// R-12, AC-7 (Dictations part): a click on a dictation's body, its words or its icon, sends
     /// `copy` at the mouse-down of the first click, before any second click could come; the
     /// second click of a double-click sends `history` as well. A failed one's body still sends
