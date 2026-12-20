@@ -113,7 +113,8 @@ finish() {
 # link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line).
 # `websheet` is `panel` launched without HYPERME_NATIVE_PANEL: the web quick sheet the owner uses
 # until slice 7 turns the native panel on. `empty`, no press and no Google account: To do has
-# nothing (AC-7's empty line). `hidden`, no press, with Hyper hidden ("Show while
+# nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
+# the day starting 3 to 4 minutes after the scenario is written (the header's date turn). `hidden`, no press, with Hyper hidden ("Show while
 # idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
@@ -145,6 +146,13 @@ scenario() {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then echo "hide_hyper = true"; fi
+    # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
+    # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
+    if [ "$1" = dayturn ]; then
+      turn=$((($(date +%s) + 180) / 60 * 60 + 60))
+      echo "$turn" > "$dir/turn.at"
+      echo "day_start = \"$(date -r "$turn" +%H:%M)\""
+    fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
     echo "[speech]"
@@ -194,9 +202,12 @@ scenario() {
         printf '[[tasks]]\ntitle = "%s"\n' "$title"
       done
     fi
+    # Spec 1049 AC-7 (`dayturn`): one overdue task and nothing with an "in …" line or a mail age,
+    # so the only time To do reads again by itself is the day's turn.
+    if [ "$1" = dayturn ]; then printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'; fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either.
-    if [ "$1" != empty ]; then
+    # waiting; no task either. Nor `dayturn`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;

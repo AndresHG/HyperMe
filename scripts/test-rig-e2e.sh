@@ -260,6 +260,19 @@ minute_case 1 "AC-7: no read after the opening's is red" "[1800000010000]"
 minute_case 1 "AC-7: a read just before the minute is red" "[1800000010000,1800000059995]"
 minute_case 1 "AC-7: a read 5 s after the minute is red" "[1800000010000,1800000065000]"
 minute_case 1 "AC-7: no reads at all (null) is red" "null"
+turn_case() { # <want 0|1> <case> <before> <after> <reads>
+  local want=$1 name=$2 got=0
+  (setup tabs > /dev/null && panel_date_turn_verdict "$3" "$4" "$5" 1800000060000 "Saturday 19 December" "Sunday 20 December") \
+    > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+turn_case 0 "AC-7: the header turns at the day's turn, read again 5 ms after it" "Saturday 19 December" "Sunday 20 December" "[1800000010000,1800000060005]"
+turn_case 1 "AC-7: a header still on the day before after the turn is red" "Saturday 19 December" "Saturday 19 December" "[1800000010000,1800000060005]"
+turn_case 1 "AC-7: no read after the turn is red (the date drawn by another read)" "Saturday 19 December" "Sunday 20 December" "[1800000010000]"
+turn_case 1 "AC-7: a header already on the new day before the turn is red" "Sunday 20 December" "Sunday 20 December" "[1800000060005]"
+turn_case 1 "AC-7: a read 4 s after the turn is red" "Saturday 19 December" "Sunday 20 December" "[1800000064000]"
+day=$(setup tabs > /dev/null && TZ=UTC panel_long_day 1797724800)
+if [ "$day" = "Sunday 20 December" ]; then pass "AC-7: the header's date for a moment, as long_day writes it"; else fail "AC-7: the header's date for a moment (${day})"; fi
 empty_tree() { (setup tabs > /dev/null && : > "$work/tree.jsonl" && panel_tabs_verdict "$work/tree.jsonl") > /dev/null 2>&1; }
 if empty_tree; then fail "AC-7: a tree with nothing in it is red"; else pass "AC-7: a tree with nothing in it is red"; fi
 

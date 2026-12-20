@@ -146,11 +146,11 @@ pub fn short_question(question: &str) -> String {
     }
 }
 
-/// When To do should be read again by itself while the panel shows, after a read at `now_ms`
+/// When To do should be read again by itself while the panel shows, after a read at `now_unix_ms`
 /// (Unix ms, as `next_day_ms`; frames A and C): at the next minute when a row has a `soon` line ("in 45 min" is "in 44 min"
 /// a minute on) or a mail row's age is in minutes ("12 min" is "13 min"), and when the day ends (`next_day_ms`), so the header's date is today's. `None`
 /// when neither applies.
-pub fn read_again_at(list: &List, now_ms: u64, next_day_ms: Option<u64>) -> Option<u64> {
+pub fn read_again_at(list: &List, now_unix_ms: u64, next_day_ms: Option<u64>) -> Option<u64> {
     let minute = list
         .rows
         .iter()
@@ -161,8 +161,8 @@ pub fn read_again_at(list: &List, now_ms: u64, next_day_ms: Option<u64>) -> Opti
                         .as_deref()
                         .is_some_and(|n| n == "now" || n.ends_with(" min")))
         })
-        .then(|| (now_ms / 60_000 + 1) * 60_000);
-    [minute, next_day_ms.filter(|&at| at > now_ms)]
+        .then(|| (now_unix_ms / 60_000 + 1) * 60_000);
+    [minute, next_day_ms.filter(|&at| at > now_unix_ms)]
         .into_iter()
         .flatten()
         .min()
@@ -182,16 +182,16 @@ pub fn in_minutes(minutes: i64) -> String {
 /// `12 min` under an hour, `2 h` the same day, `yesterday` the day before, else the short date
 /// (`17 Dec`). `day_start_ms` is when today began as To do counts days (its day start, in the
 /// local `offset`), so a 23:50 mail read at 00:10 is `yesterday`. The day before is taken as the
-/// 24 hours before `day_start_ms`.
+/// 24 hours before `day_start_ms`. All three times are Unix ms (not the panel's own clock).
 pub fn mail_age(
     received_ms: i64,
-    now_ms: i64,
+    now_unix_ms: i64,
     day_start_ms: i64,
     offset: time::UtcOffset,
 ) -> String {
     const MINUTE: i64 = 60_000;
     const HOUR: i64 = 60 * MINUTE;
-    let ago = now_ms.saturating_sub(received_ms);
+    let ago = now_unix_ms.saturating_sub(received_ms);
     if ago < MINUTE {
         "now".to_owned()
     } else if ago < HOUR && received_ms >= day_start_ms {

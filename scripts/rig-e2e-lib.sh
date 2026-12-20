@@ -75,6 +75,9 @@ tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
 tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed_read"
 # Spec 1049 AC-7 (frames A and C): while the panel shows, To do reads again by itself on the minute.
 tests="$tests panel_reads_again_on_the_minute"
+# Spec 1049 AC-7 (frames A and C): at the day's turn, To do reads again by itself and its header
+# says the new day (`dayturn`).
+tests="$tests panel_date_turns"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
@@ -1803,6 +1806,52 @@ panel_reads_again_on_the_minute() {
   report "$t" "$why"
 }
 
+# panel_long_day <unix seconds>: that moment's local date as the header writes it.
+panel_long_day() { LC_ALL=C date -r "$1" '+%A %-d %B'; }
+# panel_date_turn_verdict <date before> <date after> <reads> <turn ms> <day before> <day after>:
+# AC-7 (frames A and C): before the day's turn the header says the day before, after it the new
+# day, and a read of To do began within 3 s after the turn (/rig/marks' `todo_reads`). Says each
+# fault.
+panel_date_turn_verdict() {
+  local bad=0
+  if [ "$1" != "$5" ]; then echo "before the day's turn the header says '${1}', not '$5'"; bad=1; fi
+  if [ "$2" != "$6" ]; then echo "after the day's turn the header says '${2}', not '$6'"; bad=1; fi
+  if ! jq -e --argjson m "$4" 'type == "array" and any(.[]; . >= $m and . <= $m + 3000)' <<< "$3" > /dev/null 2>&1; then
+    echo "no read of To do began within 3 s after the day's turn ($4); the reads began at: ${3:-none}"
+    bad=1
+  fi
+  return "$bad"
+}
+# AC-7 (frames A and C): `dayturn` starts the day a few minutes after the app starts (its config's
+# day start, rig.rs `day_start`; the header follows HyperMe's day, not midnight). The panel opens
+# before the turn and stays open with nothing done: its header says the day before, then, 3 s after
+# the turn, the new day, read again by itself.
+panel_date_turns() {
+  local t=panel_date_turns why turn now before after
+  turn=$(cat "$work/dayturn/turn.at" 2> /dev/null)
+  if [ -z "$turn" ]; then
+    report "$t" "no day's turn written for the start (dayturn/turn.at)"
+    return
+  fi
+  if why=$(panel_open); then
+    before=$(panel_text "$work/panel/tree.jsonl" date)
+    panel_keep "$t-before"
+    now=$(now_ms)
+    if [ $((turn * 1000 - now)) -lt 5000 ]; then
+      why="the app was ready only $(((turn * 1000 - now) / 1000)) s before the day's turn, too late to see it"
+    else
+      sleep "$(awk -v ms=$((turn * 1000 - now + 3000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
+      panel_read
+      panel_keep "$t-after"
+      after=$(panel_text "$work/panel/tree.jsonl" date)
+      why=$(panel_date_turn_verdict "$before" "$after" "$(rig_get /rig/marks | jq -c '.todo_reads' 2> /dev/null)" \
+        "$((turn * 1000))" "$(panel_long_day $((turn - 86400)))" "$(panel_long_day "$turn")")
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # The red line when To do could not be read (panel_todo::READ_FAILED).
 PANEL_READ_FAILED="Couldn't read your to-do list."
 # todo_read_fault <on|off>: the rig's To do read fault (rig.rs `TODO_READ_FAULT`); fails when the
@@ -3132,7 +3181,8 @@ start_of() {
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
     panel_undo_after_a_reopen | panel_github_yes_click_closes) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
-    panel_draft_takes_the_frame | home_follows_a_typed_task) echo panel ;;
+    panel_draft_takes_the_frame | home_follows_a_typed_task | panel_reads_again_on_the_minute) echo panel ;;
+    panel_date_turns) echo dayturn ;;
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;

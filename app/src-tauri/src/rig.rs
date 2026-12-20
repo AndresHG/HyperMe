@@ -89,6 +89,10 @@ pub struct Scenario {
     /// Spec 1049 AC-7: tasks put in the task store at the first start ([`SeedTask`]).
     #[serde(default)]
     pub tasks: Vec<SeedTask>,
+    /// Spec 1049 AC-7 (frames A and C): the first config's day start ("HH:MM"), so a test can
+    /// put the day's turn a few minutes after the app starts and see the panel's date turn.
+    #[serde(default)]
+    pub day_start: Option<String>,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -764,6 +768,7 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
             text = github::with_account(&text, g)?;
         }
         text = hyper_hidden(&text, scenario.hide_hyper)?;
+        text = day_started(&text, scenario.day_start.as_deref())?;
         // The first start only: a restart keeps the store as the run left it.
         seed_tasks(&scenario.data_dir, &text, &scenario.tasks)?;
         std::fs::write(&config, text)
@@ -780,6 +785,16 @@ fn hyper_hidden(text: &str, hide: bool) -> Result<String, String> {
         return Ok(text.to_owned());
     }
     hyperme_core::config::set_value(text, "dictation", "show_while_idle", "false")
+        .map_err(|e| e.to_string())
+}
+
+/// Spec 1049 AC-7: the first config with the scenario's day start, when it names one; otherwise
+/// as it is.
+fn day_started(text: &str, day_start: Option<&str>) -> Result<String, String> {
+    let Some(at) = day_start else {
+        return Ok(text.to_owned());
+    };
+    hyperme_core::config::set_value(text, "tasks", "day_start", &format!("\"{at}\""))
         .map_err(|e| e.to_string())
 }
 
@@ -1493,6 +1508,7 @@ mod tests {
             selection: None,
             github: None,
             tasks: Vec::new(),
+            day_start: None,
         }
     }
 
@@ -2323,6 +2339,26 @@ reasoning = ["off"]
             device[..refused].contains("if crate::rig::scenario().is_some()"),
             "{device}"
         );
+    }
+
+    /// Spec 1049 AC-7: a scenario that names a day start starts with it in the config; any other
+    /// keeps the default, 04:00.
+    #[test]
+    fn a_scenario_may_set_the_day_start() {
+        let text = config_text(1, 2).unwrap();
+        let read = |t: &str| {
+            hyperme_core::config::Config::parse(t, Path::new("config.toml"))
+                .unwrap()
+                .tasks
+                .day_start
+        };
+        assert_eq!(read(&day_started(&text, None).unwrap()), "04:00");
+        assert_eq!(read(&day_started(&text, Some("12:07")).unwrap()), "12:07");
+        let scenario: Scenario = toml::from_str(
+            "data_dir = \"/a\"\nlogs_dir = \"/b\"\nday_start = \"12:07\"\n[speech]\ntranscript = \"x\"\n[cleanup]\ntext = \"y\"\n",
+        )
+        .unwrap();
+        assert_eq!(scenario.day_start.as_deref(), Some("12:07"));
     }
 
     /// Spec 1049 AC-10b: a scenario that hides Hyper starts with "Show while idle" off; any
