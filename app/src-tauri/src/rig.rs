@@ -13,12 +13,14 @@
 //! source = "system"               # the only source until the live job (slice 8)
 //! [speech]
 //! transcript = "add a task to call the bank"   # invented
+//! transcripts = ["first words", "second words"] # spec 1049 AC-7: the first sessions', in turn
 //! delay_ms = 120
 //! protocol = "speechmatics"       # or "assemblyai" (#1043): the stand-in's protocol
 //! [cleanup]
 //! text = "Add a task to call the bank."
 //! [[cleanup.replies]]              # #971: another answer when the rules hold these words
 //! system_has = "answer in Spanish"
+//! said_has = "cuatro"             # spec 1049 AC-7: and the request holds these
 //! text = "Cada cuatro años."
 //! limited = false                 # issue #1036: model `rig` answers 429, retry-after 60
 //! fallback = "Cleaned elsewhere." # issue #1036: a cleanup fallback, model `rig-spare`
@@ -213,6 +215,10 @@ pub enum Source {
 #[serde(deny_unknown_fields)]
 pub struct Speech {
     pub transcript: String,
+    /// Spec 1049 AC-7: the transcripts of the stand-in's first sessions, one a session in turn,
+    /// so dictations in one start differ; `transcript` once they are used up.
+    #[serde(default)]
+    pub transcripts: Vec<String>,
     #[serde(default)]
     pub delay_ms: u64,
     /// The protocol the stand-in speaks and the rig's speech provider is written with (#1043).
@@ -231,7 +237,7 @@ pub enum SpeechProtocol {
 }
 
 /// What the cleanup stand-in answers to every request: the first of `replies` whose words are
-/// in the request's system message, else `text`.
+/// in the request's system message and in its body, else `text`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cleanup {
@@ -249,20 +255,25 @@ pub struct Cleanup {
 }
 
 /// #971: an answer the cleanup stand-in gives only when the request's system message holds
-/// `system_has`, so the words on screen show which rules the model was sent.
+/// `system_has`, so the words on screen show which rules the model was sent; spec 1049 AC-7:
+/// and its body holds `said_has` (a word of the transcript), so each dictation of a start has
+/// words of its own. Either left out holds for every request.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reply {
+    #[serde(default)]
     pub system_has: String,
+    #[serde(default)]
+    pub said_has: String,
     pub text: String,
 }
 
 impl Cleanup {
-    /// The answer to a request whose system message is `system`.
-    pub fn answer_for(&self, system: &str) -> &str {
+    /// The answer to a request whose system message is `system` and whose body is `said`.
+    pub fn answer_for(&self, system: &str, said: &str) -> &str {
         self.replies
             .iter()
-            .find(|r| system.contains(&r.system_has))
+            .find(|r| system.contains(&r.system_has) && said.contains(&r.said_has))
             .map_or(&self.text, |r| &r.text)
     }
 }
@@ -385,10 +396,17 @@ pub fn todo_read_fails() -> bool {
     TODO_READ_FAULT.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// Spec 1049 AC-7: while on, the speech stand-in answers a forced end of utterance with
+/// Speechmatics' `Error` instead of the transcript (`POST /rig/speech-fault/on`, `/off`), so a
+/// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
+static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
 /// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
+/// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
+///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
@@ -446,6 +464,20 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         TODO_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"todo_read_fails": on}).to_string()));
+    }
+    // Spec 1049 AC-7: the speech stand-in fails its sessions from now on, or answers again
+    // ([`SPEECH_FAULT`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/speech-fault/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        SPEECH_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"speech_fails": on}).to_string()));
     }
     // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
     // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
@@ -987,7 +1019,7 @@ mod stand_ins {
                 tokio::spawn(serve_cleanup(other, scenario.cleanup.clone()));
             }
             tokio::join!(
-                serve_speech(speech, scenario.speech.clone()),
+                serve_speech(speech, scenario.speech.clone(), &super::SPEECH_FAULT),
                 serve_cleanup(cleanup, scenario.cleanup.clone())
             );
         });
@@ -1000,13 +1032,21 @@ mod stand_ins {
 
     /// Speechmatics' real-time protocol, as far as the app's client uses it: `RecognitionStarted`
     /// for `StartRecognition`; for `ForceEndOfUtterance`, after the scenario's delay, its
-    /// transcript as one forced `AddTranscript`; `EndOfTranscript` for `EndOfStream`. A session
-    /// on `/v3/ws` gets AssemblyAI's instead ([`assemblyai_session`]).
+    /// transcript as one forced `AddTranscript`, or, while `fault` is on (spec 1049 AC-7), an
+    /// `Error`; `EndOfTranscript` for `EndOfStream`. A session on `/v3/ws` gets AssemblyAI's
+    /// instead ([`assemblyai_session`]), which `fault` leaves alone. The transcripts answered are
+    /// counted here, for [`Spoken`].
     // The handshake callback's error type is tungstenite's, large by design.
     #[allow(clippy::result_large_err)]
-    pub async fn serve_speech(listener: TcpListener, speech: super::Speech) {
+    pub async fn serve_speech(
+        listener: TcpListener,
+        speech: super::Speech,
+        fault: &'static std::sync::atomic::AtomicBool,
+    ) {
+        let spoken = std::sync::Arc::new(Spoken::default());
         while let Ok((tcp, _)) = listener.accept().await {
             let speech = speech.clone();
+            let spoken = std::sync::Arc::clone(&spoken);
             tokio::spawn(async move {
                 let mut uri = String::new();
                 let accepted = tokio_tungstenite::accept_hdr_async(
@@ -1022,7 +1062,7 @@ mod stand_ins {
                     return;
                 };
                 if uri.starts_with("/v3/ws") {
-                    assemblyai_session(socket, &uri, &speech).await;
+                    assemblyai_session(socket, &uri, &speech, &spoken).await;
                     return;
                 }
                 while let Some(Ok(message)) = socket.next().await {
@@ -1032,13 +1072,30 @@ mod stand_ins {
                     let Ok(got) = serde_json::from_str::<Value>(text.as_str()) else {
                         continue;
                     };
-                    for reply in speech_replies(&got, &speech).await {
+                    for reply in speech_replies(&got, &speech, fault, &spoken).await {
                         if socket.send(Message::text(reply.to_string())).await.is_err() {
                             return;
                         }
                     }
                 }
             });
+        }
+    }
+
+    /// How many transcripts one speech stand-in answered (spec 1049 AC-7): the Nth answered is
+    /// the scenario's Nth of `transcripts`, then `transcript`.
+    #[derive(Debug, Default)]
+    pub struct Spoken(std::sync::atomic::AtomicUsize);
+
+    impl Spoken {
+        /// The next transcript to answer, counted as answered.
+        fn next(&self, speech: &super::Speech) -> String {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            speech
+                .transcripts
+                .get(n)
+                .unwrap_or(&speech.transcript)
+                .clone()
         }
     }
 
@@ -1054,6 +1111,7 @@ mod stand_ins {
         mut socket: tokio_tungstenite::WebSocketStream<TcpStream>,
         uri: &str,
         speech: &super::Speech,
+        spoken: &Spoken,
     ) {
         let pairs: Vec<(String, String)> = url::Url::parse(&format!("ws://rig{uri}"))
             .map(|url| url.query_pairs().into_owned().collect())
@@ -1090,7 +1148,7 @@ mod stand_ins {
                 Some("ForceEndpoint") => {
                     tokio::time::sleep(std::time::Duration::from_millis(speech.delay_ms)).await;
                     vec![json!({"type": "Turn", "turn_order": 0, "end_of_turn": true,
-                        "turn_is_formatted": true, "transcript": speech.transcript,
+                        "turn_is_formatted": true, "transcript": spoken.next(speech),
                         "language_code": "en"})]
                 }
                 Some("Terminate") => vec![json!({"type": "Termination"})],
@@ -1109,7 +1167,12 @@ mod stand_ins {
         }
     }
 
-    async fn speech_replies(got: &Value, speech: &super::Speech) -> Vec<Value> {
+    async fn speech_replies(
+        got: &Value,
+        speech: &super::Speech,
+        fault: &std::sync::atomic::AtomicBool,
+        spoken: &Spoken,
+    ) -> Vec<Value> {
         match got["message"].as_str() {
             Some("StartRecognition") => {
                 SPEECH_STARTS
@@ -1120,8 +1183,12 @@ mod stand_ins {
             }
             Some("ForceEndOfUtterance") => {
                 tokio::time::sleep(std::time::Duration::from_millis(speech.delay_ms)).await;
-                let words: Vec<Value> = speech
-                    .transcript
+                if fault.load(std::sync::atomic::Ordering::SeqCst) {
+                    return vec![json!({"message": "Error", "type": "internal_error",
+                        "reason": "the rig's speech fault is on"})];
+                }
+                let words: Vec<Value> = spoken
+                    .next(speech)
                     .split_whitespace()
                     .map(|w| json!({"type": "word", "alternatives": [{"content": w, "language": "en"}]}))
                     .collect();
@@ -1290,7 +1357,8 @@ mod stand_ins {
                 tcp.write_all(response.as_bytes()).await?;
                 return tcp.shutdown().await;
             }
-            let mut text = cleanup.answer_for(&system);
+            let said = request.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+            let mut text = cleanup.answer_for(&system, said);
             if model == super::SPARE {
                 text = cleanup.fallback.as_deref().unwrap_or(text);
             }
@@ -1489,6 +1557,7 @@ mod tests {
             microphone: Microphone::default(),
             speech: Speech {
                 transcript: "add a task to call the bank".to_owned(),
+                transcripts: Vec::new(),
                 delay_ms: 0,
                 protocol: SpeechProtocol::Speechmatics,
             },
@@ -1664,6 +1733,9 @@ text = "Add a task to call the bank."
 [[cleanup.replies]]
 system_has = "answer in Spanish"
 text = "Cada cuatro años."
+[[cleanup.replies]]
+said_has = "harbour"
+text = "Meet me at the harbour."
 [[keys]]
 at_ms = 2000
 hold_ms = 1600
@@ -1672,12 +1744,23 @@ hold_ms = 1600
         assert_eq!(scenario.speech.delay_ms, 120);
         // #971: a reply answers only when the rules hold its words.
         assert_eq!(
-            scenario.cleanup.answer_for("Rules. So answer in Spanish."),
+            scenario
+                .cleanup
+                .answer_for("Rules. So answer in Spanish.", ""),
             "Cada cuatro años."
         );
         assert_eq!(
-            scenario.cleanup.answer_for("Rules. So answer in English."),
+            scenario
+                .cleanup
+                .answer_for("Rules. So answer in English.", ""),
             "Add a task to call the bank."
+        );
+        // Spec 1049 AC-7: a reply by the request's words, whatever its rules.
+        assert_eq!(
+            scenario
+                .cleanup
+                .answer_for("Rules.", r#"{"content":"meet me at the harbour"}"#),
+            "Meet me at the harbour."
         );
         assert_eq!(
             scenario.keys,
@@ -1705,7 +1788,11 @@ hold_ms = 1600
             let cleanup_port = cleanup.local_addr().unwrap().port();
             let text = config_text(speech.local_addr().unwrap().port(), cleanup_port).unwrap();
             let scenario = scenario_in("/a".into(), "/b".into());
-            tokio::spawn(stand_ins::serve_speech(speech, scenario.speech.clone()));
+            tokio::spawn(stand_ins::serve_speech(
+                speech,
+                scenario.speech.clone(),
+                &SPEECH_FAULT,
+            ));
             tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
 
             let config =
@@ -1771,7 +1858,11 @@ hold_ms = 1600
             .unwrap();
             let mut scenario = scenario_in("/a".into(), "/b".into());
             scenario.speech.protocol = SpeechProtocol::Assemblyai;
-            tokio::spawn(stand_ins::serve_speech(speech, scenario.speech.clone()));
+            tokio::spawn(stand_ins::serve_speech(
+                speech,
+                scenario.speech.clone(),
+                &SPEECH_FAULT,
+            ));
             tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
 
             let config =
@@ -2398,6 +2489,66 @@ reasoning = ["off"]
         assert!(keys.get("rig-unit-faulted").is_err());
         assert_eq!(keys.get("rig-unit-kept").unwrap().as_deref(), Some("b-key"));
         assert!(panel_request(&post("/rig/keychain-fault/"), None).is_none());
+    }
+
+    /// Spec 1049 AC-7: `POST /rig/speech-fault/on` turns the speech stand-in's fault on and
+    /// `/off` clears it; any other state is not the fault's.
+    #[test]
+    fn the_rig_fails_speech_until_cleared() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/speech-fault/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"speech_fails":true}"#)
+        );
+        assert!(SPEECH_FAULT.load(std::sync::atomic::Ordering::SeqCst));
+        let (_, body) = panel_request(&post("/rig/speech-fault/off"), None).unwrap();
+        assert_eq!(body, r#"{"speech_fails":false}"#);
+        assert!(!SPEECH_FAULT.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(panel_request(&post("/rig/speech-fault/maybe"), None).is_none());
+    }
+
+    /// Spec 1049 AC-7, through the app's own Speechmatics client: the stand-in answers its
+    /// `transcripts` one a session, in turn, then `transcript`; while its fault is on a session
+    /// fails, with no transcript used up, and once cleared the next session gets the next one
+    /// (a dictation that failed, then its Retry).
+    #[test]
+    fn the_speech_stand_in_answers_in_turn_and_fails_while_faulted() {
+        use hyperme_core::traits::{LiveSession, SpeechProvider};
+        // The fault of this test alone: the process's is another test's to turn on.
+        static FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let speech = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let text = config_text(speech.local_addr().unwrap().port(), 9).unwrap();
+            let mut scenario = scenario_in("/a".into(), "/b".into());
+            scenario.speech.transcripts = vec!["first words".into(), "second words".into()];
+            scenario.speech.transcript = "after the list".into();
+            tokio::spawn(stand_ins::serve_speech(
+                speech,
+                scenario.speech.clone(),
+                &FAULT,
+            ));
+            let config =
+                hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let heard = async || {
+                let mut session = providers.speech.open().await.unwrap();
+                session.send_audio(&[0; 480]).await.unwrap();
+                session.finish().await.map(|t| t.text)
+            };
+            assert_eq!(heard().await.unwrap(), "first words");
+            FAULT.store(true, std::sync::atomic::Ordering::SeqCst);
+            let failed = heard().await.unwrap_err();
+            assert!(failed.message.contains("rig's speech fault"), "{failed:?}");
+            FAULT.store(false, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(heard().await.unwrap(), "second words");
+            assert_eq!(heard().await.unwrap(), "after the list");
+        });
     }
 
     /// Spec 1049 AC-7: `POST /rig/todo-read-fault/on` makes To do's reads fail and `/off` lets
