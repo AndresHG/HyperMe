@@ -3123,7 +3123,8 @@ buttons_in_view() {
 # #1050 AC-1, AC-2, AC-3 and AC-5, on the dictation of a_dictation_reaches_history: the box opens
 # at 4 lines with a one-line text; 6 lines put in make it 6 lines tall, and taking them out
 # shrinks it back to 4; more than 10 lines keep it at 10, scrolling, with Save and Cancel in
-# view; Cancel ends the correction. AC-4 (a height set by hand) stays with the page test.
+# view; Cancel asks "Discard your correction?" (the text was changed) and Discard ends it. AC-4 (a
+# height set by hand) stays with the page test.
 a_correction_box_fits_its_text() {
   local why="" six long
   six="$cleaned
@@ -3152,7 +3153,9 @@ six"
     fi
     shot home a_correction_box_fits_its_text
     js home "const b = [...document.querySelectorAll('#details button')].find((b) => b.textContent.trim() === 'Cancel'); if (b) b.click(); return !!b" > /dev/null
-    if [ -z "$why" ] && ! until_n 5 eval '! correcting'; then why="Cancel left the correction open"; fi
+    if [ -z "$why" ] && ! until_n 5 page_has home "Discard your correction?"; then why="Cancel on a changed text did not ask to discard it"; fi
+    js home "const b = [...document.querySelectorAll('#discard button')].find((b) => b.textContent.trim() === 'Discard'); if (b) b.click(); return !!b" > /dev/null
+    if [ -z "$why" ] && ! until_n 5 eval '! correcting'; then why="Discard left the correction open"; fi
   fi
   gone_home
   report a_correction_box_fits_its_text "$why"
@@ -3196,10 +3199,13 @@ a_menu_opens_inside_home() {
     # The row's actions open on focus, as by the keyboard; the row then goes to the bottom edge.
     at=$(js home "const r = $menu_row_js; const b = r.querySelector('button[aria-haspopup=menu]');
       b.focus({preventScroll: true}); r.scrollIntoView({block: 'end'});
-      const x = b.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.bottom), innerWidth, innerHeight].join(' ')" | jq -r '. // empty')
-    # Under its button, the menu (two items, about 80 px) has no room left: else this proves nothing.
-    if [ -z "$at" ] || [ "$(echo "$at" | awk '{ print ($4 - $2 < 100) }')" != 1 ]; then
-      why="the row's ⋯ is not at Home's bottom edge (button left, bottom; window): $at"
+      const x = b.getBoundingClientRect(); const open = r.querySelector('.actions').clientHeight > 0;
+      return [Math.round(x.left), Math.round(x.bottom), innerWidth, innerHeight, open].join(' ')" | jq -r '. // empty')
+    # The ⋯ in sight with its line open, and under it no room for the menu (two items, about 74 px,
+    # 4 px under the button and 8 px from the edge): else this proves nothing. The menu check below
+    # also reads its measured height against that room.
+    if [ -z "$at" ] || [ "$(echo "$at" | awk '{ print ($5 == "true" && $2 <= $4 && $4 - $2 < 86) }')" != 1 ]; then
+      why="the row's ⋯ is not open at Home's bottom edge (button left, bottom; window; line open): $at"
     else
       watch_menu_frames
       js home "$menu_row_js.querySelector('button[aria-haspopup=menu]').click(); return true" > /dev/null
@@ -3215,6 +3221,9 @@ a_menu_opens_inside_home() {
           if (m.top < 7.5 || m.left < 7.5 || m.bottom > innerHeight - 7.5 || m.right > innerWidth - 7.5)
             say.push('#1093 out of the window: ' + [m.left, m.top, m.right, m.bottom].map(Math.round) + ' in ' + innerWidth + 'x' + innerHeight);
           if (!(m.top >= b.bottom - 0.5 || m.bottom <= b.top + 0.5)) say.push('#1093 over its button: menu ' + [m.top, m.bottom].map(Math.round) + ', button ' + [b.top, b.bottom].map(Math.round));
+          if (b.bottom + 4 + m.height <= innerHeight - 8) say.push('the menu had room under its button: this proves nothing for #1093');
+          const drop = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((i) => i.textContent.trim() === 'Drop');
+          if (drop) { const d = drop.getBoundingClientRect(); const hit = document.elementFromPoint(d.left + d.width / 2, d.top + d.height / 2); if (!hit || !drop.contains(hit)) say.push('#1093 a click at Drop does not reach it'); }
           if (Math.abs(m.left - b.left) > 1) say.push('#1099 left at ' + Math.round(m.left) + ', its button at ' + Math.round(b.left));
           const off = (window.__menuFrames || []).filter(([x, y]) => Math.abs(x - m.left) > 1 || Math.abs(y - m.top) > 1);
           if (!(window.__menuFrames || []).length) say.push('#1116 no frame read');
@@ -3230,6 +3239,10 @@ a_menu_opens_inside_home() {
         fi
       fi
     fi
+  fi
+  # A test that stopped before Drop leaves no task of its own behind.
+  if [ -n "$why" ] && menu_row_shown; then
+    js home "const r = $menu_row_js; const b = r && [...r.querySelectorAll('button')].find((b) => /^Done:/.test(b.getAttribute('aria-label') || '')); if (b) b.click(); return !!b" > /dev/null
   fi
   gone_home
   # Home's place as the tests before left it: the close above saved this test's.
