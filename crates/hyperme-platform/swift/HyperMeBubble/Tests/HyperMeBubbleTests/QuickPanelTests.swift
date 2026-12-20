@@ -762,6 +762,39 @@ final class QuickPanelTests: XCTestCase {
         atRest()
         clock.advance(1)
         XCTAssertFalse(mail.grown, "no timer left to grow it again")
+
+        // Still collapsing when the panel closes: no longer grown, but its second line was shown.
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(1)
+        mail.mouseExited(with: NSEvent())
+        clock.advance(QuickPanelMotion.mailCollapseDelay + 0.01)
+        XCTAssertFalse(mail.grown)
+        XCTAssertEqual(mail.secondLine?.isHidden, false)
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: opening, frame: frame, side: 1, parented: false))
+        atRest()
+
+        // Ticked when it closed, gone by the next opening: it leaves at once, with no fold; a row
+        // done while the panel was closed shows its circle filled, with no fill motion.
+        let task = try XCTUnwrap(list.row("task:12"))
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            (($0["rows"] as? NSMutableArray)?[2] as? NSMutableDictionary)?["done"] = true
+        }))
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: todo {
+            $0["selected"] = NSNull()
+            ($0["rows"] as? NSMutableArray)?.removeObject(at: 2)
+            for case let row as NSMutableDictionary in ($0["rows"] as? NSMutableArray) ?? []
+            where row["id"] as? String == "task:15" { row["done"] = true }
+        }, frame: frame, side: 1, parented: false))
+        XCTAssertEqual(list.row("task:15")?.doneCircle?.filled, true)
+        XCTAssertTrue(list.folding.isEmpty)
+        XCTAssertNil(task.superview)
+        for view in list.rows {
+            XCTAssertNil(view.layer?.animationKeys(), view.row.id)
+            XCTAssertNil(view.doneCircle?.fill.animationKeys(), view.row.id)
+        }
         c.apply(.close(cause: 0))
     }
 

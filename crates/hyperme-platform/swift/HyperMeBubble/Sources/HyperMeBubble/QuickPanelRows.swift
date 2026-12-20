@@ -712,7 +712,8 @@ final class QuickPanelRowList: NSView {
     // MARK: Drawing
 
     func draw(_ model: PanelModel) {
-        let animated = window != nil
+        let animated = window != nil && !restNext
+        restNext = false
         let reduced = reduceMotion()
         let previous = stack.arrangedSubviews
         let wasEmpty = rows.isEmpty
@@ -844,10 +845,13 @@ final class QuickPanelRowList: NSView {
         readyToCollapse = []
         pointerRow = nil
         moving = false
-        for view in rows where view.grown {
-            view.setGrown(false)
+        // A row collapsing at the close is no longer grown but still shows its second line.
+        for view in rows {
+            if view.grown { view.setGrown(false) }
             view.secondLine?.isHidden = true
         }
+        // The opening's first draw snaps: no fold, fill or fade from what changed while closed.
+        restNext = true
         for view in stack.arrangedSubviews {
             view.layer?.removeAllAnimations()
         }
@@ -1039,11 +1043,13 @@ final class QuickPanelRowList: NSView {
         (window?.contentView ?? scroll).layoutSubtreeIfNeeded()
     }
 
-    /// Runs `end` after `delay`, on the list's clock.
     /// Ends of motions still to run, so a new opening can drop the last one's (review of PR 1149).
     private var finishes: [Int: () -> Void] = [:]
+    /// The next draw is an opening's first frame: drawn at rest (review of PR 1149).
+    private var restNext = false
     private var finishCount = 0
 
+    /// Runs `end` after `delay`, on the list's clock.
     private func finish(after delay: TimeInterval, _ end: @escaping @MainActor () -> Void) {
         finishCount += 1
         let n = finishCount
