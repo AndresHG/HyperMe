@@ -206,8 +206,8 @@
   .column { position: relative; overflow: clip; border-left: 1px solid var(--color-separator); }
   .line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--color-separator); }
   .loading { position: absolute; top: var(--space-3); left: var(--space-3); font-size: var(--text-callout); color: var(--color-label-tertiary); }
-  .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1) var(--space-2); border-radius: var(--radius-small); background-color: var(--color-content-bg); background-image: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)); border-left: 3px solid var(--color-accent); overflow: hidden; cursor: default; }
-  .block.on { background-image: linear-gradient(var(--color-accent-selected), var(--color-accent-selected)); box-shadow: 0 0 0 1px var(--color-accent); }
+  .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1) var(--space-2); border-radius: var(--radius-small); background: var(--color-accent-soft-solid); border-left: 3px solid var(--color-accent); overflow: hidden; cursor: default; }
+  .block.on { background: var(--color-accent-selected-solid); box-shadow: 0 0 0 1px var(--color-accent); }
   .block.past { color: var(--color-label-tertiary); }
   .block .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .block.short .text { flex-direction: row; gap: var(--space-1); }
