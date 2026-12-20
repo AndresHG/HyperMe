@@ -1455,6 +1455,11 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
     };
     link_allowed(mail.is_some())?;
     let url = web_link(&url)?;
+    // Spec 1049 AC-10: under a scenario the rig records the checked address, as it would open.
+    #[cfg(feature = "rig")]
+    if crate::rig::record_opened(url) {
+        return Ok(());
+    }
     std::process::Command::new("open")
         .arg(url)
         .status()
