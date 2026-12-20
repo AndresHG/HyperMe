@@ -3502,9 +3502,12 @@ panel_dictation_into_box() {
   report "$t" "$why"
 }
 
-# panel_box_wait_verdict <turns before> <turns after the dictation> <turns after the idle ↵>: 7.6,
-# R-14a: ↵ in the box while a dictation for the app ran asked Chat nothing (no new turn), and the
-# same ↵ once it was over asked (a new turn), so the wait came from the dictation. Says each fault.
+# panel_box_wait_verdict <turns before> <turns after the dictation> <turns after the idle ↵> <box
+# after the dictation> <its trace outcome>: 7.6, R-14a: ↵ in the box while a dictation for the app
+# ran asked Chat nothing (no new turn), and the same ↵ once it was over asked (a new turn), so the
+# wait came from the dictation; the dictation went to the app, not the box (its words are not in
+# the box, and it ended pasted or copied; a dictation into the box ends `pasted` too, so the box's
+# text is what tells them apart). Says each fault.
 panel_box_wait_verdict() {
   local bad=0
   if ! [ "${1:-x}" -ge 0 ] 2> /dev/null || ! [ "${2:-x}" -ge 0 ] 2> /dev/null || ! [ "${3:-x}" -ge 0 ] 2> /dev/null; then
@@ -3513,37 +3516,44 @@ panel_box_wait_verdict() {
   fi
   if [ "$2" != "$1" ]; then echo "↵ while a dictation ran asked Chat: $1 turns before, $2 after"; bad=1; fi
   if ! [ "$3" -gt "$2" ]; then echo "↵ once the dictation was over asked nothing ($2 turns, then $3), so the wait proves nothing"; bad=1; fi
+  if [[ "$4" == *"$BOX_WORDS"* ]]; then echo "the dictation's words landed in the box ('$4'), not in the app"; bad=1; fi
+  case "$5" in pasted | copied) ;; *) echo "the dictation ended '${5}', not pasted or copied"; bad=1 ;; esac
   return "$bad"
 }
+# dictating: /rig/marks says a dictation runs (the runtime's `busy`).
+dictating() { rig_get /rig/marks | jq -e '.busy == true' > /dev/null 2>&1; }
 # 7.6, R-14a (`chat`, last): with the panel open and the box not holding the cursor, a press of the
-# dictation key dictates for the app in front; ↵ in the box during it (`dictation_busy`: the box
-# has no phase of its own then) asks nothing. Once the dictation is over, the same ↵ asks Chat.
+# dictation key dictates for the app in front; ↵ in the box while it runs (`dictation_busy`: the
+# box has no phase of its own then) asks nothing. Once the dictation is over, the same ↵ asks Chat.
+# The ↵ waits until /rig/marks says the dictation runs (the pill's view stays the sheet while the
+# native panel is open, so no pill view says "recording"); when that is never seen the test is not
+# measured, which the end to end report can only say as `not ok` with "not measured".
 panel_box_waits_for_a_dictation() {
-  local t=panel_box_waits_for_a_dictation why was before during after
+  local t=panel_box_waits_for_a_dictation why was before during after box outcome
   was=$(newest_done)
   before=$(chat_turns_now)
   if why=$(panel_open); then
     if ! press; then
       why="the rig sent no press"
+    elif ! until_fast 30 dictating; then
+      why="not measured: /rig/marks never said a dictation runs within 3 s of the press"
+    elif ! ask_submit "$CHAT_WAIT_Q"; then
+      why="↵ in the box (ask_submit) reached no panel"
+    elif ! until_n 20 newer_done "${was:-0}"; then
+      why="the dictation was not done 20 s after the press"
     else
-      # The key is held 1.6 s and the stand-in answers 1.5 s after its release: ↵ comes while it
-      # records.
-      sleep 0.8
-      if ! ask_submit "$CHAT_WAIT_Q"; then
-        why="↵ in the box (ask_submit) reached no panel"
-      elif ! until_n 20 newer_done "${was:-0}"; then
-        why="the dictation was not done 20 s after the press"
-      else
-        until_n 20 pill_settled
-        sleep 2
-        during=$(chat_turns_now)
-        ask_submit "$CHAT_WAIT_Q"
-        until_n 30 turn_answered "$(sql "SELECT max(thread_id) FROM chat_turns")" "$CHAT_WAIT_Q"
-        after=$(chat_turns_now)
-        panel_read
-        panel_keep "$t"
-        why=$(panel_box_wait_verdict "$before" "$during" "$after")
-      fi
+      until_n 20 pill_settled
+      sleep 2
+      during=$(chat_turns_now)
+      panel_read
+      box=$(box_text)
+      outcome=$(sql "SELECT outcome FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1")
+      ask_submit "$CHAT_WAIT_Q"
+      until_n 30 turn_answered "$(sql "SELECT max(thread_id) FROM chat_turns")" "$CHAT_WAIT_Q"
+      after=$(chat_turns_now)
+      panel_read
+      panel_keep "$t"
+      why=$(panel_box_wait_verdict "$before" "$during" "$after" "$box" "$outcome")
     fi
   fi
   clear_pill

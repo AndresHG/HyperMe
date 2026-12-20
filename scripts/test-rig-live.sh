@@ -1082,8 +1082,10 @@ held() { # <want> <name> [setup]
   echo yes > "$d/dictated"
   : > "$d/value.txt"
   echo copied > "$d/outcome.txt"
+  mkdir -p "$d/paste"
+  echo pasted > "$d/paste/outcome.txt"
   if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
-  panel_key_holds_paste_verdict "$d" > "$scratch/s5.out" 2>&1 || got=$?
+  panel_key_holds_paste_verdict "$d" "$d/paste" > "$scratch/s5.out" 2>&1 || got=$?
   if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
 }
 held 0 "issue 561: with a key panel the dictation is only copied, the field empty"
@@ -1092,6 +1094,8 @@ held 1 "issue 561: a dictation that ended pasted with a key panel is red" 'echo 
 held 1 "issue 561: no override taken proves nothing" 'rm override'
 held 1 "issue 561: no dictation proves nothing" 'rm dictated'
 held 1 "issue 561: an unread field is red" 'rm value.txt'
+held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo copied > paste/outcome.txt'
+held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
 
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own

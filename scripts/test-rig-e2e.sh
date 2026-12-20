@@ -715,10 +715,14 @@ verdict_is 1 "AC-7: Retry still on Chat after Retry is red" on_tree "$chat_tab$r
 verdict_is 1 "AC-7: no thread back after Retry is red" on_tree "$chat_tab" panel_chat_read_back_verdict 5 "$a3"
 
 wait_box() { setup s5 > /dev/null && panel_box_wait_verdict "$@"; }
-verdict_is 0 "R-14a: ↵ during a dictation for the app asks nothing; after it, ↵ asks" wait_box 6 6 7
-verdict_is 1 "R-14a: ↵ during a dictation that asked Chat is red" wait_box 6 7 8
-verdict_is 1 "R-14a: an idle ↵ that asked nothing proves nothing" wait_box 6 6 6
-verdict_is 1 "R-14a: unread turns prove nothing" wait_box "" 6 7
+verdict_is 0 "R-14a: ↵ during a dictation for the app asks nothing; after it, ↵ asks" wait_box 6 6 7 "" pasted
+verdict_is 0 "R-14a: a dictation for the app with no app in front ends copied" wait_box 6 6 7 "" copied
+verdict_is 1 "R-14a: ↵ during a dictation that asked Chat is red" wait_box 6 7 8 "" pasted
+verdict_is 1 "R-14a: an idle ↵ that asked nothing proves nothing" wait_box 6 6 6 "" pasted
+verdict_is 1 "R-14a: unread turns prove nothing" wait_box "" 6 7 "" pasted
+verdict_is 1 "R-14a: the dictation's words in the box (not the app) are red" wait_box 6 6 7 "The meeting moved to Friday." pasted
+verdict_is 1 "R-14a: a dictation that failed is red" wait_box 6 6 7 "" failed
+verdict_is 1 "R-14a: an unread outcome is red" wait_box 6 6 7 "" ""
 
 claim() { setup s5 > /dev/null && panel_box_claim_verdict "$@"; }
 verdict_is 0 "#1107: the claim refused while closed; open, it restarts the quiet minutes and takes a dictation" claim '{"err":"the quick sheet is not open"}' yes "The meeting moved to Friday." "The meeting moved to Friday."

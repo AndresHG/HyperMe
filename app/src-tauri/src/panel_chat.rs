@@ -1028,7 +1028,9 @@ mod tests {
     }
 
     /// Spec 1049 AC-7 (5.7): each turn's state, as Home's Chat names it (`chats::TurnView`), is
-    /// the turn's state on the panel; a name this build does not know is none of them.
+    /// the turn's state on the panel; a name this build does not know is none of them. macOS only:
+    /// `chats` and the history store build only there.
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_turn_s_state_is_the_one_home_s_chat_names() {
         use hyperme_platform::history::{Turn as Kept, TurnState};

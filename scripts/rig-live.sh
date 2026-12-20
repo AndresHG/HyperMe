@@ -1025,16 +1025,23 @@ title = \"Water the plants\""; then
     front
     fx "clear"
     sleep 0.5
+    was=$(done_count)
     if open_panel "$d"; then
       # shellcheck disable=SC2329 # called through until_n
-      dictated() { [ "$(done_count)" -ge 1 ] 2> /dev/null; }
+      dictated() { [ "$(done_count)" -gt "${was:-0}" ] 2> /dev/null; }
+      # shellcheck disable=SC2329 # called through until_n
+      field_holds() {
+        fx "value $d/value.txt"
+        sleep 0.3
+        [ "$(cat "$d/value.txt" 2> /dev/null)" = "$cleaned" ]
+      }
       rig_post /rig/press > "$d/press.json"
       until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press"
-      sleep 1
+      # The paste lands after the store's done: the field is read until it holds the words, for
+      # about 5 s (six reads); the verdict reads the last value.
+      until_n 3 field_holds || say "#   run 2e: the fixture's field did not hold the dictated words about 5 s after it was done"
       keep "$d" after
-      fx "value $d/value.txt"
-      sleep 1
-      sql "SELECT outcome FROM trace ORDER BY rowid DESC LIMIT 1" > "$d/outcome.txt" 2>&1 || true
+      sql "SELECT outcome FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$d/outcome.txt" 2>&1 || true
     fi
     close_panel
 
@@ -1053,7 +1060,7 @@ title = \"Water the plants\""; then
       sleep 1
       fx "value $d/value.txt"
       sleep 1
-      sql "SELECT outcome FROM trace ORDER BY rowid DESC LIMIT 1" > "$d/outcome.txt" 2>&1 || true
+      sql "SELECT outcome FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$d/outcome.txt" 2>&1 || true
     fi
     rig_post /rig/panels-key/off > /dev/null
   else
@@ -1071,7 +1078,7 @@ report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
-report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key"
+report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
 
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 

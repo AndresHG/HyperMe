@@ -382,13 +382,16 @@ fn keeps_app() -> bool {
 }
 
 /// `/rig/marks` (R-16): whether Hyper's mark is lit and whether a Draft is parked, read from the
-/// waiting mark and the parked slot themselves. `None` until `setup` kept the handle.
+/// waiting mark and the parked slot themselves, and whether a dictation runs (the runtime's
+/// `busy`, spec 1049 7.6: with the native panel open the pill's view stays the sheet, so no view
+/// says it). `None` until `setup` kept the handle.
 fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
     let app = app?;
     Some(serde_json::json!({
         "lit": crate::waiting_mark::on(),
         "parked": crate::runtime::draft_is_parked(app),
         "todo_reads": todo_reads(),
+        "busy": crate::runtime::dictation_busy(app),
     }))
 }
 

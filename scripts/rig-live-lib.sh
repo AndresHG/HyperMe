@@ -618,12 +618,15 @@ panel_dictation_pastes_verdict() {
   return "$bad"
 }
 
-# panel_key_holds_paste_verdict <folder>: issue 561: with the rig saying the native panel is key
-# (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's emptied field
-# stays empty and the trace says `copied`. <folder> holds override and dictated (`yes` each),
-# value.txt and outcome.txt. Says each fault.
+# panel_key_holds_paste_verdict <folder> <paste folder>: issue 561: with the rig saying the native
+# panel is key (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's
+# emptied field stays empty and the trace says `copied`. <folder> holds override and dictated
+# (`yes` each), value.txt and outcome.txt. Not measured (3) unless the paste/ step before it ended
+# `pasted` (<paste folder>/outcome.txt): in a run where nothing pastes, an empty field proves
+# nothing. Says each fault.
 panel_key_holds_paste_verdict() {
   local d=$1 bad=0 got
+  [ "$(cat "$2/outcome.txt" 2> /dev/null)" = pasted ] || { echo "not measured: the paste step before it did not paste ('$(cat "$2/outcome.txt" 2> /dev/null)'), so an empty field proves nothing"; return 3; }
   [ "$(cat "$d/override" 2> /dev/null)" = yes ] || { echo "the rig took no panels-key override"; return 1; }
   [ "$(cat "$d/dictated" 2> /dev/null)" = yes ] || { echo "no done dictation after the press with a key panel"; return 1; }
   got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
