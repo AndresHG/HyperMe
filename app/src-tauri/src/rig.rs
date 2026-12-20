@@ -99,13 +99,29 @@ pub struct Scenario {
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
 /// through the store's own `add`, as Home's "Add a task" adds one: planned for today, or, with
-/// `due_days`, due that many days from today (negative: overdue) and planned for no day.
+/// `due_days`, due that many days from today (negative: overdue) and planned for no day; or, with
+/// `due_at` (Unix seconds), due on that instant's local day at its local minute, so its nudge
+/// (ten minutes ahead, `tasks::nudges`) rises while a test watches (spec 1049 AC-10a).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeedTask {
     pub title: String,
     #[serde(default)]
     pub due_days: Option<i64>,
+    #[serde(default)]
+    pub due_at: Option<i64>,
+}
+
+/// The local day and minute of `unix` (seconds) at `offset`: a seed task's `due_at`.
+fn due_at_local(unix: i64, offset: time::UtcOffset) -> Result<hyperme_core::tasks::Due, String> {
+    let at = time::OffsetDateTime::from_unix_timestamp(unix)
+        .map_err(|e| format!("due_at {unix}: {e}"))?
+        .to_offset(offset);
+    let minute = time::Time::from_hms(at.hour(), at.minute(), 0).map_err(|e| e.to_string())?;
+    Ok(hyperme_core::tasks::Due {
+        date: at.date(),
+        time: Some(minute),
+    })
 }
 
 /// Adds `tasks` to the task store in `data_dir`, today read as the app reads it (the local day
@@ -127,14 +143,22 @@ fn seed_tasks(data_dir: &Path, config: &str, tasks: &[SeedTask]) -> Result<(), S
         hyperme_platform::task_store::SqliteTaskStore::open(&data_dir.join("hyperme.sqlite3"))
             .map_err(|e| format!("the task store: {e}"))?;
     for task in tasks {
-        let due = match task.due_days {
-            Some(days) => Some(Due {
+        let due = match (task.due_days, task.due_at) {
+            (Some(_), Some(_)) => {
+                return Err(format!("{}: due_days and due_at both set", task.title));
+            }
+            (Some(days), None) => Some(Due {
                 date: today
                     .checked_add(time::Duration::days(days))
                     .ok_or_else(|| format!("{}: due_days {days} is out of range", task.title))?,
                 time: None,
             }),
-            None => None,
+            (None, Some(unix)) => {
+                use hyperme_core::schedule::Zone;
+                let offset = hyperme_platform::presence::MacClock.offset_at(now);
+                Some(due_at_local(unix, offset)?)
+            }
+            (None, None) => None,
         };
         let new = NewTask {
             title: task.title.clone(),
@@ -266,15 +290,27 @@ pub struct Reply {
     #[serde(default)]
     pub said_has: String,
     pub text: String,
+    /// Spec 1049 AC-10: when asked for a stream, the answer goes out a word at a time, this many
+    /// milliseconds apart, so a test sees it grow on the Chat tab; 0 sends it in one piece.
+    #[serde(default)]
+    pub piece_ms: u64,
 }
 
 impl Cleanup {
     /// The answer to a request whose system message is `system` and whose body is `said`.
     pub fn answer_for(&self, system: &str, said: &str) -> &str {
+        self.reply_for(system, said).map_or(&self.text, |r| &r.text)
+    }
+
+    /// How far apart the pieces of that answer's stream go ([`Reply::piece_ms`]); 0 for `text`.
+    pub fn pace_for(&self, system: &str, said: &str) -> u64 {
+        self.reply_for(system, said).map_or(0, |r| r.piece_ms)
+    }
+
+    fn reply_for(&self, system: &str, said: &str) -> Option<&Reply> {
         self.replies
             .iter()
             .find(|r| system.contains(&r.system_has) && said.contains(&r.said_has))
-            .map_or(&self.text, |r| &r.text)
     }
 }
 
@@ -1362,6 +1398,10 @@ mod stand_ins {
             if model == super::SPARE {
                 text = cleanup.fallback.as_deref().unwrap_or(text);
             }
+            let pace = cleanup.pace_for(&system, said);
+            if streamed(&request) && pace > 0 && model != super::SPARE {
+                return stream_in_pieces(tcp, text, std::time::Duration::from_millis(pace)).await;
+            }
             if streamed(&request) {
                 let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
                 let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
@@ -1382,6 +1422,33 @@ mod stand_ins {
             body.len()
         );
         tcp.write_all(response.as_bytes()).await?;
+        tcp.shutdown().await
+    }
+
+    /// Spec 1049 AC-10: `text` as a stream of one word a piece (its space kept with it), `pace`
+    /// apart, each written as soon as it is due, then the end and `[DONE]`. The body has no length
+    /// and ends with the connection, as a server-sent stream may.
+    async fn stream_in_pieces(
+        mut tcp: TcpStream,
+        text: &str,
+        pace: std::time::Duration,
+    ) -> std::io::Result<()> {
+        tcp.write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n",
+        )
+        .await?;
+        for (n, piece) in text.split_inclusive(' ').enumerate() {
+            if n > 0 {
+                tokio::time::sleep(pace).await;
+            }
+            let chunk = json!({"choices": [{"index": 0, "delta": {"content": piece}}]});
+            tcp.write_all(format!("data: {chunk}\n\n").as_bytes())
+                .await?;
+            tcp.flush().await?;
+        }
+        let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+        tcp.write_all(format!("data: {end}\n\ndata: [DONE]\n\n").as_bytes())
+            .await?;
         tcp.shutdown().await
     }
 
@@ -2850,5 +2917,71 @@ reasoning = ["off"]
                 assert!(models.contains(id), "{models}");
             }
         });
+    }
+
+    /// Spec 1049 AC-10: a reply with `piece_ms` reaches the app's own cleanup client as a stream
+    /// of one word a piece, paced, whose pieces join to the whole answer; without it, the same
+    /// stand-in sends the answer in one piece.
+    #[test]
+    fn a_paced_reply_streams_a_word_at_a_time() {
+        use hyperme_core::traits::CleanupProvider;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = cleanup.local_addr().unwrap().port();
+            let answer = "A leap year has 366 days, see https://docs.example.com/leap-years";
+            let mut scenario = scenario_in("/a".into(), "/b".into());
+            scenario.cleanup.replies = vec![Reply {
+                system_has: String::new(),
+                said_has: "leap".to_owned(),
+                text: answer.to_owned(),
+                piece_ms: 40,
+            }];
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
+            let text = config_text(1, port).unwrap();
+            let config =
+                hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let mut pieces = Vec::new();
+            let began = std::time::Instant::now();
+            providers
+                .cleanup
+                .clean("how long is a leap year", None, &mut |piece| {
+                    pieces.push(piece.to_owned())
+                })
+                .await
+                .unwrap();
+            assert_eq!(pieces.concat(), answer);
+            let words = answer.split_inclusive(' ').count();
+            assert_eq!(pieces.len(), words, "{pieces:?}");
+            assert!(began.elapsed() >= std::time::Duration::from_millis(40 * (words as u64 - 1)));
+            let mut whole = Vec::new();
+            providers
+                .cleanup
+                .clean("something else", None, &mut |piece| {
+                    whole.push(piece.to_owned())
+                })
+                .await
+                .unwrap();
+            assert_eq!(whole, [scenario.cleanup.text.clone()]);
+        });
+    }
+
+    /// Spec 1049 AC-10a: a seed task's `due_at` is due on that instant's local day at its local
+    /// minute, the seconds dropped.
+    #[test]
+    fn a_seed_task_due_at_an_instant() {
+        let offset = time::UtcOffset::from_hms(1, 0, 0).unwrap();
+        // 2026-12-20 22:59:30 UTC is 23:59:30 at +01:00.
+        let due = due_at_local(1_797_807_570, offset).unwrap();
+        assert_eq!(due.date, time::macros::date!(2026 - 12 - 20));
+        assert_eq!(due.time, Some(time::macros::time!(23:59)));
+        let task: SeedTask =
+            toml::from_str("title = \"Send the invoice\"\ndue_at = 1797807570\n").unwrap();
+        assert_eq!(task.due_at, Some(1_797_807_570));
     }
 }
