@@ -412,6 +412,10 @@ verdict_is 1 "R-11: no drawn draft mark is red (pill_drawn did nothing)" left 'p
 verdict_is 1 "R-11: a drawn mark with no leaving mark is red" left 'drawn draft\t5000000000\n'
 verdict_is 1 "R-11: leaving 100 ms or more after the Draft drew is red" left 'drawn draft\t5000000000\npanel left drawn\t5100000000\n'
 verdict_is 1 "R-11: leaving before the Draft drew is red" left 'panel left drawn\t4000000000\ndrawn draft\t5000000000\n'
+times() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && [ "$(panel_left_times "$work/marks.tsv")" = "$2" ]; }
+verdict_is 0 "R-11: the measured times are printed as a TAP comment (drawn)" times 'panel draft asked\t4000000000\ndrawn draft\t4500000000\npanel left drawn\t4500200000\n' '# R-11 measured: Draft to drawn draft 500.0 ms, drawn draft to panel left 0.2 ms, mark drawn'
+verdict_is 0 "R-11: the measured times name the fallback's mark (timeout)" times 'panel draft asked\t4000000000\npanel left timeout\t4250000000\ndrawn draft\t4300000000\n' '# R-11 measured: Draft to drawn draft 300.0 ms, drawn draft to panel left -50.0 ms, mark timeout'
+verdict_is 0 "R-11: a missing mark is printed as none" times 'drawn draft\t5000000000\n' '# R-11 measured: Draft to drawn draft none ms, drawn draft to panel left none ms, mark none'
 verdict_is 1 "R-11: no marks file is red" bash -c ". '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_left_verdict '$scratch/none.tsv'"
 
 ten() { # <n tasks> <first kind> <more line>

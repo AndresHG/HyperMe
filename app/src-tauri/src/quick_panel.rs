@@ -1001,6 +1001,12 @@ pub fn orders_out(leaving: Option<u64>, now: Option<(u64, bool)>, why: Leave) ->
     }
 }
 
+/// R-9 (review of slice 3): whether a read of To do started for `opening` is taken in, with the
+/// panel's slot as `(opening, open)`: only while that same opening is the one open.
+pub fn takes_read(panel: Option<(u64, bool)>, opening: u64) -> bool {
+    panel.is_some_and(|(at, open)| open && at == opening)
+}
+
 /// R-11: the perf mark written when the panel a Draft replaced is ordered out, naming why: the
 /// Draft's first frame or the [`DRAFT_DRAWN_WAIT`] fallback (`e2e::panel_draft_takes_the_frame`
 /// reads it).
@@ -1633,7 +1639,7 @@ pub mod mac {
         let read = read(app).await;
         {
             let guard = panel();
-            if !guard.is_some_and(|p| p.open && p.opening == opening) {
+            if !super::takes_read(guard.map(|p| (p.opening, p.open)), opening) {
                 return;
             }
             let mut t = todo();
@@ -1904,6 +1910,8 @@ pub mod mac {
                 done.map(|()| crate::runtime::close_sheet(app, Close::Page))
             }
             Do::Draft(id) => {
+                // R-11: the start of the Draft's way to its first frame (e2e::panel_draft_takes_the_frame).
+                hyperme_platform::perf_marks::mark("panel draft asked");
                 let done = crate::tasks::tasks_draft(app.clone(), id).await;
                 todo().todo.settled(id);
                 done
@@ -2792,6 +2800,16 @@ mod tests {
         for (card, want) in cases {
             assert_eq!(panel_key(card), want, "{card:?}");
         }
+    }
+
+    /// Spec 1049 R-9 (review of slice 3): a read of To do is taken in only while the panel it
+    /// was started for is the one open; never after it closed, nor into a later opening.
+    #[test]
+    fn a_read_is_taken_only_by_its_own_open_panel() {
+        assert!(takes_read(Some((3, true)), 3));
+        assert!(!takes_read(Some((3, false)), 3));
+        assert!(!takes_read(Some((4, true)), 3));
+        assert!(!takes_read(None, 3));
     }
 
     /// Spec 1049 R-11, AC-8: the perf mark of the panel's leaving says why it left, so the end to

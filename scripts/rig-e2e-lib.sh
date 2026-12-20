@@ -2072,6 +2072,7 @@ panel_draft_takes_the_frame() {
       # Past DRAFT_DRAWN_WAIT (250 ms) since the close, so a fallback that fired as well has its mark.
       sleep 0.5
       tail -n +$((from + 1)) "$work/perf.log" > "$work/panel/$t-marks.tsv" 2> /dev/null
+      panel_left_times "$work/panel/$t-marks.tsv"
       if ! left=$(panel_left_verdict "$work/panel/$t-marks.tsv"); then
         why="${why:+$why; }$left"
       fi
@@ -2101,6 +2102,22 @@ panel_left_verdict() {
       if (left + 0 < drawn + 0) { print "the panel left before the Draft was drawn"; exit 1 }
       if (left - drawn >= 100000000) { printf "the panel left %.0f ms after the Draft was drawn, not within 100\n", (left - drawn) / 1e6; exit 1 }
     }' "$1" 2> /dev/null || { [ -r "$1" ] || echo "no perf marks at '$1'"; return 1; }
+}
+
+# panel_left_times <marks>: R-11, what the marks measured, as one TAP comment line whether the
+# check passes or fails (the coordinator reads hosted runs to set the 100 ms bound): Draft asked
+# to "drawn draft", "drawn draft" to the panel's leaving, in ms ("none" when a mark is missing),
+# and which leaving mark came first (drawn, timeout or none).
+panel_left_times() {
+  awk -F'\t' '
+    function ms(a, b) { return (a == "" || b == "") ? "none" : sprintf("%.1f", (b - a) / 1e6) }
+    $1 == "panel draft asked" && asked == "" { asked = $2 }
+    $1 == "drawn draft" && drawn == "" { drawn = $2 }
+    ($1 == "panel left drawn" || $1 == "panel left timeout") && left == "" { left = $2; how = substr($1, 12) }
+    END {
+      printf "# R-11 measured: Draft to drawn draft %s ms, drawn draft to panel left %s ms, mark %s\n",
+        ms(asked, drawn), ms(drawn, left), (how == "" ? "none" : how)
+    }' "$1" 2> /dev/null || echo "# R-11 measured: no perf marks at '$1'"
 }
 
 # panel_ten_rows_verdict <tree>: AC-7 with twelve rows that need doing: ten of them and the event
