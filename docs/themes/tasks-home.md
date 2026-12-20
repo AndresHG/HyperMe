@@ -60,6 +60,12 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   A row narrower than 200 points (Home's smallest window) drops its icon, keeps a few letters of
   its title while the marks give way, and wraps its actions inside the row (design pass on #1033;
   default and veto, #1063).
+- Open on an issue's row (owner's feedback 54, 20 December 2026;
+  [#1167](https://github.com/AndresHG/hyperme/issues/1167)): a to-do mirrored from a GitHub or
+  Linear issue shows **Open** on its actions line, in Today and Later, opening the issue's page at
+  its source; its icon is the service's own mark, in one colour and unaltered, as their brand pages
+  ask (Linear's turns from teal to the label colour; its row keeps the teal tint). The word and the
+  marks went to the owner as default and veto through the coordinator.
 
 ## Rules
 
@@ -82,6 +88,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   title of a mail task keeps "Reply: " (the briefing and Chat read it); only the row drops it.
   The tag's word comes from the connectors' presets (`into = "mail"` is Mail; otherwise the
   connector's name), never a table in code (#1029).
+- An issue row's link comes from `RowLabels` too (`LineRow.link`, `issue_link`): only a pull with
+  `into = "issues"` and only `https://`. Its command (`tasks_open_issue`) takes the task's id and
+  reads the link from the store, never from the page, as Reply does (#1167).
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
   ([#634](https://github.com/AndresHG/hyperme/issues/634)).

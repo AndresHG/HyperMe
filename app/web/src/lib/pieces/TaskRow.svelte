@@ -18,7 +18,7 @@
   // Home's icon set; the source icons live there with the rest, drawn once.
   import Icon from '../../home/Icon.svelte';
 
-  type Row = Omit<LineRow, 'reply' | 'source' | 'sender'> & Partial<Pick<LineRow, 'reply' | 'source' | 'sender'>>;
+  type Row = Omit<LineRow, 'reply' | 'source' | 'sender' | 'link'> & Partial<Pick<LineRow, 'reply' | 'source' | 'sender' | 'link'>>;
 
   let {
     line,
@@ -27,6 +27,7 @@
     actions = ['done', 'tomorrow', 'rename', 'drop'],
     reply = null,
     draft = null,
+    open = null,
     compact = false,
   }: {
     /** Calendar's task rows carry no `reply`, `source` or `sender`; only Today's lines do. */
@@ -41,6 +42,9 @@
     /** Spec 381 R-9, R-11: Draft on a Reply task writes a reply for its thread; nothing is saved
      *  before ↵ on the pill's card. Shown with Reply. */
     draft?: (() => void) | null;
+    /** #1167: Open on a task mirrored from an issue opens its page at the source (GitHub,
+     *  Linear). Rust gives the line its `link`; Home's Today and Later pass this. */
+    open?: (() => void) | null;
     /** The quick panel's rows: no tint, and a shorter sender (#1029 AC-2). */
     compact?: boolean;
   } = $props();
@@ -53,6 +57,8 @@
   const tools = $derived(TOOLS.filter((t) => can(t.id)));
   /** Reply or Draft shows on this row. */
   const answers = $derived(!!line.reply && !!(reply || draft));
+  /** Open shows on this row (#1167). */
+  const opens = $derived(!!line.link && !!open);
   // Each source's icon; any other source draws a neutral dot, with its word (AC-5).
   const ICONS: Record<string, string> = { you: 'person', mail: 'mail', github: 'github', linear: 'linear', calendar: 'calendar' };
 
@@ -141,8 +147,9 @@
     {/if}
     {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
   </div>
-  {#if answers || tools.length}
+  {#if opens || answers || tools.length}
     <span class="actions">
+      {#if opens}<button class="act" title="Open in {line.source?.label}" aria-label="Open in {line.source?.label}: {line.title}" onclick={open}>Open</button>{/if}
       {#if line.reply && reply}<button class="act" onclick={reply}>Reply</button>{/if}
       {#if line.reply && draft}<button class="act" onclick={draft}>Draft</button>{/if}
       {#if tools.length}
@@ -186,7 +193,9 @@
   .source.you { color: var(--color-label-secondary); }
   .source.mail { color: var(--color-blue-text); }
   .source.github { color: var(--color-label); }
-  .source.linear { color: var(--color-teal-text); }
+  /* GitHub's and Linear's marks in one colour, as their owners ask (#1167); Linear's row keeps
+     its teal tint behind. */
+  .source.linear { color: var(--color-label); }
   .source.calendar { color: var(--color-green-text); }
   .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* In Home a short tint behind the check and the icon, gone by the text, for Mail, Linear and

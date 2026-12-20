@@ -38,6 +38,9 @@ pub struct LineRow {
     pub source: SourceTag,
     /// A mail task's sender, shown before its subject (#1029, AC-1).
     pub sender: Option<String>,
+    /// The issue's page at its source, for a task mirrored from an issue pull (GitHub's,
+    /// Linear's): the row's Open button (#1167, AC-1). Always `https://`.
+    pub link: Option<String>,
 }
 
 /// A row's source tag (#1029, AC-4): `key` picks its colour on the page, `label` is its word.
@@ -54,8 +57,8 @@ pub struct SourceTag {
 /// labels nothing: every mirror reads as `other` and no row is a Reply.
 #[derive(Debug, Default)]
 pub struct RowLabels {
-    /// Each mirroring pull's server, its tag, and whether it pulls mail.
-    pulls: Vec<(String, SourceTag, bool)>,
+    /// Each mirroring pull's server, its tag, and what it pulls (`into`: `mail`, `issues`, …).
+    pulls: Vec<(String, SourceTag, String)>,
     /// (account, thread id) to the sender's name, else address.
     senders: HashMap<(String, String), String>,
 }
@@ -75,7 +78,7 @@ impl RowLabels {
                     "events" => ("calendar".to_owned(), "Calendar".to_owned()),
                     _ => (c.id.clone(), c.name.clone()),
                 };
-                (p.server.clone(), SourceTag { key, label }, p.into == "mail")
+                (p.server.clone(), SourceTag { key, label }, p.into.clone())
             })
             .collect();
         let senders = mail
@@ -107,13 +110,16 @@ impl RowLabels {
                 label: "You".to_owned(),
             },
             sender: None,
+            link: None,
         };
         let Some(m) = mirror else { return row };
         match self.pulls.iter().find(|(server, _, _)| server == m.name) {
-            Some((_, tag, mail)) => {
+            Some((_, tag, into)) => {
+                let mail = into == "mail";
                 row.source = tag.clone();
-                row.reply = *mail;
-                if *mail {
+                row.reply = mail;
+                row.link = self.link_of(m);
+                if mail {
                     // AC-3: stored titles keep "Reply: "; the row shows the subject alone.
                     row.title = title.strip_prefix("Reply: ").unwrap_or(title).to_owned();
                     row.sender = m.account.and_then(|account| {
@@ -132,6 +138,24 @@ impl RowLabels {
         }
         row
     }
+
+    /// The page of the issue `source` mirrors, for the row's Open button and the command it calls
+    /// (#1167, AC-1, AC-2): the stored link of a task from an issue pull, when it is `https://`;
+    /// `None` for any other task.
+    pub fn issue_link(&self, source: &Source) -> Option<String> {
+        self.link_of(Mirrored::of_source(source)?)
+    }
+
+    fn link_of(&self, m: Mirrored<'_>) -> Option<String> {
+        let issues = self
+            .pulls
+            .iter()
+            .find(|(server, _, _)| server == m.name)
+            .is_some_and(|(_, _, into)| into == "issues");
+        m.url
+            .filter(|url| issues && url.starts_with("https://"))
+            .map(str::to_owned)
+    }
 }
 
 /// The item a task mirrors, as [`RowLabels::row`] reads it.
@@ -140,6 +164,7 @@ struct Mirrored<'a> {
     name: &'a str,
     account: Option<&'a str>,
     reference: &'a str,
+    url: Option<&'a str>,
 }
 
 impl<'a> Mirrored<'a> {
@@ -148,6 +173,7 @@ impl<'a> Mirrored<'a> {
             name: &m.name,
             account: m.account.as_deref(),
             reference: &m.reference,
+            url: m.url.as_deref(),
         }
     }
 
@@ -158,11 +184,13 @@ impl<'a> Mirrored<'a> {
                 name,
                 account,
                 reference,
+                url,
                 ..
             } => Some(Mirrored {
                 name,
                 account: account.as_deref(),
                 reference,
+                url: url.as_deref(),
             }),
         }
     }

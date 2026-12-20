@@ -65,6 +65,24 @@ pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String
     tasks_open_meeting(link)
 }
 
+/// Open on a task mirrored from an issue in Today (#1167, AC-2): the issue's page at its source
+/// (GitHub, Linear) in the browser, read from the stored task by id, never from the page.
+/// Nothing is sent and nothing is created, so there is no preview.
+#[tauri::command]
+#[specta::specta]
+pub async fn tasks_open_issue(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
+    let (store, _) = state(&app)?;
+    let task = store
+        .task(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("No such task")?;
+    let link = row_labels(&app, &store)
+        .issue_link(&task.source)
+        .ok_or("This task has no issue to open")?;
+    tasks_open_meeting(link)
+}
+
 /// Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
 /// shows the preview card on the pill. Nothing is created before ↵, and a saved draft leaves
 /// the task open (spec 97, R-27).

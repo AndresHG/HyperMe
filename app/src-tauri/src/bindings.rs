@@ -156,6 +156,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tasks::tasks_add,
         crate::tasks::tasks_act,
         crate::tasks::tasks_reply,
+        crate::tasks::tasks_open_issue,
         crate::tasks::tasks_draft,
         crate::tasks::tasks_open_meeting,
         crate::sheet::sheet_open,

@@ -6172,6 +6172,29 @@ test('home-today-reply', async ({ page }) => {
   expect(after.filter((i) => i.cmd === 'tasks_draft').map((i) => i.args.id)).toEqual([7]);
 });
 
+// #1167 AC-3, AC-4: a GitHub or Linear row shows Open on hover, first on its actions line, named
+// "Open in GitHub" or "Open in Linear" for VoiceOver; a click asks Rust to open that task's issue
+// by its id (the page never sends the link). The user's own and the mail row show none. The row's
+// icon is the service's own mark in one colour (the approved image, hovered).
+test('home-today-open', async ({ page }) => {
+  await open(page, 'home.html#home');
+  const rows = page.locator('#today-root .tasks [data-piece="task-row"]');
+  await expect(rows).toHaveCount(4);
+  const github = rows.nth(0);
+  await hoverOpen(page, github);
+  await expect(github.locator('button.act')).toHaveText(['Open', '⋯']);
+  await expect(github.getByRole('button', { name: 'Open in GitHub: Review the design tokens pull request' })).toBeVisible();
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(github).toHaveScreenshot('home-today-open.png');
+  await github.getByRole('button', { name: /^Open in GitHub/ }).click();
+  await hoverOpen(page, rows.nth(1));
+  await rows.nth(1).getByRole('button', { name: /^Open in Linear/ }).click();
+  const invoked = await page.evaluate(() => window.__mockInvokes);
+  expect(invoked.filter((i) => i.cmd === 'tasks_open_issue').map((i) => i.args.id)).toEqual([1, 2]);
+  await expect(rows.nth(2).getByRole('button', { name: /^Open in/ })).toHaveCount(0);
+  await expect(rows.nth(3).getByRole('button', { name: /^Open in/ })).toHaveCount(0);
+});
+
 // Spec 577 AC-2 (R-2, R-5, R-10 to R-12; the style coordinator's answers of 7 December 2026) and
 // spec 381 slice 4 (AC-6, AC-7, AC-9, AC-11, R-17 to R-19): a Draft is the draft panel, drawn as
 // the quick sheet at 420 × 520. Its preview shows the account, To, Subject and the text as ↵
