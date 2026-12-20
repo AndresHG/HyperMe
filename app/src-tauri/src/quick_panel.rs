@@ -1307,6 +1307,31 @@ fn reads_chat_first(event: Option<&PanelEvent>, key: Option<PanelKey>, tab: u8) 
     }
 }
 
+/// What an opening on `tab` reads before its first frame besides To do (read on every tab, for
+/// its count), as `(dictations, chat)`: Dictations' list on Dictations and Chat's thread on Chat,
+/// so neither flashes the last opening's rows (5.7, R-9).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn opening_reads(tab: u8) -> (bool, bool) {
+    (tab == 2, tab == 1)
+}
+
+/// Retry on a failed read of Chat (`Act::Read`): the opening its read again is for, given the
+/// panel's slot as `(opening, open, tab)` when the read starts; `None` unless the panel is open
+/// on Chat, which then has nothing to read again for.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn rereads_chat(panel: Option<(u64, bool, u8)>) -> Option<u64> {
+    panel
+        .filter(|&(_, open, tab)| open && tab == 1)
+        .map(|(opening, _, _)| opening)
+}
+
+/// How long a streaming answer's queued draw sleeps first: the [`Coalesce::changed`] wait, or no
+/// sleep when the draw is due now (AC-10, R-22a).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn frame_sleep(wait: u64) -> Option<std::time::Duration> {
+    (wait > 0).then(|| std::time::Duration::from_millis(wait))
+}
+
 /// Takes Dictations' read `n` (its `items`) in, unless a read that started later was taken
 /// already. Returns whether it was taken.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -1561,9 +1586,11 @@ pub mod mac {
         let read = now_or_never(read(app));
         let read_after = read.is_none();
         // Dictations shown first: its read (local, synchronous) is drawn in the first frame too.
-        let dictated = (tab == 2).then(|| (todo().dictations.next_read(), dictations_now(app)));
+        let (reads_dictations, reads_chat) = super::opening_reads(tab);
+        let dictated =
+            reads_dictations.then(|| (todo().dictations.next_read(), dictations_now(app)));
         // So is Chat's thread, with an answer still coming from before the close (5.7).
-        let chatted = (tab == 1).then(|| chat_first(app));
+        let chatted = reads_chat.then(|| chat_first(app));
         let bytes = {
             let mut guard = panel();
             if let Some(q) = guard.as_mut().filter(|q| q.opening == opening) {
@@ -2347,8 +2374,14 @@ pub mod mac {
     /// The newest thread with its turns, as Home's Chat reads them (`chat_threads`, `chat_turns`;
     /// local only, R-9), or `Err` when it could not be read.
     fn chat_now(app: &AppHandle) -> Result<Option<panel_chat::Thread>, ()> {
-        let threads = crate::chats::chat_threads(app.clone(), None, 1)
-            .map_err(|e| tracing::warn!("quick panel: chat: {e}"))?;
+        let threads = crate::chats::chat_threads(app.clone(), None, 1);
+        // Spec 1049 7.6, AC-7: a rig build can make this read fail (`POST /rig/chat-read-fault`).
+        #[cfg(feature = "rig")]
+        let threads = threads.and_then(|t| match crate::rig::chat_read_fails() {
+            true => Err("the rig's Chat read fault is on".to_owned()),
+            false => Ok(t),
+        });
+        let threads = threads.map_err(|e| tracing::warn!("quick panel: chat: {e}"))?;
         let Some(thread) = threads.into_iter().next() else {
             return Ok(None);
         };
@@ -2390,7 +2423,8 @@ pub mod mac {
     fn chat_refresh(app: &AppHandle) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let Some(opening) = panel().filter(|p| p.open && p.tab == 1).map(|p| p.opening) else {
+            let Some(opening) = super::rereads_chat(panel().map(|p| (p.opening, p.open, p.tab)))
+            else {
                 return;
             };
             let (n, thread) = chat_first(&app);
@@ -2500,8 +2534,8 @@ pub mod mac {
         };
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            if wait > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            if let Some(sleep) = super::frame_sleep(wait) {
+                tokio::time::sleep(sleep).await;
             }
             frames().drawn(now_ms());
             draw(&app);
@@ -5051,6 +5085,53 @@ mod tests {
         assert_eq!(frames.changed(110), None);
         frames.drawn(116);
         assert_eq!(frames.changed(140), Some(0));
+    }
+
+    /// Spec 1049 AC-10 (R-22a: one update per frame), with `mac::chat_progress`'s sleep: a stream
+    /// that changes every 3 ms, each queued draw made after its [`frame_sleep`], is drawn at least
+    /// a frame apart, and still drawn as it comes (not only at its end).
+    #[test]
+    fn a_stream_is_drawn_at_most_once_a_frame() {
+        let mut frames = Coalesce::default();
+        let mut queued: Option<u64> = None;
+        let mut draws = Vec::new();
+        for now in (0..200).step_by(3) {
+            if let Some(at) = queued.filter(|&at| at <= now) {
+                frames.drawn(at);
+                draws.push(at);
+                queued = None;
+            }
+            if let Some(wait) = frames.changed(now) {
+                let slept = frame_sleep(wait).map_or(0, |d| d.as_millis() as u64);
+                queued = Some(now + slept);
+            }
+        }
+        draws.extend(queued);
+        assert!(draws.len() >= 10, "{draws:?}");
+        assert!(
+            draws.windows(2).all(|w| w[1] - w[0] >= FRAME_MS),
+            "{draws:?}"
+        );
+    }
+
+    /// Spec 1049 AC-7 (5.7, R-9): an opening reads first the list of the tab it opens on, besides
+    /// To do's: Dictations' on Dictations, Chat's thread on Chat, nothing more on To do.
+    #[test]
+    fn an_opening_reads_its_tab_first() {
+        assert_eq!(opening_reads(0), (false, false));
+        assert_eq!(opening_reads(1), (false, true));
+        assert_eq!(opening_reads(2), (true, false));
+    }
+
+    /// Spec 1049 AC-7 (5.7, 7.6): Retry on a failed read of Chat reads again for the opening that
+    /// shows Chat, and for nothing when the panel is closed or shows another tab.
+    #[test]
+    fn retry_reads_chat_again_only_on_chat() {
+        assert_eq!(rereads_chat(Some((7, true, 1))), Some(7));
+        assert_eq!(rereads_chat(Some((7, true, 0))), None);
+        assert_eq!(rereads_chat(Some((7, true, 2))), None);
+        assert_eq!(rereads_chat(Some((7, false, 1))), None);
+        assert_eq!(rereads_chat(None), None);
     }
 
     fn intent(row: &str, action: &str) -> PanelEvent {

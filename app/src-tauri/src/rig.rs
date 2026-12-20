@@ -452,6 +452,16 @@ pub fn todo_read_fails() -> bool {
     TODO_READ_FAULT.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// Spec 1049 7.6, AC-7 (slice 5): while on, the quick panel's reads of Chat fail as an
+/// unreadable chat store would (`POST /rig/chat-read-fault/on`, `/off`), so a test reaches
+/// Chat's red line with Retry, and Retry's read after the fault is cleared.
+static CHAT_READ_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the quick panel's next read of Chat fails ([`CHAT_READ_FAULT`]).
+pub fn chat_read_fails() -> bool {
+    CHAT_READ_FAULT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Spec 1049 AC-7: while on, the speech stand-in answers a forced end of utterance with
 /// Speechmatics' `Error` instead of the transcript (`POST /rig/speech-fault/on`, `/off`), so a
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
@@ -461,6 +471,8 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// the cleanup stand-in's port. `None` for any other request.
 ///
 /// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
+/// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
+///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
@@ -520,6 +532,20 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         TODO_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"todo_read_fails": on}).to_string()));
+    }
+    // Spec 1049 AC-7 (slice 5): Chat's reads fail from now on, or read again
+    // ([`CHAT_READ_FAULT`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/chat-read-fault/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        CHAT_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"chat_read_fails": on}).to_string()));
     }
     // Spec 1049 AC-7: the speech stand-in fails its sessions from now on, or answers again
     // ([`SPEECH_FAULT`]).
@@ -2660,6 +2686,23 @@ reasoning = ["off"]
         assert_eq!(body, r#"{"todo_read_fails":false}"#);
         assert!(!todo_read_fails());
         assert!(panel_request(&post("/rig/todo-read-fault/maybe"), None).is_none());
+    }
+
+    /// Spec 1049 AC-7 (slice 5): `POST /rig/chat-read-fault/on` makes Chat's reads fail and
+    /// `/off` lets them through again; any other state is not the fault's.
+    #[test]
+    fn the_rig_fails_the_chat_read_until_cleared() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/chat-read-fault/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"chat_read_fails":true}"#)
+        );
+        assert!(chat_read_fails());
+        let (_, body) = panel_request(&post("/rig/chat-read-fault/off"), None).unwrap();
+        assert_eq!(body, r#"{"chat_read_fails":false}"#);
+        assert!(!chat_read_fails());
+        assert!(panel_request(&post("/rig/chat-read-fault/maybe"), None).is_none());
     }
 
     /// Spec 1049 AC-2 (slice 1's part, section 9 "Driving the panel"): an end to end test's event

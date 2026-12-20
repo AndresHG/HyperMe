@@ -4006,13 +4006,19 @@ struct PanelsKey {
     native: bool,
 }
 
+impl PanelsKey {
+    /// Whether either panel is key, so a paste would land in HyperMe (issue 561).
+    fn any(self) -> bool {
+        self.pill || self.native
+    }
+}
+
 /// Whether one of HyperMe's panels (the pill's, or the native quick panel) is the key window now
 /// (issue 561), so a paste would land in it: `false` at once when nothing is on them, so a
 /// dictation at rest never waits on the main thread; otherwise asked there. Not knowing (no
 /// answer in time) counts as key, so the words are only copied.
 async fn panel_key_now(app: AppHandle) -> bool {
-    let keys = panels_key_now(app).await;
-    keys.pill || keys.native
+    panels_key_now(app).await.any()
 }
 
 /// Each panel's key state, as [`panel_key_now`] asks it; not knowing counts as key for both.
@@ -4750,6 +4756,17 @@ mod tests {
         assert!(!menu_moves_keys(Some(crate::sheet_panel::KIND), true));
         assert!(!menu_moves_keys(None, false));
         assert!(!menu_moves_keys(Some("card"), false));
+    }
+
+    /// Issue 561 (spec 1049 AC-10): words for the app are only copied while either of HyperMe's
+    /// panels is key, the pill's or the native quick panel, and pasted only when neither is.
+    #[test]
+    fn either_panel_key_holds_the_paste() {
+        let key = |pill, native| PanelsKey { pill, native }.any();
+        assert!(!key(false, false));
+        assert!(key(true, false));
+        assert!(key(false, true));
+        assert!(key(true, true));
     }
 
     /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then
