@@ -334,6 +334,13 @@ verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z lea
 verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" "done"
 verdict_is 1 "AC-8 (7.6): a second ⌘Z that undid the tick again is red (the entry stayed)" undo_gone "Only a done task can be undone" open
 
+follows() { setup s3 > /dev/null && home_follows_verdict "$@"; }
+verdict_is 0 "spec 92 R-21: Home, left open, shows the task the ask box added" follows false true true
+verdict_is 1 "spec 92 R-21: Home not showing it is red (today_changed did nothing)" follows false true false
+verdict_is 1 "spec 92 R-21: the task not stored is red" follows false false false
+verdict_is 1 "spec 92 R-21: Home showing it before the ask is red (nothing measured)" follows true true true
+verdict_is 1 "spec 92 R-21: Home never read before the ask is red" follows none true true
+
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
 verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'

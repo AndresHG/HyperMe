@@ -77,6 +77,8 @@ tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
+# Spec 92 R-21 (tasks::today_changed): Home's Today, open, shows a task typed in the ask box.
+tests="$tests home_follows_a_typed_task"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
 # Spec 1049 AC-7 (7.6): a failed action's red line, Join refused on a plain http:// link (`panel-http`).
@@ -2337,6 +2339,42 @@ panel_todo_empty() {
   report "$t" "$why"
 }
 
+# home_follows_verdict <shown before> <stored> <shown after>: spec 92 R-21: Home's Today, open
+# before the ask, did not show the task, the store holds it, and Home shows it without being
+# opened again (tasks::today_changed's `home::refresh`). Says each fault.
+home_follows_verdict() {
+  local bad=0
+  if [ "$1" != false ]; then echo "Home showed Llamar al banco before it was asked (${1:-unread})"; bad=1; fi
+  if [ "$2" != true ]; then echo "no task titled Llamar al banco in the store 15 s after the ask"; bad=1
+  elif [ "$3" != true ]; then echo "Home's Today, left open, did not show the task the ask box added"; bad=1; fi
+  return "$bad"
+}
+home_shows_llamar() { home_shows_exactly "Llamar al banco"; }
+today_root_shown() { [ "$(js home "return !!document.querySelector('#today-root')")" = true ]; }
+# Spec 92 R-21 (`panel` start, after the panel's checks): Home opened on Today (the overdue task's
+# place), then "Hyper, añade una tarea: llamar al banco" typed in the ask box (the scenario's
+# scripted add_tasks call, a voice command that calls tasks::today_changed): Home, never opened
+# again, shows "Llamar al banco". The task is deleted after, as no other check of the start uses it.
+home_follows_a_typed_task() {
+  local t=home_follows_a_typed_task id before=none stored=false after=false
+  id=$(task_db "SELECT id FROM task WHERE title = 'Renew the passport' ORDER BY id LIMIT 1")
+  unseed_task "Llamar al banco"
+  invoke open sheet_review "{\"place\":{\"kind\":\"today\",\"task\":${id:-0}}}"
+  answer open > /dev/null
+  if until_n 10 home_is_open && until_n 10 today_root_shown; then
+    if home_shows_llamar; then before=true; else before=false; fi
+    invoke task sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "Hyper, añade una tarea: llamar al banco" '$t')}"
+    answer task > /dev/null
+    if until_n 15 task_titled "Llamar al banco"; then stored=true; fi
+    if until_n 10 home_shows_llamar; then after=true; fi
+    shot home "$t"
+  fi
+  report "$t" "$(home_follows_verdict "$before" "$stored" "$after")"
+  clear_pill
+  if home_is_open; then gone_home; fi
+  unseed_task "Llamar al banco"
+}
+
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
 # seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
@@ -2869,7 +2907,7 @@ start_of() {
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
     panel_undo_after_a_reopen) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
-    panel_draft_takes_the_frame) echo panel ;;
+    panel_draft_takes_the_frame | home_follows_a_typed_task) echo panel ;;
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     panel_todo_empty) echo empty ;;
