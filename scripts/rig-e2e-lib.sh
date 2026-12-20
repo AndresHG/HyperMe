@@ -20,6 +20,10 @@
 tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
+# Rule 976 (#1150, #1151): History's correction box fits its text (#1050), and the "⋯" menus stay
+# inside Home, open under their button, are never seen at its corner and draw no lone separator
+# (#1093, #1099, #1116, #1098). After the dictation, the chat and Today's rows the tests above made.
+tests="$tests a_correction_box_fits_its_text a_menu_opens_inside_home a_one_item_menu_has_no_separator"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
@@ -3084,6 +3088,210 @@ todays_rows_show_sender_subject_and_source() {
     gone_home
   fi
   report todays_rows_show_sender_subject_and_source "$why"
+}
+
+# #1050 (rule 976, #1150): History's correction box fits its text in the running app. box_lines:
+# the box's height in lines of its own type, its padding left out, and whether it scrolls, as
+# "4|false" (the page test history-correct-fits-text reads it the same way).
+box_lines() {
+  js home "const t = document.querySelector('$correction_box'); if (!t) return null;
+    const s = getComputedStyle(t);
+    const inner = t.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+    return Math.round(inner / parseFloat(s.lineHeight) * 10) / 10 + '|' + (t.scrollHeight > t.clientHeight + 1)" | jq -r '. // empty'
+}
+box_is() { [ "$(box_lines)" = "$1" ]; }
+# put_in_box <text>: the box's text, by the page's own input event, as typing does.
+put_in_box() {
+  js home "const t = document.querySelector('$correction_box'); t.value = $(jq -n --arg t "$1" '$t');
+    t.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+}
+# Save and Cancel inside Home's window, each what a click at its middle reaches, with the details
+# sheet scrolled to its top and to its end: "true,true,true,true" (AC-5).
+buttons_in_view() {
+  js home "const inView = (name) => {
+      const b = [...document.querySelectorAll('#details button')].find((b) => b.textContent.trim() === name);
+      if (!b) return false;
+      const r = b.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && !!top && b.contains(top);
+    };
+    const s = document.querySelector('#details').closest('.sheet') || document.querySelector('#details');
+    const out = [];
+    for (const end of [0, 1]) { s.scrollTop = end ? s.scrollHeight : 0; out.push(inView('Cancel'), inView('Save as ground truth')); }
+    return out.join(',')" | jq -r '. // empty'
+}
+# #1050 AC-1, AC-2, AC-3 and AC-5, on the dictation of a_dictation_reaches_history: the box opens
+# at 4 lines with a one-line text; 6 lines put in make it 6 lines tall, and taking them out
+# shrinks it back to 4; more than 10 lines keep it at 10, scrolling, with Save and Cancel in
+# view; Cancel ends the correction. AC-4 (a height set by hand) stays with the page test.
+a_correction_box_fits_its_text() {
+  local why="" six long
+  six="$cleaned
+two
+three
+four
+five
+six"
+  long=$(for n in $(seq 1 14); do echo "Line $n of a correction longer than the box."; done)
+  open_home history
+  until_n 15 on_history
+  js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
+  if ! until_n 10 correcting; then
+    why="no correction opened: $(js home "return location.hash + ' ' + document.body.innerText.slice(0, 200)")"
+  elif ! until_n 5 box_is "4|false"; then
+    why="AC-1: a one-line text opens at $(box_lines) (lines|scrolls), not 4|false"
+  else
+    put_in_box "$six"
+    if ! until_n 5 box_is "6|false"; then why="AC-3: six lines make it $(box_lines), not 6|false"; fi
+    put_in_box "$cleaned"
+    if [ -z "$why" ] && ! until_n 5 box_is "4|false"; then why="AC-3: back to one line, it is $(box_lines), not 4|false"; fi
+    put_in_box "$long"
+    if [ -z "$why" ] && ! until_n 5 box_is "10|true"; then why="AC-2: fourteen lines make it $(box_lines), not 10|true"; fi
+    if [ -z "$why" ] && [ "$(buttons_in_view)" != "true,true,true,true" ]; then
+      why="AC-5: Cancel and Save in view (sheet at its top, then its end): $(buttons_in_view); window $(js home 'return innerWidth + "x" + innerHeight')"
+    fi
+    shot home a_correction_box_fits_its_text
+    js home "const b = [...document.querySelectorAll('#details button')].find((b) => b.textContent.trim() === 'Cancel'); if (b) b.click(); return !!b" > /dev/null
+    if [ -z "$why" ] && ! until_n 5 eval '! correcting'; then why="Cancel left the correction open"; fi
+  fi
+  gone_home
+  report a_correction_box_fits_its_text "$why"
+}
+
+# The "⋯" menus (rule 976, #1151): Menu.svelte, HTML in Home's page. menu_task: a task of the
+# test's own, so Drop takes nothing another test reads; menu_home: Home's saved place
+# (home-window.json, home.rs), at its smallest size, so the last of Today's rows can sit at the
+# window's bottom edge.
+menu_task="Water the ferns"
+menu_home='{"x":60,"y":60,"width":720,"height":480}'
+menu_row_js="[...document.querySelectorAll('#today-root .tasks [data-piece=\"task-row\"]')].find((r) => (r.querySelector('.title') || {}).textContent === '$menu_task')"
+menu_row_shown() { [ "$(js home "return !!$menu_row_js")" = true ]; }
+menu_row_gone() { [ "$(js home "return !$menu_row_js && !document.querySelector('[role=menu]')")" = true ]; }
+# A menu drawn and placed: visible, so Menu.svelte has placed it (#1116).
+menu_placed() { [ "$(js home "const m = document.querySelector('[role=menu]'); return !!m && getComputedStyle(m).visibility === 'visible'")" = true ]; }
+# Records, on every frame from now, where a menu is while it can be seen (#1116: it sat at the
+# window's corner).
+watch_menu_frames() {
+  js home "window.__menuFrames = []; const look = () => {
+      const m = document.querySelector('[role=menu]');
+      if (m && getComputedStyle(m).visibility === 'visible') { const r = m.getBoundingClientRect(); window.__menuFrames.push([Math.round(r.left), Math.round(r.top)]); }
+      if (window.__menuFrames.length < 120) requestAnimationFrame(look);
+    }; requestAnimationFrame(look); return true" > /dev/null
+}
+# #1093 AC (PR 1096), #1099 (PR 1102), #1116 (PR 1131): with the test's row at Home's bottom edge,
+# its "⋯" opens a menu of Tomorrow and Drop wholly inside the window, 8 px (--space-2) from every
+# edge, from its button's left edge and leaving the button in sight, never seen at the window's
+# corner on its way there; Drop ends the row. #1116's race shows only while the stylesheets load
+# late, which the page test controls-menu-placed-before-it-shows forces: here its frames are read.
+a_menu_opens_inside_home() {
+  local why="" kept geometry="${data_dir:-$work/data}/home-window.json" at problems
+  kept=$(cat "$geometry" 2> /dev/null)
+  invoke add tasks_add "{\"title\":\"$menu_task\"}"
+  answer add > /dev/null
+  printf '%s' "$menu_home" > "$geometry"
+  open_home home
+  if ! until_n 20 menu_row_shown; then
+    why="no row '$menu_task' in Today: $(rows_now)"
+  else
+    # The row's actions open on focus, as by the keyboard; the row then goes to the bottom edge.
+    at=$(js home "const r = $menu_row_js; const b = r.querySelector('button[aria-haspopup=menu]');
+      b.focus({preventScroll: true}); r.scrollIntoView({block: 'end'});
+      const x = b.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.bottom), innerWidth, innerHeight].join(' ')" | jq -r '. // empty')
+    # Under its button, the menu (two items, about 80 px) has no room left: else this proves nothing.
+    if [ -z "$at" ] || [ "$(echo "$at" | awk '{ print ($4 - $2 < 100) }')" != 1 ]; then
+      why="the row's ⋯ is not at Home's bottom edge (button left, bottom; window): $at"
+    else
+      watch_menu_frames
+      js home "$menu_row_js.querySelector('button[aria-haspopup=menu]').click(); return true" > /dev/null
+      if ! until_n 5 menu_placed; then
+        why="no menu shown: $(js home "return document.querySelector('[role=menu]') ? 'hidden' : 'none'")"
+      else
+        sleep 1
+        problems=$(js home "const m = document.querySelector('[role=menu]').getBoundingClientRect();
+          const b = $menu_row_js.querySelector('button[aria-haspopup=menu]').getBoundingClientRect();
+          const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((i) => i.textContent.trim()).join(',');
+          const say = [];
+          if (items !== 'Tomorrow,Drop') say.push('items ' + items);
+          if (m.top < 7.5 || m.left < 7.5 || m.bottom > innerHeight - 7.5 || m.right > innerWidth - 7.5)
+            say.push('#1093 out of the window: ' + [m.left, m.top, m.right, m.bottom].map(Math.round) + ' in ' + innerWidth + 'x' + innerHeight);
+          if (!(m.top >= b.bottom - 0.5 || m.bottom <= b.top + 0.5)) say.push('#1093 over its button: menu ' + [m.top, m.bottom].map(Math.round) + ', button ' + [b.top, b.bottom].map(Math.round));
+          if (Math.abs(m.left - b.left) > 1) say.push('#1099 left at ' + Math.round(m.left) + ', its button at ' + Math.round(b.left));
+          const off = (window.__menuFrames || []).filter(([x, y]) => Math.abs(x - m.left) > 1 || Math.abs(y - m.top) > 1);
+          if (!(window.__menuFrames || []).length) say.push('#1116 no frame read');
+          if (off.length) say.push('#1116 seen at ' + JSON.stringify(off.slice(0, 3)) + ' before ' + [m.left, m.top].map(Math.round));
+          return say.join('; ')" | jq -r '. // empty')
+        shot home a_menu_opens_inside_home
+        if [ -n "$problems" ]; then
+          why=$problems
+        else
+          js home "const d = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((i) => i.textContent.trim() === 'Drop');
+            d.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true})); return true" > /dev/null
+          until_n 10 menu_row_gone || why="Drop did not end the row: $(rows_now)"
+        fi
+      fi
+    fi
+  fi
+  gone_home
+  # Home's place as the tests before left it: the close above saved this test's.
+  if [ -n "$kept" ]; then printf '%s' "$kept" > "$geometry"; else rm -f "$geometry"; fi
+  report a_menu_opens_inside_home "$why"
+}
+
+# #1098 (PR 1102): Chat's "⋯" holds one item, Delete chat…, with no separator above it; picking it
+# asks "Delete this chat?", and Keep keeps the chat. On the newest thread (a_typed_question_reaches_chat's),
+# or one asked here when there is none.
+chat_more='button[aria-label="More actions for this chat"]'
+chat_more_shown() { [ "$(js home "return !!document.querySelector('$chat_more')")" = true ]; }
+delete_asked() { [ "$(js home "return !!document.querySelector('[role=group][aria-label=\"Delete this chat?\"]')")" = true ]; }
+a_one_item_menu_has_no_separator() {
+  local why="" thread problems
+  thread=$(sql "SELECT max(id) FROM chat_threads")
+  [[ "$thread" =~ ^[0-9]+$ ]] || thread=$(chat_asks menu null "$question")
+  if ! [[ "$thread" =~ ^[0-9]+$ ]]; then
+    not_ok a_one_item_menu_has_no_separator "no chat thread to open: '$thread'"
+    return
+  fi
+  invoke pop sheet_pop_out "{\"tab\":\"chat\",\"thread\":$thread}"
+  answer pop > /dev/null
+  until_n 10 home_is_open
+  if ! until_n 15 chat_more_shown; then
+    why="thread $thread: no ⋯ in Chat: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 200)')"
+  else
+    js home "document.querySelector('$chat_more').click(); return true" > /dev/null
+    if ! until_n 5 menu_placed; then
+      why="no menu shown"
+    else
+      problems=$(js home "const m = document.querySelector('[role=menu][aria-label=\"Chat actions\"]');
+        if (!m) return 'no menu named Chat actions';
+        const items = [...m.querySelectorAll('[role=menuitem]')];
+        const say = [];
+        if (items.map((i) => i.textContent.trim()).join(',') !== 'Delete chat…') say.push('items ' + items.map((i) => i.textContent.trim()));
+        const i = items[0];
+        if (i) {
+          const before = getComputedStyle(i, '::before');
+          if (before.borderTopStyle !== 'none' && before.content !== 'none') say.push('#1098 a line above it (' + before.borderTopStyle + ')');
+          if (getComputedStyle(i).borderTopStyle !== 'none') say.push('#1098 a border above it');
+          if (parseFloat(getComputedStyle(i).marginTop) !== 0) say.push('#1098 a gap of ' + getComputedStyle(i).marginTop + ' above it');
+        }
+        return say.join('; ')" | jq -r '. // empty')
+      shot home a_one_item_menu_has_no_separator
+      if [ -n "$problems" ]; then
+        why=$problems
+      else
+        js home "const i = document.querySelector('[role=menu] [role=menuitem]');
+          i.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true})); return true" > /dev/null
+        if ! until_n 5 delete_asked || ! page_has home "Keep"; then
+          why="Delete chat… did not ask: $(js home 'return document.body.innerText.slice(0, 200)')"
+        else
+          js home "const k = [...document.querySelectorAll('[role=group] button')].find((b) => b.textContent.trim() === 'Keep'); k.click(); return true" > /dev/null
+          until_n 5 chat_more_shown || why="Keep did not bring the ⋯ back"
+          [ -z "$why" ] && [ -z "$(sql "SELECT id FROM chat_threads WHERE id = $thread")" ] && why="Keep deleted thread $thread"
+        fi
+      fi
+    fi
+  fi
+  gone_home
+  report a_one_item_menu_has_no_separator "$why"
 }
 
 # --- Spec 975, slice 4: Drafts, approvals and the sign-in ---------------------------------------
