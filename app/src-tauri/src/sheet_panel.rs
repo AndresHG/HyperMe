@@ -112,6 +112,13 @@ pub fn latch(view: Option<&str>, held: Target, from_mic: bool) -> Target {
     }
 }
 
+/// Review of PR 568, spec 1049 AC-10: the field holding the keyboard (`held`) is checked
+/// ([`field_stale`]) once a dictation, at its start (`Recording`, where its target latches), and
+/// only when a field holds it.
+pub fn checks_field_at(status: &hyperme_core::dictation::Status, held: Target) -> bool {
+    *status == hyperme_core::dictation::Status::Recording && held != Target::App
+}
+
 /// Review of PR 568, spec 1049 AC-10, #1107: at a dictation's start the field holding the
 /// keyboard (`held`) still holds it only while its own window is key (`pill_key`: the pill's
 /// panel, `native_key`: the native quick panel); a stale one lets go, so the words go to the app
@@ -709,6 +716,25 @@ mod tests {
         assert!(field_stale(EditForm, true, false, true));
         assert!(!field_stale(App, true, false, false));
         assert!(!field_stale(App, false, false, false));
+    }
+
+    /// Review of PR 568, spec 1049 AC-10: a held field is checked at a dictation's start only,
+    /// never at its later statuses, and not at all when no field holds the keyboard.
+    #[test]
+    fn a_held_field_is_checked_at_the_dictation_s_start() {
+        use Target::*;
+        use hyperme_core::dictation::Status;
+        assert!(checks_field_at(&Status::Recording, AskBox));
+        assert!(checks_field_at(&Status::Recording, EditForm));
+        assert!(!checks_field_at(&Status::Recording, App));
+        for later in [
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Idle,
+        ] {
+            assert!(!checks_field_at(&later, AskBox), "{later:?}");
+        }
     }
 
     /// Issue 561, AC-2, AC-3, AC-12 (R-23): words go to the latched field while it shows, are

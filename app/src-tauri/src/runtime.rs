@@ -1304,7 +1304,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         // go to that app; the box lets go on its own blur, and this catches one it missed.
         // Spec 1049 AC-10, #1107: the native panel's box counts while the native panel is key,
         // not the pill's panel (E2E run 50668125428: the box let go at every dictation into it).
-        if status == Status::Recording && held_field() != crate::sheet_panel::Target::App {
+        if crate::sheet_panel::checks_field_at(&status, held_field()) {
             let keys = panels_key_now(app.clone()).await;
             if crate::sheet_panel::field_stale(
                 held_field(),
