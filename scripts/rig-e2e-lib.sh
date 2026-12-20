@@ -2675,25 +2675,19 @@ panel_dictations() {
   fi
   until_n 5 dictations_shown || { echo "the tab shown is '$(panel_shown_tab "$work/panel/tree.jsonl")', not Dictations"; return 1; }
 }
-# panel_row_height <tree> <accessibility id>: the height of that element's frame; empty when none.
-panel_row_height() {
-  jq -r --arg id "$2" 'select(.id == $id) | .frame | select(type == "array" and length == 4) | .[3]' "$1" 2> /dev/null | head -1
-}
 # panel_dictations_verdict <tree> <failed id> <long id> <short id>: AC-7 (5.7, R-12): Dictations
 # shown, its rows the store's dictations newest first (the failed, the long, the short), each done
-# row's accessibility title its whole text, the long one cut to one line (its row's frame as high
-# as the short one's), Retry on the failed row and on no done row. Says each fault.
+# row's accessibility title its whole text, Retry on the failed row and on no done row. Says each
+# fault. Rows are a fixed 28 pt, so their frames prove nothing about lines: the one-line rule (the
+# long text cut at the tail) is proven by Swift's testADictationIsOneLine.
 panel_dictations_verdict() {
-  local rows want hl hs bad=0
+  local rows want bad=0
   rows=$(panel_rows "$1" | tr '\n' ' ' | sed 's/ $//')
   want="dictation:$2 dictation:$3 dictation:$4"
   if [ "$(panel_shown_tab "$1")" != tab:dictations ]; then echo "the tab shown is '$(panel_shown_tab "$1")', not Dictations"; bad=1; fi
   if [ "$rows" != "$want" ]; then echo "the rows are '${rows}', not the store's newest first '$want'"; bad=1; fi
   if [ "$(panel_text "$1" "row:dictation:$3")" != "$DICTATION_LONG" ]; then echo "row:dictation:$3 says '$(panel_text "$1" "row:dictation:$3")', not the long dictation's whole text"; bad=1; fi
   if [ "$(panel_text "$1" "row:dictation:$4")" != "$DICTATION_SHORT" ]; then echo "row:dictation:$4 says '$(panel_text "$1" "row:dictation:$4")', not '$DICTATION_SHORT'"; bad=1; fi
-  hl=$(panel_row_height "$1" "row:dictation:$3")
-  hs=$(panel_row_height "$1" "row:dictation:$4")
-  if [ -z "$hl" ] || [ -z "$hs" ] || [ "$hl" != "$hs" ]; then echo "the long row is '${hl}' high, the short '${hs}': not one line"; bad=1; fi
   if ! panel_has "$1" "retry:dictation:$2"; then echo "no Retry on the failed row dictation:$2"; bad=1; fi
   if panel_has "$1" "retry:dictation:$3" || panel_has "$1" "retry:dictation:$4"; then echo "Retry on a done row"; bad=1; fi
   return "$bad"
@@ -2741,7 +2735,7 @@ retried() { panel_read && panel_retried_verdict "$work/panel/tree.jsonl" "$1" "$
 home_hash() { js home "return location.hash" | jq -r '. // empty' 2> /dev/null; }
 home_at() { [ "$(home_hash)" = "$1" ]; }
 # AC-7, R-12 (`dictations`): three dictations through the stand-ins, the third failed. Dictations
-# shows them newest first with their whole text, the long one on one line, Retry on the failed one.
+# shows them newest first with their whole text, Retry on the failed one (one line each: Swift).
 # A click (intent `copy`) puts a row's text on the clipboard at once and says "Copied"; one on
 # the failed row copies nothing. Opened again, ↓ selects the failed row and ↵ copies nothing; ↓
 # ↵ on the long row copies it; ⌘↵ pastes it again ("Pasted", or the notice when no app took it).
@@ -2779,6 +2773,8 @@ panel_dictation_actions() {
         why="↵ on the failed dictation (the first ↓) copied '$(clip)'"
       elif ! panel_keys down || ! panel_keys return || ! until_n 4 clip_is "$DICTATION_LONG"; then
         why="↓ ↵ on dictation:$long left '$(clip)' on the clipboard"
+      # e2e accepts "Pasted" or home_paste's "Copied: …" notice (no app may be in front here);
+      # live::panel_paste_again proves the paste into the app in front.
       elif ! panel_keys cmd-return; then
         why="⌘↵ reached no panel"
       elif ! until_n 6 paste_said; then

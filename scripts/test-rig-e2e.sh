@@ -583,12 +583,10 @@ short_row='{"depth":2,"id":"row:dictation:1","title":"The lighthouse keeper wave
 rows() { on_tree "$1" panel_dictations_verdict 3 2 1; }
 verdict_is 1 "AC-7: Dictations not shown is red" rows '{"id":"tab:todo","value":1}\n'"$failed_row$long_row$short_row"
 verdict_is 1 "AC-7: rows not newest first are red" rows "$shown$failed_row$short_row$long_row"
-verdict_is 1 "AC-7: a long dictation on two lines (a taller row) is red" rows "$shown$failed_row"'{"depth":2,"id":"row:dictation:2","title":"'"$long"'","frame":[0,30,300,48]}\n'"$short_row"
 verdict_is 1 "AC-7: a long row without its whole text is red" rows "$shown$failed_row"'{"depth":2,"id":"row:dictation:2","title":"The quarterly review ran…","frame":[0,30,300,28]}\n'"$short_row"
-verdict_is 1 "AC-7: a row with no frame is red" rows "$shown$failed_row"'{"depth":2,"id":"row:dictation:2","title":"'"$long"'"}\n'"$short_row"
 verdict_is 1 "AC-7: a failed row without Retry is red" rows "$shown"'{"depth":2,"id":"row:dictation:3","title":"Failed","frame":[0,0,300,28]}\n'"$long_row$short_row"
 verdict_is 1 "AC-7: Retry on a done row is red" rows "$shown$failed_row$long_row"'{"id":"retry:dictation:2"}\n'"$short_row"
-verdict_is 0 "AC-7: Dictations newest first, whole texts, one line each, Retry on the failed one" rows "$shown$failed_row$long_row$short_row"
+verdict_is 0 "AC-7: Dictations newest first, whole texts, Retry on the failed one" rows "$shown$failed_row$long_row$short_row"
 copy() { setup s4 > /dev/null && panel_copy_verdict "$@"; }
 verdict_is 1 "AC-7: a copy that left the clipboard as it was is red" copy "marker" "The lighthouse keeper waved." Copied
 verdict_is 1 "AC-7: a copy without Copied on the info line is red" copy "The lighthouse keeper waved." "The lighthouse keeper waved." ""
