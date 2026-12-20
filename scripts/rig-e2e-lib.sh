@@ -2785,6 +2785,13 @@ panel_first_dictation_verdict() {
   if [ "$first" != "dictation:$2" ]; then echo "$3: the first row is '${first}', not dictation:$2"; bad=1; fi
   return "$bad"
 }
+# pill_settled: the pill no longer records or works, so the press's last status (Done) has been
+# shown, not only stored (review of PR 1143: the store is written a moment before Done is sent).
+pill_settled() {
+  local kind
+  kind=$(pill_view_now | jq -r '.ok.kind // empty' 2> /dev/null)
+  [ -n "$kind" ] && [ "$kind" != recording ] && [ "$kind" != locked ] && [ "$kind" != working ]
+}
 first_dictation_is() { panel_read && [ "$(panel_rows "$work/panel/tree.jsonl" | head -1)" = "dictation:$1" ]; }
 # AC-7 (5.7, R-9), after panel_dictation_actions in the `dictations` start (its scripted
 # transcripts used up, so a press says the scenario's own words):
@@ -2802,6 +2809,7 @@ panel_dictations_follow_new_ones() {
       why="a press with Dictations shown left no new done dictation"
     else
       new=$(newest_done)
+      until_n 20 pill_settled
       until_n 5 first_dictation_is "$new"
       panel_keep "$t-while-shown"
       if why=$(panel_first_dictation_verdict "$work/panel/tree.jsonl" "$new" "while Dictations showed"); then
@@ -2813,6 +2821,7 @@ panel_dictations_follow_new_ones() {
           why="a press with the panel closed left no new done dictation"
         else
           new=$(newest_done)
+          until_n 20 pill_settled
           clear_pill
           rig_post /rig/bubble-click > "$work/panel/click.json"
           until_n 10 panel_read
