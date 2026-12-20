@@ -51,15 +51,16 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | --- | --- | --- | --- |
 | 1 | `intent` | `{"row_id":"<row id>","action":"<action>"}` | no (slice 3: see "Intents") |
 | 2 | `tab` | `{"n":0}` 0 To do, 1 Chat, 2 Dictations | yes, on a tab click |
-| 3 | `ask_edited` | `{"text":"…"}` | no (slice 5) |
-| 4 | `ask_submit` | `{"text":"…"}` | no (slice 5) |
+| 3 | `ask_edited` | `{"caret":0,"text":"…"}` (caret: a UTF-16 offset, at most the text's length) | slice 5: on every edit and caret move, never for text Rust put in the box |
+| 4 | `ask_submit` | `{"repeat":false,"text":"…"}` (`repeat`: NSEvent `isARepeat`) | slice 5: on every ↵ in the box; ⇧↵ is a new line in Swift and never sent. Rust owns the ↵ phases (`quick_panel::ask_enter`) and empties the box itself after a send |
 | 5 | `ask_focus` | no bytes (length 0) | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
-| 6 | `ask_release` | no bytes (length 0) | yes, on Esc in the field or when it loses the cursor any other way (⌘Tab). Rust treats both as a release that is not Esc, so the typing guard stays; slice 5 tells Esc apart, so a second Esc closes the panel (spec 5.4) |
+| 6 | `ask_release` | no bytes (length 0) | yes, when the field loses the cursor any other way than Esc (⌘Tab): a release that is not Esc, so the typing guard stays |
 | 7 | `pointer_over` | `{"over":true}` | yes, on entering and leaving the panel |
 | 8 | `resized` | `{"w":0,"h":0}` | no (slice 6) |
 | 9 | `grip_reset` | no bytes (length 0) | no (slice 6) |
 | 10 | `placed` | `{"frame":{"x":0,"y":0,"w":0,"h":0},"side":"up_left"}` (side by name: `up_left`, `above`, `up_right`, `down_left`, `below`, `down_right`) | yes, after every placement Swift applied |
 | 11 | `dismissed` | no bytes (length 0) | yes, a click in another app while the panel shows |
+| 12 | `ask_escape` | no bytes (length 0) | slice 5: Esc in the field (never also `ask_release`). While the box's dictation listens Rust cancels it and the box keeps the cursor; otherwise the keyboard goes back with the text kept and the panel keys are held again, so a second Esc (through the key holder) closes the panel (5.4) |
 
 ## The geometry function
 
@@ -128,7 +129,8 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   "note": null,
   "retry": false,
   "info": null,
-  "ask": {"placeholder": "Ask Hyper", "text": ""}
+  "chat": null,
+  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": ""}
 }
 ```
 
@@ -175,8 +177,9 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
 - `held`: the panel keys are held (5.4); false once a key typed into the app in front let them
   go (Swift fades the selection and shows "Click to choose"). Rust sends an update when it
   changes.
-- `empty`: To do's line is "Nothing to do yet. Ask "Hyper, add a task …"" (5.7). Chat and
-  Dictations keep "No chat yet" and "No dictations yet" until slices 4 and 5.
+- `empty`: To do's line is "Nothing to do yet. Ask "Hyper, add a task …"" (5.7); Chat's is "No
+  chats yet" and Dictations' "No dictations yet" (spec 391 R-22). On Chat it shows when `chat.turns`
+  is `[]` and `chat.thread` is false.
 - `note`: the red line, one line cut with "…" and its whole text in the tooltip, or `null`: why the last action failed (a tick, Not
   now, ⌘Z, the offer's close, Join, Draft), or "Couldn't read your to-do list." when the read of
   To do failed.
@@ -194,6 +197,65 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   at its top.
 - To do's rows, `more`, `done_line`, `selected`, `offer` and `menu` are only sent while To do is
   the tab shown; its count always is.
+
+## Chat and the ask box (slice 5)
+
+Two keys added in slice 5, still `"v": 1` (nothing shipped). Golden files: `v1-chat.json` (a done
+answer with a link range, a failed turn, "Copied", words in the box with their caret),
+`v1-chat-empty.json` and `v1-chat-streaming.json` (a question streaming as the last turn while a
+dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
+
+- `chat`: `null` on To do and Dictations. On Chat:
+  `{"turns": [Turn…], "fresh": false, "thread": true}`.
+  - `fresh`: New was pressed; the tab shows no turn until the next question or the close.
+  - `thread`: a thread exists. "Older chats in HyperMe" shows when it does; New with it when
+    `fresh` is false and no turn is `thinking` or `streaming`.
+  - Turn: `{"id": "turn:<id>" | "turn:pending", "question": "…", "answer": "…" | null, "state":
+    "thinking" | "streaming" | "done" | "failed", "links": [{"start": 0, "len": 0}], "plain":
+    false}`, oldest first. A failed turn's `answer` is its message ("The answer failed" when it
+    has none). `links` are the UTF-16 ranges in `answer` of `ChatTurn.svelte`'s rule
+    (`/https?:\/\/[^\s<>"')\]]+/g`, `panel_chat::links`), only on a `done` turn that is not
+    `plain`; `plain` is a mail thread's turn (spec 381 R-27). The hrefs stay in Rust.
+  - The turns are the newest thread's (`chat_threads(None, 1)`, `chat_turns`), read before a
+    switch to Chat draws. A question asked from the box shows at once as `turn:pending`,
+    `thinking`, then `streaming` from `chat://progress` (its own thread only), coalesced to at most
+    one model update every 16 ms (AC-10); once answered, the thread read after it replaces it in
+    one update. An answer still coming when the panel closes keeps going, and the next opening shows
+    it.
+  - `note` and `retry` on Chat: "Couldn't read your chats." with Retry, or a failed question's
+    reason with Retry (the box gets its words back when it is empty); a failed copy or link has no
+    Retry. `info`: "Copied".
+- `ask`: `{"placeholder", "text", "caret", "phase", "line"}`. `caret` is a UTF-16 offset.
+  `phase` is `idle`, `listening`, `writing` or `working` (`sheet_panel::BoxPhase` of a dictation
+  into the box); `line` is the web sheet's line under the box (`sheet_panel::sheet_line`, spec 391
+  R-26, Q-1 "Keep it open"), in the secondary label colour as the web sheet draws it: "",
+  "Listening…", "Writing…", or a dictation's state with words ("Nothing heard", "Copied …", an
+  edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
+  tab, under a tab's own note, until the next dictation's status or the next opening.
+  Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
+  and caret; it empties the box after a send and when the panel closes. Swift applies `text` and
+  `caret` only when they differ from the last model's (Rust changed them), so a model drawn while
+  an edit is on its way never undoes typing.
+
+Intents on Chat (kind 1):
+
+| Intent | Does |
+| --- | --- |
+| `{"row_id": "turn:<id>", "action": "copy"}` | Copies the answer of a `done` turn (`home::copy_text`, `home_copy`'s clipboard path) and sets `info` "Copied". Anything else does nothing. |
+| `{"row_id": "turn:<id>/link:<n>", "action": "open"}` | `chat_open_link(href, thread)` for the `n`th of `links`; the panel stays open. Nothing on a `plain` turn. |
+| `{"row_id": "chat", "action": "new"}` | `fresh`; the next question starts a thread. Nothing without a thread or while a question is on its way. |
+| `{"row_id": "chat", "action": "older"}` | `sheet_pop_out(Chat, None)`, then the panel closes. |
+| `{"row_id": "ask", "action": "retry"}` | Only while `retry`: asks the failed question again, or reads Chat again after a failed read; Rust decides from its own state. `{"row_id": "note", …}` does the same. |
+
+↵ in the box (`ask_submit`, `quick_panel::ask_enter`): a held ↵ (`repeat`) does nothing; while
+the box's dictation listens it ends it and sends nothing; while its words are written, a question
+spoken into it runs, a dictation has had no phase yet, a question is on its way, or the box is
+empty, nothing; otherwise the text goes through `sheet_ask` (the web box's command), continuing
+the thread shown only when asked from Chat, and the panel shows Chat. A command's card takes the
+panel's place (spec 391 R-53).
+
+Keys on Chat: ↑ ↓ ↵ ⌘↵ do nothing and are still taken from the app in front; ⌘↑ opens Home's Chat
+on the thread shown (none after New).
 
 ## Intents (slice 3)
 

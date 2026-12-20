@@ -14,6 +14,17 @@ pub const KIND: &str = "sheet";
 /// R-26: with neither a key, a resize nor the pointer over it for this long, the sheet closes.
 pub const IDLE: Duration = Duration::from_secs(120);
 
+/// The quiet time before the sheet closes: [`IDLE`], or in a rig run the time
+/// `HYPERME_RIG_SHEET_IDLE_MS` set at start (spec 1049 AC-10a, #1107). A build without the rig
+/// never reads it.
+pub fn idle_time() -> Duration {
+    #[cfg(feature = "rig")]
+    if let Some(idle) = crate::rig::sheet_idle() {
+        return idle;
+    }
+    IDLE
+}
+
 /// How often the idle timer looks where the pointer is: a pointer resting over the sheet sends no
 /// event while another app is in front, so it is looked at, and the two minutes count from the
 /// last time it was seen there (live check of 4 December 2026: looked at only every two minutes,
@@ -378,10 +389,10 @@ pub enum Idle {
 pub fn idle(quiet: Duration, pointer_over: bool) -> Idle {
     if pointer_over {
         Idle::Touched(POINTER_POLL)
-    } else if quiet >= IDLE {
+    } else if quiet >= idle_time() {
         Idle::Close
     } else {
-        Idle::Wait((IDLE - quiet).min(POINTER_POLL))
+        Idle::Wait((idle_time() - quiet).min(POINTER_POLL))
     }
 }
 
@@ -542,6 +553,8 @@ mod tests {
     /// (live check of 4 December 2026: it closed 90 s after).
     #[test]
     fn two_quiet_minutes_close_the_sheet_unless_the_pointer_is_over_it() {
+        // Spec 1049 AC-10a: without a rig run's own time, the quiet time is still two minutes.
+        assert_eq!(idle_time(), Duration::from_secs(120));
         assert_eq!(idle(Duration::from_secs(120), false), Idle::Close);
         assert_eq!(idle(Duration::from_secs(600), false), Idle::Close);
         assert_eq!(

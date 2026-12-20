@@ -1319,6 +1319,8 @@ async fn ask_in_page(
             // Home's Chat, and the quick sheet's Chat tab when asked from its box (spec 391,
             // R-23); only while this answer holds the slot (#707).
             while_held(&IN_FLIGHT, &cancel, || {
+                // Spec 1049 AC-10: the native panel's Chat, coalesced to one update a frame.
+                crate::quick_panel::mac::chat_progress(app, progress.0, &progress.1);
                 let _ = progress.clone().emit_to(app, crate::PILL);
                 let _ = progress.emit_to(app, crate::home::HOME);
             });
@@ -1453,6 +1455,11 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
     };
     link_allowed(mail.is_some())?;
     let url = web_link(&url)?;
+    // Spec 1049 AC-10: under a scenario the rig records the checked address, as it would open.
+    #[cfg(feature = "rig")]
+    if crate::rig::record_opened(url) {
+        return Ok(());
+    }
     std::process::Command::new("open")
         .arg(url)
         .status()

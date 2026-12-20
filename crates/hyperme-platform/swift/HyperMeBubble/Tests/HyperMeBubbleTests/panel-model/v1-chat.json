@@ -1,39 +1,35 @@
 {
   "ask": {
-    "caret": 0,
+    "caret": 14,
     "line": "",
     "phase": "idle",
     "placeholder": "Ask Hyper",
-    "text": ""
+    "text": "And on Friday?"
   },
   "chat": {
     "fresh": false,
     "thread": true,
     "turns": [
       {
-        "answer": "The quarterly numbers are in the shared sheet: https://example.com/q3 has the totals, and the slides are at https://example.com/slides.",
-        "id": "turn:7",
+        "answer": "Standup at 09:30 and the design review at 14:00. The agenda is at https://example.com/agenda.",
+        "id": "turn:31",
         "links": [
           {
-            "len": 22,
-            "start": 47
-          },
-          {
-            "len": 26,
-            "start": 108
+            "len": 27,
+            "start": 66
           }
         ],
         "plain": false,
-        "question": "Where are the quarterly numbers?",
+        "question": "What's on tomorrow?",
         "state": "done"
       },
       {
-        "answer": "Sam asks to move lunch to Thursday at 13:00 — see https://mail.example.com/t/1 for the thread.",
-        "id": "turn:8",
+        "answer": "Couldn't reach the model",
+        "id": "turn:32",
         "links": [],
-        "plain": true,
-        "question": "Summarise the thread with Sam",
-        "state": "done"
+        "plain": false,
+        "question": "Who is in the review?",
+        "state": "failed"
       }
     ]
   },
@@ -41,7 +37,7 @@
   "done_line": null,
   "empty": "No chats yet",
   "held": true,
-  "info": null,
+  "info": "Copied",
   "menu": null,
   "more": null,
   "note": null,
