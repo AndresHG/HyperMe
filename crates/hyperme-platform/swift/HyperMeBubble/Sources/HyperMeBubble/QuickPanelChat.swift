@@ -21,8 +21,11 @@ final class QuickPanelTextBlock: NSView {
             needsDisplay = true
         }
     }
-    /// A mouse-down on the block; nil sends nothing (a question).
-    var onMouseDown: ((QuickPanelTextBlock, NSEvent) -> Void)?
+    /// A click on the block, with its mouse-down and its mouse-up, told on the mouse-up as a
+    /// button acts; nil sends nothing (a question).
+    var onClick: ((QuickPanelTextBlock, NSEvent, NSEvent) -> Void)?
+    /// The mouse-down of the press under way, until its mouse-up.
+    private var down: NSEvent?
 
     override var isFlipped: Bool { true }
 
@@ -128,7 +131,13 @@ final class QuickPanelTextBlock: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) { onMouseDown?(self, event) }
+    override func mouseDown(with event: NSEvent) { down = event }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let down else { return }
+        self.down = nil
+        onClick?(self, down, event)
+    }
 }
 
 /// One turn: the question in semibold, then the answer ("Thinking…" until its first words, a
@@ -157,7 +166,7 @@ final class QuickPanelTurnView: NSStackView {
         wantsLayer = true
         line.backgroundColor = Tokens.Color.pillBorder.cgColor
         layer?.addSublayer(line)
-        answer.onMouseDown = { [weak self] block, event in self?.pressed(block, event) }
+        answer.onClick = { [weak self] block, down, up in self?.clicked(block, down, up) }
         draw()
     }
 
@@ -197,14 +206,19 @@ final class QuickPanelTurnView: NSStackView {
         }
     }
 
-    /// A mouse-down on the answer: on a link, `open` with its number; anywhere else on a finished
-    /// answer, `copy`; on an answer still coming or failed, nothing. Rust decides what each does
-    /// (R-2). Only the first click of a double-click counts.
-    private func pressed(_ block: QuickPanelTextBlock, _ event: NSEvent) {
-        guard event.clickCount <= 1 else { return }
-        let point = block.convert(event.locationInWindow, from: nil)
-        if let n = block.link(at: point) {
-            onIntent?("\(turn.id)/link:\(n)", "open")
+    /// A click on the answer, on its mouse-up as a button acts: pressed and released on the same
+    /// link, `open` with its number; pressed elsewhere on a finished answer and released inside
+    /// it, `copy`; on an answer still coming or failed, nothing. A press dragged out first sends
+    /// nothing. Rust decides what each does (R-2). Only the first click of a double-click counts.
+    private func clicked(_ block: QuickPanelTextBlock, _ down: NSEvent, _ up: NSEvent) {
+        guard down.clickCount <= 1 else { return }
+        let pressed = block.convert(down.locationInWindow, from: nil)
+        let released = block.convert(up.locationInWindow, from: nil)
+        guard block.bounds.contains(released) else { return }
+        if let n = block.link(at: pressed) {
+            if block.link(at: released) == n {
+                onIntent?("\(turn.id)/link:\(n)", "open")
+            }
         } else if turn.state == "done" {
             onIntent?(turn.id, "copy")
         }

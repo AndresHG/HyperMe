@@ -1631,14 +1631,21 @@ extension QuickPanelTests {
     }
 
     /// A mouse-down on `block` at `point` (its own coordinates), as AppKit delivers it.
-    private func press(_ block: QuickPanelTextBlock, at point: NSPoint, count: Int = 1) throws {
-        let event = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: block.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-            windowNumber: block.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
-            clickCount: count, pressure: 1))
+    /// A click on `block`: down at `point`, up at `release` (`point` unless given), as AppKit
+    /// sends a press's mouse-up to the view that took its mouse-down.
+    private func press(
+        _ block: QuickPanelTextBlock, at point: NSPoint, count: Int = 1, release: NSPoint? = nil
+    ) throws {
+        func mouse(_ type: NSEvent.EventType, _ at: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: block.convert(at, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: block.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+                clickCount: count, pressure: 1))
+        }
         let superview = try XCTUnwrap(block.superview)
         XCTAssertTrue(block.hitTest(superview.convert(point, from: block)) === block, "the click reaches the text")
-        block.mouseDown(with: event)
+        block.mouseDown(with: try mouse(.leftMouseDown, point))
+        block.mouseUp(with: try mouse(.leftMouseUp, release ?? point))
     }
 
     private func centre(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
@@ -1855,7 +1862,7 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
-    /// 5.7 (owner, 20 December 2026), AC-10: a mouse-down on a link sends `open` with the link's
+    /// 5.7 (owner, 20 December 2026), AC-10: a click on a link sends `open` with the link's
     /// number in Rust's ranges and copies nothing; anywhere else on a finished answer, `copy`; a
     /// question, "Thinking…", a streaming or failed answer, a mail turn's address (plain text,
     /// so a copy) and the second click of a double-click send nothing more.
@@ -1897,7 +1904,8 @@ extension QuickPanelTests {
             try press(last.answer, at: centre(last.answer.rect(of: NSRange(location: 1, length: 1))))
             XCTAssertEqual(intents, [], state)
         }
-        // A link in an answer still coming opens as well.
+        // Rust sends links only on a done turn (interface.md); were a streaming turn to carry one,
+        // Swift would draw it and open it all the same.
         c.apply(.update(chat {
             self.turns($0).add(self.turn("turn:9", "streaming", answer: "See https://a.example/x and",
                                          links: [["start": 4, "len": 21]]))
@@ -1917,6 +1925,25 @@ extension QuickPanelTests {
         XCTAssertLessThan(end.maxX + 20, ending.answer.bounds.maxX)
         try press(ending.answer, at: NSPoint(x: end.maxX + 10, y: end.midY))
         XCTAssertEqual(intents, [intent("turn:9", "copy")])
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.7, AC-10 (review of PR 1160): a click acts on its mouse-up, as a button does: a press on
+    /// a finished answer dragged out of it before the release copies nothing, a press on a link
+    /// released off that link opens nothing, and a press and release on the same link opens it.
+    func testAPressDraggedOffAnAnswerOrALinkSendsNothing() throws {
+        let (c, _) = try todoPanel(chat())
+        let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
+        let first = try XCTUnwrap(chatView.turn("turn:31"))
+        let text = centre(first.answer.rect(of: NSRange(location: 2, length: 1)))
+        let link = centre(first.answer.rect(of: NSRange(location: 66 + 5, length: 1)))
+        let outside = NSPoint(x: first.answer.bounds.midX, y: first.answer.bounds.maxY + 40)
+        try press(first.answer, at: text, release: outside)
+        try press(first.answer, at: link, release: outside)
+        try press(first.answer, at: link, release: text)
+        XCTAssertEqual(intents, [])
+        try press(first.answer, at: link, release: centre(first.answer.rect(of: NSRange(location: 66 + 9, length: 1))))
+        XCTAssertEqual(intents, [intent("turn:31/link:0", "open")])
         c.apply(.close(cause: 0))
     }
 
