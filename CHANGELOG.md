@@ -45,6 +45,9 @@ box, Home's window and the menus are fixed in the places listed below.
   window (#1029).
 - In History, the correction box fits its text: at least 4 lines, growing to 10 as you type, then
   it scrolls; Save and Cancel stay in view at the bottom (#1050).
+- Report a problem shows, for each dictation, when the sound output was muted and given back and
+  what kind of output it was (for example Bluetooth at 24000 Hz), never its name, to find why the
+  sound can stay quiet after a dictation (#1075).
 
 ### Fixed
 
