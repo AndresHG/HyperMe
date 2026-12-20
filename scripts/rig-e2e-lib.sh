@@ -1793,7 +1793,7 @@ PANEL_NOT_DONE="Only a done task can be undone"
 panel_undo_gone_verdict() {
   local bad=0
   if [ "$1" != "$PANEL_NOT_DONE" ]; then echo "after ⌘Z on a reopened task the note says '${1}', not $PANEL_NOT_DONE"; bad=1; fi
-  if [ "$2" != done ]; then echo "a second ⌘Z undid the tick again: the task is '${2}', not done"; bad=1; fi
+  if [ "$2" != "done" ]; then echo "a second ⌘Z undid the tick again: the task is '${2}', not done"; bad=1; fi
   return "$bad"
 }
 # task_act <task id> <action>: Home's own command on that task (tasks_act), as Today's row does.
@@ -1817,7 +1817,7 @@ panel_undo_after_a_reopen() {
       until_n 5 panel_note_is "$PANEL_NOT_DONE"
       note=$(panel_text "$work/panel/tree.jsonl" note)
       panel_keep "$t"
-      if ! task_act "$id" done || ! until_n 5 task_is "$id" done; then
+      if ! task_act "$id" "done" || ! until_n 5 task_is "$id" "done"; then
         why="Home's done left task:$id $(task_status "$id")"
       elif ! panel_keys cmd-z; then
         why="the second ⌘Z reached no panel"
@@ -2260,7 +2260,6 @@ panel_ten_rows_verdict() {
 
 # The words tasks_open_meeting refuses a link that is not https:// with.
 PANEL_JOIN_REFUSED="Only web links open from Home"
-PANEL_HTTP_LINK="http://meet.example.net/rig-plain"
 # panel_failed_note_verdict <tree> <opened>: AC-7 (7.6: "a red error on up to two lines", the
 # model's note): after Join on an event whose link is plain http://, the panel's note says why it
 # failed, and the app opened nothing. Says each fault.

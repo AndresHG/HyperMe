@@ -330,8 +330,8 @@ verdict_is 1 "AC-7 (7.6): no note after a refused Join is red (mac::failed did n
 verdict_is 1 "AC-7 (7.6): a refused Join that opened the link is red" on_tree '{"id":"note","value":"Only web links open from Home"}\n' panel_failed_note_verdict 'http://meet.example.net/rig-plain'
 
 undo_gone() { setup s3 > /dev/null && panel_undo_gone_verdict "$@"; }
-verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z leaves it done" undo_gone "Only a done task can be undone" done
-verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" done
+verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z leaves it done" undo_gone "Only a done task can be undone" "done"
+verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" "done"
 verdict_is 1 "AC-8 (7.6): a second ⌘Z that undid the tick again is red (the entry stayed)" undo_gone "Only a done task can be undone" open
 
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
