@@ -1778,6 +1778,8 @@ hold_ms = 1600
     #[test]
     fn the_stand_ins_answer_through_the_real_clients() {
         use hyperme_core::traits::{CleanupProvider, LiveSession, SpeechProvider};
+        // The fault of this test alone: the process's is another test's to turn on.
+        static FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1791,7 +1793,7 @@ hold_ms = 1600
             tokio::spawn(stand_ins::serve_speech(
                 speech,
                 scenario.speech.clone(),
-                &SPEECH_FAULT,
+                &FAULT,
             ));
             tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
 
@@ -1842,6 +1844,8 @@ hold_ms = 1600
     #[test]
     fn the_assemblyai_stand_in_answers_through_the_real_client() {
         use hyperme_core::traits::{LiveSession, SpeechProvider};
+        // The fault of this test alone: the process's is another test's to turn on.
+        static FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1861,7 +1865,7 @@ hold_ms = 1600
             tokio::spawn(stand_ins::serve_speech(
                 speech,
                 scenario.speech.clone(),
-                &SPEECH_FAULT,
+                &FAULT,
             ));
             tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
 
