@@ -149,7 +149,8 @@ struct PanelAsk: Decodable, Equatable {
 /// Chat's thread on tab 1 (5.7, slice 5).
 struct PanelChat: Decodable, Equatable {
     var turns: [PanelTurn]
-    /// New was pressed: the tab shows no turn until the next question or the close.
+    /// New was pressed: Rust leaves the kept turns out (a question asked since is still sent);
+    /// Swift hides New.
     var fresh: Bool
     /// A thread exists: "Older chats in HyperMe" shows, and New unless `fresh` or a turn runs.
     var thread: Bool

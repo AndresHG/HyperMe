@@ -111,8 +111,9 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
             textView.insertNewlineIgnoringFieldEditor(nil)
             return true
         case #selector(NSResponder.insertNewline(_:)):
+            // `unseen` is kept: a late model with the text from before ↵ must not undo what is
+            // typed after it; Rust's clear was never sent, so it is drawn (review of PR 1160).
             let event = currentEvent()
-            unseen = []
             onSubmit?(textView.string, event?.type == .keyDown && event?.isARepeat == true)
             return true
         default:
@@ -168,13 +169,18 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
         onTextChange?()
     }
 
-    /// The caret Rust holds, once the box takes the cursor (AppKit would select the whole text).
-    func placeCaret(_ caret: Int) {
-        guard let editor = currentEditor() else { return }
+    /// Takes the cursor in `window` at Rust's caret. Nothing is reported on the way: AppKit
+    /// selects the whole text first, and reporting that would move Rust's caret to the end
+    /// (review of PR 1160).
+    func takeCursor(in window: NSWindow, caret: Int?) {
         applying = true
-        editor.selectedRange = NSRange(location: min(max(caret, 0), (editor.string as NSString).length), length: 0)
-        applying = false
-        reported = (editor.string, editor.selectedRange.location)
+        defer { applying = false }
+        window.makeFirstResponder(self)
+        guard let editor = currentEditor() else { return }
+        if let caret {
+            editor.selectedRange = NSRange(location: min(max(caret, 0), (editor.string as NSString).length), length: 0)
+        }
+        reported = (editor.string, editor.selectedRange.location + editor.selectedRange.length)
     }
 
     /// The text, while typed or not.

@@ -317,8 +317,10 @@ final class QuickPanelChatView: NSView {
     /// at its end, and keeps the user's place in every other case (5.7). `settle` scrolls.
     func draw(_ chat: PanelChat, toEnd: Bool) {
         let follow = atEnd && (turns.contains { $0.turn.running } || chat.turns.contains { $0.running })
-        // New empties the tab until the next question (5.7).
-        let shown = chat.fresh ? [] : chat.turns
+        // A question the owner just sent shows, wherever he had scrolled (review of PR 1160).
+        let asked = chat.turns.contains { $0.id == "turn:pending" } && !turns.contains { $0.turn.id == "turn:pending" }
+        // Drawn as sent: Rust leaves the kept turns out after New (R-2).
+        let shown = chat.turns
         var old = Dictionary(turns.map { ($0.turn.id, $0) }, uniquingKeysWith: { a, _ in a })
         turns = shown.map { turn in
             if let view = old.removeValue(forKey: turn.id) {
@@ -340,7 +342,7 @@ final class QuickPanelChatView: NSView {
                 ).isActive = true
             }
         }
-        endNext = endNext || toEnd || follow
+        endNext = endNext || toEnd || follow || asked
     }
 
     /// Ends a draw: scrolled to the end if it asked to be.

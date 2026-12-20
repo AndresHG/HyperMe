@@ -189,8 +189,7 @@ final class QuickPanelController {
         if on {
             panel.allowsKey = true
             takeKey(panel)
-            panel.makeFirstResponder(panel.panelView.askField)
-            if let caret = model?.ask.caret { panel.panelView.askField.placeCaret(caret) }
+            panel.panelView.askField.takeCursor(in: panel, caret: model?.ask.caret)
         } else {
             releasing = true
             panel.makeFirstResponder(nil)
