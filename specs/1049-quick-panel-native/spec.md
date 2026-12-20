@@ -722,7 +722,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   row says its thread's age (frames A and C), and while the panel shows, To do reads again by
   itself on the minute and at the day's turn, when its header says the new day. [check:
   e2e::panel_tabs_show_the_seed, e2e::panel_reads_again_on_the_minute, e2e::panel_date_turns,
-  e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, live::panel_paste_again]
+  e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, e2e::panel_dictations_empty,
+  e2e::panel_dictations_follow_new_ones, live::panel_paste_again]
 - AC-8 (R-10, R-11, R-13, R-14a): end to end: a hovered and a selected mail row show Reply, Draft
   and ⋯; Reply opens the thread's Gmail address (the rig records the URL opened); Draft closes the
   panel and opens the Draft panel at the panel's frame for that thread, with the panel gone; the

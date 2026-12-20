@@ -171,6 +171,18 @@ fn run(
                 CGEventType::KeyUp,
             ],
             move |_proxy, event_type, event| {
+                // A key HyperMe posted itself (the paste's ⌘V) is never the hotkey; its key-down
+                // still counts as typing for a card that rises just after it, as before the tag
+                // (review of PR 1143: no change to the cards' typing grace).
+                if crate::card_keys::is_ours(
+                    event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA),
+                ) && matches!(event_type, CGEventType::KeyDown | CGEventType::KeyUp)
+                {
+                    if matches!(event_type, CGEventType::KeyDown) {
+                        crate::card_keys::note_key_down();
+                    }
+                    return CallbackResult::Keep;
+                }
                 let kind = match event_type {
                     CGEventType::FlagsChanged => Kind::FlagsChanged,
                     CGEventType::KeyDown => {

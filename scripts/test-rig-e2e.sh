@@ -543,6 +543,23 @@ verdict_is 1 "AC-7: a count of 0 is red (5.7: only when there is a number)" on_t
 verdict_is 1 "AC-7: a count that is not 0 is red" on_tree "$empty_line"'{"id":"count:todo","value":"1"}\n' panel_empty_verdict
 verdict_is 1 "AC-7: a row with the line is red" on_tree "$empty_line"'{"id":"row:task:1"}\n' panel_empty_verdict
 verdict_is 1 "AC-7: a done line with the empty line is red" on_tree "$empty_line"'{"id":"done-line","value":"1 done"}\n' panel_empty_verdict
+# AC-7 (5.7): Dictations with an empty history (panel_dictations_empty, start `empty`).
+no_dictations='{"depth":1,"role":"AXStaticText","value":"No dictations yet"}\n'
+verdict_is 0 "AC-7: an empty Dictations says its line and has no row" on_tree "$no_dictations" panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: Dictations without its empty line is red" on_tree "" panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_line" panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
+verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
+# AC-7 (5.7, R-9): Dictations follows a new dictation (panel_dictations_follow_new_ones).
+dict_tab='{"depth":1,"id":"tab:dictations","role":"AXRadioButton","title":"Dictations","value":1}\n'
+todo_tab='{"depth":1,"id":"tab:todo","role":"AXRadioButton","title":"To do","value":1}\n'
+new_first='{"depth":2,"id":"row:dictation:9"}\n{"depth":2,"id":"row:dictation:8"}\n'
+old_first='{"depth":2,"id":"row:dictation:8"}\n{"depth":2,"id":"row:dictation:7"}\n'
+verdict_is 0 "AC-7: Dictations shown with the new dictation first" on_tree "$dict_tab$new_first" panel_first_dictation_verdict 9 now
+verdict_is 1 "AC-7: the old rows first is red" on_tree "$dict_tab$old_first" panel_first_dictation_verdict 9 now
+verdict_is 1 "AC-7: no rows is red" on_tree "$dict_tab" panel_first_dictation_verdict 9 now
+verdict_is 1 "AC-7: To do shown is red" on_tree "$todo_tab$new_first" panel_first_dictation_verdict 9 now
 
 # AC-7 (frames A and C): the header's date and Open in HyperMe.
 day='{"id":"date","role":"AXStaticText","value":"Thursday 17 December"}\n'
@@ -573,6 +590,46 @@ verdict_is 0 "AC-7: after Retry the tasks are back, the line and Retry gone" on_
 verdict_is 1 "AC-7: the red line still there after Retry is red" on_tree "$failed"'{"id":"row:task:3"}\n' panel_read_back_verdict
 verdict_is 1 "AC-7: Retry still there after Retry is red" on_tree "$retry"'{"id":"row:task:3"}\n' panel_read_back_verdict
 verdict_is 1 "AC-7: no task back after Retry is red" on_tree '{"id":"row:waiting:connector:work"}\n' panel_read_back_verdict
+
+# Spec 1049 AC-7 (Dictations, slice 4): the rows, a copy, ⌘↵, Retry and History. Red cases first.
+long=$(setup s4 > /dev/null && echo "$DICTATION_LONG")
+shown='{"id":"tab:dictations","value":1}\n'
+failed_row='{"depth":2,"id":"row:dictation:3","title":"Speech failed","frame":[0,0,300,28]}\n{"depth":3,"id":"retry:dictation:3","role":"AXButton","title":"Retry"}\n'
+long_row='{"depth":2,"id":"row:dictation:2","title":"'"$long"'","frame":[0,30,300,28]}\n'
+short_row='{"depth":2,"id":"row:dictation:1","title":"The lighthouse keeper waved.","frame":[0,60,300,28]}\n'
+rows() { on_tree "$1" panel_dictations_verdict 3 2 1; }
+verdict_is 1 "AC-7: Dictations not shown is red" rows '{"id":"tab:todo","value":1}\n'"$failed_row$long_row$short_row"
+verdict_is 1 "AC-7: rows not newest first are red" rows "$shown$failed_row$short_row$long_row"
+verdict_is 1 "AC-7: a long row without its whole text is red" rows "$shown$failed_row"'{"depth":2,"id":"row:dictation:2","title":"The quarterly review ran…","frame":[0,30,300,28]}\n'"$short_row"
+verdict_is 1 "AC-7: a failed row without Retry is red" rows "$shown"'{"depth":2,"id":"row:dictation:3","title":"Failed","frame":[0,0,300,28]}\n'"$long_row$short_row"
+verdict_is 1 "AC-7: Retry on a done row is red" rows "$shown$failed_row$long_row"'{"id":"retry:dictation:2"}\n'"$short_row"
+verdict_is 0 "AC-7: Dictations newest first, whole texts, Retry on the failed one" rows "$shown$failed_row$long_row$short_row"
+copy() { setup s4 > /dev/null && panel_copy_verdict "$@"; }
+verdict_is 1 "AC-7: a copy that left the clipboard as it was is red" copy "marker" "The lighthouse keeper waved." Copied
+verdict_is 1 "AC-7: a copy without Copied on the info line is red" copy "The lighthouse keeper waved." "The lighthouse keeper waved." ""
+verdict_is 0 "AC-7: a copy puts the text on the clipboard and says Copied" copy "The lighthouse keeper waved." "The lighthouse keeper waved." Copied
+paste() { setup s4 > /dev/null && panel_paste_verdict "$@"; }
+verdict_is 1 "AC-7: ⌘↵ that left the copy's Copied is red" paste Copied
+verdict_is 1 "AC-7: ⌘↵ with an empty info line is red" paste ""
+verdict_is 0 "AC-7: ⌘↵ says Pasted" paste Pasted
+verdict_is 0 "AC-7: ⌘↵ with no app in front says home_paste's notice" paste "Copied: there was no app to paste into"
+retried_row='{"depth":2,"id":"row:dictation:3","title":"Meet me at the harbour at six."}\n'
+retried() { on_tree "$1" panel_retried_verdict 3 "$2"; }
+verdict_is 1 "AC-7: Retry still on the row after Retry is red" retried "$retried_row"'{"depth":3,"id":"retry:dictation:3"}\n' "Meet me at the harbour at six."
+verdict_is 1 "AC-7: a row still saying Retrying… is red" retried "$retried_row"'{"depth":3,"role":"AXStaticText","value":"Retrying…"}\n' "Meet me at the harbour at six."
+verdict_is 1 "AC-7: a store text other than the stand-in's is red" retried "$retried_row" "Failed"
+verdict_is 1 "AC-7: a row still saying the failure is red" retried '{"depth":2,"id":"row:dictation:3","title":"Speech failed"}\n' "Meet me at the harbour at six."
+verdict_is 0 "AC-7: after Retry the row is done with the stand-in's words" retried "$retried_row"'{"depth":3,"role":"AXStaticText","value":"12:04"}\n' "Meet me at the harbour at six."
+note_of() { on_tree '{"depth":2,"id":"row:dictation:3","title":"Speech failed"}\n{"depth":3,"role":"AXStaticText","value":"Retrying…"}\n{"depth":2,"id":"row:dictation:2","title":"x"}\n{"depth":3,"role":"AXStaticText","value":"09:42"}\n' panel_row_note "$1"; }
+if [ "$(note_of row:dictation:3)|$(note_of row:dictation:2)|$(note_of row:dictation:9)" = "Retrying…|09:42|" ]; then
+  pass "AC-7: a row's note is its own text, not the next row's"
+else
+  fail "AC-7: a row's note is its own text, not the next row's (got $(note_of row:dictation:3)|$(note_of row:dictation:2)|$(note_of row:dictation:9))"
+fi
+history() { setup s4 > /dev/null && panel_history_verdict "$@"; }
+verdict_is 1 "AC-7: History opened elsewhere than the item is red" history "#history" 4 yes
+verdict_is 1 "AC-7: the panel still open after History is red" history "#history/4" 4 no
+verdict_is 0 "AC-7: a double-click opens History at the item and closes the panel" history "#history/4" 4 yes
 
 # AC-8: the thread's words in the stand-in model's requests, on any port, and the Google
 # connector's calls that are not reads; an unanswered rig or no record is never 0.

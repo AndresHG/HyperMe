@@ -4,7 +4,7 @@
 //! Sending Cmd+V needs the Accessibility permission; without it macOS drops the event silently,
 //! so the first-launch walkthrough (slice 11) tests it.
 
-use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
+use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use hyperme_core::traits::{Error, ErrorKind, FocusInfo};
 use objc2::MainThreadMarker;
@@ -118,7 +118,10 @@ impl Pasteboard for MacPasteboard {
 pub struct CmdV;
 
 /// Posts Cmd and `key`, down then up, with only the Command flag set, so a modifier still held
-/// (the fn hotkey) is not merged into it.
+/// (the fn hotkey) is not merged into it. Each event carries [`OWN_KEY_TAG`], so HyperMe's own
+/// taps never take it for the user typing (spec 1049, 5.4).
+///
+/// [`OWN_KEY_TAG`]: crate::card_keys::OWN_KEY_TAG
 fn command_key(key: u16) -> Result<(), Error> {
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
         .map_err(|()| device_error("could not create a keyboard event source"))?;
@@ -126,6 +129,10 @@ fn command_key(key: u16) -> Result<(), Error> {
         let event = CGEvent::new_keyboard_event(source.clone(), key, down)
             .map_err(|()| device_error("could not create the keystroke"))?;
         event.set_flags(CGEventFlags::CGEventFlagCommand);
+        event.set_integer_value_field(
+            EventField::EVENT_SOURCE_USER_DATA,
+            crate::card_keys::OWN_KEY_TAG,
+        );
         event.post(CGEventTapLocation::HID);
     }
     Ok(())

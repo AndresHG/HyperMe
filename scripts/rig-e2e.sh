@@ -122,10 +122,15 @@ finish() {
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
 # typed command shows "Commands have no key" (#1086). #1146's `keysave`, no press: the same
 # Automatic config, whose scored stand-in's key its one test saves on the Language model page.
-# Every start scripts the two add_tasks calls of
+# Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
+# three times (/rig/press); the speech stand-in answers the first two sessions with the short and
+# the long words and later ones with the retried words, 3 s after each end of speech so
+# "Retrying…" stays long enough to read, and the cleanup stand-in answers each by its words
+# (`said_has`, newest first, since a request may also carry the text before the cursor, an earlier
+# dictation's). Every start scripts the two add_tasks calls of
 # #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday"
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -143,6 +148,10 @@ scenario() {
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
   fi
+  if [ "$1" = dictations ]; then
+    said="meet me at the harbour at six"
+    delay=3000
+  fi
   mkdir -p "$dir"
   {
     echo "data_dir = \"$dir/data\""
@@ -159,7 +168,11 @@ scenario() {
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
     echo "[speech]"
     echo "transcript = \"$said\""
-    echo "delay_ms = 120"
+    if [ "$1" = dictations ]; then
+      printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
+        "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
+    fi
+    echo "delay_ms = $delay"
     if [ "$1" = assemblyai ]; then echo 'protocol = "assemblyai"'; fi
     echo "[cleanup]"
     echo "text = \"$text\""
@@ -169,6 +182,11 @@ scenario() {
     esac
     if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
+    fi
+    if [ "$1" = dictations ]; then
+      printf '[[cleanup.replies]]\nsaid_has = "harbour"\ntext = "%s"\n' "$DICTATION_RETRIED"
+      printf '[[cleanup.replies]]\nsaid_has = "quarterly"\ntext = "%s"\n' "$DICTATION_LONG"
+      printf '[[cleanup.replies]]\nsaid_has = "lighthouse"\ntext = "%s"\n' "$DICTATION_SHORT"
     fi
     if [ "$1" = lang ]; then
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
@@ -208,8 +226,8 @@ scenario() {
     # so the only time To do reads again by itself is the day's turn.
     if [ "$1" = dayturn ]; then printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'; fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ]; then
+    # waiting; no task either. Nor `dayturn`'s, nor `dictations`'.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != dictations ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;

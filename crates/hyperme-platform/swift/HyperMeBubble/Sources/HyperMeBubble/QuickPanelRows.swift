@@ -53,7 +53,7 @@ func quickPanelIcon(_ name: String) -> NSImage {
     let symbols = [
         "calendar": "calendar", "approval": "checkmark.seal", "draft": "doc.text",
         "rolled": "arrow.clockwise", "dictionary": "book", "proposals": "lightbulb", "you": "person",
-        "mail": "envelope", "other": "circle",
+        "mail": "envelope", "dictation": "waveform", "other": "circle",
     ]
     if let symbol = symbols[name],
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
@@ -169,8 +169,9 @@ final class QuickPanelFlippedStack: NSStackView {
 
 /// One row: a first line of 28 pt, and for a mail row a second line with its buttons shown when it
 /// grows. The event row is a two-line card in the accent tint: its time large on the left, the
-/// title with when it starts under it, and Join (frames A and C). Its accessibility id is `row:` +
-/// the row's id, its label the words drawn.
+/// title with when it starts under it, and Join (frames A and C). A dictation row is one line, its
+/// text cut with an ellipsis, its time on the right, and Retry when it failed (5.7); a click on its
+/// body copies it. Its accessibility id is `row:` + the row's id, its label the words drawn.
 final class QuickPanelRowView: NSView {
     private(set) var row: PanelRow
     private(set) var grown = false
@@ -222,8 +223,12 @@ final class QuickPanelRowView: NSView {
 
     var isMail: Bool { row.kind == "mail" }
     var isEvent: Bool { row.kind == "event" }
-    /// The words drawn: "Sender · Subject" for mail, else the title.
-    var words: String { row.sender.map { "\($0) · \(row.title)" } ?? row.title }
+    var isDictation: Bool { row.kind == "dictation" }
+    /// The words drawn: "Sender · Subject" for mail, a dictation's text on one line, else the title.
+    var words: String {
+        if isDictation { return row.title.split(whereSeparator: \.isNewline).joined(separator: " ") }
+        return row.sender.map { "\($0) · \(row.title)" } ?? row.title
+    }
     var rowHeight: CGFloat { height.constant }
     /// The row's fill when neither selected nor under the pointer: the event card's accent tint.
     var restColor: NSColor { isEvent ? Tokens.Color.accentSoft : .clear }
@@ -231,6 +236,31 @@ final class QuickPanelRowView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onPointer?(self, true) }
     override func mouseExited(with event: NSEvent) { onPointer?(self, false) }
+
+    /// A dictation row's body (all but its Retry) takes the click itself, over its title and icon.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard isDictation, let hit, !(hit is NSButton) else { return hit }
+        return self
+    }
+
+    /// A click on a dictation's body sends `copy` at once, never waiting for a second click, and a
+    /// double-click sends `history` too (R-12).
+    override func mouseDown(with event: NSEvent) {
+        guard isDictation else { return super.mouseDown(with: event) }
+        switch event.clickCount {
+        case 1: onAction?(self, "copy", self)
+        case 2: onAction?(self, "history", self)
+        default: break
+        }
+    }
+
+    /// VoiceOver's press on a dictation copies it, as a click on its body does (R-12).
+    override func accessibilityPerformPress() -> Bool {
+        guard isDictation else { return false }
+        onAction?(self, "copy", self)
+        return true
+    }
 
     /// Draws a new model of the same row; the circle fills in 120 ms when it becomes done.
     func update(_ new: PanelRow, animated: Bool) {
@@ -248,6 +278,7 @@ final class QuickPanelRowView: NSView {
             doneCircle?.setFilled(wasDone, animated: false)
         }
         titleLabel.stringValue = words
+        titleLabel.textColor = titleColor
         drawNote()
         soonLabel.stringValue = new.soon ?? ""
         soonLabel.isHidden = new.soon == nil
@@ -308,17 +339,25 @@ final class QuickPanelRowView: NSView {
         noteLabel.isHidden = row.note == nil || offer != nil
         noteLabel.textColor =
             isEvent ? Tokens.Color.pillLabel
-            : row.warn ? Tokens.Color.orangeText
+            : row.warn && !isDictation ? Tokens.Color.orangeText
             : Tokens.Color.pillLabelSecondary
     }
+
+    /// A failed dictation's words are the warning; its time stays quiet.
+    private var titleColor: NSColor { isDictation && row.warn ? Tokens.Color.orangeText : Tokens.Color.pillLabel }
 
     private func build() {
         setAccessibilityIdentifier("row:" + row.id)
         setAccessibilityLabel(words)
         setAccessibilityTitle(words)
+        // A dictation is copied by VoiceOver through its Copy action, or its press.
+        setAccessibilityCustomActions(isDictation ? [NSAccessibilityCustomAction(name: "Copy") { [weak self] in
+            self?.accessibilityPerformPress() ?? false
+        }] : [])
         layer?.cornerRadius = isEvent ? Tokens.Radius.card : Tokens.Radius.control
-        titleLabel.textColor = Tokens.Color.pillLabel
+        titleLabel.textColor = titleColor
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
         titleLabel.stringValue = words
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // The title takes the room left, so the note and the buttons sit on the right.
@@ -379,6 +418,10 @@ final class QuickPanelRowView: NSView {
         // The waiting row's Review is a quiet text button (frames A and C).
         for action in row.actions where action == "review" {
             first.addArrangedSubview(button(action, title: "Review", style: .quiet))
+        }
+        // A failed dictation's Retry, the main button as the note line's Retry is (spec 391 R-21).
+        for action in row.actions where action == "retry" && isDictation {
+            first.addArrangedSubview(button(action, title: "Retry", style: .primary))
         }
         place(first, line: 0)
         firstLine = first

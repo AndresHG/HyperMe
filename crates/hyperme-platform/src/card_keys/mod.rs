@@ -55,6 +55,16 @@ fn typing_at(last_ms: u64, now_ms: u64) -> bool {
     last_ms != 0 && now_ms.saturating_sub(last_ms) < TYPING_GRACE.as_millis() as u64
 }
 
+/// The value HyperMe puts in the source user data of every key event it posts itself (the
+/// paste's ⌘V, the copy's ⌘C): "HyperMe" in ASCII. The taps pass such an event untouched; it is
+/// never the user typing (spec 1049, 5.4).
+pub const OWN_KEY_TAG: i64 = 0x0048_7970_6572_4D65;
+
+/// An event's source user data says HyperMe posted it.
+pub fn is_ours(user_data: i64) -> bool {
+    user_data == OWN_KEY_TAG
+}
+
 /// A key a card can declare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CardKey {
@@ -130,6 +140,8 @@ pub enum KeyIn {
     Up {
         code: u16,
     },
+    /// A key HyperMe posted itself ([`OWN_KEY_TAG`]): it passes and never lets go.
+    Ours,
 }
 
 /// What to do with one event.
@@ -245,13 +257,21 @@ impl KeyGate {
     }
 
     pub fn on(&mut self, event: KeyIn) -> Verdict {
-        // The release of a key the card took is swallowed whenever it comes.
-        if let KeyIn::Up { code } = event {
-            return if self.down.remove(&code) {
-                Verdict::Swallow
-            } else {
-                Verdict::Pass
-            };
+        match event {
+            KeyIn::Ours => return Verdict::Pass,
+            // The release of a key the card took is swallowed whenever it comes.
+            KeyIn::Up { code } => {
+                return if self.down.remove(&code) {
+                    Verdict::Swallow
+                } else {
+                    Verdict::Pass
+                };
+            }
+            // So are its repeats, until it comes up (review of PR 1143).
+            KeyIn::Down {
+                code, repeat: true, ..
+            } if self.released && self.down.contains(&code) => return Verdict::Swallow,
+            KeyIn::Down { .. } => {}
         }
         if self.released {
             return Verdict::Pass;
@@ -283,7 +303,7 @@ impl KeyGate {
                     }
                 }
             }
-            KeyIn::Up { .. } => Verdict::Pass,
+            KeyIn::Up { .. } | KeyIn::Ours => Verdict::Pass,
         }
     }
 }
@@ -723,6 +743,56 @@ mod tests {
         assert_eq!(gate.on(down(0, NONE)), Verdict::Release);
         assert_eq!(gate.on(KeyIn::Up { code: 0 }), Verdict::Pass);
         assert_eq!(gate.on(KeyIn::Up { code: code::ESCAPE }), Verdict::Swallow);
+    }
+
+    /// Spec 1049 5.4 and AC-7: the panel's keys are let go only on the first key typed into the
+    /// app in front. The ⌘V HyperMe posts itself for ⌘↵ (paste again) carries the tag and
+    /// passes without letting go, so Esc still closes the panel after a paste; the same ⌘V
+    /// without the tag is the user's typing and lets go.
+    #[test]
+    fn our_own_paste_keeps_the_keys_held() {
+        const V: u16 = 9;
+        let panel = [CardKey::Return, CardKey::CmdReturn, CardKey::Escape];
+        let mut gate = KeyGate::new(&panel, false);
+        assert_eq!(
+            gate.on(down(code::RETURN, CMD)),
+            Verdict::Take(CardKey::CmdReturn)
+        );
+        assert!(is_ours(OWN_KEY_TAG));
+        assert_eq!(gate.on(KeyIn::Ours), Verdict::Pass);
+        assert_eq!(gate.on(KeyIn::Ours), Verdict::Pass);
+        assert!(!gate.released());
+        assert_eq!(
+            gate.on(down(code::ESCAPE, NONE)),
+            Verdict::Take(CardKey::Escape)
+        );
+        // The user's own ⌘V (no tag) is typing.
+        assert!(!is_ours(0));
+        let mut gate = KeyGate::new(&panel, false);
+        assert_eq!(gate.on(down(V, CMD)), Verdict::Release);
+        assert!(gate.released());
+    }
+
+    /// Review of PR 1143: a key the card took and still held keeps repeating after the keys are
+    /// let go; its repeats are swallowed until it comes up, so a held ⌘↵ never reaches the app.
+    #[test]
+    fn repeats_of_a_taken_key_are_swallowed_after_release() {
+        let mut gate = KeyGate::new(&ANSWER, false);
+        assert_eq!(
+            gate.on(down(code::RETURN, CMD)),
+            Verdict::Take(CardKey::CmdReturn)
+        );
+        gate.release();
+        let held = KeyIn::Down {
+            code: code::RETURN,
+            modifiers: CMD,
+            repeat: true,
+        };
+        assert_eq!(gate.on(held), Verdict::Swallow);
+        assert_eq!(gate.on(repeat(code::RETURN)), Verdict::Swallow);
+        assert_eq!(gate.on(KeyIn::Up { code: code::RETURN }), Verdict::Swallow);
+        // Once up, a later repeat (held before some other card) is the app's.
+        assert_eq!(gate.on(repeat(code::RETURN)), Verdict::Pass);
     }
 
     /// Review of PR 334: secure input coming on, or another app coming to the front, lets go.

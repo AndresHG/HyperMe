@@ -15,7 +15,9 @@
 # Two runs of the app, each with its own scenario and folders; before each starts, the fixture is
 # put in front and watched, so the app's start and the bubble appearing are watched moments:
 #   1. 20 scripted dictations into the fixture's text field, then one into its secure field;
-#      the bubble shown, a click on it (the quick sheet opens), Escape (it closes);
+#      the bubble shown, a click on it (the quick sheet opens), Escape (it closes); the panel's
+#      tabs clicked; on Dictations, ↓ ⌘↵ pastes the newest again and a double-click opens History
+#      at it (spec 1049 AC-7);
 #   2. one spoken question: an answer card shown, then Escape (it is dismissed);
 #   2b. History with a correction open: a real click on the app's Dock tile keeps it, a minimised
 #      Home comes back on the next, and a closed Home opens at its home page (#1028); Home, saved
@@ -431,6 +433,82 @@ if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
   until_n 5 panel_gone || say "#   the panel still on screen 5 s after Escape"
 fi
 report_check panel_tab_click tab_click_verdict "$tabs"
+
+# Spec 1049 AC-7 (slice 4): Dictations' keys and double-click as a hand uses them, on run 1's own
+# scripted dictations (the newest is the last of its 20 presses; the secure field's recorded
+# nothing). Paste again: the fixture in front with its field emptied; a real click on Hyper, a real
+# click on the Dictations tab at its frame, a real ↓ (the newest) and a real ⌘↵; the fixture's
+# field then holds that dictation's text alone. Double-click: a real one on the newest row puts
+# its text on the clipboard and opens Home at History's item (#history/<id>), and the panel
+# closes. The clipboard is put back, and Home closed, after. Trees, the field and the fixture's
+# keys are kept as evidence (paste-again/, double-click/).
+paste_again="$work/paste-again"
+double_click="$work/double-click"
+# dictations_tab <folder>: the panel open by a real click on Hyper, its tree in opened.jsonl; a
+# real click on the Dictations tab at its frame, the tree after in dictations.jsonl.
+dictations_tab() {
+  # shellcheck disable=SC2086 # the bubble's "x y"
+  "$gesture" click $bubble
+  until_n 10 panel_read || { say "#   no window titled $PANEL_TITLE 10 s after a click on Hyper"; return 1; }
+  cp "$work/panel/tree.jsonl" "$1/opened.jsonl"
+  if at=$(panel_point "$work/panel/tree.jsonl" tab:dictations); then
+    # shellcheck disable=SC2086 # the tab's "x y"
+    "$gesture" click $at
+    sleep 1
+  fi
+  panel_read && cp "$work/panel/tree.jsonl" "$1/dictations.jsonl"
+}
+if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
+  mkdir -p "$paste_again" "$double_click" "$work/panel"
+  sql "SELECT id || char(9) || text FROM dictations WHERE state = 'done' ORDER BY id DESC LIMIT 1" > "$paste_again/newest.tsv"
+  cp "$paste_again/newest.tsv" "$double_click/newest.tsv"
+  front
+  fx "clear"
+  fx "select 0 0"
+  sleep 0.5
+  if dictations_tab "$paste_again"; then
+    from=$(wc -l < "$flog")
+    "$gesture" key down hid
+    sleep 0.3
+    "$gesture" key cmd_return hid
+    sleep 2
+    panel_read && cp "$work/panel/tree.jsonl" "$paste_again/after.jsonl"
+    fx "value $paste_again/value.txt"
+    sleep 1
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$paste_again/keys.txt" || true
+    # 5.4: HyperMe's own ⌘V let nothing go, so a real Esc still closes the panel and never
+    # reaches the fixture.
+    from=$(wc -l < "$flog")
+    "$gesture" key escape hid
+    if until_n 5 panel_gone; then echo yes > "$paste_again/gone.txt"; else say "#   the panel still on screen 5 s after Escape"; fi
+    sleep 0.5
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$paste_again/esc-keys.txt" || true
+    # Closed whatever happened, so the double-click below starts from a closed panel.
+    # shellcheck disable=SC2086 # the bubble's "x y"
+    panel_gone || { rig_post /rig/key/escape > /dev/null; until_n 5 panel_gone; } \
+      || { "$gesture" click $bubble; until_n 5 panel_gone; } \
+      || say "#   the panel still on screen after Esc, the rig's Esc and a click on Hyper"
+  fi
+  clip_was=$(pbpaste 2> /dev/null)
+  if dictations_tab "$double_click"; then
+    cp "$double_click/dictations.jsonl" "$double_click/opened.jsonl" 2> /dev/null
+    id=$(cut -f1 "$double_click/newest.tsv")
+    if at=$(panel_point "$double_click/opened.jsonl" "row:dictation:$id"); then
+      # shellcheck disable=SC2086 # the row's "x y"
+      "$gesture" doubleclick $at
+      sleep 1
+      pbpaste > "$double_click/clip.txt" 2> /dev/null
+      until_n 10 home_is_open && until_n 10 home_at "#history/$id"
+      home_hash > "$double_click/hash.txt"
+      until_n 5 panel_gone && echo yes > "$double_click/gone.txt"
+    fi
+    if home_is_open; then gone_home; fi
+    panel_gone || { "$gesture" key escape hid; until_n 5 panel_gone; }
+  fi
+  printf '%s' "$clip_was" | pbcopy
+fi
+report_check panel_paste_again paste_again_verdict "$paste_again"
+report_check panel_double_click_opens_history double_click_verdict "$double_click"
 
 # Spec 1049 AC-6: a click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of
 # the screen, through the hop to the panel's other side; the sampler (rig-windows frames) records

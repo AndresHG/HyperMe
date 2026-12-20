@@ -1112,6 +1112,13 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
         XCTAssertLessThan(view.infoLabel.frame.maxY, view.rowList.frame.minY + 1)
         XCTAssertGreaterThan(view.infoLabel.frame.minY, view.askField.frame.maxY - 1)
+        // The design pass (PR #1143): the quiet line starts on the rows' text edge, as the empty
+        // line does (DESIGN.md check 2).
+        c.apply(.update(todo { $0["rows"] = NSArray(); $0["info"] = "Copied" }))
+        layout(c)
+        XCTAssertFalse(view.emptyLabel.isHidden)
+        XCTAssertEqual(view.infoLabel.convert(view.infoLabel.bounds, to: view).minX,
+                       view.emptyLabel.convert(view.emptyLabel.bounds, to: view).minX, accuracy: 0.5)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.infoLabel.isHidden)
         c.apply(.close(cause: 0))
@@ -1427,6 +1434,153 @@ final class QuickPanelTests: XCTestCase {
             }
             c.apply(.close(cause: 0))
         }
+    }
+
+    // MARK: Dictations (slice 4)
+
+    private var dictationsModel: [UInt8] {
+        Array(try! Data(contentsOf: Self.modelFolder.appendingPathComponent("v1-dictations.json")))
+    }
+
+    /// Dictations' golden model with `edit` applied to its JSON object.
+    private func dictations(_ edit: (NSMutableDictionary) -> Void) -> [UInt8] {
+        let object = try! JSONSerialization.jsonObject(
+            with: Data(dictationsModel), options: [.mutableContainers]) as! NSMutableDictionary
+        edit(object)
+        return Array(try! JSONSerialization.data(withJSONObject: object))
+    }
+
+    private func click(_ view: NSView, _ count: Int) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+            clickCount: count, pressure: 1))
+    }
+
+    /// The view a click at the centre of `view` reaches inside `row`, as AppKit finds it.
+    private func hit(_ row: NSView, at view: NSView) -> NSView? {
+        let centre = row.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), from: view)
+        return row.hitTest(row.convert(centre, to: row.superview))
+    }
+
+    /// AC-3, AC-7 (Dictations part): the golden model Rust writes for Dictations decodes, with
+    /// the dictation rows' kind, icon, time, warning and Retry as written.
+    func testDecodesTheDictationsGolden() throws {
+        let model = try PanelModel.decode(dictationsModel)
+        XCTAssertEqual(model.tab, 2)
+        XCTAssertEqual(model.rows.map(\.id), ["dictation:41", "dictation:40", "dictation:39"])
+        XCTAssertEqual(model.rows.map(\.kind), Array(repeating: "dictation", count: 3))
+        XCTAssertEqual(model.rows.map(\.icon), Array(repeating: "dictation", count: 3))
+        XCTAssertEqual(model.rows.map(\.note), ["09:42", "09:15", "08:58"])
+        XCTAssertEqual(model.rows.map(\.warn), [false, false, true])
+        XCTAssertEqual(model.rows.map(\.actions), [[], [], ["retry"]])
+        XCTAssertEqual(model.selected, "dictation:41")
+        XCTAssertEqual(model.empty, "No dictations yet")
+        XCTAssertEqual(model.info, "Copied")
+        XCTAssertNil(model.more)
+        XCTAssertNil(model.doneLine)
+        XCTAssertNil(model.offer)
+    }
+
+    /// AC-7 (Dictations part: "a dictation's line is cut to one line"), AC-11: each dictation is
+    /// one 28 pt line, its whole text cut at the tail, a line break included; its time on the right
+    /// in the secondary colour; a failed one's words in the warning orange, with Retry (the main
+    /// button) and no done circle.
+    func testADictationIsOneLine() throws {
+        let (c, list) = try todoPanel(dictations {
+            (($0["rows"] as? NSArray)?[1] as? NSMutableDictionary)?["title"] = "Buy milk\nand bread"
+        })
+        layout(c)
+        XCTAssertEqual(list.rows.map { $0.accessibilityIdentifier() },
+                       ["row:dictation:41", "row:dictation:40", "row:dictation:39"])
+        XCTAssertEqual(list.rows.map(\.rowHeight), Array(repeating: Tokens.Size.rowHeight, count: 3))
+        XCTAssertEqual(list.rows.map(\.frame.height), Array(repeating: Tokens.Size.rowHeight, count: 3))
+        XCTAssertEqual(list.rows.map(\.iconName), Array(repeating: "dictation", count: 3))
+        XCTAssertEqual(list.rows.map { $0.doneCircle == nil }, [true, true, true])
+        let long = try XCTUnwrap(list.row("dictation:41"))
+        XCTAssertEqual(long.titleLabel.maximumNumberOfLines, 1)
+        XCTAssertEqual(long.titleLabel.lineBreakMode, .byTruncatingTail)
+        XCTAssertLessThan(long.titleLabel.frame.width, long.titleLabel.intrinsicContentSize.width,
+                          "the long dictation is cut")
+        XCTAssertLessThanOrEqual(long.titleLabel.frame.height, Tokens.Size.rowHeight)
+        XCTAssertEqual(list.row("dictation:40")?.titleLabel.stringValue, "Buy milk and bread")
+        XCTAssertEqual(list.rows.map(\.noteLabel.stringValue), ["09:42", "09:15", "08:58"])
+        XCTAssertEqual(list.rows.map(\.noteLabel.textColor), Array(repeating: Tokens.Color.pillLabelSecondary, count: 3))
+        XCTAssertEqual(list.rows.map(\.titleLabel.textColor),
+                       [Tokens.Color.pillLabel, Tokens.Color.pillLabel, Tokens.Color.orangeText])
+        XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [[], [], ["retry"]])
+        let retry = try XCTUnwrap(list.row("dictation:39")?.buttons["retry"])
+        XCTAssertEqual(retry.title, "Retry")
+        XCTAssertEqual(retry.accessibilityIdentifier(), "retry:dictation:39")
+        XCTAssertEqual(retry.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        XCTAssertEqual(c.panel?.panelView.infoLabel.stringValue, "Copied")
+        c.apply(.close(cause: 0))
+    }
+
+    /// R-12, AC-7 (Dictations part; review of PR 1143): VoiceOver can copy a dictation as a click
+    /// does: its row's press, or its Copy action, sends `copy`. A To do row's press does nothing.
+    func testADictationIsCopiedByItsAccessibilityPress() throws {
+        let (c, list) = try todoPanel(dictationsModel)
+        let row = try XCTUnwrap(list.row("dictation:41"))
+        XCTAssertTrue(row.accessibilityPerformPress())
+        XCTAssertEqual(intents, [intent("dictation:41", "copy")])
+        let copy = try XCTUnwrap(row.accessibilityCustomActions()?.first)
+        XCTAssertEqual(copy.name, "Copy")
+        XCTAssertTrue(copy.handler?() ?? false)
+        XCTAssertEqual(intents, [intent("dictation:41", "copy"), intent("dictation:41", "copy")])
+        c.apply(.close(cause: 0))
+        events = []
+
+        let (todoC, todoList) = try todoPanel()
+        let task = try XCTUnwrap(todoList.row("task:12"))
+        XCTAssertFalse(task.accessibilityPerformPress())
+        XCTAssertTrue(task.accessibilityCustomActions()?.isEmpty ?? true)
+        XCTAssertEqual(intents, [])
+        todoC.apply(.close(cause: 0))
+    }
+
+    /// R-12, AC-7 (Dictations part): a click on a dictation's body, its words or its icon, sends
+    /// `copy` at the mouse-down of the first click, before any second click could come; the
+    /// second click of a double-click sends `history` as well. A failed one's body still sends
+    /// `copy` (Rust only selects it). A To do row's body sends nothing.
+    func testABodyClickCopiesAtOnceAndADoubleClickOpensHistory() throws {
+        let (c, list) = try todoPanel(dictationsModel)
+        let row = try XCTUnwrap(list.row("dictation:41"))
+        XCTAssertTrue(hit(row, at: row.titleLabel) === row)
+        XCTAssertTrue(row.acceptsFirstMouse(for: nil))
+        try XCTUnwrap(hit(row, at: row.titleLabel)).mouseDown(with: try click(row, 1))
+        XCTAssertEqual(intents, [intent("dictation:41", "copy")])
+        row.mouseDown(with: try click(row, 2))
+        XCTAssertEqual(intents, [intent("dictation:41", "copy"), intent("dictation:41", "history")])
+        events = []
+        let failed = try XCTUnwrap(list.row("dictation:39"))
+        failed.mouseDown(with: try click(failed, 1))
+        XCTAssertEqual(intents, [intent("dictation:39", "copy")])
+        // Swift decides nothing: the selection is Rust's, so a click draws nothing new.
+        XCTAssertEqual(list.rows.map { $0.layer?.backgroundColor == Tokens.Color.accentSelected.cgColor },
+                       [true, false, false])
+        c.apply(.close(cause: 0))
+
+        let (todoC, todoList) = try todoPanel()
+        let task = try XCTUnwrap(todoList.row("task:12"))
+        XCTAssertFalse(hit(task, at: task.titleLabel) === task)
+        task.mouseDown(with: try click(task, 1))
+        task.mouseDown(with: try click(task, 2))
+        XCTAssertEqual(intents, [])
+        todoC.apply(.close(cause: 0))
+    }
+
+    /// R-12, spec 391 R-21, AC-7 (Dictations part): a failed dictation's Retry reaches the click
+    /// itself, not the row's body, and sends exactly `retry`.
+    func testRetrySendsRetry() throws {
+        let (c, list) = try todoPanel(dictationsModel)
+        let failed = try XCTUnwrap(list.row("dictation:39"))
+        let retry = try XCTUnwrap(failed.buttons["retry"])
+        XCTAssertTrue(hit(failed, at: retry) === retry)
+        XCTAssertTrue(retry.acceptsFirstMouse(for: nil))
+        retry.performClick(nil)
+        XCTAssertEqual(intents, [intent("dictation:39", "retry")])
+        c.apply(.close(cause: 0))
     }
 }
 

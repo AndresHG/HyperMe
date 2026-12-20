@@ -76,6 +76,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         microphone: Microphone::default(),
         speech: Speech {
             transcript: "invented".to_owned(),
+            transcripts: Vec::new(),
             delay_ms: 0,
             protocol: Default::default(),
         },

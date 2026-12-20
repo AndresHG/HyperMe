@@ -21,6 +21,7 @@ use hyperme_core::geometry::{self, Follow, PanelSide, Place, Rect, Size};
 use hyperme_platform::card_keys::CardKey;
 use serde::{Deserialize, Serialize};
 
+use crate::panel_dictations::{self, Act, Dictations};
 use crate::panel_todo::{self, Do, Todo};
 
 /// The panel's tabs, To do, Chat and Dictations (section 5.7); `tab{n}` counts from 0.
@@ -335,11 +336,12 @@ pub struct Ask {
 /// The model's version.
 pub const MODEL_V: u8 = 1;
 
-/// The model for tab `tab` with To do as `todo` shows it at `now_ms` and the keys `held` or not:
-/// To do's rows, lines, selection, offer and menu only on To do; its count on its tab head
-/// always, and only when there is a number: a count of 0 is not sent (5.7). Chat and Dictations
-/// have no rows until slices 4 and 5.
-pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
+/// The model for tab `tab` with To do as `todo` shows it at `now_ms`, Dictations as
+/// `dictations` holds it, and the keys `held` or not: To do's rows, lines, selection, offer and
+/// menu only on To do; its count on its tab head always, and only when there is a number: a count
+/// of 0 is not sent (5.7). Dictations' rows, selection and lines only on Dictations, and To do's
+/// lines never there. Chat has no rows until slice 5.
+pub fn model(tab: u8, todo: &Todo, dictations: &Dictations, now_ms: u64, held: bool) -> Model {
     let head = |id: &str, title: &str, count: Option<u32>| TabHead {
         id: id.to_owned(),
         title: title.to_owned(),
@@ -348,10 +350,11 @@ pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
     let tab = tab.min(TABS - 1);
     let empty = match tab {
         1 => "No chat yet",
-        2 => "No dictations yet",
+        2 => panel_dictations::EMPTY,
         _ => crate::panel_todo::EMPTY,
     };
     let on = tab == 0;
+    let dictated = tab == 2;
     Model {
         v: MODEL_V,
         tab,
@@ -367,19 +370,37 @@ pub fn model(tab: u8, todo: &Todo, now_ms: u64, held: bool) -> Model {
         ],
         rows: if on {
             todo.rows(now_ms).into_iter().map(|(r, _)| r).collect()
+        } else if dictated {
+            dictations.rows()
         } else {
             Vec::new()
         },
         more: todo.list.more.clone().filter(|_| on),
         done_line: todo.list.done_line.clone().filter(|_| on),
-        selected: todo.selected_id(now_ms).filter(|_| on),
+        selected: if dictated {
+            dictations.selected_id()
+        } else {
+            todo.selected_id(now_ms).filter(|_| on)
+        },
         offer: todo.offer_view(now_ms).filter(|_| on),
         menu: todo.menu.clone().filter(|_| on),
         held,
         empty: empty.to_owned(),
-        note: todo.note.clone(),
-        retry: todo.retry && todo.note.is_some(),
-        info: todo.info.clone(),
+        note: if dictated {
+            dictations.note.clone()
+        } else {
+            todo.note.clone()
+        },
+        retry: if dictated {
+            dictations.retry && dictations.note.is_some()
+        } else {
+            todo.retry && todo.note.is_some()
+        },
+        info: if dictated {
+            dictations.info.clone()
+        } else {
+            todo.info.clone()
+        },
         ask: Ask {
             placeholder: "Ask Hyper".to_owned(),
             text: String::new(),
@@ -625,6 +646,8 @@ pub enum Then {
     Tab(u8),
     /// A touch that runs a command Home uses (R-13).
     Todo(Do),
+    /// A touch that runs a command Home's History uses on a dictation (R-12, R-13).
+    Dictations(Act),
     /// ⌘↑: Home at the tab's place (spec 391 R-27).
     PopOut,
     /// The ask box let go: the keyboard goes back as the web box's release does.
@@ -724,9 +747,9 @@ impl Panel {
         }
     }
 
-    /// The model as the panel draws it at `now_ms`, with To do as `todo` holds it.
-    pub fn model(&self, todo: &Todo, now_ms: u64) -> Model {
-        model(self.tab, todo, now_ms, self.held)
+    /// The model as the panel draws it at `now_ms`, with To do and Dictations as they hold it.
+    pub fn model(&self, todo: &Todo, dictations: &Dictations, now_ms: u64) -> Model {
+        model(self.tab, todo, dictations, now_ms, self.held)
     }
 
     /// The model `hm_panel_open` draws in a new opening's first frame (interface.md): nothing
@@ -736,6 +759,7 @@ impl Panel {
     pub fn opening_model(
         &self,
         todo: &mut Todo,
+        dictations: &Dictations,
         read: Option<panel_todo::List>,
         now_ms: u64,
     ) -> Model {
@@ -743,24 +767,37 @@ impl Panel {
         if let Some(list) = read {
             todo.read(list, now_ms);
         }
-        self.model(todo, now_ms)
+        self.model(todo, dictations, now_ms)
     }
 
     /// Shows tab `n` (a click or ⌘1 to ⌘3): nothing selected and no offer, as the web sheet's
     /// tab switch (`QuickSheet.svelte:154`).
-    fn show_tab(&mut self, n: u8, todo: &mut Todo, now_ms: u64, renderer: &dyn Renderer) -> Then {
+    fn show_tab(
+        &mut self,
+        n: u8,
+        (todo, dictations): (&mut Todo, &mut Dictations),
+        now_ms: u64,
+        renderer: &dyn Renderer,
+    ) -> Then {
         self.tab = n.min(TABS - 1);
         todo.shown();
-        renderer.update(&model_bytes(&self.model(todo, now_ms)));
+        dictations.shown();
+        renderer.update(&model_bytes(&self.model(todo, dictations, now_ms)));
         Then::Tab(self.tab)
     }
 
     /// What To do's answer `done` means for the runtime: a model to draw now, or a command.
-    fn todo_then(&self, done: Do, todo: &Todo, now_ms: u64, renderer: &dyn Renderer) -> Then {
+    fn todo_then(
+        &self,
+        done: Do,
+        (todo, dictations): (&Todo, &Dictations),
+        now_ms: u64,
+        renderer: &dyn Renderer,
+    ) -> Then {
         match done {
             Do::Nothing => Then::Touch,
             Do::Draw => {
-                renderer.update(&model_bytes(&self.model(todo, now_ms)));
+                renderer.update(&model_bytes(&self.model(todo, dictations, now_ms)));
                 Then::Touch
             }
             Do::PopOut => Then::PopOut,
@@ -768,13 +805,31 @@ impl Panel {
         }
     }
 
+    /// What Dictations' answer `act` means for the runtime: a model to draw now, or a command.
+    fn dictations_then(
+        &self,
+        act: Act,
+        (todo, dictations): (&Todo, &Dictations),
+        now_ms: u64,
+        renderer: &dyn Renderer,
+    ) -> Then {
+        match act {
+            Act::Nothing => Then::Touch,
+            Act::Draw => {
+                renderer.update(&model_bytes(&self.model(todo, dictations, now_ms)));
+                Then::Touch
+            }
+            other => Then::Dictations(other),
+        }
+    }
+
     /// A panel key the card-key holder took, at `now_ms` (5.4): ⌘1 to ⌘3 show a tab, ⌘↑ opens
-    /// Home, and the rest act on To do's rows (Chat and Dictations take theirs in slices 4 and
-    /// 5). Nothing while closed.
+    /// Home, and the rest act on To do's or Dictations' rows, on the tab shown (Chat takes its
+    /// own in slice 5). Nothing while closed.
     pub fn on_key(
         &mut self,
         key: PanelKey,
-        todo: &mut Todo,
+        (todo, dictations): (&mut Todo, &mut Dictations),
         now_ms: u64,
         renderer: &dyn Renderer,
     ) -> Then {
@@ -782,11 +837,15 @@ impl Panel {
             return Then::Nothing;
         }
         match key {
-            PanelKey::Tab(n) => self.show_tab(n, todo, now_ms, renderer),
+            PanelKey::Tab(n) => self.show_tab(n, (todo, dictations), now_ms, renderer),
             PanelKey::PopOut => Then::PopOut,
             PanelKey::Todo(k) if self.tab == 0 => {
                 let done = todo.key(k, now_ms);
-                self.todo_then(done, todo, now_ms, renderer)
+                self.todo_then(done, (todo, dictations), now_ms, renderer)
+            }
+            PanelKey::Todo(k) if self.tab == 2 => {
+                let act = dictations.key(k);
+                self.dictations_then(act, (todo, dictations), now_ms, renderer)
             }
             PanelKey::Todo(_) => Then::Touch,
         }
@@ -794,24 +853,29 @@ impl Panel {
 
     /// Handles one event from the panel (AC-2). `take_cursor` is the runtime's own check and
     /// bookkeeping for the ask box (`sheet_panel::box_may_take_cursor`, `KeyHolder`); only when
-    /// it allows does the box get the keyboard. An intent acts on To do's `todo` at `now_ms`.
-    /// Events while closed are dropped.
+    /// it allows does the box get the keyboard. An intent acts at `now_ms` on the tab shown:
+    /// Dictations' `dictations` on Dictations, To do's `todo` otherwise. Events while closed are
+    /// dropped.
     pub fn on_event(
         &mut self,
         event: &PanelEvent,
         flip: f64,
         take_cursor: impl FnOnce() -> bool,
-        (todo, now_ms): (&mut Todo, u64),
+        (todo, dictations, now_ms): (&mut Todo, &mut Dictations, u64),
         renderer: &dyn Renderer,
     ) -> Then {
         if !self.open {
             return Then::Nothing;
         }
         match event {
-            PanelEvent::Tab(tab) => self.show_tab(tab.n, todo, now_ms, renderer),
+            PanelEvent::Tab(tab) => self.show_tab(tab.n, (todo, dictations), now_ms, renderer),
+            PanelEvent::Intent(intent) if self.tab == 2 => {
+                let act = dictations.intent(&intent.row_id, &intent.action);
+                self.dictations_then(act, (todo, dictations), now_ms, renderer)
+            }
             PanelEvent::Intent(intent) => {
                 let done = todo.intent(&intent.row_id, &intent.action, now_ms);
-                self.todo_then(done, todo, now_ms, renderer)
+                self.todo_then(done, (todo, dictations), now_ms, renderer)
             }
             PanelEvent::AskFocus => {
                 if take_cursor() {
@@ -1001,6 +1065,34 @@ pub fn orders_out(leaving: Option<u64>, now: Option<(u64, bool)>, why: Leave) ->
     }
 }
 
+/// Whether `event` or `key` switches to Dictations (a click on its tab, ⌘3): its list is then
+/// read before the switch draws, so the first frame never shows an older read's rows and no key
+/// acts on them (5.7, AC-7; review of PR 1143). Dictations is local, so the read is quick.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn reads_dictations_first(event: Option<&PanelEvent>, key: Option<PanelKey>) -> bool {
+    let tab = match (event, key) {
+        (Some(PanelEvent::Tab(tab)), _) => tab.n,
+        (_, Some(PanelKey::Tab(n))) => n,
+        _ => return false,
+    };
+    tab.min(TABS - 1) == 2
+}
+
+/// Takes Dictations' read `n` (its `items`) in, unless a read that started later was taken
+/// already. Returns whether it was taken.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn take_read(
+    dictations: &mut Dictations,
+    n: u64,
+    items: Option<Vec<panel_dictations::Dictation>>,
+) -> bool {
+    let newer = dictations.newer_read(n);
+    if newer {
+        dictations.read(items);
+    }
+    newer
+}
+
 /// R-9 (review of slice 3): whether a read of To do started for `opening` is taken in, with the
 /// panel's slot as `(opening, open)`: only while that same opening is the one open.
 pub fn takes_read(panel: Option<(u64, bool)>, opening: u64) -> bool {
@@ -1074,6 +1166,7 @@ pub mod mac {
     use tauri::AppHandle;
 
     use super::{Frame, Panel, PanelEvent, Renderer, Then};
+    use crate::panel_dictations::{self, Act, Dictation};
     use crate::panel_todo::{self, Do, TaskId, Todo, WaitFrom};
     use crate::sheet::{PlaceView, SheetTab, WaitingFrom, WaitingView};
     use crate::sheet_panel::Close;
@@ -1237,6 +1330,8 @@ pub mod mac {
         let n = todo().todo.next_read();
         let read = now_or_never(read(app));
         let read_after = read.is_none();
+        // Dictations shown first: its read (local, synchronous) is drawn in the first frame too.
+        let dictated = (tab == 2).then(|| (todo().dictations.next_read(), dictations_now(app)));
         let bytes = {
             let mut guard = panel();
             if let Some(q) = guard.as_mut().filter(|q| q.opening == opening) {
@@ -1248,9 +1343,16 @@ pub mod mac {
                 read_again(app, opening, r.again);
                 r.keep(&mut t)
             });
+            let t = &mut *t;
+            t.dictations.opened();
+            if let Some((n, items)) = dictated
+                && t.dictations.newer_read(n)
+            {
+                t.dictations.read(items);
+            }
             MENU_LET_GO.store(false, Ordering::SeqCst);
             let now = now_ms();
-            let model = p.opening_model(&mut t.todo, list, now);
+            let model = p.opening_model(&mut t.todo, &t.dictations, list, now);
             note_shift_return(&p, &t.todo, now);
             super::model_bytes(&model)
         };
@@ -1449,6 +1551,8 @@ pub mod mac {
     #[derive(Default)]
     struct ToDo {
         todo: Todo,
+        /// Dictations' state (slice 4), under the same lock.
+        dictations: panel_dictations::Dictations,
         places: HashMap<String, PlaceView>,
         threads: HashMap<TaskId, (String, String)>,
     }
@@ -1792,7 +1896,10 @@ pub mod mac {
                 .into_iter()
                 .flatten()
                 .min();
-            (super::model_bytes(&p.model(&t.todo, now)), later)
+            (
+                super::model_bytes(&p.model(&t.todo, &t.dictations, now)),
+                later,
+            )
         };
         Main(app.clone()).update(&bytes);
         if let Some(at) = later {
@@ -1833,13 +1940,152 @@ pub mod mac {
     }
 
     /// A tab shown (on open, a click, ⌘1 to ⌘3): To do clears both parts of the ring and reads
-    /// again (5.7, spec 391 R-13).
+    /// again (5.7, spec 391 R-13). Dictations was read before the switch drew
+    /// ([`dictations_first`]).
     fn tab_shown(app: &AppHandle, tab: u8) {
         if tab == 0 {
             crate::sheet::shown(app, SheetTab::Today);
             crate::sheet::shown(app, SheetTab::Waiting);
             refresh(app);
         }
+    }
+
+    /// A read of Dictations for a switch to it ([`super::reads_dictations_first`]), made before
+    /// PANEL and TODO are held (TODO only for the read's number), so the switch's first frame
+    /// shows it.
+    fn dictations_first(app: &AppHandle) -> (u64, Option<Vec<Dictation>>) {
+        let n = todo().dictations.next_read();
+        (n, dictations_now(app))
+    }
+
+    // ---- Slice 4: Dictations (spec 1049, 5.7, R-12, R-13) ----
+
+    /// The last ten dictations as Home's History reads them (`home_page`, R-13: local only), or
+    /// `None` when the history could not be read.
+    fn dictations_now(app: &AppHandle) -> Option<Vec<Dictation>> {
+        use hyperme_core::schedule::Zone;
+        use hyperme_platform::presence::MacClock;
+        let items = crate::home::home_page(app.clone(), None, panel_dictations::LIMIT)
+            .inspect_err(|e| tracing::warn!("quick panel: dictations: {e}"))
+            .ok()?;
+        Some(
+            items
+                .into_iter()
+                .map(|i| dictation_of(i, |at| MacClock.offset_at(at)))
+                .collect(),
+        )
+    }
+
+    /// One History item as Dictations shows it, its clock in the zone's offset at its start.
+    pub(super) fn dictation_of(
+        i: crate::home::ItemView,
+        offset_at: impl Fn(time::UtcDateTime) -> time::UtcOffset,
+    ) -> Dictation {
+        let at = time::UtcDateTime::from_unix_timestamp_nanos(i128::from(i.started_ms) * 1_000_000)
+            .unwrap_or_else(|_| time::UtcDateTime::now());
+        Dictation {
+            id: i.id,
+            at: panel_dictations::clock(i.started_ms, offset_at(at)),
+            text: i.text.filter(|t| i.state == "done" && !t.is_empty()),
+            failed: i.state == "failed",
+            message: i.message,
+            has_audio: i.has_audio,
+        }
+    }
+
+    /// Reads Dictations again and draws it, while the panel shows it at `opening`; a read that
+    /// started before another ended is dropped.
+    fn read_dictations(app: &AppHandle, opening: u64) {
+        let n = todo().dictations.next_read();
+        let items = dictations_now(app);
+        {
+            let guard = panel();
+            if !super::takes_read(guard.map(|p| (p.opening, p.open)), opening) {
+                return;
+            }
+            if !super::take_read(&mut todo().dictations, n, items) {
+                return;
+            }
+        }
+        draw(app);
+    }
+
+    /// Reads Dictations again while the panel shows it (5.7: on a tab switch to it, after a
+    /// dictation ends or a retry ends). PANEL is taken on the async runtime, as [`refresh`].
+    fn dictations_refresh(app: &AppHandle) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(opening) = panel().filter(|p| p.open && p.tab == 2).map(|p| p.opening) else {
+                return;
+            };
+            read_dictations(&app, opening);
+        });
+    }
+
+    /// The history changed outside the panel (`home::emit_changed`: a dictation ended):
+    /// Dictations follows while it shows.
+    pub fn dictations_changed(app: &AppHandle) {
+        if enabled() {
+            dictations_refresh(app);
+        }
+    }
+
+    /// A retry moved on (`home::emit_retry`, from the panel or Home): its row says "Retrying…"
+    /// while it works, and Dictations is read again once it ended.
+    pub fn dictation_retry(app: &AppHandle, id: panel_dictations::DictationId, working: bool) {
+        if !enabled() {
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            todo().dictations.retry_moved(id, working);
+            if working {
+                draw(&app);
+            } else {
+                dictations_refresh(&app);
+            }
+        });
+    }
+
+    /// Runs what Dictations asked (R-13): the same commands Home's History uses, then draws.
+    /// The To do lock is never held across them (Home opening waits on the main thread).
+    async fn act(app: AppHandle, act: Act) {
+        let app = &app;
+        match act {
+            Act::Nothing | Act::Draw => return,
+            Act::Copy(id) => {
+                let done = crate::home::home_copy(app.clone(), id).await;
+                let mut t = todo();
+                match done {
+                    Ok(()) => t.dictations.copied(),
+                    Err(why) => t.dictations.failed(why),
+                }
+            }
+            Act::Paste(id) => {
+                let done = crate::home::paste_front(app, id).await;
+                let mut t = todo();
+                match done {
+                    Ok(o) => t.dictations.pasted(o.pasted, o.notice),
+                    Err(why) => t.dictations.failed(why),
+                }
+            }
+            Act::History(id) => {
+                // R-12: Home's History at that dictation; the panel closes, as ⌘↑ does.
+                crate::home::open_dictation(app, id);
+                crate::runtime::close_sheet(app, Close::Page);
+                return;
+            }
+            Act::Retry(id) => {
+                if let Err(why) = crate::home::home_retry(app.clone(), id) {
+                    todo().dictations.retry_failed(id, why);
+                }
+            }
+            Act::Read => {
+                dictations_refresh(app);
+                return;
+            }
+        }
+        draw(app);
     }
 
     fn failed(app: &AppHandle, why: String) {
@@ -1990,6 +2236,10 @@ pub mod mac {
                 crate::runtime::touch_sheet(app);
                 tauri::async_runtime::spawn(run(app.clone(), done));
             }
+            Then::Dictations(done) => {
+                crate::runtime::touch_sheet(app);
+                tauri::async_runtime::spawn(act(app.clone(), done));
+            }
             Then::PopOut => {
                 let tab = panel().map_or(0, |p| p.tab);
                 let _ = crate::sheet::sheet_pop_out(app.clone(), sheet_tab(tab), None);
@@ -2026,14 +2276,20 @@ pub mod mac {
         let Some(k) = super::panel_key(key) else {
             return is_open();
         };
+        let fresh = (is_open() && super::reads_dictations_first(None, Some(k)))
+            .then(|| dictations_first(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
                 return false;
             };
             let mut t = todo();
+            let t = &mut *t;
+            if let Some((n, items)) = fresh {
+                super::take_read(&mut t.dictations, n, items);
+            }
             let now = now_ms();
-            let done = p.on_key(k, &mut t.todo, now, &Main(app.clone()));
+            let done = p.on_key(k, (&mut t.todo, &mut t.dictations), now, &Main(app.clone()));
             note_shift_return(p, &t.todo, now);
             (done, t.todo.menu.is_some())
         };
@@ -2064,18 +2320,24 @@ pub mod mac {
     /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
     /// the runtime does with it. Returns whether an open panel took it.
     pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
+        let fresh = (is_open() && super::reads_dictations_first(Some(&event), None))
+            .then(|| dictations_first(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
                 return false;
             };
             let mut t = todo();
+            let t = &mut *t;
+            if let Some((n, items)) = fresh {
+                super::take_read(&mut t.dictations, n, items);
+            }
             let now = now_ms();
             let done = p.on_event(
                 &event,
                 flip(),
                 || crate::runtime::claim_ask_cursor(app).is_ok(),
-                (&mut t.todo, now),
+                (&mut t.todo, &mut t.dictations, now),
                 &Main(app.clone()),
             );
             note_shift_return(p, &t.todo, now);
@@ -2534,7 +2796,10 @@ mod tests {
     /// A renamed field fails here and there.
     #[test]
     fn golden_model() {
-        holds_golden(&model(0, &Todo::default(), 0, true), "v1-empty.json");
+        holds_golden(
+            &model(0, &Todo::default(), &Dictations::default(), 0, true),
+            "v1-empty.json",
+        );
     }
 
     /// Spec 1049 5.7 ("counts show only when there is a number"): To do with nothing to do sends
@@ -2544,10 +2809,17 @@ mod tests {
         let mut todo = Todo::default();
         assert_eq!(todo.list.count, 0);
         for tab in 0..TABS {
-            assert_eq!(model(tab, &todo, 0, true).tabs[0].count, None, "tab {tab}");
+            assert_eq!(
+                model(tab, &todo, &Dictations::default(), 0, true).tabs[0].count,
+                None,
+                "tab {tab}"
+            );
         }
         todo.list.count = 2;
-        assert_eq!(model(1, &todo, 0, true).tabs[0].count, Some(2));
+        assert_eq!(
+            model(1, &todo, &Dictations::default(), 0, true).tabs[0].count,
+            Some(2)
+        );
     }
 
     /// Spec 1049 7.6, AC-7: the model asks Swift for Retry only while the note says To do could
@@ -2560,13 +2832,13 @@ mod tests {
             ..panel_todo::List::default()
         };
         todo.read(unread, 0);
-        let m = model(0, &todo, 0, true);
+        let m = model(0, &todo, &Dictations::default(), 0, true);
         assert_eq!(
             (m.note.as_deref(), m.retry),
             (Some(panel_todo::READ_FAILED), true)
         );
         todo.failed("Couldn't reach Gmail.".to_owned());
-        assert!(!model(0, &todo, 0, true).retry);
+        assert!(!model(0, &todo, &Dictations::default(), 0, true).retry);
     }
 
     fn row(id: &str, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row {
@@ -2733,12 +3005,19 @@ mod tests {
         let mut todo = fresh();
         assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 13, n: 1 });
         todo.ticked(1, ask(), 1000);
-        let offer = model(0, &todo, 1000, true).offer.unwrap();
+        let offer = model(0, &todo, &Dictations::default(), 1000, true)
+            .offer
+            .unwrap();
         assert_eq!((offer.row_id.as_str(), offer.keys), ("task:13", false));
         assert_eq!(todo.key(Key::Enter, 1399), Do::Nothing);
         assert!(todo.offer.is_some(), "an early ↵ leaves the offer");
         assert_eq!(todo.arms_at(1399), Some(1400));
-        assert!(model(0, &todo, 1400, true).offer.unwrap().keys);
+        assert!(
+            model(0, &todo, &Dictations::default(), 1400, true)
+                .offer
+                .unwrap()
+                .keys
+        );
         assert_eq!(
             todo.key(Key::Enter, 1400),
             Do::Answer {
@@ -2746,14 +3025,22 @@ mod tests {
                 close: true
             }
         );
-        assert_eq!(model(0, &todo, 1400, true).offer, None);
+        assert_eq!(
+            model(0, &todo, &Dictations::default(), 1400, true).offer,
+            None
+        );
 
         // A key while the tick ran (a double ↵): ↵ never answers, however long it shows.
         let mut todo = fresh();
         assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 13, n: 1 });
         assert_eq!(todo.key(Key::Enter, 10), Do::Nothing);
         todo.ticked(1, ask(), 1000);
-        assert!(!model(0, &todo, 9000, true).offer.unwrap().keys);
+        assert!(
+            !model(0, &todo, &Dictations::default(), 9000, true)
+                .offer
+                .unwrap()
+                .keys
+        );
         assert_eq!(todo.arms_at(9000), None);
         assert_eq!(todo.key(Key::Enter, 9000), Do::Nothing);
         assert_eq!(
@@ -2886,14 +3173,19 @@ mod tests {
         todo.key(panel_todo::Key::Down, 0);
         assert!(todo.selected_id(0).is_some());
 
-        let opened = panel.opening_model(&mut todo, Some(list(vec![task(2, "New row")])), 10);
+        let opened = panel.opening_model(
+            &mut todo,
+            &Dictations::default(),
+            Some(list(vec![task(2, "New row")])),
+            10,
+        );
         let titles: Vec<&str> = opened.rows.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, ["New row"]);
         assert_eq!(opened.tabs[0].count, Some(1));
         assert_eq!((opened.selected, opened.menu), (None, None));
 
         // No read before the open: the last rows, nothing selected.
-        let kept = panel.opening_model(&mut todo, None, 20);
+        let kept = panel.opening_model(&mut todo, &Dictations::default(), None, 20);
         assert_eq!(kept.rows[0].title, "New row");
         assert_eq!(kept.selected, None);
     }
@@ -3161,6 +3453,8 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         calls: RefCell<Vec<String>>,
+        /// The row ids of each model drawn by `update`.
+        drawn: RefCell<Vec<Vec<String>>>,
     }
 
     impl Renderer for Fake {
@@ -3180,6 +3474,9 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(format!("update tab {}", m.tab));
+            self.drawn
+                .borrow_mut()
+                .push(m.rows.into_iter().map(|r| r.id).collect());
         }
         fn place(&self, frame: Frame, side: u8, hop: bool) {
             self.calls
@@ -3207,7 +3504,13 @@ mod tests {
         let mut panel = open_panel();
         let tab = decode(kind::TAB, br#"{"n":2}"#).unwrap();
         assert_eq!(
-            panel.on_event(&tab, FLIP, || true, (&mut Todo::default(), 0), &fake),
+            panel.on_event(
+                &tab,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), 0),
+                &fake
+            ),
             Then::Tab(2)
         );
         assert_eq!(*fake.calls.borrow(), ["update tab 2"]);
@@ -3218,7 +3521,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            panel.on_event(&placed, FLIP, || true, (&mut Todo::default(), 0), &fake),
+            panel.on_event(
+                &placed,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), 0),
+                &fake
+            ),
             Then::Turn(PanelSide::DownRight)
         );
         assert_eq!(
@@ -3232,17 +3541,35 @@ mod tests {
         );
         let release = decode(kind::ASK_RELEASE, b"").unwrap();
         assert_eq!(
-            panel.on_event(&release, FLIP, || true, (&mut Todo::default(), 0), &fake),
+            panel.on_event(
+                &release,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), 0),
+                &fake
+            ),
             Then::Release
         );
         let outside = decode(kind::DISMISSED, b"").unwrap();
         assert_eq!(
-            panel.on_event(&outside, FLIP, || true, (&mut Todo::default(), 0), &fake),
+            panel.on_event(
+                &outside,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), 0),
+                &fake
+            ),
             Then::Dismissed
         );
         panel.open = false;
         assert_eq!(
-            panel.on_event(&tab, FLIP, || true, (&mut Todo::default(), 0), &fake),
+            panel.on_event(
+                &tab,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), 0),
+                &fake
+            ),
             Then::Nothing
         );
         assert_eq!(fake.calls.borrow().len(), 1);
@@ -3255,7 +3582,13 @@ mod tests {
         let focus = decode(kind::ASK_FOCUS, b"").unwrap();
         let fake = Fake::default();
         let mut panel = open_panel();
-        panel.on_event(&focus, FLIP, || false, (&mut Todo::default(), 0), &fake);
+        panel.on_event(
+            &focus,
+            FLIP,
+            || false,
+            (&mut Todo::default(), &mut Dictations::default(), 0),
+            &fake,
+        );
         assert!(fake.calls.borrow().is_empty());
         let asked = std::cell::Cell::new(0);
         panel.on_event(
@@ -3265,7 +3598,7 @@ mod tests {
                 asked.set(asked.get() + 1);
                 true
             },
-            (&mut Todo::default(), 0),
+            (&mut Todo::default(), &mut Dictations::default(), 0),
             &fake,
         );
         assert_eq!(asked.get(), 1);
@@ -3545,10 +3878,16 @@ mod tests {
     /// its own words; Chat and Dictations never show To do's line.
     #[test]
     fn each_tab_says_it_is_empty() {
-        assert_eq!(model(0, &Todo::default(), 0, true).empty, panel_todo::EMPTY);
-        assert_eq!(model(1, &Todo::default(), 0, true).empty, "No chat yet");
         assert_eq!(
-            model(2, &Todo::default(), 0, true).empty,
+            model(0, &Todo::default(), &Dictations::default(), 0, true).empty,
+            panel_todo::EMPTY
+        );
+        assert_eq!(
+            model(1, &Todo::default(), &Dictations::default(), 0, true).empty,
+            "No chat yet"
+        );
+        assert_eq!(
+            model(2, &Todo::default(), &Dictations::default(), 0, true).empty,
             "No dictations yet"
         );
     }
@@ -3579,12 +3918,12 @@ mod tests {
             0,
         );
         todo.selected = Some(0);
-        let on = model(0, &todo, 0, true);
+        let on = model(0, &todo, &Dictations::default(), 0, true);
         assert_eq!(on.rows.len(), 1);
         assert_eq!(on.selected.as_deref(), Some("task:12"));
         assert_eq!(on.done_line.as_deref(), Some("2 done"));
         assert_eq!(on.tabs[0].count, Some(1));
-        let off = model(1, &todo, 0, true);
+        let off = model(1, &todo, &Dictations::default(), 0, true);
         assert!(off.rows.is_empty());
         assert_eq!((off.selected, off.done_line), (None, None));
         assert_eq!(off.tabs[0].count, Some(1));
@@ -3592,30 +3931,338 @@ mod tests {
         let fake = Fake::default();
         let mut panel = open_panel();
         // 5.4: the model says whether the keys are held, as the panel knows it.
-        assert!(panel.model(&todo, 0).held);
+        assert!(panel.model(&todo, &Dictations::default(), 0).held);
         panel.held = false;
-        assert!(!panel.model(&todo, 0).held);
+        assert!(!panel.model(&todo, &Dictations::default(), 0).held);
         let tick = decode(kind::INTENT, br#"{"row_id":"task:12","action":"done"}"#).unwrap();
         assert_eq!(
-            panel.on_event(&tick, FLIP, || true, (&mut todo, 0), &fake),
+            panel.on_event(
+                &tick,
+                FLIP,
+                || true,
+                (&mut todo, &mut Dictations::default(), 0),
+                &fake
+            ),
             Then::Todo(Do::Tick { task: 12, n: 1 })
         );
         let down = PanelKey::Todo(Key::Down);
-        assert_eq!(panel.on_key(down, &mut todo, 0, &fake), Then::Touch);
+        assert_eq!(
+            panel.on_key(down, (&mut todo, &mut Dictations::default()), 0, &fake),
+            Then::Touch
+        );
         assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
         assert_eq!(
-            panel.on_key(PanelKey::Tab(1), &mut todo, 0, &fake),
+            panel.on_key(
+                PanelKey::Tab(1),
+                (&mut todo, &mut Dictations::default()),
+                0,
+                &fake
+            ),
             Then::Tab(1)
         );
         assert_eq!(todo.selected, None);
-        assert_eq!(panel.on_key(down, &mut todo, 0, &fake), Then::Touch);
+        assert_eq!(
+            panel.on_key(down, (&mut todo, &mut Dictations::default()), 0, &fake),
+            Then::Touch
+        );
         assert_eq!(todo.selected, None, "To do's keys wait on Chat");
         assert_eq!(
-            panel.on_key(PanelKey::PopOut, &mut todo, 0, &fake),
+            panel.on_key(
+                PanelKey::PopOut,
+                (&mut todo, &mut Dictations::default()),
+                0,
+                &fake
+            ),
             Then::PopOut
         );
         panel.open = false;
-        assert_eq!(panel.on_key(down, &mut todo, 0, &fake), Then::Nothing);
+        assert_eq!(
+            panel.on_key(down, (&mut todo, &mut Dictations::default()), 0, &fake),
+            Then::Nothing
+        );
+    }
+
+    /// Spec 1049 5.7, AC-7 (review of PR 1143): a switch to Dictations, by a click on its tab or
+    /// ⌘3, reads it before the switch draws: the first frame shows the new read, never the rows
+    /// of an older one, so no key acts on them. A read that a later one overtook is dropped.
+    #[test]
+    fn a_switch_to_dictations_draws_a_fresh_read_first() {
+        use panel_dictations::Dictation;
+        let tab = |n| decode(kind::TAB, format!(r#"{{"n":{n}}}"#).as_bytes()).unwrap();
+        assert!(reads_dictations_first(Some(&tab(2)), None));
+        assert!(!reads_dictations_first(Some(&tab(0)), None));
+        assert!(reads_dictations_first(None, Some(PanelKey::Tab(2))));
+        assert!(!reads_dictations_first(None, Some(PanelKey::Tab(1))));
+        assert!(!reads_dictations_first(
+            None,
+            Some(PanelKey::Todo(panel_todo::Key::Down))
+        ));
+
+        let mut d = three_dictations();
+        let late = d.next_read();
+        let n = d.next_read();
+        let newest = Dictation {
+            id: 42,
+            at: "10:01".into(),
+            text: Some("A new one.".into()),
+            failed: false,
+            message: None,
+            has_audio: true,
+        };
+        assert!(take_read(&mut d, n, Some(vec![newest])));
+        assert!(
+            !take_read(&mut d, late, None),
+            "an overtaken read is dropped"
+        );
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        panel.on_event(
+            &tab(2),
+            FLIP,
+            || true,
+            (&mut Todo::default(), &mut d, 0),
+            &fake,
+        );
+        assert_eq!(*fake.drawn.borrow(), [vec!["dictation:42".to_owned()]]);
+    }
+
+    /// Spec 1049 AC-7 (5.4, 5.7): on Chat, ↓, ↵ and ⌘↵ never act on Dictations' rows.
+    #[test]
+    fn chat_keys_never_reach_dictations() {
+        use panel_todo::Key;
+        let mut todo = Todo::default();
+        let mut d = three_dictations();
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        panel.on_key(PanelKey::Tab(1), (&mut todo, &mut d), 0, &fake);
+        for k in [Key::Down, Key::Enter, Key::CmdEnter] {
+            assert_eq!(
+                panel.on_key(PanelKey::Todo(k), (&mut todo, &mut d), 0, &fake),
+                Then::Touch,
+                "{k:?}"
+            );
+        }
+        assert_eq!(d.selected, None);
+    }
+
+    /// Spec 1049 AC-7 (7.6): Retry stands beside Dictations' note only after a failed read, not
+    /// after a failed copy or paste.
+    #[test]
+    fn dictations_retry_only_with_a_failed_read() {
+        let mut d = three_dictations();
+        d.failed("Couldn't copy.".into());
+        let m = model(2, &Todo::default(), &d, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some("Couldn't copy."), false)
+        );
+        d.read(None);
+        let m = model(2, &Todo::default(), &d, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some(panel_dictations::READ_FAILED), true)
+        );
+    }
+
+    /// Spec 1049 AC-7 (5.7, R-9): a tab number past the last tab shows Dictations, and the read
+    /// before the switch happens for it too (tabs 0 to 2: a_switch_to_dictations_draws_a_fresh_read_first).
+    #[test]
+    fn reads_first_follows_the_tab_shown() {
+        for n in 3..=u8::MAX {
+            let mut panel = open_panel();
+            let shown = panel.on_key(
+                PanelKey::Tab(n),
+                (&mut Todo::default(), &mut Dictations::default()),
+                0,
+                &Fake::default(),
+            );
+            assert_eq!(
+                reads_dictations_first(None, Some(PanelKey::Tab(n))),
+                shown == Then::Tab(2),
+                "{n}"
+            );
+        }
+    }
+
+    /// Spec 1049 AC-7 (5.7): a History item as Dictations' row: its time in the zone's offset at
+    /// the dictation's own start, its text only when done and not empty, failed only when failed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dictation_of_an_item() {
+        let item = |state: &str, text: Option<&str>| crate::home::ItemView {
+            id: 7,
+            started_ms: 1_766_137_320_000, // 2025-12-19 09:42:00 UTC
+            app: None,
+            language: None,
+            text: text.map(str::to_owned),
+            state: state.to_owned(),
+            message: None,
+            has_audio: true,
+            sample: false,
+            actions: Vec::new(),
+            heard: None,
+            audio_ms: 0,
+            instruction: None,
+        };
+        // The offset is the zone's at the dictation's own start, not at any other instant.
+        let offset = |at: time::UtcDateTime| {
+            if at.unix_timestamp() == 1_766_137_320 {
+                time::UtcOffset::from_hms(1, 0, 0).unwrap()
+            } else {
+                time::UtcOffset::UTC
+            }
+        };
+        let d = mac::dictation_of(item("done", Some("Hi.")), offset);
+        assert_eq!(
+            (d.at.as_str(), d.text.as_deref(), d.failed),
+            ("10:42", Some("Hi."), false)
+        );
+        let d = mac::dictation_of(item("done", Some("")), offset);
+        assert_eq!(d.text, None);
+        let d = mac::dictation_of(item("failed", Some("partial")), offset);
+        assert_eq!((d.text, d.failed), (None, true));
+        let d = mac::dictation_of(item("working", Some("partial")), offset);
+        assert_eq!((d.text, d.failed), (None, false));
+    }
+
+    /// Three dictations, as the golden file and the wiring test use them: a done one with a long
+    /// text, a second done one, and a failed one with its audio.
+    fn three_dictations() -> Dictations {
+        use panel_dictations::Dictation;
+        let done = |id, at: &str, text: &str| Dictation {
+            id,
+            at: at.into(),
+            text: Some(text.into()),
+            failed: false,
+            message: None,
+            has_audio: true,
+        };
+        let mut d = Dictations::default();
+        d.read(Some(vec![
+            done(
+                41,
+                "09:42",
+                "Remind me to send the quarterly numbers to the team before Friday's review, and \
+                 attach last week's slides so everyone can compare the two.",
+            ),
+            done(40, "09:15", "Sounds good, see you at noon."),
+            Dictation {
+                id: 39,
+                at: "08:58".into(),
+                text: None,
+                failed: true,
+                message: Some("Couldn't reach the speech service".into()),
+                has_audio: true,
+            },
+        ]));
+        d
+    }
+
+    /// Spec 1049 AC-11, interface.md "The model, version 1": Dictations with a long done line, a
+    /// second one and a failed one with Retry, the first selected and "Copied" on the quiet line,
+    /// is the golden file `v1-dictations.json`, which Swift's test decodes and draws.
+    #[test]
+    fn golden_model_dictations() {
+        let mut d = three_dictations();
+        d.selected = Some(0);
+        d.copied();
+        // The header's date is To do's, on every tab.
+        let mut todo = Todo::default();
+        todo.list.date = "Thursday 17 December".into();
+        holds_golden(&model(2, &todo, &d, 0, true), "v1-dictations.json");
+    }
+
+    /// Spec 1049 AC-7, R-12, R-13: on Dictations a click's `copy`, a double-click's `history` and
+    /// Retry reach Home's commands, ↓ selects and ⌘↵ pastes again; To do's lines never show
+    /// there, and Dictations' never on To do; ⇧↵ and To do's intents do nothing there.
+    #[test]
+    fn dictations_take_their_intents_and_keys_on_their_tab() {
+        use panel_dictations::Act;
+        use panel_todo::Key;
+        let mut todo = Todo::default();
+        todo.failed("Couldn't reach Gmail.".into());
+        todo.info = Some(panel_todo::STILL_CLOSED.into());
+        let mut d = three_dictations();
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        assert_eq!(
+            panel.on_key(PanelKey::Tab(2), (&mut todo, &mut d), 0, &fake),
+            Then::Tab(2)
+        );
+        let intent = |row: &str, action: &str| {
+            decode(
+                kind::INTENT,
+                format!(r#"{{"row_id":"{row}","action":"{action}"}}"#).as_bytes(),
+            )
+            .unwrap()
+        };
+        let on = |panel: &mut Panel, e: &PanelEvent, todo: &mut Todo, d: &mut Dictations| {
+            panel.on_event(e, FLIP, || true, (todo, d, 0), &fake)
+        };
+        assert_eq!(
+            on(
+                &mut panel,
+                &intent("dictation:40", "copy"),
+                &mut todo,
+                &mut d
+            ),
+            Then::Dictations(Act::Copy(40))
+        );
+        assert_eq!(
+            on(
+                &mut panel,
+                &intent("dictation:40", "history"),
+                &mut todo,
+                &mut d
+            ),
+            Then::Dictations(Act::History(40))
+        );
+        assert_eq!(
+            on(
+                &mut panel,
+                &intent("dictation:39", "retry"),
+                &mut todo,
+                &mut d
+            ),
+            Then::Dictations(Act::Retry(39))
+        );
+        assert_eq!(
+            on(&mut panel, &intent("task:12", "done"), &mut todo, &mut d),
+            Then::Touch
+        );
+        d.selected = None;
+        let key = |k| PanelKey::Todo(k);
+        assert_eq!(
+            panel.on_key(key(Key::Down), (&mut todo, &mut d), 0, &fake),
+            Then::Touch
+        );
+        assert_eq!(
+            panel.on_key(key(Key::CmdEnter), (&mut todo, &mut d), 0, &fake),
+            Then::Dictations(Act::Paste(41))
+        );
+        assert_eq!(
+            panel.on_key(key(Key::Enter), (&mut todo, &mut d), 0, &fake),
+            Then::Dictations(Act::Copy(41))
+        );
+        assert_eq!(
+            panel.on_key(key(Key::ShiftEnter), (&mut todo, &mut d), 0, &fake),
+            Then::Touch
+        );
+        d.copied();
+        let shown = panel.model(&todo, &d, 0);
+        assert_eq!(shown.rows.len(), 3);
+        assert_eq!(shown.selected.as_deref(), Some("dictation:41"));
+        assert_eq!(
+            (shown.note, shown.retry, shown.info.as_deref()),
+            (None, false, Some("Copied"))
+        );
+        assert_eq!(shown.empty, panel_dictations::EMPTY);
+        let to_do = model(0, &todo, &d, 0, true);
+        assert_eq!(to_do.note.as_deref(), Some("Couldn't reach Gmail."));
+        assert_eq!(to_do.info.as_deref(), Some(panel_todo::STILL_CLOSED));
+        // A tab switch clears Dictations' selection, as To do's.
+        panel.on_key(PanelKey::Tab(0), (&mut todo, &mut d), 0, &fake);
+        assert_eq!(d.selected, None);
     }
 
     /// Interface.md, "The model, version 1": the model never names a tab it does not list, so
@@ -3623,7 +4270,7 @@ mod tests {
     #[test]
     fn the_model_names_only_a_tab_it_lists() {
         for tab in [TABS, TABS + 1, u8::MAX] {
-            let m = model(tab, &Todo::default(), 0, true);
+            let m = model(tab, &Todo::default(), &Dictations::default(), 0, true);
             assert_eq!(usize::from(m.tab), m.tabs.len() - 1, "{tab}");
         }
     }
@@ -3809,7 +4456,12 @@ mod tests {
     fn opened_past_the_last_tab_shows_the_last() {
         let place = Some(Place::bottom_centre(LAPTOP));
         let panel = Panel::opened(place, LAPTOP, SHEET_DEFAULT, TABS);
-        assert_eq!(panel.model(&Todo::default(), 0).empty, "No dictations yet");
+        assert_eq!(
+            panel
+                .model(&Todo::default(), &Dictations::default(), 0)
+                .empty,
+            "No dictations yet"
+        );
     }
 
     /// Spec 1049 R-8: the frame holds the pointer on its left and top edges but not on its right

@@ -256,11 +256,13 @@ final class QuickPanelView: NSView {
             column.bottomAnchor.constraint(equalTo: bottomAnchor),
             // The empty line starts where the rows' content does.
             emptyLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner - 2 * Tokens.Space.n2),
+            // So does the quiet line ("Copied", "The GitHub issue is still closed."): one text edge.
+            infoLabel.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner - 2 * Tokens.Space.n2),
             askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge),
             tabBar.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight + 2 * inset),
             header.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight),
         ]
-        for v in [header, tabRow, rowList, noteLine, infoLabel, askField] as [NSView] {
+        for v in [header, tabRow, rowList, noteLine, askField] as [NSView] {
             constraints.append(v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner))
         }
         for s in separators {

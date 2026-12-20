@@ -101,12 +101,24 @@ pub fn thread_hash(thread: i64, sections: &[Section]) -> String {
     }
 }
 
-/// The script that moves an open Home window to `resolved`. A thread (`chat/42`) opens afresh
-/// through the page's `openAt` even when the address already names it, so ⌘O on a later card
-/// of that thread shows it again after the user went to another (review of PR 398).
+/// The URL hash for a dictation (spec 1049 R-12): History at that dictation by its id,
+/// `history/41`, selected and scrolled to.
+pub fn dictation_hash(id: i64, sections: &[Section]) -> String {
+    let history = hash(resolve("history", sections, &[]));
+    if id > 0 && history == "history" {
+        format!("history/{id}")
+    } else {
+        history
+    }
+}
+
+/// The script that moves an open Home window to `resolved`. A thread (`chat/42`) or a
+/// dictation (`history/41`) opens afresh through the page's `openAt` even when the address
+/// already names it, so ⌘O on a later card of that thread shows it again after the user went to
+/// another (review of PR 398), and History selects the dictation again.
 pub fn move_script(resolved: &str) -> String {
     let target = serde_json::json!(resolved);
-    if resolved.starts_with("chat/") {
+    if resolved.starts_with("chat/") || resolved.starts_with("history/") {
         format!("window.openAt ? window.openAt({target}) : (location.hash = {target})")
     } else {
         format!("location.hash = {target}")
@@ -408,8 +420,8 @@ mod window {
 
     use super::{
         Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
-        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, move_script,
-        paste_again, resolve, sections, thread_hash,
+        audio_ms, blocks, byte_range, dictation_hash, edit_actions, edited, fix_word, hash,
+        move_script, paste_again, resolve, sections, thread_hash,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -554,6 +566,13 @@ mod window {
     /// Opens Home at Chat on `thread`, by its id (spec 391, R-29, AC-13).
     pub fn open_thread(app: &AppHandle, thread: i64) {
         let resolved = thread_hash(thread, &sections_now(app));
+        open_at(app, resolved);
+    }
+
+    /// Opens Home at History on dictation `id`, selected and scrolled to (spec 1049 R-12: a
+    /// double-click on the quick panel's dictation).
+    pub fn open_dictation(app: &AppHandle, id: DictationId) {
+        let resolved = dictation_hash(id, &sections_now(app));
         open_at(app, resolved);
     }
 
@@ -1055,12 +1074,35 @@ mod window {
     #[tauri::command]
     #[specta::specta]
     pub async fn home_paste(app: AppHandle, id: DictationId) -> Result<PasteOutcome, String> {
-        let (text, _) = text_of(&app, id)?;
         let recorded = state(&app).front_app.clone();
+        paste_into(&app, id, recorded).await
+    }
+
+    /// The quick panel's ⌘↵ (spec 1049 5.7, R-13): Paste again into the app in front now, which
+    /// the panel never takes focus from; Home's own path, with that app as the target.
+    pub async fn paste_front(app: &AppHandle, id: DictationId) -> Result<PasteOutcome, String> {
+        let front = other_app(mac::frontmost(), own_pid());
+        paste_into(app, id, front).await
+    }
+
+    /// The app in front, unless it is HyperMe itself.
+    pub(super) fn other_app(front: Option<(i32, String)>, own: i32) -> Option<FrontApp> {
+        front
+            .filter(|(pid, _)| *pid != own)
+            .map(|(pid, name)| FrontApp { pid, name })
+    }
+
+    /// Paste again of dictation `id` into `target` ([`paste_again`]).
+    async fn paste_into(
+        app: &AppHandle,
+        id: DictationId,
+        target: Option<FrontApp>,
+    ) -> Result<PasteOutcome, String> {
+        let (text, _) = text_of(app, id)?;
         paste_again(
             &mut inserter(),
             &MacFocuser,
-            recorded.as_ref(),
+            target.as_ref(),
             own_pid(),
             &text,
         )
@@ -1221,17 +1263,34 @@ mod window {
     }
 
     pub fn emit_retry(app: &AppHandle, event: RetryEvent) {
+        // Spec 1049 5.7: the quick panel's row says "Retrying…", and reads again once it ended.
+        crate::quick_panel::mac::dictation_retry(app, event.id, event.state == "working");
         let _ = events::HomeRetry(event).emit_to(app, HOME);
     }
 
-    /// Tells an open Home that the history changed outside it (AC-15).
+    /// Tells an open Home, and the quick panel's Dictations, that the history changed outside
+    /// them (AC-15; spec 1049 5.7).
     pub fn emit_changed(app: &AppHandle) {
+        crate::quick_panel::mac::dictations_changed(app);
         let _ = events::HomeChanged.emit_to(app, HOME);
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Spec 1049 AC-7 (5.7, R-13): ⌘↵ pastes into the app in front, never into HyperMe itself.
+        #[test]
+        fn paste_front_targets_another_app() {
+            assert_eq!(other_app(Some((7, "HyperMe".into())), 7), None);
+            assert_eq!(
+                other_app(Some((42, "TextEdit".into())), 7),
+                Some(FrontApp {
+                    pid: 42,
+                    name: "TextEdit".into()
+                })
+            );
+        }
 
         /// Records how HyperMe was ended.
         #[derive(Default)]
@@ -1520,6 +1579,15 @@ mod tests {
         assert_eq!(thread_hash(-3, &on), "chat");
     }
 
+    /// Spec 1049 R-12, AC-7: a double-click on the quick panel's dictation opens History at
+    /// that dictation by its id; no id opens History as before.
+    #[test]
+    fn a_dictation_opens_history_at_it() {
+        let on = sections(false);
+        assert_eq!(dictation_hash(41, &on), "history/41");
+        assert_eq!(dictation_hash(0, &on), "history");
+    }
+
     /// Spec 391, AC-13 (R-29), review of PR 398: an open Home moves to an answer's thread
     /// afresh, even when its address already names it; other targets move as before. The
     /// page's half (`openAt`, the thread shown) is in app/ui-tests, `home-chat-thread`.
@@ -1530,6 +1598,10 @@ mod tests {
             r#"window.openAt ? window.openAt("chat/42") : (location.hash = "chat/42")"#
         );
         assert_eq!(move_script("chat"), r#"location.hash = "chat""#);
+        assert_eq!(
+            move_script("history/41"),
+            r#"window.openAt ? window.openAt("history/41") : (location.hash = "history/41")"#
+        );
         assert_eq!(move_script("home/brief"), r#"location.hash = "home/brief""#);
     }
 

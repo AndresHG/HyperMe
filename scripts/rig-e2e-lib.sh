@@ -97,6 +97,14 @@ tests="$tests web_sheet_keeps_its_tab_and_waiting"
 tests="$tests panel_join_refused_says_why"
 # Spec 1049 AC-7 (the empty line): a start with nothing to do (`empty`).
 tests="$tests panel_todo_empty"
+# Spec 1049 AC-7 (Dictations' empty line, slice 4): the same start with an empty history.
+tests="$tests panel_dictations_empty"
+# Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
+# own (`dictations`) that dictates three times through the stand-ins, the third failed.
+tests="$tests panel_dictation_actions"
+# Spec 1049 AC-7 (5.7, R-9; slice 4's mutants): Dictations follows a dictation that ends while it
+# shows, and an opening on Dictations reads first; the same start, after the test above.
+tests="$tests panel_dictations_follow_new_ones"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -1276,17 +1284,23 @@ panel_task_order_verdict() {
   fi
 }
 
-# panel_mail_age <tree>: the age line of the first mail row (the row's text that is not its
+# panel_row_note <tree> <accessibility id>: the note of that row (its last text that is not its
 # title), as the reader prints it; empty when there is none.
-panel_mail_age() {
-  jq -rs '. as $a
-    | ([range(0; length) | select(($a[.].id // "") | startswith("row:mail:"))] | first) as $i
+panel_row_note() {
+  jq -rs --arg id "$2" '. as $a
+    | ([range(0; length) | select(($a[.].id // "") == $id)] | first) as $i
     | if $i == null then empty else
         $a[$i] as $r
         | $a[$i + 1:] | (map(.depth <= $r.depth) | index(true)) as $end | .[:($end // length)]
         | map(select(.role == "AXStaticText" and (.value // "") != ($r.title // "")) | .value // "")
         | last // empty
       end' "$1" 2> /dev/null
+}
+# panel_mail_age <tree>: the age line of the first mail row (its note); empty when there is none.
+panel_mail_age() {
+  local mail
+  mail=$(panel_row "$1" mail) || return 0
+  panel_row_note "$1" "row:$mail"
 }
 # panel_mail_age_verdict <tree> <minutes>: AC-7 (frames A and C): the seed's mail row says its
 # thread's age, <minutes> since its newest message (the store's `received_at`), as the mockups write
@@ -2697,6 +2711,288 @@ panel_todo_empty() {
   report "$t" "$why"
 }
 
+# --- Spec 1049 slice 4: Dictations (AC-7, R-12, R-13) ----------------------------------------------
+#
+# The `dictations` start has no timed press: panel_dictation_actions dictates through /rig/press
+# itself (dictations_seed). The speech stand-in answers its first two sessions with the short and
+# the long words, then the retried words (rig.rs, Speech `transcripts`), and the cleanup stand-in
+# cleans each by its words (`said_has`, scripts/rig-e2e.sh); the third press fails while the rig's
+# speech fault is on (`POST /rig/speech-fault/on`), with its audio kept for Retry.
+DICTATION_SHORT="The lighthouse keeper waved."
+DICTATION_LONG="The quarterly review ran long because every team brought a slide deck, three charts and a story about the migration, and by the time we reached the budget the room had gone quiet and the coffee had gone cold."
+DICTATION_RETRIED="Meet me at the harbour at six."
+# The quiet line after a copy and after ⌘↵ (the slice's behaviour default 1); a ⌘↵ with no app to
+# paste into says home_paste's own notice, which starts "Copied: ".
+PANEL_COPIED="Copied"
+PANEL_PASTED="Pasted"
+# A failed dictation's note while its Retry runs (default 4).
+PANEL_RETRYING="Retrying…"
+
+# speech_fault <on|off>: the rig's speech fault (rig.rs `SPEECH_FAULT`); fails when the rig did
+# not take it.
+speech_fault() {
+  [ "$(rig_post "/rig/speech-fault/$1" | jq -r '.speech_fails | tostring' 2> /dev/null)" = "$([ "$1" = on ] && echo true || echo false)" ]
+}
+# dictation_id <state> [text]: the newest dictation in that state (with that text), from the store.
+dictation_id() {
+  local text=""
+  [ -z "${2:-}" ] || text=" AND text = '$2'"
+  sql "SELECT id FROM dictations WHERE state = '$1'$text ORDER BY id DESC LIMIT 1"
+}
+dictation_in() { [ -n "$(dictation_id "$@")" ]; }
+# press: one press of the dictation key (/rig/press); fails when the rig sent none.
+press() { [ "$(rig_post /rig/press | jq -r '.sent // empty' 2> /dev/null)" = press ]; }
+# dictations_seed: two done dictations, the short then the long, then one failed under the
+# speech fault, each waited for in the store; the fault is cleared and the failed card dismissed.
+# Prints why and fails when one did not come.
+dictations_seed() {
+  local said=""
+  if ! press || ! until_n 60 dictation_in "done" "$DICTATION_SHORT"; then
+    said="the first press left no done dictation saying '$DICTATION_SHORT'"
+  elif ! press || ! until_n 60 dictation_in "done" "$DICTATION_LONG"; then
+    said="the second press left no done dictation with the long words"
+  elif ! speech_fault on; then
+    said="the rig took no speech fault"
+  elif ! press || ! until_n 60 dictation_in failed; then
+    said="the press under the speech fault left no failed dictation"
+  fi
+  speech_fault off > /dev/null
+  clear_pill
+  [ -z "$said" ] || { echo "$said"; return 1; }
+}
+dictations_shown() { panel_read && [ "$(panel_shown_tab "$work/panel/tree.jsonl")" = tab:dictations ]; }
+# panel_dictations: the panel open (panel_open, nothing selected), then Dictations' tab event; read
+# into <work>/panel/tree.jsonl. Prints why and fails when it did not show.
+panel_dictations() {
+  panel_open || return 1
+  if ! rig_post /rig/panel/2 '{"n":2}' | jq -e '.delivered == true' > /dev/null 2>&1; then
+    echo "the Dictations tab's event reached no panel"
+    return 1
+  fi
+  until_n 5 dictations_shown || { echo "the tab shown is '$(panel_shown_tab "$work/panel/tree.jsonl")', not Dictations"; return 1; }
+}
+# newest_done: the id of the newest done dictation in the store; empty when none.
+newest_done() { sql "SELECT max(id) FROM dictations WHERE state = 'done'"; }
+# newer_done <id>: a done dictation newer than <id> is in the store.
+newer_done() { [ "$(newest_done)" -gt "$1" ] 2> /dev/null; }
+# panel_first_dictation_verdict <tree> <id> <when>: AC-7 (5.7): Dictations is shown and its first
+# row is dictation:<id>, the newest. Says each fault, naming <when>.
+panel_first_dictation_verdict() {
+  local shown first bad=0
+  shown=$(panel_shown_tab "$1")
+  first=$(panel_rows "$1" | head -1)
+  if [ "$shown" != tab:dictations ]; then echo "$3: the tab shown is '${shown}', not Dictations"; bad=1; fi
+  if [ "$first" != "dictation:$2" ]; then echo "$3: the first row is '${first}', not dictation:$2"; bad=1; fi
+  return "$bad"
+}
+# pill_settled: the pill no longer records or works, so the press's last status (Done) has been
+# shown, not only stored (review of PR 1143: the store is written a moment before Done is sent).
+pill_settled() {
+  local kind
+  kind=$(pill_view_now | jq -r '.ok.kind // empty' 2> /dev/null)
+  [ -n "$kind" ] && [ "$kind" != recording ] && [ "$kind" != locked ] && [ "$kind" != working ]
+}
+first_dictation_is() { panel_read && [ "$(panel_rows "$work/panel/tree.jsonl" | head -1)" = "dictation:$1" ]; }
+# AC-7 (5.7, R-9), after panel_dictation_actions in the `dictations` start (its scripted
+# transcripts used up, so a press says the scenario's own words):
+# 1. Dictations shown, a dictation ends: its row comes first with no tab event (the history's
+#    change reaches the open panel, dictations_changed).
+# 2. Closed on Dictations, another dictation ends, then a click on Hyper alone: the panel opens on
+#    Dictations with that one first (an opening on Dictations reads before it draws, mac::open).
+panel_dictations_follow_new_ones() {
+  local t=panel_dictations_follow_new_ones why was new
+  if why=$(panel_dictations); then
+    was=$(newest_done)
+    if [ -z "$was" ]; then
+      why="the start has no done dictation to begin from"
+    elif ! press || ! until_n 60 newer_done "$was"; then
+      why="a press with Dictations shown left no new done dictation"
+    else
+      new=$(newest_done)
+      until_n 20 pill_settled
+      until_n 5 first_dictation_is "$new"
+      panel_keep "$t-while-shown"
+      if why=$(panel_first_dictation_verdict "$work/panel/tree.jsonl" "$new" "while Dictations showed"); then
+        clear_pill
+        was=$new
+        if ! panel_close; then
+          why="the panel did not close"
+        elif ! press || ! until_n 60 newer_done "$was"; then
+          why="a press with the panel closed left no new done dictation"
+        else
+          new=$(newest_done)
+          until_n 20 pill_settled
+          clear_pill
+          rig_post /rig/bubble-click > "$work/panel/click.json"
+          until_n 10 panel_read
+          sleep 0.5
+          panel_read
+          panel_keep "$t-reopened"
+          why=$(panel_first_dictation_verdict "$work/panel/tree.jsonl" "$new" "opened again")
+        fi
+      fi
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# The line Dictations says with none (5.7, panel_dictations::EMPTY).
+PANEL_NO_DICTATIONS="No dictations yet"
+# panel_dictations_empty_verdict <tree> <dictations in the store>: AC-7 (5.7): with an empty
+# history Dictations says its one line and has no row. Says each fault.
+panel_dictations_empty_verdict() {
+  local rows said bad=0
+  if [ "$2" != 0 ]; then echo "the start's history is not empty: ${2:-no answer} dictations"; bad=1; fi
+  rows=$(panel_rows "$1" | grep -c .)
+  said=$(jq -r --arg w "$PANEL_NO_DICTATIONS" 'select([.value, .title, .label] | index($w)) | "yes"' "$1" 2> /dev/null | head -1)
+  if [ "$said" != yes ]; then echo "Dictations does not say '$PANEL_NO_DICTATIONS'"; bad=1; fi
+  if [ "$rows" != 0 ]; then echo "Dictations has $rows rows: $(panel_rows "$1" | tr '\n' ' ')"; bad=1; fi
+  return "$bad"
+}
+# AC-7 (in the start `empty`, no dictation made): the panel opened on Dictations says "No
+# dictations yet" and has no row.
+panel_dictations_empty() {
+  local t=panel_dictations_empty why
+  if why=$(panel_dictations); then
+    panel_keep "$t"
+    why=$(panel_dictations_empty_verdict "$work/panel/tree.jsonl" "$(sql 'SELECT count(*) FROM dictations')")
+  fi
+  panel_close
+  report "$t" "$why"
+}
+# panel_dictations_verdict <tree> <failed id> <long id> <short id>: AC-7 (5.7, R-12): Dictations
+# shown, its rows the store's dictations newest first (the failed, the long, the short), each done
+# row's accessibility title its whole text, Retry on the failed row and on no done row. Says each
+# fault. Rows are a fixed 28 pt, so their frames prove nothing about lines: the one-line rule (the
+# long text cut at the tail) is proven by Swift's testADictationIsOneLine.
+panel_dictations_verdict() {
+  local rows want bad=0
+  rows=$(panel_rows "$1" | tr '\n' ' ' | sed 's/ $//')
+  want="dictation:$2 dictation:$3 dictation:$4"
+  if [ "$(panel_shown_tab "$1")" != tab:dictations ]; then echo "the tab shown is '$(panel_shown_tab "$1")', not Dictations"; bad=1; fi
+  if [ "$rows" != "$want" ]; then echo "the rows are '${rows}', not the store's newest first '$want'"; bad=1; fi
+  if [ "$(panel_text "$1" "row:dictation:$3")" != "$DICTATION_LONG" ]; then echo "row:dictation:$3 says '$(panel_text "$1" "row:dictation:$3")', not the long dictation's whole text"; bad=1; fi
+  if [ "$(panel_text "$1" "row:dictation:$4")" != "$DICTATION_SHORT" ]; then echo "row:dictation:$4 says '$(panel_text "$1" "row:dictation:$4")', not '$DICTATION_SHORT'"; bad=1; fi
+  if ! panel_has "$1" "retry:dictation:$2"; then echo "no Retry on the failed row dictation:$2"; bad=1; fi
+  if panel_has "$1" "retry:dictation:$3" || panel_has "$1" "retry:dictation:$4"; then echo "Retry on a done row"; bad=1; fi
+  return "$bad"
+}
+# panel_copy_verdict <clipboard> <want> <info>: a copy put <want> on the clipboard and the quiet
+# line says "Copied". Says each fault.
+panel_copy_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "the clipboard holds '${1}', not '$2'"; bad=1; fi
+  if [ "$3" != "$PANEL_COPIED" ]; then echo "the info line says '${3}', not $PANEL_COPIED"; bad=1; fi
+  return "$bad"
+}
+# panel_paste_verdict <info>: after ⌘↵ the quiet line says "Pasted", or home_paste's notice when
+# there was no app to paste into ("Copied: …"); a plain "Copied" is a copy's, not a paste's.
+panel_paste_verdict() {
+  case "$1" in "$PANEL_PASTED" | "Copied: "?*) return 0 ;; esac
+  echo "after ⌘↵ the info line says '${1}', not $PANEL_PASTED or a paste's notice"
+  return 1
+}
+# panel_retried_verdict <tree> <id> <text in the store>: after Retry the row is done: the store's
+# text is the stand-in's retried words, the row says them, and has no Retry and no "Retrying…".
+# Says each fault.
+panel_retried_verdict() {
+  local bad=0
+  if [ "$3" != "$DICTATION_RETRIED" ]; then echo "the store's text for dictation:$2 is '${3}', not '$DICTATION_RETRIED'"; bad=1; fi
+  if [ "$(panel_text "$1" "row:dictation:$2")" != "$DICTATION_RETRIED" ]; then echo "row:dictation:$2 says '$(panel_text "$1" "row:dictation:$2")', not '$DICTATION_RETRIED'"; bad=1; fi
+  if panel_has "$1" "retry:dictation:$2"; then echo "Retry still on dictation:$2"; bad=1; fi
+  if [ "$(panel_row_note "$1" "row:dictation:$2")" = "$PANEL_RETRYING" ]; then echo "dictation:$2 still says $PANEL_RETRYING"; bad=1; fi
+  return "$bad"
+}
+# panel_history_verdict <hash> <id> <panel gone, yes or no>: a double-click's second click opened
+# Home at History's item (`#history/<id>`) and closed the panel. Says each fault.
+panel_history_verdict() {
+  local bad=0
+  if [ "$1" != "#history/$2" ]; then echo "Home's address is '${1}', not #history/$2"; bad=1; fi
+  if [ "$3" != yes ]; then echo "the panel is still open after History opened"; bad=1; fi
+  return "$bad"
+}
+clip() { pbpaste 2> /dev/null; }
+clip_is() { [ "$(clip)" = "$1" ]; }
+info_is() { panel_read && [ "$(panel_text "$work/panel/tree.jsonl" info)" = "$1" ]; }
+paste_said() { panel_read && panel_paste_verdict "$(panel_text "$work/panel/tree.jsonl" info)" > /dev/null; }
+note_is() { panel_read && [ "$(panel_row_note "$work/panel/tree.jsonl" "row:$1")" = "$2" ]; }
+retried() { panel_read && panel_retried_verdict "$work/panel/tree.jsonl" "$1" "$(sql "SELECT text FROM dictations WHERE id = $1")" > /dev/null; }
+home_hash() { js home "return location.hash" | jq -r '. // empty' 2> /dev/null; }
+home_at() { [ "$(home_hash)" = "$1" ]; }
+# AC-7, R-12 (`dictations`): three dictations through the stand-ins, the third failed. Dictations
+# shows them newest first with their whole text, Retry on the failed one (one line each: Swift).
+# A click (intent `copy`) puts a row's text on the clipboard at once and says "Copied"; one on
+# the failed row copies nothing. Opened again, ↓ selects the failed row and ↵ copies nothing; ↓
+# ↵ on the long row copies it; ⌘↵ pastes it again ("Pasted", or the notice when no app took it).
+# Retry, the fault cleared, says "Retrying…" and the row becomes done with the stand-in's words.
+# A double-click's second click (intent `history`) opens Home at History's item and closes the
+# panel. The clipboard is put back after; the fault is cleared whatever happens.
+panel_dictation_actions() {
+  local t=panel_dictation_actions why failed="" long="" short="" was="" kept=no marker
+  marker="rig clipboard $RANDOM$RANDOM"
+  if why=$(dictations_seed) && why=$(panel_dictations); then
+    failed=$(dictation_id failed)
+    long=$(dictation_id "done" "$DICTATION_LONG")
+    short=$(dictation_id "done" "$DICTATION_SHORT")
+    panel_keep "$t-rows"
+    if ! why=$(panel_dictations_verdict "$work/panel/tree.jsonl" "$failed" "$long" "$short"); then
+      :
+    else
+      was=$(clip)
+      kept=yes
+      printf '%s' "$marker" | pbcopy
+      if ! panel_intent "dictation:$short" copy; then
+        why="a click on dictation:$short reached no panel"
+      elif ! until_n 2 clip_is "$DICTATION_SHORT" || ! until_n 3 info_is "$PANEL_COPIED"; then
+        panel_keep "$t-copy"
+        why="a click on dictation:$short: $(panel_copy_verdict "$(clip)" "$DICTATION_SHORT" "$(panel_text "$work/panel/tree.jsonl" info)")"
+      elif ! printf '%s' "$marker" | pbcopy || ! panel_intent "dictation:$failed" copy; then
+        why="a click on the failed dictation:$failed reached no panel"
+      elif sleep 1 && ! clip_is "$marker"; then
+        why="a click on the failed dictation:$failed copied '$(clip)'"
+      elif ! panel_close || ! why=$(panel_dictations); then
+        why="opened again: ${why:-the panel did not close}"
+      elif ! panel_keys down || ! panel_keys return; then
+        why="↓ ↵ reached no panel"
+      elif sleep 1 && ! clip_is "$marker"; then
+        why="↵ on the failed dictation (the first ↓) copied '$(clip)'"
+      elif ! panel_keys down || ! panel_keys return || ! until_n 4 clip_is "$DICTATION_LONG"; then
+        why="↓ ↵ on dictation:$long left '$(clip)' on the clipboard"
+      # e2e accepts "Pasted" or home_paste's "Copied: …" notice (no app may be in front here);
+      # live::panel_paste_again proves the paste into the app in front.
+      elif ! panel_keys cmd-return; then
+        why="⌘↵ reached no panel"
+      elif ! until_n 6 paste_said; then
+        panel_keep "$t-paste"
+        why=$(panel_paste_verdict "$(panel_text "$work/panel/tree.jsonl" info)")
+      elif ! panel_intent "dictation:$failed" retry; then
+        why="Retry on dictation:$failed reached no panel"
+      elif ! until_n 6 note_is "dictation:$failed" "$PANEL_RETRYING"; then
+        panel_keep "$t-retrying"
+        why="after Retry dictation:$failed says '$(panel_row_note "$work/panel/tree.jsonl" "row:dictation:$failed")', not $PANEL_RETRYING"
+      elif ! until_n 60 retried "$failed"; then
+        panel_keep "$t-retried"
+        why="after Retry: $(panel_retried_verdict "$work/panel/tree.jsonl" "$failed" "$(sql "SELECT text FROM dictations WHERE id = $failed")")"
+      elif ! panel_intent "dictation:$short" history; then
+        panel_keep "$t-retried"
+        why="a double-click on dictation:$short reached no panel"
+      else
+        panel_keep "$t-retried"
+        until_n 10 home_is_open && until_n 10 home_at "#history/$short"
+        until_n 5 panel_gone
+        why=$(panel_history_verdict "$(home_hash)" "$short" "$(panel_gone && echo yes || echo no)")
+      fi
+    fi
+  fi
+  speech_fault off > /dev/null
+  if [ "$kept" = yes ]; then printf '%s' "$was" | pbcopy; fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  report "$t" "$why"
+}
+
 # home_follows_verdict <shown before> <stored> <shown after>: spec 92 R-21: Home's Today, open
 # before the ask, did not show the task, the store holds it, and Home shows it without being
 # opened again (tasks::today_changed's `home::refresh`). Says each fault.
@@ -3286,7 +3582,8 @@ start_of() {
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
-    panel_todo_empty) echo empty ;;
+    panel_todo_empty | panel_dictations_empty) echo empty ;;
+    panel_dictation_actions | panel_dictations_follow_new_ones) echo dictations ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

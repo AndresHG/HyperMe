@@ -16,7 +16,11 @@
 
   const PAGE = 50;
 
-  let { info, scroller }: { info: HomeInfo; scroller: HTMLElement } = $props();
+  // `at`: the dictation to select and scroll to once it is listed (`#history/41`, spec 1049 R-12).
+  let { info, scroller, at = null }: { info: HomeInfo; scroller: HTMLElement; at?: number | null } = $props();
+  // Read once: the page is drawn afresh for each `#history/<id>` (Home's `openAt`).
+  // svelte-ignore state_referenced_locally
+  let seek = at;
 
   let items = $state<Item[]>([]);
   let query = $state('');
@@ -115,6 +119,13 @@
         more = !info.history ? 'No dictation is waiting for a retry.' : query.trim() ? 'Nothing matches.' : 'No dictations yet.';
       } else {
         more = done ? '' : 'Scroll for more';
+      }
+      // Spec 1049 R-12: the dictation asked for, selected and scrolled to once its page is in.
+      if (seek !== null && itemOf(seek)) {
+        const id = seek;
+        seek = null;
+        await tick();
+        select(id);
       }
     } catch (error) {
       if (mine === token) more = String(error);

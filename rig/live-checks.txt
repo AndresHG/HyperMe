@@ -50,6 +50,13 @@ live::panel_mail_row_hover
 # opening closes only the menu, none of these keys reaching the fixture; with nothing selected a
 # real ⇧↵ reaches the fixture's field.
 live::panel_menu_keys
+# Spec 1049 AC-7 (slice 4): with the fixture in front and its field emptied, a real click on Hyper,
+# a real click on the Dictations tab, a real ↓ and a real ⌘↵ paste the newest dictation into the
+# field, and neither key reaches the fixture.
+live::panel_paste_again
+# Spec 1049 AC-7 (slice 4): a real double-click on the newest dictation puts its text on the
+# clipboard and opens Home at History's item (#history/<id>); the panel closes.
+live::panel_double_click_opens_history
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).
