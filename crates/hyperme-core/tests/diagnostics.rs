@@ -26,6 +26,7 @@ fn pasted(ago_ms: i64, speech: u64, cleanup: u64, insert: u64) -> TraceRow {
         cleanup: Some(("groq".into(), "fast-model".into())),
         release_to_text_us: Some((speech + 1 + cleanup + insert) * 1000),
         stages,
+        output: Vec::new(),
     }
 }
 
@@ -38,6 +39,7 @@ fn ended(ago_ms: i64, outcome: &str, error_kind: Option<&str>) -> TraceRow {
         cleanup: None,
         release_to_text_us: None,
         stages: vec![StageTime::new("mic_start", 30_000)],
+        output: Vec::new(),
     }
 }
 

@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use crate::diagnostics::{Diagnostics, TraceRow, Window};
+use crate::diagnostics::{Diagnostics, OutputMark, TraceRow, Window};
 use crate::warnings::scrub;
 
 /// The most the bundle holds (R-19).
@@ -344,7 +344,30 @@ fn trace_line(trace: &TraceRow, now_ms: i64) -> String {
     for (provider, model) in [&trace.speech, &trace.cleanup].into_iter().flatten() {
         let _ = write!(line, "  {provider} {model}");
     }
+    let output: Vec<String> = trace.output.iter().map(output_mark).collect();
+    if !output.is_empty() {
+        let _ = write!(line, "  sound: {}", output.join(", "));
+    }
     line
+}
+
+/// "muted at 251 ms (bluetooth 48000 Hz)", or "not restored at …" when it failed (#1075).
+fn output_mark(mark: &OutputMark) -> String {
+    let what = match (mark.restore, mark.ok) {
+        (false, Some(false)) => "not muted",
+        (false, _) => "muted",
+        (true, Some(false)) => "not restored",
+        (true, _) => "restored",
+    };
+    let mut text = format!("{what} at {} ms", mark.at_us / 1000);
+    let about: Vec<String> = [mark.kind.clone(), mark.rate_hz.map(|hz| format!("{hz} Hz"))]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !about.is_empty() {
+        let _ = write!(text, " ({})", about.join(" "));
+    }
+    text
 }
 
 fn ago(ms: i64) -> String {

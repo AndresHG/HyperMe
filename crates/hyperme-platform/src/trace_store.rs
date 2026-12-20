@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hyperme_core::config::Retention;
-use hyperme_core::diagnostics::{StageTime, TraceRow};
+use hyperme_core::diagnostics::{OutputMark, StageTime, TraceRow};
 use hyperme_core::trace;
 use hyperme_core::trace::{FieldValue, FinishedTrace, TraceSink};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -805,10 +805,43 @@ impl StoredTrace {
                 .spans
                 .iter()
                 .skip(1)
+                .filter(|s| !is_output(&s.name))
                 .map(|s| StageTime::new(&s.name, s.duration_us))
                 .collect(),
+            output: self.output_marks(),
         }
     }
+
+    /// The output's mute and restore (#1075), from key-down.
+    fn output_marks(&self) -> Vec<OutputMark> {
+        let origin = self.spans.first().map_or(0, |root| root.start_us);
+        self.spans
+            .iter()
+            .skip(1)
+            .filter(|s| is_output(&s.name))
+            .map(|s| {
+                let restore = s.name == trace::OUTPUT_RESTORE;
+                OutputMark {
+                    restore,
+                    at_us: s.start_us.saturating_sub(origin),
+                    ok: s
+                        .fields
+                        .get(if restore { "restored" } else { "applied" })
+                        .and_then(Value::as_bool),
+                    kind: s
+                        .fields
+                        .get("output")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    rate_hz: s.fields.get("rate_hz").and_then(Value::as_u64),
+                }
+            })
+            .collect()
+    }
+}
+
+fn is_output(name: &str) -> bool {
+    name == trace::OUTPUT_MUTE || name == trace::OUTPUT_RESTORE
 }
 
 /// The nearest-rank percentile of sorted values (the budget report uses the same).

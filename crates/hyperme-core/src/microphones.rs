@@ -10,10 +10,14 @@
 //! - With "Mute audio while dictating" on, the output is muted while recording and given back
 //!   as it was (AC-7). The mute waits for the start sound to finish, and is lifted before the
 //!   stop sound, so both stay audible.
+//! - Each mute and each restore is a span in the dictation's trace (#1075): whether it worked,
+//!   and the output's kind and sample rate then. Never the output's name.
 
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
 use std::time::Duration;
+
+use tracing::Span;
 
 use crate::traits::{Error, Microphone};
 
@@ -232,13 +236,29 @@ impl Preference {
     }
 }
 
+/// What a trace keeps of the output at a mute or a restore (#1075): its kind and sample rate,
+/// never its name ("Someone's AirPods" names a person).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OutputInfo {
+    /// How the output is connected: `built_in`, `bluetooth`, `usb`, `hdmi`, `virtual` and so on.
+    pub kind: Option<&'static str>,
+    /// Its nominal sample rate. A Bluetooth headset drops to 16 or 24 kHz while its microphone
+    /// is in use.
+    pub rate_hz: Option<u64>,
+}
+
 /// Mutes and unmutes the system's output (macOS: the default output device).
 pub trait OutputMute: Send + 'static {
     /// Mutes the output. True when this call muted it; false when it was already muted or
     /// cannot be muted, and then `unmute` must not be called for it.
     fn mute(&mut self) -> bool;
-    /// Gives back what the last successful `mute` took.
-    fn unmute(&mut self);
+    /// Gives back what the last successful `mute` took. False when a switch could not be set
+    /// back.
+    fn unmute(&mut self) -> bool;
+    /// The output the last `mute` looked at as it is now, or the default output before any.
+    fn info(&self) -> OutputInfo {
+        OutputInfo::default()
+    }
 }
 
 struct MuteState<O> {
@@ -246,6 +266,44 @@ struct MuteState<O> {
     /// Bumped on every start and stop, so a delayed mute from an earlier dictation does nothing.
     generation: u64,
     muted: bool,
+    /// The span current at the start (the dictation's), which the mute and restore spans join.
+    /// Dropped at the stop, so the dictation's trace never waits for it.
+    parent: Option<Span>,
+}
+
+/// The mute's span in the dictation's trace (#1075).
+fn mute_span(parent: Option<&Span>, applied: bool, info: OutputInfo) {
+    let Some(parent) = parent else { return };
+    let span = tracing::info_span!(
+        parent: parent,
+        "output_mute",
+        applied,
+        output = tracing::field::Empty,
+        rate_hz = tracing::field::Empty
+    );
+    record_info(&span, info);
+}
+
+/// The restore's span in the dictation's trace (#1075).
+fn restore_span(parent: Option<&Span>, restored: bool, info: OutputInfo) {
+    let Some(parent) = parent else { return };
+    let span = tracing::info_span!(
+        parent: parent,
+        "output_restore",
+        restored,
+        output = tracing::field::Empty,
+        rate_hz = tracing::field::Empty
+    );
+    record_info(&span, info);
+}
+
+fn record_info(span: &Span, info: OutputInfo) {
+    if let Some(kind) = info.kind {
+        span.record("output", kind);
+    }
+    if let Some(rate) = info.rate_hz {
+        span.record("rate_hz", rate);
+    }
 }
 
 /// Runs a job after a delay. The app uses a short-lived thread; tests run the job by hand, so no
@@ -292,6 +350,7 @@ impl<M, O: OutputMute> Muting<M, O> {
                 output,
                 generation: 0,
                 muted: false,
+                parent: None,
             })),
         }
     }
@@ -309,9 +368,11 @@ impl<M, O: OutputMute> Muting<M, O> {
     fn release(&self) {
         let mut state = Self::lock(&self.state);
         state.generation += 1;
+        let parent = state.parent.take();
         if state.muted {
             state.muted = false;
-            state.output.unmute();
+            let restored = state.output.unmute();
+            restore_span(parent.as_ref(), restored, state.output.info());
         }
     }
 }
@@ -327,10 +388,14 @@ impl<M: Microphone, O: OutputMute> Microphone for Muting<M, O> {
         if !self.settings.is_on() {
             return Ok(());
         }
+        // The caller starts the microphone inside the dictation's root (`DictationTrace::in_scope`),
+        // so the mute and the restore join that trace; the handle goes at the stop.
+        Self::lock(&self.state).parent = Some(Span::current());
         let mute = move |state: &Mutex<MuteState<O>>| {
             let mut state = Self::lock(state);
             if state.generation == generation && !state.muted {
                 state.muted = state.output.mute();
+                mute_span(state.parent.as_ref(), state.muted, state.output.info());
             }
         };
         if self.delay.is_zero() {
@@ -618,15 +683,57 @@ mod tests {
     #[derive(Clone, Default)]
     struct FakeOutput {
         muted: Arc<AtomicBool>,
+        /// The unmute cannot set the switch back, as with an output unplugged meanwhile.
+        stuck: bool,
     }
 
     impl OutputMute for FakeOutput {
         fn mute(&mut self) -> bool {
             !self.muted.swap(true, Ordering::SeqCst)
         }
-        fn unmute(&mut self) {
+        fn unmute(&mut self) -> bool {
+            if self.stuck {
+                return false;
+            }
             self.muted.store(false, Ordering::SeqCst);
+            true
         }
+        /// A Bluetooth headset at 48 kHz while muted and at 24 kHz after: what the call mode
+        /// would look like (#1075).
+        fn info(&self) -> OutputInfo {
+            let rate = if self.muted.load(Ordering::SeqCst) {
+                48_000
+            } else {
+                24_000
+            };
+            OutputInfo {
+                kind: Some("bluetooth"),
+                rate_hz: Some(rate),
+            }
+        }
+    }
+
+    /// The finished traces, as the trace store would get them.
+    #[derive(Default)]
+    struct Sink(Mutex<Vec<crate::trace::FinishedTrace>>);
+
+    impl crate::trace::TraceSink for Sink {
+        fn finished(&self, trace: &crate::trace::FinishedTrace) {
+            self.0.lock().unwrap().push(trace.clone());
+        }
+    }
+
+    /// Runs `dictate` with a dictation trace, as the engine does, and returns that trace.
+    fn traced(dictate: impl FnOnce(&crate::trace::DictationTrace)) -> crate::trace::FinishedTrace {
+        let sink = Arc::new(Sink::default());
+        let sinks: Vec<Arc<dyn crate::trace::TraceSink>> = vec![sink.clone()];
+        tracing::dispatcher::with_default(&crate::trace::subscriber(sinks), || {
+            let trace = crate::trace::DictationTrace::dictation();
+            dictate(&trace);
+        });
+        let mut traces = sink.0.lock().unwrap();
+        assert_eq!(traces.len(), 1, "one trace for the dictation");
+        traces.remove(0)
     }
 
     fn muting(on: bool, delay: Duration) -> (Muting<FakeMic, FakeOutput>, Arc<AtomicBool>) {
@@ -703,6 +810,119 @@ mod tests {
         assert!(muted.load(Ordering::SeqCst));
         mic.stop();
         assert!(!muted.load(Ordering::SeqCst));
+    }
+
+    /// #1075: the mute and the restore are spans in the dictation's trace, with whether each
+    /// worked and the output's kind and rate then; never a name.
+    #[test]
+    fn the_mute_and_the_restore_are_in_the_trace() {
+        let (mut mic, _) = muting(true, Duration::ZERO);
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            mic.stop();
+        });
+        let mute = trace.span("output_mute").expect("a mute span");
+        assert_eq!(mute.bool("applied"), Some(true));
+        assert_eq!(mute.name("output"), Some("bluetooth"));
+        assert_eq!(mute.u64("rate_hz"), Some(48_000));
+        let restore = trace.span("output_restore").expect("a restore span");
+        assert_eq!(restore.bool("restored"), Some(true));
+        assert_eq!(restore.name("output"), Some("bluetooth"));
+        assert_eq!(restore.u64("rate_hz"), Some(24_000));
+        assert!(restore.start_us >= mute.start_us);
+    }
+
+    /// #1075: a restore that could not set the switch back says so in the trace.
+    #[test]
+    fn a_failed_restore_says_so() {
+        let output = FakeOutput {
+            stuck: true,
+            ..FakeOutput::default()
+        };
+        let mut mic = Muting::new(
+            FakeMic::default(),
+            output,
+            MuteSettings::new(true),
+            Duration::ZERO,
+        );
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            mic.stop();
+        });
+        assert_eq!(
+            trace
+                .span("output_restore")
+                .and_then(|s| s.bool("restored")),
+            Some(false)
+        );
+    }
+
+    /// #1075: the mute that waits for the start sound still joins the dictation's trace when it
+    /// runs while recording, after `start` has returned.
+    #[test]
+    fn a_delayed_mute_joins_the_trace() {
+        type Jobs = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+        let jobs: Jobs = Arc::default();
+        let queue = jobs.clone();
+        let (mic, _) = muting(true, Duration::from_millis(250));
+        let mut mic = mic.with_timer(Arc::new(move |_, job| queue.lock().unwrap().push(job)));
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            let due: Vec<_> = jobs.lock().unwrap().drain(..).collect();
+            // Run here: the test's subscriber is this thread's; the app's is global (trace.rs).
+            for job in due {
+                job();
+            }
+            mic.stop();
+        });
+        assert_eq!(
+            trace.span("output_mute").and_then(|s| s.bool("applied")),
+            Some(true)
+        );
+        assert!(trace.span("output_restore").is_some());
+    }
+
+    /// #1075: an output already muted is a mute span that says it did nothing, and no restore.
+    #[test]
+    fn a_mute_that_did_nothing_says_so_and_restores_nothing() {
+        let (mut mic, muted) = muting(true, Duration::ZERO);
+        muted.store(true, Ordering::SeqCst);
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            mic.stop();
+        });
+        assert_eq!(
+            trace.span("output_mute").and_then(|s| s.bool("applied")),
+            Some(false)
+        );
+        assert!(trace.span("output_restore").is_none());
+    }
+
+    /// #1075: with the setting off, or a tap that ends before the delayed mute, the trace has
+    /// neither span, and the delayed job no longer holds the dictation's trace open.
+    #[test]
+    fn no_mute_no_spans() {
+        let (mut mic, _) = muting(false, Duration::ZERO);
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            mic.stop();
+        });
+        assert!(trace.span("output_mute").is_none());
+        assert!(trace.span("output_restore").is_none());
+
+        type Jobs = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+        let jobs: Jobs = Arc::default();
+        let queue = jobs.clone();
+        let (mic, _) = muting(true, Duration::from_millis(250));
+        let mut mic = mic.with_timer(Arc::new(move |_, job| queue.lock().unwrap().push(job)));
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            mic.stop();
+        });
+        assert!(trace.span("output_mute").is_none());
+        for job in jobs.lock().unwrap().drain(..) {
+            job();
+        }
     }
 
     /// Quitting mid-dictation gives the sound back.
