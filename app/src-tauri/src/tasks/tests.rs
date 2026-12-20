@@ -2258,8 +2258,16 @@ fn an_older_read_of_today_never_undoes_a_newer_one() {
     let first = reads.begin();
     let second = reads.begin();
     let third = reads.begin();
-    assert_eq!(reads.end(Ok(true), third), Some(true), "the newest read sets the dot");
-    assert_eq!(reads.end(Ok(false), first), None, "an older read ends later");
+    assert_eq!(
+        reads.end(Ok(true), third),
+        Some(true),
+        "the newest read sets the dot"
+    );
+    assert_eq!(
+        reads.end(Ok(false), first),
+        None,
+        "an older read ends later"
+    );
     assert_eq!(reads.end(Ok(false), second), None, "and another");
 
     // Once the newest read has ended, a read that begins later decides again.

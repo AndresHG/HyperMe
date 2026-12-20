@@ -478,7 +478,7 @@ impl Reads {
     /// when it does not (an undo took the new task away), and as it was when the read failed,
     /// Today was looked at meanwhile, or a read that began later already set it.
     fn end(&mut self, has_new: Result<bool, String>, began: Began) -> Option<bool> {
-        if began.looks != self.looks {
+        if began.looks != self.looks || began.read < self.applied {
             return None;
         }
         let on = has_new.ok()?;
