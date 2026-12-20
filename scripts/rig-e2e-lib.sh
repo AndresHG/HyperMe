@@ -50,9 +50,6 @@ tests="$tests chat_answers_in_the_language_of_the_question"
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
 # Spec 1037 AC-6c: Automatic names the Commands model in Privacy, in a start of its own (`auto`)
 # whose config the run makes Automatic before the app reads it (automatic_config).
-# #1146: a key saved on the Language model page keeps its Works line, first in `auto`, while the
-# scored stand-in has no key.
-tests="$tests a_saved_key_keeps_its_works_line"
 tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_checks_the_model_picked"
 # Spec 1037 AC-10: in `auto` too, a spoken command that stage 1 cannot decide reaches the scored
 # Commands host alone, on a port of its own.
@@ -66,6 +63,10 @@ tests="$tests the_no_key_card_opens_the_key_box"
 # #1086 (the owner, again "Sí, con botón"): "Commands could not start" opens Advanced at the
 # Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
 tests="$tests the_could_not_start_card_opens_advanced"
+# #1146: a key saved on the Language model page keeps its Works line, in a start of its own
+# (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
+# saves it: no other start's test then sees that key.
+tests="$tests a_saved_key_keeps_its_works_line"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; slice
 # 3 makes it pass.
@@ -403,8 +404,8 @@ free_port() {
 # #1146 (the owner's sitting, 20 December 2026): in Settings → Language model, a provider picked
 # without a key, its key pasted and "Save and test" pressed: the page stays on that provider the
 # whole time (no flip to the one in use and back), the green "Works · answered in … ms" line stays
-# after the provider becomes active, and that line is the same element throughout. First in
-# `auto`, while the scored stand-in has no key; it ends with cleanup back on the rig's own.
+# after the provider becomes active, and that line is the same element throughout. In `keysave`,
+# whose scored stand-in has no key until this test; it ends with cleanup back on the rig's own.
 language_tab() { # <provider name>: clicks its tab on the Language model page
   js home "const b = [...document.querySelectorAll('#language .providers button.prov')]
     .find(x => x.textContent.includes($(jq -n --arg n "$1" '$n'))); if (b) b.click(); return !!b"
@@ -3250,7 +3251,7 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
-    a_saved_key_keeps_its_works_line) echo auto ;;
+    a_saved_key_keeps_its_works_line) echo keysave ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
