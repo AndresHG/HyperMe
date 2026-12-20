@@ -6,10 +6,64 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - not yet released
+
+The first part of the owner's feedback list: voice commands pick their own model and catch more
+ways the name is heard, speech expects English and Spanish, cleanup keeps working past a
+provider's limit, AssemblyAI joins the speech providers, and Today's rows, History's correction
+box, Home's window and the menus are fixed in the places listed below.
+
+### Added
+
+- AssemblyAI's streaming speech as a provider you may choose in Settings → Speech; Speechmatics
+  stays the default. Your dictionary goes to AssemblyAI as key terms, and Settings says in one
+  line what AssemblyAI may do with the audio, with a link to its data controls (#1043).
+- Settings → Speech to text has a switch, "I dictate in English and Spanish", on by default:
+  speech listens for those two languages. Turn it off if you dictate in others (#1025).
+- "Commands have no key" has **Open Settings**, which opens the key box of the provider in use
+  (#1037).
+
 ### Changed
 
 - Voice commands now pick their model automatically; if you had set them to your default model,
-  check Settings → Advanced (#1037).
+  check Settings → Advanced (#1037). With a measured model, a command the keywords do not catch
+  makes one request to that model instead of two, and pressing the command key gets it ready
+  before you speak.
+- A dictation that opens with a near form of the name ("Kyper, …", "Oye Hyber …") starts a
+  command when a pause follows it or a greeting comes before it, and so does the full name as
+  speech writes it ("Hyper-me", "Hyper me, …"); ordinary words of that shape stay dictation
+  (#1021, #969).
+- A task a command writes starts with a capital letter, unless its first word is a domain, a path
+  or a file name, which stays as said (#1027, #1057).
+- When the cleanup provider answers that its rate limit or quota is reached, the cleanup fallback
+  cleans your text until the limit resets; with no fallback the text is pasted without cleanup,
+  and one notice says so, with a way to set a fallback (#1036).
+- Chat and the quick sheet's ask box answer in the language of the question, also after earlier
+  turns in the other language (#971).
+- Today's rows and the quick sheet's show a mail as "Sender · Subject", tag where each task
+  came from (Mail, GitHub, Linear), and keep their buttons in place on hover and in a narrow
+  window (#1029).
+- In History, the correction box fits its text: at least 4 lines, growing to 10 as you type, then
+  it scrolls; Save and Cancel stay in view at the bottom (#1050).
+- Report a problem shows, for each dictation, when the sound output was muted and given back and
+  what kind of output it was (for example Bluetooth at 24000 Hz), never its name, to find why the
+  sound can stay quiet after a dictation (#1075).
+
+### Fixed
+
+- Clicking HyperMe in the Dock keeps an open Home as you left it, a correction included, and
+  brings back a minimised Home (#1028).
+- Home opens wholly on a display, also when it was last on a display that is gone or larger
+  (#1061).
+- A "⋯" menu stays inside the window, a row's menu opens under its button, a one-item menu draws
+  no stray separator line, and a menu never shows at the window's corner (#1093, #1098, #1099,
+  #1116).
+- Today's "new" mark on Hyper and Home could stay off after launch when two reads of Today
+  overlapped (#1134).
+- Calendar blocks are always tinted; some could show untinted (#1130).
+- Saving the key of a provider that is not in use, in Settings → Speech to text or Language model,
+  keeps that provider on screen and shows "Works · answered in … ms"; before, the page blinked to
+  the provider in use and back, and the line never showed (#1146).
 
 ## [0.3.2] - 2026-12-17
 
