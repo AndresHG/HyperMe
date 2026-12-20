@@ -1065,6 +1065,34 @@ pub fn orders_out(leaving: Option<u64>, now: Option<(u64, bool)>, why: Leave) ->
     }
 }
 
+/// Whether `event` or `key` switches to Dictations (a click on its tab, ⌘3): its list is then
+/// read before the switch draws, so the first frame never shows an older read's rows and no key
+/// acts on them (5.7, AC-7; review of PR 1143). Dictations is local, so the read is quick.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn reads_dictations_first(event: Option<&PanelEvent>, key: Option<PanelKey>) -> bool {
+    let tab = match (event, key) {
+        (Some(PanelEvent::Tab(tab)), _) => tab.n,
+        (_, Some(PanelKey::Tab(n))) => n,
+        _ => return false,
+    };
+    tab.min(TABS - 1) == 2
+}
+
+/// Takes Dictations' read `n` (its `items`) in, unless a read that started later was taken
+/// already. Returns whether it was taken.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn take_read(
+    dictations: &mut Dictations,
+    n: u64,
+    items: Option<Vec<panel_dictations::Dictation>>,
+) -> bool {
+    let newer = dictations.newer_read(n);
+    if newer {
+        dictations.read(items);
+    }
+    newer
+}
+
 /// R-9 (review of slice 3): whether a read of To do started for `opening` is taken in, with the
 /// panel's slot as `(opening, open)`: only while that same opening is the one open.
 pub fn takes_read(panel: Option<(u64, bool)>, opening: u64) -> bool {
@@ -1912,15 +1940,22 @@ pub mod mac {
     }
 
     /// A tab shown (on open, a click, ⌘1 to ⌘3): To do clears both parts of the ring and reads
-    /// again (5.7, spec 391 R-13); Dictations reads the history again.
+    /// again (5.7, spec 391 R-13). Dictations was read before the switch drew
+    /// ([`dictations_first`]).
     fn tab_shown(app: &AppHandle, tab: u8) {
         if tab == 0 {
             crate::sheet::shown(app, SheetTab::Today);
             crate::sheet::shown(app, SheetTab::Waiting);
             refresh(app);
-        } else if tab == 2 {
-            dictations_refresh(app);
         }
+    }
+
+    /// A read of Dictations for a switch to it ([`super::reads_dictations_first`]), made before
+    /// PANEL and TODO are held (TODO only for the read's number), so the switch's first frame
+    /// shows it.
+    fn dictations_first(app: &AppHandle) -> (u64, Option<Vec<Dictation>>) {
+        let n = todo().dictations.next_read();
+        (n, dictations_now(app))
     }
 
     // ---- Slice 4: Dictations (spec 1049, 5.7, R-12, R-13) ----
@@ -1964,11 +1999,9 @@ pub mod mac {
             if !super::takes_read(guard.map(|p| (p.opening, p.open)), opening) {
                 return;
             }
-            let mut t = todo();
-            if !t.dictations.newer_read(n) {
+            if !super::take_read(&mut todo().dictations, n, items) {
                 return;
             }
-            t.dictations.read(items);
         }
         draw(app);
     }
@@ -2239,6 +2272,7 @@ pub mod mac {
         let Some(k) = super::panel_key(key) else {
             return is_open();
         };
+        let fresh = super::reads_dictations_first(None, Some(k)).then(|| dictations_first(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -2246,6 +2280,9 @@ pub mod mac {
             };
             let mut t = todo();
             let t = &mut *t;
+            if let Some((n, items)) = fresh {
+                super::take_read(&mut t.dictations, n, items);
+            }
             let now = now_ms();
             let done = p.on_key(k, (&mut t.todo, &mut t.dictations), now, &Main(app.clone()));
             note_shift_return(p, &t.todo, now);
@@ -2278,6 +2315,8 @@ pub mod mac {
     /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
     /// the runtime does with it. Returns whether an open panel took it.
     pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
+        let fresh =
+            super::reads_dictations_first(Some(&event), None).then(|| dictations_first(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -2285,6 +2324,9 @@ pub mod mac {
             };
             let mut t = todo();
             let t = &mut *t;
+            if let Some((n, items)) = fresh {
+                super::take_read(&mut t.dictations, n, items);
+            }
             let now = now_ms();
             let done = p.on_event(
                 &event,
@@ -3406,6 +3448,8 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         calls: RefCell<Vec<String>>,
+        /// The row ids of each model drawn by `update`.
+        drawn: RefCell<Vec<Vec<String>>>,
     }
 
     impl Renderer for Fake {
@@ -3425,6 +3469,9 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(format!("update tab {}", m.tab));
+            self.drawn
+                .borrow_mut()
+                .push(m.rows.into_iter().map(|r| r.id).collect());
         }
         fn place(&self, frame: Frame, side: u8, hop: bool) {
             self.calls
@@ -3932,6 +3979,50 @@ mod tests {
 
     /// Three dictations, as the golden file and the wiring test use them: a done one with a long
     /// text, a second done one, and a failed one with its audio.
+    /// Spec 1049 5.7, AC-7 (review of PR 1143): a switch to Dictations, by a click on its tab or
+    /// ⌘3, reads it before the switch draws: the first frame shows the new read, never the rows
+    /// of an older one, so no key acts on them. A read that a later one overtook is dropped.
+    #[test]
+    fn a_switch_to_dictations_draws_a_fresh_read_first() {
+        use panel_dictations::Dictation;
+        let tab = |n| decode(kind::TAB, format!(r#"{{"n":{n}}}"#).as_bytes()).unwrap();
+        assert!(reads_dictations_first(Some(&tab(2)), None));
+        assert!(!reads_dictations_first(Some(&tab(0)), None));
+        assert!(reads_dictations_first(None, Some(PanelKey::Tab(2))));
+        assert!(!reads_dictations_first(None, Some(PanelKey::Tab(1))));
+        assert!(!reads_dictations_first(
+            None,
+            Some(PanelKey::Todo(panel_todo::Key::Down))
+        ));
+
+        let mut d = three_dictations();
+        let late = d.next_read();
+        let n = d.next_read();
+        let newest = Dictation {
+            id: 42,
+            at: "10:01".into(),
+            text: Some("A new one.".into()),
+            failed: false,
+            message: None,
+            has_audio: true,
+        };
+        assert!(take_read(&mut d, n, Some(vec![newest])));
+        assert!(
+            !take_read(&mut d, late, None),
+            "an overtaken read is dropped"
+        );
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        panel.on_event(
+            &tab(2),
+            FLIP,
+            || true,
+            (&mut Todo::default(), &mut d, 0),
+            &fake,
+        );
+        assert_eq!(*fake.drawn.borrow(), [vec!["dictation:42".to_owned()]]);
+    }
+
     fn three_dictations() -> Dictations {
         use panel_dictations::Dictation;
         let done = |id, at: &str, text: &str| Dictation {
