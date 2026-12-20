@@ -1,7 +1,7 @@
 # 0.3.3: every hands-on step, in one place
 
 0.3.3 ships the first part of the owner's feedback list, merged since v0.3.2
-(`CHANGELOG.md`, 0.3.3). Candidate: dd7bad9 (PR 1144: the changelog section on master 2b01330, which adds #1149's fix to a hidden panel check and #1145). The first candidate, b203b85, was replaced because its live run was red on `live::panel_menu_keys`.
+(`CHANGELOG.md`, 0.3.3). Candidate: 493a116 (PR 1144: the changelog section on master d98227c). It replaces b203b85, whose live run was red on the hidden panel's `live::panel_menu_keys` (fixed by #1149), and dd7bad9, whose E2E run was red on two hidden panel tests (#1154, fixed by #1155); it adds #1145 (#1075) and #1147 (#1146, found by the owner on b203b85). The live steps need a `live.yml` run with the soak (#1156).
 
 How to read it: the format, columns and tags are those of
 [0.3.1's steps file](0-3-1-hands-on-steps.md). Each step is run by a machine: an E2E test on the
@@ -48,6 +48,7 @@ Shipped with no step here, and why:
 | N-7 | [#971](https://github.com/AndresHG/hyperme/issues/971) (PR 1030) | As N-1 | "In the quick sheet's box ask '¿Qué es un año bisiesto?', then 'And how often is there one?'; then the reverse." | Each answer is asked in the language of its question, in the same thread | MACHINE: E2E, the Chat model's rules read from the stand-in [run: e2e::chat_answers_in_the_language_of_the_question] | `crates/hyperme-core/src/chat.rs` |
 | N-9 | [#1043](https://github.com/AndresHG/hyperme/issues/1043) (PR 1046) | Speech set to AssemblyAI | "Dictate." | The dictation reaches History; the session asked for the dictionary as key terms ("Hyper" among them) and for language detection | MACHINE: E2E, the AssemblyAI stand-in [run: e2e::a_dictation_through_assemblyai_reaches_history] | `app/web/src/settings/` (Speech) |
 | N-20 | [#1075](https://github.com/AndresHG/hyperme/issues/1075) (PR 1145) | A dictation with HyperMe's mute on | "Dictate, then open Report a problem." | The dictation's line says when the output was muted and given back and its kind and rate, never its name | MACHINE: E2E, the runner's virtual output [run: e2e::a_dictation_traces_the_output_mute] | `crates/hyperme-core/src/report.rs` |
+| N-21 | [#1146](https://github.com/AndresHG/hyperme/issues/1146) (PR 1147; found by the owner on b203b85, sittings ledger 0.3.3) | Settings → Language model, a provider not in use | "Paste its key and press Save." | The page stays on that provider throughout and shows "Works · answered in … ms"; the provider becomes the one in use | MACHINE: E2E, a second stand-in provider [run: e2e::a_saved_key_keeps_its_works_line] | `app/web/src/settings/providers/ModelPage.svelte` |
 
 ## The commands model (stand-ins; spec 1037)
 
