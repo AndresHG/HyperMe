@@ -736,7 +736,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   e2e::panel_tabs_show_the_seed, e2e::panel_reads_again_on_the_minute, e2e::panel_date_turns,
   e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, e2e::panel_dictations_empty,
   e2e::panel_dictations_follow_new_ones, e2e::panel_chat_shows_the_thread,
-  e2e::panel_chat_click_copies, live::panel_paste_again]
+  e2e::panel_chat_click_copies, e2e::panel_chat_retry_reads_again, live::panel_paste_again]
 - AC-8 (R-10, R-11, R-13, R-14a): end to end: a hovered and a selected mail row show Reply, Draft
   and ⋯; Reply opens the thread's Gmail address (the rig records the URL opened); Draft closes the
   panel and opens the Draft panel at the panel's frame for that thread, with the panel gone; the
@@ -758,7 +758,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   gives it back to the fixture with the text kept, a second Esc closes; after the panel is closed
   and opened three times, the box still takes the cursor; ⌘1 to ⌘3 switch tabs, also while the box
   has the cursor (and the text is kept), Tab and ⌘4 do nothing. [check: live::panel_focus_stays,
-  live::panel_keys_release, live::panel_ask_box_cursor]
+  live::panel_keys_release, live::panel_ask_box_cursor, live::panel_dictation_pastes]
 - AC-10 (spec 391 R-23, R-26's dictation amendment, R-53): end to end: a typed question streams
   its answer on the Chat tab, at most one update per frame; "Hyper, add a task …" closes the panel
   and shows the task card beside Hyper; a scripted dictation while the box has the cursor puts its
@@ -766,7 +766,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   sends nothing; Esc while listening cancels it and nothing lands; a link in an answer opens
   through `chat_open_link` (the rig records the URL). [check:
   e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
-  quick_panel::tests::ask_enter_phases]
+  e2e::panel_box_waits_for_a_dictation, quick_panel::tests::ask_enter_phases,
+  quick_panel::tests::a_stream_is_drawn_at_most_once_a_frame]
 - AC-10a (spec 391 R-26, R-53, R-27, Q-8): end to end with the rig's clock: two quiet minutes close
   the panel, a pointer over it or a drag delays it, and it counts from the drop; a click outside
   closes it and reaches the fixture; a morning card due while it is open does not show, rings Hyper,

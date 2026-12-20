@@ -601,6 +601,22 @@ panel_click_outside_verdict() {
   return "$bad"
 }
 
+# panel_dictation_pastes_verdict <folder> <text>: issue 561, AC-9: with the panel opened over the
+# fixture by a real click (so not key), a dictation for the app is pasted into the fixture's
+# emptied field, not only copied: the field holds exactly <text> and the trace says `pasted`. The
+# panel must still show after the dictation, or the step proves nothing. <folder> holds
+# opened.jsonl, after.jsonl, value.txt and outcome.txt. Says each fault.
+panel_dictation_pastes_verdict() {
+  local d=$1 bad=0 got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  if ! [ -s "$d/after.jsonl" ]; then echo "the panel was gone after the dictation, so its words were not pasted with it open"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ "$got" != "$2" ]; then echo "the fixture's field holds '${got}', not the dictated '$2'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != pasted ]; then echo "the dictation ended '${got}', not pasted"; bad=1; fi
+  return "$bad"
+}
+
 
 # report_check <check> <verdict> [arguments...]: runs the verdict and reports the check from it.
 # scripts/rig-live.sh reports every check through here, never with a bare `ok` (the verifier of PR

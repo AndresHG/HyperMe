@@ -110,10 +110,12 @@ tests="$tests panel_dictation_actions"
 # shows, and an opening on Dictations reads first; the same start, after the test above.
 tests="$tests panel_dictations_follow_new_ones"
 # Spec 1049 slice 5 (AC-7's Chat part, AC-10, AC-10a, #1107), in a start of its own (`chat`): a
-# thread asked through the box, the clicks on it, a typed question streaming, a typed command's
-# card, a dictation into the box, the box's claim, ⌘↑ on each tab, and, last, the idle close.
-tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_ask_reaches_chat panel_ask_command_card"
-tests="$tests panel_dictation_into_box panel_pop_out"
+# thread asked through the box, the clicks on it, Retry after a failed read of it, a typed question
+# streaming, a typed command's card, a dictation into the box, ⌘↑ on each tab, and, last, ↵ in the
+# box while a dictation for the app runs.
+tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_chat_retry_reads_again"
+tests="$tests panel_ask_reaches_chat panel_ask_command_card panel_dictation_into_box panel_pop_out"
+tests="$tests panel_box_waits_for_a_dictation"
 # The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
 # PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
 tests="$tests panel_box_takes_a_dictation panel_idle_close"
@@ -3057,6 +3059,10 @@ BOX_SAID="the meeting moved to friday"
 BOX_WORDS="The meeting moved to Friday."
 BOX_LISTENING="Listening…"
 BOX_WRITING="Writing…"
+# Chat's red line when its read failed (panel_chat::READ_FAILED, 7.6).
+CHAT_READ_FAILED="Couldn't read your chats."
+# A question typed into the box while a dictation for the app runs (7.6, R-14a): ↵ waits.
+CHAT_WAIT_Q="what is the capital of portugal"
 # The task whose nudge rises while the panel is open (`cards`, AC-10a).
 CARD_TASK="Send the invoice"
 # The `idle` start's quiet time, in seconds, in place of two minutes (spec 1049 AC-10a, "with the
@@ -3267,6 +3273,63 @@ panel_chat_click_copies() {
   report "$t" "$why"
 }
 
+# chat_read_fault <on|off>: the rig's Chat read fault (rig.rs `CHAT_READ_FAULT`); fails when the
+# rig did not take it.
+chat_read_fault() {
+  [ "$(rig_post "/rig/chat-read-fault/$1" | jq -r '.chat_read_fails | tostring' 2> /dev/null)" = "$([ "$1" = on ] && echo true || echo false)" ]
+}
+# panel_chat_read_failed_verdict <tree>: AC-7 (7.6): Chat shows, its red line says the chats could
+# not be read, and Retry is beside it. Says each fault.
+panel_chat_read_failed_verdict() {
+  local said bad=0
+  if [ "$(panel_shown_tab "$1")" != tab:chat ]; then echo "the tab shown is '$(panel_shown_tab "$1")', not Chat"; bad=1; fi
+  said=$(panel_text "$1" note)
+  if [ "$said" != "$CHAT_READ_FAILED" ]; then echo "the red line says '${said}', not $CHAT_READ_FAILED"; bad=1; fi
+  if ! panel_has "$1" retry; then echo "no Retry beside the red line"; bad=1; fi
+  return "$bad"
+}
+# panel_chat_read_back_verdict <tree> <newest turn> <its answer>: AC-7 (7.6): after Retry the red
+# line and Retry are gone and Chat shows the thread again, its newest answer whole. Says each fault.
+panel_chat_read_back_verdict() {
+  local bad=0
+  if [ -n "$(panel_text "$1" note)" ]; then echo "the red line still says '$(panel_text "$1" note)'"; bad=1; fi
+  if panel_has "$1" retry; then echo "Retry still shows"; bad=1; fi
+  if [ "$(panel_text "$1" "turn:$2")" != "$3" ]; then echo "turn:$2 says '$(panel_text "$1" "turn:$2")', not its answer"; bad=1; fi
+  return "$bad"
+}
+chat_read_back() { panel_read && panel_chat_read_back_verdict "$work/panel/tree.jsonl" "$1" "$CHAT_A5" > /dev/null; }
+# AC-7 (7.6; `chat`, after the thread is seeded): with the rig's fault on, the panel's read of Chat
+# fails: the red line says so, with Retry. With the fault cleared, Retry (its intent) reads Chat
+# again (mac::chat_refresh): the thread comes back and the line and Retry go. The fault is cleared
+# whatever happens.
+panel_chat_retry_reads_again() {
+  local t=panel_chat_retry_reads_again why newest
+  newest=$(chat_turn_of "$CHAT_Q5")
+  panel_close
+  if [ -z "$newest" ]; then
+    why="no turn asked '$CHAT_Q5' in the store (panel_chat_shows_the_thread seeds it)"
+  elif ! chat_read_fault on; then
+    why="the rig took no Chat read fault"
+  elif why=$(panel_chat); then
+    panel_keep "$t-failed"
+    if ! why=$(panel_chat_read_failed_verdict "$work/panel/tree.jsonl"); then
+      :
+    elif ! chat_read_fault off; then
+      why="the rig did not clear its Chat read fault"
+    elif ! panel_intent note retry; then
+      why="Retry reached no panel"
+    elif ! until_n 5 chat_read_back "$newest"; then
+      panel_keep "$t"
+      why="after Retry: $(panel_chat_read_back_verdict "$work/panel/tree.jsonl" "$newest" "$CHAT_A5")"
+    else
+      panel_keep "$t"
+    fi
+  fi
+  chat_read_fault off > /dev/null
+  panel_close
+  report "$t" "$why"
+}
+
 # panel_answer_to <tree> <question>: the answer drawn for the newest turn that asked exactly
 # <question> ("turn:<id>:question" → "turn:<id>"), as a JSON string; empty while that turn has no
 # answer element or only its "Thinking…".
@@ -3427,6 +3490,55 @@ panel_dictation_into_box() {
         panel_read
         panel_keep "$t-cancelled"
         why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)")
+      fi
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_box_wait_verdict <turns before> <turns after the dictation> <turns after the idle ↵>: 7.6,
+# R-14a: ↵ in the box while a dictation for the app ran asked Chat nothing (no new turn), and the
+# same ↵ once it was over asked (a new turn), so the wait came from the dictation. Says each fault.
+panel_box_wait_verdict() {
+  local bad=0
+  if ! [ "${1:-x}" -ge 0 ] 2> /dev/null || ! [ "${2:-x}" -ge 0 ] 2> /dev/null || ! [ "${3:-x}" -ge 0 ] 2> /dev/null; then
+    echo "Chat's turns could not be read (${1:-unread}, ${2:-unread}, ${3:-unread})"
+    return 1
+  fi
+  if [ "$2" != "$1" ]; then echo "↵ while a dictation ran asked Chat: $1 turns before, $2 after"; bad=1; fi
+  if ! [ "$3" -gt "$2" ]; then echo "↵ once the dictation was over asked nothing ($2 turns, then $3), so the wait proves nothing"; bad=1; fi
+  return "$bad"
+}
+# 7.6, R-14a (`chat`, last): with the panel open and the box not holding the cursor, a press of the
+# dictation key dictates for the app in front; ↵ in the box during it (`dictation_busy`: the box
+# has no phase of its own then) asks nothing. Once the dictation is over, the same ↵ asks Chat.
+panel_box_waits_for_a_dictation() {
+  local t=panel_box_waits_for_a_dictation why was before during after
+  was=$(newest_done)
+  before=$(chat_turns_now)
+  if why=$(panel_open); then
+    if ! press; then
+      why="the rig sent no press"
+    else
+      # The key is held 1.6 s and the stand-in answers 1.5 s after its release: ↵ comes while it
+      # records.
+      sleep 0.8
+      if ! ask_submit "$CHAT_WAIT_Q"; then
+        why="↵ in the box (ask_submit) reached no panel"
+      elif ! until_n 20 newer_done "${was:-0}"; then
+        why="the dictation was not done 20 s after the press"
+      else
+        until_n 20 pill_settled
+        sleep 2
+        during=$(chat_turns_now)
+        ask_submit "$CHAT_WAIT_Q"
+        until_n 30 turn_answered "$(sql "SELECT max(thread_id) FROM chat_turns")" "$CHAT_WAIT_Q"
+        after=$(chat_turns_now)
+        panel_read
+        panel_keep "$t"
+        why=$(panel_box_wait_verdict "$before" "$during" "$after")
       fi
     fi
   fi
@@ -4243,6 +4355,7 @@ start_of() {
     panel_dictation_actions | panel_dictations_follow_new_ones) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
+    panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden) echo hidden ;;

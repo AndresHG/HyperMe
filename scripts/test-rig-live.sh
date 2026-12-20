@@ -985,6 +985,31 @@ s5_case 1 "5.5: the panel still open after the click is red" outside panel_click
 s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
 s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
 
+# Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
+pastes() { # <setup in the folder>: the verdict on a good folder after it
+  local d="$scratch/s5-paste" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  printf '{"id":"tab:todo","value":1}\n' > "$d/opened.jsonl"
+  printf '{"id":"tab:todo","value":1}\n' > "$d/after.jsonl"
+  printf 'Remind me.' > "$d/value.txt"
+  echo pasted > "$d/outcome.txt"
+  if [ -n "${1:-}" ]; then (cd "$d" && eval "$1"); fi
+  panel_dictation_pastes_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  echo "$got"
+}
+paste_case() { # <want> <name> [setup]
+  local got
+  got=$(pastes "${3:-}")
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+paste_case 0 "issue 561: a dictation with the panel open, not key, is pasted into the fixture"
+paste_case 3 "issue 561: no panel opened is not measured" 'rm opened.jsonl'
+paste_case 1 "issue 561: words only copied (the field empty) are red" ': > value.txt'
+paste_case 1 "issue 561: a dictation that ended copied is red" 'echo copied > outcome.txt'
+paste_case 1 "issue 561: the panel gone during the dictation proves nothing" ': > after.jsonl'
+paste_case 1 "issue 561: an unread field is red" 'rm value.txt'
+
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
@@ -1013,6 +1038,7 @@ verdict_for() {
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
+    panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     *) return 1 ;;
   esac
 }

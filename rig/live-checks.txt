@@ -74,6 +74,9 @@ live::panel_esc_gives_the_keyboard_back
 # Spec 1049 5.5 (slice 5): a real click in the fixture's field closes the panel and puts the caret
 # there.
 live::panel_click_outside
+# Issue 561, spec 1049 AC-9 (slice 5): with the panel opened over the fixture by a real click (not
+# key), a dictation's words are pasted into the fixture's field, not only copied.
+live::panel_dictation_pastes
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).

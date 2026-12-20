@@ -702,6 +702,24 @@ verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Kee
 verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7
 verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8
 
+# 7.6 (AC-7's Chat part): Chat's read failed, then Retry.
+chat_failed='{"id":"note","role":"AXStaticText","value":"Couldn'"'"'t read your chats."}\n'
+verdict_is 0 "AC-7: a failed read of Chat says so with Retry" on_tree "$chat_tab$chat_failed$retry" panel_chat_read_failed_verdict
+verdict_is 1 "AC-7: Chat's failed read without Retry is red" on_tree "$chat_tab$chat_failed" panel_chat_read_failed_verdict
+verdict_is 1 "AC-7: To do's red line on Chat is red" on_tree "$chat_tab$failed$retry" panel_chat_read_failed_verdict
+verdict_is 1 "AC-7: Chat's red line on To do is red" on_tree "$todo_shown$chat_failed$retry" panel_chat_read_failed_verdict
+back_turn='{"id":"turn:5","value":"'"$a3"'"}\n'
+verdict_is 0 "AC-7: after Retry Chat's thread is back, the line and Retry gone" on_tree "$chat_tab$back_turn" panel_chat_read_back_verdict 5 "$a3"
+verdict_is 1 "AC-7: Chat's red line still there after Retry is red" on_tree "$chat_tab$chat_failed$back_turn" panel_chat_read_back_verdict 5 "$a3"
+verdict_is 1 "AC-7: Retry still on Chat after Retry is red" on_tree "$chat_tab$retry$back_turn" panel_chat_read_back_verdict 5 "$a3"
+verdict_is 1 "AC-7: no thread back after Retry is red" on_tree "$chat_tab" panel_chat_read_back_verdict 5 "$a3"
+
+wait_box() { setup s5 > /dev/null && panel_box_wait_verdict "$@"; }
+verdict_is 0 "R-14a: ↵ during a dictation for the app asks nothing; after it, ↵ asks" wait_box 6 6 7
+verdict_is 1 "R-14a: ↵ during a dictation that asked Chat is red" wait_box 6 7 8
+verdict_is 1 "R-14a: an idle ↵ that asked nothing proves nothing" wait_box 6 6 6
+verdict_is 1 "R-14a: unread turns prove nothing" wait_box "" 6 7
+
 claim() { setup s5 > /dev/null && panel_box_claim_verdict "$@"; }
 verdict_is 0 "#1107: the claim refused while closed; open, it restarts the quiet minutes and takes a dictation" claim '{"err":"the quick sheet is not open"}' yes "The meeting moved to Friday." "The meeting moved to Friday."
 verdict_is 1 "#1107: a claim accepted while the panel is closed is red" claim '{"ok":null}' yes "The meeting moved to Friday." "The meeting moved to Friday."

@@ -861,6 +861,8 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #   escape/   ⌥Space opens the panel with the cursor in the box; Esc gives the keyboard back: a
 #             real letter then lands in the fixture's field (#1107)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
+#   paste/    with the panel open over the fixture (not key), a dictation's words are pasted into
+#             the fixture's field, not only copied (issue 561: only a key panel holds a paste)
 ask_box="$work/ask-box"
 data_dir="$work/ask-box/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app ask-box "data_dir = \"$data_dir\"
@@ -872,7 +874,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste} "$work/panel"
   if until_n 30 bubble_up; then
     box_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
     # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
@@ -1013,6 +1015,24 @@ title = \"Water the plants\""; then
       fixture_state "$d" after
     fi
     close_panel
+
+    # Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
+    d="$ask_box/paste"
+    front
+    fx "clear"
+    sleep 0.5
+    if open_panel "$d"; then
+      # shellcheck disable=SC2329 # called through until_n
+      dictated() { [ "$(done_count)" -ge 1 ] 2> /dev/null; }
+      rig_post /rig/press > "$d/press.json"
+      until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press"
+      sleep 1
+      keep "$d" after
+      fx "value $d/value.txt"
+      sleep 1
+      sql "SELECT outcome FROM trace ORDER BY rowid DESC LIMIT 1" > "$d/outcome.txt" 2>&1 || true
+    fi
+    close_panel
   else
     say "#   run 2e: no bubble window of the app on screen in 30 s"
   fi
@@ -1027,6 +1047,7 @@ report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
+report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 
