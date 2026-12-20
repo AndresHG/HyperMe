@@ -18,7 +18,7 @@
 #                                     written in 5 s is a fault even if it comes later
 #   recorded_count                    every dictation row in any state plus every trace row of the
 #                                     run's store, or empty when unreadable
-#   live_close <list>                 the report's last line, `# exit N`, never 0 when the verdict
+#   live_close <list> [no soak]       the report's last line, `# exit N`, never 0 when the verdict
 #                                     failed (an empty list included)
 #   bubble_centre <windows> <pid>     the bubble's centre, `x y`, from scripts/rig-windows.swift's
 #                                     list: the app's one small square window above normal ones
@@ -479,7 +479,8 @@ report_measured() { # <check> <status> <why>
       # A passing check's numbers (the soak's growth, idle, key-down) stay in the report.
       if [ -n "$3" ]; then while read -r l; do say "#   $l"; done <<< "$3"; fi
       ;;
-    # live_close turns the run's exit non-zero for it, through live_verdict.
+    # live_close turns the run's exit non-zero for it, through live_verdict, except soak, idle and
+    # budgets on a run started with --no-soak (issue 1156).
     3) say "ok $1 # SKIP $(echo "$3" | tr '\n' ' ' | sed 's/ *$//')" ;;
     *) not_ok "$1" "$3" ;;
   esac
@@ -822,8 +823,16 @@ recorded_count() {
 # ledger never reads such a run as green (review 1 of PR 959).
 # A check awaiting a slice (rig/awaiting-checks.txt) that reported its `not ok` does not turn the
 # exit line red: the verdict alone decides then (spec 1049, slice 1).
-live_close() {
-  if ! live_verdict "$1" > /dev/null; then
+# Issue 1156: <no soak> `true` for a run started with --no-soak, which was not asked for the soak,
+# idle or budgets: the verdict leaves those three out, as the workflow's does (judged_quarantine),
+# so their `# SKIP` lines (not run, never passed) do not turn the exit line red. They must still be
+# reported once, and a `not ok` of theirs is red still. A run with the soak (the default, `false`)
+# never leaves them out.
+live_close() { # <list> [no soak: true|false]
+  local t red=0
+  live_verdict "$1" "$(judged_quarantine "${2:-false}" "")" > /dev/null || red=1
+  for t in $RETRY_LEAVES_OUT; do grep -qx "not ok $t" "$tap" && red=1; done
+  if [ "$red" -ne 0 ]; then
     [ "$failures" -ne 0 ] || failures=1
   else
     failures=0
@@ -1036,8 +1045,16 @@ budgets_verdict() {
 # checks; <first> and <retry> are the two runs' reports. Each check's line comes from the first run
 # when it was `ok` there, else from the retry when the retry reported it, else the first's. Reason
 # lines are left out (the evidence keeps both reports). `# exit N` last, from the merged lines.
-merge_reports() { # <checks> <first> <retry>
-  local t line first retry n bad=0
+# Issue 1156: <no soak> `true` for a hand start without the soak: a skip of the three checks it was
+# not asked for does not turn the exit line red (as in live_close); any other line of them does.
+# Spec 1049, slice 1 and issue 1166: an awaiting check (rig/awaiting-checks.txt) is held as
+# live_verdict holds it: its own single `not ok` leaves `# exit` at 0; its `ok`, a skip, or a
+# `not ok` a verdict wrote for it (not reported once) turns it to 1. A list that cannot be read
+# awaits nothing.
+merge_reports() { # <checks> <first> <retry> [no soak: true|false]
+  local t line first retry n bad=0 unreported awaiting names
+  awaiting="  "
+  if names=$(awaiting_names live 2> /dev/null); then awaiting=" $(echo "$names" | tr '\n' ' ') "; fi
   echo "# live"
   for t in $(live_names "$1"); do
     first=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" || true)
@@ -1063,10 +1080,20 @@ merge_reports() { # <checks> <first> <retry>
     echo "$line"
     # A `not ok` a verdict wrote for a check that did not report keeps its reason line, so an
     # awaiting check that never ran stays red after the merge (spec 1049, slice 1).
+    unreported=0
     if [ "$line" = "not ok $t" ] && { [ "$line" = "$first" ] && not_reported "$2" "$t" || { [ "$line" = "$retry" ] && not_reported "$3" "$t"; }; }; then
       echo "#   reported 0 times, not once"
+      unreported=1
     fi
-    case "$line" in "ok $t") ;; *) bad=1 ;; esac
+    if [[ "$awaiting" == *" $t "* ]]; then
+      [ "$line" = "not ok $t" ] && [ "$unreported" = 0 ] || bad=1
+    else
+      case "$line" in
+        "ok $t") ;;
+        "ok $t # SKIP "*) [ "${4:-false}" = true ] && [[ " $RETRY_LEAVES_OUT " == *" $t "* ]] || bad=1 ;;
+        *) bad=1 ;;
+      esac
+    fi
   done
   echo "# exit $bad"
 }
