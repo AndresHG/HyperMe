@@ -64,8 +64,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   [#1167](https://github.com/AndresHG/hyperme/issues/1167)): a to-do mirrored from a GitHub or
   Linear issue shows **Open** on its actions line, in Today and Later, opening the issue's page at
   its source; its icon is the service's own mark, in one colour and unaltered, as their brand pages
-  ask (Linear's turns from teal to the label colour; its row keeps the teal tint). The word and the
-  marks went to the owner as default and veto through the coordinator.
+  ask (Linear's turns from teal to the label colour; its row keeps the teal tint), 12 points wide
+  as the mail icon. The owner accepted the word ("Open", the tooltip "Open in GitHub" or "Open in
+  Linear") and the marks as proposed, "Sí, así vale" (20 December 2026, through the coordinator).
 
 ## Rules
 
