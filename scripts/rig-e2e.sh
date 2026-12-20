@@ -127,8 +127,14 @@ finish() {
 # the long words and later ones with the retried words, 3 s after each end of speech so
 # "Retrying…" stays long enough to read, and the cleanup stand-in answers each by its words
 # (`said_has`, newest first, since a request may also carry the text before the cursor, an earlier
-# dictation's). Every start scripts the two add_tasks calls of
-# #1027.
+# dictation's). Spec 1049's `chat` (slice 5), no timed press and no Google account: its first test
+# asks three questions through the box's command, and the cleanup stand-in answers each by its
+# words (newest first: a request carries the thread's earlier turns), the fourth question's answer
+# streamed a word at a time (`piece_ms`), and a dictation's words; the speech stand-in says
+# BOX_SAID 1.5 s after each end of speech, so the box's "Writing…" can be read. `cards`, no press
+# and no Google account: one task due 13 to 14 minutes after the scenario is written (`due_at`),
+# whose nudge rises ten minutes before, at the time in cards/nudge.at. Every start scripts the two
+# add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120
   if [ "$1" != main ]; then
@@ -151,6 +157,10 @@ scenario() {
   if [ "$1" = dictations ]; then
     said="meet me at the harbour at six"
     delay=3000
+  fi
+  if [ "$1" = chat ]; then
+    said=$BOX_SAID
+    delay=1500
   fi
   mkdir -p "$dir"
   {
@@ -187,6 +197,13 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "harbour"\ntext = "%s"\n' "$DICTATION_RETRIED"
       printf '[[cleanup.replies]]\nsaid_has = "quarterly"\ntext = "%s"\n' "$DICTATION_LONG"
       printf '[[cleanup.replies]]\nsaid_has = "lighthouse"\ntext = "%s"\n' "$DICTATION_SHORT"
+    fi
+    if [ "$1" = chat ]; then
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$BOX_SAID" "$BOX_WORDS"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\npiece_ms = %s\n' "$CHAT_STREAM_Q" "$CHAT_STREAM_A" "$CHAT_PIECE_MS"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q3" "$CHAT_A3"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q2" "$CHAT_A2"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q1" "$CHAT_A1"
     fi
     if [ "$1" = lang ]; then
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
@@ -225,9 +242,16 @@ scenario() {
     # Spec 1049 AC-7 (`dayturn`): one overdue task and nothing with an "in …" line or a mail age,
     # so the only time To do reads again by itself is the day's turn.
     if [ "$1" = dayturn ]; then printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'; fi
+    # Spec 1049 AC-10a (`cards`): a task due on a whole minute 13 to 14 minutes from now, whose
+    # nudge rises ten minutes before it (tasks::nudges); panel_holds_cards reads that time.
+    if [ "$1" = cards ]; then
+      due=$((($(date +%s) + 810) / 60 * 60))
+      echo $((due - 600)) > "$dir/nudge.at"
+      printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
+    fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, nor `dictations`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != dictations ]; then
+    # waiting; no task either. Nor `dayturn`'s, `dictations`', `chat`'s or `cards`'.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != cards ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -312,6 +336,13 @@ swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig
   || say "#   scripts/rig-windows.swift did not compile; Hyper's window is not looked for"
 # shellcheck disable=SC2329 # called by the lib's tests
 rw() { "$work/rig-windows" "$@"; }
+# Spec 1049 slice 5: the live job's gesture helper, for the one real click an end to end check
+# makes (a click on a Chat question, which Swift alone tells apart; panel_chat_click_copies).
+if swiftc -O "$root/rig/fixture/Gesture.swift" -o "$work/gesture" 2> "$work/gesture-build.txt"; then
+  export RIG_GESTURE="$work/gesture"
+else
+  say "#   rig/fixture/Gesture.swift did not compile; no real click is made"
+fi
 
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start
