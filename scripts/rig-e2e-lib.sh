@@ -3253,7 +3253,7 @@ a_menu_opens_inside_home() {
     js home "const r = $menu_row_js; const b = r && [...r.querySelectorAll('button')].find((b) => /^Done:/.test(b.getAttribute('aria-label') || '')); if (b) b.click(); return !!b" > /dev/null
   fi
   # The fillers go too, so no test after reads them.
-  for id in $(sql "SELECT id FROM task WHERE status = 'open' AND title LIKE '$menu_filler %'"); do
+  for id in $(sqlite3 "file:${data_dir:-$work/data}/hyperme.sqlite3?mode=ro" "SELECT id FROM task WHERE status = 'open' AND title LIKE '$menu_filler %'" 2> /dev/null); do
     invoke drop tasks_act "{\"id\":$id,\"action\":\"drop\",\"value\":null}"
     answer drop > /dev/null
   done
