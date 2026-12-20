@@ -98,15 +98,20 @@
   });
 
   async function choose(provider: string, model: string) {
+    let chosen = false;
     try {
       const result = await commands.providerChoose(role, provider, model);
       s.error = '';
       if (result === 'needs_key') s.pending[role] = { provider, model };
-      else delete s.pending[role];
+      else chosen = true;
     } catch (e) {
       s.fail(e);
     }
     await s.refresh();
+    // The waiting provider goes only once the view names it in use: dropped before, the page
+    // showed the old provider for a moment and lost the key's Works line (#1146). A provider
+    // picked while this one was being chosen stays waiting.
+    if (chosen && s.pending[role]?.provider === provider) delete s.pending[role];
   }
 
   function pickProvider(p: ProviderView) {
