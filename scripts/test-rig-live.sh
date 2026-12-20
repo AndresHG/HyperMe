@@ -592,6 +592,25 @@ never_ran_stays_red() { # the first try never reported `two`; the retry neither:
   ! AWAITING="$scratch/awaiting-two.txt" live_verdict "$scratch/checks.txt" > /dev/null 2>&1
 }
 expect 0 "an awaiting check that never reported stays red after the retry's merge" never_ran_stays_red
+merged_exit() { # <expected exit line> <first report lines (|)> <retry report lines (|)>: issue 1166
+  printf '%s' "$2" | tr '|' '\n' > "$scratch/mx1.tap"
+  printf '%s' "$3" | tr '|' '\n' > "$scratch/mx2.tap"
+  [ "$(AWAITING="$scratch/awaiting-two.txt" merge_reports "$scratch/checks.txt" "$scratch/mx1.tap" "$scratch/mx2.tap" | tail -1)" = "$1" ]
+}
+expect 0 "issue 1166: an awaiting check's own not ok, on both tries, merges to '# exit 0'" \
+  merged_exit "# exit 0" "# live|not ok one|not ok two|" "# live|ok one|not ok two|"
+expect 0 "issue 1166: an awaiting check's own not ok first, missing on the retry, merges to '# exit 0'" \
+  merged_exit "# exit 0" "# live|not ok one|not ok two|" "# live|ok one|"
+expect 0 "issue 1166: an awaiting check that reports ok on the retry merges to '# exit 1'" \
+  merged_exit "# exit 1" "# live|not ok one|not ok two|" "# live|ok one|ok two|"
+expect 0 "issue 1166: an awaiting check that reports ok first merges to '# exit 1'" \
+  merged_exit "# exit 1" "# live|ok one|ok two|" "# live|ok one|"
+expect 0 "issue 1166: an awaiting check not measured merges to '# exit 1'" \
+  merged_exit "# exit 1" "# live|not ok one|ok two # SKIP no window|" "# live|ok one|ok two # SKIP no window|"
+expect 0 "issue 1166: an awaiting check that never reported merges to '# exit 1'" \
+  merged_exit "# exit 1" "# live|not ok one|not ok two|#   reported 0 times, not once|" "# live|ok one|"
+expect 0 "issue 1166: a check not on the list stays red in the merge when an awaiting one is not ok" \
+  merged_exit "# exit 1" "# live|not ok one|not ok two|" "# live|not ok one|not ok two|"
 no_retry_for_awaiting() {
   printf '# live\nok one\nnot ok two\n' > "$scratch/nra.tap"
   ! AWAITING="$scratch/awaiting-two.txt" needs_retry "$scratch/checks.txt" "$scratch/nra.tap" ""
