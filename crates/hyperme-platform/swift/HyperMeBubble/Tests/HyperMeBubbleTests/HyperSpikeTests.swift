@@ -35,7 +35,7 @@ final class HyperSpikeTests: XCTestCase {
     /// first line's second field as the start time), then the ignored value, if any.
     func testTheLogStartsWithTheSideAndTheIgnoredValue() throws {
         _ = NSApplication.shared
-        let controller = BubbleController(emit: { _ in })
+        let controller = kept(BubbleController(emit: { _ in }))
         let path = NSTemporaryDirectory() + "hyper-spike-\(UUID().uuidString).log"
         defer { try? FileManager.default.removeItem(atPath: path) }
         let spike = HyperSpike(view: controller.view, log: path, environment: ["HYPERME_HYPER_SIZE": "72pt"])
@@ -55,7 +55,7 @@ final class HyperSpikeTests: XCTestCase {
     /// voice only while no real dictation runs, and a real one takes over and gives it back.
     func testThePhasesDriveTheBubblesHyper() {
         _ = NSApplication.shared
-        let controller = BubbleController(emit: { _ in })
+        let controller = kept(BubbleController(emit: { _ in }))
         let view = controller.view
         view.reduceMotion = { false }
         controller.apply(.place(x: -20_000, y: -20_000, glideMs: 0))
@@ -82,7 +82,7 @@ final class HyperSpikeTests: XCTestCase {
     /// The default plan's first phase shows the bubble without Hyper: nothing drawn, nothing run.
     func testABlankBubbleRunsNothing() {
         _ = NSApplication.shared
-        let controller = BubbleController(emit: { _ in })
+        let controller = kept(BubbleController(emit: { _ in }))
         let view = controller.view
         view.reduceMotion = { false }
         controller.apply(.place(x: -20_000, y: -20_000, glideMs: 0))
