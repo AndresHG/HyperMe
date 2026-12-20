@@ -61,6 +61,9 @@ box, Home's window and the menus are fixed in the places listed below.
 - Today's "new" mark on Hyper and Home could stay off after launch when two reads of Today
   overlapped (#1134).
 - Calendar blocks are always tinted; some could show untinted (#1130).
+- Saving the key of a provider that is not in use, in Settings → Speech to text or Language model,
+  keeps that provider on screen and shows "Works · answered in … ms"; before, the page blinked to
+  the provider in use and back, and the line never showed (#1146).
 
 ## [0.3.2] - 2026-12-17
 
