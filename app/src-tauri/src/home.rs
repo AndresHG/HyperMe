@@ -1081,10 +1081,15 @@ mod window {
     /// The quick panel's ⌘↵ (spec 1049 5.7, R-13): Paste again into the app in front now, which
     /// the panel never takes focus from; Home's own path, with that app as the target.
     pub async fn paste_front(app: &AppHandle, id: DictationId) -> Result<PasteOutcome, String> {
-        let front = mac::frontmost()
-            .filter(|(pid, _)| *pid != own_pid())
-            .map(|(pid, name)| FrontApp { pid, name });
+        let front = other_app(mac::frontmost(), own_pid());
         paste_into(app, id, front).await
+    }
+
+    /// The app in front, unless it is HyperMe itself.
+    pub(super) fn other_app(front: Option<(i32, String)>, own: i32) -> Option<FrontApp> {
+        front
+            .filter(|(pid, _)| *pid != own)
+            .map(|(pid, name)| FrontApp { pid, name })
     }
 
     /// Paste again of dictation `id` into `target` ([`paste_again`]).
@@ -1273,6 +1278,19 @@ mod window {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Spec 1049 AC-7 (5.7, R-13): ⌘↵ pastes into the app in front, never into HyperMe itself.
+        #[test]
+        fn paste_front_targets_another_app() {
+            assert_eq!(other_app(Some((7, "HyperMe".into())), 7), None);
+            assert_eq!(
+                other_app(Some((42, "TextEdit".into())), 7),
+                Some(FrontApp {
+                    pid: 42,
+                    name: "TextEdit".into()
+                })
+            );
+        }
 
         /// Records how HyperMe was ended.
         #[derive(Default)]

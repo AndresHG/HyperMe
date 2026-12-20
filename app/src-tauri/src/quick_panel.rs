@@ -1971,22 +1971,26 @@ pub mod mac {
         Some(
             items
                 .into_iter()
-                .map(|i| {
-                    let at = time::UtcDateTime::from_unix_timestamp_nanos(
-                        i128::from(i.started_ms) * 1_000_000,
-                    )
-                    .unwrap_or_else(|_| time::UtcDateTime::now());
-                    Dictation {
-                        id: i.id,
-                        at: panel_dictations::clock(i.started_ms, MacClock.offset_at(at)),
-                        text: i.text.filter(|t| i.state == "done" && !t.is_empty()),
-                        failed: i.state == "failed",
-                        message: i.message,
-                        has_audio: i.has_audio,
-                    }
-                })
+                .map(|i| dictation_of(i, |at| MacClock.offset_at(at)))
                 .collect(),
         )
+    }
+
+    /// One History item as Dictations shows it, its clock in the zone's offset at its start.
+    pub(super) fn dictation_of(
+        i: crate::home::ItemView,
+        offset_at: impl Fn(time::UtcDateTime) -> time::UtcOffset,
+    ) -> Dictation {
+        let at = time::UtcDateTime::from_unix_timestamp_nanos(i128::from(i.started_ms) * 1_000_000)
+            .unwrap_or_else(|_| time::UtcDateTime::now());
+        Dictation {
+            id: i.id,
+            at: panel_dictations::clock(i.started_ms, offset_at(at)),
+            text: i.text.filter(|t| i.state == "done" && !t.is_empty()),
+            failed: i.state == "failed",
+            message: i.message,
+            has_audio: i.has_audio,
+        }
     }
 
     /// Reads Dictations again and draws it, while the panel shows it at `opening`; a read that
@@ -4020,6 +4024,105 @@ mod tests {
             &fake,
         );
         assert_eq!(*fake.drawn.borrow(), [vec!["dictation:42".to_owned()]]);
+    }
+
+    /// Spec 1049 AC-7 (5.4, 5.7): on Chat, ↓, ↵ and ⌘↵ never act on Dictations' rows.
+    #[test]
+    fn chat_keys_never_reach_dictations() {
+        use panel_todo::Key;
+        let mut todo = Todo::default();
+        let mut d = three_dictations();
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        panel.on_key(PanelKey::Tab(1), (&mut todo, &mut d), 0, &fake);
+        for k in [Key::Down, Key::Enter, Key::CmdEnter] {
+            assert_eq!(
+                panel.on_key(PanelKey::Todo(k), (&mut todo, &mut d), 0, &fake),
+                Then::Touch,
+                "{k:?}"
+            );
+        }
+        assert_eq!(d.selected, None);
+    }
+
+    /// Spec 1049 AC-7 (7.6): Retry stands beside Dictations' note only after a failed read, not
+    /// after a failed copy or paste.
+    #[test]
+    fn dictations_retry_only_with_a_failed_read() {
+        let mut d = three_dictations();
+        d.failed("Couldn't copy.".into());
+        let m = model(2, &Todo::default(), &d, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some("Couldn't copy."), false)
+        );
+        d.read(None);
+        let m = model(2, &Todo::default(), &d, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some(panel_dictations::READ_FAILED), true)
+        );
+    }
+
+    /// Spec 1049 AC-7 (5.7, R-9): the read before a tab switch happens exactly when the switch
+    /// shows Dictations, for every tab number.
+    #[test]
+    fn reads_first_follows_the_tab_shown() {
+        for n in 0..=u8::MAX {
+            let mut panel = open_panel();
+            let shown = panel.on_key(
+                PanelKey::Tab(n),
+                (&mut Todo::default(), &mut Dictations::default()),
+                0,
+                &Fake::default(),
+            );
+            assert_eq!(
+                reads_dictations_first(None, Some(PanelKey::Tab(n))),
+                shown == Then::Tab(2),
+                "{n}"
+            );
+        }
+    }
+
+    /// Spec 1049 AC-7 (5.7): a History item as Dictations' row: its time in the zone's offset at
+    /// the dictation's own start, its text only when done and not empty, failed only when failed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dictation_of_an_item() {
+        let item = |state: &str, text: Option<&str>| crate::home::ItemView {
+            id: 7,
+            started_ms: 1_766_137_320_000, // 2025-12-19 09:42:00 UTC
+            app: None,
+            language: None,
+            text: text.map(str::to_owned),
+            state: state.to_owned(),
+            message: None,
+            has_audio: true,
+            sample: false,
+            actions: Vec::new(),
+            heard: None,
+            audio_ms: 0,
+            instruction: None,
+        };
+        // The offset is the zone's at the dictation's start, not at another instant.
+        let offset = |at: time::UtcDateTime| {
+            if at.year() >= 2000 {
+                time::UtcOffset::from_hms(1, 0, 0).unwrap()
+            } else {
+                time::UtcOffset::UTC
+            }
+        };
+        let d = mac::dictation_of(item("done", Some("Hi.")), offset);
+        assert_eq!(
+            (d.at.as_str(), d.text.as_deref(), d.failed),
+            ("10:42", Some("Hi."), false)
+        );
+        let d = mac::dictation_of(item("done", Some("")), offset);
+        assert_eq!(d.text, None);
+        let d = mac::dictation_of(item("failed", Some("partial")), offset);
+        assert_eq!((d.text, d.failed), (None, true));
+        let d = mac::dictation_of(item("working", Some("partial")), offset);
+        assert_eq!((d.text, d.failed), (None, false));
     }
 
     /// Three dictations, as the golden file and the wiring test use them: a done one with a long
