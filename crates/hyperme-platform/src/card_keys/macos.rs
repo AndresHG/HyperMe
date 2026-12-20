@@ -199,7 +199,12 @@ fn run(
                 catch_unwind(AssertUnwindSafe(|| {
                     let code =
                         event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+                    let ours = super::is_ours(
+                        event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA),
+                    );
                     let key = match event_type {
+                        // HyperMe's own ⌘V (paste again): never the user typing (spec 1049, 5.4).
+                        CGEventType::KeyDown | CGEventType::KeyUp if ours => KeyIn::Ours,
                         CGEventType::KeyDown => KeyIn::Down {
                             code,
                             modifiers: modifiers(event.get_flags()),
