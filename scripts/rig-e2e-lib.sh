@@ -3484,17 +3484,16 @@ panel_pop_out() {
 }
 
 # panel_idle_verdict <open before the quiet time> <gone after it> <open with the pointer over it>
-# <open just after the pointer left> <gone after it left>: AC-10a (R-26): a panel left alone is
-# still open short of its quiet time and has closed by itself after it; with the pointer over it
-# it stays open past its quiet time, and once the pointer leaves it closes the quiet time after.
-# Says each fault.
+# <gone after it left>: AC-10a (R-26): a panel left alone is still open short of its quiet time
+# and has closed by itself after it; with the pointer over it it stays open past its quiet time,
+# and once the pointer leaves it closes (piece A: within a poll of the leaving, as the quiet time
+# has passed; the wait allows the quiet time and a poll). Says each fault.
 panel_idle_verdict() {
   local bad=0
   if [ "$1" != yes ]; then echo "the panel closed before its quiet time"; bad=1; fi
   if [ "$2" != yes ]; then echo "the panel still open after its quiet time with nothing done"; bad=1; fi
   if [ "$3" != yes ]; then echo "the panel closed past its quiet time with the pointer over it"; bad=1; fi
-  if [ "$4" != yes ]; then echo "the panel closed as soon as the pointer left, not its quiet time after"; bad=1; fi
-  if [ "$5" != yes ]; then echo "the panel still open its quiet time after the pointer left"; bad=1; fi
+  if [ "$4" != yes ]; then echo "the panel still open its quiet time and a poll after the pointer left"; bad=1; fi
   return "$bad"
 }
 # pointer_over <true|false>: the pointer over the panel or not, both ways: the panel's own event
@@ -3511,10 +3510,10 @@ pointer_over() {
 }
 # AC-10a (R-26; `idle`, whose quiet time is PANEL_IDLE_S): the pointer away, the panel opened and
 # left alone closes itself after its quiet time; opened again with the pointer over it, it stays
-# open past twice that, and closes the quiet time after the pointer leaves. A drag delaying it, and
+# open past twice that, and closes once the pointer leaves. A drag delaying it, and
 # the count from the drop, is slice 6's live::panel_idle_waits_for_the_pointer.
 panel_idle_close() {
-  local t=panel_idle_close why open=no gone=no held=no left=no closed=no
+  local t=panel_idle_close why open=no gone=no held=no closed=no
   real_gesture move 5 5
   if why=$(panel_open); then
     sleep $((PANEL_IDLE_S - 3))
@@ -3531,12 +3530,8 @@ panel_idle_close() {
         panel_read && held=yes
         panel_keep "$t-over"
         pointer_over false
-        sleep $((PANEL_IDLE_S / 2))
-        if panel_read; then
-          left=yes
-          until_n $((PANEL_IDLE_S / 2 + PANEL_IDLE_POLL_S + 6)) panel_gone && closed=yes
-        fi
-        why=$(panel_idle_verdict "$open" "$gone" "$held" "$left" "$closed")
+        until_n $((PANEL_IDLE_S + PANEL_IDLE_POLL_S + 6)) panel_gone && closed=yes
+        why=$(panel_idle_verdict "$open" "$gone" "$held" "$closed")
       fi
     fi
   fi

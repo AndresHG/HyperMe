@@ -717,12 +717,11 @@ verdict_is 1 "AC-10a: the panel still open after ⌘↑ is red" pop "#home no|#h
 verdict_is 1 "AC-10a: no thread in the store proves nothing" pop "#home yes|#history yes|#chat/ yes|" ""
 
 idle() { setup s5 > /dev/null && panel_idle_verdict "$@"; }
-verdict_is 0 "AC-10a: alone it closes after its quiet time; the pointer over it holds it; it closes the quiet time after the pointer leaves" idle yes yes yes yes yes
-verdict_is 1 "AC-10a: a panel gone before its quiet time is red" idle no yes yes yes yes
-verdict_is 1 "AC-10a: a panel still open after its quiet time is red" idle yes no yes yes yes
-verdict_is 1 "AC-10a: a panel that closed with the pointer over it is red" idle yes yes no yes yes
-verdict_is 1 "AC-10a: a panel that closed as soon as the pointer left is red" idle yes yes yes no yes
-verdict_is 1 "AC-10a: a panel still open its quiet time after the pointer left is red" idle yes yes yes yes no
+verdict_is 0 "AC-10a: alone it closes after its quiet time; the pointer over it holds it; it closes once the pointer leaves" idle yes yes yes yes
+verdict_is 1 "AC-10a: a panel gone before its quiet time is red" idle no yes yes yes
+verdict_is 1 "AC-10a: a panel still open after its quiet time is red" idle yes no yes yes
+verdict_is 1 "AC-10a: a panel that closed with the pointer over it is red" idle yes yes no yes
+verdict_is 1 "AC-10a: a panel still open well after the pointer left is red" idle yes yes yes no
 
 # idle_ms_is <start> <ms>: the quiet time scripts/rig-e2e.sh hands that start's app.
 idle_ms_is() { setup s5 > /dev/null && [ "$(sheet_idle_ms_of "$1")" = "$2" ]; }
