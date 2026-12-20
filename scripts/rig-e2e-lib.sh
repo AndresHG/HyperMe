@@ -3034,13 +3034,15 @@ home_follows_a_typed_task() {
 
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
-# seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
-# scenario's task store as a pull writes one (source = the pull's server). The rig has no GitHub or
-# Linear stand-in: the row's tag comes from the registry's presets, which this reaches unchanged.
+# seed_mirror <server> <reference> <title> [url]: an open task mirrored from <server>, written into
+# the scenario's task store as a pull writes one (source = the pull's server; source_url = the
+# item's link, #1167). The rig has no GitHub or Linear stand-in: the row's tag comes from the
+# registry's presets, which this reaches unchanged.
 seed_mirror() {
-  local db="${data_dir:-$work/data}/hyperme.sqlite3"
-  sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, created_at, arrived_day, source_untrusted)
-    VALUES ('$3', '$1', '$2', $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
+  local db="${data_dir:-$work/data}/hyperme.sqlite3" url=NULL
+  [ -z "${4:-}" ] || url="'$4'"
+  sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, source_url, created_at, arrived_day, source_untrusted)
+    VALUES ('$3', '$1', '$2', $url, $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
 }
 # row_of <title>: the Today row with that title in Home, as "sender|title|tag|Reply buttons".
 row_of() {
@@ -3090,13 +3092,6 @@ todays_rows_show_sender_subject_and_source() {
 
 # --- #1167: Open on an issue's row ---------------------------------------------------------------
 #
-# seed_issue <server> <reference> <title> <url>: seed_mirror with the issue's link, as a pull stores
-# one (source_url).
-seed_issue() {
-  local db="${data_dir:-$work/data}/hyperme.sqlite3"
-  sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, source_url, created_at, arrived_day, source_untrusted)
-    VALUES ('$3', '$1', '$2', '$4', $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
-}
 E2E_GITHUB_PAGE="https://github.com/rig-example/demo/issues/41"
 E2E_LINEAR_PAGE="https://linear.app/rig-example/issue/RIG-42/review-the-roadmap"
 # open_button_of <title>: the Today row's Open button, as "its VoiceOver name", or "none".
@@ -3126,7 +3121,7 @@ issue_rows_shown() {
 # records it, no browser opens); a task added in Home shows no Open.
 todays_issue_rows_open_their_page() {
   local t=todays_issue_rows_open_their_page why=""
-  why="$(seed_issue issues "$E2E_GITHUB_PAGE" "Triage the login bug" "$E2E_GITHUB_PAGE")$(seed_issue linear e2e-linear-42 "Review the roadmap" "$E2E_LINEAR_PAGE")"
+  why="$(seed_mirror issues "$E2E_GITHUB_PAGE" "Triage the login bug" "$E2E_GITHUB_PAGE")$(seed_mirror linear e2e-linear-42 "Review the roadmap" "$E2E_LINEAR_PAGE")"
   [ -z "$why" ] || why="the task store refused a seeded issue: $why"
   if [ -z "$why" ]; then
     invoke add tasks_add '{"title":"Book the dentist"}'
