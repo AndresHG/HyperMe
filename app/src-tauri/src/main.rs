@@ -76,6 +76,8 @@ mod settings;
 // Spec 1049: the native quick panel: its events, model and geometry are pure and tested on every
 // platform (R-16); its `mac` glue is macOS.
 #[cfg(any(target_os = "macos", test))]
+mod panel_chat;
+#[cfg(any(target_os = "macos", test))]
 mod panel_dictations;
 #[cfg(any(target_os = "macos", test))]
 mod panel_todo;
