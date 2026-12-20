@@ -59,9 +59,11 @@ struct PanelModel: Decodable, Equatable {
     /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed), or null.
     var info: String?
     var ask: PanelAsk
+    /// Chat's thread (slice 5): null on To do and Dictations.
+    var chat: PanelChat?
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case v, tab, date, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, retry, info, ask
+        case v, tab, date, tabs, rows, more, doneLine = "done_line", selected, offer, menu, held, empty, note, retry, info, ask, chat
     }
 
     init(from decoder: Decoder) throws {
@@ -85,6 +87,7 @@ struct PanelModel: Decodable, Equatable {
         retry = try c.decode(Bool.self, forKey: .retry)
         info = try c.decode(String?.self, forKey: .info)
         ask = try c.decode(PanelAsk.self, forKey: .ask)
+        chat = try c.decode(PanelChat?.self, forKey: .chat)
     }
 
     /// Decodes the UTF-8 JSON Rust sent.
@@ -111,17 +114,102 @@ struct PanelTab: Decodable, Equatable {
     }
 }
 
+/// Refuses a string that is not one of `known`.
+private func oneOf(_ value: String, _ known: Set<String>, _ field: String) throws -> String {
+    guard known.contains(value) else {
+        throw PanelModelRefused(description: "\(field) \"\(value)\" is not one of \(known.sorted())")
+    }
+    return value
+}
+
+/// The ask box (5.5): Rust owns its text; Swift reports every edit and caret move (`ask_edited`).
 struct PanelAsk: Decodable, Equatable {
     var placeholder: String
     var text: String
+    /// The caret, a UTF-16 offset in `text`: where Rust inserts dictated words.
+    var caret: Int
+    /// `idle`, `listening`, `writing`, `working`.
+    var phase: String
+    /// The line under the box: "", "Listening…" or "Writing…" (`BoxPhase::line`).
+    var line: String
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case placeholder, text }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case placeholder, text, caret, phase, line }
 
     init(from decoder: Decoder) throws {
         try refuseUnknown(decoder, CodingKeys.self)
         let c = try decoder.container(keyedBy: CodingKeys.self)
         placeholder = try c.decode(String.self, forKey: .placeholder)
         text = try c.decode(String.self, forKey: .text)
+        caret = try c.decode(Int.self, forKey: .caret)
+        phase = try oneOf(c.decode(String.self, forKey: .phase), ["idle", "listening", "writing", "working"], "phase")
+        line = try c.decode(String.self, forKey: .line)
+    }
+}
+
+/// Chat's thread on tab 1 (5.7, slice 5).
+struct PanelChat: Decodable, Equatable {
+    var turns: [PanelTurn]
+    /// New was pressed: the tab shows no turn until the next question or the close.
+    var fresh: Bool
+    /// A thread exists: "Older chats in HyperMe" shows, and New unless `fresh` or a turn runs.
+    var thread: Bool
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case turns, fresh, thread }
+
+    init(from decoder: Decoder) throws {
+        try refuseUnknown(decoder, CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        turns = try c.decode([PanelTurn].self, forKey: .turns)
+        fresh = try c.decode(Bool.self, forKey: .fresh)
+        thread = try c.decode(Bool.self, forKey: .thread)
+    }
+}
+
+/// One turn: the question, then the answer as plain text. Links are Rust's ranges; Swift never
+/// finds a link itself and never sends a URL (the hrefs stay in Rust).
+struct PanelTurn: Decodable, Equatable {
+    /// `turn:<id>`, or `turn:pending` for the question still being answered. The answer's
+    /// accessibility id; the question's is this + `:question`.
+    var id: String
+    var question: String
+    /// The answer so far; a failed turn's message; null before the first words.
+    var answer: String?
+    /// `thinking`, `streaming`, `done`, `failed`.
+    var state: String
+    /// The links in `answer`, in UTF-16 offsets; `[]` on a plain turn.
+    var links: [PanelLink]
+    /// A mail thread's turn: plain text, no live link.
+    var plain: Bool
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, question, answer, state, links, plain }
+
+    init(from decoder: Decoder) throws {
+        try refuseUnknown(decoder, CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        question = try c.decode(String.self, forKey: .question)
+        answer = try c.decode(String?.self, forKey: .answer)
+        state = try oneOf(c.decode(String.self, forKey: .state), ["thinking", "streaming", "done", "failed"], "state")
+        links = try c.decode([PanelLink].self, forKey: .links)
+        plain = try c.decode(Bool.self, forKey: .plain)
+    }
+
+    /// The answer is still coming: Chat follows its end (5.7).
+    var running: Bool { state == "thinking" || state == "streaming" }
+}
+
+/// A link in an answer: `start` and `len` in UTF-16 code units.
+struct PanelLink: Decodable, Equatable {
+    var start: Int
+    var len: Int
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case start, len }
+
+    init(from decoder: Decoder) throws {
+        try refuseUnknown(decoder, CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = try c.decode(Int.self, forKey: .start)
+        len = try c.decode(Int.self, forKey: .len)
     }
 }
 

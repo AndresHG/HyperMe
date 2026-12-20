@@ -5,7 +5,7 @@
 // symbol check.
 import AppKit
 
-/// A kind byte (1 to 11, interface.md) and UTF-8 JSON with its length; no bytes for an event with
+/// A kind byte (1 to 12, interface.md) and UTF-8 JSON with its length; no bytes for an event with
 /// nothing to say. The bytes are valid only during the call.
 public typealias HmPanelEvent = @convention(c) (UInt8, UnsafePointer<UInt8>?, Int) -> Void
 
