@@ -1842,6 +1842,41 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// Design pass on the Chat images (CI 50664772679), in points: "Older chats" and New sit 12 pt
+    /// under the last turn's line (the web's `.chat-links` margin); the first question starts
+    /// where "No chats yet" does; the red line's text starts on the turns' text edge and Retry
+    /// ends where New ends, as on To do.
+    func testChatLinesUpWithTheOtherTabs() throws {
+        let (c, _) = try todoPanel(chat {
+            $0["note"] = "The question could not be sent."
+            $0["retry"] = true
+        })
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let chatView = view.chatView
+        // In the panel's own points, from its top-left, by each view's alignment rect.
+        let box = { (v: NSView) -> NSRect in
+            let r = v.superview!.convert(v.alignmentRect(forFrame: v.frame), to: view)
+            return NSRect(x: r.minX, y: view.bounds.height - r.maxY, width: r.width, height: r.height)
+        }
+        let last = try XCTUnwrap(chatView.turns.last)
+        XCTAssertEqual(box(chatView.newButton).minY - box(last).maxY, Tokens.Space.n3, accuracy: 0.5,
+                       "New 12 pt under the last turn's line")
+        XCTAssertEqual(box(chatView.olderButton).minY - box(last).maxY, Tokens.Space.n3, accuracy: 0.5)
+        let question = try XCTUnwrap(chatView.turns.first?.question)
+        let textEdge = box(question).minX
+        XCTAssertEqual(textEdge, Tokens.Space.n3 + Tokens.Space.n2, accuracy: 0.5)
+        XCTAssertEqual(box(view.noteLabel).minX, textEdge, accuracy: 2.5, "the red text on the turns' edge")
+        XCTAssertEqual(box(view.retryButton).maxX, box(chatView.newButton).maxX, accuracy: 0.5,
+                       "Retry ends where New ends")
+        let firstQuestion = box(question).minY
+        c.apply(.update(golden("v1-chat-empty.json")))
+        layout(c)
+        XCTAssertEqual(firstQuestion, box(view.emptyLabel).minY, accuracy: 2,
+                       "the first question where No chats yet is")
+        c.apply(.close(cause: 0))
+    }
+
     /// Review of PR 1160: text outside the basic plane. The link's range is UTF-16 (the emoji is
     /// two units): a click on it opens it; a click on the "x" after it, or on the emoji, copies.
     func testTheLinkHitTestCountsUTF16() throws {

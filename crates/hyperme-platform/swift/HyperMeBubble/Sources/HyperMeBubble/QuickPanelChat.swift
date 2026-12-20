@@ -283,7 +283,6 @@ final class QuickPanelChatView: NSView {
         linksLine.orientation = .horizontal
         linksLine.alignment = .centerY
         linksLine.spacing = Tokens.Space.n2
-        linksLine.edgeInsets = NSEdgeInsets(top: Tokens.Space.n3, left: 0, bottom: 0, right: 0)
         let gap = NSView()
         gap.setContentHuggingPriority(.init(1), for: .horizontal)
         for v in [olderButton, gap, newButton] { linksLine.addArrangedSubview(v) }
@@ -356,6 +355,14 @@ final class QuickPanelChatView: NSView {
                 ).isActive = true
             }
         }
+        // The first question starts where a tab's first line does (the column already leaves
+        // 12 pt under the separator); the others 12 pt under the line above them.
+        for (n, view) in turns.enumerated() {
+            view.edgeInsets.top = n == 0 ? 0 : Tokens.Space.n3
+        }
+        // "Older chats" and New 12 pt under the last turn's line, as the web's `.chat-links`
+        // margin; a stack does not keep an arranged view's own top inset.
+        if let last = turns.last, chat.thread { stack.setCustomSpacing(Tokens.Space.n3, after: last) }
         endNext = endNext || toEnd || follow || asked
     }
 

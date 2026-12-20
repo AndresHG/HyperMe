@@ -122,6 +122,26 @@ final class QuickPanelRenderTests: XCTestCase {
                 $0["note"] = "The question could not be sent."
                 $0["retry"] = true
             }),
+            // A question with no words back yet: a done turn, then "Thinking…" in the secondary
+            // colour, and no New while it runs (Rust's streaming file, its pending turn not yet
+            // answered).
+            ("chat-thinking", try model("v1-chat-streaming.json") {
+                let turns = ($0["chat"] as? NSMutableDictionary)?["turns"] as? NSMutableArray
+                turns?.removeObject(at: 1)
+                (turns?.lastObject as? NSMutableDictionary)?.addEntries(from: ["answer": NSNull(), "state": "thinking"])
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["phase": "working", "line": ""])
+            }),
+            // A mail thread's turn (spec 381 R-27): its address in plain text, never a link, under
+            // a turn whose link is drawn as one.
+            ("chat-mail", try model("v1-chat.json") {
+                let turns = ($0["chat"] as? NSMutableDictionary)?["turns"] as? NSMutableArray
+                turns?.replaceObject(at: 1, with: [
+                    "id": "turn:33", "question": "Summarise the thread with Sam",
+                    "answer": "Sam asks to move lunch to Thursday at 13:00; the thread is at https://mail.google.com/mail/u/0/#inbox/1.",
+                    "state": "done", "links": [], "plain": true,
+                ] as NSDictionary)
+                $0["info"] = NSNull()
+            }),
         ]
     }
 

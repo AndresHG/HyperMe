@@ -554,7 +554,8 @@ final class QuickPanelView: NSView {
               let empty = column.arrangedSubviews.firstIndex(of: emptyLabel),
               let at = column.arrangedSubviews.firstIndex(of: noteLine)
         else { return }
-        let inset = atTop ? Tokens.Space.n2 : 0
+        // On Chat the red line keeps the turns' text edge, and Retry ends where New does.
+        let inset = atTop || under === chatView ? Tokens.Space.n2 : 0
         noteLine.edgeInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
         if atTop, at != empty - 1 {
             column.insertArrangedSubview(noteLine, at: empty)
