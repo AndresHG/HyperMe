@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.3.2"]
+        version: ["0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.3.2", "0.3.3"]
     defaults:
       run:
         shell: bash
