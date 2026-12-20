@@ -543,6 +543,14 @@ verdict_is 1 "AC-7: a count of 0 is red (5.7: only when there is a number)" on_t
 verdict_is 1 "AC-7: a count that is not 0 is red" on_tree "$empty_line"'{"id":"count:todo","value":"1"}\n' panel_empty_verdict
 verdict_is 1 "AC-7: a row with the line is red" on_tree "$empty_line"'{"id":"row:task:1"}\n' panel_empty_verdict
 verdict_is 1 "AC-7: a done line with the empty line is red" on_tree "$empty_line"'{"id":"done-line","value":"1 done"}\n' panel_empty_verdict
+# AC-7 (5.7): Dictations with an empty history (panel_dictations_empty, start `empty`).
+no_dictations='{"depth":1,"role":"AXStaticText","value":"No dictations yet"}\n'
+verdict_is 0 "AC-7: an empty Dictations says its line and has no row" on_tree "$no_dictations" panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: Dictations without its empty line is red" on_tree "" panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_line" panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
+verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
+verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
 
 # AC-7 (frames A and C): the header's date and Open in HyperMe.
 day='{"id":"date","role":"AXStaticText","value":"Thursday 17 December"}\n'

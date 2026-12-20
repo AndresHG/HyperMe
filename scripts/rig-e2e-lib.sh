@@ -93,6 +93,8 @@ tests="$tests web_sheet_keeps_its_tab_and_waiting"
 tests="$tests panel_join_refused_says_why"
 # Spec 1049 AC-7 (the empty line): a start with nothing to do (`empty`).
 tests="$tests panel_todo_empty"
+# Spec 1049 AC-7 (Dictations' empty line, slice 4): the same start with an empty history.
+tests="$tests panel_dictations_empty"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -2696,6 +2698,30 @@ panel_dictations() {
   fi
   until_n 5 dictations_shown || { echo "the tab shown is '$(panel_shown_tab "$work/panel/tree.jsonl")', not Dictations"; return 1; }
 }
+# The line Dictations says with none (5.7, panel_dictations::EMPTY).
+PANEL_NO_DICTATIONS="No dictations yet"
+# panel_dictations_empty_verdict <tree> <dictations in the store>: AC-7 (5.7): with an empty
+# history Dictations says its one line and has no row. Says each fault.
+panel_dictations_empty_verdict() {
+  local rows said bad=0
+  if [ "$2" != 0 ]; then echo "the start's history is not empty: ${2:-no answer} dictations"; bad=1; fi
+  rows=$(panel_rows "$1" | grep -c .)
+  said=$(jq -r --arg w "$PANEL_NO_DICTATIONS" 'select([.value, .title, .label] | index($w)) | "yes"' "$1" 2> /dev/null | head -1)
+  if [ "$said" != yes ]; then echo "Dictations does not say '$PANEL_NO_DICTATIONS'"; bad=1; fi
+  if [ "$rows" != 0 ]; then echo "Dictations has $rows rows: $(panel_rows "$1" | tr '\n' ' ')"; bad=1; fi
+  return "$bad"
+}
+# AC-7 (in the start `empty`, no dictation made): the panel opened on Dictations says "No
+# dictations yet" and has no row.
+panel_dictations_empty() {
+  local t=panel_dictations_empty why
+  if why=$(panel_dictations); then
+    panel_keep "$t"
+    why=$(panel_dictations_empty_verdict "$work/panel/tree.jsonl" "$(sql 'SELECT count(*) FROM dictations')")
+  fi
+  panel_close
+  report "$t" "$why"
+}
 # panel_dictations_verdict <tree> <failed id> <long id> <short id>: AC-7 (5.7, R-12): Dictations
 # shown, its rows the store's dictations newest first (the failed, the long, the short), each done
 # row's accessibility title its whole text, Retry on the failed row and on no done row. Says each
@@ -3415,7 +3441,7 @@ start_of() {
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
-    panel_todo_empty) echo empty ;;
+    panel_todo_empty | panel_dictations_empty) echo empty ;;
     panel_dictation_actions) echo dictations ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
