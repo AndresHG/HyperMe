@@ -147,7 +147,7 @@ pub fn short_question(question: &str) -> String {
 }
 
 /// When To do should be read again by itself while the panel shows, after a read at `now_ms`
-/// (frames A and C): at the next minute when a row has a `soon` line ("in 45 min" is "in 44 min"
+/// (Unix ms, as `next_day_ms`; frames A and C): at the next minute when a row has a `soon` line ("in 45 min" is "in 44 min"
 /// a minute on) or a mail row's age is in minutes ("12 min" is "13 min"), and when the day ends (`next_day_ms`), so the header's date is today's. `None`
 /// when neither applies.
 pub fn read_again_at(list: &List, now_ms: u64, next_day_ms: Option<u64>) -> Option<u64> {

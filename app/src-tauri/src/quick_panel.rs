@@ -1604,7 +1604,7 @@ pub mod mac {
     /// and each Reply task's thread.
     struct Read {
         list: panel_todo::List,
-        /// When to read again by itself ([`panel_todo::read_again_at`]).
+        /// When to read again by itself ([`panel_todo::read_again_at`]), in Unix ms.
         again: Option<u64>,
         places: HashMap<String, PlaceView>,
         threads: HashMap<TaskId, (String, String)>,
@@ -1637,7 +1637,7 @@ pub mod mac {
     async fn read_todo(app: &AppHandle, opening: u64) {
         let n = todo().todo.next_read();
         #[cfg(feature = "rig")]
-        let began = now_ms();
+        let began = crate::runtime::unix_ms();
         let read = read(app).await;
         {
             let guard = panel();
@@ -1698,7 +1698,9 @@ pub mod mac {
         if let Ok((day_start, offset)) = crate::tasks::today_starts_ms(app)
             .inspect_err(|e| tracing::warn!("quick panel: today's start: {e}"))
         {
-            let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+            // Unix ms, as the thread's time and the day's start: not `now_ms`, which counts from
+            // the app's start.
+            let now = i64::try_from(crate::runtime::unix_ms()).unwrap_or(i64::MAX);
             for (row, target) in &mut list.rows {
                 let panel_todo::Target::Mail(id) = target else {
                     continue;
@@ -1721,7 +1723,7 @@ pub mod mac {
             .ok()
             .and_then(|at| u64::try_from(at).ok());
         Read {
-            again: panel_todo::read_again_at(&list, now_ms(), next_day),
+            again: panel_todo::read_again_at(&list, crate::runtime::unix_ms(), next_day),
             list,
             places,
             threads: threads
@@ -1745,7 +1747,7 @@ pub mod mac {
         });
     }
 
-    /// Reads To do again at `at` if the panel still shows at `opening` then (frames A and C: the
+    /// Reads To do again at `at` (Unix ms) if the panel still shows at `opening` then (frames A and C: the
     /// event's "in 45 min" and the header's date). One timer for each opening and time: a later
     /// read that asks for the same time adds none, and one that asks for another replaces it.
     fn read_again(app: &AppHandle, opening: u64, at: Option<u64>) {
@@ -1760,7 +1762,7 @@ pub mod mac {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(
-                at.saturating_sub(now_ms()) + 5,
+                at.saturating_sub(crate::runtime::unix_ms()) + 5,
             ))
             .await;
             if *NEXT.lock().unwrap_or_else(|p| p.into_inner()) == next {

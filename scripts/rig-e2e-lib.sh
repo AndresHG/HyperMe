@@ -1194,16 +1194,32 @@ panel_mail_age() {
         | last // empty
       end' "$1" 2> /dev/null
 }
-# panel_mail_age_verdict <tree>: AC-7 (frames A and C): the seed's mail row says its thread's age
-# as the mockups write it (now, 12 min, 2 h, yesterday: the seed's newest message is no older than
-# the day before), not a date from the thread's time read wrong. Says the fault.
+# panel_mail_age_verdict <tree> <minutes>: AC-7 (frames A and C): the seed's mail row says its
+# thread's age, <minutes> since its newest message (the store's `received_at`), as the mockups write
+# it: "now" under 2 minutes, "N min" or "N h" within one of it, "yesterday" an hour or more on.
+# Not a date: the run moves the seed's newest message into the 24 hours before it starts. Says
+# the fault.
 panel_mail_age_verdict() {
-  local age
+  local age n
   age=$(panel_mail_age "$1")
-  if ! printf '%s\n' "$age" | grep -Eqx 'now|[0-9]+ min|[0-9]+ h|yesterday'; then
-    echo "the mail row's age says '${age}', not now, minutes, hours or yesterday"
-    return 1
-  fi
+  case "$2" in
+    '' | *[!0-9]*) echo "the store has no time for the seed's thread ('${2}'), so its age cannot be checked"; return 1 ;;
+  esac
+  case "$age" in
+    now) [ "$2" -lt 2 ] && return 0 ;;
+    *" min") n=${age% min}; [ "$((n - $2))" -le 1 ] && [ "$(($2 - n))" -le 1 ] && return 0 ;;
+    *" h") n=${age% h}; [ "$((n - $2 / 60))" -le 1 ] && [ "$(($2 / 60 - n))" -le 1 ] && return 0 ;;
+    yesterday) [ "$2" -ge 60 ] && return 0 ;;
+  esac
+  echo "the mail row's age says '${age}', for a thread whose newest message came $2 min ago"
+  return 1
+}
+# mail_minutes <thread>: minutes since that thread's newest message, from the store; empty when
+# the store has no such thread.
+mail_minutes() {
+  local at
+  at=$(task_db "SELECT MAX(received_at) FROM mail_meta WHERE id = '$1'")
+  [ -n "$at" ] && echo $((($(date +%s) - at) / 60))
 }
 
 # panel_ring_verdict <lit before> <lit after>: AC-7's "showing To do clears both parts of the
@@ -1325,7 +1341,7 @@ panel_tabs_show_the_seed() {
       order=$(panel_task_order_verdict "$work/panel/tree.jsonl" \
         "$(task_db "SELECT id FROM task WHERE title = 'Renew the passport' ORDER BY id LIMIT 1")" \
         "$(github_task)") || why="${why:+$why; }$order"
-      order=$(panel_mail_age_verdict "$work/panel/tree.jsonl") || why="${why:+$why; }$order"
+      order=$(panel_mail_age_verdict "$work/panel/tree.jsonl" "$(mail_minutes thread-t1)") || why="${why:+$why; }$order"
       ring=$(panel_ring_verdict "$before" "$opened") || why="${why:+$why; }on opening, $ring"
       if [ -z "$why" ]; then
         rig_post /rig/panel/2 '{"n":1}' > /dev/null

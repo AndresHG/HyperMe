@@ -2132,8 +2132,9 @@ fn hold_card_keys(app: &AppHandle) {
     }
 }
 
-/// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a).
-fn unix_ms() -> u64 {
+/// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a),
+/// and the quick panel's ages and re-reads (spec 1049 AC-7).
+pub(crate) fn unix_ms() -> u64 {
     (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64
 }
 

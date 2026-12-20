@@ -224,7 +224,7 @@ order_case() { # <want 0|1> <case> <task ids in the tree's order>
 order_case 0 "AC-7 (5.7): the overdue task's row, then the GitHub task's" "5 9"
 order_case 1 "AC-7 (5.7): the GitHub task before the overdue task is red" "9 5"
 order_case 1 "AC-7 (5.7): a task row missing is red" "5"
-age_case() { # <want 0|1> <case> <age line>
+age_case() { # <want 0|1> <case> <age line> <minutes since the newest message>
   local want=$1 name=$2 got=0
   (
     setup tabs > /dev/null
@@ -236,16 +236,20 @@ age_case() { # <want 0|1> <case> <age line>
       [ -z "$3" ] || printf '{"depth":3,"id":null,"role":"AXStaticText","value":"%s"}\n' "$3"
       printf '{"depth":2,"id":"click-to-choose","role":"AXStaticText","value":"Click to choose"}\n'
     } > "$work/tree.jsonl"
-    panel_mail_age_verdict "$work/tree.jsonl"
+    panel_mail_age_verdict "$work/tree.jsonl" "$4"
   ) > "$scratch/tabs.out" 2>&1 || got=1
   if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
 }
-age_case 0 "AC-7: a mail row that says now" "now"
-age_case 0 "AC-7: a mail row that says 12 min" "12 min"
-age_case 0 "AC-7: a mail row that says 2 h" "2 h"
-age_case 0 "AC-7: a mail row that says yesterday" "yesterday"
-age_case 1 "AC-7: a mail row dated from a thread time read wrong (1 Jan) is red" "1 Jan"
-age_case 1 "AC-7: a mail row with no age is red (Click to choose is not its age)" ""
+age_case 0 "AC-7: a mail row that says now, a minute after its message" "now" 1
+age_case 0 "AC-7: a mail row that says 12 min, 12 minutes after" "12 min" 12
+age_case 0 "AC-7: a mail row that says 2 h, 150 minutes after" "2 h" 150
+age_case 0 "AC-7: a mail row that says yesterday, 20 hours after" "yesterday" 1200
+age_case 1 "AC-7: 'now' for a message 20 hours old is red (a clock read wrong)" "now" 1200
+age_case 1 "AC-7: '12 min' for a message 40 minutes old is red" "12 min" 40
+age_case 1 "AC-7: '2 h' for a message 20 hours old is red" "2 h" 1200
+age_case 1 "AC-7: a date (1 Jan) is red" "1 Jan" 1200
+age_case 1 "AC-7: a mail row with no age is red (Click to choose is not its age)" "" 1200
+age_case 1 "AC-7: no time for the thread in the store is red" "now" ""
 minute_case() { # <want 0|1> <case> <reads json>
   local want=$1 name=$2 got=0
   (setup tabs > /dev/null && panel_minute_read_verdict "$3" 1800000060000) > "$scratch/tabs.out" 2>&1 || got=1
