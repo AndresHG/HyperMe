@@ -31,7 +31,9 @@ runs:
       # macos-26 (approve-images.yml), whose fonts draw a pixel apart from the owner's Mac. On the
       # owner's Mac they are left to pages-look.yml's "Bubble renders (Swift, macos-26)", which
       # compares every reference on every pull request that can change them.
-      run: swift test $( [ "$RUNNER_ENVIRONMENT" = github-hosted ] || echo --skip QuickPanelRenderTests ) 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
+      env:
+        HYPER_SKIP: ${{ runner.environment != 'github-hosted' && '--skip QuickPanelRenderTests' || '' }}
+      run: swift test $HYPER_SKIP 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
 
     - name: Native bubble, measuring build (spec 391, AC-23)
       # The same tests compiled as the gate's measuring build (`HYPER_SPIKE`, which
@@ -41,7 +43,8 @@ runs:
       working-directory: ${{ runner.temp }}/HyperMeBubble
       env:
         HYPERME_SWIFT_HYPER_SPIKE: "1"
-      run: swift test $( [ "$RUNNER_ENVIRONMENT" = github-hosted ] || echo --skip QuickPanelRenderTests ) 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
+        HYPER_SKIP: ${{ runner.environment != 'github-hosted' && '--skip QuickPanelRenderTests' || '' }}
+      run: swift test $HYPER_SKIP 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
 
     # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
     # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.

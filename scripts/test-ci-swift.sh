@@ -159,7 +159,8 @@ fi
 # AC-6: every `swift test` runs in a copy of the package outside the checkout, and the checkout
 # is emptied first, so neither a relative nor an absolute path reaches the repository. The steps
 # live once, in .github/actions/swift-bubble (issue 1111), and must be exactly these, comments and
-# blank lines aside: a `|| true`, a step-level `if:` or a `continue-on-error` would let a red
+# blank lines aside (HYPER_SKIP, spec 1049 R-25, leaves the quick panel's text-heavy renders to
+# pages-look's hosted job on the owner's Mac, whose fonts differ from the references' macos-26): a `|| true`, a step-level `if:` or a `continue-on-error` would let a red
 # test look green. The tests' output is kept for the ledger (issue 764) through `tee`, which
 # `shell: bash` (`-eo pipefail`) cannot hide a failure behind; the folder it goes to is written
 # before the checkout is emptied, outside it.
@@ -178,13 +179,16 @@ want_steps='  steps:
     - name: Native bubble (spec 391, AC-20)
       shell: bash
       working-directory: ${{ runner.temp }}/HyperMeBubble
-      run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
+      env:
+        HYPER_SKIP: ${{ runner.environment != '"'"'github-hosted'"'"' && '"'"'--skip QuickPanelRenderTests'"'"' || '"'"''"'"' }}
+      run: swift test $HYPER_SKIP 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
     - name: Native bubble, measuring build (spec 391, AC-23)
       shell: bash
       working-directory: ${{ runner.temp }}/HyperMeBubble
       env:
         HYPERME_SWIFT_HYPER_SPIKE: "1"
-      run: swift test 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
+        HYPER_SKIP: ${{ runner.environment != '"'"'github-hosted'"'"' && '"'"'--skip QuickPanelRenderTests'"'"' || '"'"''"'"' }}
+      run: swift test $HYPER_SKIP 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble-spike.swift.txt"
     - name: Keep the reports for the ledger
       if: always()
       uses: actions/upload-artifact@v4
