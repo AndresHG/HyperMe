@@ -83,7 +83,9 @@ tests="$tests panel_reads_again_on_the_minute"
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
 tests="$tests panel_github_yes_click_closes"
-tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
+tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame"
+# Spec 1049 AC-10a (slice 5): a Draft parked by a click on Hyper comes back when the panel closes.
+tests="$tests panel_parked_draft_returns panel_mail_summarise"
 # Spec 92 R-21 (tasks::today_changed): Home's Today, open, shows a task typed in the ask box.
 tests="$tests home_follows_a_typed_task"
 # Spec 1049 AC-7 (frames A and C): at the day's turn, To do reads again by itself and its header
@@ -99,12 +101,25 @@ tests="$tests panel_join_refused_says_why"
 tests="$tests panel_todo_empty"
 # Spec 1049 AC-7 (Dictations' empty line, slice 4): the same start with an empty history.
 tests="$tests panel_dictations_empty"
+# Spec 1049 AC-7 (Chat's empty line, slice 5): the same start, with no chat.
+tests="$tests panel_chat_empty"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
 # Spec 1049 AC-7 (5.7, R-9; slice 4's mutants): Dictations follows a dictation that ends while it
 # shows, and an opening on Dictations reads first; the same start, after the test above.
 tests="$tests panel_dictations_follow_new_ones"
+# Spec 1049 slice 5 (AC-7's Chat part, AC-10, AC-10a, #1107), in a start of its own (`chat`): a
+# thread asked through the box, the clicks on it, a typed question streaming, a typed command's
+# card, a dictation into the box, the box's claim, ⌘↑ on each tab, and, last, the idle close.
+tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_ask_reaches_chat panel_ask_command_card"
+tests="$tests panel_dictation_into_box panel_pop_out"
+# The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
+# PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
+tests="$tests panel_box_takes_a_dictation panel_idle_close"
+# Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
+# own (`cards`) with a task due a few minutes after it starts.
+tests="$tests panel_holds_cards"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -2993,6 +3008,621 @@ panel_dictation_actions() {
   report "$t" "$why"
 }
 
+# --- Spec 1049 slice 5: Chat and the ask box (AC-7's Chat part, AC-10, AC-10a, #1107) ----------
+#
+# The `chat` start (scripts/rig-e2e.sh), no Google account: its first test asks three questions in
+# one thread through the box's own command (`sheet_ask`, chat_seed), so Chat has a thread whose
+# newest answer holds a link; the cleanup stand-in answers each by its words, newest first, and
+# streams the fourth a word at a time, CHAT_PIECE_MS apart (rig.rs, `piece_ms`). Its speech
+# stand-in says BOX_SAID 1.5 s after each end of speech, so "Writing…" stays long enough to read.
+# The `cards` start has one task due a few minutes after it starts (rig.rs, `due_at`), whose nudge
+# rises ten minutes ahead of it, at the time in <work>/cards/nudge.at.
+#
+# The panel's elements these tests read, as slice 5's Swift half names them (the coordinator's
+# contract of 20 December 2026):
+#   turn:<id>                 a turn's answer, its words as label and value ("Thinking…" while
+#                             it waits); the pending turn is turn:pending
+#   turn:<id>:question        its question
+#   chat:new, chat:older      New and "Older chats in HyperMe"
+#   ask                       the ask box (an AXTextField), its text as value, `focused` when it
+#                             has the cursor
+#   ask-line                  the line under it: "Listening…", "Writing…" or empty
+CHAT_Q1="which lighthouse is the tallest in the world"
+# shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
+CHAT_A1="The tallest lighthouse in the world is the Jeddah Light in Saudi Arabia, a steel tower about one hundred and thirty three metres tall that stands at the entrance of the port and also serves as a control tower for the ships that come and go."
+CHAT_Q2="when do the tides turn each day"
+# shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
+CHAT_A2="Most coasts see two high tides and two low tides every day, about twelve hours and twenty five minutes apart, so the tide turns roughly every six hours and the times move a little less than an hour later from one day to the next."
+CHAT_Q3="where can I read about leap years"
+CHAT_LINK="https://docs.example.com/leap-years"
+CHAT_A3="You can read about leap years at $CHAT_LINK and in any good almanac."
+CHAT_STREAM_Q="how many days are in a leap year"
+CHAT_STREAM_A="A leap year has three hundred and sixty six days, one more than a common year, because February gets a twenty ninth day to keep the calendar in step with the seasons."
+# shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
+CHAT_PIECE_MS=300
+# Chat's line with no thread (spec 391 R-22, as interface.md has it).
+PANEL_NO_CHATS="No chats yet"
+PANEL_OLDER_CHATS="Older chats in HyperMe"
+# A typed command (AC-10): the scenario's scripted add_tasks call for "call the bank".
+PANEL_ASK_COMMAND="Hyper, add a task to call the bank"
+# A dictation into the box (AC-10): the speech stand-in's words and the cleanup stand-in's answer.
+# shellcheck disable=SC2034 # the speech stand-in's words (scripts/rig-e2e.sh)
+BOX_SAID="the meeting moved to friday"
+BOX_WORDS="The meeting moved to Friday."
+BOX_LISTENING="Listening…"
+BOX_WRITING="Writing…"
+# The task whose nudge rises while the panel is open (`cards`, AC-10a).
+CARD_TASK="Send the invoice"
+# The `idle` start's quiet time, in seconds, in place of two minutes (spec 1049 AC-10a, "with the
+# rig's clock"): scripts/rig-e2e.sh hands it to the app as HYPERME_RIG_SHEET_IDLE_MS, which a rig
+# build reads once at start. The app looks at the quiet time every PANEL_IDLE_POLL_S seconds
+# (runtime::watch_sheet_idle, POINTER_POLL), so a close comes up to that much after it.
+PANEL_IDLE_S=10
+PANEL_IDLE_POLL_S=5
+# sheet_idle_ms_of <start>: the quiet time that start's app gets, in ms; empty for the default.
+sheet_idle_ms_of() { if [ "$1" = idle ]; then echo $((PANEL_IDLE_S * 1000)); fi; }
+
+# real_gesture <args…>: a real pointer or key event from the gesture helper
+# (rig/fixture/Gesture.swift, built by scripts/rig-e2e.sh as RIG_GESTURE); fails without it.
+real_gesture() { [ -n "${RIG_GESTURE:-}" ] && "$RIG_GESTURE" "$@" > /dev/null 2>&1; }
+# panel_event <kind> [json]: one event of 7.2 to the open panel (`POST /rig/panel/<kind>`); fails
+# when no panel took it.
+panel_event() { rig_post "/rig/panel/$1" "${2:-}" | jq -e '.delivered == true' > /dev/null 2>&1; }
+# ask_edit <text> <caret>: the box's text and caret as Swift reports an edit (`ask_edited`).
+ask_edit() { panel_event 3 "$(jq -cn --arg t "$1" --argjson c "$2" '{text: $t, caret: $c}')"; }
+# ask_submit <text>: ↵ in the box (`ask_submit`), not a held key's repeat.
+ask_submit() { panel_event 4 "$(jq -cn --arg t "$1" '{text: $t, repeat: false}')"; }
+# box_text: the box's text in the last tree read.
+box_text() { panel_text "$work/panel/tree.jsonl" ask; }
+box_focused() { panel_read && jq -e 'select(.id == "ask" and .focused == true)' "$work/panel/tree.jsonl" > /dev/null 2>&1; }
+box_text_is() { panel_read && [ "$(box_text)" = "$1" ]; }
+box_has() { panel_read && [[ "$(box_text)" == *"$1"* ]]; }
+box_line_is() { panel_read && [ "$(panel_text "$work/panel/tree.jsonl" ask-line)" = "$1" ]; }
+chat_shown() { panel_read && [ "$(panel_shown_tab "$work/panel/tree.jsonl")" = tab:chat ]; }
+# panel_chat: the panel open (panel_open), then Chat's tab event; read into <work>/panel/tree.jsonl.
+# Prints why and fails when it did not show.
+panel_chat() {
+  panel_open || return 1
+  if ! panel_event 2 '{"n":1}'; then
+    echo "the Chat tab's event reached no panel"
+    return 1
+  fi
+  until_n 5 chat_shown || { echo "the tab shown is '$(panel_shown_tab "$work/panel/tree.jsonl")', not Chat"; return 1; }
+}
+# chat_turn_of <question>: the id of the newest turn that asked exactly it; empty when none.
+chat_turn_of() { sql "SELECT max(id) FROM chat_turns WHERE question = '$1'"; }
+chat_turns_now() { sql "SELECT count(*) FROM chat_turns"; }
+turn_answered() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND question = '$2' AND state = 'answered'")" -ge 1 ] 2> /dev/null; }
+# asked_count <words>: how many model requests, on any of the stand-in's ports, carried those words;
+# empty when the rig gave no JSON answer.
+asked_count() {
+  local body
+  body=$(rig_get /rig/said)
+  [ -n "$body" ] && printf '%s' "$body" | jq -er --arg w "$1" '[.[] | .[] | .[] | select(contains($w))] | length' 2> /dev/null
+}
+# chat_seed: CHAT_Q1 to CHAT_Q3 asked in one thread through the box's command, each waited for
+# answered in the store. Prints why and fails when one was not.
+chat_seed() {
+  local thread=null q got
+  for q in "$CHAT_Q1" "$CHAT_Q2" "$CHAT_Q3"; do
+    invoke seed sheet_ask "{\"thread\":$thread,\"text\":$(jq -n --arg t "$q" '$t')}"
+    got=$(answer seed)
+    thread=$(echo "$got" | jq -r '.ok.thread // empty' 2> /dev/null)
+    if ! [[ "$thread" =~ ^[0-9]+$ ]]; then echo "asking '$q' answered: $got"; return 1; fi
+    until_n 30 turn_answered "$thread" "$q" || { echo "'$q' was not answered in the store in 30 s"; return 1; }
+  done
+}
+# panel_frame <tree> <accessibility id>: that element's frame, "x y w h" rounded; fails when none.
+panel_frame() {
+  jq -er --arg id "$2" 'select(.id == $id) | .frame | select(type == "array" and length == 4)
+    | map(round) | join(" ")' "$1" 2> /dev/null | head -1 | grep .
+}
+
+# panel_chat_thread_verdict <tree> <newest turn> <oldest turn> <newest answer>: AC-7 (5.7): Chat is
+# shown, scrolled to its newest turn: the newest answer is whole and drawn between the tabs and the
+# box, the oldest is scrolled above the tabs or not drawn, and New and "Older chats in HyperMe"
+# show. Says each fault.
+panel_chat_thread_verdict() {
+  local bad=0 tabs box frame top bottom
+  if [ "$(panel_shown_tab "$1")" != tab:chat ]; then echo "the tab shown is '$(panel_shown_tab "$1")', not Chat"; bad=1; fi
+  if [ "$(panel_text "$1" "turn:$2")" != "$4" ]; then echo "turn:$2 says '$(panel_text "$1" "turn:$2")', not the newest answer"; bad=1; fi
+  tabs=$(panel_frame "$1" tab:chat)
+  box=$(panel_frame "$1" ask)
+  frame=$(panel_frame "$1" "turn:$2")
+  if [ -z "$tabs" ] || [ -z "$box" ] || [ -z "$frame" ]; then
+    echo "no frame for the Chat tab, the box or turn:$2"
+    bad=1
+  else
+    # shellcheck disable=SC2086 # four numbers each
+    top=$(set -- $tabs; echo $(($2 + $4)))
+    # shellcheck disable=SC2086
+    bottom=$(set -- $box; echo "$2")
+    # shellcheck disable=SC2086
+    set -- "$1" "$2" "$3" $frame
+    if [ "$5" -lt $((top - 1)) ] || [ $(($5 + $7)) -gt $((bottom + 1)) ]; then
+      echo "turn:$2 is drawn at y $5 to $(($5 + $7)), outside the view between the tabs ($top) and the box ($bottom)"
+      bad=1
+    fi
+    if frame=$(panel_frame "$1" "turn:$3"); then
+      # shellcheck disable=SC2086
+      set -- "$1" "$2" "$3" $frame
+      if [ $(($5 + $7)) -gt $((top + 1)) ]; then echo "the oldest answer, turn:$3, is still in view: Chat is not scrolled to its newest turn"; bad=1; fi
+    fi
+  fi
+  if ! panel_has "$1" chat:new; then echo "no New (chat:new)"; bad=1; fi
+  if [ "$(panel_text "$1" chat:older)" != "$PANEL_OLDER_CHATS" ]; then echo "no '$PANEL_OLDER_CHATS' (chat:older says '$(panel_text "$1" chat:older)')"; bad=1; fi
+  return "$bad"
+}
+# panel_chat_empty_verdict <tree>: AC-7 (spec 391 R-22): with no thread, Chat is shown and says
+# "No chats yet", with no turn, no New and no "Older chats in HyperMe". Says each fault.
+panel_chat_empty_verdict() {
+  local said turns bad=0
+  if [ "$(panel_shown_tab "$1")" != tab:chat ]; then echo "the tab shown is '$(panel_shown_tab "$1")', not Chat"; bad=1; fi
+  said=$(jq -r --arg w "$PANEL_NO_CHATS" 'select([.value, .title, .label] | index($w)) | "yes"' "$1" 2> /dev/null | head -1)
+  if [ "$said" != yes ]; then echo "Chat does not say '$PANEL_NO_CHATS'"; bad=1; fi
+  turns=$(jq -r 'select((.id // "") | test("^turn:")) | .id' "$1" 2> /dev/null | grep -c .)
+  if [ "$turns" != 0 ]; then echo "Chat shows $turns turn elements"; bad=1; fi
+  if panel_has "$1" chat:new; then echo "New shows with no thread"; bad=1; fi
+  if panel_has "$1" chat:older; then echo "'$PANEL_OLDER_CHATS' shows with no thread"; bad=1; fi
+  return "$bad"
+}
+# AC-7 (the empty line, start `empty`): Chat with no thread says its one line.
+panel_chat_empty() {
+  local t=panel_chat_empty why
+  if why=$(panel_chat); then
+    panel_keep "$t"
+    why=$(panel_chat_empty_verdict "$work/panel/tree.jsonl")
+  fi
+  panel_close
+  report "$t" "$why"
+}
+# AC-7 (5.7, the owner's answers of 20 December 2026; `chat`): a thread of three turns, asked
+# through the box's own command; the panel opened on Chat shows it scrolled to the newest turn,
+# with New and "Older chats in HyperMe".
+panel_chat_shows_the_thread() {
+  local t=panel_chat_shows_the_thread why newest oldest
+  if why=$(chat_seed) && why=$(panel_chat); then
+    newest=$(chat_turn_of "$CHAT_Q3")
+    oldest=$(chat_turn_of "$CHAT_Q1")
+    sleep 0.5
+    panel_read
+    panel_keep "$t"
+    why=$(panel_chat_thread_verdict "$work/panel/tree.jsonl" "$newest" "$oldest" "$CHAT_A3")
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_link_verdict <opened> <clipboard> <marker> <still open>: AC-7, AC-10: a click on a link in
+# an answer opened that link (the rig's record, `chat_open_link`), copied nothing, and left the
+# panel open (5.7). Says each fault.
+panel_link_verdict() {
+  local bad=0
+  if ! printf '%s\n' "$1" | grep -qxF "$CHAT_LINK"; then echo "the link did not open: the rig recorded '$(printf '%s' "$1" | tr '\n' ' ')'"; bad=1; fi
+  if [ "$2" != "$3" ]; then echo "a click on the link copied '${2}'"; bad=1; fi
+  if [ "$4" != yes ]; then echo "the panel closed when the link opened"; bad=1; fi
+  return "$bad"
+}
+# AC-7 (5.7; `chat`, after the thread is seeded): a click on the newest, finished answer (the
+# `copy` intent Swift sends) puts the whole answer on the clipboard at once and says "Copied"; a
+# click on its link (`open`) opens the link through the rig's record, copies nothing and keeps the
+# panel; a real click on the question, at its frame, copies nothing. The clipboard is put back.
+panel_chat_click_copies() {
+  local t=panel_chat_click_copies why turn was="" kept=no marker at still
+  marker="rig clipboard $RANDOM$RANDOM"
+  turn=$(chat_turn_of "$CHAT_Q3")
+  if [ -z "$turn" ]; then
+    why="no turn asked '$CHAT_Q3' in the store (panel_chat_shows_the_thread seeds it)"
+  elif why=$(panel_chat); then
+    was=$(clip)
+    kept=yes
+    printf '%s' "$marker" | pbcopy
+    if ! panel_intent "turn:$turn" copy; then
+      why="a click on turn:$turn's answer reached no panel"
+    elif ! until_n 2 clip_is "$CHAT_A3" || ! until_n 3 info_is "$PANEL_COPIED"; then
+      panel_keep "$t-copy"
+      why="a click on turn:$turn's answer: $(panel_copy_verdict "$(clip)" "$CHAT_A3" "$(panel_text "$work/panel/tree.jsonl" info)")"
+    elif ! printf '%s' "$marker" | pbcopy || ! panel_intent "turn:$turn/link:0" open; then
+      why="a click on turn:$turn's link reached no panel"
+    else
+      until_n 5 opened "$CHAT_LINK"
+      sleep 1
+      still=$(panel_read && echo yes || echo no)
+      panel_keep "$t-link"
+      if ! why=$(panel_link_verdict "$(rig_opened)" "$(clip)" "$marker" "$still"); then
+        :
+      elif ! at=$(panel_point "$work/panel/tree.jsonl" "turn:$turn:question"); then
+        why="no turn:$turn:question with a frame to click"
+      elif ! real_gesture click "${at% *}" "${at#* }"; then
+        why="no real click on the question (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+      elif sleep 1 && ! clip_is "$marker"; then
+        why="a real click on the question copied '$(clip)'"
+      fi
+    fi
+  fi
+  real_gesture move 5 5
+  if [ "$kept" = yes ]; then printf '%s' "$was" | pbcopy; fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_answer_to <tree> <question>: the answer drawn for the newest turn that asked exactly
+# <question> ("turn:<id>:question" → "turn:<id>"), as a JSON string; empty while that turn has no
+# answer element or only its "Thinking…".
+panel_answer_to() {
+  jq -sc --arg q "$2" '
+    ([.[] | select((.id // "") | test("^turn:.*:question$")) | select((.value // .label // .title // "") == $q)
+      | .id | rtrimstr(":question")] | last) as $turn
+    | if $turn == null then empty else
+        [.[] | select(.id == $turn) | (.value // .label // .title // "") | tostring
+          | select(. != "" and . != "Thinking…")] | last // empty
+      end' "$1" 2> /dev/null
+}
+# panel_stream_verdict <tree> <answers> <answer> <said>: AC-10: a typed question switched the panel
+# to Chat and its answer streamed there: the answers read while it came (one JSON string a line)
+# grew, each the start of the whole answer, at least two before the whole, the last the whole; and
+# the stand-in model was asked it (<said> requests). Says each fault. That Swift gets at most one
+# update a frame is the Rust test of the coalescing (quick_panel::tests), not read here.
+panel_stream_verdict() {
+  local bad=0 partial last
+  if [ "$(panel_shown_tab "$1")" != tab:chat ]; then echo "after ↵ the tab shown is '$(panel_shown_tab "$1")', not Chat"; bad=1; fi
+  if ! [ "${4:-0}" -ge 1 ] 2> /dev/null; then echo "the stand-in model was not asked the question (${4:-unread})"; bad=1; fi
+  if jq -e -s --arg a "$3" 'any(.[]; type != "string" or (. as $p | $a | startswith($p) | not))' "$2" > /dev/null 2>&1; then
+    echo "an answer read while it streamed is not the start of the whole answer: $(jq -r -s --arg a "$3" '[.[] | select(. as $p | $a | startswith($p) | not)] | first' "$2" 2> /dev/null)"
+    bad=1
+  fi
+  partial=$(jq -s --arg a "$3" '[.[] | select(. != "" and . != $a)] | unique | length' "$2" 2> /dev/null)
+  last=$(jq -r -s 'last // ""' "$2" 2> /dev/null)
+  if ! [ "${partial:-0}" -ge 2 ] 2> /dev/null; then echo "the answer did not stream: ${partial:-no} partial answers read before the whole"; bad=1; fi
+  if [ "$last" != "$3" ]; then echo "the answer ended as '${last}', not the stand-in's whole answer"; bad=1; fi
+  return "$bad"
+}
+# AC-10 (`chat`): with the panel open on To do, a question typed in the box (`ask_edited`, then ↵,
+# `ask_submit`) switches the panel to Chat, where the stand-in's answer streams a word at a time
+# into the thread shown and ends whole. Every answer read on the way is kept (<test>-answers.jsonl).
+panel_ask_reaches_chat() {
+  local t=panel_ask_reaches_chat why answers="$work/panel/panel_ask_reaches_chat-answers.jsonl" got
+  if why=$(panel_open); then
+    : > "$answers"
+    if ! ask_edit "$CHAT_STREAM_Q" "${#CHAT_STREAM_Q}" || ! ask_submit "$CHAT_STREAM_Q"; then
+      why="the typed question reached no panel"
+    else
+      got=""
+      for _ in $(seq 1 80); do
+        if panel_read; then
+          got=$(panel_answer_to "$work/panel/tree.jsonl" "$CHAT_STREAM_Q")
+          [ -z "$got" ] || [ "$got" = "$(tail -1 "$answers" 2> /dev/null)" ] || echo "$got" >> "$answers"
+        fi
+        [ "$got" = "$(jq -cn --arg a "$CHAT_STREAM_A" '$a')" ] && break
+        sleep 0.2
+      done
+      panel_keep "$t"
+      why=$(panel_stream_verdict "$work/panel/tree.jsonl" "$answers" "$CHAT_STREAM_A" "$(asked_count "$CHAT_STREAM_Q")")
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_command_card_verdict <panel gone> <card> <task>: AC-10 (R-53): a typed "Hyper, add a task
+# …" closed the panel, its card took the panel's place (pill_view's kind `card`, with the task's
+# title on the pill), and the task is in the store. Says each fault.
+panel_command_card_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "the panel is still open after the command"; bad=1; fi
+  if [ "$2" != yes ]; then echo "no card with the task shown after the command"; bad=1; fi
+  if [ "$3" != yes ]; then echo "no task titled 'Call the bank' in the store"; bad=1; fi
+  return "$bad"
+}
+command_card_shown() { card_view && page_has pill "Call the bank"; }
+# AC-10 (R-53; `chat`): "Hyper, add a task to call the bank" typed in the box goes through the
+# router (the scenario's scripted add_tasks call): the panel closes and the task's card shows.
+panel_ask_command_card() {
+  local t=panel_ask_command_card why gone card task
+  if why=$(panel_open); then
+    if ! ask_edit "$PANEL_ASK_COMMAND" "${#PANEL_ASK_COMMAND}" || ! ask_submit "$PANEL_ASK_COMMAND"; then
+      why="the typed command reached no panel"
+    else
+      gone=$(until_n 10 panel_gone && echo yes || echo no)
+      card=$(until_n 15 command_card_shown && echo yes || echo no)
+      task=$(until_n 10 task_titled "Call the bank" && echo yes || echo no)
+      why=$(panel_command_card_verdict "$gone" "$card" "$task")
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_box_dictation_verdict <text> <before> <after> <words> <turns before> <turns after>: AC-10:
+# a dictation with the box's caret between <before> and <after> put <words> there, and the ↵ sent
+# while "Writing…" showed asked nothing (no new turn in Chat's store). Says each fault.
+panel_box_dictation_verdict() {
+  local bad=0
+  case "$1" in
+    "$2"*"$4"*"$3") ;;
+    *) echo "the box says '${1}', not the dictated words between '$2' and '$3'"; bad=1 ;;
+  esac
+  if [ -z "$5" ] || [ "$5" != "$6" ]; then echo "the ↵ during Writing… asked Chat: ${5:-?} turns before, ${6:-?} after"; bad=1; fi
+  return "$bad"
+}
+# panel_box_cancel_verdict <text> <kept> <line> <newest done before> <newest done after>: AC-10:
+# Esc while listening cancelled the dictation: the box still says <kept>, its line is empty again,
+# and no dictation was done. Says each fault.
+panel_box_cancel_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "after Esc while listening the box says '${1}', not '$2'"; bad=1; fi
+  if [ -n "$3" ]; then echo "after Esc while listening the box's line still says '$3'"; bad=1; fi
+  if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while listening (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
+  return "$bad"
+}
+# AC-10 (`chat`): the box takes the cursor (`ask_focus`), its text "Note:  end" with the caret
+# after "Note: "; a scripted dictation (/rig/press) says "Listening…" then "Writing…" under the
+# box, a ↵ while "Writing…" shows sends nothing, and the cleaned words land at the caret. Then
+# "Keep this", a second press and Esc in the box (`ask_escape`) while listening: the dictation
+# is cancelled and nothing lands.
+panel_dictation_into_box() {
+  local t=panel_dictation_into_box why before was text="Note:  end"
+  if why=$(panel_open); then
+    if ! panel_event 5; then
+      why="ask_focus reached no panel"
+    elif ! until_n 5 box_focused; then
+      why="the box did not take the cursor after ask_focus"
+    elif ! ask_edit "$text" 6 || ! until_n 3 box_text_is "$text"; then
+      why="the box says '$(box_text)', not the edited '$text'"
+    elif ! press; then
+      why="the rig sent no press"
+    elif ! until_fast 15 box_line_is "$BOX_LISTENING"; then
+      panel_keep "$t-listening"
+      why="the box's line never said $BOX_LISTENING during the press (it says '$(panel_text "$work/panel/tree.jsonl" ask-line)')"
+    elif ! until_n 10 box_line_is "$BOX_WRITING"; then
+      panel_keep "$t-writing"
+      why="the box's line never said $BOX_WRITING after the press (it says '$(panel_text "$work/panel/tree.jsonl" ask-line)')"
+    else
+      before=$(chat_turns_now)
+      ask_submit "$text"
+      until_n 20 box_has "$BOX_WORDS"
+      sleep 2
+      panel_read
+      panel_keep "$t-landed"
+      why=$(panel_box_dictation_verdict "$(box_text)" "Note: " " end" "$BOX_WORDS" "$before" "$(chat_turns_now)")
+    fi
+    if [ -z "$why" ]; then
+      until_n 20 pill_settled
+      was=$(newest_done)
+      if ! ask_edit "Keep this" 9 || ! until_n 3 box_text_is "Keep this"; then
+        why="the box says '$(box_text)', not the edited 'Keep this'"
+      elif ! press || ! until_fast 15 box_line_is "$BOX_LISTENING"; then
+        why="the second press never said $BOX_LISTENING"
+      elif ! panel_event 12; then
+        why="Esc in the box (ask_escape) reached no panel"
+      else
+        sleep 6
+        panel_read
+        panel_keep "$t-cancelled"
+        why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)")
+      fi
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_box_claim_verdict <answer with the panel closed> <open after> <text> <words>: #1107
+# (`claim_ask_cursor`): the box's claim is refused while the panel is closed (the command answers
+# an error); with the panel open the claim restarts its quiet time (still open later than the
+# quiet time and a poll after it opened, less than the quiet time after the claim), and a
+# dictation then lands in the box. Says each fault.
+panel_box_claim_verdict() {
+  local bad=0
+  if ! echo "$1" | jq -e 'has("err")' > /dev/null 2>&1; then echo "with the panel closed the box's claim answered ${1:-nothing}, not an error"; bad=1; fi
+  if [ "$2" != yes ]; then echo "the panel closed within two minutes of the box's claim: the claim did not restart its quiet minutes"; bad=1; fi
+  case "$3" in *"$4"*) ;; *) echo "after the claim a dictation did not land in the box (it says '${3}')"; bad=1 ;; esac
+  return "$bad"
+}
+# #1107 (`claim_ask_cursor` → `Ok(())`; `idle`): sheet_ask_focus with the panel closed is refused
+# (the panel's own events cannot reach the claim then: /rig/panel/5 is delivered to no panel);
+# then the panel opened, the box claimed (`ask_focus`) PANEL_IDLE_S − 2 s later, and the panel
+# still shows PANEL_IDLE_S + PANEL_IDLE_POLL_S + 1 s after it opened, by when it would have closed
+# without the claim; claimed again, a scripted dictation lands in the box.
+panel_box_takes_a_dictation() {
+  local t=panel_box_takes_a_dictation why refused late=no
+  panel_close
+  real_gesture move 5 5
+  invoke focus sheet_ask_focus '{}'
+  refused=$(answer focus)
+  if why=$(panel_open); then
+    sleep $((PANEL_IDLE_S - 2))
+    if ! panel_event 5; then
+      why="ask_focus reached no panel"
+    else
+      sleep $((PANEL_IDLE_POLL_S + 3))
+      if panel_read; then
+        late=yes
+        panel_event 5
+        press && until_n 20 box_has "$BOX_WORDS"
+      fi
+      panel_keep "$t"
+      why=$(panel_box_claim_verdict "$refused" "$late" "$(box_text)" "$BOX_WORDS")
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_pop_out_verdict <"hash gone|" for To do, Dictations and Chat> <thread>: AC-10a (R-27): ⌘↑
+# opens Home at the tab's place, To do at Home's Today, Dictations at History and Chat at the
+# thread shown, and the panel closes each time. Says each fault.
+panel_pop_out_verdict() {
+  local want="#home yes|#history yes|#chat/$2 yes|"
+  if [ -z "$2" ] || [ "$1" != "$want" ]; then
+    echo "⌘↑ on To do, Dictations and Chat opened '${1}' (address, panel gone), not '$want'"
+    return 1
+  fi
+}
+# AC-10a (R-27; `chat`): ⌘↑ on each tab opens Home at its place and closes the panel. Chat shows
+# the newest thread (panel_ask_reaches_chat's: asked from To do, so a new one).
+panel_pop_out() {
+  local t=panel_pop_out why="" got="" n want thread
+  thread=$(sql "SELECT thread_id FROM chat_turns ORDER BY id DESC LIMIT 1")
+  for n in 0 2 1; do
+    case "$n" in 0) want="#home" ;; 2) want="#history" ;; *) want="#chat/$thread" ;; esac
+    why=$(panel_open) || break
+    if [ "$n" != 0 ] && ! panel_event 2 "{\"n\":$n}"; then why="tab $n's event reached no panel"; break; fi
+    sleep 0.5
+    if ! panel_keys cmd-up; then why="⌘↑ reached no panel"; break; fi
+    until_n 10 home_is_open && until_n 5 home_at "$want"
+    got="$got$(home_hash) $(until_n 5 panel_gone && echo yes || echo no)|"
+    if home_is_open; then gone_home; fi
+    panel_close
+  done
+  [ -n "$why" ] || why=$(panel_pop_out_verdict "$got" "$thread")
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_idle_verdict <open before the quiet time> <gone after it> <open with the pointer over it>
+# <gone after it left>: AC-10a (R-26): a panel left alone is still open short of its quiet time
+# and has closed by itself after it; with the pointer over it it stays open past its quiet time,
+# and once the pointer leaves it closes (piece A: within a poll of the leaving, as the quiet time
+# has passed; the wait allows the quiet time and a poll). Says each fault.
+panel_idle_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "the panel closed before its quiet time"; bad=1; fi
+  if [ "$2" != yes ]; then echo "the panel still open after its quiet time with nothing done"; bad=1; fi
+  if [ "$3" != yes ]; then echo "the panel closed past its quiet time with the pointer over it"; bad=1; fi
+  if [ "$4" != yes ]; then echo "the panel still open its quiet time and a poll after the pointer left"; bad=1; fi
+  return "$bad"
+}
+# pointer_over <true|false>: the pointer over the panel or not, both ways: the panel's own event
+# (`pointer_over`, kind 7) and the real pointer, on the To do tab or at the screen's corner, as
+# the app may read either.
+pointer_over() {
+  local at
+  if [ "$1" = true ] && at=$(panel_point "$work/panel/tree.jsonl" tab:todo); then
+    real_gesture move "${at% *}" "${at#* }"
+  else
+    real_gesture move 5 5
+  fi
+  panel_event 7 "{\"over\":$1}"
+}
+# AC-10a (R-26; `idle`, whose quiet time is PANEL_IDLE_S): the pointer away, the panel opened and
+# left alone closes itself after its quiet time; opened again with the pointer over it, it stays
+# open past twice that, and closes once the pointer leaves. A drag delaying it, and
+# the count from the drop, is slice 6's live::panel_idle_waits_for_the_pointer.
+panel_idle_close() {
+  local t=panel_idle_close why open=no gone=no held=no closed=no
+  real_gesture move 5 5
+  if why=$(panel_open); then
+    sleep $((PANEL_IDLE_S - 3))
+    if panel_read; then
+      open=yes
+      until_n $((PANEL_IDLE_POLL_S + 6)) panel_gone && gone=yes
+    fi
+    panel_close
+    if why=$(panel_open); then
+      if ! pointer_over true; then
+        why="pointer_over reached no panel"
+      else
+        sleep $((PANEL_IDLE_S * 2 + PANEL_IDLE_POLL_S))
+        panel_read && held=yes
+        panel_keep "$t-over"
+        pointer_over false
+        until_n $((PANEL_IDLE_S + PANEL_IDLE_POLL_S + 6)) panel_gone && closed=yes
+        why=$(panel_idle_verdict "$open" "$gone" "$held" "$closed")
+      fi
+    fi
+  fi
+  real_gesture move 5 5
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_holds_verdict <open> <lit> <card while open> <card after> <its words>: AC-10a (R-53): a
+# card that rose on its own while the panel was open (the task's nudge) did not show, rang Hyper
+# (the mark lit), and rose with its words once the panel closed. Says each fault.
+panel_holds_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "the panel was not open when the nudge came"; bad=1; fi
+  if [ "$2" != true ]; then echo "Hyper's mark was not lit while the nudge waited (${2:-unread})"; bad=1; fi
+  if [ "$3" = card ]; then echo "a card showed while the panel was open"; bad=1; fi
+  if [ "$4" != card ]; then echo "no card rose after the panel closed (pill_view: ${4:-nothing})"; bad=1; fi
+  if [ "$5" != yes ]; then echo "the card that rose does not say '$CARD_TASK'"; bad=1; fi
+  return "$bad"
+}
+# AC-10a (R-53; `cards`): the panel opened 40 s before the task's nudge and left open past it; the
+# nudge's card is held (no card, the mark lit) and rises when the panel closes.
+panel_holds_cards() {
+  local t=panel_holds_cards why at now open=no lit card_open card_after words
+  at=$(cat "$work/cards/nudge.at" 2> /dev/null)
+  if [ -z "$at" ]; then
+    report "$t" "no nudge time written for the start (cards/nudge.at)"
+    return
+  fi
+  now=$(date +%s)
+  if [ $((at - now)) -gt 40 ]; then sleep $((at - now - 40)); fi
+  clear_pill
+  real_gesture move 5 5
+  if why=$(panel_open); then
+    now=$(date +%s)
+    if [ $((at - now)) -lt 10 ]; then
+      why="the panel was open only $((at - now)) s before the nudge, too late to see it held"
+    else
+      sleep $((at - now + 15))
+      panel_read && open=yes
+      panel_keep "$t-open"
+      lit=$(ring_lit)
+      card_open=$(pill_view_now | jq -r '.ok.kind // "none"' 2> /dev/null)
+      panel_close
+      until_n 15 card_view
+      card_after=$(pill_view_now | jq -r '.ok.kind // "none"' 2> /dev/null)
+      words=$(page_has pill "$CARD_TASK" && echo yes || echo no)
+      why=$(panel_holds_verdict "$open" "$lit" "$card_open" "$card_after" "$words")
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
+# parked_is <true|false>: /rig/marks says a Draft is parked, or not.
+parked_is() { [ "$(rig_get /rig/marks | jq -r '.parked | tostring' 2> /dev/null)" = "$1" ]; }
+# panel_parked_verdict <parked while open> <panel open> <Draft back> <parked after>: AC-10a (spec
+# 577 R-16): a click on Hyper over a Draft parked it and opened the panel, and the Draft came back,
+# no longer parked, when the panel closed. Says each fault.
+panel_parked_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "the Draft was not parked by the click on Hyper"; bad=1; fi
+  if [ "$2" != yes ]; then echo "the click on Hyper over the Draft opened no panel"; bad=1; fi
+  if [ "$3" != yes ]; then echo "the Draft did not come back when the panel closed"; bad=1; fi
+  if [ "$4" != yes ]; then echo "the Draft is still marked parked after it came back"; bad=1; fi
+  return "$bad"
+}
+# AC-10a (`panel`, after panel_draft_takes_the_frame): a Draft on T-1 shows; a click on Hyper
+# parks it and opens the panel; a second click closes the panel and the Draft comes back.
+panel_parked_draft_returns() {
+  local t=panel_parked_draft_returns why parked=no open=no back=no unparked=no
+  panel_close
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft panel 20 s after Draft: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    rig_post /rig/bubble-click > /dev/null
+    until_n 10 panel_read && open=yes
+    until_n 5 parked_is true && parked=yes
+    panel_keep "$t-open"
+    rig_post /rig/bubble-click > /dev/null
+    until_n 5 panel_gone
+    until_n 10 draft_shown && back=yes
+    until_n 5 parked_is false && unparked=yes
+    why=$(panel_parked_verdict "$parked" "$open" "$back" "$unparked")
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
 # home_follows_verdict <shown before> <stored> <shown after>: spec 92 R-21: Home's Today, open
 # before the ask, did not show the task, the store holds it, and Home shows it without being
 # opened again (tasks::today_changed's `home::refresh`). Says each fault.
@@ -3578,12 +4208,17 @@ start_of() {
     panel_undo_after_a_reopen | panel_github_yes_click_closes) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame | home_follows_a_typed_task | panel_reads_again_on_the_minute) echo panel ;;
+    panel_parked_draft_returns) echo panel ;;
     panel_date_turns) echo dayturn ;;
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
-    panel_todo_empty | panel_dictations_empty) echo empty ;;
+    panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
     panel_dictation_actions | panel_dictations_follow_new_ones) echo dictations ;;
+    panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
+    panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
+    panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
+    panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

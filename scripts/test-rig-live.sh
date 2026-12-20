@@ -887,6 +887,104 @@ for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 m
 done
 menu_keys_none() { local got=0; menu_keys_verdict "$scratch/no-menu-keys" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
 expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys)" menu_keys_none
+# --- Spec 1049 slice 5 (AC-9, AC-10, #1107, 5.4, 5.5): run 2e's verdicts, on made-up folders -----
+# good_folder <check> <folder>: what a passing run 2e keeps for that check; each case breaks one
+# thing in a fresh copy.
+s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
+good_folder() {
+  local d=$2 n
+  rm -rf "$d"
+  mkdir -p "$d"
+  printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
+  case "$1" in
+    focus)
+      for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
+      echo yes > "$d/gone"
+      : > "$d/keys.txt"
+      ;;
+    release)
+      printf 'keydown code=0\nkeydown code=125\n' > "$d/keys.txt"
+      printf '{"id":"click-to-choose","value":"Click to choose"}\n' > "$d/letgo.jsonl"
+      ;;
+    box)
+      printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"","focused":true}\n' > "$d/focused.jsonl"
+      printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"aa","focused":true}\n' > "$d/typed.jsonl"
+      for n in chat tab cmd4; do printf '{"id":"tab:chat","value":1}\n{"id":"ask","value":"aa","focused":true}\n' > "$d/$n.jsonl"; done
+      printf '{"id":"tab:chat","value":1}\n{"id":"ask","value":"aa","focused":false}\n' > "$d/released.jsonl"
+      s5_state 1 1 4,0 4 > "$d/released.state"
+      echo yes > "$d/gone"
+      : > "$d/keys.txt"
+      for n in 1 2 3; do printf '{"id":"ask","value":"aa","focused":true}\n' > "$d/cycle-$n.jsonl"; done
+      ;;
+    escape)
+      printf '{"id":"ask","value":"","focused":true}\n' > "$d/opened.jsonl"
+      s5_state 1 1 4,0 4 > "$d/before.state"
+      s5_state 1 1 5,0 5 > "$d/after.state"
+      printf 'keydown code=0\n' > "$d/keys.txt"
+      ;;
+    outside)
+      echo yes > "$d/gone"
+      s5_state 1 1 0,0 5 > "$d/after.state"
+      ;;
+  esac
+}
+# s5_case <want 0|1|3> <name> <check> <verdict> [<shell that breaks the folder, in it>]
+s5_case() {
+  local want=$1 name=$2 check=$3 verdict=$4 d="$scratch/s5-$3" got=0
+  good_folder "$check" "$d"
+  if [ -n "${5:-}" ]; then (cd "$d" && eval "$5"); fi
+  "$verdict" "$d" > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+s5_case 0 "AC-9: the fixture keeps the focus and its caret, and the panel's keys never reach it" focus panel_focus_stays_verdict
+s5_case 3 "AC-9: no panel opened is not measured" focus panel_focus_stays_verdict 'rm opened.jsonl'
+s5_case 1 "AC-9: the fixture not key while the panel is open is red" focus panel_focus_stays_verdict "s5_state 1 0 4,0 4 > open.state"
+s5_case 1 "AC-9: the fixture not active after the keys is red" focus panel_focus_stays_verdict "s5_state 0 1 4,0 4 > keys.state"
+s5_case 1 "AC-9: the fixture's caret moved is red" focus panel_focus_stays_verdict "s5_state 1 1 0,0 4 > after.state"
+s5_case 1 "AC-9: a ↓ that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=125' > keys.txt"
+s5_case 1 "AC-9: a ↵ that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=36' > keys.txt"
+s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=53' > keys.txt"
+s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
+s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
+
+s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
+s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'
+s5_case 1 "5.4: the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=125' > keys.txt"
+s5_case 1 "5.4: the ↓ after the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=0' > keys.txt"
+s5_case 1 "5.4: no Click to choose after the letter is red" release panel_keys_release_verdict ': > letgo.jsonl'
+s5_case 1 "5.4: no log of the fixture's keys is red" release panel_keys_release_verdict 'rm keys.txt'
+
+s5_case 0 "AC-10: the box takes the cursor, keeps its text through ⌘2, Tab and ⌘4, and lets go on Esc" box panel_ask_box_cursor_verdict
+s5_case 3 "AC-10: no panel opened is not measured" box panel_ask_box_cursor_verdict 'rm opened.jsonl'
+s5_case 1 "AC-10: no ask box in the panel is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"tab:todo\"}' > opened.jsonl"
+s5_case 1 "AC-10: a click in the box that gave it no cursor is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > focused.jsonl"
+s5_case 1 "AC-10: letters that did not land in the box are red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"value\":\"\",\"focused\":true}' > typed.jsonl"
+s5_case 1 "AC-10: a letter that reached the fixture is red" box panel_ask_box_cursor_verdict "echo 'keydown code=0' > keys.txt"
+s5_case 1 "AC-10: ⌘2 that did not show Chat is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:todo\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"aa\",\"focused\":true}\n' > chat.jsonl"
+s5_case 1 "AC-10: ⌘2 that lost the box's text is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:chat\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"\",\"focused\":true}\n' > chat.jsonl"
+s5_case 1 "AC-10: Tab that moved the cursor out of the box is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:chat\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"aa\",\"focused\":false}\n' > tab.jsonl"
+s5_case 1 "AC-10: ⌘4 that changed the tab is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:dictations\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"aa\",\"focused\":true}\n' > cmd4.jsonl"
+s5_case 1 "AC-10: Tab that reached the fixture is red" box panel_ask_box_cursor_verdict "echo 'keydown code=48' > keys.txt"
+s5_case 1 "AC-10: the box still holding the cursor after Esc is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"value\":\"aa\",\"focused\":true}' > released.jsonl"
+s5_case 1 "AC-10: Esc that cleared the box's text is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"value\":\"\",\"focused\":false}' > released.jsonl"
+s5_case 1 "AC-10: the fixture not key after Esc in the box is red" box panel_ask_box_cursor_verdict "s5_state 1 0 4,0 4 > released.state"
+s5_case 1 "AC-10: a second Esc that left the panel open is red" box panel_ask_box_cursor_verdict 'rm gone'
+s5_case 1 "AC-10: the box that no longer takes the cursor after closes and opens is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > cycle-3.jsonl"
+
+s5_case 0 "#1107: ⌥Space opens with the cursor in the box, and after Esc a letter lands in the fixture" escape panel_esc_back_verdict
+s5_case 3 "#1107: no panel after ⌥Space is not measured" escape panel_esc_back_verdict 'rm opened.jsonl'
+s5_case 1 "#1107: ⌥Space without the cursor in the box is red" escape panel_esc_back_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > opened.jsonl"
+s5_case 1 "#1107: the letter after Esc not in the fixture's field is red" escape panel_esc_back_verdict "s5_state 1 1 4,0 4 > after.state"
+s5_case 1 "#1107: the fixture not key after Esc is red" escape panel_esc_back_verdict "s5_state 0 0 5,0 5 > after.state"
+s5_case 1 "#1107: an unread text length is red" escape panel_esc_back_verdict ': > before.state'
+s5_case 1 "#1107: the letter not received by the fixture is red" escape panel_esc_back_verdict ': > keys.txt'
+
+s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict
+s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_verdict 'rm opened.jsonl'
+s5_case 1 "5.5: the panel still open after the click is red" outside panel_click_outside_verdict 'rm gone'
+s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
+s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
+
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
@@ -910,6 +1008,11 @@ verdict_for() {
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
+    panel_focus_stays) echo panel_focus_stays_verdict ;;
+    panel_keys_release) echo panel_keys_release_verdict ;;
+    panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
+    panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
+    panel_click_outside) echo panel_click_outside_verdict ;;
     *) return 1 ;;
   esac
 }

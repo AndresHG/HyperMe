@@ -844,6 +844,190 @@ data_dir=""
 report_check panel_mail_row_hover hover_verdict "$hover"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 
+# --- Run 2e: the panel and the keyboard, and the ask box (spec 1049 slice 5, AC-9, AC-10, #1107) -
+
+# A start of its own, no Google account, one task so To do has a row (and its "Click to choose"
+# line), the fixture in front, every key and click real (HID).
+# Each check keeps its trees and the fixture's keys in a folder of its own under ask-box/:
+#   focus/    the panel opened over the fixture, hovered, ↵ ↓ Esc: the fixture stays active and
+#             key, its caret does not move, and none of those keys reach it (AC-9; the resize
+#             from the grip is slice 6's)
+#   release/  a real letter typed with the panel open reaches the fixture and lets the panel keys
+#             go ("Click to choose"); a ↓ after it reaches the fixture too (5.4)
+#   box/      a click in the ask box gives it the cursor; letters land in it and not in the
+#             fixture; ⌘2 shows Chat with the text kept and the cursor still in the box; Tab and
+#             ⌘4 do nothing; Esc lets the box go (the fixture key again) and keeps its text; a
+#             second Esc closes the panel; three closes and opens, the box still takes the cursor
+#   escape/   ⌥Space opens the panel with the cursor in the box; Esc gives the keyboard back: a
+#             real letter then lands in the fixture's field (#1107)
+#   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
+ask_box="$work/ask-box"
+data_dir="$work/ask-box/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app ask-box "data_dir = \"$data_dir\"
+logs_dir = \"$work/ask-box/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[[tasks]]
+title = \"Water the plants\""; then
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside} "$work/panel"
+  if until_n 30 bubble_up; then
+    box_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
+    # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
+    open_panel() {
+      # shellcheck disable=SC2086 # the bubble's "x y"
+      "$gesture" click $box_bubble
+      until_n 10 panel_read && cp "$work/panel/tree.jsonl" "$1/opened.jsonl"
+    }
+    # close_panel: a real click on Hyper when the panel still shows.
+    close_panel() {
+      if panel_read; then
+        # shellcheck disable=SC2086 # the bubble's "x y"
+        "$gesture" click $box_bubble
+        until_n 5 panel_gone || say "#   run 2e: the panel still on screen 5 s after a click on Hyper"
+      fi
+    }
+    # keep <folder> <name>: the panel's tree now, kept as <folder>/<name>.jsonl.
+    keep() { panel_read && cp "$work/panel/tree.jsonl" "$1/$2.jsonl"; }
+    # fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
+    fixture_state() {
+      local tag="$2-$RANDOM"
+      fx "state $tag"
+      sleep 1
+      grep "^state $tag " "$flog" | tail -1 > "$1/$2.state"
+    }
+    since() { tail -n +$(($1 + 1)) "$flog" | grep '^keydown ' || true; }
+
+    # AC-9: focus stays in the fixture.
+    d="$ask_box/focus"
+    front
+    fixture_state "$d" before
+    from=$(wc -l < "$flog")
+    if open_panel "$d"; then
+      fixture_state "$d" open
+      if at=$(panel_point "$d/opened.jsonl" tab:todo); then
+        # shellcheck disable=SC2086 # the tab's "x y"
+        "$gesture" move $at
+        sleep 0.7
+      fi
+      # ↵ first, with nothing selected (AC-9: it reaches neither the fixture nor a row), then ↓.
+      for k in return down; do
+        "$gesture" key "$k" hid
+        sleep 0.4
+      done
+      fixture_state "$d" keys
+      "$gesture" key escape hid
+      until_n 5 panel_gone && echo yes > "$d/gone"
+      "$gesture" move 5 5
+      fixture_state "$d" after
+    fi
+    since "$from" > "$d/keys.txt"
+    close_panel
+
+    # 5.4: a letter lets the keys go.
+    d="$ask_box/release"
+    front
+    if open_panel "$d"; then
+      from=$(wc -l < "$flog")
+      "$gesture" key a hid
+      sleep 1
+      keep "$d" letgo
+      "$gesture" key down hid
+      sleep 1
+      since "$from" > "$d/keys.txt"
+    fi
+    close_panel
+
+    # AC-10, #1107: the ask box takes the cursor and gives it back.
+    d="$ask_box/box"
+    front
+    if open_panel "$d" && at=$(panel_point "$d/opened.jsonl" ask); then
+      # shellcheck disable=SC2086 # the box's "x y"
+      "$gesture" click $at
+      sleep 1
+      keep "$d" focused
+      from=$(wc -l < "$flog")
+      "$gesture" key a hid
+      sleep 0.3
+      "$gesture" key a hid
+      sleep 1
+      keep "$d" typed
+      "$gesture" key cmd_2 hid
+      sleep 1
+      keep "$d" chat
+      "$gesture" key tab hid
+      sleep 1
+      keep "$d" tab
+      "$gesture" key cmd_4 hid
+      sleep 1
+      keep "$d" cmd4
+      since "$from" > "$d/keys.txt"
+      "$gesture" key escape hid
+      sleep 1
+      keep "$d" released
+      fixture_state "$d" released
+      "$gesture" key escape hid
+      until_n 5 panel_gone && echo yes > "$d/gone"
+      for n in 1 2 3; do
+        if open_panel "$d" && at=$(panel_point "$d/opened.jsonl" ask); then
+          # shellcheck disable=SC2086 # the box's "x y"
+          "$gesture" click $at
+          sleep 1
+          keep "$d" "cycle-$n"
+          "$gesture" key escape hid
+          sleep 0.5
+          "$gesture" key escape hid
+          until_n 5 panel_gone
+        fi
+      done
+    fi
+    close_panel
+
+    # #1107: ⌥Space, then Esc, gives the keyboard back.
+    d="$ask_box/escape"
+    front
+    "$gesture" key option_space hid
+    if until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+      "$gesture" key escape hid
+      sleep 1
+      fixture_state "$d" before
+      from=$(wc -l < "$flog")
+      "$gesture" key a hid
+      sleep 1
+      fixture_state "$d" after
+      since "$from" > "$d/keys.txt"
+    fi
+    close_panel
+
+    # 5.5: a click outside closes the panel.
+    d="$ask_box/outside"
+    front
+    if open_panel "$d"; then
+      field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
+      read -r field_x field_y _ field_h <<< "$field"
+      "$gesture" click $((field_x + 4)) $((field_y + field_h / 2))
+      until_n 5 panel_gone && echo yes > "$d/gone"
+      fixture_state "$d" after
+    fi
+    close_panel
+  else
+    say "#   run 2e: no bubble window of the app on screen in 30 s"
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2e: the rig build's driver did not answer in 60 s"
+fi
+data_dir=""
+report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
+report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
+report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
+report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
+report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
+
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 
 # Automatic with a scored Commands model on a host of its own (automatic_config, the scored
