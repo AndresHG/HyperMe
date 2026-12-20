@@ -1,7 +1,8 @@
 // Spec 391, AC-20 (flags, events, commands, click and drag), AC-2 (the panel's flags) and Hyper in
 // the bubble (R-46, R-47, R-51, AC-22: the drawn state shown through Hyper).
 // Run by `swift test` in CI's macOS job. Presses are fed to the controller directly, so no real
-// mouse or window server event is needed; the panel is created but never ordered in.
+// mouse or window server event is needed. Some tests order the panel in, off every screen; every
+// controller is kept until the run ends (#1137, Kept.swift).
 import AppKit
 import XCTest
 
@@ -14,13 +15,21 @@ final class BubbleTests: XCTestCase {
     private func makeController() -> BubbleController {
         _ = NSApplication.shared
         events = []
-        let controller = BubbleController(emit: { [unowned self] event in self.events.append(event) })
+        let controller = kept(BubbleController(emit: { [unowned self] event in self.events.append(event) }))
         // Hyper reads Reduce motion through this hook: pinned, so no test reads the machine's.
         controller.view.reduceMotion = { false }
         return controller
     }
 
     private var kinds: [BubbleEventKind] { events.map(\.kind) }
+
+    /// Runs the main run loop until `done` holds, for at most 3 s.
+    private func settle(_ done: () -> Bool) {
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while !done(), Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+    }
 
     /// AC-2: non-activating, never key or main, not resizable, on every space and over
     /// full-screen apps (R-45).
@@ -214,13 +223,14 @@ final class BubbleTests: XCTestCase {
     /// moved: the snap's glide left Hyper where it was dropped.
     func testARealGlideEndsThroughItsCompletion() {
         let controller = makeShownController()
-        defer { controller.apply(.show(false)) }
+        defer {
+            // The glide ends before the test returns, even when an assertion below fails (#1137).
+            settle { !controller.gliding }
+            controller.apply(.show(false))
+        }
         controller.apply(.place(x: offscreen + 200, y: offscreen, glideMs: 60))
         XCTAssertTrue(controller.gliding)
-        let deadline = Date(timeIntervalSinceNow: 3)
-        while controller.gliding, Date() < deadline {
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-        }
+        settle { !controller.gliding }
         XCTAssertFalse(controller.gliding, "the completion ran")
         XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: offscreen + 200, y: offscreen))
     }
@@ -266,6 +276,7 @@ final class BubbleTests: XCTestCase {
                 controller.apply(.place(x: event.x, y: event.y - 12, glideMs: 0))
             }
         })
+        _ = kept(controller!)
         controller.view.reduceMotion = { false }
         controller.apply(.place(x: 500, y: 40, glideMs: 0))
         controller.pressBegan(at: NSPoint(x: 510, y: 50))

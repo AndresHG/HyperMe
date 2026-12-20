@@ -2240,12 +2240,15 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
         "no morning card today"
     );
     assert!(has_new(), "added today with no card: new");
-    assert_eq!(dot_after(Ok(has_new()), 3, 3), Some(true));
+    let mut reads = Reads::default();
+    let began = reads.begin();
+    assert_eq!(reads.end(Ok(has_new()), began), Some(true));
 
     block_on(task_actions::undo(applied.undo, &*store)).unwrap();
     assert!(!has_new(), "undone: nothing new");
+    let began = reads.begin();
     assert_eq!(
-        dot_after(Ok(has_new()), 3, 3),
+        reads.end(Ok(has_new()), began),
         Some(false),
         "the dot goes off"
     );
@@ -2255,10 +2258,41 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
 /// dot as it was, and a read that a look at Today overtook never lights it again.
 #[test]
 fn a_look_during_a_read_of_today_keeps_the_dot_off() {
-    assert_eq!(dot_after(Ok(true), 4, 4), Some(true));
-    assert_eq!(dot_after(Ok(false), 4, 4), Some(false));
-    assert_eq!(dot_after(Err("store busy".into()), 4, 4), None);
-    assert_eq!(dot_after(Ok(true), 4, 5), None, "looked at meanwhile");
+    let mut reads = Reads::default();
+    let began = reads.begin();
+    assert_eq!(reads.end(Ok(true), began), Some(true));
+    let began = reads.begin();
+    assert_eq!(reads.end(Ok(false), began), Some(false));
+    let began = reads.begin();
+    assert_eq!(reads.end(Err("store busy".into()), began), None);
+    let began = reads.begin();
+    reads.look();
+    assert_eq!(reads.end(Ok(true), began), None, "looked at meanwhile");
+}
+
+/// #1134: reads of Today that overlap may end in any order. An older read that saw nothing new
+/// never turns the dot off after a newer one found something new; the newest read decides.
+#[test]
+fn an_older_read_of_today_never_undoes_a_newer_one() {
+    let mut reads = Reads::default();
+    let first = reads.begin();
+    let second = reads.begin();
+    let third = reads.begin();
+    assert_eq!(
+        reads.end(Ok(true), third),
+        Some(true),
+        "the newest read sets the dot"
+    );
+    assert_eq!(
+        reads.end(Ok(false), first),
+        None,
+        "an older read ends later"
+    );
+    assert_eq!(reads.end(Ok(false), second), None, "and another");
+
+    // Once the newest read has ended, a read that begins later decides again.
+    let fourth = reads.begin();
+    assert_eq!(reads.end(Ok(false), fourth), Some(false));
 }
 
 // ---- Issue #745: a tool switched Off stops the background sync that uses it ----

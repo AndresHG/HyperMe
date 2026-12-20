@@ -44,7 +44,7 @@ final class BubbleRenderTests: XCTestCase {
         _ commands: [BubbleCommand], pointer: HyperButton? = nil, on backdrop: Backdrop
     ) throws -> CGImage {
         _ = NSApplication.shared
-        let controller = BubbleController(emit: { _ in })
+        let controller = kept(BubbleController(emit: { _ in }))
         controller.view.reduceMotion = { false }
         controller.apply(.place(x: -20_000, y: -20_000, glideMs: 0))
         controller.apply(.show(true))

@@ -417,8 +417,8 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
     use hyperme_platform::presence::MacClock;
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
-        let mut looks = lock_looks();
-        *looks += 1;
+        let mut reads = lock_reads();
+        reads.look();
         if let Ok((store, rules)) = state(app) {
             let now = UtcDateTime::now();
             let (today, _) = today_of(&MacClock, &rules, now);
@@ -430,29 +430,66 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
     crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
 }
 
-/// How many times Today was looked at in this run: a read of Today sets Home's dot only if no
-/// look came while it ran, so it never relights the dot over a look (review of PR 538).
-static LOOKS: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+/// Today's looks and reads in this run (review of PR 538; #1134): a read of Today sets Home's dot
+/// only if no look came while it ran, so it never relights the dot over a look, and only if no
+/// read that began after it has set the dot already, so an older read never undoes a newer one.
+static READS: std::sync::Mutex<Reads> = std::sync::Mutex::new(Reads {
+    looks: 0,
+    started: 0,
+    applied: 0,
+});
 
-fn lock_looks() -> std::sync::MutexGuard<'static, u64> {
-    LOOKS
+fn lock_reads() -> std::sync::MutexGuard<'static, Reads> {
+    READS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Home's dot after a read of Today that began at look `began` and ended at look `ended`: on
-/// when it holds something new, off when it does not (an undo took the new task away), and as
-/// it was when the read failed or Today was looked at meanwhile.
-fn dot_after(has_new: Result<bool, String>, began: u64, ended: u64) -> Option<bool> {
-    if began != ended {
-        return None;
+/// How many times Today was looked at, how many reads of it began, and the newest read that set
+/// Home's dot.
+#[derive(Debug, Default)]
+struct Reads {
+    looks: u64,
+    started: u64,
+    applied: u64,
+}
+
+/// Where a read of Today began: the looks until then and the read's own number.
+#[derive(Debug, Clone, Copy)]
+struct Began {
+    looks: u64,
+    read: u64,
+}
+
+impl Reads {
+    fn look(&mut self) {
+        self.looks += 1;
     }
-    has_new.ok()
+
+    fn begin(&mut self) -> Began {
+        self.started += 1;
+        Began {
+            looks: self.looks,
+            read: self.started,
+        }
+    }
+
+    /// Home's dot after the read that began at `began`: on when Today holds something new, off
+    /// when it does not (an undo took the new task away), and as it was when the read failed,
+    /// Today was looked at meanwhile, or a read that began later already set it.
+    fn end(&mut self, has_new: Result<bool, String>, began: Began) -> Option<bool> {
+        if began.looks != self.looks || began.read < self.applied {
+            return None;
+        }
+        let on = has_new.ok()?;
+        self.applied = began.read;
+        Some(on)
+    }
 }
 
 /// Today's tasks changed outside Home's page (a scheduler job, a voice command or its undo):
 /// Home reloads, the nudges are planned again, and Today's part of the mark follows whether Today
-/// holds something new (R-21; [`dot_after`]). Its change refreshes the mark on Hyper, which
+/// holds something new (R-21; [`Reads::end`]). Its change refreshes the mark on Hyper, which
 /// decides Home's dot; without one the mark is still read, since a rolled-over task or a
 /// connector's OK may have begun or ended (spec 391, slice 5, R-12).
 pub(crate) fn today_changed(app: &tauri::AppHandle) {
@@ -460,12 +497,12 @@ pub(crate) fn today_changed(app: &tauri::AppHandle) {
     // Spec 1049 (#1107): the native panel's To do follows a task added or changed elsewhere.
     crate::quick_panel::mac::todo_changed(app);
     plan_nudges(app);
-    let began = *lock_looks();
+    let began = lock_reads().begin();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let has_new = page_now(&app).await.map(|page| page.has_new);
-        let looks = lock_looks();
-        match dot_after(has_new, began, *looks) {
+        let mut reads = lock_reads();
+        match reads.end(has_new, began) {
             Some(on) => crate::home::set_today_new(&app, on),
             None => crate::waiting_mark::refresh(&app),
         }

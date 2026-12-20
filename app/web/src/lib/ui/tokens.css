@@ -88,6 +88,9 @@
   --color-accent-strong: #6a48f5;     /* the accent, pressed or hovered */
   --color-accent-soft: rgba(124, 92, 255, 0.1);
   --color-accent-selected: rgba(124, 92, 255, 0.16);
+  /* The two above laid on the content background, as one opaque colour (#1130). */
+  --color-accent-soft-solid: color-mix(in srgb, var(--color-accent) 10%, var(--color-content-bg));
+  --color-accent-selected-solid: color-mix(in srgb, var(--color-accent) 16%, var(--color-content-bg));
   --color-on-accent: #ffffff;
   --color-focus-ring: rgba(124, 92, 255, 0.5);
   --color-red: #ff383c;
@@ -156,6 +159,8 @@
     --color-accent-text: #a994ff;
     --color-accent-soft: rgba(124, 92, 255, 0.18);
     --color-accent-selected: rgba(124, 92, 255, 0.28);
+    --color-accent-soft-solid: color-mix(in srgb, var(--color-accent) 18%, var(--color-content-bg));
+    --color-accent-selected-solid: color-mix(in srgb, var(--color-accent) 28%, var(--color-content-bg));
     --color-focus-ring: rgba(124, 92, 255, 0.6);
     --color-red: #ff4245;
     --color-red-text: #ff6961;
@@ -200,6 +205,8 @@
   --color-accent-text: #a994ff;
   --color-accent-soft: rgba(124, 92, 255, 0.18);
   --color-accent-selected: rgba(124, 92, 255, 0.28);
+  --color-accent-soft-solid: color-mix(in srgb, var(--color-accent) 18%, var(--color-content-bg));
+  --color-accent-selected-solid: color-mix(in srgb, var(--color-accent) 28%, var(--color-content-bg));
   --color-focus-ring: rgba(124, 92, 255, 0.6);
   --color-red: #ff4245;
   --color-red-text: #ff6961;

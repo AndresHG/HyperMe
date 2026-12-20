@@ -41,17 +41,17 @@ final class QuickPanelTests: XCTestCase {
         _ = NSApplication.shared
         events = []
         keyCalls = 0
-        let controller = QuickPanelController(
+        let controller = kept(QuickPanelController(
             emit: { [unowned self] kind, bytes in
                 self.events.append((kind, String(decoding: bytes, as: UTF8.self)))
             },
-            geometry: nil, bubble: { bubble })
+            geometry: nil, bubble: { bubble }))
         controller.takeKey = { [unowned self] _ in self.keyCalls += 1 }
         return controller
     }
 
     private func makeBubble() -> BubbleController {
-        let bubble = BubbleController(emit: { _ in })
+        let bubble = kept(BubbleController(emit: { _ in }))
         bubble.view.reduceMotion = { false }
         bubble.apply(.place(x: offscreen, y: offscreen, glideMs: 0))
         bubble.apply(.show(true))

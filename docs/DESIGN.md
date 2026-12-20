@@ -91,7 +91,10 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
   the shadows `--shadow-card`, `--shadow-popover`, `--shadow-sheet`.
 - The accent is Hyper violet: `--color-accent` (focus rings, selection, the main button),
   `--color-accent-text` (violet text), `--color-accent-soft` and `--color-accent-selected`
-  (selected rows), `--color-on-accent` (text on the accent).
+  (selected rows), `--color-on-accent` (text on the accent). `--color-accent-soft-solid` and
+  `--color-accent-selected-solid` are those two already laid on the content background, one opaque
+  colour for a block that must hide what is under it: WebKit sometimes painted a background
+  colour over a tint layered on it (#1130).
 - Light and dark come from `prefers-color-scheme`; every token has both values in `tokens.css`.
 - The pill and its cards stay dark in both appearances: `--color-pill-*`, with the state colours
   `--color-recording`, `--color-done` and `--color-raw` (docs/UX.md, "Visual language").
