@@ -243,6 +243,16 @@ pub async fn tasks_act(
     };
     // #1138: nothing to offer for an issue that is already closed at the source.
     if closed_at_source(&store, &registry, &task, &offer).await {
+        forget_close_offer(id);
+        return Ok(None);
+    }
+    // The read took time: a ⌘Z meanwhile opened the task again, so the offer no longer applies.
+    let still_done = store
+        .task(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .is_some_and(|t| t.status == hyperme_core::tasks::Status::Done);
+    if !still_done {
         return Ok(None);
     }
     let view = CloseOfferView {
