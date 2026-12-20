@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "tab": 2,
+  "date": "Thursday 17 December",
+  "tabs": [
+    {"id": "tab:todo", "title": "To do", "count": null},
+    {"id": "tab:chat", "title": "Chat", "count": null},
+    {"id": "tab:dictations", "title": "Dictations", "count": null}
+  ],
+  "rows": [
+    {"id": "dictation:41", "kind": "dictation", "icon": "dictation", "title": "Send the quarterly numbers to the whole team before Friday, and ask whether the review moves to Monday afternoon", "sender": null, "note": "09:42", "soon": null, "warn": false, "actions": [], "done": false},
+    {"id": "dictation:40", "kind": "dictation", "icon": "dictation", "title": "Buy milk", "sender": null, "note": "09:15", "soon": null, "warn": false, "actions": [], "done": false},
+    {"id": "dictation:39", "kind": "dictation", "icon": "dictation", "title": "Failed", "sender": null, "note": "08:58", "soon": null, "warn": true, "actions": ["retry"], "done": false}
+  ],
+  "more": null,
+  "done_line": null,
+  "selected": "dictation:41",
+  "offer": null,
+  "menu": null,
+  "held": true,
+  "empty": "No dictations yet",
+  "note": null,
+  "retry": false,
+  "info": "Copied",
+  "ask": {"placeholder": "Ask Hyper", "text": ""}
+}

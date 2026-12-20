@@ -142,3 +142,9 @@ panel-todo-note-retry-420x520.png
 panel-todo-note-retry-360x400.png
 panel-todo-reduce-motion-420x520.png
 panel-todo-reduce-motion-360x400.png
+panel-dictations-420x520.png
+panel-dictations-360x400.png
+panel-dictations-empty-420x520.png
+panel-dictations-empty-360x400.png
+panel-dictations-failed-420x520.png
+panel-dictations-failed-360x400.png

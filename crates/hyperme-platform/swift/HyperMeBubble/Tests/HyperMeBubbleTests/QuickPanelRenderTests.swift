@@ -1,6 +1,7 @@
-// Spec 1049, AC-11 (To do's part): the quick panel rendered offscreen on To do with content, empty,
-// with a grown mail row, the offer in its row's note place, the error line with Retry, and with a
-// mail row selected under Reduce motion, at the default size (420 by 520) and the smallest (360 by 400),
+// Spec 1049, AC-11 (To do's and Dictations' parts): the quick panel rendered offscreen on To do with
+// content, empty, with a grown mail row, the offer in its row's note place, the error line with
+// Retry, and with a mail row selected under Reduce motion; on Dictations with content, empty, and a
+// failed dictation with Retry selected; at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
 // `cacheDisplay`, the panel being a tree of views). The panel's material is drawn as a flat colour
 // (the pill's background), since an `NSVisualEffectView` does not render offscreen faithfully; the
@@ -27,6 +28,14 @@ final class QuickPanelRenderTests: XCTestCase {
     private static func todo(_ edit: (NSMutableDictionary) -> Void = { _ in }) throws -> [UInt8] {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(
             with: Data(golden("v1-todo.json")), options: [.mutableContainers]) as? NSMutableDictionary)
+        edit(object)
+        return Array(try JSONSerialization.data(withJSONObject: object))
+    }
+
+    /// Dictations' golden model with `edit` applied to its JSON object.
+    private static func dictations(_ edit: (NSMutableDictionary) -> Void = { _ in }) throws -> [UInt8] {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(golden("v1-dictations.json")), options: [.mutableContainers]) as? NSMutableDictionary)
         edit(object)
         return Array(try JSONSerialization.data(withJSONObject: object))
     }
@@ -69,6 +78,21 @@ final class QuickPanelRenderTests: XCTestCase {
             ("todo-released-note", try todo {
                 $0["held"] = false
                 $0["note"] = "Couldn't reach Gmail. Showing the last list."
+            }),
+            // Dictations (5.7): one line each, the long one cut with "…", the time on the right,
+            // the newest selected, "Copied" after its click.
+            ("dictations", try dictations()),
+            // No dictations: spec 391 R-22's line.
+            ("dictations-empty", try dictations {
+                $0["rows"] = NSArray()
+                $0["selected"] = NSNull()
+                $0["info"] = NSNull()
+            }),
+            // A failed dictation, selected: its words in the warning orange, with Retry.
+            ("dictations-failed", try dictations {
+                $0["rows"] = NSArray(array: [($0["rows"] as? NSArray)?.lastObject].compactMap { $0 })
+                $0["selected"] = "dictation:39"
+                $0["info"] = NSNull()
             }),
         ]
     }
