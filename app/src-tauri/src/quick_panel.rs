@@ -4064,11 +4064,11 @@ mod tests {
         );
     }
 
-    /// Spec 1049 AC-7 (5.7, R-9): the read before a tab switch happens exactly when the switch
-    /// shows Dictations, for every tab number.
+    /// Spec 1049 AC-7 (5.7, R-9): a tab number past the last tab shows Dictations, and the read
+    /// before the switch happens for it too (tabs 0 to 2: a_switch_to_dictations_draws_a_fresh_read_first).
     #[test]
     fn reads_first_follows_the_tab_shown() {
-        for n in 0..=u8::MAX {
+        for n in 3..=u8::MAX {
             let mut panel = open_panel();
             let shown = panel.on_key(
                 PanelKey::Tab(n),
@@ -4104,9 +4104,9 @@ mod tests {
             audio_ms: 0,
             instruction: None,
         };
-        // The offset is the zone's at the dictation's start, not at another instant.
+        // The offset is the zone's at the dictation's own start, not at any other instant.
         let offset = |at: time::UtcDateTime| {
-            if at.year() >= 2000 {
+            if at.unix_timestamp() == 1_766_137_320 {
                 time::UtcOffset::from_hms(1, 0, 0).unwrap()
             } else {
                 time::UtcOffset::UTC
