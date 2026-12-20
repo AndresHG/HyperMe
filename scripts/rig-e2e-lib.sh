@@ -75,7 +75,7 @@ tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
 tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed_read"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
-tests="$tests panel_join_and_review panel_tick_and_undo panel_github_close_needs_yes"
+tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
@@ -1785,6 +1785,53 @@ review_shows_connectors() {
   [ "$(js home "return !!document.querySelector('.settings') && !!document.querySelector('select[aria-label=\"search_threads\"]')")" = true ]
 }
 
+# The words a failed ⌘Z of a tick says when the task is no longer done (tasks::NOT_DONE).
+PANEL_NOT_DONE="Only a done task can be undone"
+# panel_undo_gone_verdict <note after ⌘Z> <status after the second ⌘Z>: AC-8 (5.6, 7.6): a tick
+# whose task was opened again elsewhere cannot be undone; ⌘Z says so, and its entry leaves the
+# undo stack, so once the task is done again elsewhere a second ⌘Z leaves it done. Says each fault.
+panel_undo_gone_verdict() {
+  local bad=0
+  if [ "$1" != "$PANEL_NOT_DONE" ]; then echo "after ⌘Z on a reopened task the note says '${1}', not $PANEL_NOT_DONE"; bad=1; fi
+  if [ "$2" != done ]; then echo "a second ⌘Z undid the tick again: the task is '${2}', not done"; bad=1; fi
+  return "$bad"
+}
+# task_act <task id> <action>: Home's own command on that task (tasks_act), as Today's row does.
+task_act() { invoke act tasks_act "{\"id\":$1,\"action\":\"$2\",\"value\":null}"; answer act > /dev/null; }
+# AC-8 (5.6, 7.6): the overdue task ticked in the panel, opened again through Home's command, then
+# ⌘Z in the panel: the note says only a done task can be undone; done again through Home, a
+# second ⌘Z leaves it done (the failed entry left the stack). The task is open again after.
+panel_undo_after_a_reopen() {
+  local t=panel_undo_after_a_reopen why id note=none
+  id=$(task_db "SELECT id FROM task WHERE title = 'Renew the passport' ORDER BY id LIMIT 1")
+  if why=$(panel_open); then
+    if [ -z "$id" ] || ! panel_has "$work/panel/tree.jsonl" "done:task:$id"; then
+      why="no done circle for the overdue task ${id:-(none in the store)}"
+    elif ! panel_intent "task:$id" "done" || ! until_n 5 task_is "$id" "done"; then
+      why="the tick on task:$id left it $(task_status "$id")"
+    elif ! task_act "$id" undone || ! until_n 5 task_is "$id" open; then
+      why="Home's undone left task:$id $(task_status "$id")"
+    elif ! panel_keys cmd-z; then
+      why="⌘Z reached no panel"
+    else
+      until_n 5 panel_note_is "$PANEL_NOT_DONE"
+      note=$(panel_text "$work/panel/tree.jsonl" note)
+      panel_keep "$t"
+      if ! task_act "$id" done || ! until_n 5 task_is "$id" done; then
+        why="Home's done left task:$id $(task_status "$id")"
+      elif ! panel_keys cmd-z; then
+        why="the second ⌘Z reached no panel"
+      else
+        sleep 1.5
+        why=$(panel_undo_gone_verdict "$note" "$(task_status "$id")")
+      fi
+    fi
+  fi
+  [ -z "$id" ] || task_is "$id" open || task_act "$id" undone
+  panel_close
+  report "$t" "$why"
+}
+
 # AC-8 (5.6): a click on the overdue task's circle marks it done in the store, ⌘Z opens it again;
 # ticked again, its row folds after 600 ms into "1 done".
 panel_tick_and_undo() {
@@ -2821,6 +2868,7 @@ start_of() {
     panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
     panel_header | panel_event_card_says_when | panel_retry_after_a_failed_read) echo panel ;;
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
+    panel_undo_after_a_reopen) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame) echo panel ;;
     panel_todo_ten_rows) echo panel-twelve ;;
