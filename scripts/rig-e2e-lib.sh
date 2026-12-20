@@ -81,6 +81,8 @@ tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_
 tests="$tests home_follows_a_typed_task"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
+# Spec 391 R-14 and R-17 on the web sheet (`websheet`, no native panel): its tab kept, its Waiting.
+tests="$tests web_sheet_keeps_its_tab_and_waiting"
 # Spec 1049 AC-7 (7.6): a failed action's red line, Join refused on a plain http:// link (`panel-http`).
 tests="$tests panel_join_refused_says_why"
 # Spec 1049 AC-7 (the empty line): a start with nothing to do (`empty`).
@@ -2293,6 +2295,65 @@ panel_join_refused_says_why() {
   report "$t" "$why"
 }
 
+# web_sheet_verdict <waiting rows' text> <tab shown on reopening>: spec 391 R-17 and R-14 on the
+# web sheet: its Waiting tab, shown again (`home_waiting`), lists the row of `work`'s calendar that
+# wants an OK; closed on Chat (`sheet_closed`), it opens on Chat again. Says each fault.
+web_sheet_verdict() {
+  local bad=0
+  case "$1" in
+    *"wants your OK before HyperMe reads it for ${PANEL_OK_ACCOUNT#*:}"*) ;;
+    *) echo "the web sheet's Waiting tab shows no row for ${PANEL_OK_ACCOUNT#*:}'s OK (rows: '${1}')"; bad=1 ;;
+  esac
+  if [ "$2" != Chat ]; then echo "closed on Chat, the web sheet opened again on '${2}', not Chat"; bad=1; fi
+  return "$bad"
+}
+# web_tab <label>: a click on the web sheet's tab of that label (Today, Waiting, Chat, Dictations).
+web_tab() {
+  js pill "const b = [...document.querySelectorAll('#sheet [role=tab]')].find(b => b.textContent.trim().startsWith('$1'));
+    if (b) b.click(); return !!b" | grep -q true
+}
+# web_tab_shown: the label of the web sheet's selected tab, its count left out.
+web_tab_shown() {
+  js pill "const b = document.querySelector('#sheet [role=tab][aria-selected=true]');
+    return b ? b.textContent.trim().replace(/[0-9]+\$/, '') : null" | jq -r '. // empty' 2> /dev/null
+}
+web_sheet_shown() { [ "$(sheet_drawn)" = true ]; }
+web_sheet_gone() { [ "$(sheet_drawn)" = false ]; }
+# Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, as the owner uses it
+# until slice 7): a click on Hyper opens the web sheet; Today shown (its new items seen), then
+# Waiting shown again lists `work`'s calendar OK (home_waiting; read 1.5 s after the click, past
+# the reply that replaces what the opening read); Chat shown, two clicks on Hyper close and open
+# it, and Chat is the tab selected (sheet_closed).
+web_sheet_keeps_its_tab_and_waiting() {
+  local t=web_sheet_keeps_its_tab_and_waiting why rows="" shown=""
+  if why=$(panel_seed_ready); then
+    rig_post /rig/bubble-click > /dev/null
+    if ! until_n 10 web_sheet_shown; then
+      why="no web sheet 10 s after a click on Hyper"
+    elif ! web_tab Today || ! web_tab Waiting; then
+      why="the web sheet has no Today or Waiting tab"
+    else
+      sleep 1.5
+      rows=$(js pill "return [...document.querySelectorAll('#sheet [data-piece=waiting-row]')].map(r => r.textContent.replace(/\\s+/g, ' ').trim()).join(' | ')" | jq -r '. // empty' 2> /dev/null)
+      shot pill "$t-waiting"
+      if ! web_tab Chat; then
+        why="the web sheet has no Chat tab"
+      else
+        sleep 0.5
+        rig_post /rig/bubble-click > /dev/null
+        until_n 5 web_sheet_gone
+        rig_post /rig/bubble-click > /dev/null
+        until_n 10 web_sheet_shown
+        sleep 0.5
+        shown=$(web_tab_shown)
+        why=$(web_sheet_verdict "$rows" "$shown")
+      fi
+    fi
+  fi
+  if web_sheet_shown; then rig_post /rig/bubble-click > /dev/null; until_n 5 web_sheet_gone; fi
+  report "$t" "$why"
+}
+
 # AC-7 (twelve rows, in its own start `panel-twelve`): the seed and eight more tasks for today;
 # To do shows ten rows, the event line and "2 more in HyperMe".
 panel_todo_ten_rows() {
@@ -2910,6 +2971,7 @@ start_of() {
     panel_draft_takes_the_frame | home_follows_a_typed_task) echo panel ;;
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
+    web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty) echo empty ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;

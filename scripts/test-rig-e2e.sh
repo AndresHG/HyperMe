@@ -341,6 +341,14 @@ verdict_is 1 "spec 92 R-21: the task not stored is red" follows false false fals
 verdict_is 1 "spec 92 R-21: Home showing it before the ask is red (nothing measured)" follows true true true
 verdict_is 1 "spec 92 R-21: Home never read before the ask is red" follows none true true
 
+web() { setup s3 > /dev/null && web_sheet_verdict "$@"; }
+ok_row="Google Calendar calendar wants your OK before HyperMe reads it for work Review"
+verdict_is 0 "R-14, R-17 (web sheet): Waiting lists work's OK and Chat is kept" web "$ok_row" Chat
+verdict_is 1 "R-17 (web sheet): Waiting with no row is red (home_waiting gave none)" web "" Chat
+verdict_is 1 "R-17 (web sheet): a Waiting row of another account is red" web "Google Calendar calendar wants your OK before HyperMe reads it for rig" Chat
+verdict_is 1 "R-14 (web sheet): reopening on Today after closing on Chat is red (sheet_closed kept nothing)" web "$ok_row" Today
+verdict_is 1 "R-14 (web sheet): no tab read on reopening is red" web "$ok_row" ""
+
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
 verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'

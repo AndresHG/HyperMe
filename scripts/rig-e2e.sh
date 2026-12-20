@@ -99,7 +99,9 @@ finish() {
 # calendar asks for an OK the app never gives ("Needs your OK"), the stand-in GitHub issues server
 # with one open issue (rig/github/panel.toml) and one overdue task. `panel-twelve` is the same
 # with eight more tasks for today: twelve rows. `panel-http` is `panel` with the event's meeting
-# link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line). `empty`, no press and no Google account: To do has
+# link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line).
+# `websheet` is `panel` launched without HYPERME_NATIVE_PANEL: the web quick sheet the owner uses
+# until slice 7 turns the native panel on. `empty`, no press and no Google account: To do has
 # nothing (AC-7's empty line). `hidden`, no press, with Hyper hidden ("Show while
 # idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
@@ -170,7 +172,7 @@ scenario() {
         '{"tasks":[{"title":"seguro del coche"}]}'
     fi
     # Spec 1049 AC-7: To do's tasks, put in the store at the first start (rig.rs, [[tasks]]).
-    case "$1" in panel | panel-twelve | panel-http)
+    case "$1" in panel | panel-twelve | panel-http | websheet)
       printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'
       printf '[github]\nseed = "%s"\nlabel = "rig"\n' "$root/rig/github/panel.toml"
       ;;
@@ -186,7 +188,7 @@ scenario() {
     if [ "$1" != empty ]; then
     echo "[google]"
     case "$1" in
-      panel | panel-twelve) echo "seed = \"$root/rig/google/panel.toml\"" ;;
+      panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
@@ -198,7 +200,7 @@ scenario() {
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
     # Spec 1049 AC-7: `work`'s calendar waits for an OK; `rig`'s is read as usual.
-    case "$1" in panel | panel-twelve | panel-http)
+    case "$1" in panel | panel-twelve | panel-http | websheet)
       printf '[[google.accounts]]\nlabel = "work"\nfeatures = ["calendar"]\n'
       printf '[[google.scripts]]\ntool = "list_events"\napproval = 1\naccount = "work"\n'
       ;;
@@ -250,7 +252,10 @@ launch() {
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
   # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
-  HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=1 HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # `websheet` keeps the web sheet: the switch is on only when it is exactly 1.
+  local native=1
+  if [ "$started" = websheet ]; then native=""; fi
+  HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
