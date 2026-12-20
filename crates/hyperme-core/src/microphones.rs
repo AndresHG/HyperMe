@@ -388,6 +388,8 @@ impl<M: Microphone, O: OutputMute> Microphone for Muting<M, O> {
         if !self.settings.is_on() {
             return Ok(());
         }
+        // The caller starts the microphone inside the dictation's root (`DictationTrace::in_scope`),
+        // so the mute and the restore join that trace; the handle goes at the stop.
         Self::lock(&self.state).parent = Some(Span::current());
         let mute = move |state: &Mutex<MuteState<O>>| {
             let mut state = Self::lock(state);
@@ -681,6 +683,8 @@ mod tests {
     #[derive(Clone, Default)]
     struct FakeOutput {
         muted: Arc<AtomicBool>,
+        /// The unmute cannot set the switch back, as with an output unplugged meanwhile.
+        stuck: bool,
     }
 
     impl OutputMute for FakeOutput {
@@ -688,6 +692,9 @@ mod tests {
             !self.muted.swap(true, Ordering::SeqCst)
         }
         fn unmute(&mut self) -> bool {
+            if self.stuck {
+                return false;
+            }
             self.muted.store(false, Ordering::SeqCst);
             true
         }
@@ -823,6 +830,56 @@ mod tests {
         assert_eq!(restore.name("output"), Some("bluetooth"));
         assert_eq!(restore.u64("rate_hz"), Some(24_000));
         assert!(restore.start_us >= mute.start_us);
+    }
+
+    /// #1075: a restore that could not set the switch back says so in the trace.
+    #[test]
+    fn a_failed_restore_says_so() {
+        let output = FakeOutput {
+            stuck: true,
+            ..FakeOutput::default()
+        };
+        let mut mic = Muting::new(
+            FakeMic::default(),
+            output,
+            MuteSettings::new(true),
+            Duration::ZERO,
+        );
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            mic.stop();
+        });
+        assert_eq!(
+            trace
+                .span("output_restore")
+                .and_then(|s| s.bool("restored")),
+            Some(false)
+        );
+    }
+
+    /// #1075: the mute that waits for the start sound still joins the dictation's trace when it
+    /// runs while recording, after `start` has returned.
+    #[test]
+    fn a_delayed_mute_joins_the_trace() {
+        type Jobs = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+        let jobs: Jobs = Arc::default();
+        let queue = jobs.clone();
+        let (mic, _) = muting(true, Duration::from_millis(250));
+        let mut mic = mic.with_timer(Arc::new(move |_, job| queue.lock().unwrap().push(job)));
+        let trace = traced(|trace| {
+            trace.in_scope(|| mic.start()).unwrap();
+            let due: Vec<_> = jobs.lock().unwrap().drain(..).collect();
+            // Run here: the test's subscriber is this thread's; the app's is global (trace.rs).
+            for job in due {
+                job();
+            }
+            mic.stop();
+        });
+        assert_eq!(
+            trace.span("output_mute").and_then(|s| s.bool("applied")),
+            Some(true)
+        );
+        assert!(trace.span("output_restore").is_some());
     }
 
     /// #1075: an output already muted is a mute span that says it did nothing, and no restore.
