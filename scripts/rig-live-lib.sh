@@ -905,8 +905,9 @@ budgets_verdict() {
 # `not ok` a verdict wrote for it (not reported once) turns it to 1. A list that cannot be read
 # awaits nothing.
 merge_reports() { # <checks> <first> <retry> [no soak: true|false]
-  local t line first retry n bad=0 unreported awaiting
-  awaiting=" $(awaiting_names live 2> /dev/null | tr '\n' ' ') "
+  local t line first retry n bad=0 unreported awaiting names
+  awaiting="  "
+  if names=$(awaiting_names live 2> /dev/null); then awaiting=" $(echo "$names" | tr '\n' ' ') "; fi
   echo "# live"
   for t in $(live_names "$1"); do
     first=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" || true)
