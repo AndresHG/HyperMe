@@ -1,0 +1,76 @@
+{
+  "ask": {
+    "placeholder": "Ask Hyper",
+    "text": ""
+  },
+  "date": "",
+  "done_line": null,
+  "empty": "No dictations yet",
+  "held": true,
+  "info": "Copied",
+  "menu": null,
+  "more": null,
+  "note": null,
+  "offer": null,
+  "retry": false,
+  "rows": [
+    {
+      "actions": [],
+      "done": false,
+      "icon": "dictation",
+      "id": "dictation:41",
+      "kind": "dictation",
+      "note": "09:42",
+      "sender": null,
+      "soon": null,
+      "title": "Remind me to send the quarterly numbers to the team before Friday's review, and attach last week's slides so everyone can compare the two.",
+      "warn": false
+    },
+    {
+      "actions": [],
+      "done": false,
+      "icon": "dictation",
+      "id": "dictation:40",
+      "kind": "dictation",
+      "note": "09:15",
+      "sender": null,
+      "soon": null,
+      "title": "Sounds good, see you at noon.",
+      "warn": false
+    },
+    {
+      "actions": [
+        "retry"
+      ],
+      "done": false,
+      "icon": "dictation",
+      "id": "dictation:39",
+      "kind": "dictation",
+      "note": "08:58",
+      "sender": null,
+      "soon": null,
+      "title": "Couldn't reach the speech service",
+      "warn": true
+    }
+  ],
+  "selected": "dictation:41",
+  "tab": 2,
+  "tabs": [
+    {
+      "count": null,
+      "id": "tab:todo",
+      "title": "To do"
+    },
+    {
+      "count": null,
+      "id": "tab:chat",
+      "title": "Chat"
+    },
+    {
+      "count": null,
+      "id": "tab:dictations",
+      "title": "Dictations"
+    }
+  ],
+  "v": 1
+}

@@ -2518,6 +2518,17 @@ test('home-chat-thread', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// Spec 1049 R-12, AC-7: a double-click on a dictation in the quick panel opens History at it by
+// its id (`#history/2`), selected; an open Home moves again to another one through `openAt`, as
+// Rust's move script asks (`home::move_script`).
+test('home-history-at-dictation', async ({ page }) => {
+  await open(page, 'home.html#history/2');
+  await expect(page.locator('.row[data-id="2"]')).toHaveClass(/sel/);
+  await page.evaluate(() => window.openAt('history/3'));
+  await expect(page.locator('.row[data-id="3"]')).toHaveClass(/sel/);
+  await expect(page.locator('.row[data-id="2"]')).not.toHaveClass(/sel/);
+});
+
 // Issue 400, AC-1 and AC-2: ⌘O on an answer card naming a thread outside the newest 200 opens
 // that thread, selected in the list, fetched by its id; the list still asks for 200 rows, never
 // more. A thread already deleted opens the newest, as before.
