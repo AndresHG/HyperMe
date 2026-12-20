@@ -2915,6 +2915,11 @@ pub mod mac {
                 width: 1440.0,
                 height: 900.0,
             };
+            // Spec 1049 5.7: the tab shown, which decides whether ↵ in the box reads Chat first.
+            *panel() = Some(Panel::opened(None, area, SHEET_DEFAULT, 1));
+            assert_eq!(shown_tab(), 1);
+            *panel() = Some(Panel::opened(None, area, SHEET_DEFAULT, 2));
+            assert_eq!(shown_tab(), 2);
             let shown = Panel::opened(None, area, SHEET_DEFAULT, 0);
             *panel() = Some(shown);
             assert!(is_open());
@@ -2927,6 +2932,11 @@ pub mod mac {
             });
             assert!(!is_open());
             assert_eq!(side(), None);
+            *panel() = Some(Panel {
+                open: false,
+                ..Panel::opened(None, area, SHEET_DEFAULT, 1)
+            });
+            assert_eq!(shown_tab(), 0, "To do's while closed");
             assert!(!drag_started());
             *panel() = None;
             FLIP.store(900.5_f64.to_bits(), Ordering::Relaxed);
@@ -4730,6 +4740,25 @@ mod tests {
         assert_eq!(
             (m.note.as_deref(), m.retry),
             (Some(panel_dictations::READ_FAILED), true)
+        );
+    }
+
+    /// Spec 1049 5.5 (a failure is one red line with Retry): Retry stands beside Chat's note
+    /// after a failed read or ask, not after a failed copy or link.
+    #[test]
+    fn chat_retry_only_with_a_failed_read_or_ask() {
+        let mut chat = a_thread();
+        chat.failed("Only web links open from Chat".into());
+        let m = model(1, &Todo::default(), &Dictations::default(), &chat, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some("Only web links open from Chat"), false)
+        );
+        chat.read(Err(()));
+        let m = model(1, &Todo::default(), &Dictations::default(), &chat, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some(panel_chat::READ_FAILED), true)
         );
     }
 

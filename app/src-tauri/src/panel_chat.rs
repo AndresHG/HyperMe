@@ -730,6 +730,11 @@ mod tests {
         assert_eq!(v.turns[1].answer.as_deref(), Some(ANSWER_FAILED));
         assert_eq!(v.turns[2].answer.as_deref(), Some("No connection"));
         assert_eq!(v.turns[3].answer, None);
+        assert_eq!(
+            v.turns[4].answer.as_deref(),
+            Some("Because"),
+            "the answer so far"
+        );
         assert!(v.turns[4].links.is_empty());
         let mut mail = with(Thread {
             mail: true,
@@ -762,13 +767,14 @@ mod tests {
                 ),
                 turn(2, "When?", None, Asked::Failed),
                 turn(3, "Why?", Some("Because https://e.f"), Asked::Asking),
+                turn(4, "And?", Some(""), Asked::Answered),
             ],
         ));
         assert_eq!(
             c.intent("turn:1", "copy"),
             Act::Copy("At https://a.b and http://c.d.".into())
         );
-        for row in ["turn:2", "turn:3", "turn:99", PENDING] {
+        for row in ["turn:2", "turn:3", "turn:4", "turn:99", PENDING] {
             assert_eq!(c.intent(row, "copy"), Act::Nothing, "{row}");
         }
         assert_eq!(
@@ -935,6 +941,7 @@ mod tests {
         c.read(Ok(None));
         assert_eq!((c.note.as_deref(), c.retry), (None, false));
         c.failed("Only web links open from Chat".into());
+        assert_eq!(c.note.as_deref(), Some("Only web links open from Chat"));
         assert!(!c.retry);
         assert_eq!(c.intent("ask", "retry"), Act::Nothing);
     }
@@ -982,5 +989,80 @@ mod tests {
             c.view().turns.last().map(|t| t.state.clone()).as_deref(),
             Some("streaming")
         );
+    }
+
+    /// Spec 1049 5.7 (R-9, as To do's reads): a read that started earlier and ends later never
+    /// replaces a newer one, so the thread shown is always the newest read's.
+    #[test]
+    fn a_stale_read_never_replaces_a_newer_one() {
+        let mut c = Chat::default();
+        let older = c.next_read();
+        let newer = c.next_read();
+        c.answered(newer, Ok(Some(thread(10, vec![]))));
+        c.answered(older, Ok(Some(thread(9, vec![]))));
+        assert_eq!(c.continuing(), Some(10), "the older read came last");
+        let first = c.next_read();
+        c.answered(first, Ok(Some(thread(11, vec![]))));
+        let second = c.next_read();
+        c.answered(second, Ok(Some(thread(12, vec![]))));
+        assert_eq!(c.continuing(), Some(12), "reads taken in turn each show");
+    }
+
+    /// Spec 1049 5.5: a failed ask keeps its red line and Retry when the thread is read again
+    /// meanwhile (a switch to Chat reads it); only a failed read's line goes with a good read.
+    #[test]
+    fn a_read_keeps_a_failed_ask_s_retry() {
+        let mut c = with(thread(9, vec![]));
+        c.asked("What now?", Some(9));
+        c.ask_failed("What now?", Some(9), "No connection".into());
+        c.read(Ok(Some(thread(9, vec![]))));
+        assert_eq!((c.note.as_deref(), c.retry), (Some("No connection"), true));
+        let mut c = with(thread(9, vec![]));
+        c.failed("Couldn't copy.".into());
+        c.read(Ok(Some(thread(9, vec![]))));
+        assert_eq!(
+            c.note.as_deref(),
+            Some("Couldn't copy."),
+            "a read clears only its own failure"
+        );
+    }
+
+    /// Spec 1049 AC-7 (5.7): each turn's state, as Home's Chat names it (`chats::TurnView`), is
+    /// the turn's state on the panel; a name this build does not know is none of them.
+    #[test]
+    fn a_turn_s_state_is_the_one_home_s_chat_names() {
+        use hyperme_platform::history::{Turn as Kept, TurnState};
+        for (state, asked) in [
+            (TurnState::Asking, Asked::Asking),
+            (TurnState::Answered, Asked::Answered),
+            (TurnState::Failed, Asked::Failed),
+        ] {
+            let view = crate::chats::TurnView::from(Kept {
+                id: 1,
+                asked_ms: 0,
+                question: "Q".into(),
+                answer: None,
+                state,
+                message: None,
+                model: None,
+                has_audio: false,
+            });
+            assert_eq!(Asked::named(&view.state), Some(asked), "{}", view.state);
+        }
+        assert_eq!(Asked::named("stopped"), None);
+    }
+
+    /// Spec 1049 5.5 (spec 391 R-26): an opening clears the quiet line under the box only while
+    /// no dictation into it runs; "Listening…" stays while one does.
+    #[test]
+    fn an_opening_keeps_a_running_dictation_s_line() {
+        let mut c = Chat::default();
+        c.dictation_line("Nothing heard".into(), false);
+        c.opened();
+        assert_eq!(c.ask.line, "");
+        c.ask.phase = Phase::Listening;
+        c.dictation_line("Listening…".into(), false);
+        c.opened();
+        assert_eq!(c.ask.line, "Listening…");
     }
 }
