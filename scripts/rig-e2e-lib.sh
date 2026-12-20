@@ -79,6 +79,8 @@ tests="$tests panel_join_and_review panel_tick_and_undo panel_github_close_needs
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
+# Spec 1049 AC-7 (7.6): a failed action's red line, Join refused on a plain http:// link (`panel-http`).
+tests="$tests panel_join_refused_says_why"
 # Spec 1049 AC-7 (the empty line): a start with nothing to do (`empty`).
 tests="$tests panel_todo_empty"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
@@ -2209,6 +2211,40 @@ panel_ten_rows_verdict() {
   return "$bad"
 }
 
+# The words tasks_open_meeting refuses a link that is not https:// with.
+PANEL_JOIN_REFUSED="Only web links open from Home"
+PANEL_HTTP_LINK="http://meet.example.net/rig-plain"
+# panel_failed_note_verdict <tree> <opened>: AC-7 (7.6: "a red error on up to two lines", the
+# model's note): after Join on an event whose link is plain http://, the panel's note says why it
+# failed, and the app opened nothing. Says each fault.
+panel_failed_note_verdict() {
+  local said bad=0
+  said=$(panel_text "$1" note)
+  if [ "$said" != "$PANEL_JOIN_REFUSED" ]; then echo "the panel's note says '${said}', not $PANEL_JOIN_REFUSED"; bad=1; fi
+  if [ -n "$2" ]; then echo "Join on a plain http:// link opened: $2"; bad=1; fi
+  return "$bad"
+}
+panel_note_is() { panel_read && [ "$(panel_text "$work/panel/tree.jsonl" note)" = "$1" ]; }
+# AC-7 (7.6), in its own start `panel-http`: the panel's event row, its link on plain http://;
+# Join on it is refused by tasks_open_meeting, and To do's note shows the refusal (mac::failed).
+panel_join_refused_says_why() {
+  local t=panel_join_refused_says_why why event
+  if why=$(panel_seed_ready) && why=$(panel_open); then
+    event=$(panel_row "$work/panel/tree.jsonl" event)
+    if [ -z "$event" ]; then
+      why="no event row (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+    elif ! panel_intent "$event" join; then
+      why="Join on $event reached no panel"
+    else
+      until_n 5 panel_note_is "$PANEL_JOIN_REFUSED"
+      panel_keep "$t"
+      why=$(panel_failed_note_verdict "$work/panel/tree.jsonl" "$(rig_opened | tr '\n' ' ')")
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # AC-7 (twelve rows, in its own start `panel-twelve`): the seed and eight more tasks for today;
 # To do shows ten rows, the event line and "2 more in HyperMe".
 panel_todo_ten_rows() {
@@ -2788,6 +2824,7 @@ start_of() {
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame) echo panel ;;
     panel_todo_ten_rows) echo panel-twelve ;;
+    panel_join_refused_says_why) echo panel-http ;;
     panel_todo_empty) echo empty ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;

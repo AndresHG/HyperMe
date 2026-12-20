@@ -1,0 +1,34 @@
+# Spec 1049 AC-7 (7.6, a failed action's red line): the stand-in Google connector's seed for the
+# `panel-http` start (scripts/rig-e2e.sh), invented: rig/google/panel.toml with the later event's
+# meeting link on plain http://, which Join refuses ("Only web links open from Home",
+# tasks_open_meeting), so the panel's note shows the failure (e2e::panel_join_refused_says_why).
+# Only example.com, example.org and example.net addresses. Times are milliseconds since 1970; the
+# run moves them as for panel.toml (rig/google.rs, `dated_to`, `later_today`).
+
+[[threads]]
+id = "thread-t1"
+[[threads.messages]]
+id = "message-t1"
+subject = "Lunch on Thursday?"
+sender = "Sam Rivera <sam.rivera@example.com>"
+to = ["rig@example.org"]
+snippet = "Are you free for lunch on Thursday at one?"
+body = "Hi, are you free for lunch on Thursday at one? Sam"
+internal_date = 1796900000000
+labels = ["INBOX", "UNREAD"]
+
+[[events]]
+id = "event-standup"
+summary = "Stand-up"
+start = "2026-12-11T09:30:00Z"
+end = "2026-12-11T09:45:00Z"
+status = "confirmed"
+html_link = "http://meet.example.net/rig-plain"
+later_today = true
+
+[[events]]
+id = "event-review"
+summary = "Review"
+start = "2026-12-10T15:00:00Z"
+end = "2026-12-10T16:00:00Z"
+status = "confirmed"

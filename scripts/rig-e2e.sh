@@ -98,7 +98,8 @@ finish() {
 # thread waiting, an event later today with a meeting link), a second Google account `work` whose
 # calendar asks for an OK the app never gives ("Needs your OK"), the stand-in GitHub issues server
 # with one open issue (rig/github/panel.toml) and one overdue task. `panel-twelve` is the same
-# with eight more tasks for today: twelve rows. `empty`, no press and no Google account: To do has
+# with eight more tasks for today: twelve rows. `panel-http` is `panel` with the event's meeting
+# link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line). `empty`, no press and no Google account: To do has
 # nothing (AC-7's empty line). `hidden`, no press, with Hyper hidden ("Show while
 # idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
@@ -169,7 +170,7 @@ scenario() {
         '{"tasks":[{"title":"seguro del coche"}]}'
     fi
     # Spec 1049 AC-7: To do's tasks, put in the store at the first start (rig.rs, [[tasks]]).
-    case "$1" in panel | panel-twelve)
+    case "$1" in panel | panel-twelve | panel-http)
       printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'
       printf '[github]\nseed = "%s"\nlabel = "rig"\n' "$root/rig/github/panel.toml"
       ;;
@@ -186,6 +187,7 @@ scenario() {
     echo "[google]"
     case "$1" in
       panel | panel-twelve) echo "seed = \"$root/rig/google/panel.toml\"" ;;
+      panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
@@ -196,7 +198,7 @@ scenario() {
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
     # Spec 1049 AC-7: `work`'s calendar waits for an OK; `rig`'s is read as usual.
-    case "$1" in panel | panel-twelve)
+    case "$1" in panel | panel-twelve | panel-http)
       printf '[[google.accounts]]\nlabel = "work"\nfeatures = ["calendar"]\n'
       printf '[[google.scripts]]\ntool = "list_events"\napproval = 1\naccount = "work"\n'
       ;;

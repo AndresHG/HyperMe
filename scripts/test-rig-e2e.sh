@@ -325,6 +325,10 @@ verdict_is 1 "R-14 (slice 3): reopening on To do after closing on Chat is red (c
 verdict_is 1 "R-14 (slice 3): the second reopening on To do is red (the slot's tab, mac::open)" mem tab:chat tab:todo
 verdict_is 1 "R-14 (slice 3): no panel read on reopening is red" mem none none
 
+verdict_is 0 "AC-7 (7.6): Join refused on an http:// link shows its note and opens nothing" on_tree '{"id":"note","value":"Only web links open from Home"}\n' panel_failed_note_verdict ''
+verdict_is 1 "AC-7 (7.6): no note after a refused Join is red (mac::failed did nothing)" on_tree '{"id":"row:event:next"}\n' panel_failed_note_verdict ''
+verdict_is 1 "AC-7 (7.6): a refused Join that opened the link is red" on_tree '{"id":"note","value":"Only web links open from Home"}\n' panel_failed_note_verdict 'http://meet.example.net/rig-plain'
+
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
 verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'
