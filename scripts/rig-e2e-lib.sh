@@ -75,9 +75,6 @@ tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
 tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed_read"
 # Spec 1049 AC-7 (frames A and C): while the panel shows, To do reads again by itself on the minute.
 tests="$tests panel_reads_again_on_the_minute"
-# Spec 1049 AC-7 (frames A and C): at the day's turn, To do reads again by itself and its header
-# says the new day (`dayturn`).
-tests="$tests panel_date_turns"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
@@ -85,6 +82,9 @@ tests="$tests panel_github_yes_click_closes"
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
 # Spec 92 R-21 (tasks::today_changed): Home's Today, open, shows a task typed in the ask box.
 tests="$tests home_follows_a_typed_task"
+# Spec 1049 AC-7 (frames A and C): at the day's turn, To do reads again by itself and its header
+# says the new day (`dayturn`, after the `panel` start's checks).
+tests="$tests panel_date_turns"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
 # Spec 391 R-14 and R-17 on the web sheet (`websheet`, no native panel): its tab kept, its Waiting.
@@ -1807,7 +1807,7 @@ panel_reads_again_on_the_minute() {
 }
 
 # panel_long_day <unix seconds>: that moment's local date as the header writes it.
-panel_long_day() { LC_ALL=C date -r "$1" '+%A %-d %B'; }
+panel_long_day() { python3 -c 'import sys, time; t = time.localtime(int(sys.argv[1])); print(time.strftime("%A ", t) + str(t.tm_mday) + time.strftime(" %B", t))' "$1"; }
 # panel_date_turn_verdict <date before> <date after> <reads> <turn ms> <day before> <day after>:
 # AC-7 (frames A and C): before the day's turn the header says the day before, after it the new
 # day, and a read of To do began within 3 s after the turn (/rig/marks' `todo_reads`). Says each
@@ -1823,9 +1823,10 @@ panel_date_turn_verdict() {
   return "$bad"
 }
 # AC-7 (frames A and C): `dayturn` starts the day a few minutes after the app starts (its config's
-# day start, rig.rs `day_start`; the header follows HyperMe's day, not midnight). The panel opens
-# before the turn and stays open with nothing done: its header says the day before, then, 3 s after
-# the turn, the new day, read again by itself.
+# day start, rig.rs `day_start`; the header follows HyperMe's day, not midnight). The panel opens a
+# minute before the turn (a quiet sheet closes itself after two minutes, spec 391 R-26) and stays
+# open with nothing done: its header says the day before, then, 3 s after the turn, the new day,
+# read again by itself.
 panel_date_turns() {
   local t=panel_date_turns why turn now before after
   turn=$(cat "$work/dayturn/turn.at" 2> /dev/null)
@@ -1833,19 +1834,26 @@ panel_date_turns() {
     report "$t" "no day's turn written for the start (dayturn/turn.at)"
     return
   fi
+  now=$(now_ms)
+  if [ $((turn * 1000 - now)) -gt 60000 ]; then
+    sleep "$(awk -v ms=$((turn * 1000 - now - 60000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
+  fi
   if why=$(panel_open); then
     before=$(panel_text "$work/panel/tree.jsonl" date)
     panel_keep "$t-before"
     now=$(now_ms)
     if [ $((turn * 1000 - now)) -lt 5000 ]; then
-      why="the app was ready only $(((turn * 1000 - now) / 1000)) s before the day's turn, too late to see it"
+      why="the panel was open only $(((turn * 1000 - now) / 1000)) s before the day's turn, too late to see it"
     else
       sleep "$(awk -v ms=$((turn * 1000 - now + 3000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
-      panel_read
-      panel_keep "$t-after"
-      after=$(panel_text "$work/panel/tree.jsonl" date)
-      why=$(panel_date_turn_verdict "$before" "$after" "$(rig_get /rig/marks | jq -c '.todo_reads' 2> /dev/null)" \
-        "$((turn * 1000))" "$(panel_long_day $((turn - 86400)))" "$(panel_long_day "$turn")")
+      if ! panel_read; then
+        why="the panel was gone 3 s after the day's turn: $(head -c 200 "$work/panel/tree.jsonl" 2> /dev/null)"
+      else
+        panel_keep "$t-after"
+        after=$(panel_text "$work/panel/tree.jsonl" date)
+        why=$(panel_date_turn_verdict "$before" "$after" "$(rig_get /rig/marks | jq -c '.todo_reads' 2> /dev/null)" \
+          "$((turn * 1000))" "$(panel_long_day $((turn - 86400)))" "$(panel_long_day "$turn")")
+      fi
     fi
   fi
   panel_close

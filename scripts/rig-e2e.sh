@@ -151,7 +151,7 @@ scenario() {
     if [ "$1" = dayturn ]; then
       turn=$((($(date +%s) + 180) / 60 * 60 + 60))
       echo "$turn" > "$dir/turn.at"
-      echo "day_start = \"$(date -r "$turn" +%H:%M)\""
+      echo "day_start = \"$(python3 -c 'import sys, time; print(time.strftime("%H:%M", time.localtime(int(sys.argv[1]))))' "$turn")\""
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
