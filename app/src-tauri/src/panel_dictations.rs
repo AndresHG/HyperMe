@@ -169,6 +169,10 @@ impl Dictations {
             self.note = None;
             self.retry = false;
         }
+        // A retry is forgotten once its dictation is done or gone, whether or not its end came
+        // (review of PR 1143): it never says "Retrying…" for ever.
+        self.retrying
+            .retain(|id| items.iter().any(|d| d.id == *id && d.text.is_none()));
         items.truncate(LIMIT);
         self.items = items;
         self.selected = match (self.selected, self.items.len()) {
@@ -472,6 +476,28 @@ mod tests {
         let plus_one = time::UtcOffset::from_hms(1, 0, 0).unwrap();
         assert_eq!(clock(at, plus_one), "09:42");
         assert_eq!(clock(at, time::UtcOffset::UTC), "08:42");
+    }
+
+    /// Spec 1049 5.7, AC-7 (review of PR 1143): a retry whose end never came (its events out of
+    /// order, or no end event) never keeps "Retrying…" for ever: a read that finds the
+    /// dictation done, or gone, forgets the retry; one still failed keeps it.
+    #[test]
+    fn a_read_forgets_the_retries_of_dictations_done_or_gone() {
+        let mut d = with(vec![failed(41, None), failed(40, None), failed(39, None)]);
+        for id in [41, 40, 39] {
+            d.retry_moved(id, true);
+        }
+        d.read(Some(vec![done(41, "Lunch at noon"), failed(40, None)]));
+        // 39 is gone; were it back failed, its row would offer Retry again.
+        d.read(Some(vec![
+            done(41, "Lunch at noon"),
+            failed(40, None),
+            failed(39, None),
+        ]));
+        let rows = d.rows();
+        assert_eq!(rows[0].note.as_deref(), Some("09:42"));
+        assert_eq!(rows[1].note.as_deref(), Some(RETRYING));
+        assert_eq!(rows[2].actions, ["retry"]);
     }
 
     /// Spec 1049 R-9 (review of slice 3): a read that started earlier but ended later is
