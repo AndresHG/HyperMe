@@ -245,6 +245,22 @@ want_hosted="    name: Native bubble (Swift, hosted Mac)
         uses: ./.github/actions/swift-bubble"
 [ "$hosted_job" = "$want_hosted" ] || fail "the hosted Swift job is not exactly '$want_hosted': $hosted_job"
 
+# Spec 1049 R-25: the quick panel's renders run on a hosted Mac whenever the Swift job ran on the
+# owner's Mac, which leaves them out; nothing may let a failed render pass.
+renders_job=$(awk '/^  swift-renders-hosted:/ { on = 1; next } on && /^  [a-z][a-z-]*:/ { exit } on' "$workflow" | grep -v '^ *#' | sed '/^ *$/d')
+want_renders="    name: Quick panel renders (Swift, hosted Mac)
+    needs: [swift-macos]
+    if: needs.swift-macos.outputs.handoff == 'false'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The quick panel's renders against their references
+        shell: bash
+        working-directory: crates/hyperme-platform/swift/HyperMeBubble
+        run: swift test --filter QuickPanelRenderTests"
+[ "$renders_job" = "$want_renders" ] || fail "the hosted render job is not exactly '$want_renders': $renders_job"
+
 # Issue 1111: the display check hands over when no display is awake and when it cannot tell, and
 # keeps the tests on the Mac only when a display is awake. A stand-in answers for the probe.
 probe=$(mktemp)

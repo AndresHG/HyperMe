@@ -738,6 +738,23 @@ jobs:
       - name: Native bubble's Swift tests
         uses: ./.github/actions/swift-bubble
 
+  # Spec 1049 R-25: the quick panel's renders are text, and their references are made on macos-26,
+  # whose fonts draw a pixel apart from the owner's Mac. The Swift action leaves them out there, so
+  # whenever swift-macos ran its tests on the owner's Mac (`handoff` false) they run here, and the
+  # gate requires it.
+  swift-renders-hosted:
+    name: Quick panel renders (Swift, hosted Mac)
+    needs: [swift-macos]
+    if: needs.swift-macos.outputs.handoff == 'false'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The quick panel's renders against their references
+        shell: bash
+        working-directory: crates/hyperme-platform/swift/HyperMeBubble
+        run: swift test --filter QuickPanelRenderTests
+
   # Issue 848: the built dev app started for real on a clean hosted Mac and checked from outside
   # (.github/workflows/app-start.yml, which also runs nightly). On every pull request that can change
   # the built app, not only those touching app/: a change in the core or the providers can crash it
@@ -756,7 +773,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [plan, mac-runner, lint-workflows, swift-tokens, scripts, pages, rust-linux, rust-macos, swift-macos, swift-macos-hosted, app-start]
+    needs: [plan, mac-runner, lint-workflows, swift-tokens, scripts, pages, rust-linux, rust-macos, swift-macos, swift-macos-hosted, swift-renders-hosted, app-start]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

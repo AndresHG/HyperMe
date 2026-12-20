@@ -29,8 +29,8 @@ runs:
       working-directory: ${{ runner.temp }}/HyperMeBubble
       # Spec 1049 R-25: the quick panel's renders are mostly text, and their references are made on
       # macos-26 (approve-images.yml), whose fonts draw a pixel apart from the owner's Mac. On the
-      # owner's Mac they are left to pages-look.yml's "Bubble renders (Swift, macos-26)", which
-      # compares every reference on every pull request that can change them.
+      # owner's Mac they are left to ci.yml's swift-renders-hosted, which the CI gate requires
+      # whenever this action ran there.
       env:
         HYPER_SKIP: ${{ runner.environment != 'github-hosted' && '--skip QuickPanelRenderTests' || '' }}
       run: swift test $HYPER_SKIP 2>&1 | tee "$RUNNER_TEMP/rig-reports/swift-macos/bubble.swift.txt"
