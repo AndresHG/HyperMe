@@ -27,8 +27,9 @@
     return { id, block: block ?? null };
   });
 
-  // Spec 391, R-29: `#chat/42` opens Chat at thread 42, the answer card's own thread.
-  function chatThread(block: string | null): number | null {
+  // Spec 391, R-29: `#chat/42` opens Chat at thread 42, the answer card's own thread; spec 1049
+  // R-12: `#history/41` opens History at dictation 41.
+  function blockId(block: string | null): number | null {
     const id = Number(block);
     return Number.isInteger(id) && id > 0 ? id : null;
   }
@@ -125,7 +126,7 @@
   {#if ready && scroller}
     {#key `${route.id}/${route.block}/${generation}`}
       {#if route.id === 'history'}
-        <History {info} {scroller} />
+        <History {info} {scroller} at={blockId(route.block)} />
       {:else if route.id === 'commands'}
         <!-- #231: its own chunk, fetched the first time Commands opens. -->
         {#await import('./Commands.svelte') then { default: Commands }}
@@ -134,7 +135,7 @@
       {:else if route.id === 'chat'}
         <!-- Spec 271: its own chunk, fetched the first time Chat opens, like Insights. -->
         {#await import('./Chat.svelte') then { default: Chat }}
-          <Chat thread={chatThread(route.block)} dictationKey={info.dictation_key} />
+          <Chat thread={blockId(route.block)} dictationKey={info.dictation_key} />
         {/await}
       {:else if route.id === 'insights'}
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->
