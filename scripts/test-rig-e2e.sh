@@ -483,6 +483,14 @@ verdict_is 1 "owner 19 Dec: no info line is red" on_tree '{"id":"note","value":"
 verdict_is 1 "owner 19 Dec: a close sent with ⌘Z is red" on_tree "$still" panel_still_closed_verdict open "$closes" "$closes"$'\n'"$closes"
 verdict_is 1 "owner 19 Dec: the issue never closed is red" on_tree "$still" panel_still_closed_verdict open "" ""
 
+# Issue #1138: a task ticked while its issue is closed at GitHub is done, with no offer under its row
+# and nothing new sent.
+shut=$'rig-example/demo#7'
+verdict_is 0 "#1138: a closed issue's task ticked shows no offer and sends nothing" on_tree '{"id":"row:task:7"}\n' panel_closed_offer_verdict task:7 done "$shut" "$shut"
+verdict_is 1 "#1138: an offer under the row of a closed issue is red" on_tree '{"id":"offer:task:7"}\n{"id":"offer_yes:task:7"}\n' panel_closed_offer_verdict task:7 done "$shut" "$shut"
+verdict_is 1 "#1138: a task left open by the tick is red" on_tree '{"id":"row:task:7"}\n' panel_closed_offer_verdict task:7 open "$shut" "$shut"
+verdict_is 1 "#1138: a close sent with the tick is red" on_tree '{"id":"row:task:7"}\n' panel_closed_offer_verdict task:7 done "$shut" "$shut"$'\n'"$shut"
+
 # AC-8 (R-11): the Draft panel at the panel's frame, from the reader's frame of "Quick panel" and the
 # window server's list (number, pid, owner, layer, on screen, x, y, w, h, name).
 frame_case() { # <want> <case> <window list lines>

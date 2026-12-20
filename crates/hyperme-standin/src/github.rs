@@ -77,6 +77,20 @@ impl Issue {
 /// The login every seeded issue is assigned to.
 pub const LOGIN: &str = "rig-standin";
 
+/// Opens the closed issue `name` (`owner/repo#number`) again, as someone at GitHub would
+/// (issue #1138). False when the seed holds no closed issue of that name.
+pub(crate) fn reopen(seed: &mut Seed, name: &str) -> bool {
+    let Some(issue) = seed
+        .issues
+        .iter_mut()
+        .find(|i| i.closed && i.name() == name)
+    else {
+        return false;
+    };
+    issue.closed = false;
+    true
+}
+
 /// One call of `name` with `args` on `seed`: the answer, or an error result's words. A close
 /// pushes the issue's name onto `closed`.
 pub(crate) fn call(
@@ -187,6 +201,24 @@ mod tests {
         assert_eq!(
             call(&mut seed, &mut closed, "issue_read", &read).unwrap()["state"],
             "closed"
+        );
+    }
+
+    /// Issue #1138: a closed issue reopened is listed and read as open again; a name the seed
+    /// does not hold, or an issue already open, reopens nothing.
+    #[test]
+    fn a_reopened_issue_is_open_again() {
+        let mut seed = seed();
+        let mut closed = Vec::new();
+        assert!(!reopen(&mut seed, "octo/demo#7"));
+        assert!(!reopen(&mut seed, "octo/demo#9"));
+        assert!(reopen(&mut seed, "octo/demo#8"));
+        let listed = call(&mut seed, &mut closed, "search_issues", &json!({})).unwrap();
+        assert_eq!(listed["total_count"], 2);
+        let read = json!({"method": "get", "owner": "octo", "repo": "demo", "issue_number": 8});
+        assert_eq!(
+            call(&mut seed, &mut closed, "issue_read", &read).unwrap()["state"],
+            "open"
         );
     }
 }
