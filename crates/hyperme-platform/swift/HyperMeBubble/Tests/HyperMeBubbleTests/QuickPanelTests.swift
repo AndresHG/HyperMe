@@ -2241,6 +2241,8 @@ extension QuickPanelTests {
         XCTAssertEqual(view.askLine.stringValue, "Listening…")
         XCTAssertEqual(view.askLine.textColor, Tokens.Color.pillLabelSecondary)
         XCTAssertEqual(view.askLine.accessibilityIdentifier(), "ask-line")
+        // The rig finds the box by this id (spec 1049 AC-9, AC-10; e2e::panel_dictation_into_box).
+        XCTAssertEqual(view.askField.accessibilityIdentifier(), "ask")
         XCTAssertGreaterThan(view.askField.frame.minY, view.askLine.frame.maxY - 1, "under the box")
         c.apply(.update(ask("", "")))
         XCTAssertTrue(view.askLine.isHidden)

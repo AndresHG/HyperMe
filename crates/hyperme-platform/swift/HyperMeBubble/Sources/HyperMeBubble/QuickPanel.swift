@@ -319,6 +319,7 @@ final class QuickPanelView: NSView {
         askLine.lineBreakMode = .byWordWrapping
         askLine.isSelectable = false
         askLine.setAccessibilityIdentifier("ask-line")
+        askField.setAccessibilityIdentifier("ask")
         askLine.isHidden = true
 
         noteLabel.font = .systemFont(ofSize: Tokens.Text.callout)
