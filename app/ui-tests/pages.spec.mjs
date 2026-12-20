@@ -5265,7 +5265,6 @@ test('calendar-week', async ({ page }) => {
   await expect(page.locator('.column')).toHaveCount(1);
 });
 
-// AC-2: with one account connected, Rust sends no account word, and the week shows none.
 // #1130: each event block paints one opaque colour, never a tint layered over a background colour:
 // WebKit sometimes painted the colour over the tint, and the blocks showed no tint at all.
 test('calendar-blocks-paint-one-colour', async ({ page }) => {
@@ -5279,12 +5278,17 @@ test('calendar-blocks-paint-one-colour', async ({ page }) => {
   const paints = await page.locator('.block').evaluateAll((blocks) =>
     blocks.map((el) => {
       const s = getComputedStyle(el);
-      return { image: s.backgroundImage, opaque: !/rgba\(.*,\s*0?\.\d+\)|\/\s*0?\.\d+/.test(s.backgroundColor) && s.backgroundColor !== 'transparent' };
+      // Its alpha, by painting the colour on one pixel: 255 is opaque.
+      const pixel = document.createElement('canvas').getContext('2d');
+      pixel.fillStyle = s.backgroundColor;
+      pixel.fillRect(0, 0, 1, 1);
+      return { image: s.backgroundImage, alpha: pixel.getImageData(0, 0, 1, 1).data[3] };
     }),
   );
-  for (const paint of paints) expect(paint).toEqual({ image: 'none', opaque: true });
+  for (const paint of paints) expect(paint).toEqual({ image: 'none', alpha: 255 });
 });
 
+// AC-2: with one account connected, Rust sends no account word, and the week shows none.
 test('calendar-week-one-account', async ({ page }) => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = {
