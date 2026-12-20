@@ -827,6 +827,24 @@ final class QuickPanelRowList: NSView {
         }
     }
 
+    /// A new opening (5.4, R-32): the last opening's growth, hover and their timers are forgotten,
+    /// so its first frame shows every mail row at rest (live run 50623601575 found one still grown).
+    func reopened() {
+        growTimer?.cancel()
+        growTimer = nil
+        collapseTimers.values.forEach { $0() }
+        collapseTimers = [:]
+        readyToGrow = []
+        readyToCollapse = []
+        pointerRow = nil
+        moving = false
+        for view in rows where view.grown {
+            view.setGrown(false)
+            view.secondLine?.isHidden = true
+        }
+        paintHighlights()
+    }
+
     /// The row drawn selected: the model's selection while the panel keys are held.
     private var highlighted: String? { held ? selected : nil }
 

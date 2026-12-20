@@ -117,6 +117,8 @@ final class QuickPanelController {
     private func open(_ model: PanelModel, frame: NSRect, side: UInt8, parented: Bool) {
         let panel = self.panel ?? build(frame)
         self.model = model
+        // A new opening starts at rest (5.4): nothing grown or hovered from the last one.
+        if !panel.isVisible { panel.panelView.rowList.reopened() }
         // The content is in the first frame (R-32): drawn before the panel is ordered in.
         panel.panelView.draw(model)
         panel.setFrame(frame, display: true)

@@ -725,6 +725,33 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// AC-8 (5.4, 5.6, R-32): an opening starts with nothing selected, so its first frame shows no
+    /// mail row grown, whether the last opening closed with one grown by the keys or by the
+    /// pointer. Live run 50623601575 read the tree at once and found mail:1 still grown, then
+    /// collapsing 120 ms later.
+    func testAnOpeningShowsNoRowGrownFromTheLastOne() throws {
+        let (c, list) = try todoPanel()
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        c.apply(.update(todo { $0["selected"] = "mail:14" }))
+        XCTAssertTrue(mail.grown)
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: todoModel, frame: frame, side: 1, parented: false))
+        XCTAssertFalse(mail.grown, "grown by the keys last time")
+        XCTAssertEqual(mail.secondLine?.isHidden, true)
+        XCTAssertEqual(mail.rowHeight, Tokens.Size.rowHeight)
+
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(1)
+        XCTAssertTrue(mail.grown)
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: todoModel, frame: frame, side: 1, parented: false))
+        XCTAssertFalse(mail.grown, "grown by the pointer last time")
+        XCTAssertEqual(mail.layer?.backgroundColor, mail.restColor.cgColor, "no hover left over")
+        clock.advance(1)
+        XCTAssertFalse(mail.grown, "no timer left to grow it again")
+        c.apply(.close(cause: 0))
+    }
+
     /// AC-8 (R-10, 5.6, 7.3): the pointer resting 250 ms on a mail row grows it; leaving collapses
     /// it 120 ms later; while it grows, hover changes wait; crossing to its buttons never collapses
     /// it; a short pass never grows it; hover never moves the selection. Tracked while another app
