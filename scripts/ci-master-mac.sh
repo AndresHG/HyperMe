@@ -62,9 +62,11 @@ for id in $ids; do
   fi
   # Issue 1111: the Swift job also passes when it handed its tests to its hosted twin and ran
   # none, so it counts only when that twin passed or did not run (skipped, or absent from a run
-  # made before the twin existed).
+  # made before the twin existed). Spec 1049 R-25: likewise the hosted job that runs the quick
+# panel's renders the Swift job leaves out on the owner's Mac.
   if passed "$jobs" "Native bubble (Swift, macOS)" \
-    && printf '%s' "$jobs" | jq -e '[.jobs[] | select(.name == "Native bubble (Swift, hosted Mac)")]
+    && printf '%s' "$jobs" | jq -e '[.jobs[] | select(.name == "Native bubble (Swift, hosted Mac)"
+        or .name == "Quick panel renders (Swift, hosted Mac)")]
       | all(.conclusion == "success" or .conclusion == "skipped")' > /dev/null 2>&1; then
     swift=false
     echo "ci-master-mac: Native bubble (Swift, macOS) passed on this tree in run $id; skipped here." >&2

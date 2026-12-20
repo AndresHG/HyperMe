@@ -753,7 +753,10 @@ jobs:
       - name: The quick panel's renders against their references
         shell: bash
         working-directory: crates/hyperme-platform/swift/HyperMeBubble
-        run: swift test --filter QuickPanelRenderTests
+        # `swift test --filter` exits 0 when nothing matches; a run of no render must not pass.
+        run: |
+          swift test --filter QuickPanelRenderTests 2>&1 | tee "$RUNNER_TEMP/renders.txt"
+          grep -q 'Executed [1-9][0-9]* tests\?, with 0 failures' "$RUNNER_TEMP/renders.txt"
 
   # Issue 848: the built dev app started for real on a clean hosted Mac and checked from outside
   # (.github/workflows/app-start.yml, which also runs nightly). On every pull request that can change

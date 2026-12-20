@@ -258,7 +258,9 @@ want_renders="    name: Quick panel renders (Swift, hosted Mac)
       - name: The quick panel's renders against their references
         shell: bash
         working-directory: crates/hyperme-platform/swift/HyperMeBubble
-        run: swift test --filter QuickPanelRenderTests"
+        run: |
+          swift test --filter QuickPanelRenderTests 2>&1 | tee \"\$RUNNER_TEMP/renders.txt\"
+          grep -q 'Executed [1-9][0-9]* tests\\?, with 0 failures' \"\$RUNNER_TEMP/renders.txt\""
 [ "$renders_job" = "$want_renders" ] || fail "the hosted render job is not exactly '$want_renders': $renders_job"
 
 # Issue 1111: the display check hands over when no display is awake and when it cannot tell, and
