@@ -125,15 +125,15 @@ struct PanelAsk: Decodable, Equatable {
     }
 }
 
-/// A row of To do (slice 3; slices 4 and 5 add the dictation and turn kinds). Every field is
+/// A row of To do (slice 3) or Dictations (slice 4; slice 5 adds the turn kind). Every field is
 /// always written; null where the row has none.
 struct PanelRow: Decodable, Equatable {
     /// `<kind>:<id>`; the row's accessibility id is `row:` + this.
     var id: String
-    /// `event`, `waiting`, `task`, `mail`.
+    /// `event`, `waiting`, `task`, `mail`, `dictation`.
     var kind: String
     /// The source icon: `calendar`, `approval`, `draft`, `rolled`, `dictionary`, `proposals`,
-    /// `you`, `github`, `linear`, `mail`, `other`.
+    /// `you`, `github`, `linear`, `mail`, `dictation`, `other`.
     var icon: String
     var title: String
     /// A mail row's sender, drawn "Sender · Subject".
@@ -142,9 +142,11 @@ struct PanelRow: Decodable, Equatable {
     var note: String?
     /// The event card's line under its title ("in 1 h 30 min"), or null.
     var soon: String?
-    /// The note is a warning (a task due today or overdue): drawn in the warning colour.
+    /// The note is a warning (a task due today or overdue): drawn in the warning colour. On a
+    /// dictation, it failed: its title is drawn in the warning colour instead.
     var warn: Bool
-    /// The row's buttons, in order: `join`, `review`, `done` (the circle), `draft`, `reply`, `more`.
+    /// The row's buttons, in order: `join`, `review`, `done` (the circle), `draft`, `reply`, `more`,
+    /// `retry` (a failed dictation).
     var actions: [String]
     /// The done circle drawn filled.
     var done: Bool

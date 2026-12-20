@@ -3971,10 +3971,10 @@ mod tests {
         let mut d = three_dictations();
         d.selected = Some(0);
         d.copied();
-        holds_golden(
-            &model(2, &Todo::default(), &d, 0, true),
-            "v1-dictations.json",
-        );
+        // The header's date is To do's, on every tab.
+        let mut todo = Todo::default();
+        todo.list.date = "Thursday 17 December".into();
+        holds_golden(&model(2, &todo, &d, 0, true), "v1-dictations.json");
     }
 
     /// Spec 1049 AC-7, R-12, R-13: on Dictations a click's `copy`, a double-click's `history` and
