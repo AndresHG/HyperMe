@@ -47,6 +47,10 @@
 # It keeps a copy of the test copies' config ("HyperMe Dev") and puts it back at the end. Stopped early (Ctrl-C or TERM), it stops the copy, writes the
 # report with what it measured so far (marked as stopped), puts the config back and exits.
 set -eu
+# Numbers with a decimal point whatever the Mac's language: under es_ES awk printed "1,50", which
+# bc refused ("Parse error"), and read ps's "0:01.50" as 1 s (run A on the owner's Mac, 20 Dec).
+unset LC_ALL
+export LC_NUMERIC=C
 # An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
 export HYPERME_REQUIRE_TEST_COPY=1
 
@@ -59,9 +63,22 @@ while [ $# -gt 0 ]; do
     --out) out="$2"; shift 2 ;;
     --only) only="$2"; shift 2 ;;
     --watch) watch=1; shift ;;
+    --check-numbers) only=check-numbers; shift ;;
     *) app="$1"; shift ;;
   esac
 done
+# to_secs: ps times on stdin, their sum in seconds with two decimals.
+to_secs() {
+  awk '{ n=split($1, a, ":"); s=0; for (i=1; i<=n; i++) s=s*60+a[i]; t+=s } END { printf "%.2f", t }'
+}
+# --check-numbers (offline, scripts/test-gate-391.sh): the arithmetic the run uses, on fixed
+# inputs, with no app or display.
+if [ "$only" = check-numbers ]; then
+  c=$(printf '0:01.50\n1:00.25\n' | to_secs)
+  echo "cpu $c"
+  echo "percent $(echo "scale=2; ($c - 0.25) * 100 / 30" | bc)"
+  exit 0
+fi
 [ -x "$app" ] || { echo "No app at $app: build it with --features custom-protocol,gate391." >&2; exit 1; }
 # Signed with the local Team ID identity, so the copy reads the provider keys without a
 # keychain dialog that would block its main thread (issue 522); otherwise one line says so.
@@ -159,8 +176,7 @@ memory() {
 }
 # CPU seconds used so far by the copy and its helpers (ps prints [[dd-]hh:]mm:ss.cc).
 cpu() {
-  for p in $(pids); do ps -o time= -p "$p" 2>/dev/null; done | awk '{
-    n=split($1, a, ":"); s=0; for (i=1; i<=n; i++) s=s*60+a[i]; t+=s } END { printf "%.2f", t }'
+  for p in $(pids); do ps -o time= -p "$p" 2>/dev/null; done | to_secs
 }
 since() { echo $(( $(date +%s) - started )); }
 until_s() { while [ "$(since)" -lt "$1" ]; do sleep 1; done; }
@@ -255,7 +271,7 @@ hyper() {
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "hyper: the copy stopped at launch." >&2; app_pid=""; exit 1; }
   : > "$work/native.idle"
-  app_cpu() { ps -o time= -p "$app_pid" | awk '{ n=split($1,a,":"); s=0; for(i=1;i<=n;i++) s=s*60+a[i]; printf "%.2f", s }'; }
+  app_cpu() { ps -o time= -p "$app_pid" | to_secs; }
   printf 'still 60 160\nalive 180 260\nlistening 280 360\n' > "$work/windows"
   while read -r mode from to; do
     until_s "$from"; c0=$(cpu); a0=$(app_cpu)
