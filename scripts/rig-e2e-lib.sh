@@ -3162,10 +3162,12 @@ six"
 }
 
 # The "⋯" menus (rule 976, #1151): Menu.svelte, HTML in Home's page. menu_task: a task of the
-# test's own, so Drop takes nothing another test reads; menu_home: Home's saved place
+# test's own, so Drop takes nothing another test reads; menu_filler: the rows put before it;
+# menu_home: Home's saved place
 # (home-window.json, home.rs), at its smallest size, so the last of Today's rows can sit at the
 # window's bottom edge.
 menu_task="Water the ferns"
+menu_filler="Sort the shelf"
 menu_home='{"x":60,"y":60,"width":720,"height":480}'
 menu_row_js="[...document.querySelectorAll('#today-root .tasks [data-piece=\"task-row\"]')].find((r) => (r.querySelector('.title') || {}).textContent === '$menu_task')"
 menu_row_shown() { [ "$(js home "return !!$menu_row_js")" = true ]; }
@@ -3189,6 +3191,12 @@ watch_menu_frames() {
 a_menu_opens_inside_home() {
   local why="" kept geometry="${data_dir:-$work/data}/home-window.json" at problems
   kept=$(cat "$geometry" 2> /dev/null)
+  # Ten rows before the test's own (Today lists by id), so Today is longer than the window and its
+  # last row can sit at the bottom edge, as in #1093's long list.
+  for n in $(seq 1 10); do
+    invoke add tasks_add "{\"title\":\"$menu_filler $n\"}"
+    answer add > /dev/null
+  done
   invoke add tasks_add "{\"title\":\"$menu_task\"}"
   answer add > /dev/null
   printf '%s' "$menu_home" > "$geometry"
@@ -3244,6 +3252,11 @@ a_menu_opens_inside_home() {
   if [ -n "$why" ] && menu_row_shown; then
     js home "const r = $menu_row_js; const b = r && [...r.querySelectorAll('button')].find((b) => /^Done:/.test(b.getAttribute('aria-label') || '')); if (b) b.click(); return !!b" > /dev/null
   fi
+  # The fillers go too, so no test after reads them.
+  for id in $(sql "SELECT id FROM task WHERE status = 'open' AND title LIKE '$menu_filler %'"); do
+    invoke drop tasks_act "{\"id\":$id,\"action\":\"drop\",\"value\":null}"
+    answer drop > /dev/null
+  done
   gone_home
   # Home's place as the tests before left it: the close above saved this test's.
   if [ -n "$kept" ]; then printf '%s' "$kept" > "$geometry"; else rm -f "$geometry"; fi
