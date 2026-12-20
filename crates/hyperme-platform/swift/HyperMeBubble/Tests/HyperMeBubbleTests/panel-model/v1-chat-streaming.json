@@ -1,0 +1,79 @@
+{
+  "ask": {
+    "caret": 0,
+    "line": "",
+    "phase": "working",
+    "placeholder": "Ask Hyper",
+    "text": ""
+  },
+  "chat": {
+    "fresh": false,
+    "thread": true,
+    "turns": [
+      {
+        "answer": "The quarterly numbers are in the shared sheet: https://example.com/q3 has the totals, and the slides are at https://example.com/slides.",
+        "id": "turn:7",
+        "links": [
+          {
+            "len": 22,
+            "start": 47
+          },
+          {
+            "len": 26,
+            "start": 108
+          }
+        ],
+        "plain": false,
+        "question": "Where are the quarterly numbers?",
+        "state": "done"
+      },
+      {
+        "answer": "Sam asks to move lunch to Thursday at 13:00 — see https://mail.example.com/t/1 for the thread.",
+        "id": "turn:8",
+        "links": [],
+        "plain": true,
+        "question": "Summarise the thread with Sam",
+        "state": "done"
+      },
+      {
+        "answer": "Revenue is up 4% and",
+        "id": "turn:pending",
+        "links": [],
+        "plain": false,
+        "question": "And what changed since last week?",
+        "state": "streaming"
+      }
+    ]
+  },
+  "date": "Thursday 17 December",
+  "done_line": null,
+  "empty": "No chats yet",
+  "held": true,
+  "info": null,
+  "menu": null,
+  "more": null,
+  "note": null,
+  "offer": null,
+  "retry": false,
+  "rows": [],
+  "selected": null,
+  "tab": 1,
+  "tabs": [
+    {
+      "count": null,
+      "id": "tab:todo",
+      "title": "To do"
+    },
+    {
+      "count": null,
+      "id": "tab:chat",
+      "title": "Chat"
+    },
+    {
+      "count": null,
+      "id": "tab:dictations",
+      "title": "Dictations"
+    }
+  ],
+  "v": 1
+}
