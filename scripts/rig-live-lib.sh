@@ -900,8 +900,14 @@ budgets_verdict() {
 # lines are left out (the evidence keeps both reports). `# exit N` last, from the merged lines.
 # Issue 1156: <no soak> `true` for a hand start without the soak: a skip of the three checks it was
 # not asked for does not turn the exit line red (as in live_close); any other line of them does.
+# Spec 1049, slice 1 and issue 1166: an awaiting check (rig/awaiting-checks.txt) is held as
+# live_verdict holds it: its own single `not ok` leaves `# exit` at 0; its `ok`, a skip, or a
+# `not ok` a verdict wrote for it (not reported once) turns it to 1. A list that cannot be read
+# awaits nothing.
 merge_reports() { # <checks> <first> <retry> [no soak: true|false]
-  local t line first retry n bad=0
+  local t line first retry n bad=0 unreported awaiting names
+  awaiting="  "
+  if names=$(awaiting_names live 2> /dev/null); then awaiting=" $(echo "$names" | tr '\n' ' ') "; fi
   echo "# live"
   for t in $(live_names "$1"); do
     first=$(grep -E "^(not )?ok $t( # SKIP .*)?\$" "$2" || true)
@@ -927,14 +933,20 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
     echo "$line"
     # A `not ok` a verdict wrote for a check that did not report keeps its reason line, so an
     # awaiting check that never ran stays red after the merge (spec 1049, slice 1).
+    unreported=0
     if [ "$line" = "not ok $t" ] && { [ "$line" = "$first" ] && not_reported "$2" "$t" || { [ "$line" = "$retry" ] && not_reported "$3" "$t"; }; }; then
       echo "#   reported 0 times, not once"
+      unreported=1
     fi
-    case "$line" in
-      "ok $t") ;;
-      "ok $t # SKIP "*) [ "${4:-false}" = true ] && [[ " $RETRY_LEAVES_OUT " == *" $t "* ]] || bad=1 ;;
-      *) bad=1 ;;
-    esac
+    if [[ "$awaiting" == *" $t "* ]]; then
+      [ "$line" = "not ok $t" ] && [ "$unreported" = 0 ] || bad=1
+    else
+      case "$line" in
+        "ok $t") ;;
+        "ok $t # SKIP "*) [ "${4:-false}" = true ] && [[ " $RETRY_LEAVES_OUT " == *" $t "* ]] || bad=1 ;;
+        *) bad=1 ;;
+      esac
+    fi
   done
   echo "# exit $bad"
 }
