@@ -568,7 +568,8 @@ where
         // state is Recording before either connection completes (AC-1). Capture starts before
         // the app lookup and the history entry, so neither adds to key-down latency (AC-2);
         // frames wait in the event channel until the loop below appends them.
-        if let Err(error) = mic.start() {
+        // Inside the trace's root, so the output's mute and restore join it (#1075).
+        if let Err(error) = trace.in_scope(|| mic.start()) {
             trace.fail("microphone");
             emit(Status::Failed {
                 message: format!("Microphone: {error}"),

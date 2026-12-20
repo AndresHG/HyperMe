@@ -384,3 +384,85 @@ fn a_trace_is_found_by_its_key_after_its_history_id_is_reused() {
     assert!(own.spans.iter().any(|s| s.name == "command"));
     assert!(store.trace_by_key(key as i64 + 1).unwrap().is_none());
 }
+
+/// A Bluetooth output that can be muted, for #1075.
+struct Headset;
+
+impl hyperme_core::microphones::OutputMute for Headset {
+    fn mute(&mut self) -> bool {
+        true
+    }
+    fn unmute(&mut self) -> bool {
+        true
+    }
+    fn info(&self) -> hyperme_core::microphones::OutputInfo {
+        hyperme_core::microphones::OutputInfo {
+            kind: Some("bluetooth"),
+            rate_hz: Some(48_000),
+        }
+    }
+}
+
+struct Silent;
+
+impl hyperme_core::traits::Microphone for Silent {
+    fn start(&mut self) -> Result<(), hyperme_core::traits::Error> {
+        Ok(())
+    }
+    fn stop(&mut self) {}
+}
+
+/// #1075: the output's mute and restore are kept with the dictation's trace and read back as
+/// marks for Report a problem, with their fields; they are neither stages nor History bars.
+#[test]
+fn issue1075_the_output_mute_and_restore_are_kept_as_marks() {
+    use hyperme_core::microphones::{MuteSettings, Muting};
+    use hyperme_core::traits::Microphone;
+
+    let dir = temp_dir("output");
+    let mut h = history(&dir, true);
+    let (store, _) = open(&dir, settings(true));
+    let id = h.begin(Some("TextEdit")).unwrap();
+    h.done(id, "hello", "heard", Some("en")).unwrap();
+    let mut mic = Muting::new(
+        Silent,
+        Headset,
+        MuteSettings::new(true),
+        std::time::Duration::ZERO,
+    );
+    let sink: Arc<dyn TraceSink> = store.clone();
+    tracing::dispatcher::with_default(&subscriber(vec![sink]), || {
+        let mut trace = DictationTrace::dictation();
+        trace.history_id(id);
+        trace.in_scope(|| mic.start()).unwrap();
+        trace.first_audio();
+        trace.released();
+        mic.stop();
+        trace.transcript(Some("en"));
+        trace.inserted();
+        trace.end(Outcome::Pasted);
+    });
+    store.flush();
+
+    let trace = store.trace_for(id).unwrap().unwrap();
+    let row = trace.row();
+    assert!(
+        row.stages.iter().all(|s| !s.name.starts_with("output_")),
+        "{:?}",
+        row.stages
+    );
+    assert!(trace.bars().iter().all(|b| !b.stage.starts_with("output_")));
+    let marks: Vec<_> = row
+        .output
+        .iter()
+        .map(|m| (m.restore, m.ok, m.kind.as_deref(), m.rate_hz))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (false, Some(true), Some("bluetooth"), Some(48_000)),
+            (true, Some(true), Some("bluetooth"), Some(48_000)),
+        ]
+    );
+    assert!(row.output[0].at_us <= row.output[1].at_us);
+}
