@@ -243,7 +243,8 @@ case "key":
     // the HID level's taps).
     // Virtual key codes as a US keyboard sends them; the flags are written out on the line before
     // each post (issue 960), Shift or Command on the press of ⇧↵ and ⌘Z only.
-    let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "return": 36, "shift_return": 36, "cmd_z": 6]
+    // `a`: a plain letter, typing into the app in front (spec 1049 5.4: it lets the panel keys go).
+    let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "return": 36, "shift_return": 36, "cmd_z": 6, "a": 0]
     guard args.count == 3, let code = codes[args[1]], ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for down in [true, false] {

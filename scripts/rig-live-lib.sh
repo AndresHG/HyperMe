@@ -226,6 +226,8 @@ hover_verdict() { # <folder>
 #   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
 #   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
 #   undone.jsonl      after ⌘Z: the row is back;
+#   letgo.jsonl       after a real letter typed into the fixture: "Click to choose" shows (the
+#                     keys let go, 5.4);
 #   menu2.jsonl       on a second opening, after ↓ to the row and ⇧↵: the menu again;
 #   menu-after-escape.jsonl, after-escape.jsonl   after Esc: no menu, the panel still shown;
 #   swallowed.txt     the fixture's keys over all of that: none;
@@ -250,6 +252,7 @@ menu_keys_verdict() { # <folder>
   [ -r "$d/chose.jsonl" ] || { echo "no tree read after ↓ ↓ ↓ ↵ in the menu"; return 1; }
   if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
   panel_has "$d/undone.jsonl" "row:$mail" || { echo "a real ⌘Z after Not now did not bring $mail back"; return 1; }
+  panel_has "$d/letgo.jsonl" click-to-choose || { echo "after a real letter typed into the app in front, the panel did not say Click to choose (the keys let go)"; return 1; }
   got=$(panel_menu_verdict "$d/menu2.jsonl") || { echo "on the second opening, after ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
   if [ -n "$(jq -c 'select(.role == "AXMenu")' "$d/menu-after-escape.jsonl" 2> /dev/null)" ]; then
     echo "the ⋯ menu still open after a real Esc"
@@ -271,7 +274,7 @@ menu_keys_verdict() { # <folder>
     echo "a real ⇧↵ with nothing selected opened the ⋯ menu"
     return 1
   fi
-  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
+  echo "↓ selected $mail, ⇧↵ opened ⋯, ↓ ↓ ↓ ↵ chose Not now, ⌘Z undid it, a letter let the keys go, Esc closed only the menu, none reached the fixture; with nothing selected ⇧↵ reached it"
 }
 
 DRAG_HOLD_PT=1

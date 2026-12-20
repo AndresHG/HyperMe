@@ -674,7 +674,8 @@ features = [\"gmail\", \"calendar\"]"; then
     # Spec 1049 slice 3 (AC-8, 5.4, 5.6; the slice's reviews): the panel's keys as a hand types
     # them, with the fixture in front. A real click on Hyper; real ↓ to the mail row; ⇧↵ opens ⋯;
     # ↓ ↓ ↓ ↵ choose Not now (no item is lit when it opens, and the last ↓ stays on the last
-    # item); ⌘Z brings the row back. Closed and opened again: ↓ to the row, ⇧↵, and Esc closes
+    # item); ⌘Z brings the row back; a real letter typed into the fixture lets the keys go, and
+    # the panel says "Click to choose". Closed and opened again: ↓ to the row, ⇧↵, and Esc closes
     # only the menu. None of these keys reach the fixture. Closed and opened a third time, with
     # nothing selected: a real ⇧↵ reaches the fixture's field (the coordinator's item 11). The
     # trees, menus and the fixture's keys are kept as evidence (menu-keys/).
@@ -712,6 +713,10 @@ features = [\"gmail\", \"calendar\"]"; then
         "$gesture" key cmd_z hid
         sleep 1
         panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/undone.jsonl"
+        # 5.4: a real letter typed into the fixture lets the panel keys go: "Click to choose".
+        "$gesture" key a hid
+        sleep 1
+        panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/letgo.jsonl"
       fi
       # shellcheck disable=SC2086 # the bubble's "x y"
       "$gesture" click $hover_bubble
@@ -728,7 +733,8 @@ features = [\"gmail\", \"calendar\"]"; then
         cp "$work/panel/menu.jsonl" "$menu_keys/menu-after-escape.jsonl" 2> /dev/null
         panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/after-escape.jsonl"
       fi
-      keys_since "$from" > "$menu_keys/swallowed.txt"
+      # The letter typed on purpose (code 0) is the fixture's; any other key here was swallowed.
+      keys_since "$from" | grep -v '^keydown code=0 ' > "$menu_keys/swallowed.txt" || true
       # shellcheck disable=SC2086 # the bubble's "x y"
       "$gesture" click $hover_bubble
       until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
